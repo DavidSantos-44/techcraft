@@ -3019,6 +3019,11 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
     let inset_x = (rect.2 - rect.0) * 0.11;
     let inset_y = (rect.3 - rect.1) * 0.11;
     let icon_rect = (rect.0 + inset_x, rect.1 + inset_y, rect.2 - inset_x, rect.3 - inset_y);
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if view.name==Some(crate::chiseled_bookshelf_runtime::ITEM_NAME){
+        if let Some(mesh)=crate::texpack::global().and_then(|p|p.inventory_model_sprite(crate::chiseled_bookshelf_runtime::ITEM_NAME)){push_baked_hud_sprite(verts,icon_rect,mesh);}
+        push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;
+    }
     #[cfg(feature="qa-recovery-compass-runtime")]
     if view.name==Some(crate::recovery_qa::COMPASS_NAME){
         if let Some(pack)=crate::texpack::global(){
@@ -3583,6 +3588,18 @@ fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     }
 }
 
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub(crate) fn shelf_exact_hud_probe(view:SlotView)->bool{
+    let Some(pack)=crate::texpack::global()else{return false;};
+    let Some(mesh)=pack.inventory_model_sprite(crate::chiseled_bookshelf_runtime::ITEM_NAME)else{return false;};
+    let rect=(-0.2,-0.2,0.2,0.2);let mut expect=Vec::new();push_baked_hud_sprite(&mut expect,rect,mesh);
+    let mut menu=Vec::new();push_menu_item_visual(&mut menu,rect,view,Some(pack));
+    let mut creative=Vec::new();push_catalog_item(&mut creative,rect,view,Some(pack));
+    let mut bar=Vec::new();push_slot_contents_style(&mut bar,rect,view,16./9.,true);
+    let (dx,dy)=((rect.2-rect.0)*0.11,(rect.3-rect.1)*0.11);
+    let mut bar_expected=Vec::new();push_baked_hud_sprite(&mut bar_expected,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),mesh);
+    !expect.is_empty()&&menu==expect&&creative==expect&&bar.starts_with(&bar_expected)
+}
 fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
     pack: &crate::texpack::TexturePack)
 {

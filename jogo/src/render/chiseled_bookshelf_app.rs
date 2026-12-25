@@ -159,6 +159,18 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
     assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
     assert_eq!(a.survival.inventory.count_item(ITEM_PLANKS),0);
     assert_eq!(a.survival.inventory.count_item(ITEM_WOOD_SLAB),0);
+    let def=a.items.get(runtime::ITEM).unwrap();let item=runtime::item_quads().expect("exact local item model");
+    assert_eq!(item.len(),11);let mut drop_art=Vec::new();
+    push_dropped_item_bounded(&mut drop_art,Some(def),&a.world.registry,Some(models),Vec3::new(0.,0.,0.),0.,[1.,1.],texture::atlas_layers());
+    let tile_witness:Vec<_>=item.iter().flat_map(|q|[u32::from(q.tile);6]).collect();
+    assert_eq!(drop_art.iter().map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    let mut reject_art=Vec::new();push_dropped_item_bounded(&mut reject_art,Some(def),&a.world.registry,Some(models),Vec3::new(0.,0.,0.),0.,[1.,1.],base);assert!(reject_art.is_empty());
+    let stack=a.survival.inventory.slots[4].unwrap();let mut off=Vec::new();a.push_secondary_viewmodel(&mut off,stack,[1.,1.]);
+    assert_eq!(off.iter().map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    a.survival.inventory.set_selected(4);let (main,_)=a.viewmodel_vertices(16./9.,0.);
+    assert_eq!(main.iter().filter(|v|(base..base+n).contains(&v.tile)).map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    assert!(crate::hud::shelf_exact_hud_probe(a.slot_view(Some(stack))));
+    println!("SHELF_EXACT_LOCAL_ITEM_RENDER_OK quads=11 drop=66 main=66 off=66 hotbar=1 inventory=1 creative_icon=1 additional_atlas_layers=0 synthetic_only=1");
     // Scope explicitly remains incapable of general placement; an attempt
     // at a free floor cell must not consume the crafted item or add a state.
     let old=a.world.qa_shelf.clone();a.survival.inventory.set_selected(4);
@@ -187,6 +199,26 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
     assert!(a.save_game(), "{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelf,empty);
     assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,6);
     assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    // Loose item carrier, independent of breaking a placed shelf. Actual Q,
+    // native save while item is on floor, gameplay pickup, second reopen.
+    let slot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==runtime::ITEM)).ok_or("crafted hotbar item missing")?;
+    a.survival.inventory.set_selected(slot);a.drop_key();
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==runtime::ITEM).count(),1);
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==runtime::ITEM&&d.stack.count==1).count(),1);
+    for _ in 0..80{
+        let Some(d)=a.drops.iter().find(|d|d.stack.item==runtime::ITEM)else{break;};
+        a.player.pos=d.pos-Vec3::new(0.,0.9,0.);
+        crate::drops::update_drops(&mut a.drops,&a.world,a.player.pos,&mut a.survival.inventory,&a.items,0.05);
+    }
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(!a.drops.iter().any(|d|d.stack.item==runtime::ITEM));
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(!a.drops.iter().any(|d|d.stack.item==runtime::ITEM));
+    println!("SHELF_LOOSE_ITEM_NATIVE_OK q=1 drop_reopen=1 pickup=1 inventory_reopen=1 duplicate=0");
     let ordinary=root.join("mundos/qa-camara-da-patina/mundo.dvxl");assert!(a.load_save_from(&ordinary).is_err());
     println!("SHELF_RUNTIME_PROCESS_OK models=256 reserved_registry=256 actual_local_layers={n} base_layers={base} minimum_with_shelf={minimum} tail_preserved=1 inserts=6 removes=6 reopens=2 comparator=6 ordinary_world_refused=1 gpu_screen=0");
     Ok(())

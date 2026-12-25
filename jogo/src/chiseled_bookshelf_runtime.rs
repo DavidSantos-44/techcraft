@@ -6,21 +6,23 @@ use std::{path::{Path,PathBuf},sync::OnceLock};
 use crate::{block::{BlockDef,BlockId,BlockRegistry},item::{ItemDef,ItemId,ItemRegistry,ITEM_PLANKS,ITEM_WOOD_SLAB},
     chiseled_bookshelf_catalog_qa::{Catalog,FIRST,LAST},texpack::TexturePack,vanilla_data::VanillaData};
 pub const ITEM:ItemId=ItemId(3800);
+pub const ITEM_NAME:&str="estante entalhada (QA)";
 pub const TABLE:crate::math::IVec3=crate::math::IVec3::new(6,150,6);
 const ACER_FREE:u32=17;
 const ACER_LIMIT:u32=2048;
-struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData}
+struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData,craft_ready:bool}
 static RUNTIME:OnceLock<Runtime>=OnceLock::new();
 // The recipe JSON was already structurally validated in the catalog. Only
 // expose craft/item when the same local archive also proves both item tags.
-pub(crate) fn craft_enabled()->bool{data().is_some_and(|d|d.tag_contains_item("minecraft:planks",ITEM_PLANKS)&&d.tag_contains_item("minecraft:wooden_slabs",ITEM_WOOD_SLAB))}
+pub(crate) fn craft_enabled()->bool{RUNTIME.get().is_some_and(|r|r.craft_ready)}
+pub(crate) fn item_quads()->Option<&'static [crate::vanilla_model::BakedQuad]>{if !craft_enabled(){return None;}RUNTIME.get()?.catalog.item_quads()}
 pub(crate) fn item_def()->Option<ItemDef>{
     if !craft_enabled(){return None;}
-    Some(ItemDef{id:ITEM,name:"estante entalhada (QA)",max_stack:64,places:Some(BlockId(FIRST)),tool:None,armor:None,food:None,color:[1.;3],tile:RUNTIME.get()?.catalog.base_layers() as u16})
+    Some(ItemDef{id:ITEM,name:ITEM_NAME,max_stack:64,places:Some(BlockId(FIRST)),tool:None,armor:None,food:None,color:[1.;3],tile:RUNTIME.get()?.catalog.base_layers() as u16})
 }
 pub(crate) fn craft_recipe()->Option<crate::crafting::Recipe>{
     if !craft_enabled(){return None;}
-    Some(crate::crafting::Recipe{name:"estante entalhada (QA)",pattern:vec![Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS)],width:3,height:3,ingredients:Vec::new(),output:ITEM,output_count:1,initial_planks:None})
+    Some(crate::crafting::Recipe{name:ITEM_NAME,pattern:vec![Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS)],width:3,height:3,ingredients:Vec::new(),output:ITEM,output_count:1,initial_planks:None})
 }
 pub(crate) fn ingredient(expected:Option<ItemId>,actual:Option<ItemId>)->bool{
     if !craft_enabled(){return false;}
@@ -61,7 +63,8 @@ pub fn initialize_runtime()->Result<bool,String>{
     }
     // Same exact selected local archive supplies normal textures/models,
     // alongside the separately baked shelf model rows. No procedural shelf.
-    let pack=crate::texpack::load_from_path(jar)?;
+    let mut pack=crate::texpack::load_from_path(jar)?;
+    if catalog.item_quads().is_some(){let _=pack.install_shelf_item_icon(jar);}
     use crate::texture::*;
     if [TILE_STONE,TILE_DIRT,TILE_GRASS_TOP,TILE_GRASS_SIDE,TILE_SAND,TILE_GRAVEL,TILE_LOG_SIDE,TILE_LEAVES,TILE_WATER]
         .into_iter().any(|tile|pack.tile(tile).is_none()){return Err("incomplete local base texture pack".into());}
@@ -70,7 +73,8 @@ pub fn initialize_runtime()->Result<bool,String>{
     for raw in FIRST..=LAST{
         if !data.models.has_model(BlockId(raw)){return Err("missing shelf model".into());}
     }
-    let scope=Runtime{root:root.to_path_buf(),catalog,pack,data};
+    let craft_ready=catalog.item_quads().is_some()&&pack.inventory_model_sprite(ITEM_NAME).is_some()&&data.tag_contains_item("minecraft:planks",ITEM_PLANKS)&&data.tag_contains_item("minecraft:wooden_slabs",ITEM_WOOD_SLAB);
+    let scope=Runtime{root:root.to_path_buf(),catalog,pack,data,craft_ready};
     RUNTIME.set(scope).map_err(|_|"shelf runtime already installed".to_string())?;
     crate::diag::info(&format!("ESTANTE QA: modelos=256 camadas={extra} minimo={base} limite=2048; somente sala L assinada"));
     Ok(true)

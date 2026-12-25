@@ -14644,6 +14644,13 @@ impl App {
                     // (topo/lateral certos, frente da máquina com o
                     // glifo do mecanismo).
                     let p = pose(cat);
+                    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+                    let shelf=def.id==crate::chiseled_bookshelf_runtime::ITEM;
+                    #[cfg(not(feature="qa-chiseled-bookshelf-runtime"))]
+                    let shelf=false;
+                    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+                    if shelf{push_exact_shelf_item(&mut out,Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]),[rot[0]+p.rot[0],rot[1]+p.rot[1],rot[2]+p.rot[2]],p.tamanho,light,u32::MAX);}
+                    if !shelf{
                     let half = Vec3::new(p.tamanho / 2.0, p.tamanho / 2.0, p.tamanho / 2.0);
                     let block_def = def.places.map(|b| self.world.registry.get(b));
                     let tiles = match block_def {
@@ -14669,6 +14676,7 @@ impl App {
                         [1.0, 1.0, 1.0],
                         light,
                     );
+                    }
                 } else {
                     // Plano/ferramenta: malha extrudada em cache +
                     // camada de sprite do item (pacote do David ou
@@ -14780,6 +14788,8 @@ impl App {
             && self.shield.is_active_in_hands(&self.survival);
         let pos = if raised { Vec3::new(-0.25, -0.26, -0.75) }
                   else { Vec3::new(-0.51, -0.55, -0.96) };
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if def.id==crate::chiseled_bookshelf_runtime::ITEM{push_exact_shelf_item(out,pos,[0.,-0.32,0.],0.24,light,u32::MAX);return;}
         if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
             let tile = if stack.item == crate::item::ITEM_COMPASS {
                 u32::from(crate::compass::tile(self.compass_display_frame()))
@@ -16154,6 +16164,16 @@ fn push_fishing_segment(out:&mut Vec<GpuVertex>, corners:[Vec3;4], light:[f32;2]
 // Itens de bloco usam os materiais já importados no atlas do mundo.
 // O teto comum é seis quads. Peças não cúbicas usam limites
 // explícitos e malhas de fallback convertidas só uma vez.
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+fn push_exact_shelf_item(out:&mut Vec<GpuVertex>,origin:Vec3,rotation:[f32;3],size:f32,light:[f32;2],limit:u32){
+    let Some(quads)=crate::chiseled_bookshelf_runtime::item_quads()else{return;};
+    if quads.iter().any(|q|u32::from(q.tile)>=limit){return;}
+    let rotate=|v:Vec3|crate::mob_model::rotate(v,rotation[0],rotation[1],rotation[2]);
+    for q in quads{let n=rotate(Vec3::new(q.normal[0],q.normal[1],q.normal[2]));
+        for i in [0usize,1,2,0,2,3]{let v=q.corners[i];let p=origin+rotate(Vec3::new(v[0]-0.5,v[1]-0.5,v[2]-0.5)*size);
+            out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});}
+    }
+}
 #[cfg(test)]
 fn push_dropped_item(
     out: &mut Vec<GpuVertex>,
@@ -16197,6 +16217,10 @@ fn push_dropped_item_bounded(
     light: [f32; 2],
     drop_layer_limit: u32,
 ) {
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if item.is_some_and(|def|def.id==crate::chiseled_bookshelf_runtime::ITEM){
+        push_exact_shelf_item(out,center,[0.,yaw,0.],0.28,light,drop_layer_limit);return;
+    }
     if item.is_some_and(|def| def.id == crate::item::ITEM_SHULKER_BOX) {
         if let Some(tile) = crate::viewmodel::sprite_atlas().drop_layers.get(&crate::item::ITEM_SHULKER_BOX)
             .copied().filter(|tile| u32::from(*tile) < drop_layer_limit)

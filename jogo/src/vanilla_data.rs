@@ -2881,6 +2881,7 @@ pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled
         for (n,e) in entries{
             if n=="version.json"||n=="data/minecraft/recipe/chiseled_bookshelf.json"
                 ||n=="assets/minecraft/blockstates/chiseled_bookshelf.json"
+                ||n=="assets/minecraft/items/chiseled_bookshelf.json"||n.starts_with("assets/minecraft/models/item/")
                 ||n.starts_with("assets/minecraft/models/block/")||n.starts_with("assets/minecraft/textures/block/"){
                 if map.insert(n,e).is_some(){return Err("duplicate bookshelf catalog entry".into());}
             }

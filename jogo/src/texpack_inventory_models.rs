@@ -542,6 +542,14 @@ fn special_name(id: crate::item::ItemId, name: &str) -> &'static str {
 /// Art-only local render; no ItemRegistry allocation, no block placement
 /// fallback, no substitute for missing resources. The same GUI geometry
 /// and generated layers as registered item icons are used.
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub(super) fn bake_shelf_item(source:&Source)->Option<InventoryModelSprite>{
+    let(mut models,mut missing,mut images)=(HashMap::new(),HashSet::new(),HashMap::new());
+    let (reference,tints)=item_reference(source,"chiseled_bookshelf",None,&mut images)?;
+    if tints.iter().any(Option::is_some){return None;}
+    read_model_chain(source,&reference,&mut models,&mut missing)?;
+    render(source,&models,&reference,None,&mut images)
+}
 pub(super) fn bake_advancement_icons(source:&Source,keys:&[String])->HashMap<String,HudSpriteMesh>{
     let mut models=HashMap::new();let mut missing=HashSet::new();let mut images=HashMap::new();let mut out=HashMap::new();
     for key in keys.iter().take(128){
