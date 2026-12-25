@@ -1,11 +1,13 @@
 # TechCraft — relatório final da consolidação (25/12/2026)
 
 **Resultado:** main consolidada e confirmada no GitHub em 25/12/2026.
-O código consolidado foi validado no commit
+A consolidação inicial foi validada no commit
 [`1c316f5a33b9c109877f6aa7f7a80692172d9411`](https://github.com/DavidSantos-44/techcraft/commit/1c316f5a33b9c109877f6aa7f7a80692172d9411),
 árvore `099836ac6cf13a71561cc511b8394ffd5b37c06b`. O avanço foi
 fast-forward, 88 commits à frente e zero atrás, sem reescrever a main.
-Este relatório é uma atualização documental posterior dessa árvore de código.
+Depois dessa base, a Geral 50 do End e o visual Linho do PR #165, ambos
+aprovados pelo David, foram integrados. A documentação abaixo distingue
+a base histórica dos avanços posteriores.
 
 O documento distingue código integrado, disponibilização em mundo comum,
 aceite visual e medição técnica. Não é uma declaração de jogo completo.
@@ -23,10 +25,11 @@ aceite visual e medição técnica. Não é uma declaração de jogo completo.
   e suites no perfil sem flags desktop.
 - A percepção visual e FPS na GTX 1650 de David continuam dependentes da
   tela/medição no Acer. A validação técnica não foi tratada como novo aceite.
-- Main não contém as features de geração Java procedural G47/G48/G49
-  (`qa-end-java-runtime`, `qa-end-small-islands`, `qa-end-long-view`,
-  `qa-end-chorus-runtime` estão ausentes). Nenhuma prévia reprovada foi
-  promovida, nenhum save pessoal manipulado, nenhuma tag/release publicada.
+- A Geral 50 aprovada está na main (`355d2da6c56cf6fd023cf0bafbfb24d5735c82ad`;
+  [validação 51835588562](https://github.com/DavidSantos-44/techcraft/actions/runs/51835588562)).
+  O perfil normal novo usa EJN1 com referência local válida; sem ela mantém o legado.
+  Nenhuma prévia reprovada foi promovida, nenhum save pessoal manipulado,
+  nenhuma tag/release publicada.
 
 ## Base e fronteiras
 - Main de partida: `6f4263fa` (15/12). A Geral 46 `0c5bed36` é descendente
@@ -39,12 +42,13 @@ aceite visual e medição técnica. Não é uma declaração de jogo completo.
   base G46, não se substituiu a renderização e o save posteriores.
 - Geral 48 do End: enviada após reprovação da G47, novamente reprovada
   por David às 13:41. R2 também reprovada às 14:21 BRT; não faz parte desta base.
-  G49 (coro natural e raio ampliado, solicitado às 14:22) está isolada, em validação.
+  A Geral 50 posterior foi aprovada às 15:59 e consolidada; as versões
+  reprovadas não foram promovidas como pacotes.
 
 ## Perfil de uso
 `cargo build --locked --release --no-default-features --features main-consolidada`
 
-Esta opção usa as flags da Geral 46 normal e as duas visuais; as flags
+Esta opção usa as flags da Geral 46 normal e as três visuais; as flags
 isoladas exigem a raiz assinada e **não** passam a funcionar em qualquer
 mundo só por estarem compiladas. Fonte aprovada na main e ativação normal
 são afirmações diferentes. O perfil sem flags permanece disponível para
@@ -61,13 +65,14 @@ biblioteca/testes de núcleo.
 | Fazendas | curral, procriação, comida seguindo, aproximação/corações, vaca/leite, galinha/ovos, tesoura, bolo, farinha de osso | Base ordinária |
 | Combate | espada, esqueleto, creeper, golem | Base ordinária; criação/repair avançados têm port isolado |
 | Save | itens no chão; correções de persistência e retorno | Base ordinária; novos tipos têm escopos separados |
-| Progressão | pérola, élitros, phantom, dragão no End corrigido, moldura de portal com e sem olho, fortaleza, shulker | Base ordinária + funcionalidades com QA isolado; End procedural não aprovado |
+| Progressão | pérola, élitros, phantom, dragão no End corrigido, moldura de portal com e sem olho, fortaleza, shulker | Base ordinária + funcionalidades com QA isolado; End procedural G50 aprovado e integrado com referência Java local válida |
 | Estações | forno, defumador, observador, toca-discos (CurseForge), rebolo, cortador de pedra, estante entalhada, compoteira manual/automática | Fonte incluída; parte dos fluxos novos usa perfis assinados separados |
 | Estruturas | aldeia zumbi, câmara da pátina, cidade do silêncio, fortaleza | Fonte integrada; Câmaras e Cidade Ancestral promovidas anteriormente; não confundir todas as variantes de estruturas com aprovação |
 | Comércio | menu do comerciante | Base/port de comerciante; ciclo completo e variações pendentes |
 | G46 | morcego, endermite, trela de lhama, bússola de recuperação | Aprovados em salas focadas; fonte incorporada, ativação comum ainda em port separado |
 | PR #163 | lobo visual | Novo desenho para a variante Pale; outras oito peles locais/anteriores preservadas. Se o atlas não tiver margem, mantém arte anterior sem reduzir outros recursos |
 | PR #164 | Enderman visual Umbra | Visual pré-calculado, instâncias em lote e LODs aprovados; compactação exata sem alterar triângulos; a demonstração de segurar pedra fica de teste, sem inventar estado de IA |
+| PR #165 | Aldeão visual Linho (David aprovou às 17:15 BRT) | Visual integrado para aldeões comuns das quatro profissões atuais; vestes adicionais exibidas na galeria, sem novas trocas, IA ou formato de save |
 
 ## Não confundir com aprovação
 - Relight e medidor de desempenho foram executados. A meta de 180 FPS na
@@ -77,9 +82,8 @@ biblioteca/testes de núcleo.
 - Perfis de QA aprovados precisam de integração e persistência no mundo normal
   (compoteira/funis, bússola/fragmento, estante, cortador, novos mobs/trela e
   outros fluxos privados). Não remover verificações para forçar ativação.
-- O End procedural G47 foi reprovado (geração pobre); a G48 corrige as ilhas
-  pequenas naturais e foi enviada separadamente. Coro e parte visual de
-  cidades continuam em desenvolvimento.
+- A Geral 50 substituiu as prévias rejeitadas do End; o aceite visual
+  não comprova medição no Acer nem todas as regras de cultivo e progressão.
 - Multiplayer está fora do escopo por decisão de David.
 
 A ref main e o hash acima foram confirmados remotamente; as pendências abaixo não foram declaradas prontas por estarem presentes num ramo de QA.
@@ -96,7 +100,7 @@ pacotes.
 
 | Frente | Ainda falta / limite atual |
 |---|---|
-| End | G47/G48 rejeitadas na tela: distribuição, percepção de vazios, cidades/navios e geração integrada. G48 R2 reprovada; G49 isolada inclui geração de coro natural, geometria, textura madura e raio aumentado de 6 para 12 no preset Bonito. Prova local de campo e save passou; gate cruzado/pacote e aprovação visual pendentes. Crescimento/suporte ainda não completos. Preservar dragão, élitros, shulker e moldura já aprovados. |
+| End | Geral 50 aprovada e integrada: ilhas, coro, cidades/navios, portais exteriores e alcance em mundos novos com referência Java local válida; fallback legado e saves existentes preservados. Ainda completar regras de crescimento/suporte do coro, variantes e cobertura da progressão e medir desempenho no Acer. |
 | Overworld | Auditoria de cavernas profundas em ardósia, aquíferos, copas de acácia e suporte de árvores na neve em múltiplas seeds; distribuição/variantes de biomas, geografia e estrutura não equivalem a uma reprodução integral do Java. |
 | Nether | Geração/loot/registros de fortalezas, bastião, biomas e fauna infernal; completar e validar variantes naturais, portais e progressão cruzada sem recompensas duplicadas. |
 | Estruturas / vilas | Mansão/saqueadores/invasão, monumento/guardião e condutor, masmorras/geradores, aldeia zumbi e comerciante: completar comportamento, geração normal quando ainda em QA, loot/profissões, trajetos e estrutura específica. |
@@ -137,15 +141,11 @@ FPS no Acer decorre desse teste.
 
 ## Próximas prioridades
 
-1. Fechar a aparência do End conforme as referências de David (campo de
-   coro, ilhas maiores e menores em conjunto, horizonte ampliado, torres,
-   pontes e navios). O pacote será entregue apenas após validação e manterá
-   o End reprovado isolado da main.
-2. Promover as funcionalidades aprovadas que ainda exigem salas assinadas
+1. Promover as funcionalidades aprovadas que ainda exigem salas assinadas
    para mundos normais, preservando os formatos de save e a compatibilidade.
-3. Preencher lacunas de fauna, estruturas, cartografia, encantamentos e
+2. Preencher lacunas de fauna, estruturas, cartografia, encantamentos e
    progressão; não duplicar sistemas nativos que já existem.
-4. Medir e otimizar no hardware-alvo com a mesma configuração visual,
+3. Medir e otimizar no hardware-alvo com a mesma configuração visual,
    incluindo o impacto específico da distância pedida no End.
 
 O desenvolvimento continua em branches separadas sem esperar por novos
@@ -164,3 +164,14 @@ no modo legado. O inicializador não migra mundos existentes, não altera
 saves pessoais e a falta de recursos externos não impede abrir o jogo.
 O atalho de panorama/teleporte permanece exclusivo da sala de teste.
 O desempenho no Acer continua dependendo de medição própria.
+
+## Aldeões Linho (PR #165)
+
+David confirmou o teste de tela e aprovou o PR #165 em 25/12, 17h15 BRT.
+O candidato preserva o End G50 e os visuais Pale e Umbra. O código
+original do PR foi portado sem substituir os fluxos de comércio, IA ou save.
+As quatro profissões comuns existentes recebem o modelo Linho; a galeria
+pode demonstrar outras vestes, mas não habilita novas profissões ou trocas.
+[Gate de integração 51843218616](https://github.com/DavidSantos-44/techcraft/actions/runs/51843218616).
+O benchmark de software do PR não representa a GTX 1650; otimizações
+posteriores não devem alterar o visual aprovado nem reduzir a qualidade.
