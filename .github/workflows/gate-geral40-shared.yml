@@ -27,6 +27,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: SHA256 local sem dependência do módulo PowerShell Utility
+        shell: pwsh
+        run: |
+          $script=(Resolve-Path 'jogo/qa/visual-b/testa-geral-filehash.ps1').Path
+          & $script
+          if($LASTEXITCODE -and $LASTEXITCODE -ne 0){throw 'Falha SHA256'}
+          if($IsWindows){
+            $rows=@(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'GERAL_FILEHASH_OK PS=5 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'SHA256 clássico falhou'}
+          }
       - name: Identidades antigas e Geral39
         shell: pwsh
         working-directory: jogo

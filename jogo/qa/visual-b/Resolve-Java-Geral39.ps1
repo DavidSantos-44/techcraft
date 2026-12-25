@@ -22,7 +22,7 @@ function Validated-G39Pin([string]$pin){
         $ref=Get-Content -LiteralPath $pin -Raw|ConvertFrom-Json
         if($ref.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or -not [IO.Path]::IsPathRooted([string]$ref.path)){return}
         $jar=Compatible-G39Jar $ref.path
-        if($jar -and (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ieq $ref.sha256){return $jar}
+        if($jar -and (Geral-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ieq $ref.sha256){return $jar}
     }catch{return}
 }
 function Resolve-Geral39Java([string]$package,[switch]$CheckOnly){

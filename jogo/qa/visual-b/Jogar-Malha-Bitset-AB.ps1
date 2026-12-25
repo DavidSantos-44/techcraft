@@ -60,13 +60,13 @@ try {
     foreach($file in $filesA) {
         $relative=$file.FullName.Substring($a.Length+1)
         $copy=Join-Path $b $relative
-        if((Get-FileHash -LiteralPath $file.FullName).Hash -cne (Get-FileHash -LiteralPath $copy).Hash){throw 'Copia A/B nao e identica.'}
+        if((Geral-FileHash -LiteralPath $file.FullName).Hash -cne (Geral-FileHash -LiteralPath $copy).Hash){throw 'Copia A/B nao e identica.'}
     }
     $save=@($filesA | Where-Object Name -eq 'mundo.dvxl')
     if($save.Count -ne 1){throw 'Bancada exige um unico save.'}
-    $exeSha=(Get-FileHash -LiteralPath $runExe).Hash
-    $javaSha=(Get-FileHash -LiteralPath $jar).Hash
-    foreach($parent in @($pair0,$pair1)) { @(("save_inicial_sha256="+(Get-FileHash -LiteralPath $save[0].FullName).Hash),
+    $exeSha=(Geral-FileHash -LiteralPath $runExe).Hash
+    $javaSha=(Geral-FileHash -LiteralPath $jar).Hash
+    foreach($parent in @($pair0,$pair1)) { @(("save_inicial_sha256="+(Geral-FileHash -LiteralPath $save[0].FullName).Hash),
       ("exe_sha256="+$exeSha),
       ("java_sha256="+$javaSha),
       ("ordem="+$(if($PrimeiroB){'BA'}else{'AB'}))) | Set-Content -LiteralPath (Join-Path $parent 'identidade.txt') -Encoding ascii }
@@ -90,8 +90,8 @@ try {
     $env:TECHCRAFT_UPDATE_URL='off'
     $order=if($PrimeiroB){@('B','A')}else{@('A','B')}
     foreach($mode in $order) {
-        if((Get-FileHash -LiteralPath $runExe).Hash -cne $exeSha -or
-           (Get-FileHash -LiteralPath $jar).Hash -cne $javaSha){throw 'Executavel ou Java mudou entre A e B.'}
+        if((Geral-FileHash -LiteralPath $runExe).Hash -cne $exeSha -or
+           (Geral-FileHash -LiteralPath $jar).Hash -cne $javaSha){throw 'Executavel ou Java mudou entre A e B.'}
         $root=if($mode -ceq 'A'){$a}else{$b}
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$root
         $env:TECHCRAFT_QA_MALHA_AB_MODE='B'

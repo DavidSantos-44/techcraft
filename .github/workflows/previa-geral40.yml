@@ -41,6 +41,13 @@ jobs:
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path 'jogo/qa/visual-b' $helper)).Path,[ref]$tokens,[ref]$errors)
             if($errors.Count -ne 0){$errors|Write-Output;throw "Parser $helper"}
           }
+      - name: Prova SHA256 sob PowerShell 5.1 real antes da compilação
+        run: |
+          $script=(Resolve-Path 'jogo/qa/visual-b/testa-geral-filehash.ps1').Path
+          $rows=@(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'GERAL_FILEHASH_OK PS=5 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'SHA256 clássico falhou'}
+          $rows=@(& pwsh.exe -NoLogo -NoProfile -NonInteractive -File $script 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'GERAL_FILEHASH_OK PS=7 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'SHA256 PS7 falhou'}
       - name: Compilar jogo normal e seis preparadores T mais dois normais
         working-directory: jogo
         run: |

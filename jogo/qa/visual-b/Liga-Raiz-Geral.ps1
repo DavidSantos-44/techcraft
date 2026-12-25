@@ -10,6 +10,20 @@ function Geral-Real([string]$path,[bool]$directory) {
     if($item.PSIsContainer -ne $directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Raiz geral: arquivo ou pasta não real.'}
     return $item.FullName
 }
+# Use the framework hash implementation directly. Windows PowerShell 5.1
+# started by PowerShell 7 can inherit a PSModulePath with no Get-FileHash.
+# A missing cmdlet must never prevent a verified local launch or weaken SHA.
+function Geral-FileHash([string]$LiteralPath,[string]$Algorithm='SHA256') {
+    if($Algorithm -ine 'SHA256'){throw 'Raiz geral: somente SHA256.'}
+    $path=Geral-Real $LiteralPath $false
+    $sha=[System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream=[IO.File]::OpenRead($path)
+        try{$digest=$sha.ComputeHash($stream)}finally{$stream.Dispose()}
+    }finally{$sha.Dispose()}
+    return [pscustomobject]@{Algorithm='SHA256';Hash=([BitConverter]::ToString($digest)).Replace('-','');Path=$path}
+}
+
 # Keep selected-mode hashes in one place: markers, selector and process agree.
 function Geral-ModeHash($m,[string]$mode,[switch]$Stonecutter){
     if($Stonecutter){return $m.sha256_stonecutter}
@@ -62,7 +76,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($hasSTC -and ((-not ($stcLegacy -or $stcModern)) -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or ($hasQA -and $m.sha256_stonecutter -ieq $m.sha256_qa) -or ($hasPerf -and $m.sha256_stonecutter -ieq $m.sha256_perf))){throw 'Raiz geral: identidade Cortador inválida.'}
     if($Stonecutter -and ((-not $hasSTC) -or -not (($stcLegacy -and $mode -ceq 'T') -or ($stcModern -and $mode -ceq 'C')))){throw 'Cortador exige perfil opcional C declarado (T somente no legado).'}
     $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
-    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
+    if((Geral-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
     return $m
 }
 # O argumento é sempre o executável normal. T legado ou S/M da G38
@@ -97,7 +111,7 @@ function Assert-GeralHelper([string]$package,[string]$path,[string]$field,$manif
     $path=Geral-Real $path $false
     if((Split-Path -Parent $path) -ine (Geral-Real $package $true)){throw 'Auxiliar fora do pacote geral.'}
     $digest=$manifest.PSObject.Properties[$field].Value
-    if($digest -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $digest){
+    if($digest -notmatch '^[0-9a-f]{64}$' -or (Geral-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $digest){
         throw "Auxiliar $field diferente do manifesto."
     }
 }
@@ -200,7 +214,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz TrialVisual: marker inválido.'}
             }
             $static=Geral-Real (Join-Path $root 'trial-visual-manifest.sha256') $false
-            if((Get-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.trial_visual_manifest_sha256){throw 'Raiz TrialVisual: manifesto estático alterado.'}
+            if((Geral-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.trial_visual_manifest_sha256){throw 'Raiz TrialVisual: manifesto estático alterado.'}
         }
         if($m.qa_golem_creation -eq $true){
             $repair=Geral-Real (Join-Path $root 'mundos/qa-reparo-golem') $true
@@ -216,7 +230,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
                 if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz criação golem: marker inválido.'}
             }
             $static=Geral-Real (Join-Path $root 'golem-creation-manifest.sha256') $false
-            if((Get-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.golem_creation_manifest_sha256){throw 'Raiz criação golem: manifesto estático alterado.'}
+            if((Geral-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.golem_creation_manifest_sha256){throw 'Raiz criação golem: manifesto estático alterado.'}
         }
         if($m.qa_grindstone_room -eq $true){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-rebolo') $true
@@ -302,7 +316,7 @@ function Assert-GeralProcessProof([string]$package) {
 function Geral-WorldSnapshot([string]$root) {
     Geral-Tree $root
     return (@(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Recurse -File -Force |
-        Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length+1)+' '+(Get-FileHash -LiteralPath $_.FullName).Hash }) -join "`n")
+        Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length+1)+' '+(Geral-FileHash -LiteralPath $_.FullName).Hash }) -join "`n")
 }
 function Invoke-GeralProcessProof([string]$package,[string]$exe,[string]$root,[string]$mode) {
     Assert-GeralProcessProof $package
