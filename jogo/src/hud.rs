@@ -3024,6 +3024,17 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
         if let Some(mesh)=crate::texpack::global().and_then(|p|p.inventory_model_sprite(crate::chiseled_bookshelf_runtime::ITEM_NAME)){push_baked_hud_sprite(verts,icon_rect,mesh);}
         push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;
     }
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&view.name==Some(crate::recovery_common::ECHO_NAME)&&crate::texpack::global().and_then(|p|p.item_icon(crate::recovery_common::ECHO_NAME)).is_none(){
+        push_baked_hud_sprite(verts,icon_rect,crate::recovery_common::echo_hud_sprite());push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;
+    }
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&view.name==Some(crate::recovery_common::COMPASS_NAME){
+        let frame=view.tile.min(31)as u8;
+        let sprite=crate::texpack::global().and_then(|p|p.common_recovery_sprite(frame)).unwrap_or_else(||crate::recovery_common::hud_sprite(frame));
+        push_baked_hud_sprite(verts,icon_rect,sprite);
+        push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;
+    }
     #[cfg(feature="qa-recovery-compass-runtime")]
     if view.name==Some(crate::recovery_qa::COMPASS_NAME){
         if let Some(pack)=crate::texpack::global(){
@@ -3572,6 +3583,14 @@ fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
 fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>,
 ) {
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary(){
+        if view.name==Some(crate::recovery_common::COMPASS_NAME){
+            let frame=view.tile.min(31)as u8;let sprite=pack.and_then(|p|p.common_recovery_sprite(frame)).unwrap_or_else(||crate::recovery_common::hud_sprite(frame));
+            push_baked_hud_sprite(v,rect,sprite);return;
+        }
+        if view.name==Some(crate::recovery_common::ECHO_NAME)&&pack.and_then(|p|p.item_icon(crate::recovery_common::ECHO_NAME)).is_none(){push_baked_hud_sprite(v,rect,crate::recovery_common::echo_hud_sprite());return;}
+    }
     if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
         push_baked_hud_sprite(v, rect, mesh);
     } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
@@ -4164,6 +4183,11 @@ pub(crate) fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::Te
     -> Option<&crate::texpack::HudSpriteMesh>
 {
     if view.icon != IconKind::Compass { return None; }
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&view.name==Some(crate::recovery_common::COMPASS_NAME){
+        let frame=view.tile.min(31)as u8;
+        return Some(pack.common_recovery_sprite(frame).unwrap_or_else(||crate::recovery_common::hud_sprite(frame)));
+    }
     #[cfg(feature="qa-recovery-compass-runtime")]
     if view.name==Some(crate::recovery_qa::COMPASS_NAME){
         return pack.recovery_compass_sprite(view.tile as u8);
@@ -4174,6 +4198,13 @@ pub(crate) fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::Te
 fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>)
 {
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&view.name==Some(crate::recovery_common::ECHO_NAME)&&pack.and_then(|p|p.item_icon(crate::recovery_common::ECHO_NAME)).is_none(){push_baked_hud_sprite(v,rect,crate::recovery_common::echo_hud_sprite());return;}
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&view.name==Some(crate::recovery_common::COMPASS_NAME){
+        let frame=view.tile.min(31)as u8;let sprite=pack.and_then(|p|p.common_recovery_sprite(frame)).unwrap_or_else(||crate::recovery_common::hud_sprite(frame));
+        push_baked_hud_sprite(v,rect,sprite);return;
+    }
     if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
         push_baked_hud_sprite(v,rect,model);
     } else if push_menu_atlas_icon(v,rect,view.name,pack) {

@@ -3253,3 +3253,47 @@ pub fn recovery_echo_process_proof()->Result<(),String>{
     println!("RECOVERY_ECHO_REAL_CHEST_OK count={count} clicks={clicks} native_reopens=2 chest_empty=1 no_reroll=1 marginal_only=1");
     Ok(())
 }
+
+#[cfg(all(test,feature="qa-recovery-common-items"))]
+#[test]
+fn recovery_common_items_actual_craft_death_and_reopen(){
+    use crate::recovery_common as r;
+    use crate::item::ITEM_COMPASS;
+    let root=std::env::temp_dir().join(format!("tc-recovery-common-app-{}",std::process::id()));
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());
+    let entry=crate::shell::create_world_entry(&root,"Ordinary recovery",73,GameMode::Survival.name()).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(73);app.base_seed=73;app.inactive.clear();app.current_world=Some(entry.clone());
+    app.spawn=Vec3::new(0.5,150.,0.5);app.world_spawn=app.spawn;app.player=Player::new(app.spawn);
+    app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Creative;app.open_ui(2,2);
+    app.switch_creative_tab(crate::hud::CreativeTab::Search,false);app.creative_search=r::ECHO_NAME.into();
+    let rect=creative_layout(app.aspect()).catalog[0];app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+    app.creative_click(false);assert_eq!(app.cursor_stack.unwrap().item,r::ECHO);app.close_ui();
+    app.survival.mode=GameMode::Survival;
+    assert!(app.survival.inventory.remove_plain_item(r::ECHO,8));
+    app.open_ui(3,3);
+    for i in 0..9{app.craft_grid.cells[i]=Some(ItemStack::new(&app.items,r::ECHO,1));}
+    assert!(app.craft_grid.preview(&app.recipes,&app.items).is_none());
+    app.craft_grid.cells[4]=Some(ItemStack::new(&app.items,ITEM_COMPASS,1));
+    assert_eq!(app.craft_grid.preview(&app.recipes,&app.items).unwrap().item,r::COMPASS);
+    let layout=app.personal_inventory_base_layout();let rect=layout.output;
+    app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);app.personal_inventory_click(&layout,true);
+    assert!(app.craft_grid.cells.iter().all(Option::is_none));app.close_ui();
+    assert_eq!(app.survival.inventory.count_item(r::COMPASS),1);
+    assert_eq!(app.survival.inventory.count_item(r::ECHO),56);
+    assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(app.survival.inventory.count_item(r::COMPASS),1);assert!(app.survival.last_death.is_none());
+    app.player=Player::new(Vec3::new(10.25,150.,0.5));app.on_player_death();
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==r::COMPASS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    app.player=Player::new(Vec3::new(0.5,150.,0.5));let icon=Some(ItemStack::new(&app.items,r::COMPASS,1));
+    assert_eq!(app.slot_view(icon).tile,8);assert_eq!(app.slot_view(icon).name,Some(r::COMPASS_NAME));
+    app.screen=ShellScreen::Playing;app.swap_to_dimension(Dimension::Infernal);
+    let frames=(0..160).map(|t|{app.compass_time=t as f64/20.;app.slot_view(icon).tile}).collect::<std::collections::HashSet<_>>();
+    assert!(frames.len()>12);
+    app.swap_to_dimension(Dimension::Overworld);
+    assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==r::COMPASS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert!(app.survival.last_death.is_some());
+    println!("RECOVERY_COMMON_APP_OK creative=1 actual_craft=1 debit=8 two_reopens=2 death=1 correct_target=1 wrong_dimension_frames={} native_drop=1",frames.len());
+}

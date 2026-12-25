@@ -14780,7 +14780,7 @@ impl App {
         }
     }
 
-    #[cfg(feature="qa-recovery-compass-runtime")]
+    #[cfg(any(feature="qa-recovery-compass-runtime",feature="qa-recovery-common-items"))]
     fn recovery_display_frame(&self)->u8{
         let (sy,cy)=self.player.yaw.sin_cos();
         crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy),self.base_seed,(self.compass_time*20.)as u64)
@@ -14801,6 +14801,11 @@ impl App {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
+                #[cfg(feature="qa-recovery-common-items")]
+                if crate::recovery_common::ordinary()&&stack.item==crate::recovery_common::COMPASS{
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:self.recovery_display_frame()as u16,name:Some(crate::recovery_common::COMPASS_NAME),custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
                 #[cfg(feature="qa-recovery-compass-runtime")]
                 if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
                     return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
@@ -15068,6 +15073,10 @@ impl App {
                         .then(||self.recovery_display_frame());
                     #[cfg(feature="qa-recovery-compass-runtime")]
                     let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+                    #[cfg(feature="qa-recovery-common-items")]
+                    let common_frame=(crate::recovery_common::ordinary()&&def.id==crate::recovery_common::COMPASS&&!crate::viewmodel::uv_debug_ligado()).then(||self.recovery_display_frame());
+                    #[cfg(feature="qa-recovery-common-items")]
+                    let camada=common_frame.map_or(camada,|f|u32::from(crate::recovery_common::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -15116,6 +15125,8 @@ impl App {
                             let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                             #[cfg(not(feature="qa-recovery-compass-runtime"))]
                             let uv=quad.uv[i];
+                            #[cfg(feature="qa-recovery-common-items")]
+                            let uv=common_frame.map_or(uv,|f|crate::recovery_common::frame_uv(f,quad.uv[i]));
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
@@ -15166,6 +15177,10 @@ impl App {
                 .then(||self.recovery_display_frame());
             #[cfg(feature="qa-recovery-compass-runtime")]
             let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+            #[cfg(feature="qa-recovery-common-items")]
+            let common_frame=(crate::recovery_common::ordinary()&&stack.item==crate::recovery_common::COMPASS).then(||self.recovery_display_frame());
+            #[cfg(feature="qa-recovery-common-items")]
+            let tile=common_frame.map_or(tile,|f|u32::from(crate::recovery_common::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
@@ -15173,6 +15188,8 @@ impl App {
                     let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                     #[cfg(not(feature="qa-recovery-compass-runtime"))]
                     let uv=quad.uv[i];
+                    #[cfg(feature="qa-recovery-common-items")]
+                    let uv=common_frame.map_or(uv,|f|crate::recovery_common::frame_uv(f,quad.uv[i]));
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,

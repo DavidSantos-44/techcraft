@@ -3260,6 +3260,8 @@ pub struct TexturePack {
     compass_hud: Vec<HudSpriteMesh>,
     #[cfg(feature="qa-recovery-compass-runtime")]
     recovery_hud:Vec<HudSpriteMesh>,
+    #[cfg(feature="qa-recovery-common-items")]
+    common_recovery_hud:Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
     pub paintings: crate::painting::Catalog,
@@ -3304,6 +3306,8 @@ impl TexturePack {
     }
     #[cfg(feature="qa-recovery-compass-runtime")]
     pub fn recovery_compass_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.recovery_hud.get(usize::from(frame))}
+    #[cfg(feature="qa-recovery-common-items")]
+    pub fn common_recovery_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.common_recovery_hud.get(usize::from(frame))}
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
     }
@@ -4277,6 +4281,22 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
         }
     }
+    #[cfg(feature="qa-recovery-common-items")]
+    let mut common_recovery_hud=Vec::new();
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary(){
+        use crate::recovery_common as r;
+        let local=(0..32u8).map(|frame|{
+            let path=format!("item/recovery_compass_{:02}",(frame+16)%32);
+            build_spec_image(&source,&[&path],None,None,None,&mut report.warnings).filter(|im|im.width==16&&im.height==16)
+        }).collect::<Option<Vec<_>>>();
+        let frames=local.unwrap_or_else(||(0..32).map(r::fallback_frame).collect());
+        for (index,page) in r::pack_pages(&frames).expect("32 canonical local or original fallback frames").into_iter().enumerate(){tiles.insert(r::compass_tile(0)+index as u16,page);}
+        item_icons.insert(r::COMPASS_NAME,frames[0].clone());
+        common_recovery_hud=frames.iter().map(HudSpriteMesh::bake).collect();
+        let echo=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings).filter(|im|im.width==16&&im.height==16).unwrap_or_else(r::fallback_echo);
+        tiles.insert(r::echo_tile(),echo.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));item_icons.insert(r::ECHO_NAME,echo);
+    }
     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
     if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
         let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
@@ -4476,7 +4496,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, hud, sheets, paintings })
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary(){
+        use crate::recovery_common as r;
+        for (id,name) in [(r::COMPASS,r::COMPASS_NAME),(r::ECHO,r::ECHO_NAME)]{
+            if let Some(image)=item_icons.get(name){drop_icons.push((id,image.clone()));}
+        }
+    }
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-common-items")] common_recovery_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -4906,7 +4933,7 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
     let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
         tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
         inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
-        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),hud:HudSprites::default(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-common-items")] common_recovery_hud:Vec::new(),hud:HudSprites::default(),
         sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
     let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
     let mut after=before.clone();
@@ -5396,7 +5423,7 @@ pub(crate) mod end_portal_starfield_tests {
         Image { width: size, height: size, rgba }
     }
 
-    fn png_bytes(image: &Image) -> Vec<u8> {
+    pub(crate) fn png_bytes(image: &Image) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
             out.extend((data.len() as u32).to_be_bytes());
             let start = out.len();
@@ -5658,7 +5685,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::RECOVERY_COMMON_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5765,7 +5792,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
-    assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);
+    assert_eq!(before.len()-base_end,(tex::qa_atlas_extra()+tex::RECOVERY_COMMON_EXTRA) as usize*n);
     let mut fnv=0xcbf29ce484222325u64;
     for &byte in &before[..prefix] {fnv=(fnv^u64::from(byte)).wrapping_mul(0x100000001b3);}
     assert_eq!(blocks.get(LOG).face_tile(1),tex::TILE_LOG_TOP);
@@ -5795,4 +5822,37 @@ fn local_log_end_grain_scope_and_prefix() {
         }
     }else{assert_eq!(after,before);assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_LOG_TOP);assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_LOG_TOP);}
     println!("LOG_END_PREFIX_OK bytes={prefix} fnv={fnv:016x} added={}",tex::SPECIES_LOG_END_LAYERS);
+}
+
+#[cfg(all(test,feature="qa-recovery-common-items"))]
+#[test]
+fn recovery_common_items_local_pack_and_partial_fallback(){
+    use crate::recovery_common as r;
+    let root=std::env::temp_dir().join(format!("tc-recovery-common-art-{}",std::process::id()));
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(root.clone());
+    let dir=root.join("assets/minecraft/textures/item");std::fs::create_dir_all(&dir).unwrap();
+    let color=|f:u8|[f,255-f,f.wrapping_mul(7),255];
+    let solid=|rgba:[u8;4]|Image{width:16,height:16,rgba:rgba.repeat(256)};
+    for f in 0..32u8{std::fs::write(dir.join(format!("recovery_compass_{f:02}.png")),end_portal_starfield_tests::png_bytes(&solid(color(f)))).unwrap();}
+    let echo=[19,203,112,255];std::fs::write(dir.join("echo_shard.png"),end_portal_starfield_tests::png_bytes(&solid(echo))).unwrap();
+    let pack=load_from_path(&root).unwrap();
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=64*64*4;
+    for f in 0..32u8{
+        let(tile,x,y)=r::frame_cell(f);let page=pack.tile(tile).unwrap();let expected=color((f+16)%32);
+        for dy in 0..20{for dx in 0..20{assert_eq!(page.pixel(x+dx-2,y+dy-2),expected);}}
+        assert_eq!(&atlas[tile as usize*n..(tile as usize+1)*n],page.rgba.as_slice());
+        assert_eq!(pack.common_recovery_sprite(f).unwrap().rects[0].color,expected);
+    }
+    assert_eq!(pack.item_icon(r::ECHO_NAME).unwrap().pixel(0,0),echo);
+    assert_eq!(pack.drop_icons.iter().filter(|(i,_)|*i==r::COMPASS).count(),1);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==r::ECHO).unwrap().1.pixel(0,0),echo);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    for id in [r::COMPASS,r::ECHO]{assert!(!hand.itens[&id].malha.is_empty());assert!(hand.drop_layers.contains_key(&id));}
+    std::fs::remove_file(dir.join("recovery_compass_31.png")).unwrap();
+    let missing=load_from_path(&root).unwrap();for f in 0..32u8{
+        let (tile,x,y)=r::frame_cell(f);assert_eq!(missing.tile(tile).unwrap().pixel(x+7,y+7),r::fallback_frame(f).pixel(7,7));
+    }
+    println!("RECOVERY_COMMON_LOCAL_ART_OK frames=32 all_texels_and_gutters=12800 hud=32 held=2 drop=2 partial_fallback=1");
 }

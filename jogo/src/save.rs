@@ -375,6 +375,7 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-recovery-common-items")] if version==recovery_common_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1263,6 +1264,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
+    #[cfg(feature="qa-recovery-common-items")]
+    let out=recovery_common_profile::wrap(out,world,player,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3518,6 +3521,8 @@ impl<'a> Reader<'a> {
             let allowed=crate::recovery_qa::private_read();
             #[cfg(not(feature="qa-recovery-compass-runtime"))]
             let allowed=false;
+            #[cfg(feature="qa-recovery-common-items")]
+            let allowed=allowed||crate::recovery_common::private_read();
             if !allowed{return Err(SaveError::CorruptChunk);}
         }
         if item.0==3800{
@@ -3712,7 +3717,11 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     apply_villager_inventory(&mut loaded,payload,allow_breed_food)?;
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
+#[cfg(feature="qa-recovery-common-items")]
+mod recovery_common_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-recovery-common-items")]
+    if save_version_of(data)==Some(recovery_common_profile::VERSION){return recovery_common_profile::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
     // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
@@ -7271,7 +7280,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::RECOVERY_COMMON_EXTRA); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7279,9 +7288,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::RECOVERY_COMMON_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::RECOVERY_COMMON_EXTRA); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -8883,6 +8892,11 @@ mod recovery_compass_g37_codec_test {
             let candidate=std::fs::read(path).unwrap();
             assert!(game_from_bytes(&candidate).is_err());
             println!("RECOVERY_ORDINARY_QA_REFUSED=1");
+        }
+        #[cfg(not(feature="qa-recovery-common-items"))]
+        if let Some(path)=std::env::var_os("TECHCRAFT_COMMON_RECOVERY_ITEMS_OUT"){
+            let candidate=std::fs::read(path).unwrap();assert!(game_from_bytes(&candidate).is_err());
+            println!("RECOVERY_COMMON_ITEMS_FEATURE_OFF_REFUSED=1");
         }
         println!("RECOVERY_LEGACY_SHA={} bytes={}",crate::updater::sha256_hex(&bytes),bytes.len());
     }

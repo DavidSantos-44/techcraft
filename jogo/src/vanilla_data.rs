@@ -899,6 +899,10 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("escudo", &["item.minecraft.shield"]),
     ("barco de carvalho", &["item.minecraft.oak_boat"]),
     ("bussola", &["item.minecraft.compass"]),
+    #[cfg(feature="qa-recovery-common-items")]
+    ("bussola de recuperacao", &["item.minecraft.recovery_compass"]),
+    #[cfg(feature="qa-recovery-common-items")]
+    ("fragmento de eco", &["item.minecraft.echo_shard"]),
     ("ensopado de cogumelos", &["item.minecraft.mushroom_stew"]),
     ("ensopado de coelho",&["item.minecraft.rabbit_stew"]),
     ("torta de abobora",&["item.minecraft.pumpkin_pie"]),

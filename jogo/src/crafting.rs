@@ -1245,6 +1245,8 @@ pub fn recipes() -> Vec<Recipe> {
             }
         }
     }
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary(){result.push(crate::recovery_common::recipe());}
     result
 }
 

@@ -128,6 +128,8 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         | ITEM_SPYGLASS
         | ITEM_OAK_BOAT | ITEM_MINECART | ITEM_RAIL | ITEM_POWERED_RAIL | ITEM_DETECTOR_RAIL
         | ITEM_ACTIVATOR_RAIL | ITEM_ENDER_PEARL | ITEM_EYE_OF_ENDER);
+    #[cfg(feature="qa-recovery-common-items")]
+    let utility=utility||id==crate::recovery_common::COMPASS;
     let combat = crate::tipped_arrow::definition(id).is_some() || def.armor.is_some() || def.tool.is_some_and(|t| matches!(t.kind, ToolKind::Sword | ToolKind::Axe))
         || matches!(id, ITEM_BOW | ITEM_ARROW | ITEM_SHIELD | ITEM_LEATHER_HORSE_ARMOR
         | ITEM_IRON_HORSE_ARMOR | ITEM_GOLDEN_HORSE_ARMOR | ITEM_DIAMOND_HORSE_ARMOR | ITEM_WOLF_ARMOR

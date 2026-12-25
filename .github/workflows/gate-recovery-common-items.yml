@@ -1,0 +1,43 @@
+name: Ordinary recovery compass items and local visual gate
+on:
+  push:
+    branches: ['dot/qa-recovery-common-items']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: recovery-common-items
+      - name: Actual ordinary interaction and exact native carrier/art
+        run: |
+          export TECHCRAFT_COMMON_RECOVERY_ITEMS_OUT="$RUNNER_TEMP/recovery-native-items.dvxl"
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --lib recovery_common_items -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --lib decoracao_animais_mixed_envelopes_all_twenty_four -- --nocapture
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --lib local_log_end_grain_scope_and_prefix -- --nocapture
+          cargo test --locked --features main-consolidada,qa-recovery-common-items --lib common_recovery_atlas_prefix_cross_profile -- --nocapture | tee "$RUNNER_TEMP/recovery-atlas-candidate.log"
+          cargo test --locked --features main-consolidada --lib common_recovery_atlas_prefix_cross_profile -- --nocapture | tee "$RUNNER_TEMP/recovery-atlas-baseline.log"
+          diff <(grep 'RECOVERY_ATLAS_PREFIX=' "$RUNNER_TEMP/recovery-atlas-candidate.log") <(grep 'RECOVERY_ATLAS_PREFIX=' "$RUNNER_TEMP/recovery-atlas-baseline.log")
+          cargo check --locked --features main-consolidada,qa-recovery-common-items --bin jogo-voxel-david
+          cargo test --locked --no-default-features --lib g37_recovery_compass_legacy_bytes -- --nocapture

@@ -331,6 +331,12 @@ fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
 /// (ícone do dot/máquina/padrão procedural do HUD), senão o tile do
 /// item recortado do atlas já montado.
 fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> [[u8; 4]; 256] {
+    #[cfg(feature="qa-recovery-common-items")]
+    if crate::recovery_common::ordinary()&&crate::recovery_common::reserved(def.id){
+        let fallback=||if def.id==crate::recovery_common::COMPASS{crate::recovery_common::fallback_frame(0)}else{crate::recovery_common::fallback_echo()};
+        let image=pack.and_then(|p|p.item_icon(def.name)).cloned().unwrap_or_else(fallback);
+        return std::array::from_fn(|i|image.pixel((i%16)as u32,(i/16)as u32));
+    }
     // A carcaça da bússola usa a máscara do mesmo atlas dos frames
     // animados; a geometria não muda com a direção.
     if def.id != crate::item::ITEM_COMPASS {

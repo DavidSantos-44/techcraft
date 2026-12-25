@@ -995,6 +995,9 @@ pub const TILE_PORTA_FERRO_TOPO:u16=TILE_PORTA_FERRO+1;
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
 /// 1300 no perfil padrão (+2 porta de ferro); jukebox +21, atlas separado de lobos -16.
+pub const RECOVERY_COMMON_EXTRA:u32=if cfg!(feature="qa-recovery-common-items"){5}else{0};
+#[cfg(feature="qa-recovery-common-items")]
+pub const TILE_RECOVERY_COMMON_FIRST:u16=ATLAS_LAYERS as u16+if cfg!(feature="qa-tridente"){9}else if cfg!(feature="qa-masmorra"){8}else{0};
 pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32;
 const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
@@ -1019,7 +1022,7 @@ pub fn atlas_layers()->u32{
     {extra+=crate::chiseled_bookshelf_runtime::extra_layers();}
     #[cfg(feature="qa-composter-runtime")]
     {extra+=crate::composter_runtime::extra_layers();}
-    ATLAS_LAYERS+extra
+    ATLAS_LAYERS+extra+RECOVERY_COMMON_EXTRA
 }
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
@@ -7486,6 +7489,8 @@ pub fn generate_atlas() -> Vec<u8> {
         out.resize(((ATLAS_LAYERS+8)*TILE_SIZE*TILE_SIZE*4) as usize,0);
         crate::tridente::textura(&mut out,TILE_SIZE);
     }
+    #[cfg(feature="qa-recovery-common-items")]
+    crate::recovery_common::append_fallback(&mut out);
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
     #[cfg(feature="qa-recovery-compass-runtime")]
@@ -7757,4 +7762,14 @@ mod mip_chain_tests {
                 "o upload nao pode realocar temporarios por camada");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn common_recovery_atlas_prefix_cross_profile(){
+    let bytes=generate_atlas();
+    let layers=ATLAS_LAYERS+qa_atlas_extra();
+    let prefix=layers as usize*(TILE_SIZE as usize).pow(2)*4;
+    assert_eq!(bytes.len(),prefix+RECOVERY_COMMON_EXTRA as usize*(TILE_SIZE as usize).pow(2)*4);
+    println!("RECOVERY_ATLAS_PREFIX={} layers={}",crate::updater::sha256_hex(&bytes[..prefix]),layers);
 }

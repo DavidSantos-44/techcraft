@@ -1136,7 +1136,7 @@ mod tests {
         // Tiles só no fim: 991 até o monumento + 12 das estruturas
         // menores (991..=1002) + 6 da mansão (1003..=1008: tábuas,
         // totem, 3 folhas de entidade, presas) = 1009.
-        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::RECOVERY_COMMON_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
         assert_eq!(crate::texture::TILE_DARK_OAK_PLANKS_MANSION, crate::texture::TILE_MINOR_LAST + 1);
         assert_eq!(crate::texture::TILE_MANSION_LAST, (1008+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     }
