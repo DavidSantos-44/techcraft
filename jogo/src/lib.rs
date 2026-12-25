@@ -110,6 +110,8 @@ mod end_blended_java_qa;
 mod end_city_java_position_qa;
 #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
 mod end_gateway_java_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod end_chorus_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;
