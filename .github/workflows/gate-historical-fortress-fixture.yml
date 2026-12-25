@@ -1,0 +1,59 @@
+name: Historical G25 fortress migration witness
+on:
+  push:
+    branches: ['dot/qa-historical-fortress-fixture']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c7060e03e8890ba90afc14c85c8cdd3e08bd93db
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate synthetic save using exact historical encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c7060e03e8890ba90afc14c85c8cdd3e08bd93db
+          cat > jogo/examples/dot_generate_historical_fortress.rs <<'RS'
+          use jogo_voxel::{block::{AIR,STONE,IRON_BLOCK,STONE_BRICKS,FINAL_FRAME},chunk::{ChunkPos,WORLD_HEIGHT},endgame::{stronghold_centers,final_frame_positions,stronghold_prefilled_eyes,final_portal_eye_count,insert_eye},math::IVec3,save::{world_from_bytes,world_to_bytes},world::World};
+          fn main(){
+              let c=stronghold_centers(7)[0];
+              let cp=ChunkPos::from_world(c.x,c.z);
+              let mut w=World::new(7);
+              w.generate_area(cp,1);
+              assert_eq!(w.get_block(c+IVec3::new(7,1,0)),STONE_BRICKS);
+              let f=final_frame_positions(c).into_iter().find(|&p|w.get_block(p)==FINAL_FRAME).unwrap();
+              insert_eye(&mut w,f).unwrap();
+              w.set_block(c+IVec3::new(5,1,5),IRON_BLOCK);
+              for dz in -1..=1 {for dx in -1..=1{
+                  let (x,z)=cp.offset(dx,dz).origin();
+                  let p=IVec3::new(x,WORLD_HEIGHT-1,z);
+                  let old=w.get_block(p);
+                  w.set_block_quiet(p,if old==AIR{STONE}else{AIR});w.set_block_quiet(p,old);
+              }}
+              let bytes=world_to_bytes(&w);
+              let reopened=world_from_bytes(&bytes).unwrap();
+              assert_eq!(reopened.get_block(c+IVec3::new(5,1,5)),IRON_BLOCK);
+              assert_eq!(reopened.get_block(c+IVec3::new(7,1,0)),STONE_BRICKS);
+              assert_eq!(final_portal_eye_count(&reopened,c),stronghold_prefilled_eyes(7,c).len()+1);
+              assert_eq!(reopened.chunks().filter(|c|c.edited).count(),9);
+              let path=std::env::args_os().nth(1).unwrap();std::fs::write(path,&bytes).unwrap();
+              println!("HISTORICAL_FORTRESS_OK chunks=9 bytes={}",bytes.len());
+          }
+          RS
+          cd jogo
+          CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 cargo run --locked --no-default-features --example dot_generate_historical_fortress -- "${RUNNER_TEMP}/fortaleza_c7060e03.dvxl"
+          cd "${RUNNER_TEMP}"
+          sha256sum fortaleza_c7060e03.dvxl
+          gzip -nc fortaleza_c7060e03.dvxl | base64 -w 1000 | sed 's/^/FIXTURE_B64 /'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-fortress-c7060e03
+          path: ${{ runner.temp }}/fortaleza_c7060e03.dvxl
+          if-no-files-found: error
+          retention-days: 14
