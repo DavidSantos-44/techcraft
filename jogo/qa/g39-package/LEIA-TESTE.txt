@@ -22,8 +22,11 @@ NOVIDADES OPCIONAIS (se ainda não aprovou):
    menu: selecione a oferta, teste os slots de pagamento e retirada/estoque.
    QA lhama trela: três trelas, fixe e solte, salve/reabra, confira consumo.
 3. Cortador: faça com 1 ferro + 3 pedras, corte pedra em tijolos e salve.
-4. Bússola de recuperação: fabrique com bússola + 8 fragmentos, morra
-   dentro da sala descartável, confira direção do último local e reabra.
+4. Bússola de recuperação: fabrique com bússola + 8 fragmentos. Antes
+   de morrer, guarde uma bússola reserva no baú perto do respawn (ou
+   pegue uma no Criativo depois de morrer). Ela gira aleatoriamente
+   sem morte registrada ou em outra dimensão; na dimensão da morte
+   aponta para o último local. Salve e reabra para conferir o alvo.
 5. Estante entalhada: compare quatro orientações, coloque/remova livros,
    fabricação 6 tábuas+3 lajes, coloque nos quatro pisos indicados, quebre
    com mão vazia/machado de ferro simples ou Silk Touch 1, veja comparador,

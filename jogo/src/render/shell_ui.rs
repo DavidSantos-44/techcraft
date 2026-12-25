@@ -2959,7 +2959,9 @@ mod recovery_compass_playable_test {
             app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
             app.creative_click(true);
             assert_eq!(app.cursor_stack.unwrap().item,qa::COMPASS);
-            assert_eq!(app.slot_view(app.cursor_stack).tile,32); // static local icon, no fake spin
+            assert!(app.slot_view(app.cursor_stack).tile<32);
+            let spin=(0..80).map(|t|{app.compass_time=t as f64/20.;app.slot_view(app.cursor_stack).tile}).collect::<std::collections::HashSet<_>>();
+            assert!(spin.len()>8); // same client frame path as the actual icon
             app.cursor_stack=None; // creative discard during fixture setup
             app.creative_search=qa::ECHO_NAME.into();app.creative_click(false);
             assert_eq!(app.cursor_stack.unwrap().item,qa::ECHO);
@@ -3001,8 +3003,12 @@ mod recovery_compass_playable_test {
             let usual=app.slot_view(Some(normal));assert_eq!(usual.name,None);
             app.screen=ShellScreen::Playing;
             app.swap_to_dimension(Dimension::Infernal);
-            assert_eq!(app.slot_view(icon).tile,32);
-            assert!(crate::hud::compass_inventory_sprite(app.slot_view(icon),&scope.pack).is_none());
+            let spin_view=app.slot_view(icon);
+            assert!(spin_view.tile<32);
+            assert!(std::ptr::eq(crate::hud::compass_inventory_sprite(spin_view,&scope.pack).unwrap(),
+                scope.pack.recovery_compass_sprite(spin_view.tile as u8).unwrap()));
+            let frames=(0..160).map(|t|{app.compass_time=t as f64/20.;app.slot_view(icon).tile}).collect::<std::collections::HashSet<_>>();
+            assert!(frames.len()>12);
             app.swap_to_dimension(Dimension::Overworld);
             assert!(app.save_game(), "{}",app.error_message);
             qa_save=std::fs::read(&entry.save_path).unwrap();
@@ -3105,7 +3111,7 @@ pub fn recovery_process_proof()->Result<(),String>{
     a.open_ui(2,2);a.switch_creative_tab(crate::hud::CreativeTab::Search,false);
     a.creative_search=qa::COMPASS_NAME.into();
     let rect=creative_layout(a.aspect()).catalog[0];a.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
-    a.creative_click(true);assert_eq!(a.cursor_stack.unwrap().item,qa::COMPASS);assert_eq!(a.slot_view(a.cursor_stack).tile,32);
+    a.creative_click(true);assert_eq!(a.cursor_stack.unwrap().item,qa::COMPASS);assert!(a.slot_view(a.cursor_stack).tile<32);
     a.cursor_stack=None; // deliberate creative setup, not recipe output
     a.creative_search=qa::ECHO_NAME.into();a.creative_click(false);assert_eq!(a.cursor_stack.unwrap().count,64);assert_eq!(a.cursor_stack.unwrap().item,qa::ECHO);
     a.close_ui();a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Survival);
@@ -3142,14 +3148,16 @@ pub fn recovery_process_proof()->Result<(),String>{
     a.respawn_player();
     let icon=Some(ItemStack::new(&a.items,qa::COMPASS,1));a.player.yaw=0.;a.player.pos=Vec3::new(3.5,150.,11.5);
     assert_eq!(a.slot_view(icon).tile,8);
-    // An unavailable target remains explicitly static, not fake Java wobble.
-    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.slot_view(icon).tile,32);
+    // Actual UI uses bounded random spin only when the target is unavailable.
+    a.swap_to_dimension(Dimension::Infernal);
+    let spins=(0..160).map(|t|{a.compass_time=t as f64/20.;a.slot_view(icon).tile}).collect::<std::collections::HashSet<_>>();
+    assert!(spins.len()>12&&spins.iter().all(|&f|f<32));assert_eq!(a.survival.last_death,death);
     a.swap_to_dimension(Dimension::Overworld);
     a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);reopen(&mut a)?;
     assert_eq!(a.survival.last_death,death);
     assert_eq!(a.drops.iter().filter(|d|d.stack.item==qa::COMPASS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
     assert!(a.save_game());
-    println!("RECOVERY_R_PROCESS_OK creative=2 craft_clicks=9 recipe=1 echo_used=8 layers={layers} native_reopens=2 death=1 drop=1 same_dim=1 wrong_dim_static=1 outside_refused=1 create_refused=1");
+    println!("RECOVERY_R_PROCESS_OK creative=2 craft_clicks=9 recipe=1 echo_used=8 layers={layers} native_reopens=2 death=1 drop=1 same_dim=1 wrong_dim_spin=1 outside_refused=1 create_refused=1");
     Ok(())
 }
 

@@ -14717,9 +14717,9 @@ impl App {
     }
 
     #[cfg(feature="qa-recovery-compass-runtime")]
-    fn recovery_display_frame(&self)->Option<u8>{
+    fn recovery_display_frame(&self)->u8{
         let (sy,cy)=self.player.yaw.sin_cos();
-        crate::compass::recovery_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy))
+        crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy),self.base_seed,(self.compass_time*20.)as u64)
     }
     fn compass_display_frame(&self) -> u8 {
         if let Some(frame) = self.compass_frame.get() { return frame; }
@@ -14740,7 +14740,7 @@ impl App {
                 #[cfg(feature="qa-recovery-compass-runtime")]
                 if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
                     return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
-                        tile:u16::from(self.recovery_display_frame().unwrap_or(32)),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        tile:u16::from(self.recovery_display_frame()),name:Some(crate::recovery_qa::COMPASS_NAME),
                         custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
                 }
                 if stack.item == crate::item::ITEM_COMPASS {
@@ -15001,7 +15001,7 @@ impl App {
                     };
                     #[cfg(feature="qa-recovery-compass-runtime")]
                     let recovery_frame=(crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado())
-                        .then(||self.recovery_display_frame().unwrap_or(0));
+                        .then(||self.recovery_display_frame());
                     #[cfg(feature="qa-recovery-compass-runtime")]
                     let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
                     let p = pose(cat);
@@ -15099,7 +15099,7 @@ impl App {
             };
             #[cfg(feature="qa-recovery-compass-runtime")]
             let recovery_frame=(crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS)
-                .then(||self.recovery_display_frame().unwrap_or(0));
+                .then(||self.recovery_display_frame());
             #[cfg(feature="qa-recovery-compass-runtime")]
             let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
             for quad in &sprite.malha {

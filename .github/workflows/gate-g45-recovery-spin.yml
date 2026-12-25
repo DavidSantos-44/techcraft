@@ -1,0 +1,45 @@
+name: G45 recovery compass unavailable-target visual spin
+on:
+  push:
+    branches: ['dot/qa-g45-recovery-spin']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Client compass frame and native R scope
+        run: |
+          $f='render,qa-recovery-compass-runtime,qa-local-log-ends'
+          $rows=@(cargo test --locked --no-default-features --features $f --lib recovery -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_VISUAL_SPIN_OK stable_tick=1 distinct_dimension=1 smooth=1 same_dimension_bearing=1 absent_target_persist_none=1')){throw 'visual spin failed'}
+          cargo build --locked --no-default-features --features $f --bin jogo-voxel-david --example qa_recovery_scene
+          if($LASTEXITCODE -ne 0){throw 'R build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python ../qa-trabalho/integracao/recovery_g40_process.py "target/debug/jogo-voxel-david$ext" "target/debug/examples/qa_recovery_scene$ext");$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'wrong_dim_spin=1') -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK')){throw 'native R spin failed'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'feature off failed'}
