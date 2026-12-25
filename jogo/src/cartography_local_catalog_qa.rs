@@ -169,6 +169,7 @@ impl Catalog{
         for icon in &self.icons{planes.push((out.len()/STRIDE)as u32);out.extend(icon.image.scaled_nearest(64,64).rgba);}
         Ok((out,planes))
     }
+    pub(crate) fn backgrounds(&self)->(&Image,&Image){(&self.background,&self.checker)}
     pub(crate) fn held_inputs<'a>(&'a self,maps:&MapStore,id:MapId)->Result<(&'a Image,&'a Image,Vec<u8>),String>{
         let mut raster=vec![0;crate::cartography_raster_rgba::RGBA_BYTES];
         crate::cartography_raster_rgba::convert_map(maps,id,&mut raster).map_err(|e|format!("{e:?}"))?;

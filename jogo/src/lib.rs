@@ -332,3 +332,6 @@ pub mod cartography_raster_tick;
 
 #[cfg(feature="qa-cartography-core")]
 pub mod cartography_raster_rgba;
+
+#[cfg(all(test,feature="qa-cartography-item-carrier"))]
+mod cartography_raster_surface_qa;
