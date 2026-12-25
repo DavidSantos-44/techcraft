@@ -31,7 +31,7 @@ pub struct Session {
     pub progress:Progress,
     last_inventory:[Option<crate::item::ItemStack>;crate::advancement::PLAYER_INVENTORY_SLOTS],
     inventory_acc:f32,
-    strongholds:[crate::math::IVec3;3],
+    strongholds:[crate::math::IVec3;18],
     last_location:Option<(crate::dimension::Dimension,crate::math::IVec3,bool)>,
 }
 impl Session{
@@ -42,7 +42,7 @@ impl Session{
         let game=crate::save::game_from_bytes(&base)?;
         let player=game.player.as_ref().ok_or(SaveError::CorruptChunk)?;
         let last_inventory=crate::advancement::InventorySnapshot::player_slots(&player.survival);
-        let strongholds=crate::endgame::stronghold_centers(game.base_seed);
+        let strongholds=crate::endgame::fortaleza::centros(game.base_seed);
         Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress,last_inventory,inventory_acc:0.,strongholds,last_location:None},game))
     }
     /// Detecta mudanças incluindo esvaziar e equipamento, a 20 Hz.

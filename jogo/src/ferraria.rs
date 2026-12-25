@@ -517,7 +517,7 @@ mod tests {
             assert!(reg.get(ItemId(id)).is_some(), "item {id} não registrado");
         }
         let blocks = crate::block::BlockRegistry::new();
-        assert_eq!(blocks.len(), crate::cerco::BLOCO_SINO.0 as usize + 1); // ate 3600 (cerco; fauna 3500; ferraria até 2103)
+        assert_eq!(blocks.len(), crate::endgame::fortaleza::porta(true,true).0 as usize + 1); // ate 3600 (cerco; fauna 3500; ferraria até 2103)
         assert_eq!(blocks.get(SMITHING_TABLE).name, "mesa de ferraria");
         assert_eq!(blocks.get(ANCIENT_DEBRIS).name, "detritos antigos");
     }

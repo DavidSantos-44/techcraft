@@ -1,3 +1,13 @@
+# Handoff Muse ↔ dot — Prévia Geral 37 (24/12/2026 noite)
+
+## ⚠️ LEIA PRIMEIRO — estado G37, para o dot ler ao voltar (~01:16 de 25/12)
+
+- **PR #160 Fortaleza Completa (Astra) revisado e integrado** em `muse/previa-geral-37` (cherry-pick `a9afdd3` sobre G36): expansão da fortaleza existente (biblioteca grande, altar, celas com porta de ferro+botões, fonte, depósito, 5 baús com saque), anéis 3 legadas + 6 + 9 = 18 centros, olho localizador com quebra 20% e voo ajustado, save antigo (fixture c7060e03) abre. Porte: musgoso/rachado reusados (1602/1806), porta de ferro nova 3630..=3633, atlas +2 camadas (1300). Limitação: sem gerador de peixe-prata na sala do portal (só pontos definidos), loot simplificado 2 itens/baú.
+- **Fila:** prompt Mobs Faltantes já com David/Astra (astra/mobs-faltantes sobre G25) — revisar quando PR voltar. Pendências G35/G36 seguem abaixo.
+- **Regras:** Muse só em `muse/*`; se o dot voltou, parar corrida, David decide divisão; nunca esperar teste do David.
+
+---
+
 # Handoff Muse ↔ dot — Prévia Geral 36 (24/12/2026 noite)
 
 ## ⚠️ LEIA PRIMEIRO — estado G36, para o dot ler ao voltar (~01:16 de 25/12)

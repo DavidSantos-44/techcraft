@@ -11,7 +11,7 @@
 //! outro jogo/mod — só as mecânicas gerais do gênero.
 
 use crate::block::{
-    is_final_frame, BlockId, AIR, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM,
+    is_final_frame, BlockId, AIR, BLAZE_SPAWNER, CHEST, CHORUS_FLOWER, CHORUS_STEM,
     DRAGON_EGG, FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, GLOWSTONE,
     INFERNAL_BRICKS, LAVA, NETHER_WART_1, NETHER_WART_2, NETHER_WART_3, OBSIDIAN,
     SOUL_SAND, STONE_BRICKS, VOID_STONE,
@@ -87,7 +87,7 @@ fn angle_for(seed: u64, salt: u64, index: u64) -> f32 {
 
 // ---- fortaleza subterrânea (dimensão principal) ----
 
-/// Centros das 3 fortalezas da seed base: anéis raros a ~720/840/960
+/// Centros das 3 fortalezas legadas da seed base: anéis raros a ~720/840/960
 /// blocos da origem, ângulo determinístico por seed. Y é o piso da sala
 /// do portal (bem abaixo da superfície: o olho/F3 apontam o XZ e o
 /// jogador cava para baixo).
@@ -105,9 +105,11 @@ pub fn stronghold_centers(base_seed: u64) -> [IVec3; 3] {
     out
 }
 
+pub mod fortaleza;
+
 /// Fortaleza mais perto de uma posição (centro, distância horizontal).
 pub fn nearest_stronghold(base_seed: u64, pos: Vec3) -> (IVec3, f32) {
-    stronghold_centers(base_seed)
+    fortaleza::centros(base_seed)
         .into_iter()
         .map(|c| {
             let dx = c.x as f32 + 0.5 - pos.x;
@@ -115,7 +117,7 @@ pub fn nearest_stronghold(base_seed: u64, pos: Vec3) -> (IVec3, f32) {
             (c, (dx * dx + dz * dz).sqrt())
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .expect("sempre há 3 fortalezas")
+        .expect("sempre há fortalezas")
 }
 
 /// Posições da moldura do portal final ao redor do centro (anel 5×5
@@ -166,9 +168,8 @@ pub fn stronghold_prefilled_eyes(base_seed: u64, center: IVec3) -> Vec<IVec3> {
 }
 
 /// Carimbo determinístico da fortaleza em coordenadas de mundo:
-/// sala do portal (13×7×13 de tijolos de pedra), plataforma elevada
-/// com lava embaixo do portal, 4 corredores e uma salinha com
-/// estantes/baú. A geração filtra só a parte que cai no chunk novo.
+/// sala do portal (15×7×15 de tijolos de pedra), plataforma elevada
+/// com lava embaixo do portal e quatro alas interligadas. A geração filtra só a parte que cai no chunk novo.
 pub fn stronghold_placements(base_seed: u64, center: IVec3) -> Vec<(IVec3, BlockId)> {
     let mut out: Vec<(IVec3, BlockId)> = Vec::new();
     let mut put = |x: i32, y: i32, z: i32, id: BlockId| {
@@ -183,46 +184,9 @@ pub fn stronghold_placements(base_seed: u64, center: IVec3) -> Vec<(IVec3, Block
             }
         }
     }
-    // Corredores nos 4 sentidos (largura 3, altura 3, comprimento 10).
-    for (dir_x, dir_z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-        for step in 8..=17 {
-            for side in -1..=1i32 {
-                for dy in 0..=4i32 {
-                    let shell = side.abs() == 1 || dy == 0 || dy == 4;
-                    let (x, z) = if dir_x != 0 {
-                        (dir_x * step, side)
-                    } else {
-                        (side, dir_z * step)
-                    };
-                    put(x, dy, z, if shell { STONE_BRICKS } else { AIR });
-                }
-            }
-        }
-        // Salinha no fim de cada corredor.
-        let (ex, ez) = (dir_x * 20, dir_z * 20);
-        for dz in -3..=3i32 {
-            for dx in -3..=3i32 {
-                for dy in 0..=4i32 {
-                    let shell = dx.abs() == 3 || dz.abs() == 3 || dy == 0 || dy == 4;
-                    put(ex + dx, dy, ez + dz, if shell { STONE_BRICKS } else { AIR });
-                }
-            }
-        }
-    }
-    // Biblioteca/baú numa salinha (leste), baú de corredor nas
-    // outras três salinhas e pedra luminosa no teto delas. O
-    // saque de cada baú entra uma vez só (fortalezas.rs).
-    put(20, 1, -2, BOOKSHELF);
-    put(20, 1, 2, BOOKSHELF);
-    put(21, 1, 0, CHEST);
-    put(-22, 1, -2, CHEST);
-    put(2, 1, -22, CHEST);
-    put(-2, 1, 22, CHEST);
-    put(-20, 3, 0, GLOWSTONE);
-    put(0, 3, 20, GLOWSTONE);
-    put(0, 3, -20, GLOWSTONE);
-    // Baú do altar no canto da sala do portal.
-    put(-6, 1, 6, CHEST);
+    // Os corredores reabrem os quatro vãos na casca.
+    fortaleza::ampliar(base_seed,center,&mut out);
+    let mut put = |x,y,z,id|out.push((center+IVec3::new(x,y,z),id));
     // Plataforma do portal: lava embaixo do centro, degrau de tijolos
     // ao redor e a moldura de 12 (algumas já com olho).
     for dz in -2..=2i32 {
@@ -255,18 +219,16 @@ pub(crate) fn stronghold_piece_contains(center:IVec3,pos:IVec3)->bool{
     let dx=(i64::from(pos.x)-i64::from(center.x)).abs();
     let dz=(i64::from(pos.z)-i64::from(center.z)).abs();
     let dy=i64::from(pos.y)-i64::from(center.y);
-    if !(0..=6).contains(&dy){return false;}
-    if dx<=7&&dz<=7{return true;}
-    if dy>4{return false;}
-    ((8..=17).contains(&dx)&&dz<=1)||((8..=17).contains(&dz)&&dx<=1)
-        ||((17..=23).contains(&dx)&&dz<=3)||((17..=23).contains(&dz)&&dx<=3)
+    ((0..=6).contains(&dy)&&dx<=7&&dz<=7) ||
+        fortaleza::contem(i64::from(pos.x)-i64::from(center.x),dy,i64::from(pos.z)-i64::from(center.z))
 }
 
 /// A caixa da fortaleza cruza este chunk? (pré-checagem barata da
-/// geração: centro ±24 blocos).
+/// geração: centro ±28 blocos).
 pub fn stronghold_intersects_chunk(center: IVec3, chunk_origin: (i32, i32)) -> bool {
     let (ox, oz) = chunk_origin;
-    center.x + 24 >= ox && center.x - 24 < ox + 16 && center.z + 24 >= oz && center.z - 24 < oz + 16
+    let r=fortaleza::RAIO;
+    center.x+r>=ox && center.x-r<ox+16 && center.z+r>=oz && center.z-r<oz+16
 }
 
 /// Centro do portal a partir de uma moldura clicada, se o anel ao
@@ -338,7 +300,7 @@ pub fn locator_hint(from: Vec3, target: IVec3) -> String {
     let dz = target.z as f32 + 0.5 - from.z;
     let dist = (dx * dx + dz * dz).sqrt();
     let dir = if dist < 8.0 {
-        "AQUI - CAVE PARA BAIXO"
+        if from.y > target.y as f32 + 6. {"AQUI - CAVE PARA BAIXO"} else if from.y < target.y as f32 {"AQUI - SUBA"} else {"AQUI - PROCURE A MOLDURA"}
     } else {
         // 8 rumos: norte = -Z, leste = +X (convenção do jogo).
         let angle = dz.atan2(dx);
@@ -1179,6 +1141,8 @@ fn step_projectile_inner(
         }
         let cell = projectile.pos.block_pos();
         if world.is_solid(cell) {
+            // O item recuperável fica no lado livre do impacto.
+            if projectile.kind==ProjectileKind::Eye {projectile.pos=projectile.pos-delta;}
             return ProjectileEvent::HitBlock;
         }
     }
@@ -1186,13 +1150,13 @@ fn step_projectile_inner(
 }
 
 /// Velocidade inicial do olho jogado: sobe e voa na direção horizontal
-/// da fortaleza (perto dela, sobe quase reto = "é aqui embaixo").
+/// da fortaleza. Perto do alvo aponta para a altura da moldura.
 pub fn eye_throw_velocity(from: Vec3, target: IVec3) -> Vec3 {
     let dx = target.x as f32 + 0.5 - from.x;
     let dz = target.z as f32 + 0.5 - from.z;
     let dist = (dx * dx + dz * dz).sqrt();
     if dist < 16.0 {
-        Vec3::new(dx * 0.08, 8.0, dz * 0.08)
+        Vec3::new(dx / 3.5, (target.y as f32 + 2. - from.y).clamp(-8.,8.), dz / 3.5)
     } else {
         Vec3::new(dx / dist * 11.0, 7.0, dz / dist * 11.0)
     }

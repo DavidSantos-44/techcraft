@@ -79,13 +79,15 @@ impl FortalezaChest {
 /// Baús da fortaleza subterrânea em coordenadas de mundo, na
 /// mesma ordem do carimbo de `endgame::stronghold_placements`.
 pub fn stronghold_chests(center: IVec3) -> [(IVec3, FortalezaChest); 5] {
-    let at = |x: i32, z: i32| IVec3::new(center.x + x, center.y + 1, center.z + z);
+    // Posições do carimbo expandido (endgame::fortaleza::baus);
+    // o depósito sul usa a tabela de corredor.
+    let at = |x: i32, y: i32, z: i32| IVec3::new(center.x + x, center.y + y, center.z + z);
     [
-        (at(21, 0), FortalezaChest::Biblioteca),
-        (at(-22, -2), FortalezaChest::Corredor),
-        (at(2, -22), FortalezaChest::Corredor),
-        (at(-2, 22), FortalezaChest::Corredor),
-        (at(-6, 6), FortalezaChest::Altar),
+        (at(21, 1, 0), FortalezaChest::Biblioteca),
+        (at(25, 1, 4), FortalezaChest::Biblioteca),
+        (at(-24, 3, 0), FortalezaChest::Altar),
+        (at(4, 1, 23), FortalezaChest::Corredor),
+        (at(1, 1, -12), FortalezaChest::Corredor),
     ]
 }
 
@@ -304,7 +306,7 @@ fn deliver(
     delivered_now
 }
 
-/// Saque dos baús das 3 fortalezas subterrâneas perto do
+/// Saque dos baús das 18 fortalezas subterrâneas perto do
 /// jogador (seed base, dimensão principal).
 #[allow(clippy::too_many_arguments)]
 pub fn activate_stronghold_chests(
@@ -318,7 +320,7 @@ pub fn activate_stronghold_chests(
     mut chest_changed: impl FnMut(IVec3),
 ) -> usize {
     let mut delivered_now = 0;
-    for center in crate::endgame::stronghold_centers(base_seed) {
+    for center in crate::endgame::fortaleza::centros(base_seed) {
         delivered_now += deliver(
             base_seed,
             &stronghold_chests(center),
@@ -523,7 +525,7 @@ mod tests {
         assert_eq!(ITEM_GOLDEN_SWORD.0, 2404);
         assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET, (1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_FORTALEZAS_LAST, (1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-        assert_eq!(crate::texture::atlas_layers(), (1298+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
     }
 
     #[test]

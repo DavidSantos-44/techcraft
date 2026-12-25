@@ -281,6 +281,7 @@ pub fn door_other_half(world: &World, pos: IVec3) -> Option<IVec3> {
 /// (true = aberta), ou None se não há porta aí.
 pub fn toggle_door(world: &mut World, pos: IVec3) -> Option<bool> {
     let id = world.get_block(pos);
+    if crate::endgame::fortaleza::ferro(id){return None;}
     let (upper, open, facing) = door_info(id)?;
     let powered = crate::block::door_powered(id);
     use crate::block::door_block_like;

@@ -1222,8 +1222,11 @@ impl Redstone {
                 }
             } else if powered != current && (powered ||
                 (door_inputs_resident(world, lower) && door_inputs_resident(world, top))) {
-                world.set_block_quiet(lower, door_block_with_power(false, powered, facing, powered));
-                world.set_block_quiet(top, door_block_with_power(true, powered, facing, powered));
+                let metade=|upper|if crate::endgame::fortaleza::ferro(id){
+                    crate::endgame::fortaleza::porta(upper,powered)
+                }else{door_block_with_power(upper,powered,facing,powered)};
+                world.set_block_quiet(lower, metade(false));
+                world.set_block_quiet(top, metade(true));
                 changed.extend([lower, top]);
             }
             // Porta não emite sinal; reportar as duas posições já

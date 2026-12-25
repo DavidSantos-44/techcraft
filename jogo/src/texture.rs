@@ -983,15 +983,20 @@ pub const TILE_CONDUTOR_LAST:u16=TILE_CONDUTOR_NUCLEO;
 pub const SPECIES_LOG_END_LAYERS:u16=if cfg!(feature="qa-local-log-ends"){2}else{0};
 pub const TILE_JUNGLE_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CONDUTOR_LAST+1}else{TILE_LOG_TOP};
 pub const TILE_ACACIA_LOG_TOP:u16=if cfg!(feature="qa-local-log-ends"){TILE_CONDUTOR_LAST+2}else{TILE_LOG_TOP};
+// Porta de ferro da fortaleza completa (porte PR #160): 2 camadas
+// novas no fim do atlas normal, depois do condutor e dos topos de
+// tronco QA; musgoso/rachado reusam TILE_MOSSY/CRACKED existentes.
+pub const TILE_PORTA_FERRO:u16=TILE_CONDUTOR_LAST+1+SPECIES_LOG_END_LAYERS;
+pub const TILE_PORTA_FERRO_TOPO:u16=TILE_PORTA_FERRO+1;
 /// Camadas do atlas procedural (prefixo legado + teia + faixa das
 /// Câmaras QA + cavernas + bastião + monumento + estruturas
 /// menores + mansão + restantes + mobs novos + arqueologia +
 /// mobs restantes + ferraria + vela/corda + jardim pálido +
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
-/// 1298 no perfil padrão; jukebox +21, atlas separado de lobos -16.
-pub const ATLAS_LAYERS:u32=atlas_anchor(1298) as u32+SPECIES_LOG_END_LAYERS as u32;
-const _:()=assert!(ATLAS_LAYERS==TILE_CONDUTOR_LAST as u32+1+SPECIES_LOG_END_LAYERS as u32);
+/// 1300 no perfil padrão (+2 porta de ferro); jukebox +21, atlas separado de lobos -16.
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7462,6 +7467,9 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
+    // Porta de ferro: fallback procedural (2 camadas no fim do
+    // atlas normal; o pacote local substitui pelos tiles reais).
+    crate::endgame::fortaleza::texturas(&mut out);
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);

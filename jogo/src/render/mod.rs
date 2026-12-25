@@ -6175,12 +6175,10 @@ impl App {
                 }
                 let (target, _) = nearest_stronghold(self.base_seed, self.player.pos);
                 let vel = eye_throw_velocity(self.player.pos, target);
-                self.endgame.projectiles.push(Projectile::new(
-                    ProjectileKind::Eye,
-                    eye + dir * 0.6,
-                    vel,
-                    0.0,
-                ).with_origin(crate::endgame::ProjectileOrigin::Player));
+                let mut olho=Projectile::new(ProjectileKind::Eye,eye+dir*0.6,vel,0.)
+                    .with_origin(crate::endgame::ProjectileOrigin::Player);
+                olho.creative_owner=self.survival.mode.is_creative();
+                self.endgame.projectiles.push(olho);
                 if self.survival.mode == GameMode::Survival {
                     let slot = self.survival.inventory.selected;
                     self.survival.inventory.consume_from(slot, 1);
@@ -12408,8 +12406,11 @@ impl App {
                         }
                     }
                     (ProjectileKind::Eye, _) => {
-                        // Olho cai como item de volta (sem quebrar nesta
-                        // fase contida: localizar não consome o olho).
+                        if projectile.creative_owner{continue;}
+                        if crate::endgame::fortaleza::quebra(self.farm_rng.next() as u64){
+                            self.particles.spawn_burst(projectile.pos,crate::texture::TILE_EYE_OF_ENDER,8,2.,3.,0.6);
+                            continue;
+                        }
                         let stack = ItemStack::new(&self.items, ITEM_EYE_OF_ENDER, 1);
                         self.drops.push(DroppedItem::new(
                             stack,

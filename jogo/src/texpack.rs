@@ -1671,6 +1671,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_GOLD_BLOCK, "block/gold_block"),
     t!(tex::TILE_DIAMOND_BLOCK, "block/diamond_block"),
     t!(tex::TILE_EMERALD_BLOCK, "block/emerald_block"),
+    t!(tex::TILE_PORTA_FERRO, "block/iron_door_bottom"),
+    t!(tex::TILE_PORTA_FERRO_TOPO, "block/iron_door_top"),
     #[cfg(feature="qa-redstone-block")]
     t!(tex::TILE_REDSTONE_BLOCK, "block/redstone_block"),
     tc!(tex::TILE_WITHER_SKELETON, "entity/skeleton/wither_skeleton", WITHER_ARM),
@@ -5406,7 +5408,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1298+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5510,7 +5512,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    assert_eq!(before.len(),prefix+tex::SPECIES_LOG_END_LAYERS as usize*n);
+    assert_eq!(before.len(),prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2)*n); // +2 porta de ferro
     let mut fnv=0xcbf29ce484222325u64;
     for &byte in &before[..prefix] {fnv=(fnv^u64::from(byte)).wrapping_mul(0x100000001b3);}
     assert_eq!(blocks.get(LOG).face_tile(1),tex::TILE_LOG_TOP);

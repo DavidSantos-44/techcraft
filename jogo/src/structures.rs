@@ -766,6 +766,8 @@ pub fn activate_structures_with_chest_events(
             }
         }
     }
+    // Baús da fortaleza completa: entrega única pela via existente
+    // de fortalezas.rs (tabelas de saque), não duplicada aqui.
     for dz in -1..=1 {
         for dx in -1..=1 {
             for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {

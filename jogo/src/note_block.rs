@@ -202,6 +202,9 @@ fn instrument_table()->&'static [Option<Instrument>]{
             for (id,name) in [(c::VEIA,"sculk_vein"),(c::SENSOR,"sculk_sensor"),(c::GRITADOR,"sculk_shrieker"),
                 (c::CATALISADOR,"sculk_catalyst"),(c::VELA,"candle")]{set(id,name);}
         }
+        // Porta de ferro da fortaleza (3630..=3633): Harp, como no
+        // classico; musgoso/rachado ja tem instrumento pelo nome.
+        for n in 3630..=3633 {table[n]=Some(Instrument::Harp);}
         table
     })
 }

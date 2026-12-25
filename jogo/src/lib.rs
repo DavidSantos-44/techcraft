@@ -228,7 +228,7 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
         world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
     let blocks=BlockRegistry::new();let items=ItemRegistry::new();
-    assert_eq!(blocks.len(),3621); // +condutor 3620
+    assert_eq!(blocks.len(),3634); // +porta de ferro 3630..=3633
     for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700));
     assert!(!crate::vanilla_model::needed_blockstates().contains(&"stonecutter"));
@@ -239,7 +239,7 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     let pos=Vec3::new(4.5,151.,4.5);let player=PlayerSave::new(pos,0.,0.,pos,survival);
     let bytes=save::game_to_bytes(&world,Some(&player),&std::collections::HashMap::new());
     assert!(save::game_from_bytes(&bytes).is_ok());
-    println!("STONECUTTER_PREALLOCATION_OK registry=3621 block_free=4 item_free=1 atlas_layers={} atlas_sha={} legacy_sha={}",
+    println!("STONECUTTER_PREALLOCATION_OK registry=3634 block_free=4 item_free=1 atlas_layers={} atlas_sha={} legacy_sha={}",
         crate::texture::atlas_layers(),crate::updater::sha256_hex(&atlas),crate::updater::sha256_hex(&bytes));
 }
 

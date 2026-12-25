@@ -544,6 +544,7 @@ pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
 }
 
 pub fn door_powered(id: BlockId) -> bool {
+    if matches!(id.0,3632..=3633){return true;}
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
 }
 
@@ -1276,6 +1277,7 @@ pub fn bed_block(head: bool, facing: u8) -> BlockId {
 
 /// Porta: (metade de cima?, aberta?, direção).
 pub fn door_info(id: BlockId) -> Option<(bool, bool, u8)> {
+    if crate::endgame::fortaleza::ferro(id){return Some((id.0%2==1,id.0>=3632,0));}
     // Porta pálida (2323..=2338) segue a mesma ordem da de carvalho;
     // sem faixa energizada própria (a redstone abre o estado aberto).
     let id = if crate::jardim_palido::is_door(id) {
@@ -1975,7 +1977,8 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
     if crate::camara_desafio::folha(id).is_some() { return false; }
     !matches!(
         id.0,
-        21          // tocha
+        3630..=3633 // porta de ferro
+        | 21          // tocha
         | 26        // terra arada (15/16)
         | 27..=32   // trigo, muda, baú
         | 34..=59   // cama, porta, laje de madeira (baixo/cima)
@@ -4157,6 +4160,16 @@ impl BlockRegistry {
                     drop:None,xp_drop:(0,0),..stone};
             }
         }
+        // Fortaleza completa (porte PR #160): porta de ferro
+        // 3630..=3633 (inferior/superior x fechada/aberta), sem drop
+        // proprio; musgoso/rachado reusam 1602/1806 ja registrados.
+        // Cortador QA (3700..) e masmorra QA (3610..) podem ja ter
+        // estendido o registro: so redimensiona se ainda nao chegou.
+        if r.defs.len()<3634{r.defs.resize(3634,r.defs[0]);}
+        for aberta in [false,true] { for superior in [false,true] {
+            let base=r.defs[door_block(superior,aberta,0).0 as usize];
+            r.defs[3630+superior as usize+2*aberta as usize]=BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base};
+        }}
         r
     }
 
