@@ -45,5 +45,6 @@ jobs:
           $status=$LASTEXITCODE;$rows|Write-Output
           foreach($marker in @('CONDUTOR_INDEX_EXACT_OK boundaries=7 stale=1 rebuilt=1 generated=9 all_sections=1 lifecycle=1 order_exact=1','CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1','CONDUTOR_SHELTER_APP_OK player_roof=0 hostile_roof=0 open_aura=1 open_damage=4 replaced_roof=1 full_frame=42')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Conduit missing $marker"}}
       - name: Original ordinary package compilation and examples
+        shell: pwsh
         working-directory: jogo
         run: cargo check --locked --features $env:FULL_FEATURES --lib --bins --examples
