@@ -1,0 +1,11 @@
+# Composteira — player, extração manual e views hopper (QA)
+
+Base G42 candidata `8ed52e8ad3d1730a8bb2897c2fa6f2bf1b136932`, porta core previamente auditado do próprio projeto `c7fd9a51128e7d6b43e05282da0408d3e290d859`. Fonte factual [servidor oficial Java 1.21.1 metadata](https://piston-meta.mojang.com/v1/packages/467f556e32880aa59b8eb2d209e83d96202cf94a/1.21.1.json), SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c e mapping SHA1 03f8985492bda0afc0898465341eb0acef35f570; [ComposterBlock](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.1/net/minecraft/block/ComposterBlock.html). Fatos verificados, nenhum código/asset externo distribuído.
+
+- Bloco180/item424/receita7 lajes preservados. 52 identidades expressas e chances verificadas; primeira aceita sem RNG; level7 espera 20 ticks, level8 pronto; comparador level bruto.
+- Item compostável em level0..6: servidor tenta, Survival consome mesmo falha, Creative mantém, stat/event1500 com resultado. Client não altera nem consome. Level7 válido consome interação, sem tentativa/RNG/debit/stat/event. Level8 e itens inválidos delegam uso padrão.
+- Mão vazia/uso padrão só extrai level8; server cria exatamente 1 farinha de osso, 10 ticks pickup; client sem RNG/spawn. Offset Java 3 nextFloat X/Y/Z: (r−0.5f)×0.7f, não ×2, somado em double ao centro (x+.5,y+1.01,z+.5); dois nextDouble X/Z, .2r−.1 blocks/tick, Y=.2. Native Vec3 f32 e blocks/sec, Y4.0. Reset level0, BLOCK_CHANGE com contexto de entity/new state e som COMPOSTER_EMPTY 1/1; só descrição de eventos, não emissão. Evento ready sound separado, sem levelEvent1500.
+- Views temporárias hopper: level<7 input up slot0 max1, uma alteração mesmo falha; level7 vazio; level8 output down slot0 farinha1, sem inserir nem emitir drop/som manual; transfere stack real antes de reset. Slot livre/merge validado, refusas atômicas. Nenhum scheduler/automatização hopper.
+- Teste drop usa DroppedItem/World native archive real, reabertura DVXL byte-exact; nível composteira continua estado sem save. Recusas capacidade/malformed/rng são limites QA do jogo Rust, não comportamento Java universal.
+
+Nove testes locais, sem IDs novos, sem App, sem geração natural/farmer, sem render do nível ou state save. Não ativar/empacotar até carrier e escopo local explícitos, UI/render e integração certificados.

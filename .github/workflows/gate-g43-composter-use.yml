@@ -1,0 +1,32 @@
+name: G43 composter native use extraction and hopper views
+on:
+  push:
+    branches: ['dot/qa-g43-composter-use']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: State solver, real inventory and native drop reopens
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-core --lib composter_java_ -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('COMPOSTER_CORE_RATES_OK items=52','COMPOSTER_CORE_TICKS_OK levels=9 new_ids=0 wait=20','COMPOSTER_INSERT_OK spent=8 success=7 failed_roll=1','COMPOSTER_G31_COMPAT_OK block=180 item=424 recipe=7','COMPOSTER_PLAYER_USE_OK levels=9 client_no_effect=9 survival_creative=18 level7_no_debit=2 invalid_default=9 event_and_stat=1 mature20=1','COMPOSTER_HOPPER_VIEW_OK top_attempts=2 spent=2 failed_roll_spent=1 one_mutation=2 down_output=2 full_refused=1 wrong_type_refused=1 side_refused=3 comparator_reset=1 no_scheduler=1','COMPOSTER_MANUAL_DROP_OK levels_pass=8 client_no_spawn=1 native_bone_meal=1 random_order=xyz_xz pickup10=1 reset=1 duplicate=0 invalid_rolls=4 archive_refused=2 native_drop_reopen=1 no_state_save=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Composter proof missing $marker"}}
+      - name: Ordinary profile stays off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
