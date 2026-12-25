@@ -114,6 +114,8 @@ mod end_gateway_java_qa;
 mod end_decoration_random_qa;
 #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-small-islands"))]
 mod end_small_islands_java_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod end_chorus_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;
