@@ -65,6 +65,38 @@ impl NativeTable {
         Ok(())
     }
 }
+/// Isolated ordinary empty-map interaction with actual Inventory and
+/// selected/offhand stack. App must consume events and materialize any
+/// pending ground drop; no registered item, sound, stat or DVXL sidecar.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub(crate) enum MapHand{Main,Off}
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub(crate) enum MapDelivery{Hand,Inventory,Drop(ItemStack),DiscardCreative}
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub(crate) enum EmptyMapUse{ClientSuccess,ServerConsume{map_id:MapId,delivery:MapDelivery}}
+/// Caller owns client/server policy and the actual offhand stack. The
+/// result ServerConsume also represents one use-stat and UI take-result
+/// sound (volume/pitch 1); this adapter does not dispatch those effects.
+pub(crate) fn use_empty_map(store:&mut MapStore,reg:&ItemRegistry,ids:MapItemIds,inv:&mut crate::item::Inventory,offhand:&mut Option<ItemStack>,hand:MapHand,client:bool,creative:bool,x:i32,z:i32,dimension:crate::dimension::Dimension)->Result<EmptyMapUse,Error>{
+    if !ids.good(reg){return Err(Error::InvalidRegistry);}
+    if inv.selected>=crate::item::HOTBAR_SLOTS{return Err(Error::InvalidMaterial);}
+    let old=match hand{MapHand::Main=>inv.slots[inv.selected],MapHand::Off=>*offhand}.ok_or(Error::InvalidMaterial)?;
+    // Canonical ordinary stacks only. Named/special stacks are a separate
+    // metadata contract and deliberately refused in this technical adapter.
+    if old.item!=ids.empty||ids.read_material(old,reg)?.kind!=Material::EmptyMap{return Err(Error::InvalidMaterial);}
+    if client{return Ok(EmptyMapUse::ClientSuccess);}
+    let expected=store.next_id()?;
+    let payload=ItemComponents::map_for_id(expected).ok_or(Error::InvalidMap)?;
+    // All fallible validation occurs before debit. IDs are allocated by
+    // the same bounded store and unique even if Creative discards output.
+    let id=store.create_empty_map_at(x,z,dimension)?;debug_assert_eq!(id,expected);
+    let map=ItemStack{components:payload,..ItemStack::new(reg,ids.filled,1)};
+    let next=if creative{Some(old)}else if old.count>1{Some(ItemStack{count:old.count-1,..old})}else{None};
+    let target=if next.is_none(){Some(map)}else{next};
+    match hand{MapHand::Main=>inv.slots[inv.selected]=target,MapHand::Off=>*offhand=target};
+    let delivery=if next.is_none(){MapDelivery::Hand}else{match inv.add(map,reg){None=>MapDelivery::Inventory,Some(rest) if creative=>{debug_assert_eq!(rest,map);MapDelivery::DiscardCreative},Some(rest)=>{debug_assert_eq!(rest,map);MapDelivery::Drop(rest)}}};
+    Ok(EmptyMapUse::ServerConsume{map_id:id,delivery})
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,4 +186,30 @@ mod tests {
         chests.get_mut(&at).unwrap().slots[0]=Some(typed);assert!(save_chest(&chests).is_err());assert_eq!(std::fs::read(&path2).unwrap(),initial_chest);
         println!("CARTOGRAPHY_NATIVE_SAVE_GUARD_OK ordinary_refused=1 chest_refused=1 previous_save_unchanged=2 native_reopen=2 map_sidecar_not_enabled=1");
     }
+    #[test]
+    fn cartography_native_empty_map_use_inventory_hands_and_overflow(){
+        let(reg,ids)=ItemRegistry::cartography_test_registry();let mut store=MapStore::default();let mut inv=Inventory::new();let mut off=None;
+        inv.selected=4;inv.slots[4]=Some(ItemStack::new(&reg,ids.empty,1));let before=inv.clone();
+        assert_eq!(use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,true,false,-65,64,Dimension::Overworld),Ok(EmptyMapUse::ClientSuccess));assert_eq!(inv,before);assert!(store.is_empty());
+        let result=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,-65,64,Dimension::Overworld).unwrap();
+        let EmptyMapUse::ServerConsume{map_id:a,delivery:MapDelivery::Hand}=result else{panic!("{result:?}")};
+        assert_eq!(ids.read_map(inv.slots[4].unwrap(),&store,&reg).unwrap().id,a);let spec=store.get(a).unwrap().spec();assert_eq!((spec.center_x,spec.center_z,spec.scale),(-128,128,0));
+        assert_eq!(store.get(a).unwrap().tracking(),core::MapTracking::ORDINARY);
+        inv.slots[4]=Some(ItemStack::new(&reg,ids.empty,2));
+        let EmptyMapUse::ServerConsume{map_id:b,delivery:MapDelivery::Inventory}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,1,1,Dimension::Overworld).unwrap() else{panic!()};assert_ne!(a,b);assert_eq!(inv.slots[4].unwrap().count,1);assert_eq!(ids.read_map(inv.slots[0].unwrap(),&store,&reg).unwrap().id,b);
+        off=Some(ItemStack::new(&reg,ids.empty,1));let oldinv=inv.clone();
+        let EmptyMapUse::ServerConsume{map_id:c,delivery:MapDelivery::Hand}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Off,false,false,0,0,Dimension::Final).unwrap() else{panic!()};assert_eq!(oldinv,inv);assert_eq!(ids.read_map(off.unwrap(),&store,&reg).unwrap().id,c);assert_eq!(store.get(c).unwrap().spec().dimension,Dimension::Final);
+        inv.slots.fill(Some(ItemStack::new(&reg,ITEM_STONE,64)));inv.slots[4]=Some(ItemStack::new(&reg,ids.empty,2));
+        let EmptyMapUse::ServerConsume{map_id:d,delivery:MapDelivery::Drop(drop)}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,0,0,Dimension::Overworld).unwrap() else{panic!()};assert_eq!(inv.slots[4].unwrap().count,1);assert_eq!(ids.read_map(drop,&store,&reg).unwrap().id,d);
+        // Full survival with one in hand replaces the hand, not a drop.
+        let EmptyMapUse::ServerConsume{map_id:e,delivery:MapDelivery::Hand}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,0,0,Dimension::Overworld).unwrap() else{panic!()};assert_eq!(ids.read_map(inv.slots[4].unwrap(),&store,&reg).unwrap().id,e);
+        inv.slots[4]=Some(ItemStack::new(&reg,ids.empty,1));let before=inv.clone();
+        let EmptyMapUse::ServerConsume{map_id:f,delivery:MapDelivery::DiscardCreative}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,true,0,0,Dimension::Overworld).unwrap() else{panic!()};assert_eq!(before,inv);assert!(store.get(f).is_some());
+        inv.slots[1]=None;let EmptyMapUse::ServerConsume{map_id:g,delivery:MapDelivery::Inventory}=use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,true,0,0,Dimension::Overworld).unwrap() else{panic!()};assert_eq!(inv.slots[4].unwrap().count,1);assert_eq!(ids.read_map(inv.slots[1].unwrap(),&store,&reg).unwrap().id,g);assert_eq!(store.len(),7);
+        let reopened=MapStore::decode(&store.encode()).unwrap();for id in [a,b,c,d,e,f,g]{assert!(reopened.get(id).is_some());}
+        let before=inv.clone();let bytes=store.encode();assert_eq!(use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,i32::MAX,i32::MAX,Dimension::Overworld),Err(Error::Core(core::Error::InvalidCenter)));assert_eq!(inv,before);assert_eq!(store.encode(),bytes);
+        inv.slots[4]=Some(ItemStack{name:crate::item::ItemName::new("test"),..ItemStack::new(&reg,ids.empty,1)});let before=inv.clone();assert_eq!(use_empty_map(&mut store,&reg,ids,&mut inv,&mut off,MapHand::Main,false,false,0,0,Dimension::Overworld),Err(Error::InvalidMaterial));assert_eq!(inv,before);assert_eq!(store.encode(),bytes);
+        println!("CARTOGRAPHY_NATIVE_EMPTY_USE_OK client_noop=1 survival_hand=2 survival_inventory=1 offhand=1 overflow_pending=1 creative_inventory=1 creative_full_discard=1 identities=7 atomic_refusals=2 reopen=1");
+    }
+
 }

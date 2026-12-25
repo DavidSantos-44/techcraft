@@ -84,7 +84,7 @@ pub struct MapStore { rows: Vec<MapState> }
 impl MapStore {
     pub fn len(&self) -> usize { self.rows.len() }
     pub fn is_empty(&self) -> bool { self.rows.is_empty() }
-    fn next_id(&self) -> Result<MapId, Error> {
+    pub(crate) fn next_id(&self) -> Result<MapId, Error> {
         if self.rows.len() >= LIMIT { return Err(Error::Capacity); }
         Ok(MapId(self.rows.len() as u32))
     }
