@@ -1,0 +1,34 @@
+name: Native hopper directional transfer kernel and unchanged vertical App
+on:
+  push:
+    branches: ['dot/qa-common-hopper-facing']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  facing:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: common-hopper-facing
+      - name: Four directional endpoints plus ordinary App and prior branch
+        run: |
+          cargo test --locked --features main-consolidada,qa-common-hopper-facing --lib common_hopper -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-furnace --lib common_hopper -- --nocapture --test-threads=1

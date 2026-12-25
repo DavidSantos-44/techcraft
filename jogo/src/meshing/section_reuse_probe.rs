@@ -57,7 +57,7 @@ fn trace(
         Some(&snapshot.summaries),
         snapshot.river_columns.as_deref(),
         &snapshot.lit_furnaces, snapshot.open_barrel,
-        &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref(),
+        &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh"))] snapshot.composter_levels.as_deref(),
     );
     (Reads { blocks: blocks.get(), light: light.get() }, mesh)
 }
@@ -81,7 +81,7 @@ fn same_columns(old: &ChunkSnapshot, next: &ChunkSnapshot) -> bool {
         && old.open_barrel == next.open_barrel
         && old.candle_colors == next.candle_colors
         && old.cobre_estados == next.cobre_estados
-        && { #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] {old.composter_levels==next.composter_levels} #[cfg(not(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime")))] {true} }
+        && { #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh"))] {old.composter_levels==next.composter_levels} #[cfg(not(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh")))] {true} }
 }
 
 /// Base sem malhas nem referências a dados do App. O worker empresta os

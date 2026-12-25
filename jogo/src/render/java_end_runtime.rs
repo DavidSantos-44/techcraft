@@ -659,6 +659,15 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     let mut app=Box::new(App::build(AudioEngine::silent_for_test));app.eco=None;
     app.new_game(base,GameMode::Survival,crate::generation::find_dry_spawn(base).unwrap());app.current_world=Some(entry.clone());
     app.prepare_ordinary_end_with_session(&entry.save_path,session.clone()).unwrap();
+    #[cfg(feature="qa-common-hopper-oriented-app")]
+    let (native_hopper,native_slots)={
+        let at=app.player.pos.block_pos()+IVec3::new(2,8,0);
+        app.world.set_block_quiet(at,crate::block::oriented_hopper(crate::common_hopper::HopperFacing::East));
+        app.tech.ensure_kinetic(at);
+        let node=app.tech.kinetic.nodes.get_mut(&at).unwrap();assert!(node.claim_common_hopper(&app.items));
+        let slots=[None,None,None,None,Some(ItemStack::new(&app.items,crate::item::ITEM_SEEDS,13))];
+        assert!(node.replace_common_hopper_slots(slots,&app.items));node.hopper_cooldown=6;(at,slots)
+    };
     assert!(app.save_game(),"{}",app.error_message);
     assert!(app.java_end_runtime.as_ref().unwrap().pool.is_none());
     let original=std::fs::read(&entry.save_path).unwrap();assert_eq!(&original[..4],b"EJN1");
@@ -668,6 +677,11 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert!(Archive::open_normal(&entry.dir,Arc::new(Session::new(base,Placement{salt:18,..p},catalog).unwrap())).is_err());
     let cold=Archive::open_normal(&entry.dir,Arc::new(session.fresh().unwrap())).unwrap();
     assert_eq!(cold.1.dimension,Dimension::Overworld);
+    #[cfg(feature="qa-common-hopper-oriented-app")]
+    {
+        assert_eq!(crate::block::hopper_facing(cold.1.world.get_block(native_hopper)),Some(crate::common_hopper::HopperFacing::East));
+        let node=&cold.1.tech.kinetic.nodes[&native_hopper];assert_eq!(node.common_hopper_slots(),Some(native_slots));assert_eq!(node.hopper_cooldown,6);
+    }
     assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
     app.screen=ShellScreen::Playing;app.travel_through_final_portal();
     assert!(app.java_end_active()&&app.java_end_runtime.as_ref().unwrap().normal_world());
@@ -693,6 +707,12 @@ fn end_normal_unvisited_archive_portal_gateway_and_isolation(){
     assert!(b.java_end_runtime.as_ref().unwrap().pool.is_none());assert!(b.save_game(),"{}",b.error_message);
     b.load_save_from(&entry.save_path).unwrap();assert_eq!(b.world.dimension,Dimension::Overworld);
     assert!(b.java_end_runtime.as_ref().unwrap().normal_world());
+    #[cfg(feature="qa-common-hopper-oriented-app")]
+    {
+        assert_eq!(crate::block::hopper_facing(b.world.get_block(native_hopper)),Some(crate::common_hopper::HopperFacing::East));
+        let node=&b.tech.kinetic.nodes[&native_hopper];assert_eq!(node.common_hopper_slots(),Some(native_slots));assert_eq!(node.hopper_cooldown,6);
+        println!("GENERAL51_EJN1_HPC1_MIXED_OK slot5=13 inactive_dimension=1 direction=1 cooldown=6");
+    }
     if let Some(path)=std::env::var_os("TECHCRAFT_EJN1_WITNESS"){std::fs::copy(&entry.save_path,path).unwrap();}
     println!("END_NORMAL_NATIVE_APP_OK seed={base} initial_overworld=1 boss=1 gateway=1 native_edit=1 reopens=2 normal_magic=1 old_reader_refused=1 source_and_seed_refused=1 qa_shortcut_refused=1 inactive_workers=0");
 }

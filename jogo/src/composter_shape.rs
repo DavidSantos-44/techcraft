@@ -90,7 +90,7 @@ pub fn feedback(at:IVec3,level:u8,success:bool,mut gaussian:impl FnMut()->f64,mu
         println!("COMPOSTER_SHAPE_FEEDBACK_OK outlines=9 collision_constant=1 support_constant=1 interaction_full=1 particles=180 draw_order=1 invalid_samples_refused=2 no_render_audio=1");
     }
 }
-#[cfg(test)]
+#[cfg(all(test,feature="qa-composter-shape"))]
 #[test]
 fn composter_shape_actual_rays_and_collision_constant(){
     use crate::{block::COMPOSTER,composter_rack::{Rack,SEED},composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE},math::Vec3};
