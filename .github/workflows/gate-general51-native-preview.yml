@@ -1,7 +1,7 @@
 name: General 51 native hopper preview on approved main
 on:
   push:
-    branches: ['dot/qa-general51-native-preview']
+    branches: ['dot/qa-general51-native-preview', 'dot/qa-general51-native-preview-r2']
   workflow_dispatch:
 permissions:
   contents: read
