@@ -108,13 +108,13 @@ mod tests{
         for variant in WolfVariant::ALL{
             let pos=Vec3::new(8.5,150.,8.5);
             let mut wolf=Mob::new_wolf_variant(pos,9,variant);
-            let mut wild=vec![];app.mob_vertices(&mut wild,&wolf);
+            let mut wild=vec![];app.mob_vertices_with_wolf_sheet(&mut wild,&wolf,true);
             let expected=crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET,variant.entity_layer(WolfSkin::Wild,DyeColor::Red));
             assert!(!wild.is_empty()&&wild.iter().all(|v|v.tile==expected));
             assert_eq!(wolf.wolf_attempt_tame(),crate::wolf::WolfUse::Failed);
             assert_eq!(wolf.wolf_attempt_tame(),crate::wolf::WolfUse::Tamed);
             for color in DyeColor::ALL{
-                wolf.set_wolf_collar(color);let mut v=vec![];app.mob_vertices(&mut v,&wolf);
+                wolf.set_wolf_collar(color);let mut v=vec![];app.mob_vertices_with_wolf_sheet(&mut v,&wolf,true);
                 let expected=crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,variant.entity_layer(WolfSkin::Tame,color));
                 assert!(!v.is_empty()&&v.iter().all(|v|v.tile==expected));
             }
@@ -200,7 +200,7 @@ mod tests{
             let p=Vec3::new(8.5,150.,8.5);let mut mob=Mob::new_wolf_variant(p,9,v);
             if v as u8%3==0{mob.wolf_attempt_tame();mob.wolf_attempt_tame();mob.set_wolf_collar(DyeColor::ALL[v as usize]);}
             else if v as u8%3==1{mob.hurt(1.,Vec3::ZERO);}
-            let mut vertices=vec![];app.mob_vertices(&mut vertices,&mob);
+            let mut vertices=vec![];app.mob_vertices_with_wolf_sheet(&mut vertices,&mob,true);
             // Actual mob vertices/UV/normals, positioned on a fixed clip grid.
             let cx=-0.68+(v as usize%3)as f32*0.68;let cy=-0.68+(v as usize/3)as f32*0.68;
             for vert in &mut vertices{
@@ -273,7 +273,7 @@ fn wolf_variants_prepared_app_exact_layers_and_reload(){
     let mut layers=std::collections::HashSet::new();
     for v in WolfVariant::ALL{
         let m=app.mobs.iter().find(|m|m.wolf_variant()==v).unwrap();assert!(m.wolf_tamed()&&m.wolf_sitting());
-        let mut vertices=vec![];app.mob_vertices(&mut vertices,m);
+        let mut vertices=vec![];app.mob_vertices_with_wolf_sheet(&mut vertices,m,true);
         let expected=crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,v.entity_layer(WolfSkin::Tame,m.wolf_collar()));
         assert!(!vertices.is_empty()&&vertices.iter().all(|x|x.tile==expected));assert!(layers.insert(expected));
     }
