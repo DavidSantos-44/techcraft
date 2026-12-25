@@ -3721,6 +3721,12 @@ mod composter_common_profile;
 #[cfg(feature="qa-common-hopper-native")]
 mod common_hopper_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-common-hopper-native")]
     if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]

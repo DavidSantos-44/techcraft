@@ -15,14 +15,46 @@ fn canonical(s:Option<ItemStack>,items:&ItemRegistry)->bool{
 fn resident(w:&World,p:IVec3)->bool{
     let limit=crate::dimension::WORLD_LIMIT as u32;
     (0..crate::chunk::WORLD_HEIGHT).contains(&p.y)&&p.x.unsigned_abs()<=limit&&p.z.unsigned_abs()<=limit
-        &&w.is_resident(p)&&w.get_block(p)==HOPPER
+        &&w.is_resident(p)&&crate::block::is_hopper_block(w.get_block(p))
         &&w.chunk(crate::chunk::ChunkPos::from_world(p.x,p.z)).is_some_and(|c|c.edited)
+}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+fn oriented_world_claims(w:&World,tech:Option<&crate::tech::TechState>)->bool{
+    use crate::chunk::CHUNK_SIZE;
+    for chunk in w.chunks(){
+        if !chunk.edited{continue;}
+        let (ox,oz)=chunk.pos.origin();
+        for (index,&id) in chunk.blocks().iter().enumerate(){
+            if !(4190..=4193).contains(&id.0){continue;}
+            let x=index%CHUNK_SIZE as usize;let z=index/CHUNK_SIZE as usize%CHUNK_SIZE as usize;let y=index/(CHUNK_SIZE as usize*CHUNK_SIZE as usize);
+            let p=IVec3::new(ox+x as i32,y as i32,oz+z as i32);
+            if !tech.and_then(|t|t.kinetic.nodes.get(&p)).is_some_and(|n|n.common_hopper.is_some()){return false;}
+        }
+    }
+    true
+}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub(super) fn oriented_claims_valid(g:&SaveGame)->bool{
+    oriented_world_claims(&g.world,Some(&g.tech))&&g.others.iter().all(|o|oriented_world_claims(&o.world,Some(&o.tech)))
+}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+thread_local!{static INSIDE_HPC:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub(super) fn decoding_inner()->bool{INSIDE_HPC.with(|c|c.get())}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+fn decode_inner(data:&[u8])->Result<SaveGame,SaveError>{
+    // Only this authenticated envelope can defer oriented claims checking
+    // until its native ownership rows are restored. Restore on all paths.
+    struct Reset(bool);impl Drop for Reset{fn drop(&mut self){INSIDE_HPC.with(|c|c.set(self.0));}}
+    let old=INSIDE_HPC.with(|c|c.replace(true));let _reset=Reset(old);game_from_bytes(data)
 }
 pub(super) fn wrap(mut bytes:Vec<u8>,world:&World,extras:&SaveExtras,others:&[(&World,&SaveExtras)])->Vec<u8>{
     if bytes.is_empty(){return bytes;}
     let items=ItemRegistry::new();let mut rows=Vec::new();let mut dims=[false;3];
     for(w,e)in std::iter::once((world,extras)).chain(others.iter().copied()){
         let d=w.dimension.id();if dims[d as usize]{return Vec::new();}dims[d as usize]=true;
+        #[cfg(feature="qa-common-hopper-oriented-block")]
+        if !oriented_world_claims(w,e.tech){return Vec::new();}
         if let Some(tech)=e.tech{
             for (&p,node) in &tech.kinetic.nodes{
                 let Some(slots)=node.common_hopper_slots()else{continue;};
@@ -52,7 +84,11 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if inner==VERSION||!supported_disk_version(inner)||n>CAP*(13+4*50)+4{return Err(err());}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(err)?;
     let mut base=bytes[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
-    let mut game=game_from_bytes(&base)?;let items=ItemRegistry::new();
+    #[cfg(not(feature="qa-common-hopper-oriented-block"))]
+    let mut game=game_from_bytes(&base)?;
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    let mut game=decode_inner(&base)?;
+    let items=ItemRegistry::new();
     if std::iter::once(&game.tech).chain(game.others.iter().map(|o|&o.tech))
         .any(|t|t.kinetic.nodes.values().any(|n|n.common_hopper.is_some())){return Err(err());}
     let mut r=Reader{data:&bytes[start..f],at:0};let count=r.u32()? as usize;
@@ -73,7 +109,10 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
         }
         if !node.replace_common_hopper_slots(slots,&items)||!node.common_hopper_valid(&items){return Err(err());}
     }
-    if r.at!=r.data.len(){return Err(err());}game.versao=VERSION;Ok(game)
+    if r.at!=r.data.len(){return Err(err());}
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if !oriented_claims_valid(&game){return Err(err());}
+    game.versao=VERSION;Ok(game)
 }
 
 #[cfg(test)]
@@ -107,5 +146,39 @@ mod tests{
         let crc=crc32(&corrupt[..end]);corrupt[end..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&corrupt).is_err());
         if let Some(out)=std::env::var_os("TECHCRAFT_COMMON_HOPPER_OUT"){std::fs::write(out,&bytes).unwrap();}
         println!("COMMON_HOPPER_HPC1_OK slots=5 dimensions=2 empty_owner=1 cooldown=6 named=1 durable=1 wrong_dimension_refused=1");
+    }
+}
+
+#[cfg(all(test,feature="qa-common-hopper-oriented-block"))]
+#[test]
+fn common_hopper_oriented_block_native_archive_and_orphan_refusal(){
+    use crate::{common_hopper::HopperFacing,block::oriented_hopper,tech::TechState,item::ITEM_SEEDS};
+    let items=ItemRegistry::new();let mut w=World::new(73);let mut n=World::new_dimension(73,Dimension::Infernal);
+    let p=IVec3::new(-33,169,18);let positions=[p,p+IVec3::new(1,0,0),p+IVec3::new(2,0,0),p+IVec3::new(3,0,0)];
+    let faces=[HopperFacing::North,HopperFacing::South,HopperFacing::East,HopperFacing::West];
+    let mut tech=TechState::new();let mut nether=TechState::new();
+    for (at,face) in positions.into_iter().zip(faces){w.set_block_quiet(at,oriented_hopper(face));tech.ensure_kinetic(at);let node=tech.kinetic.nodes.get_mut(&at).unwrap();assert!(node.claim_common_hopper(&items));node.hopper_cooldown=6;node.replace_common_hopper_slots([None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))],&items);}
+    n.set_block_quiet(p,oriented_hopper(HopperFacing::West));nether.ensure_kinetic(p);assert!(nether.kinetic.nodes.get_mut(&p).unwrap().claim_common_hopper(&items));
+    let(f,c,t,e,v)=(Default::default(),Default::default(),Default::default(),Default::default(),Default::default());
+    let extras=|tech|SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&v,tech:Some(tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let a=extras(&tech);let b=extras(&nether);let bytes=game_to_bytes_dimensions(73,&w,None,&a,&[(&n,&b)]);assert_eq!(save_version_of(&bytes),Some(VERSION));
+    let g=game_from_bytes(&bytes).unwrap();for(at,face)in positions.into_iter().zip(faces){assert_eq!(g.world.get_block(at),oriented_hopper(face));let node=&g.tech.kinetic.nodes[&at];assert_eq!(node.hopper_cooldown,6);assert_eq!(node.common_hopper_slots().unwrap()[4],Some(ItemStack::new(&items,ITEM_SEEDS,9)));}
+    let other=g.others.iter().find(|o|o.dimension==Dimension::Infernal).unwrap();assert_eq!(other.world.get_block(p),oriented_hopper(HopperFacing::West));assert_eq!(other.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None;5]));
+    // A valid-CRC stripped inner archive is refused instead of silently
+    // replacing a directional block's five native slots with a legacy slot.
+    let end=bytes.len()-4;let foot=end-12;let n=u32::from_le_bytes(bytes[foot..foot+4].try_into().unwrap())as usize;let start=foot-n;
+    let mut naked=bytes[..start].to_vec();naked[4..8].copy_from_slice(&bytes[foot+4..foot+8]);naked.extend(crc32(&naked).to_le_bytes());
+    assert!(game_from_bytes(&naked).is_err());
+    if let Some(path)=std::env::var_os("TECHCRAFT_HPC_ORIENTED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    let orphan=p+IVec3::new(0,0,2);w.set_block_quiet(orphan,oriented_hopper(HopperFacing::East));assert!(game_to_bytes_dimensions(73,&w,None,&a,&[(&other.world,&b)]).is_empty());
+    println!("COMMON_HOPPER_ORIENTED_HPC_OK stored=5 dimensions=2 naked_refused=1 orphan_write_refused=1");
+}
+
+#[cfg(all(test,not(feature="qa-common-hopper-oriented-block")))]
+#[test]
+fn common_hopper_oriented_old_hpc_reader_refusal(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_HPC_ORIENTED_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(VERSION));assert!(game_from_bytes(&bytes).is_err());
+        println!("COMMON_HOPPER_ORIENTED_OLD_HPC_REFUSED prior_native_reader=1");
     }
 }

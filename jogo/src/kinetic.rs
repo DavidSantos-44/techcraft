@@ -78,6 +78,7 @@ pub enum KineticKind {
 
 impl KineticKind {
     pub fn from_block(id: BlockId) -> Option<Self> {
+        if crate::block::is_hopper_block(id){return Some(KineticKind::Hopper);}
         Some(match id.0 {
             155..=157 => KineticKind::Shaft,
             158..=160 => KineticKind::Gear,

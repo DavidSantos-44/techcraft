@@ -244,6 +244,28 @@ pub const MIXER: BlockId = BlockId(173);
 pub const SAW: BlockId = BlockId(174);
 pub const BELT: BlockId = BlockId(175); // 175..179 direção
 pub const HOPPER: BlockId = BlockId(179);
+// Isolated oriented hopper IDs: free in the current main and QA trees.
+// Original 179 remains the exact down-facing legacy block.
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub const HOPPER_SIDE_FIRST:BlockId=BlockId(4190);
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub const HOPPER_SIDE_LAST:BlockId=BlockId(4193);
+pub const fn is_hopper_block(id:BlockId)->bool{
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if id.0>=4190&&id.0<=4193{return true;}
+    id.0==HOPPER.0
+}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub const fn oriented_hopper(facing:crate::common_hopper::HopperFacing)->BlockId{
+    use crate::common_hopper::HopperFacing::*;
+    match facing{Down=>HOPPER,North=>BlockId(4190),South=>BlockId(4191),East=>BlockId(4192),West=>BlockId(4193)}
+}
+#[cfg(feature="qa-common-hopper-oriented-block")]
+pub const fn hopper_facing(id:BlockId)->Option<crate::common_hopper::HopperFacing>{
+    use crate::common_hopper::HopperFacing::*;
+    match id.0{179=>Some(Down),4190=>Some(North),4191=>Some(South),4192=>Some(East),4193=>Some(West),_=>None}
+}
+
 
 // Vila/aldeões (IDs 180..185): estações de trabalho por profissão e
 // caminho de terra batida. O estado do aldeão mora em `village.rs`.
@@ -1125,7 +1147,7 @@ pub fn is_workstation(id: BlockId) -> bool {
 }
 
 pub fn is_kinetic_block(id: BlockId) -> bool {
-    (SHAFT.0..=HOPPER.0).contains(&id.0)
+    is_hopper_block(id)||(SHAFT.0..=HOPPER.0).contains(&id.0)
 }
 /// Eixo de rotação (0=X, 1=Y, 2=Z) dos blocos orientados por eixo.
 pub fn kinetic_axis(id: BlockId) -> Option<u8> {
@@ -1429,6 +1451,20 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if let Some(facing)=hopper_facing(id).filter(|f|*f!=crate::common_hopper::HopperFacing::Down){
+        use crate::common_hopper::HopperFacing::*;
+        // Procedural fallback: preserve the established hopper bowl,
+        // replace only the down spout with its lateral counterpart.
+        let spout=match facing{
+            North=>([0.375,0.25,0.0],[0.625,0.5,0.5]),
+            South=>([0.375,0.25,0.5],[0.625,0.5,1.0]),
+            East=>([0.5,0.25,0.375],[1.0,0.5,0.625]),
+            West=>([0.0,0.25,0.375],[0.5,0.5,0.625]),
+            Down=>unreachable!()
+        };
+        return vec![([0.0,0.625,0.0],[1.0,1.0,1.0]),([0.25,0.25,0.25],[0.75,0.625,0.75]),spout];
+    }
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if let Some(s)=crate::stonecutter_station_qa::state(id) {return s.shape_boxes().to_vec();}
     #[cfg(feature="qa-camaras")]
@@ -1973,6 +2009,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if id.0>=4190&&id.0<=4193{return false;}
     #[cfg(feature="qa-camaras")]
     if crate::camara_desafio::folha(id).is_some() { return false; }
     !matches!(
@@ -4176,6 +4214,13 @@ impl BlockRegistry {
             r.defs.resize(3800,reserved);
             r.defs.resize(4056,crate::chiseled_bookshelf_runtime::block_def());
         }
+        #[cfg(feature="qa-common-hopper-oriented-block")]
+        {
+            assert!(r.defs.len()<=4190,"oriented hopper range is reserved");
+            let def=r.defs[HOPPER.0 as usize];
+            r.defs.resize(4190,reserved);
+            r.defs.extend([def;4]);
+        }
         r
     }
 
@@ -4211,4 +4256,20 @@ fn tabela_de_cubo_totalmente_equivalente_para_todos_os_ids() {
         let id = BlockId(raw);
         assert_eq!(is_full_cube(id), is_full_cube_reference(id), "id {raw}");
     }
+}
+
+#[cfg(all(test,feature="qa-common-hopper-oriented-block"))]
+#[test]
+fn common_hopper_oriented_block_registry_and_model_contract(){
+    use crate::common_hopper::HopperFacing::*;
+    let r=BlockRegistry::new();let maps=crate::vanilla_model::block_mappings();
+    for (i,face,name) in [(0,North,"north"),(1,South,"south"),(2,East,"east"),(3,West,"west")]{
+        let id=oriented_hopper(face);assert_eq!(id,BlockId(4190+i));assert_eq!(hopper_facing(id),Some(face));assert!(is_kinetic_block(id)&&!is_full_cube(id));
+        assert_eq!(r.get(id),r.get(HOPPER));assert_eq!(crate::kinetic::KineticKind::from_block(id),Some(crate::kinetic::KineticKind::Hopper));
+        let boxes=shape_boxes(id);assert_eq!(boxes.len(),3);let (lo,hi)=boxes[2];
+        match face{North=>assert_eq!(lo[2],0.),South=>assert_eq!(hi[2],1.),East=>assert_eq!(hi[0],1.),West=>assert_eq!(lo[0],0.),_=>panic!()}
+        let mapping=maps.iter().filter(|m|m.block==id).collect::<Vec<_>>();assert_eq!(mapping.len(),1);assert_eq!(mapping[0].blockstate,"hopper");assert!(mapping[0].state.contains(&("facing",name)));
+    }
+    assert_eq!(oriented_hopper(Down),HOPPER);assert_eq!(hopper_facing(HOPPER),Some(Down));assert!(hopper_facing(BlockId(4194)).is_none());
+    println!("COMMON_HOPPER_ORIENTED_REGISTRY_OK ids=4 old179=1 model_states=4 side_bounds=4 no_other_asset=1");
 }

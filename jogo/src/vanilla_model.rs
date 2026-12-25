@@ -462,6 +462,11 @@ pub fn block_mappings() -> Vec<BlockMapping> {
         vec![("has_bottle_0", "false"), ("has_bottle_1", "false"), ("has_bottle_2", "false")],
     );
     push(HOPPER, "hopper", vec![("facing", "down"), ("enabled", "true")]);
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    for (i,name) in ["north","south","east","west"].into_iter().enumerate(){
+        push(BlockId(4190+i as u16),"hopper",vec![("facing",name),("enabled","true")]);
+    }
+
     push(CAULDRON, "cauldron", vec![]);
     push(CAULDRON_WATER, "water_cauldron", vec![("level", "3")]);
     push(CAULDRON_WATER_1, "water_cauldron", vec![("level", "1")]);
