@@ -13,6 +13,8 @@ impl App{
         if state.facing!=0||!state.valid_cell(&self.world){return;}
         let eye=self.player.eye();let dir=self.player.look_dir();
         let Some(hit)=raycast(&self.world,eye,dir,4.5)else{return;};
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::craft_enabled()&&hit.block==crate::chiseled_bookshelf_runtime::TABLE&&hit.id==crate::block::CRAFTING_TABLE{self.open_ui(3,3);return;}
         if hit.block!=qa::POS||hit.id!=state.id()||hit.normal!=IVec3::new(0,0,-1){return;}
         let p=eye+dir*hit.distance;
         let x=1.0-(p.x-qa::POS.x as f32);let y=p.y-qa::POS.y as f32;
@@ -129,6 +131,44 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
         a.eco=None;a.grabbed=true;Ok(())
     };
     reopen(&mut a)?;
+    // Actual signed room, table right-click and inventory clicks; no direct
+    // generation of the shelf item or mutation of the crafting grid.
+    use crate::item::{ITEM_PLANKS,ITEM_WOOD_SLAB,ITEM_STONE_SLAB};
+    assert!(runtime::craft_enabled());
+    assert!(runtime::ingredient(Some(ITEM_PLANKS),Some(ITEM_PLANKS)));
+    assert!(!runtime::ingredient(Some(ITEM_WOOD_SLAB),Some(ITEM_STONE_SLAB)));
+    a.player.pos=Vec3::new(8.5,150.,5.5);
+    let d=Vec3::new(6.5,150.5,6.5)-a.player.eye();
+    a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    assert_eq!((a.craft_grid.width,a.craft_grid.height),(3,3));
+    let layout=inventory_layout(16./9.,3,3);
+    let press=|a:&mut App,rect:(f32,f32,f32,f32),right:bool|{a.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);a.ui_click(right);};
+    press(&mut a,layout.inventory[2],false);
+    for i in [0,1,2,6,7,8]{press(&mut a,layout.craft[i],true);}
+    assert!(a.cursor_stack.is_none());
+    press(&mut a,layout.inventory[3],false);
+    for i in [3,4,5]{press(&mut a,layout.craft[i],true);}
+    assert!(a.cursor_stack.is_none());
+    assert_eq!(a.craft_grid.preview(&a.recipes,&a.items).map(|s|(s.item,s.count)),Some((runtime::ITEM,1)));
+    assert_eq!(a.craft_grid.cells.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),9);
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    press(&mut a,layout.output,false);
+    assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    assert_eq!(a.cursor_stack.map(|s|(s.item,s.count)),Some((runtime::ITEM,1)));
+    press(&mut a,layout.inventory[4],false);a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert_eq!(a.survival.inventory.count_item(ITEM_PLANKS),0);
+    assert_eq!(a.survival.inventory.count_item(ITEM_WOOD_SLAB),0);
+    // Scope explicitly remains incapable of general placement; an attempt
+    // at a free floor cell must not consume the crafted item or add a state.
+    let old=a.world.qa_shelf.clone();a.survival.inventory.set_selected(4);
+    let p=Vec3::new(9.5,150.,6.5);let d=p-a.player.eye();
+    a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    assert_eq!(a.world.qa_shelf,old);assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    a.survival.inventory.set_selected(0);
+    println!("SHELF_CRAFT_NATIVE_APP_OK table_use=1 local_tags=1 wrong_slab_refused=1 preview_no_debit=1 ingredients=9 output=1 native_reopen=1 placement_refused=1");
     let cmp=qa::POS+IVec3::new(1,0,0);
     let click=|a:&mut App,i:usize|{
         a.player.pos=Vec3::new(8.5,150.,5.5);
@@ -146,6 +186,7 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
     assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),5);assert_eq!(a.survival.inventory.count_item(ITEM_ENCHANTED_BOOK),1);
     assert!(a.save_game(), "{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelf,empty);
     assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,6);
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
     let ordinary=root.join("mundos/qa-camara-da-patina/mundo.dvxl");assert!(a.load_save_from(&ordinary).is_err());
     println!("SHELF_RUNTIME_PROCESS_OK models=256 reserved_registry=256 actual_local_layers={n} base_layers={base} minimum_with_shelf={minimum} tail_preserved=1 inserts=6 removes=6 reopens=2 comparator=6 ordinary_world_refused=1 gpu_screen=0");
     Ok(())

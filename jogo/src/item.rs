@@ -2129,6 +2129,8 @@ impl ItemRegistry {
         if crate::stonecutter_station_qa::active(){ defs.push(crate::stonecutter_station_qa::item_def()); }
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active(){defs.extend(crate::recovery_qa::item_defs());}
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if let Some(def)=crate::chiseled_bookshelf_runtime::item_def(){defs.push(def);}
         Self { defs }
     }
 

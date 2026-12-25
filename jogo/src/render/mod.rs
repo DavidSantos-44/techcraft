@@ -2788,6 +2788,8 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+                if let Some(recipe)=crate::chiseled_bookshelf_runtime::craft_recipe(){recipes.retain(|r|r.output!=recipe.output);recipes.push(recipe);}
                 #[cfg(feature="qa-recovery-compass-runtime")]
                 if crate::recovery_qa::active(){
                     recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);

@@ -1310,6 +1310,8 @@ pub mod book;
 pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actual: Option<ItemId>) -> bool {
     let expected = expected.map(crate::item::canonical_item_id);
     let actual = actual.map(crate::item::canonical_item_id);
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if recipe.output==crate::chiseled_bookshelf_runtime::ITEM{return crate::chiseled_bookshelf_runtime::ingredient(expected,actual);}
     let initial_planks = recipe.initial_planks.map(|allowed| {
         (Some(initial_plank_representative(allowed)), allowed)
     });

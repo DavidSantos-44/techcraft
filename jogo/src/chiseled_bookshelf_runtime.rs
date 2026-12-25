@@ -3,12 +3,32 @@
 //! installing any registry/atlas/model state. Not called from normal startup
 //! unless the explicit signed L binding requests this room.
 use std::{path::{Path,PathBuf},sync::OnceLock};
-use crate::{block::{BlockDef,BlockId,BlockRegistry},item::{ItemId,ItemRegistry},
+use crate::{block::{BlockDef,BlockId,BlockRegistry},item::{ItemDef,ItemId,ItemRegistry,ITEM_PLANKS,ITEM_WOOD_SLAB},
     chiseled_bookshelf_catalog_qa::{Catalog,FIRST,LAST},texpack::TexturePack,vanilla_data::VanillaData};
+pub const ITEM:ItemId=ItemId(3800);
+pub const TABLE:crate::math::IVec3=crate::math::IVec3::new(6,150,6);
 const ACER_FREE:u32=17;
 const ACER_LIMIT:u32=2048;
 struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData}
 static RUNTIME:OnceLock<Runtime>=OnceLock::new();
+// The recipe JSON was already structurally validated in the catalog. Only
+// expose craft/item when the same local archive also proves both item tags.
+pub(crate) fn craft_enabled()->bool{data().is_some_and(|d|d.tag_contains_item("minecraft:planks",ITEM_PLANKS)&&d.tag_contains_item("minecraft:wooden_slabs",ITEM_WOOD_SLAB))}
+pub(crate) fn item_def()->Option<ItemDef>{
+    if !craft_enabled(){return None;}
+    Some(ItemDef{id:ITEM,name:"estante entalhada (QA)",max_stack:64,places:Some(BlockId(FIRST)),tool:None,armor:None,food:None,color:[1.;3],tile:RUNTIME.get()?.catalog.base_layers() as u16})
+}
+pub(crate) fn craft_recipe()->Option<crate::crafting::Recipe>{
+    if !craft_enabled(){return None;}
+    Some(crate::crafting::Recipe{name:"estante entalhada (QA)",pattern:vec![Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_WOOD_SLAB),Some(ITEM_PLANKS),Some(ITEM_PLANKS),Some(ITEM_PLANKS)],width:3,height:3,ingredients:Vec::new(),output:ITEM,output_count:1,initial_planks:None})
+}
+pub(crate) fn ingredient(expected:Option<ItemId>,actual:Option<ItemId>)->bool{
+    if !craft_enabled(){return false;}
+    let Some(data)=data()else{return false;};let Some(actual)=actual else{return false;};
+    let tag=match expected{Some(ITEM_PLANKS)=>"minecraft:planks",Some(ITEM_WOOD_SLAB)=>"minecraft:wooden_slabs",_=>return false};
+    data.tag_contains_item(tag,actual)
+}
+
 pub fn active()->bool{RUNTIME.get().is_some()}
 pub(crate) fn root()->Option<&'static Path>{RUNTIME.get().map(|s|s.root.as_path())}
 pub(crate) fn pack()->Option<&'static TexturePack>{RUNTIME.get().map(|s|&s.pack)}
@@ -65,6 +85,10 @@ pub fn check_runtime()->Result<(),String>{
     for raw in FIRST..=LAST{
         if !reg.get(BlockId(raw)).solid||!r.data.models.has_model(BlockId(raw)){return Err("shelf registry/model mismatch".into());}
     }
+    let items=ItemRegistry::new();let registered=items.get(ITEM).is_some();
+    if registered!=craft_enabled()||registered!=craft_recipe().is_some(){return Err("shelf craft registry mismatch".into());}
+    if items.get(ITEM).is_some_and(|d|crate::viewmodel::categoria(d)!=crate::viewmodel::Categoria::Bloco){return Err("shelf item would add an unbudgeted sprite".into());}
+    println!("SHELF_CRAFT_LOCAL_POLICY enabled={}",u8::from(registered));
     println!("SHELF_RUNTIME_ROOT_OK model_states=256 extra={n} base_min={} minimum_with_shelf={minimum} cap={ACER_LIMIT}",minimum-n);
     Ok(())
 }
@@ -121,11 +145,14 @@ pub fn stage_scene(root:&Path)->Result<std::path::PathBuf,String>{
         w.set_block_quiet(IVec3::new(x,y,z),id);
     }}}
     let state=qa::State{facing:0,shelf:Shelf::default()};
+    w.set_block_quiet(TABLE,crate::block::CRAFTING_TABLE);
     w.set_block_quiet(qa::POS,state.id());w.set_block_quiet(qa::POS+IVec3::new(1,0,0),comparator_block(2,false,0));
     let items=ItemRegistry::new();let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
     survival.inventory.slots[0]=Some(ItemStack{name:ItemName::new("livro QA"),..ItemStack::new(&items,ITEM_BOOK,5)});
     let mut enchants=EnchantSet::new();enchants.set(Enchantment::Sharpness,3);
     survival.inventory.slots[1]=Some(ItemStack{name:ItemName::new("encanto QA"),enchants,..ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1)});
+    survival.inventory.slots[2]=Some(ItemStack::new(&items,ITEM_PLANKS,6));
+    survival.inventory.slots[3]=Some(ItemStack::new(&items,ITEM_WOOD_SLAB,3));
     let spawn=Vec3::new(8.5,150.,5.5);let player=PlayerSave::new(spawn,std::f32::consts::PI,0.,spawn,survival);
     let inner=save::game_to_bytes(&w,Some(&player),&Default::default());
     let path=dir.join("mundo.dvxl");qa::persist(&root,&path,&inner,&state,&items)?;
@@ -133,7 +160,7 @@ pub fn stage_scene(root:&Path)->Result<std::path::PathBuf,String>{
         seed:Some(qa::SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};
     write_world_meta(&entry).map_err(|e|e.to_string())?;
     std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("LEIA-TESTE.txt")).map_err(|e|e.to_string())?
-        .write_all(b"Use os livros dos slots 1 e 2. Clique no centro de cada uma das seis cavidades; remova e veja o comparador. Salve, reabra e confira os livros. Nao quebra nem coloca estante nesta sala.\n").map_err(|e|e.to_string())?;
+        .write_all(b"Use os livros dos slots 1 e 2. Clique no centro de cada uma das seis cavidades; remova e veja o comparador. Salve, reabra e confira os livros. Para fabricar, use a bancada e 6 tabuas + 3 lajes (a receita exige as tags do JAR local). Nao quebra nem coloca estante nesta sala.\n").map_err(|e|e.to_string())?;
     cleanup.armed=false;Ok(path)
 }
 #[cfg(test)]

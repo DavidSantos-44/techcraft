@@ -2708,7 +2708,7 @@ fn read_campfire_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [D
                     write_slot(&mut canonical,Some(input));
                     if canonical.as_slice()!=&payload.data[at..payload.at]{return Err(SaveError::CorruptChunk);}
                     let recipe=CookRecipe{output:ItemId(payload.u16()?),ticks:payload.u16()?};
-                    if matches!(recipe.output.0,4100|4101){return Err(SaveError::CorruptChunk);}
+                    if matches!(recipe.output.0,3800|4100|4101){return Err(SaveError::CorruptChunk);}
                     let elapsed=payload.u16()?;
                     *slot=Some(FoodSlot{input,recipe,elapsed});
                 }
@@ -3505,7 +3505,13 @@ impl<'a> Reader<'a> {
             let allowed=false;
             if !allowed{return Err(SaveError::CorruptChunk);}
         }
-        if item.0==3800{return Err(SaveError::CorruptChunk);}
+        if item.0==3800{
+            #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+            let allowed=crate::chiseled_bookshelf_app_carrier::private_read()&&crate::chiseled_bookshelf_runtime::craft_enabled();
+            #[cfg(not(feature="qa-chiseled-bookshelf-runtime"))]
+            let allowed=false;
+            if !allowed{return Err(SaveError::CorruptChunk);}
+        }
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3535,7 +3541,7 @@ impl<'a> Reader<'a> {
         } else {
             (EnchantSet::new(), None,true,true,None)
         };
-        if item.0==3700&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||name.is_some()||!empty_packed){return Err(SaveError::CorruptChunk);}
+        if matches!(item.0,3700|3800)&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||name.is_some()||!empty_packed){return Err(SaveError::CorruptChunk);}
         if matches!(item.0,4100|4101)&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||!empty_packed){return Err(SaveError::CorruptChunk);}
         if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {

@@ -11,6 +11,8 @@ fn png(r:u8)->Vec<u8>{
 fn fixture(version:&str)->HashMap<String,Vec<u8>>{
     let mut f=HashMap::new();f.insert("version.json".into(),format!(r#"{{"id":"{version}"}}"#).into_bytes());
     f.insert("assets/minecraft/lang/pt_br.json".into(),br#"{"block.minecraft.stone":"Pedra"}"#.to_vec());
+    f.insert("data/minecraft/tags/item/planks.json".into(),br#"{"values":["minecraft:oak_planks","minecraft:spruce_planks"]}"#.to_vec());
+    f.insert("data/minecraft/tags/item/wooden_slabs.json".into(),br#"{"values":["minecraft:oak_slab"]}"#.to_vec());
     f.insert("data/minecraft/recipe/chiseled_bookshelf.json".into(),br##"{"type":"minecraft:crafting_shaped","pattern":["PPP","SSS","PPP"],"key":{"P":"#minecraft:planks","S":"#minecraft:wooden_slabs"},"result":{"id":"minecraft:chiseled_bookshelf","count":1}}"##.to_vec());
     let mut parts=vec![];
     for (facing,angle) in [("north",0),("east",90),("south",180),("west",270)]{for slot in 0..6{for occupied in [false,true]{
@@ -57,6 +59,10 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     std::fs::write(root.join("qa-shelf-process-proof.txt"),b"TECHCRAFT SHELF DISPOSABLE PROCESS PROOF 1\n").unwrap();
     let before=std::fs::read(&path).unwrap();
     let jar=package.join("SYNTHETIC-1.21.8-TEST-ONLY.jar");let rows=fixture("1.21.8");std::fs::write(&jar,archive(&rows)).unwrap();
+    let no_tags=package.join("SYNTHETIC-NO-TAGS.jar");let mut missing_tags=rows.clone();
+    missing_tags.remove("data/minecraft/tags/item/wooden_slabs.json");std::fs::write(&no_tags,archive(&missing_tags)).unwrap();
+    let checked=run(&exe,&root,&no_tags,true,"L","--techcraft-launch-root-check");assert!(checked.status.success(),"base shelf must still start: {:?}",checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_CRAFT_LOCAL_POLICY enabled=0"));
     let bad=package.join("SYNTHETIC-INCOMPLETE.jar");let mut incomplete=rows;incomplete.remove("assets/minecraft/textures/block/qa_full.png");std::fs::write(&bad,archive(&incomplete)).unwrap();
     let arg="--techcraft-qa-shelf-probe";
     let jar1211=package.join("SYNTHETIC-1.21.1-TEST-ONLY.jar");
@@ -80,7 +86,7 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     assert_eq!(std::fs::read(&path).unwrap(),before);
     let ok=run(&exe,&root,&jar,true,"L",arg);
     let stdout=String::from_utf8_lossy(&ok.stdout);let stderr=String::from_utf8_lossy(&ok.stderr);
-    assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");
+    assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");assert!(stdout.contains("SHELF_CRAFT_NATIVE_APP_OK"),"{stdout}");
     assert_ne!(std::fs::read(&path).unwrap(),before);
     println!("{stdout}");
     println!("SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK real_exe=1 local_file=1 synthetic_1_21_1_check=1 synthetic_1_21_8=1 refused_missing_asset=1 absent_flag=1 absent_manifest=1 other_modes_refused=6 standalone_refused=1 untouched_before=1 actual_java_assets=0");
