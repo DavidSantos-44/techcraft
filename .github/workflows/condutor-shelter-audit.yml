@@ -1,0 +1,60 @@
+name: Conduit shelter G39 RED/GREEN (QA only)
+on:
+  push:
+    branches: ['dot/qa-g39-condutor-shelter-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  REGISTRY_FEATURES: 'render,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+jobs:
+  conduit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dc65eb79d1f3e98d60fff957acd5b64f1c69da2e
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Real RED shelter regression
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ((git rev-parse HEAD).Trim() -ne 'dc65eb79d1f3e98d60fff957acd5b64f1c69da2e' -or (git rev-parse 'HEAD^{tree}').Trim() -ne '38c99598e09ea93cdd7d9ee660b2db0c9a969b14') {throw 'Wrong RED'}
+          cargo test --locked --features render --lib condutor_shelter_ -- --nocapture 2>&1 | Tee-Object -FilePath red.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw red.txt
+          if($code -eq 0 -or $log -notmatch '0 passed; 2 failed' -or $log -notmatch 'weather under a solid glass roof' -or $log -notmatch 'dry player under glass received rain-only aura'){throw 'RED not reproduced'}
+          Write-Output 'CONDUTOR_SHELTER_RED_CONFIRMED'
+          exit 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 2e7d781aad3eace47c2440b3796f5437bd438964
+          persist-credentials: false
+          clean: false
+      - name: Exact GREEN and all existing conduit tests
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ((git rev-parse HEAD).Trim() -ne '2e7d781aad3eace47c2440b3796f5437bd438964' -or (git rev-parse 'HEAD^{tree}').Trim() -ne 'c94e19f2f8ab080b3d97215d4e54fbf2b5b57a0e') {throw 'Wrong GREEN'}
+          cargo test --locked --features render --lib condutor -- --nocapture 2>&1 | Tee-Object -FilePath green.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw green.txt
+          if($code -ne 0 -or $log -notmatch '9 passed; 0 failed' -or $log -notmatch 'CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1' -or $log -notmatch 'CONDUTOR_SHELTER_APP_OK player_roof=0 hostile_roof=0 open_aura=1 open_damage=4 replaced_roof=1 full_frame=42'){throw 'GREEN failed'}
+          Write-Output 'CONDUTOR_SHELTER_GREEN_CONFIRMED'
+      - name: Full G39 registry (audio not needed) and actual App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked --features $env:REGISTRY_FEATURES --lib condutor_shelter_ -- --nocapture 2>&1 | Tee-Object -FilePath full.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw full.txt
+          if($code -ne 0 -or $log -notmatch '2 passed; 0 failed' -or $log -notmatch 'registry_opaque_implies_solid=1' -or $log -notmatch 'CONDUTOR_SHELTER_APP_OK'){throw 'Full registry shelter gate failed'}
+          Write-Output 'CONDUTOR_SHELTER_FULL_REGISTRY_CONFIRMED'
