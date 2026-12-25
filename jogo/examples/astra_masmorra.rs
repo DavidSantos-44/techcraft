@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     save_game(&mundo, &jogador, &HashMap::new(), &e.save_path)?;
     let volta = load_game(&e.save_path)?;
     assert_eq!(volta.world.get_block(q), GERADOR);
-    assert!(Gerador::ativo(&volta.world, q, inicio));
+    assert!(Gerador::novo(sala.tipo).ativo(&volta.world, q, inicio));
     let roteiro=format!("Gerador em {q:?}. Observe a onda. Ponha tochas junto à grade. Abra os baús nos cantos. Quebre a base da parede lateral no meio e bata no peixe-prata com a mão. Teste Toque Suave no quinto slot. Quebre a grade com a picareta comum.");
     std::fs::write(pasta.join("ROTEIRO.txt"), &roteiro)?;
     println!("{sala:?} {roteiro}");

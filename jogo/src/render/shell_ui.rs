@@ -914,6 +914,8 @@ impl App {
         {self.snowball_trial=None;}
         #[cfg(feature="qa-regional-clock-prototype")]
         {self.regional_clock_session=None;}
+        #[cfg(feature="qa-golem-creation-app")]
+        {self.golem_creation_session=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
@@ -1049,6 +1051,8 @@ impl App {
             self.apply_respawn_position();
         }
         if !self.save_game() { return; }
+        #[cfg(feature="qa-golem-creation-app")]
+        {self.golem_creation_session=None;}
         #[cfg(feature="qa-omen-app")]
         { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -2748,3 +2752,8 @@ mod natural_spring_menu_tests {
 #[cfg(all(test,feature="qa-golem-repair"))]
 #[path="golem_repair_menu_test.rs"]
 mod golem_repair_menu_test;
+
+
+#[cfg(all(test,feature="qa-golem-creation-app"))]
+#[path="golem_creation_menu_test.rs"]
+mod golem_creation_menu_test;

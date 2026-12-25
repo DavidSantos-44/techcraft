@@ -1,0 +1,79 @@
+name: Geral 39 — perf companion e salas assinadas
+on:
+  push:
+    branches: ['dot/previa-geral-39-consolidacao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Identidades antigas e Geral39
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          foreach($feature in @('qa-g38-perf-companion','qa-camaras,qa-cidade-ancestral','')){
+            foreach($case in @('geral38_perf_companion_identity','geral39_perf_companion_identity')){
+              $cargoArgs=@('test','--locked','--no-default-features','--lib')
+              if($feature){$cargoArgs+=@('--features',$feature)}
+              $cargoArgs+=@($case,'--','--nocapture')
+              $rows=@(cargo @cargoArgs 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+              if($status -ne 0 -or -not(($rows -join "`n") -match 'test result: ok\. 1 passed; 0 failed')){throw "Failed $case / $feature"}
+              if($case -ceq 'geral39_perf_companion_identity' -and -not($rows -cmatch 'G39_SHARED_CAPS_OK golem=1 grindstone=1 perf_isolated=1 future_version_refused=1')){throw 'G39 combined capabilities missing'}
+            }
+          }
+          $rows=@(cargo test --locked --no-default-features --features qa-connectivity-map-retention,qa-mesh-ordered-bitset --lib connectivity_map_ -- --nocapture 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'CONNECTIVITY_MAP_G37_IDENTITY_OK')){throw 'Legacy map identities'}
+      - name: Native T real process G39 and two signed rooms
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')+',qa-golem-created-repair,qa-grindstone-runtime'
+          cargo build --locked --features $features --bin jogo-voxel-david --example dot_qa_golem_creation --example dot_qa_golem_repair --example qa_grindstone_scene
+          if($LASTEXITCODE -ne 0){throw 'Build normal/T'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python ../qa-trabalho/integracao/golem_grindstone_g39_process.py --exe "target/debug/jogo-voxel-david$ext" --creation-stage "target/debug/examples/dot_qa_golem_creation$ext" --repair-stage "target/debug/examples/dot_qa_golem_repair$ext" --grind-stage "target/debug/examples/qa_grindstone_scene$ext" --source $env:GITHUB_SHA --version 39)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'G38_SHARED_T_PROCESS_OK two_rooms=1 same_app_switch=1 native_reopens=2 capability_independent=2 normal_off=2 standalone_off=2 tamper_refused=2')){throw 'Shared T actual process'}
+          if($IsWindows -and -not($out -cmatch 'G38_SHARED_PS_BINDER_OK')){throw 'G39 script binder'}
+      - name: Real App contracts no unavailable historical audio fixture
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=(($line -replace '^  FEATURES: ','') -split ',' |Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          $features+=',qa-golem-created-repair,qa-grindstone-runtime'
+          foreach($name in @('golem_','grindstone')){
+            $rows=@(cargo test --locked --lib --features $features $name -- --nocapture --test-threads=1 2>&1)
+            $status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not(($rows -join "`n") -match 'test result: ok\. [1-9][0-9]* passed; 0 failed')){throw "Failed $name"}
+          }
+      - name: Ordinary full profile library, binary and available native examples
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo check --locked --features $features --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'Ordinary example build gate failed'}

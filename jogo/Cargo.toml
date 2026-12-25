@@ -49,16 +49,36 @@ name = "dot_qa_jukebox_local_discovery"
 path = "examples/dot_qa_jukebox_local_discovery.rs"
 required-features = ["qa-jukebox-local-discovery"]
 
+[[example]]
+name = "dot_qa_golem_creation"
+path = "examples/dot_qa_golem_creation.rs"
+required-features = ["qa-golem-creation-app"]
+
+[[example]]
+name = "qa_grindstone_scene"
+path = "examples/qa_grindstone_scene.rs"
+required-features = ["qa-grindstone-runtime"]
+
 [features]
+qa-connectivity-map-retention = []
+# Separate G38 QA binary only: never starts standalone or N/T.
+qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
+qa-grindstone-runtime = ["qa-grindstone-app"]
 
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
+# GQA1 private creation and single existing App step; no common activation.
+qa-golem-creation-plan = []
+qa-golem-creation-native = ["qa-golem-creation-plan"]
+qa-golem-creation-app = ["qa-golem-creation-native", "render"]
+qa-golem-created-live = ["qa-golem-creation-app"]
+qa-golem-created-repair = ["qa-golem-created-live", "qa-golem-repair"]
 qa-item-components-live = []
 qa-feather-runtime-room = ["render","qa-item-components-live","qa-pearl-kinematics"]
 # Builds the same private ICM1 transaction, separate signed room capability.

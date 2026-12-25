@@ -86,6 +86,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-trial-visual-probe"{
         if let Err(e)=jogo_voxel::render::trial_visual_process_probe(){eprintln!("TRIAL_VISUAL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-golem-created-repair")]
+    if args.len()==1&&args[0]=="--techcraft-qa-golem-creation-probe"{
+        if let Err(e)=jogo_voxel::render::golem_creation_process_probe(){eprintln!("GOLEM_CREATION_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-player-snowball-runtime")]
     if args.len()==1&&args[0]=="--techcraft-qa-snowball-probe"{
         if let Err(e)=jogo_voxel::render::snowball_process_probe(){eprintln!("SNOWBALL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
@@ -98,6 +102,10 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-grindstone-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-grindstone-probe"{
+        if let Err(e)=jogo_voxel::render::grindstone_process_probe(){eprintln!("GRINDSTONE_RUNTIME_REFUSED {e}");std::process::exit(1);}return;
+    }
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
@@ -106,6 +114,10 @@ fn main() {
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
         #[cfg(feature="qa-mesh-ordered-bitset")]
         println!("MESH_BITSET_SCOPE_OK enabled={}",u8::from(binding.mesh_bitset()));
+        #[cfg(feature="qa-connectivity-map-retention")]
+        println!("CONNECTIVITY_MAP_SCOPE_OK enabled={}",u8::from(binding.connectivity_map()));
+        #[cfg(feature="qa-g38-perf-companion")]
+        println!("G38_PERF_COMPANION_SCOPE_OK mode={}",binding.mode());
         #[cfg(feature="qa-golem-repair")]
         {
             let signed=jogo_voxel::launch_root::authenticated_general_root("T").is_some();
@@ -132,6 +144,10 @@ fn main() {
         {let active=jogo_voxel::launch_root::authenticated_snowball_root().is_some();if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_some());}println!("SNOWBALL_RUNTIME_ROOT_OK active={}",u8::from(active));}
         #[cfg(feature="qa-trial-vault-origin")]
         println!("TRIAL_VISUAL_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_trial_visual_root().is_some()));
+        #[cfg(feature="qa-golem-created-repair")]
+        println!("GOLEM_CREATION_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_golem_creation_root().is_some()));
+        #[cfg(feature="qa-grindstone-runtime")]
+        println!("GRINDSTONE_RUNTIME_ROOT_OK active={}",u8::from(binding.grindstone_room()));
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]
@@ -198,7 +214,10 @@ fn main() {
             let stc_layers=if jogo_voxel::stonecutter_station_qa::runtime_active(){4}else{0};
             #[cfg(not(feature="qa-stonecutter-runtime"))]
             let stc_layers=0;
-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers.max(if cfg!(feature="qa-tridente"){9}else if cfg!(feature="qa-masmorra"){8}else{0}),(836+offset) as usize,(837+offset) as u16));
+            // G37: fixed trailing reservations, independent of the Golem adapter.
+            // Masmorra occupies +4..+7; Tridente occupies +8.
+            let reserved_extra=if cfg!(feature="qa-tridente"){9}else if cfg!(feature="qa-masmorra"){8}else{0};
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers.max(reserved_extra),(836+offset) as usize,(837+offset) as u16));
             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
             let (prefix,rest)=atlas.split_at(reserved*stride);
             let (tile,suffix)=rest.split_at(stride);

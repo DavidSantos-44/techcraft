@@ -1,0 +1,17 @@
+TECHCRAFT — Geral 39
+Uma pasta, um ZIP. Atualizador desligado. Nada de arquivos do Minecraft
+distribuídos. Extraia inteiro em pasta nova e coloque seu textures.zip ao
+lado do TechCraft.exe. O jogo normal continua abrindo sem JAR local.
+Jogar-Geral.cmd: modo normal, incluindo os mundos de toca-discos e molduras
+da G38 e a fortaleza (não repita testes já aprovados).
+Testar-Novidades.cmd: mundos descartáveis autenticados, com a referência
+local Java. Não usa mundos pessoais. Seleciona automaticamente a instalação
+local; só pede o JAR se não encontrou uma opção válida.
+  1. QA criação de golem: coloque a abóbora na estrutura de ferro em T,
+     confira o golem e a remoção dos quatro blocos; salve e reabra.
+  2. QA rebolo: junte as duas picaretas, confira a saída/durabilidade
+     e XP; desencante um livro; varas sem encantamento não dão XP.
+     Salve e reabra. As salas anteriores permanecem separadas.
+Medir-Desempenho.cmd: comparador K0/K1 opcional e separado do jogo normal.
+Não altere configuração gráfica no meio; aguarde a medição e envie os
+números, se quiser testar FPS. Sem ativação automática do cache candidato.
