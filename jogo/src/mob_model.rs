@@ -77,6 +77,7 @@ pub enum EntitySheet {
     Piglin,PiglinBrute,
     /// Evocador, vindicador e vex da mansão (folhas 64×64 no fim).
     Evoker,Vindicator,Vex,
+    #[cfg(feature="qa-bat-native")] BatLocal,
 }
 
 pub const ENTITY_SHEET_COUNT: u32 = 61;
@@ -119,6 +120,7 @@ impl EntitySheet {
     pub fn size(self) -> (f32, f32) {
         use EntitySheet::*;
         match self {
+            #[cfg(feature="qa-bat-native")] BatLocal=>(32.,32.),
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
             | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider | StrayBody | StrayClothing => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
@@ -134,6 +136,7 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
+        #[cfg(feature="qa-bat-native")] if self==Self::BatLocal{return 0;} // dedicated per-session optional layer; never general atlas
         if self==Self::Slime {tex::TILE_SLIME_SHEET}
         else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
         else if self==Self::Husk{tex::TILE_HUSK_SHEET}
@@ -1404,9 +1407,29 @@ fn strider_parts(params:&MobModelParams)->Vec<MobPart>{
 }
 
 /// O modelo completo de um mob, em coordenadas locais.
+// QA original geometric adaptation. Local texture only; exact Java
+// modern animation/UV remains a visual gate, not an asserted parity.
+#[cfg(feature="qa-bat-native")]
+pub fn bat_local_parts(roosting:bool,age:f32)->Vec<MobPart>{
+    let sheet=EntitySheet::BatLocal;
+    let blank=[255;3];
+    let mut parts=vec![
+        MobPart::bx(0.,3.,0.,4.,5.,3.,0,0).sheet(sheet,[0.,8.],[4.,5.,3.],false,blank,Feature::None),
+        MobPart::bx(0.,8.,-0.5,4.,3.,3.,0,0).sheet(sheet,[0.,0.],[4.,3.,3.],false,blank,Feature::Eyes)
+    ];
+    for side in [-1.,1.]{
+        let wing=MobPart::bx(side*4.5,4.,0.,5.,0.,6.,0,0)
+            .flat(sheet,[16.,0.,5.,6.],side<0.,blank);
+        let angle=if roosting{side*1.45}else{side*(age*18.).sin()*0.7};
+        parts.push(wing.rotated(Vec3::new(side*2.*PX,4.*PX,0.),0.,0.,angle));
+    }
+    if roosting{for p in &mut parts{p.pivot=Vec3::new(0.,7.2*PX,0.);p.roll+=std::f32::consts::PI;}}
+    parts
+}
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        #[cfg(feature="qa-bat-native")] Bat=>Vec::new(), // local verified model exclusively via QA renderer
         Allay=>{
             // Fadinha azul: corpo pequeno, cabeça grande, asas
             // translúcidas batendo e bracinhos.

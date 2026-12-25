@@ -787,6 +787,17 @@ impl Source {
     }
 }
 
+#[cfg(feature="qa-bat-native")]
+pub(crate) fn load_local_bat_sheet(path:&Path)->Result<Image,String>{
+    let s=Source::open(path)?;
+    let raw=s.read_exact_capped("assets/minecraft/textures/entity/bat.png",256*1024)
+        .ok_or("folha local de morcego ausente")?;
+    let img=decode_png_capped(&raw,128,64*1024)?;
+    if img.width!=img.height||!matches!(img.width,32|64){return Err("folha morcego incompatível".into());}
+    let img=img.scaled_nearest(64,64);
+    if img.rgba.chunks_exact(4).filter(|p|p[3]>=128).count()<128{return Err("folha morcego vazia".into());}
+    Ok(img)
+}
 /// Folha pontual do encontro do phantom, carregada só no QA opt-in.
 pub(crate) fn load_local_phantom_sheet(path: &Path) -> Result<Image, String> {
     let source=Source::open(path)?;
