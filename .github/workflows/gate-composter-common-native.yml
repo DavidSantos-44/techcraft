@@ -39,3 +39,5 @@ jobs:
         run: |
           cargo test --locked --features main-consolidada,qa-composter-common-native --lib composter_common_native_multi_dimension_maturation_save_and_reset -- --nocapture
           cargo test --locked --features qa-composter-core --lib composter:: -- --test-threads=1
+      - name: Native outline collision and comparator for all levels
+        run: cargo test --locked --features qa-composter-common-shape --lib composter_common_native_shapes_and_comparators -- --nocapture

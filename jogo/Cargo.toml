@@ -96,6 +96,7 @@ visual-enderman-astra = ["render"]
 qa-composter-core = []
 # Internal native ordinary-world carrier; not enrolled in the desktop profile.
 qa-composter-common-native = ["qa-composter-core"]
+qa-composter-common-shape = ["qa-composter-common-native"]
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
 qa-composter-app = ["qa-composter-rack","render"]

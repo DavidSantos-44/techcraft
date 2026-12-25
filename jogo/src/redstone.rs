@@ -185,6 +185,8 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let rear_power=world.qa_shelf.as_ref().and_then(|s|s.analog_at(world,rear)).unwrap_or(rear_power);
     #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
     let rear_power=world.qa_shelves_multi.as_ref().and_then(|m|m.signal(world,rear)).map(|s|s.unwrap_or(0)).unwrap_or(rear_power);
+    #[cfg(feature="qa-composter-common-shape")]
+    let rear_power=world.common_composter_state(rear).map(|s|s.comparator_signal()).unwrap_or(rear_power);
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     let rear_power=world.qa_composter.as_ref().and_then(|s|s.analog(world,rear)).unwrap_or(rear_power);
     let rear_power=if rear_power<15 && conductor(world,id) {

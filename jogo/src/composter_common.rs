@@ -111,3 +111,45 @@ impl World {
         self.common_composters=book;ready
     }
 }
+
+#[cfg(all(test,feature="qa-composter-common-shape"))]
+#[test]
+fn composter_common_native_shapes_and_comparators(){
+    use crate::{block::{STONE,comparator_block,comparator_state,facing_offset},item::{ITEM_PUMPKIN_PIE,ITEM_BONE_MEAL},
+        math::Vec3,raycast::raycast_selection,redstone::Redstone};
+    let mut w=World::new(91);
+    let reg=ItemRegistry::new();let mut r=Redstone::new();
+    for facing in 0..4{
+        let p=IVec3::new(3+facing as i32*5,150,9);
+        let(dx,dz)=facing_offset(facing);
+        let c=p+IVec3::new(dx,0,dz);
+        w.set_block_quiet(p+IVec3::new(0,-1,0),STONE);
+        w.set_block_quiet(c+IVec3::new(0,-1,0),STONE);
+        w.set_block_quiet(p,COMPOSTER);
+        w.set_block_quiet(c,comparator_block(facing,false,0));
+        let expected=crate::composter_shape::collision(p).to_vec();
+        let output=|w:&World|comparator_state(w.get_block(c)).unwrap().output;
+        let mut slot=Some(ItemStack::new(&reg,ITEM_PUMPKIN_PIE,7));
+        for level in 0..=8{
+            let ray=raycast_selection(&w,Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5),Vec3::new(0.,-1.,0.),3.).unwrap();
+            assert_eq!(ray.block,p);
+            assert_eq!(ray.normal,IVec3::new(0,1,0));
+            assert!((ray.distance-(2.-crate::composter_shape::fill_top(level).unwrap())).abs()<1e-5);
+            assert_eq!(w.collision_boxes(p),expected);
+            r.notify(p);r.notify(c);
+            for _ in 0..3{r.tick(&mut w,0.05);}
+            assert_eq!(output(&w),level);
+            if level<7{
+                assert!(matches!(w.common_composter_use(p,&mut slot,&reg,false,||0.),PlayerUse::Success{raised:Some(true),..}));
+            }else if level==7{
+                for _ in 0..20{w.common_composter_tick(|_|true);}
+            }
+        }
+        assert!(slot.is_none());
+        let mut dest=None;assert!(w.common_composter_hopper_out(p,IVec3::new(0,-1,0),&mut dest,&reg));
+        assert_eq!(dest,Some(ItemStack::new(&reg,ITEM_BONE_MEAL,1)));
+        r.notify(p);for _ in 0..3{r.tick(&mut w,0.05);}
+        assert_eq!(output(&w),0);
+    }
+    println!("COMPOSTER_COMMON_SHAPE_SIGNAL_OK facings=4 levels=9 rays=36 collision_constant=1 comparator_reset=4 native_world=1");
+}
