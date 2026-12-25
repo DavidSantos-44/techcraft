@@ -64,7 +64,7 @@ def main():
             assert expected in msg,expected
         run(True,expected="RECOVERY_RUNTIME_ROOT_OK active=1 item=1 echo=1")
         if os.name=="nt":
-            scripts=Path("jogo/qa/visual-b")
+            scripts=Path(__file__).resolve().parents[2]/"jogo"/"qa"/"visual-b"
             for name in ("Liga-Raiz-Geral.ps1","Resolve-Java-Geral39.ps1","Jogar-Bussola-Geral41.ps1"):shutil.copy2(scripts/name,pkg/name)
             rr=subprocess.run(["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",str(pkg/"Jogar-Bussola-Geral41.ps1"),"-CheckOnly"],env={**clean,"TECHCRAFT_JAVA_REF":str(jar)},cwd=pkg,capture_output=True,text=True,timeout=180)
             msg=rr.stdout+rr.stderr;print(msg,flush=True)
