@@ -1,0 +1,33 @@
+name: G40 cartography map-state core
+on:
+  push:
+    branches: ['dot/qa-g40-cartography-core']
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Canonical map data and transactional ordinary map contracts
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-cartography-core --lib cartography_ -- --nocapture 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_SHARED_ID_OK pixels=16384 clone=2 original_preserved=1 lock_snapshot=1 reopened=1') -or -not($rows -cmatch 'CARTOGRAPHY_ATOMIC_OK') -or -not($rows -cmatch 'CARTOGRAPHY_CODEC_OK') -or -not($rows -cmatch 'CARTOGRAPHY_CAPACITY_OK')){throw 'Map-state contract failed'}
+      - name: Ordinary build no map scope enabled
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
