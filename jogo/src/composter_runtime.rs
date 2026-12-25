@@ -6,7 +6,7 @@ const LIMIT:u32=2048;
 const MAX_EXTRA:u32=16;
 const MAX_JAR:u64=512*1024*1024;
 pub const JAR_MARKER:&str="qa-compoteira-java.sha256";
-struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData,base:u32}
+struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData,base:u32,dual:bool}
 static RUNTIME:OnceLock<Runtime>=OnceLock::new();
 pub fn active()->bool{RUNTIME.get().is_some()}
 pub(crate) fn root()->Option<&'static Path>{RUNTIME.get().map(|r|r.root.as_path())}
@@ -39,12 +39,12 @@ fn pinned(root:&Path,jar:&Path)->Result<String,String>{
 }
 pub(crate) fn world_matches(root:&Path,path:&Path)->bool{
     #[cfg(feature="qa-composter-hopper-runtime")]
-    {crate::save::composter_hopper_profile::matches(root,path)}
+    {crate::save::composter_hopper_profile::matches(root,path)||(RUNTIME.get().is_some_and(|r|r.dual)&&clock::matches(root,path))}
     #[cfg(not(feature="qa-composter-hopper-runtime"))]
     {clock::matches(root,path)}
 }
 pub fn initialize_runtime()->Result<bool,String>{
-    let Some((root,jar))=crate::launch_root::authenticated_composter_scope()else{return Ok(false);};
+    let Some((root,jar,dual))=crate::launch_root::authenticated_composter_scope()else{return Ok(false);};
     if active(){return Err("nested composter runtime".into());}
     let expected=pinned(root,jar)?;
     let base=crate::texture::atlas_layers();let minimum=crate::viewmodel::required_atlas_layers();
@@ -59,9 +59,8 @@ pub fn initialize_runtime()->Result<bool,String>{
     if pinned(root,jar)?!=expected{return Err("local JAR changed during bake".into());}
     #[cfg(feature="qa-composter-hopper-runtime")]
     {crate::save::composter_hopper_profile::open(root,&root.join("mundos/qa-compoteira-funis/mundo.dvxl"),&crate::item::ItemRegistry::new())?;}
-    #[cfg(not(feature="qa-composter-hopper-runtime"))]
-    {let path=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");clock::open(root,&path)?;}
-    RUNTIME.set(Runtime{root:root.to_path_buf(),catalog,pack,data,base}).map_err(|_|"composter runtime already installed".to_owned())?;
+    if dual||!cfg!(feature="qa-composter-hopper-runtime"){let path=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");clock::open(root,&path)?;}
+    RUNTIME.set(Runtime{root:root.to_path_buf(),catalog,pack,data,base,dual}).map_err(|_|"composter runtime already installed".to_owned())?;
     crate::diag::info(&format!("COMPOTEIRA QA: nove modelos, {extra} camadas, mínimo={} limite={LIMIT}; somente sala P",minimum+extra));
     Ok(true)
 }
@@ -72,7 +71,8 @@ pub fn check_runtime()->Result<(),String>{
     if crate::item::ItemRegistry::new().get(crate::item::ITEM_COMPOSTER).is_none_or(|i|i.places!=Some(crate::block::COMPOSTER)){return Err("composter registry mismatch".into());}
     println!("COMPOSTER_RUNTIME_ROOT_OK states=9 existing_block=180 existing_item=424 extra={extra} base={} required={min} cap={LIMIT}",r.base);
     #[cfg(feature="qa-composter-hopper-runtime")]
-    println!("COMPOSTER_CPS3_RUNTIME_ROOT_OK exclusive_room=1 two_native_hoppers=1 local_models=9");
+    if !r.dual{println!("COMPOSTER_CPS3_RUNTIME_ROOT_OK exclusive_room=1 two_native_hoppers=1 local_models=9");}
+    if r.dual{println!("COMPOSTER_DUAL_RUNTIME_ROOT_OK rooms=2 codecs=2 single_p_refused=1");}
     Ok(())
 }
 /// One new sealed disposable room, no overwrite and no asset copy.
@@ -130,7 +130,9 @@ pub fn stage_scene(root:&Path)->Result<PathBuf,String>{
 /// Separate P binary with one different signed CPS3 room. Never migrates
 /// or adds another scene into the original CPS2 test package.
 #[cfg(feature="qa-composter-hopper-runtime")]
-pub fn stage_hopper_scene(root:&Path)->Result<PathBuf,String>{
+pub fn stage_hopper_scene(root:&Path)->Result<PathBuf,String>{stage_hopper_scene_inner(root,false)}
+#[cfg(feature="qa-composter-hopper-runtime")]
+fn stage_hopper_scene_inner(root:&Path,dual:bool)->Result<PathBuf,String>{
     use crate::{math::{IVec3,Vec3},block::{AIR,STONE,GLOWSTONE,COMPOSTER,HOPPER,CHEST,LEVER_ON,comparator_block},world::World,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_STONE},tech::TechState,storage::ChestState,save::{self,SaveExtras,PlayerSave,composter_hopper_profile as profile},survival::{GameMode,SurvivalState},shell::{WorldEntry,write_world_meta}};
     use std::collections::HashMap;
     let root=root.canonicalize().map_err(|e|e.to_string())?;
@@ -138,7 +140,12 @@ pub fn stage_hopper_scene(root:&Path)->Result<PathBuf,String>{
         ||!std::fs::read(root.join("techcraft-geral-root.txt")).ok().is_some_and(|v|v.windows(6).any(|s|s==b"mode=P")){return Err("invalid CPS3 stage root".into());}
     let worlds=root.join("mundos");std::fs::create_dir_all(&worlds).map_err(|e|e.to_string())?;
     let marker=root.join("qa-compoteira-funis-root.txt");
-    if std::fs::read_dir(&worlds).map_err(|e|e.to_string())?.next().is_some()||marker.exists()||root.join("qa-compoteira-tempo-root.txt").exists(){return Err("CPS3 stage already exists or CPS2 marker present".into());}
+    let entries=std::fs::read_dir(&worlds).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+    if marker.exists(){return Err("CPS3 stage already exists".into());}
+    if dual{
+        if entries.len()!=1||entries[0].path()!=worlds.join("qa-compoteira-tempo"){return Err("dual stage needs just-created CPS2 room".into());}
+        clock::open(&root,&worlds.join("qa-compoteira-tempo/mundo.dvxl"))?;
+    }else if !entries.is_empty()||root.join("qa-compoteira-tempo-root.txt").exists(){return Err("CPS3 stage already exists or CPS2 marker present".into());}
     let dir=worlds.join("qa-compoteira-funis");std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
     struct Cleanup{dir:PathBuf,marker:PathBuf,armed:bool}impl Drop for Cleanup{fn drop(&mut self){if self.armed{let _=std::fs::remove_dir_all(&self.dir);let _=std::fs::remove_file(&self.marker);}}}
     let mut clean=Cleanup{dir:dir.clone(),marker:marker.clone(),armed:true};
@@ -177,4 +184,17 @@ pub fn stage_hopper_scene(root:&Path)->Result<PathBuf,String>{
     assert!(crate::redstone::power_at(&g.world,crate::save::composter_hopper_profile::HOPPERS[0])>0);
     assert!(crate::redstone::power_at(&g.world,crate::save::composter_hopper_profile::HOPPERS[1])>0);
     println!("COMPOSTER_CPS3_STAGE_NATIVE_OK create_once=1 cps2_refused=1 two_levers=1 sealed_bytes=1");
+}
+
+/// Only for a brand-new disposable root, transactionally create both
+/// existing independent room shapes. Never add to a user's previous P.
+#[cfg(feature="qa-composter-dual-runtime")]
+pub fn stage_dual_scene(root:&Path)->Result<[PathBuf;2],String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if root.join("qa-compoteira-funis-root.txt").exists(){return Err("CPS3 marker present before dual stage".into());}
+    let a=stage_scene(&root)?;
+    match stage_hopper_scene_inner(&root,true){
+        Ok(b)=>Ok([a,b]),
+        Err(e)=>{if let Some(dir)=a.parent(){let _=std::fs::remove_dir_all(dir);}let _=std::fs::remove_file(root.join("qa-compoteira-tempo-root.txt"));Err(e)}
+    }
 }

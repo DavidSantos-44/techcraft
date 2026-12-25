@@ -1,0 +1,56 @@
+name: G44 two isolated composter rooms in one explicit P executable
+on:
+  push:
+    branches: ['dot/qa-g44-composter-dual-runtime']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 30 native tests, both codecs and explicit capability
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $f='qa-composter-dual-runtime'
+          $rows=@(cargo test --locked --no-default-features --features $f --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_DUAL_CAPABILITY_OK explicit=1 invalid_bool=3 missing_flag_refused=1 missing_marker_refused=1 extra_world_refused=1 missing_world_refused=1 native_unchanged=2','G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P=0 bytes_unchanged=1','COMPOSTER_CPS3_APP_OK','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_FEEDBACK_APP_OK','COMPOSTER_CPS3_HOPPER_UI_OK','test result: ok. 30 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "dual P native $m"}}
+      - name: Single P and normal builds refuse dual capability
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-hopper-runtime --lib g43_composter_dual_explicit_capability_scope -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_DUAL_CAPABILITY_OK explicit=0')){throw 'single P accepted dual'}
+          $rows=@(cargo test --locked --no-default-features --lib g43_composter_dual_explicit_capability_scope -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_DUAL_CAPABILITY_OK explicit=0')){throw 'normal accepted dual'}
+      - name: Actual executable switches rooms within the same App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo build --locked --no-default-features --features qa-composter-dual-runtime --bin jogo-voxel-david --example qa_composter_stage
+          if($LASTEXITCODE -ne 0){throw 'dual P build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python ../qa-trabalho/integracao/composter_dual_process.py "target/debug/jogo-voxel-david$ext" "target/debug/examples/qa_composter_stage$ext" 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_DUAL_ACTUAL_PROCESS_OK same_app=1 native_switches=3 independent_clocks=2 independent_saves=2 cps2_manual=1 cps3_tick=1 no_cross_read=4 no_cross_write=1 separate_owners=1') -or -not($rows -cmatch 'COMPOSTER_DUAL_REAL_PROCESS_GATE_OK two_rooms=1 invalid_refused=6 stage_replay_refused=1 proof_replay_refused=1 exact_codecs=2 synthetic_only=1')){throw 'dual P process'}
+      - name: Classic Windows launcher and first presented frame
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe=(Resolve-Path jogo/target/debug/jogo-voxel-david.exe).Path;$stage=(Resolve-Path jogo/target/debug/examples/qa_composter_stage.exe).Path
+          $rows=@(& ./qa-trabalho/integracao/composter_dual_windows_launcher.ps1 -Exe $exe -Stage $stage -Workspace $pwd.Path 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_DUAL_WINDOWS_LAUNCHER_OK mode=P powershell51=1 local_pin=1 check_worlds_exact=2 first_frame=1 synthetic_only=1')){throw 'dual P Windows launcher'}

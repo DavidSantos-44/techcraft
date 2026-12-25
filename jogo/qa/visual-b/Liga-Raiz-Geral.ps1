@@ -113,6 +113,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
         foreach($field in $m.PSObject.Properties){if($field.Name -like 'sha256_*' -and $field.Name -cne 'sha256_composter' -and $field.Value -is [string] -and $field.Value -ieq $m.sha256_composter){throw 'Identidade P coincide com outro executável.'}}
     }
     if($version -eq 43 -and -not $hasP){throw 'Geral43 exige identidade P declarada.'}
+    if($null -ne $m.PSObject.Properties['qa_composter_dual'] -and ($version -ne 43 -or -not $hasP -or $m.qa_composter_dual -isnot [bool] -or -not $m.qa_composter_dual)){throw 'Capability dupla P inválida.'}
     if($mode -ceq 'P' -and ($Stonecutter -or -not $hasP)){throw 'Modo P exige binário dedicado.'}
     $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
     if((Geral-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}

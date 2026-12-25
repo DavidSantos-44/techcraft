@@ -2358,6 +2358,8 @@ mod composter_app;
 pub use composter_app::composter_runtime_process_probe;
 #[cfg(feature="qa-composter-hopper-runtime")]
 pub use composter_app::composter_hopper_runtime_process_probe;
+#[cfg(feature="qa-composter-dual-runtime")]
+pub use composter_app::composter_dual_runtime_process_probe;
 struct App {
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     composter_test_root:Option<std::path::PathBuf>,
