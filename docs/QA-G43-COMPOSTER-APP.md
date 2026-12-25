@@ -1,0 +1,5 @@
+# Compoteira: App nativo somente em testes
+- Feature desligada por padrão; os hooks de App/World/comparador são compilados apenas com cfg(test). Raiz e sala assinadas CPS1, seed/dimensão específicas; save pelo escritor real do App, não pelo snapshot simplificado.
+- Duas compoteiras, 18 cliques reais com raycast, níveis 1–7 e 8, débitos correspondentes, rejeição de segunda tentativa no 7 e extração de uma farinha. Sinal independente de comparadores (solver real).
+- 25 chamadas reais de App::update, incluindo dez frames de 25 ms, comprovam a ligação ao relógio fixo existente e a diferença entre maturar a primeira e a segunda. Dois reopens de inventário, níveis, drop e countdown; marcador inválido e leitor normal recusados, disco intacto.
+- Sorteio usa o gerador atual TechCraft (não a sequência Java); relógio parcial entre ticks e RNG persistente não foram estabelecidos para produção. Sem render prova, áudio real, estatísticas/eventos, colocação/raspagem, remoção por mineração, funil agendado ou uso em jogo normal. Não é pacote visual.

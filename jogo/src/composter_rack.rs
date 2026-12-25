@@ -124,7 +124,7 @@ fn decode(bytes:&[u8])->Option<(Vec<u8>,crate::save::SaveGame,Rack)>{
     if !b.is_empty()||!rack.valid(&game.world){return None;}
     Some((native.to_vec(),game,rack))
 }
-fn matches(root:&Path,path:&Path)->bool{
+pub(crate) fn matches(root:&Path,path:&Path)->bool{
     let Ok(root)=root.canonicalize()else{return false;};
     let want=root.join("mundos/qa-compoteira/mundo.dvxl");
     let Some(dir)=path.parent()else{return false;};

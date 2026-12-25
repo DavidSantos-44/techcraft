@@ -73,6 +73,8 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(all(test,feature="qa-composter-app"))]
+    pub(crate) qa_composter:Option<crate::composter_rack::Rack>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     pub(crate) qa_shelf:Option<crate::chiseled_bookshelf_app_carrier::State>,
     /// Cerco à vila (porte PR #156): presságio, ondas, herói.
@@ -174,6 +176,8 @@ impl World {
     /// Mundo de uma dimensão, com a seed derivada da seed base.
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
+            #[cfg(all(test,feature="qa-composter-app"))]
+            qa_composter:None,
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             qa_shelf:None,
             #[cfg(feature="qa-masmorra")]
