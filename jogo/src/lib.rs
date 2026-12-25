@@ -276,6 +276,8 @@ pub mod loom_core;
 pub mod chiseled_bookshelf;
 #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
 pub(crate) mod chiseled_bookshelf_app_carrier;
+#[cfg(feature="qa-chiseled-bookshelf-catalog")]
+pub mod chiseled_bookshelf_catalog_qa;
 
 #[cfg(feature="qa-grindstone-core")]
 pub mod grindstone;

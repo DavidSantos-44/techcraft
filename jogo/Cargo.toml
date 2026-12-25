@@ -49,6 +49,7 @@ qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []
 qa-chiseled-bookshelf-app = ["qa-chiseled-bookshelf-core","render"]
+qa-chiseled-bookshelf-catalog = ["qa-chiseled-bookshelf-core"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]

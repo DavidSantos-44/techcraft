@@ -2864,6 +2864,30 @@ pub fn painting_catalog_from_local(path:&Path)->Result<crate::painting::Catalog,
     }
 }
 
+/// Read the signed-room catalog from exactly one user-selected local folder/JAR.
+#[cfg(feature="qa-chiseled-bookshelf-catalog")]
+pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled_bookshelf_catalog_qa::Catalog,String>{
+    const CAP:u64=4*1024*1024;
+    if path.is_dir(){
+        let root=path.canonicalize().map_err(|e|e.to_string())?;
+        crate::chiseled_bookshelf_catalog_qa::bake_from_local(|rel|{
+            let p=root.join(rel).canonicalize().ok()?;
+            if !p.starts_with(&root){return None;}let m=p.metadata().ok()?;
+            if !m.is_file()||m.len()>CAP{return None;}std::fs::read(p).ok()
+        })
+    }else{
+        let (mut f,entries)=zip_index(path)?;
+        let mut map=HashMap::new();
+        for (n,e) in entries{
+            if n=="version.json"||n=="data/minecraft/recipe/chiseled_bookshelf.json"
+                ||n=="assets/minecraft/blockstates/chiseled_bookshelf.json"
+                ||n.starts_with("assets/minecraft/models/block/")||n.starts_with("assets/minecraft/textures/block/"){
+                if map.insert(n,e).is_some(){return Err("duplicate bookshelf catalog entry".into());}
+            }
+        }
+        crate::chiseled_bookshelf_catalog_qa::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut f,e,CAP).ok()))
+    }
+}
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
 /// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB
 /// transitórios na abertura, descartados depois do bake).
