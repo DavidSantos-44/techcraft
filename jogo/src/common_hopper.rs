@@ -62,6 +62,22 @@ fn common_hopper_slots_order_and_native_ownership(){
 /// Only vertical native endpoints for now: ordinary chest/composter
 /// directly above and/or below; optional native vertical peer routing. Unloaded and unsupported endpoints
 /// refuse rather than generating terrain or fabricating inventories.
+#[cfg(feature="qa-common-hopper-facing")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum HopperFacing{Down,North,South,East,West}
+#[cfg(feature="qa-common-hopper-facing")]
+impl HopperFacing{
+    pub fn output_offset(self)->crate::math::IVec3{
+        use crate::math::IVec3;
+        match self{Self::Down=>IVec3::new(0,-1,0),Self::North=>IVec3::new(0,0,-1),Self::South=>IVec3::new(0,0,1),Self::East=>IVec3::new(1,0,0),Self::West=>IVec3::new(-1,0,0)}
+    }
+    pub fn from_clicked_face(normal:crate::math::IVec3)->Option<Self>{
+        match(normal.x,normal.y,normal.z){
+            (0,1,0)|(0,-1,0)=>Some(Self::Down),(0,0,1)=>Some(Self::North),(0,0,-1)=>Some(Self::South),
+            (-1,0,0)=>Some(Self::East),(1,0,0)=>Some(Self::West),_=>None
+        }
+    }
+}
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub struct Transfer{pub pushed:bool,pub pulled:bool,pub raised:Option<bool>,pub reset_composter:bool,pub powered:bool,pub cooling:bool}
 fn spend(slot:&mut Option<ItemStack>){
@@ -81,21 +97,28 @@ pub(crate) fn tick_vertical(
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64
 )->Option<Transfer>{
-    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None,#[cfg(feature="qa-common-hopper-furnace")] None)
+    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None,#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)
 }
 #[cfg(feature="qa-common-hopper-chain")]
 pub(crate) fn tick_chain(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
-)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),#[cfg(feature="qa-common-hopper-furnace")] None)}
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)}
 #[cfg(feature="qa-common-hopper-furnace")]
 pub(crate) fn tick_furnace_chain(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
-)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces))}
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)}
+#[cfg(feature="qa-common-hopper-facing")]
+pub(crate) fn tick_facing_chain(w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
+    chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
+    items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>,facing:HopperFacing)->Option<Transfer>{
+    tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),facing)
+}
 #[cfg(feature="qa-common-hopper-furnace")]
 fn furnace_valid(f:&crate::furnace::FurnaceState,items:&ItemRegistry)->bool{
     f.inventory_slots().into_iter().flatten().all(|s|safe_stack(s,items))
@@ -111,6 +134,17 @@ fn furnace_top_insert(f:&mut crate::furnace::FurnaceState,slots:&mut[Option<Item
         if insert_one(std::slice::from_mut(&mut f.input),s,items){
             spend(slot);if empty{f.cook_progress=0.;}return true;
         }
+    }
+    false
+}
+#[cfg(feature="qa-common-hopper-facing")]
+fn furnace_side_insert(f:&mut crate::furnace::FurnaceState,slots:&mut[Option<ItemStack>;5],items:&ItemRegistry)->bool{
+    if !furnace_valid(f,items){return false;}
+    for slot in slots{
+        let Some(s)=*slot else{continue;};
+        let bucket=s.item==crate::item::ITEM_BUCKET&&f.fuel.is_none();
+        if !bucket&&!crate::furnace::is_furnace_fuel(s.item){continue;}
+        if insert_one(std::slice::from_mut(&mut f.fuel),s,items){spend(slot);return true;}
     }
     false
 }
@@ -133,9 +167,12 @@ fn tick_vertical_inner(
     items:&ItemRegistry,roll:impl FnOnce()->f64,
     #[cfg(feature="qa-common-hopper-chain")] mut peers:Option<ChainPeers<'_>>,
     #[cfg(feature="qa-common-hopper-furnace")] mut furnaces:Option<&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>>,
+    #[cfg(feature="qa-common-hopper-facing")] facing:HopperFacing,
 )->Option<Transfer>{
     use crate::{block::{CHEST,COMPOSTER,HOPPER},math::IVec3,composter::Attempt,item::ITEM_BONE_MEAL};
-    let above=pos+IVec3::new(0,1,0);let below=pos+IVec3::new(0,-1,0);
+    let above=pos+IVec3::new(0,1,0);
+    #[cfg(not(feature="qa-common-hopper-facing"))] let below=pos+IVec3::new(0,-1,0);
+    #[cfg(feature="qa-common-hopper-facing")] let below=pos+facing.output_offset();
     if !w.is_resident(pos)||w.get_block(pos)!=HOPPER||!node.common_hopper_valid(items){return None;}
     let mut r=Transfer::default();node.hopper_cooldown=node.hopper_cooldown.saturating_sub(1);r.powered=crate::redstone::power_at(w,pos)>0;
     if node.hopper_cooldown>0{r.cooling=true;return Some(r);}
@@ -173,15 +210,19 @@ fn tick_vertical_inner(
             #[cfg(feature="qa-common-hopper-furnace")]
             id if crate::furnace::FurnaceKind::from_block(id).is_some()=>{
                 if let Some(m)=furnaces.as_mut(){
-                    if let Some(f)=m.get_mut(&below){r.pushed=furnace_top_insert(f,&mut slots,items);}
+                    #[cfg(feature="qa-common-hopper-facing")]
+                    let insert=if facing==HopperFacing::Down{furnace_top_insert}else{furnace_side_insert};
+                    #[cfg(not(feature="qa-common-hopper-facing"))]
+                    let insert=furnace_top_insert;
+                    if let Some(f)=m.get_mut(&below){r.pushed=insert(f,&mut slots,items);}
                     else{
                         let mut f=crate::furnace::FurnaceState::new();
-                        r.pushed=furnace_top_insert(&mut f,&mut slots,items);
+                        r.pushed=insert(&mut f,&mut slots,items);
                         if r.pushed{m.insert(below,f);}
                     }
                 }
             }
-            COMPOSTER=>{
+            COMPOSTER if below.y<pos.y=>{
                 let mut roll=Some(roll);
                 for src in &mut slots{
                     if !src.is_some_and(|s|crate::composter::chance(s.item).is_some()){continue;}
@@ -345,4 +386,45 @@ fn common_hopper_furnace_unopened_lazy_state_and_incompatible_refusal(){
     for _ in 0..8{assert!(!tick(&mut node,&mut furnaces).pushed);}
     assert_eq!(node.common_hopper_slots().unwrap()[0],Some(stone));assert_eq!(furnaces[&below].input,Some(coal));
     println!("COMMON_HOPPER_FURNACE_LAZY_OK no_empty_state=1 unopened_insert=1 incompatible_refused=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-facing"))]
+#[test]
+fn common_hopper_facing_four_directions_push_side_pull_above(){
+    use crate::{block::{HOPPER,CHEST,FURNACE,COMPOSTER},math::IVec3,world::World,item::{ITEM_RAW_IRON,ITEM_COAL,ITEM_BUCKET,ITEM_SEEDS},storage::ChestState,furnace::FurnaceState};
+    use std::collections::{HashMap,HashSet};
+    let items=ItemRegistry::new();let make=|id,n|ItemStack::new(&items,id,n);let p=IVec3::new(15,150,15);
+    let up=p+IVec3::new(0,1,0);let down=p+IVec3::new(0,-1,0);
+    for (facing,normal) in [(HopperFacing::North,IVec3::new(0,0,1)),(HopperFacing::South,IVec3::new(0,0,-1)),(HopperFacing::East,IVec3::new(-1,0,0)),(HopperFacing::West,IVec3::new(1,0,0))]{
+        assert_eq!(HopperFacing::from_clicked_face(normal),Some(facing));assert_eq!(facing.output_offset(),IVec3::new(-normal.x,-normal.y,-normal.z));
+        let dst=p+facing.output_offset();let mut w=World::new(73);
+        for (q,id) in [(p,HOPPER),(dst,CHEST),(up,CHEST),(down,CHEST)]{w.set_block_quiet(q,id);}
+        let mut c=ChestState::new();c.slots[0]=Some(make(ITEM_RAW_IRON,1));
+        let mut ch=HashMap::from([(up,c),(dst,ChestState::new()),(down,ChestState::new())]);let mut f=HashMap::new();
+        let mut node=KineticNodeState::default();node.claim_common_hopper(&items);
+        node.replace_common_hopper_slots([None,None,None,None,Some(make(ITEM_SEEDS,1))],&items);
+        let mut peers=HashMap::new();let active=HashSet::from([p]);let ticked=HashSet::new();
+        let took=tick_facing_chain(&mut w,p,&mut node,&mut ch,&mut f,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},facing).unwrap();
+        assert!(took.pushed&&took.pulled);assert_eq!(ch[&dst].slots[0],Some(make(ITEM_SEEDS,1)));assert!(ch[&down].is_empty()&&ch[&up].is_empty());
+        assert_eq!(node.common_hopper_slots().unwrap()[0],Some(make(ITEM_RAW_IRON,1)));assert_eq!(node.hopper_cooldown,8);
+        // A sideways hopper fills fuel, not recipe; a coal behind an
+        // incompatible first source succeeds; the raw ore remains.
+        w.set_block_quiet(dst,FURNACE);let mut oven=FurnaceState::new();oven.input=Some(make(ITEM_RAW_IRON,2));f.insert(dst,oven);
+        node.hopper_cooldown=0;node.replace_common_hopper_slots([Some(make(ITEM_RAW_IRON,1)),None,None,None,Some(make(ITEM_COAL,1))],&items);
+        let took=tick_facing_chain(&mut w,p,&mut node,&mut ch,&mut f,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},facing).unwrap();
+        assert!(took.pushed&&!took.pulled);assert_eq!(f[&dst].input,Some(make(ITEM_RAW_IRON,2)));assert_eq!(f[&dst].fuel,Some(make(ITEM_COAL,1)));
+        assert_eq!(node.common_hopper_slots().unwrap()[0],Some(make(ITEM_RAW_IRON,1)));assert!(node.common_hopper_slots().unwrap()[4].is_none());
+        f.get_mut(&dst).unwrap().fuel=None;node.hopper_cooldown=0;node.replace_common_hopper_slots([Some(make(ITEM_BUCKET,2)),None,None,None,None],&items);
+        assert!(tick_facing_chain(&mut w,p,&mut node,&mut ch,&mut f,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},facing).unwrap().pushed);
+        assert_eq!(f[&dst].fuel,Some(make(ITEM_BUCKET,1)));node.hopper_cooldown=0;
+        assert!(!tick_facing_chain(&mut w,p,&mut node,&mut ch,&mut f,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},facing).unwrap().pushed);
+        assert_eq!(node.common_hopper_slots().unwrap()[0],Some(make(ITEM_BUCKET,1)));
+        // Compost cannot be fed through a side. Do not consume or draw RNG.
+        w.set_block_quiet(dst,COMPOSTER);node.hopper_cooldown=0;node.replace_common_hopper_slots([Some(make(ITEM_SEEDS,1)),None,None,None,None],&items);
+        assert!(!tick_facing_chain(&mut w,p,&mut node,&mut ch,&mut f,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},facing).unwrap().pushed);
+        assert_eq!(node.common_hopper_slots().unwrap()[0],Some(make(ITEM_SEEDS,1)));assert_eq!(w.common_composter_state(dst).unwrap().level(),0);
+    }
+    for normal in [IVec3::new(0,1,0),IVec3::new(0,-1,0)]{assert_eq!(HopperFacing::from_clicked_face(normal),Some(HopperFacing::Down));}
+    assert!(HopperFacing::from_clicked_face(IVec3::new(0,0,0)).is_none());assert!(HopperFacing::from_clicked_face(IVec3::new(1,0,1)).is_none());
+    println!("COMMON_HOPPER_FACING_KERNEL_OK directions=4 vertical_faces_down=2 wrong_normal_refused=2 chest_side=4 furnace_fuel=4 bucket_limit=4 composter_side_refused=4 pull_above=4");
 }

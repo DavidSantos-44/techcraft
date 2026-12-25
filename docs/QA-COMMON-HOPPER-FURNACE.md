@@ -29,3 +29,14 @@ conservada. Feature isolada `qa-common-hopper-furnace`, não ativada
 em `main-consolidada`. A porta lateral/orientação do funil, coleta
 no chão, alto-forno, timing integral Vanilla e todos os demais
 recipientes ainda requerem trabalho.
+
+## Núcleo lateral (ainda sem colocação ou renderização)
+A feature `qa-common-hopper-facing` adiciona o contrato de direção
+explícita: lado oposto à face clicada; ambas as faces verticais resultam
+em saída para baixo. O núcleo transfere para a face indicada, tira
+sempre de cima, combustível somente pela lateral do forno, aceita um
+balde vazio quando a vaga de combustível está vazia e não alimenta a
+compoteira por um lado. Os quatro casos são testados inclusive nas
+bordas de chunks, com um baú abaixo como controle. As chamadas reais da
+App permanecem para baixo até a variante de bloco, save e geometria
+serem certificadas. Nenhuma afirmação de orientação jogável neste passo.
