@@ -80,6 +80,14 @@ fn todos_os_mobs_dentro_da_hitbox_apos_polimento() {
             assert!(body_min.y.abs()<0.02 && body_max.y<=def.height+0.45);
             assert!((hat_max.y-2.56).abs()<0.025,"witch hat height {}",hat_max.y);
             assert_eq!(max.y,hat_max.y);
+        }else if matches!(kind,MobKind::Camel|MobKind::Fox){
+            let (ear_base,ear_height,ear_width,overall)=if kind==MobKind::Camel{(43./16.,3./16.,2./16.,46./16.)}
+                else{(14./16.,4.5/16.,2.2/16.,18.5/16.)};
+            let (ears,body):(Vec<_>,Vec<_>)=model.iter().copied().partition(|p|p.min.y>=ear_base);
+            assert_eq!(ears.len(),2);
+            assert!(ears.iter().all(|p|(p.height()-ear_height).abs()<0.02&&(p.width()-ear_width).abs()<0.02));
+            assert!(model_bounds(&body).1.y<=def.height+0.45);
+            assert!((max.y-overall).abs()<0.02);
         }else{
             assert!(
                 max.y <= def.height + 0.45, // orelhas do coelho/chapéu passam da hitbox

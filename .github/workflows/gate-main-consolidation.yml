@@ -41,10 +41,10 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --features main-consolidada --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
-      - name: Preserve build and historical fortress migration without desktop flags
+      - name: Preserve all core integrations and historical migration without desktop flags
         run: |
           cargo check --locked --no-default-features --lib
-          cargo test --locked --no-default-features --test fortaleza -- --test-threads=1
+          cargo test --locked --no-default-features --tests --no-fail-fast -- --test-threads=1
       - name: Actual Umbra shader and approved mesh smoke (software adapter, no FPS claim)
         if: matrix.os == 'ubuntu-latest'
         env:

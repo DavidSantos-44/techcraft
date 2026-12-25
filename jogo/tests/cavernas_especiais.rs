@@ -204,7 +204,11 @@ fn gotejamento_cresce_com_agua_sobre_dripstone() {
 #[test]
 fn receitas_registro_e_vidro_fume() {
     let registry = BlockRegistry::new();
-    assert_eq!(registry.len(), cv::LAST.0 as usize + 1);
+    assert_eq!(registry.len(),jogo_voxel::endgame::fortaleza::porta(true,true).0 as usize+1);
+    assert_eq!((cv::SMOOTH_BASALT.0,cv::LAST.0),(1200,1276));
+    for raw in cv::SMOOTH_BASALT.0..=cv::LAST.0{
+        assert!(!matches!(registry.get(jogo_voxel::block::BlockId(raw)).name,"ar"|"reserva isolada"),"cave block {raw} not registered");
+    }
     // Vidro fumê: translúcido mas bloqueia a luz por completo.
     let tinted = registry.get(cv::TINTED_GLASS);
     assert!(!tinted.opaque && tinted.alpha < 1.0);

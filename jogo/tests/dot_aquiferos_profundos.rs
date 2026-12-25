@@ -57,7 +57,12 @@ fn oceano_permanece_cheio_e_recarga_independe_da_ordem() {
             let h = terrain_height(seed, ox + x, oz + z);
             assert!(h < SEA_LEVEL);
             assert_eq!(a.get(x, SEA_LEVEL, z), WATER);
-            assert_eq!(a.get(x, h + 1, z), WATER);
+            let bottom=a.get(x,h+1,z);
+            if bottom==jogo_voxel::tartaruga::SEAGRASS{
+                // New aquatic plant legitimately occupies the floor cell;
+                // require the immediately overlying natural source water.
+                assert_eq!(a.get(x,h+2,z),WATER);
+            }else{assert_eq!(bottom,WATER);}
         }
     }
 }

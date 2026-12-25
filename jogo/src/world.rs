@@ -161,6 +161,7 @@ pub struct World {
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
     next_light_revision: u64,
+    arrival_light_remesh:std::collections::BTreeSet<ChunkPos>,
     #[cfg(feature="qa-light-boundary-closure")]
     light_repair_pending: std::collections::BTreeSet<ChunkPos>,
     #[cfg(feature="qa-light-boundary-closure")]
@@ -244,6 +245,7 @@ impl World {
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
+            arrival_light_remesh:Default::default(),
             #[cfg(feature="qa-light-boundary-closure")]
             light_repair_pending: Default::default(),
             #[cfg(feature="qa-light-boundary-closure")]
@@ -995,6 +997,7 @@ impl World {
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
         self.relight_area(pos);
+        self.reconcile_arrival_block_light(&[pos,pos.offset(1,0),pos.offset(-1,0),pos.offset(0,1),pos.offset(0,-1)]);
         self.register_end_city_arrival(pos);
     }
 
@@ -1020,11 +1023,88 @@ impl World {
             }
         }
         self.relight_positions(&positions);
+        self.reconcile_arrival_block_light(&positions);
         if self.end_city_plan.is_some() {
             for pos in positions { self.register_end_city_arrival(pos); }
         }
     }
 
+    /// The two-pass cross relight can leave transient emissive residuals
+    /// when a light path crosses two perpendicular chunk edges. Inspect
+    /// only shared block-light boundaries; don't re-run sky or all nearby
+    /// meshes. A zero-light pair is a constant-time rejection per cell.
+    fn reconcile_arrival_block_light(&mut self,positions:&[ChunkPos]){
+        use std::collections::BTreeSet;
+        let mut pairs=BTreeSet::new();
+        for &p in positions {if !self.chunks.contains_key(&p){continue;}
+            for (dx,dz) in LIGHT_SIDES {let q=p.offset(dx,dz);if self.chunks.contains_key(&q){
+                pairs.insert(if p<q{(p,q)}else{(q,p)});
+            }}
+        }
+        let mut pending=BTreeSet::new();
+        let table=crate::chunk::class_table();
+        let needs=|w:&World,c:&Chunk,x:i32,y:i32,z:i32,level:u8|->bool{
+            let class=crate::chunk::classify(table,c.get(x,y,z));
+            let expected=if class.opaque{class.emission}else{
+                // Four or five of the six neighbor reads usually stay
+                // in the same chunk. Avoid hash lookup for those reads.
+                let (ox,oz)=c.pos.origin();
+                let mut incoming=0u8;
+                for (dx,dy,dz) in [(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)]{
+                    let(nx,ny,nz)=(x+dx,y+dy,z+dz);
+                    let b=if Chunk::in_bounds(nx,ny,nz){
+                        c.block_light()[Chunk::cell_index(nx,ny,nz)]
+                    }else{w.get_light(IVec3::new(ox+nx,ny,oz+nz)).1};
+                    incoming=incoming.max(b);
+                }
+                class.emission.max(incoming.saturating_sub(class.light_attenuation.max(1)))
+            };
+            level!=expected
+        };
+        for (a,b) in pairs{
+            let ca=&self.chunks[&a];let cb=&self.chunks[&b];
+            let dx=b.x-a.x;let dz=b.z-a.z;
+            let mut sides=[false;2];
+            for y in 0..WORLD_HEIGHT{for t in 0..CHUNK_SIZE{
+                let (ax,az,bx,bz)=if dx==1{(15,t,0,t)}else if dx== -1{(0,t,15,t)}
+                    else if dz==1{(t,15,t,0)}else{(t,0,t,15)};
+                let la=ca.block_light()[Chunk::cell_index(ax,y,az)];
+                let lb=cb.block_light()[Chunk::cell_index(bx,y,bz)];
+                if la==0&&lb==0{continue;}
+                if !sides[0]&&needs(self,ca,ax,y,az,la){sides[0]=true;}
+                if !sides[1]&&needs(self,cb,bx,y,bz,lb){sides[1]=true;}
+                if sides[0]&&sides[1]{break;}
+            }if sides[0]&&sides[1]{break;}}
+            if sides[0]{pending.insert(a);}
+            if sides[1]{pending.insert(b);}
+        }
+        // Block light attenuates by at least one at every step. Solving
+        // residuals from current adjacent faces converges without a
+        // perpetual self-supporting light cycle, including decreases.
+        while let Some(p)=pending.pop_first(){
+            let Some(c)=self.chunks.get(&p)else{continue;};
+            let next=light::draft_block_light(c,self.relight_border(p,None,None,self.dimension.ambient_sky_light()));
+            if c.block_light()==next.as_slice(){continue;}
+            let mut changed_faces=[false;4];
+            for (side,_) in LIGHT_SIDES.into_iter().enumerate(){
+                let (start,stride)=match side{0=>(15,16),1=>(0,16),2=>(240,1),_=>(0,1)};
+                changed_faces[side]=(0..WORLD_HEIGHT as usize).any(|y|(0..16).any(|t|{
+                    let i=y*256+start+t*stride;c.block_light()[i]!=next[i]
+                }));
+            }
+            self.chunks.get_mut(&p).unwrap().block_light_mut().copy_from_slice(&next);
+            self.bump_external_light_revision(p);
+            self.arrival_light_remesh.insert(p);
+            for (side,(dx,dz)) in LIGHT_SIDES.into_iter().enumerate(){
+                let q=p.offset(dx,dz);
+                if changed_faces[side]&&self.chunks.contains_key(&q){pending.insert(q);}
+            }
+        }
+    }
+
+    pub(crate) fn take_arrival_light_remesh(&mut self)->std::collections::BTreeSet<ChunkPos>{
+        std::mem::take(&mut self.arrival_light_remesh)
+    }
     /// Recalcula a luz de um chunk (se existir), semeando das bordas dos
     /// vizinhos já carregados. Vizinho ausente não semeia nada.
     pub fn relight_chunk(&mut self, pos: ChunkPos) {

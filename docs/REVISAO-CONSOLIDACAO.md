@@ -96,3 +96,16 @@ seed 7, nove chunks, um olho e um bloco de ferro colocado. Prova
 [51818071550](https://github.com/DavidSantos-44/techcraft/actions/runs/51818071550);
 SHA-256 2d9576a2b738ce60bcde66302c00fb004053fb79f762eeb77bf62f6b21a90cbd.
 É uma fixture descartável, não um mundo pessoal.
+
+Na validação de integração completa, também foram reconciliados os
+contratos anteriores de registro/modelo, nomes locais, novas formas
+marinhas, espécies infernais, receitas adicionais e proteção de
+armadura. Dois erros materiais foram corrigidos no código: blocos
+parciais registrados posteriormente (escadas/lajes, ovos/plantas)
+indevidamente tratados como cubos cheios, e resíduo transitório de
+luz emissiva durante inserções em ordem inversa. A correção de luz
+reavalia apenas fronteiras de luz de bloco inconsistentes, sem
+substituir o solver de céu; marca snapshots alterados para remesh.
+O replay conserva a igualdade de luz final e de cada snapshot,
+meshes e hashes nas duas seeds e três ordens. Nenhuma alegação de
+FPS no Acer decorre desse teste.

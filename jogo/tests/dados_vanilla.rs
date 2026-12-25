@@ -171,6 +171,7 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
     }
     assert!(NAME_MAP.len() > 150, "mapa deveria ser amplo: {}", NAME_MAP.len());
     let mut seen: HashSet<&str> = HashSet::new();
+    let mut missing_names=Vec::new();
     for (our_name, keys) in NAME_MAP {
         // O catálogo estático inclui uma identidade de QA, mas o
         // registro normal só a materializa no root T autenticado.
@@ -182,7 +183,10 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
             assert_eq!(items.get(jogo_voxel::item::ITEM_REDSTONE_BLOCK).is_some(),enabled);
             assert_eq!(blocks.get(jogo_voxel::block::REDSTONE_BLOCK).name==*our_name,enabled);
         } else {
-            assert!(known.contains(our_name), "nome nosso inexistente no mapa: {our_name}");
+            if *our_name=="graça do golfinho"{
+                assert_eq!(*keys,["effect.minecraft.dolphins_grace"]);
+                assert_eq!(jogo_voxel::alchemy::EffectKind::DolphinsGrace.translation_key(),keys[0]);
+            }else if !known.contains(our_name){missing_names.push(*our_name);}
         }
         assert!(seen.insert(our_name), "nome duplicado no mapa: {our_name}");
         assert!(!keys.is_empty());
@@ -190,11 +194,13 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
             assert!(
                 key.starts_with("block.minecraft.")
                     || key.starts_with("item.minecraft.")
-                    || key.starts_with("entity.minecraft."),
+                    || key.starts_with("entity.minecraft.")
+                    || (*our_name=="graça do golfinho"&&*key=="effect.minecraft.dolphins_grace"),
                 "chave fora do padrão: {key}"
             );
         }
     }
+    assert!(missing_names.is_empty(),"nomes inexistentes no mapa: {missing_names:?}");
 }
 
 // ---- lang em pasta ----

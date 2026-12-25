@@ -303,9 +303,13 @@ fn controle_com_tag_local_sintetica_valida_a_lista_e_nao_duplica_catalogo() {
         assert_eq!(pine, if spruce { want } else { [None; 3] });
         assert_eq!(mixed, if common && spruce { want } else { [None; 3] });
         assert_eq!(merged.len(), recipes().len());
-        for id in [ITEM_CRAFTING_TABLE, ITEM_STICK, ITEM_WOODEN_PICKAXE] {
-            assert_eq!(merged.iter().filter(|r| r.output == id).count(), 1);
+        for id in [ITEM_CRAFTING_TABLE,ITEM_WOODEN_PICKAXE] {
+            assert_eq!(merged.iter().filter(|r|r.output==id).count(),1);
         }
+        let sticks=merged.iter().filter(|r|r.output==ITEM_STICK).collect::<Vec<_>>();
+        assert_eq!(sticks.len(),2,"plank and distinct bamboo recipes, no duplicate");
+        assert_eq!(sticks.iter().filter(|r|r.output_count==4).count(),1);
+        assert_eq!(sticks.iter().filter(|r|r.output_count==1&&r.pattern.iter().flatten().all(|i|*i==jogo_voxel::panda::ITEM_BAMBU)).count(),1);
         // A tag geral não muda uma receita por espécie.
         let spruce_boat = grid_shape(
             &r,

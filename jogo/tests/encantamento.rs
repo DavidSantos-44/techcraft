@@ -256,7 +256,9 @@ fn efeitos_eficiencia_afiacao_fortuna_toque_inquebravel_protecao() {
     ];
     assert_eq!(armored.armor_points(&reg), 15);
     let (applied, _) = armored.damage_reduced(10.0, &reg);
-    assert!(applied < 3.0, "10 de dano viraram {applied} com ferro + Proteção");
+    // Java damage-dependent effective armor: 15 - 10/2 = 10,
+    // then 40% reduction and Protection VIII = 32%.
+    assert!((applied-4.08).abs()<0.00001,"10 de dano viraram {applied} com ferro + Proteção");
     assert!(armored.armor[1].unwrap().durability.unwrap() < 240, "peitoral gastou");
     // Vestir pela mão troca com a peça atual.
     let mut dresser = SurvivalState::new();

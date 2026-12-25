@@ -9,8 +9,8 @@ fn aquifero_natural() -> (World, ChunkPos) {
     let mut world = World::new(0);
     let center = ChunkPos::from_world(172, 55);
     world.insert_chunks_batch(
-        (-2..=2)
-            .flat_map(|z| (-2..=2).map(move |x| center.offset(x, z)))
+        (-3..=3)
+            .flat_map(|z| (-3..=3).map(move |x| center.offset(x, z)))
             .map(|p| generate_chunk(0, p))
             .collect(),
     );
@@ -151,8 +151,8 @@ fn borda_do_aquifero_natural_compartilha_os_dois_cantos() {
 
     let (world, center) = aquifero_natural();
     let mut meshes = HashMap::new();
-    for z in -1..=1 {
-        for x in -1..=1 {
+    for z in -2..=2 {
+        for x in -2..=2 {
             let pos = center.offset(x, z);
             let snap = ChunkSnapshot::capture_world(world.chunk(pos).unwrap(), &world, Some(0));
             meshes.insert(pos, mesh_snapshot_sections(&snap, &world.registry));
@@ -161,8 +161,8 @@ fn borda_do_aquifero_natural_compartilha_os_dois_cantos() {
     let mut compared = [0; 2];
     let mut inclined = 0;
     let mut mismatches = Vec::new();
-    for z in -1..=1 {
-        for x in -1..=1 {
+    for z in -2..=2 {
+        for x in -2..=2 {
             let p = center.offset(x, z);
             for (dir, (dx, dz)) in [(1, 0), (0, 1)].into_iter().enumerate() {
                 let q = p.offset(dx, dz);
@@ -202,7 +202,7 @@ fn borda_do_aquifero_natural_compartilha_os_dois_cantos() {
             }
         }
     }
-    println!("AQUIFERO_BORDAS malhas=9 x={} z={} inclinadas={inclined} divergentes={}", compared[0], compared[1], mismatches.len());
+    println!("AQUIFERO_BORDAS malhas=25 x={} z={} inclinadas={inclined} divergentes={}", compared[0], compared[1], mismatches.len());
     assert!(mismatches.is_empty(), "primeiras divergências: {:?}", &mismatches[..mismatches.len().min(8)]);
     assert!(compared[0] >= 8 && compared[1] >= 22 && inclined >= 3, "amostra não cobriu ambos os eixos e inclinações");
 }

@@ -395,7 +395,11 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24+6+12+4+1+54+77+4); // Paleta, dente-de-leão, observador, cavernas especiais (77).
+    let maps=block_mappings();
+    assert_eq!(maps.len(),482); // expanded G46 catalog
+    let current_blocks=BlockRegistry::new().len();
+    assert!(maps.iter().all(|m|(m.block.0 as usize)<current_blocks));
+    assert_eq!(maps.iter().map(|m|m.block).collect::<std::collections::HashSet<_>>().len(),maps.len());
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -459,16 +463,18 @@ fn meshing_com_modelo_cull_luz_e_bracos() {
 #[test]
 fn is_full_cube_equivale_shape_boxes() {
     let registry = BlockRegistry::new();
+    let mut differences=Vec::new();
     for id in 0..registry.len() as u16 {
         let block = BlockId(id);
         let full = shape_boxes(block) == vec![([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
         // A idade madura do arbusto tem seleção unitária em Java,
         // mas o bloco não tem colisão/oclusão e continua sendo planta.
-        if jogo_voxel::sweet_berry::age(block)==Some(3){
+        if jogo_voxel::sweet_berry::age(block)==Some(3)||block==jogo_voxel::block::COBWEB{
             assert!(full);assert!(!registry.get(block).solid);assert!(!is_full_cube(block));continue;
         }
-        assert_eq!(is_full_cube(block), full, "divergência no bloco {id}");
+        if is_full_cube(block)!=full{differences.push((id,registry.get(block).name,is_full_cube(block),full));}
     }
+    assert!(differences.is_empty(),"divergências: {differences:?}");
 }
 
 fn temp_dir(label: &str) -> PathBuf {

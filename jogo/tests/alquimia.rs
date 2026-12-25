@@ -37,7 +37,7 @@ use jogo_voxel::mobs::{update_mobs, Mob, MobKind};
 use jogo_voxel::save::{
     game_from_bytes, game_to_bytes_dimensions, PlayerSave, SaveExtras, SAVE_VERSION,
 };
-use jogo_voxel::structures::{chest_loot as structure_chest_loot, StructureKind};
+use jogo_voxel::structures::{chest_loot as structure_chest_loot, chest_loot_role, ChestRole, StructureKind};
 use jogo_voxel::survival::SurvivalState;
 use jogo_voxel::village::{trade_offers, Profession};
 use jogo_voxel::world::World;
@@ -555,11 +555,14 @@ fn fontes_de_ingredientes_vila_navio_e_infernal() {
     let cleric = trade_offers(Profession::Cleric);
     assert!(cleric.iter().any(|o| o.result_item == ITEM_GLASS_BOTTLE));
     assert!(cleric.iter().any(|o| o.result_item == ITEM_PUFFERFISH));
-    // Baú de navio sempre traz baiacu (sem pesca nesta fase).
+    // Na subdivisão em três papéis, a fonte procedural legada do
+    // baiacu é o baú de suprimentos, não o de metais/tesouro.
     let reg = ItemRegistry::new();
     let mut found_puffer = false;
     for x in (0..4000).step_by(37) {
-        let loot = structure_chest_loot(SEED, StructureKind::Shipwreck, IVec3::new(x, 40, x / 3), &reg);
+        let at=IVec3::new(x,40,x/3);
+        let loot = chest_loot_role(SEED,ChestRole::ShipSupply,at,&reg);
+        assert!(!structure_chest_loot(SEED,StructureKind::Shipwreck,at,&reg).iter().any(|s|s.item==ITEM_PUFFERFISH));
         if loot.iter().any(|s| s.item == ITEM_PUFFERFISH) {
             found_puffer = true;
             break;

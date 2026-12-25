@@ -82,6 +82,22 @@ pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     (sky, block)
 }
 
+/// Arrival-only reconciliation of emissive light. Reuses the existing
+/// source seeding and propagation exactly; the sky channel is a scratch
+/// zero field (never published). No change to the main light solver.
+pub(crate) fn draft_block_light<F:Fn(IVec3)->(BlockId,u8,u8)>(chunk:&Chunk,border:F)->Vec<u8>{
+    let blocks=chunk.blocks();let mut sky=vec![0;blocks.len()];let mut block=vec![0;blocks.len()];
+    let mut target=LightTarget{blocks,sky:&mut sky,block:&mut block};
+    let mut sky_queue=Vec::<(i32,i32,i32)>::new();let mut block_queue=Vec::<(i32,i32,i32)>::new();
+    let (ox,oz)=chunk.pos.origin();
+    seed_emissives(&mut target,chunk.section_summaries(),&mut block_queue);
+    seed_border(&mut target,chunk.section_summaries(),ox,oz,&|p|{
+        let(id,_,b)=border(p);(id,0,b)
+    },&mut sky_queue,&mut block_queue);
+    block_queue.relax(&mut target,false);
+    block
+}
+
 /// Reusa dois canais já reservados no próprio lote de relight.
 pub(crate) fn recompute_draft<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     chunk: &Chunk, target: &mut (Vec<u8>, Vec<u8>), border: F, ambient_sky: Option<u8>,

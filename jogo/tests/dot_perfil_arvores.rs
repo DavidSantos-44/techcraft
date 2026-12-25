@@ -25,7 +25,7 @@ fn selva_e_carvalho_escuro_tem_quatro_logs_por_camada_alturas_distintas() {
 fn formas_por_bioma_existem_no_mundo_gerado() {
     use jogo_voxel::{biome::{biome_at,Biome},block::{DARK_OAK_LOG,JUNGLE_LOG,SPRUCE_LOG},chunk::ChunkPos,generation::generate_chunk};
     for (biome,log,x,y,z,h,width) in [
-        (Biome::DarkForest,DARK_OAK_LOG,2262,131,-1911,7,2),
+        (Biome::DarkForest,DARK_OAK_LOG,2365,130,-1974,7,2),
         (Biome::Jungle,JUNGLE_LOG,966,132,-814,27,2),
         (Biome::SnowyTaiga,SPRUCE_LOG,-90,139,-2301,12,1),
     ] {

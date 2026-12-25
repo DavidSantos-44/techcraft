@@ -80,9 +80,15 @@ fn alas_e_molduras() {
             }
         }
         let (g, inf) = pontos_peixe_prata(c);
-        assert_eq!(m[&g], AIR);
-        for p in inf {
-            assert_eq!(m[&p], STONE_BRICKS)
+        #[cfg(feature="qa-masmorra")]
+        {
+            assert_eq!(m[&g],jogo_voxel::masmorra::GERADOR);
+            for p in inf {assert_eq!(m[&p],jogo_voxel::masmorra::infestada(2));}
+        }
+        #[cfg(not(feature="qa-masmorra"))]
+        {
+            assert_eq!(m[&g],AIR);
+            for p in inf {assert_eq!(m[&p],STONE_BRICKS);}
         }
     }
 }

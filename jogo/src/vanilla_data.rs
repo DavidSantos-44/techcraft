@@ -841,7 +841,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("lula", &["entity.minecraft.squid"]),
     ("lula brilhante", &["entity.minecraft.glow_squid"]),
     ("chifre de cabra", &["item.minecraft.goat_horn"]),
-    ("balde com axolote", &["item.minecraft.axolotl_bucket"]),
+    ("balde de axolote", &["item.minecraft.axolotl_bucket"]),
     ("allay", &["entity.minecraft.allay"]),
     ("axolote", &["entity.minecraft.axolotl"]),
     ("cabra", &["entity.minecraft.goat"]),

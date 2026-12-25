@@ -3288,6 +3288,7 @@ impl App {
         for pos in plan.load_requests {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
+        self.queue_arrival_light_repairs();
         for pos in plan.loaded {
             self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
@@ -3323,6 +3324,7 @@ impl App {
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
+                self.queue_arrival_light_repairs();
                 self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
@@ -3347,6 +3349,14 @@ impl App {
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
         inserted
+    }
+
+    fn queue_arrival_light_repairs(&mut self){
+        let mut affected=std::collections::BTreeSet::new();
+        for p in self.world.take_arrival_light_remesh(){
+            for dz in -1..=1{for dx in -1..=1{affected.insert(p.offset(dx,dz));}}
+        }
+        for p in affected{self.queue_mesh(p);}
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {

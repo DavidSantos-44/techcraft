@@ -2021,9 +2021,14 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 883..=886 // arbusto de bagas, quatro idades
         | 887..=940 // trepadeira de bagas luminosas, ponta/corpo
         | 947       // teia de aranha
-        | 1207..=1211 // tapete de musgo, raizes, azaleias (arbusto)
+        | 1207 | 1209..=1211 // tapete de musgo, raizes pendentes, azaleias; terra enraizada é cubo
         | 1214..=1276 // flor de esporos, pontiagudo, cristais, dripleafs
         | 1307..=1308 // lanterna de alma em pé/pendurada
+        | 1501..=1506 // escada/laje de carvalho escuro; dupla 1507 é cubo
+        | 1924 // vaso decorado
+        | 2600..=2612 // ovos de tartaruga e erva marinha
+        | 3003 // muda de bétula
+        | 3500 // fungo distorcido
         | 1804      // tapete vermelho (1/16)
         | 330..=361 // repetidor
         | 362..=489 // comparador

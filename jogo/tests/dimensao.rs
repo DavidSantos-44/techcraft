@@ -429,15 +429,25 @@ fn porco_zumbi_neutro_e_so_na_infernal() {
     }
     let mut spawner = Spawner::new(99);
     let mut spawned = 0;
+    let mut resident_livestock=Vec::new();
     for _ in 0..60 {
-        if let Some(mob) = spawner.tick(&world, &[], player, 0.0, 3.0) {
-            assert!(matches!(mob.kind, MobKind::PigZombie | MobKind::Ghast));
+        if let Some(mob) = spawner.tick(&world, &resident_livestock, player, 0.0, 3.0) {
+            assert!(matches!(mob.kind,MobKind::PigZombie|MobKind::Ghast|MobKind::Hoglin|MobKind::Strider));
+            assert_eq!(mob_def(mob.kind).home,Dimension::Infernal);
+            if mob.kind==MobKind::Hoglin {
+                let feet=mob.pos.block_pos();assert!(world.is_solid(feet+IVec3::new(0,-1,0)));
+                assert!(!jogo_voxel::block::is_lava(world.get_block(feet)));
+            }
+            if mob.kind==MobKind::Strider{
+                assert!(jogo_voxel::block::is_lava(world.get_block(mob.pos.block_pos()+IVec3::new(0,-1,0))));
+            }
             if mob.kind == MobKind::PigZombie {
                 let feet = mob.pos.block_pos();
                 assert!(!jogo_voxel::block::is_lava(world.get_block(feet)));
                 assert!(world.is_solid(IVec3::new(feet.x, feet.y - 1, feet.z)));
                 spawned += 1;
             }
+            if matches!(mob.kind,MobKind::Hoglin|MobKind::Strider){resident_livestock.push(mob);}
         }
     }
     assert!(spawned > 0, "porco-zumbi nasce na infernal");
