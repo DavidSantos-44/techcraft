@@ -427,6 +427,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // blocos nao viram cinza) e ainda fecha 1.0 na borda do raio.
     // Espelho puro em perf::GraphicsSettings::fog_factor_at.
     var fog = pow(smoothstep(u.camera_pos.w, u.fog_color.w, dist), 1.35);
+    // Negative valley strength is reserved for clear procedural End fog.
+    // Horizontal reach does not shrink just because the player flies high.
+    if (u.anim_params.z < 0.0) {
+        let delta = in.world_pos - u.camera_pos.xyz;
+        let reach = max(length(delta.xz), abs(delta.y));
+        fog = smoothstep(u.camera_pos.w, u.fog_color.w, reach);
+    }
     // Neblina de vale analitica (v11): densidade cai com a altura
     // acima da cota do vale; integra ao longo do raio pela media das
     // alturas da camera e do alvo. Vale enche, pico fica limpo e

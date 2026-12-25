@@ -1,16 +1,16 @@
-TECHCRAFT — Geral 48 focada: ilhas do End corrigidas
+TECHCRAFT — Geral 48 R2: distribuição e visibilidade no End
 Extraia o ZIP inteiro numa pasta nova, coloque seu textures.zip ao lado
 de TechCraft.exe e abra Abrir-Testes.cmd. Atualizador desligado.
 
 Somente opção 2 precisa de teste. A geração das ilhas menores agora segue
 o mecanismo natural do End (seed, bioma, frequência, altura e forma).
-1. Atravesse o portal, voe entre as ilhas maiores e confira a distribuição.
+1. Atravesse o portal, voe entre as ilhas maiores e confira a distribuição. A névoa antecipada foi corrigida; a geração permanece fiel e o alcance limpo usa o raio configurado.
 2. F8 localiza uma ilha pequena gerada naturalmente, não uma ilha criada
    para o teste. Voe a partir dela e confira a vizinhança.
 3. Se quiser, F6/F7 continuam localizando cidade com/sem navio.
 
 Não é necessário testar novamente as funcionalidades aprovadas.
-Mundo de teste novo e descartável; não copie o save da Geral 47.
+Mundo de teste novo e descartável; não copie saves das prévias anteriores.
 A sala usa somente o JAR local original. Opção 0 localiza seu JAR se
 necessário. Nenhum recurso original incluído. Opção 1: jogo normal.
 O coro (vegetação) ainda está em desenvolvimento.

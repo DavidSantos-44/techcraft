@@ -163,6 +163,34 @@ impl GraphicsSettings {
     }
 }
 
+/// Clear End terrestrial fog, audited against Java 1.21.1. Only the
+/// signed procedural End opts into this; ordinary visuals remain unchanged.
+#[cfg(any(test,feature="qa-end-small-islands"))]
+pub(crate) fn end_clear_fog(radius:i32)->(f32,f32){
+    let end=16.*radius.max(1) as f32;
+    (end-(end/10.).clamp(4.,64.),end)
+}
+#[cfg(test)]
+fn end_clear_fog_factor(radius:i32,dx:f32,dy:f32,dz:f32)->f32{
+    let (start,end)=end_clear_fog(radius);
+    let d=dx.hypot(dz).max(dy.abs());
+    let t=((d-start)/(end-start)).clamp(0.,1.);
+    t*t*(3.-2.*t)
+}
+#[cfg(test)]
+#[test]
+fn end_clear_fog_java_radius_and_cylinder(){
+    for (r,start,end) in [(2,28.,32.),(6,86.4,96.),(10,144.,160.),(16,230.4,256.),(48,704.,768.)]{
+        assert_eq!(end_clear_fog(r),(start,end));
+    }
+    assert_eq!(end_clear_fog_factor(6,80.,60.,0.),0.);
+    assert!((end_clear_fog_factor(6,91.2,0.,0.)-0.5).abs()<1.0e-5);
+    assert_eq!(end_clear_fog_factor(6,0.,97.,0.),1.);
+    assert_eq!(end_clear_fog_factor(6,0.,0.,96.),1.);
+    assert_eq!(end_clear_fog_factor(6,80.,80.,0.),0.);
+    println!("END_CLEAR_FOG_RADIUS6_OK start=86.4 end=96 cylinder=1 unchanged_radius=1");
+}
+
 impl GraphicsPreset {
     pub fn name(self) -> &'static str {
         match self {
