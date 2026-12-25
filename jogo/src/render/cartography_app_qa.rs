@@ -278,14 +278,25 @@ fn cartography_app_mcq1_native_save_and_reopen_real(){
     let drop_map=create(&mut a,4);a.drop_key();assert!(a.survival.inventory.slots[4].is_none());
     a.survival.inventory.selected=6;a.drop_key();assert_eq!(a.drops.len(),2);assert_eq!(a.drops[0].stack,drop_map);
     assert_eq!(a.drops[1].stack.item,crate::item::ITEM_STONE);assert_eq!(a.survival.inventory.slots[6].unwrap().count,3);
+    // Blank stock has no MapId; exercise existing UI transfer and Q drop.
+    let blank=ItemStack::new(&a.items,ids.empty,8);
+    a.survival.inventory.slots[5]=Some(blank);
+    aim_chest(&mut a);let(l,_)=a.chest_layout_for(false);
+    click(&mut a,l.inventory[5]);click(&mut a,l.chest[3]);assert!(a.cursor_stack.is_none());a.close_ui();
+    a.survival.inventory.slots[5]=Some(ItemStack::new(&a.items,ids.empty,3));a.survival.inventory.selected=5;a.drop_key();
+    assert_eq!(a.drops.len(),3);assert_eq!(a.drops[2].stack,ItemStack::new(&a.items,ids.empty,1));
+    assert_eq!(a.survival.inventory.slots[5],Some(ItemStack::new(&a.items,ids.empty,2)));
     let initial_maps=a.cartography_test.as_ref().unwrap().maps.encode();
     assert_eq!(a.cartography_test.as_ref().unwrap().maps.len(),4);
     let initial_inv=a.survival.inventory.clone();let initial_chests=a.chests.clone();let initial_drops=a.drops.clone();
-    // Unsupported raw fixture empty-map item cannot silently become a
-    // legacy identifier or be lost: refuse. Test injection then restored.
-    a.survival.inventory.slots[5]=Some(ItemStack::new(&a.items,ids.empty,1));
-    assert!(!a.save_game());assert_eq!(fs::read(&path).unwrap(),plain);assert_eq!(a.survival.inventory.slots[5].unwrap().item,ids.empty);
-    a.survival.inventory.slots[5]=None;a.screen=ShellScreen::Playing;
+    // Raw filled map, fixture pane and named blank cannot silently become
+    // another item or lose metadata; restore scratch slots after refusal.
+    for bad in [ItemStack::new(&a.items,ids.filled,1),ItemStack::new(&a.items,ids.glass_pane,1),
+        ItemStack{name:crate::item::ItemName::new("named blank"),..blank},ItemStack{count:65,..blank}]{
+        a.survival.inventory.slots[7]=Some(bad);
+        assert!(!a.save_game());assert_eq!(fs::read(&path).unwrap(),plain);assert_eq!(a.survival.inventory.slots[7],Some(bad));
+        a.survival.inventory.slots[7]=None;a.screen=ShellScreen::Playing;
+    }
     a.survival.armor[0]=Some(held_map);
     assert!(!a.save_game());assert_eq!(fs::read(&path).unwrap(),plain);assert_eq!(a.survival.armor[0],Some(held_map));
     a.survival.armor[0]=None;a.screen=ShellScreen::Playing;
@@ -332,10 +343,25 @@ fn cartography_app_mcq1_native_save_and_reopen_real(){
     let created=create(&mut c,3);assert!(!unique.contains(&created.components.map_payload().unwrap()));
     assert_eq!(c.cartography_test.as_ref().unwrap().maps.len(),5);assert!(c.save_game());
     assert!(fs::read(&path).unwrap().starts_with(b"MCQ1"));assert!(save::load_game(&path).is_err());assert_eq!(fs::read(&jar).unwrap(),assets);
+    // Transfer the filled offhand into an empty inventory slot and preserve
+    // new blank offhand stock through a third native reopen.
+    c.survival.inventory.slots[7]=Some(c.survival.offhand().unwrap());
+    let off_blank=ItemStack::new(&c.items,ids.empty,3);
+    c.survival.set_offhand(Some(off_blank),&c.items).unwrap();
+    c.save_and_title();assert_eq!(c.screen,ShellScreen::Title,"{}",c.error_message);drop(c);
+    let mut d=make();Session::authorize_persist(&root,&jar,&mut d).unwrap();reopen(&mut d);
+    assert_eq!(d.survival.offhand(),Some(off_blank));assert_eq!(d.survival.inventory.slots[7],Some(off_map));
+    assert_eq!(d.survival.inventory.slots[5],Some(ItemStack::new(&d.items,ids.empty,2)));
+    assert_eq!(d.chests[&carrier::APP_CHEST].slots[3],Some(blank));assert_eq!(d.drops,initial_drops);
+    assert_eq!(d.cartography_test.as_ref().unwrap().maps.len(),5);
+    d.survival.inventory.selected=5;d.player.pitch=1.5;d.grabbed=true;d.use_right(true);
+    assert_eq!(d.survival.inventory.slots[5],Some(ItemStack::new(&d.items,ids.empty,1)));
+    assert_eq!(d.cartography_test.as_ref().unwrap().maps.len(),6);assert!(d.save_game());
+    println!("CARTOGRAPHY_APP_MCQ1_BLANK_OK inventory=2 chest=8 drop=1 offhand=3 reopens=3 used_after_reopen=1 maps_created=1 raw_filled_refused=1 pane_refused=1 named_refused=1 overcap_refused=1");
     if let Some(out)=std::env::var_os("TECHCRAFT_QA_MCQ1_APP_OUT"){
         use std::io::Write;
         let out=PathBuf::from(out);assert!(out.is_absolute()&&!out.exists());
         let mut f=fs::OpenOptions::new().create_new(true).write(true).open(out).unwrap();f.write_all(&fs::read(&path).unwrap()).unwrap();
     }
-    println!("CARTOGRAPHY_APP_MCQ1_PERSIST_OK headless=1 inventory=2 offhand=1 chest_move=1 drop_map=1 ordinary_drop=1 unique_claims=4 maps=5 native_reopens=2 native_pipeline=1 stale_refused=1 marker_refused=1 raw_empty_refused=1 typed_armor_refused=1 temp_refused=1 ordinary_refused=1 source_mismatch_refused=2 source_unchanged=1 physical_bits_exact=1 production_registry=0 renderer=0");
+    println!("CARTOGRAPHY_APP_MCQ1_PERSIST_OK headless=1 inventory=2 offhand=1 chest_move=1 drop_map=1 ordinary_drop=1 unique_claims=4 maps=5 native_reopens=2 native_pipeline=1 stale_refused=1 marker_refused=1 raw_filled_refused=1 typed_armor_refused=1 temp_refused=1 ordinary_refused=1 source_mismatch_refused=2 source_unchanged=1 physical_bits_exact=1 production_registry=0 renderer=0");
 }

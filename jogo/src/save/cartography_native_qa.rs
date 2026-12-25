@@ -65,15 +65,24 @@ fn canonical_map(s:ItemStack,store:&MapStore,registry:&ItemRegistry,ids:MapItemI
     if ItemComponents::restore_map(core,b,ids.filled,registry,store)!=Some(s){return Err(invalid());}
     Ok(b)
 }
+// App-only, explicit blank claim. A blank never has a MapStore ID;
+// legacy filled claims retain their exact tag-4 encoding.
+fn claim_payload(s:ItemStack,store:&MapStore,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<[u8;4],SaveError>{
+    if scope==Scope::App&&s.item==ids.empty{
+        if !persistable_stack(s,registry)||s!=ItemStack::new(registry,ids.empty,s.count){return Err(invalid());}
+        return Ok([0;4]);
+    }
+    canonical_map(s,store,registry,ids)
+}
 fn safe_ordinary(s:ItemStack,ordinary:&ItemRegistry)->bool{
     !reserved(s.item)&&persistable_stack(s,ordinary)
 }
-fn extract_slot(slot:&mut Option<ItemStack>,key:Key,rows:&mut Rows,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds,ordinary:&ItemRegistry)->Result<(),SaveError>{
+fn extract_slot(slot:&mut Option<ItemStack>,key:Key,rows:&mut Rows,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds,ordinary:&ItemRegistry,scope:Scope)->Result<(),SaveError>{
     if let Some(s)=*slot{
-        if s.components.is_empty(){
+        if s.components.is_empty()&&!(scope==Scope::App&&s.item==ids.empty){
             if !safe_ordinary(s,ordinary){return Err(invalid());}
         }else{
-            canonical_map(s,maps,registry,ids)?;
+            claim_payload(s,maps,registry,ids,scope)?;
             if rows.insert(key,Row{stack:s,drop:None}).is_some(){return Err(invalid());}
             *slot=None;
         }
@@ -118,7 +127,7 @@ fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registr
     if g.base_seed!=expected.seed()||!expected.world(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
     let mut private_drops=BTreeMap::new();
     for(&key,row) in rows{
-        canonical_map(row.stack,maps,registry,ids)?;
+        claim_payload(row.stack,maps,registry,ids,expected)?;
         match key{
             Key::Drop{dim,row:index}=>{
                 if dim!=g.dimension.id()||index as usize>=total_drops{return Err(invalid());}
@@ -139,11 +148,15 @@ fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registr
     if ordinary.next().is_some()||!private_drops.is_empty(){return Err(invalid());}
     Ok((g,live))
 }
+#[cfg(test)]
 fn row_bytes(rows:&Rows,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<(Vec<u8>,Vec<u8>),SaveError>{
+    row_bytes_for(rows,maps,registry,ids,Scope::Technical)
+}
+fn row_bytes_for(rows:&Rows,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<(Vec<u8>,Vec<u8>),SaveError>{
     let mut keys=Vec::new();let mut raw=Vec::new();
     for(&key,row)in rows{
         key.write(&mut keys);key.write(&mut raw);
-        raw.extend(canonical_map(row.stack,maps,registry,ids)?);raw.push(row.stack.count);
+        raw.extend(claim_payload(row.stack,maps,registry,ids,scope)?);raw.push(row.stack.count);
         if let Some(d)=row.drop{for v in [d.pos.x,d.pos.y,d.pos.z,d.vel.x,d.vel.y,d.vel.z,d.age,d.pickup_delay]{raw.extend(v.to_bits().to_le_bytes());}}
     }
     Ok((keys,raw))
@@ -165,7 +178,7 @@ fn encode(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegis
 }
 fn encode_for(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<Vec<u8>,SaveError>{
     validate_for(native,maps,rows,total,registry,ids,scope)?;
-    let m=maps.encode();let(keys,raw)=row_bytes(rows,maps,registry,ids)?;
+    let m=maps.encode();let(keys,raw)=row_bytes_for(rows,maps,registry,ids,scope)?;
     frame(native,&m,&keys,&raw,rows.len(),rows.len(),total)
 }
 fn decode(b:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<Loaded,SaveError>{decode_for(b,registry,ids,Scope::Technical)}
@@ -187,11 +200,15 @@ fn decode_for(b:&[u8],registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result
     for key in claimed{
         if Key::read(&mut r)?!=key{return Err(invalid());}
         let payload:[u8;4]=r.take(4)?.try_into().map_err(|_|invalid())?;
-        if payload[0]!=4{return Err(invalid());}
         let count=NonZeroU8::new(r.u8()?).ok_or_else(invalid)?;
-        let id=maps.id_from_value(u32::from_le_bytes([payload[1],payload[2],payload[3],0])).ok_or_else(invalid)?;
-        let stack=ids.filled_stack(id,count,&maps,registry).map_err(|_|invalid())?;
-        if stack.components.map_payload()!=Some(payload)||stack.count!=count.get(){return Err(invalid());}
+        let stack=if payload==[0;4]&&scope==Scope::App{
+            ItemStack::new(registry,ids.empty,count.get())
+        }else{
+            if payload[0]!=4{return Err(invalid());}
+            let id=maps.id_from_value(u32::from_le_bytes([payload[1],payload[2],payload[3],0])).ok_or_else(invalid)?;
+            ids.filled_stack(id,count,&maps,registry).map_err(|_|invalid())?
+        };
+        if claim_payload(stack,&maps,registry,ids,scope)?!=payload||stack.count!=count.get(){return Err(invalid());}
         let drop=if matches!(key,Key::Drop{..}){let(pos,vel,age,pickup_delay)=read_ground_state(&mut r)?;Some(DroppedItem{stack,pos,vel,age,pickup_delay})}else{None};
         if rows.insert(key,Row{stack,drop}).is_some(){return Err(invalid());}
     }
@@ -228,28 +245,28 @@ impl AppProjection{
 }
 pub(crate) fn project_app(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
     if !app_world_scope(world){return Err(invalid());}
-    project_claims(world,player,chests,live,maps,registry,ids)
+    project_claims(world,player,chests,live,maps,registry,ids,Scope::App)
 }
-fn project_claims(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
+fn project_claims(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<AppProjection,SaveError>{
     if live.len()>DROP_ARCHIVE_LIMIT{return Err(invalid());}
     let normal=ItemRegistry::new();let mut p=player.clone();let mut projected_chests=chests.clone();let mut rows=Rows::new();
-    for(i,slot)in p.survival.inventory.slots.iter_mut().enumerate(){extract_slot(slot,Key::Inventory(i as u16),&mut rows,maps,registry,ids,&normal)?;}
-    extract_slot(p.survival.offhand_slot_mut(),Key::Offhand,&mut rows,maps,registry,ids,&normal)?;
+    for(i,slot)in p.survival.inventory.slots.iter_mut().enumerate(){extract_slot(slot,Key::Inventory(i as u16),&mut rows,maps,registry,ids,&normal,scope)?;}
+    extract_slot(p.survival.offhand_slot_mut(),Key::Offhand,&mut rows,maps,registry,ids,&normal,scope)?;
     for(pos,c)in &mut projected_chests{
-        for(i,slot)in c.slots.iter_mut().enumerate(){extract_slot(slot,Key::Chest{dim:world.dimension.id(),pos:[pos.x,pos.y,pos.z],slot:i as u8},&mut rows,maps,registry,ids,&normal)?;}
+        for(i,slot)in c.slots.iter_mut().enumerate(){extract_slot(slot,Key::Chest{dim:world.dimension.id(),pos:[pos.x,pos.y,pos.z],slot:i as u8},&mut rows,maps,registry,ids,&normal,scope)?;}
     }
     let mut ordinary=Vec::new();
     for(i,d)in live.iter().copied().enumerate(){
         if !ground_state_valid(d.pos,d.vel,d.age,d.pickup_delay){return Err(invalid());}
-        if d.stack.components.is_empty(){if !safe_ordinary(d.stack,&normal){return Err(invalid());}ordinary.push(d);}
-        else{canonical_map(d.stack,maps,registry,ids)?;rows.insert(Key::Drop{dim:world.dimension.id(),row:i as u16},Row{stack:d.stack,drop:Some(d)});}
+        if d.stack.components.is_empty()&&!(scope==Scope::App&&d.stack.item==ids.empty){if !safe_ordinary(d.stack,&normal){return Err(invalid());}ordinary.push(d);}
+        else{claim_payload(d.stack,maps,registry,ids,scope)?;rows.insert(Key::Drop{dim:world.dimension.id(),row:i as u16},Row{stack:d.stack,drop:Some(d)});}
     }
     if rows.len()>MAX_ROWS{return Err(invalid());}
     Ok(AppProjection{player:p,chests:projected_chests,ordinary_drops:ordinary,rows,source_player:player.clone(),source_chests:chests.clone(),source_drops:live.to_vec()})
 }
 fn snapshot(world:&mut World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
     if !scope(world)||!world.drop_records().is_empty(){return Err(invalid());}
-    let projection=project_claims(world,player,chests,live,maps,registry,ids)?;
+    let projection=project_claims(world,player,chests,live,maps,registry,ids,Scope::Technical)?;
     world.set_drop_records(&projection.ordinary_drops,&ItemRegistry::new()).map_err(|_|invalid())?;
     let guard=DropProjection(world);
     let(furnaces,button_timers,enchanting,anvils)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
@@ -461,4 +478,29 @@ fn cartography_native_mcq1_real_projection_bijection_and_atomic_file(){
         let out=PathBuf::from(out);assert!(out.is_absolute()&&!out.exists());let mut f=fs::OpenOptions::new().create_new(true).write(true).open(out).unwrap();f.write_all(&bytes).unwrap();
     }
     println!("CARTOGRAPHY_MCQ1_NATIVE_OK rows=6 inventory=1 offhand=1 chest=2 drops=2 ordinary_drops=2 order=1 maps=3 unused_map=1 native_sha={} native_bytes={} envelope_bytes={} malformed={} source_unchanged=1 no_placeholder=1 stale_refused=1 native_refused=1 twice_reopened=1",sha256_hex(&baseline_native),baseline_native.len(),bytes.len(),cases.len());
+}
+
+#[test]
+fn cartography_native_mcq1_blank_claim_canonical_corruption(){
+    let(reg,ids)=ItemRegistry::cartography_test_registry();
+    let mut w=World::new(APP_SEED);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+    for &(at,block) in &APP_MARK{w.set_block_quiet(at,block);}
+    let p=fixture_player();let native=game_to_bytes(&w,Some(&p),&HashMap::new());
+    let maps=MapStore::default();let mut rows=Rows::new();
+    let blank=ItemStack::new(&reg,ids.empty,64);
+    rows.insert(Key::Inventory(1),Row{stack:blank,drop:None});
+    let(k,r)=row_bytes_for(&rows,&maps,&reg,ids,Scope::App).unwrap();
+    assert_eq!(r,[0,1,0,0,0,0,0,64]); // key then tag0 and count
+    assert!(row_bytes_for(&rows,&maps,&reg,ids,Scope::Technical).is_err());
+    let b=encode_for(&native,&maps,&rows,0,&reg,ids,Scope::App).unwrap();
+    let restored=decode_for(&b,&reg,ids,Scope::App).unwrap();assert_eq!(restored.game.player.unwrap().survival.inventory.slots[1],Some(blank));
+    assert!(restored.maps.is_empty());assert!(decode(&b,&reg,ids).is_err());assert!(game_from_bytes(&b).is_err());
+    let mut count=0;for (index,value)in [(3,1),(3,4),(4,1),(5,1),(6,1),(7,0),(7,65)]{
+        let mut bad=r.clone();bad[index]=value;let framed=frame(&native,&maps.encode(),&k,&bad,1,1,0).unwrap();
+        assert!(decode_for(&framed,&reg,ids,Scope::App).is_err());count+=1;
+    }
+    let mut forged=rows.clone();let claim=forged.remove(&Key::Inventory(1)).unwrap();forged.insert(Key::Inventory(0),claim);
+    let(k2,r2)=row_bytes_for(&forged,&maps,&reg,ids,Scope::App).unwrap();
+    assert!(decode_for(&frame(&native,&maps.encode(),&k2,&r2,1,1,0).unwrap(),&reg,ids,Scope::App).is_err());count+=1;
+    println!("CARTOGRAPHY_MCQ1_BLANK_CANONICAL_OK explicit_tag0=1 no_mapid=1 technical_refused=1 ordinary_refused=1 malformed={count}");
 }
