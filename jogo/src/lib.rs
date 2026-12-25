@@ -281,3 +281,6 @@ pub mod grindstone;
 #[cfg(feature="qa-tridente")] pub mod tridente;
 #[cfg(feature="qa-aldeia")]
 pub mod aldeia_zumbi;
+
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub mod recovery_qa;

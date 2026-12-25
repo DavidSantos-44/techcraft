@@ -1,0 +1,95 @@
+//! Dedicated QA-only recovery compass. No normal activation or asset fallback.
+use crate::{item::{ItemDef,ItemId,ITEM_COMPASS},crafting::Recipe,texpack::TexturePack};
+use std::{cell::{Cell,RefCell},path::{Path,PathBuf},sync::OnceLock};
+pub const COMPASS:ItemId=ItemId(4100);
+pub const ECHO:ItemId=ItemId(4101);
+pub const COMPASS_NAME:&str="bussola de recuperacao";
+pub const ECHO_NAME:&str="fragmento de eco";
+pub const ROOT_MARKER:&str="TECHCRAFT RECOVERY COMPASS QA 1\n";
+pub const WORLD_MARKER:&str="TECHCRAFT RECOVERY COMPASS QA ROOM 1\n";
+pub const SLUG:&str="qa-bussola-recuperacao";
+const ROOT_FILE:&str="qa-recovery-root.txt";
+const WORLD_FILE:&str="qa-recovery-world.txt";
+thread_local!{
+    static TEMP_ROOT:RefCell<Option<PathBuf>>=const{RefCell::new(None)};
+    static PRIVATE_READ:Cell<bool>=const{Cell::new(false)};
+}
+struct Runtime{root:PathBuf,pack:TexturePack}
+static RUNTIME:OnceLock<Runtime>=OnceLock::new();
+pub fn active()->bool{RUNTIME.get().is_some()||TEMP_ROOT.with(|s|s.borrow().is_some())}
+pub fn runtime_active()->bool{RUNTIME.get().is_some()}
+pub(crate) fn runtime_pack()->Option<&'static TexturePack>{RUNTIME.get().map(|r|&r.pack)}
+pub const fn reserved(id:ItemId)->bool{id.0==4100||id.0==4101}
+pub fn compass_tile(frame:u8)->u16{(crate::texture::ATLAS_LAYERS+crate::texture::qa_atlas_extra())as u16+u16::from(frame.min(31))}
+pub fn echo_tile()->u16{compass_tile(0)+32}
+pub fn item_defs()->[ItemDef;2]{[
+    ItemDef{id:COMPASS,name:COMPASS_NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[0.22,0.65,0.67],tile:compass_tile(0)},
+    ItemDef{id:ECHO,name:ECHO_NAME,max_stack:64,places:None,tool:None,armor:None,food:None,color:[0.12,0.46,0.46],tile:echo_tile()}
+]}
+pub fn recipe()->Recipe{
+    let echo=Some(ECHO);
+    Recipe::shaped(COMPASS_NAME,&[&[echo;3],&[echo,Some(ITEM_COMPASS),echo],&[echo;3]],COMPASS,1)
+}
+fn markers(root:&Path)->bool{
+    std::fs::read(root.join(ROOT_FILE)).ok().as_deref()==Some(ROOT_MARKER.as_bytes())
+    &&std::fs::read(root.join("mundos").join(SLUG).join(WORLD_FILE)).ok().as_deref()==Some(WORLD_MARKER.as_bytes())
+}
+pub fn matches(path:&Path)->bool{
+    let check=|root:&Path|markers(root)&&path.file_name().and_then(|s|s.to_str())==Some("mundo.dvxl")
+        &&path.parent().and_then(|p|p.canonicalize().ok()).as_ref()==Some(&root.join("mundos").join(SLUG));
+    if let Some(runtime)=RUNTIME.get(){return check(&runtime.root);}
+    TEMP_ROOT.with(|r|r.borrow().as_ref().is_some_and(|root|check(root)))
+}
+fn complete(pack:&TexturePack)->bool{
+    (0..32u8).all(|f|pack.tile(compass_tile(f)).is_some()&&pack.recovery_compass_sprite(f).is_some())
+        &&pack.tile(echo_tile()).is_some()&&pack.item_icon(ECHO_NAME).is_some()&&pack.item_icon(COMPASS_NAME).is_some()
+}
+struct TempBinding;
+impl TempBinding{
+    fn push(root:&Path)->Result<Self,String>{
+        if active()||!markers(root){return Err("invalid or nested recovery scope".into());}
+        #[cfg(feature="qa-stonecutter-runtime")]
+        if crate::stonecutter_station_qa::active(){return Err("recovery/stonecutter scopes conflict".into());}
+        TEMP_ROOT.with(|r|*r.borrow_mut()=Some(root.to_path_buf()));Ok(Self)
+    }
+}
+impl Drop for TempBinding{fn drop(&mut self){TEMP_ROOT.with(|r|*r.borrow_mut()=None);}}
+fn load_assets(source:&Path)->Result<TexturePack,String>{
+    let pack=crate::texpack::load_from_path(source)?;
+    if !complete(&pack){return Err("local recovery compass frames or echo shard missing".into());}
+    Ok(pack)
+}
+/// Feature alone is inert. Only an authenticated T root, both explicit
+/// markers and a local reference path can enable these private IDs.
+pub fn initialize_runtime()->Result<bool,String>{
+    if std::env::var_os("TECHCRAFT_QA_RECOVERY_COMPASS").as_deref()!=Some(std::ffi::OsStr::new("1")){return Ok(false);}
+    let root=crate::launch_root::authenticated_general_root("T").ok_or("recovery requires authenticated T")?;
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let local=std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from).ok_or("local Java reference required")?;
+    let local=local.canonicalize().map_err(|e|e.to_string())?;
+    let binding=TempBinding::push(&root)?;
+    let pack=load_assets(&local)?;
+    drop(binding);
+    RUNTIME.set(Runtime{root,pack}).map_err(|_|"runtime already installed".to_string())?;
+    Ok(true)
+}
+#[cfg(test)]
+pub struct Scope{_binding:TempBinding,pub pack:TexturePack}
+#[cfg(test)]
+impl Scope{
+    pub fn enter(root:&Path,source:&Path)->Result<Self,String>{
+        let root=root.canonicalize().map_err(|e|e.to_string())?;
+        let binding=TempBinding::push(&root)?;
+        let pack=load_assets(source)?;
+        Ok(Self{_binding:binding,pack})
+    }
+}
+// Private save claims only after this world's explicit player record.
+// Reset even on malformed payloads/early return.
+pub(crate) struct ReadGuard;
+impl ReadGuard{
+    pub(crate) fn begin()->Self{assert!(!PRIVATE_READ.with(Cell::get));Self}
+    pub(crate) fn mark(&self){assert!(active());PRIVATE_READ.with(|p|p.set(true));}
+}
+impl Drop for ReadGuard{fn drop(&mut self){PRIVATE_READ.with(|p|p.set(false));}}
+pub(crate) fn private_read()->bool{active()&&PRIVATE_READ.with(Cell::get)}

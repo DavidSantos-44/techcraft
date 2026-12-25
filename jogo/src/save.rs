@@ -2708,6 +2708,7 @@ fn read_campfire_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [D
                     write_slot(&mut canonical,Some(input));
                     if canonical.as_slice()!=&payload.data[at..payload.at]{return Err(SaveError::CorruptChunk);}
                     let recipe=CookRecipe{output:ItemId(payload.u16()?),ticks:payload.u16()?};
+                    if matches!(recipe.output.0,4100|4101){return Err(SaveError::CorruptChunk);}
                     let elapsed=payload.u16()?;
                     *slot=Some(FoodSlot{input,recipe,elapsed});
                 }
@@ -2879,17 +2880,23 @@ match player {
     None => out.push(0),
     Some(player) => {
         let st = &player.survival;
-        #[cfg(all(test,feature="qa-recovery-compass-death"))]
-        if let Some(death)=st.last_death{
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        let recovery_room=crate::recovery_qa::active();
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        let recovery_room=false;
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        if st.last_death.is_some()||recovery_room{
             out.push(2);
             out.extend_from_slice(b"RCP1");
-            out.push(death.dimension.id());
-            for coordinate in [death.block.x,death.block.y,death.block.z]{
-                out.extend_from_slice(&coordinate.to_le_bytes());
-            }
+            if let Some(death)=st.last_death{
+                out.push(death.dimension.id());
+                for coordinate in [death.block.x,death.block.y,death.block.z]{
+                    out.extend_from_slice(&coordinate.to_le_bytes());
+                }
+            }else{out.push(255);out.extend_from_slice(&[0;12]);}
         }else{out.push(1);}
-        #[cfg(not(all(test,feature="qa-recovery-compass-death")))]
-        out.push(1);
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        {let _=recovery_room;out.push(1);}
         out.push(match st.mode {
             GameMode::Survival => 0,
             GameMode::Creative => 1,
@@ -3491,6 +3498,13 @@ impl<'a> Reader<'a> {
     }
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
+        if matches!(item.0,4100|4101){
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let allowed=crate::recovery_qa::private_read();
+            #[cfg(not(feature="qa-recovery-compass-runtime"))]
+            let allowed=false;
+            if !allowed{return Err(SaveError::CorruptChunk);}
+        }
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3521,6 +3535,7 @@ impl<'a> Reader<'a> {
             (EnchantSet::new(), None,true,true,None)
         };
         if item.0==3700&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||name.is_some()||!empty_packed){return Err(SaveError::CorruptChunk);}
+        if matches!(item.0,4100|4101)&&(!(1..=64).contains(&count)||durability_raw!=0xFFFF||!canonical_name||!empty_packed){return Err(SaveError::CorruptChunk);}
         if crate::cod::FishSpecies::from_bucket(item).is_some()&&durability_raw!=0xFFFF&&(count!=1||!canonical_name||!empty_packed) {return Err(SaveError::CorruptChunk);}
         if item.is_none() || count == 0 {
             return Ok(None);
@@ -3551,7 +3566,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if item.0==3700{return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|4100|4101){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3561,7 +3576,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if output.0==3700{return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|4100|4101){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -3709,7 +3724,7 @@ fn game_from_bytes_sem_tridente(data:&[u8])->Result<SaveGame,SaveError>{
 }
 pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
     use crate::farm_save::FarmExtra;
-    let reserved_item=|s:Option<ItemStack>|s.is_some_and(|s|s.item.0==3700);
+    let reserved_item=|s:Option<ItemStack>|s.is_some_and(|s|matches!(s.item.0,3700|4100|4101));
     let reserved_block=|b:BlockId|(3700..=3703).contains(&b.0);
     !w.farm_records().iter().any(|r|match r.extra{
         Some(FarmExtra::Allay{given,carry})=>reserved_item(given)||reserved_item(carry),
@@ -3719,8 +3734,7 @@ pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
     &&!w.falling_records().iter().any(|r|match *r{crate::falling_blocks::FallRecord::Flying{piece,..}=>reserved_block(piece.block),crate::falling_blocks::FallRecord::Pending{pos,..}=>reserved_block(w.get_block(pos))})
 }
 fn reject_private_station_item_references(game:SaveGame)->Result<SaveGame,SaveError>{
-    let id=ItemId(3700);
-    if !private_station_no_extra_claims(&game.world)||tech_references_item(&game.tech,id)||game.others.iter().any(|d|!private_station_no_extra_claims(&d.world)||tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
+    if !private_station_no_extra_claims(&game.world)||[3700,4100,4101].into_iter().any(|id|tech_references_item(&game.tech,ItemId(id)))||game.others.iter().any(|d|!private_station_no_extra_claims(&d.world)||[3700,4100,4101].into_iter().any(|id|tech_references_item(&d.tech,ItemId(id)))){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
@@ -4081,6 +4095,8 @@ fn read_beacon_effects(data:&[u8])->Result<SaveGame,SaveError>{
     Err(SaveError::UnsupportedVersion(actual_version))
 }
 fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    let recovery_read=crate::recovery_qa::ReadGuard::begin();
     if data.len() < 4 + 4 {
         return Err(SaveError::Truncated);
     }
@@ -4497,17 +4513,24 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     // Jogador: só existe na v2 com a flag ligada; v1 volta padrão.
     let mut player = None;
     let player_flag=if version>=2{r.u8()?}else{0};
-    #[cfg(not(all(test,feature="qa-recovery-compass-death")))]
-    if player_flag>1{return Err(SaveError::CorruptChunk);}
-    #[cfg(all(test,feature="qa-recovery-compass-death"))]
-    if player_flag>2{return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    let recovery_room=crate::recovery_qa::active();
+    #[cfg(not(feature="qa-recovery-compass-runtime"))]
+    let recovery_room=false;
+    if player_flag>2||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
+        return Err(SaveError::CorruptChunk);
+    }
     if player_flag!=0{
-        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
         let last_death=if player_flag==2{
             if version<SAVE_VERSION||dy!=0||r.take(4)?!=b"RCP1"{return Err(SaveError::CorruptChunk);}
-            let dimension=Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let dim=r.u8()?;
             let block=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
-            Some(crate::compass::LastDeath::new(dimension,block).ok_or(SaveError::CorruptChunk)?)
+            let death=if dim==255&&recovery_room&&block==IVec3::new(0,0,0){None}
+                else{Some(crate::compass::LastDeath::new(Dimension::from_id(dim).ok_or(SaveError::CorruptChunk)?,block).ok_or(SaveError::CorruptChunk)?)};
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            if recovery_room{recovery_read.mark();}
+            death
         }else{None};
         let mode = if r.u8()? == 1 { GameMode::Creative } else { GameMode::Survival };
         let health = r.f32()?;
@@ -4524,7 +4547,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
-        #[cfg(all(test,feature="qa-recovery-compass-death"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
         { survival.last_death=last_death; }
         survival.mode = mode;
         survival.health = health;
@@ -8837,4 +8860,9 @@ mod recovery_compass_g37_codec_test {
         }
         println!("RECOVERY_CODEC_QA_OK roundtrip=1 crc_valid_corrupt=4 legacy_items=5");
     }
+}
+
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub(crate) fn recovery_no_opaque_claims(world:&World,tech:&TechState)->bool{
+    private_station_no_extra_claims(world)&&[4100,4101].into_iter().all(|id|!tech_references_item(tech,ItemId(id)))
 }

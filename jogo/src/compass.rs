@@ -51,14 +51,14 @@ pub const fn tile(frame: u8) -> u16 {
 // Isolated carrier for the verified recovery-compass target. No raw item
 // registration or renderer spin: the existing spawn compass uses its own
 // deterministic approximation when out of dimension.
-#[cfg(all(test,feature="qa-recovery-compass-death"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct LastDeath {
     pub dimension: Dimension,
     pub block: crate::math::IVec3,
 }
 
-#[cfg(all(test,feature="qa-recovery-compass-death"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
 impl LastDeath {
     pub fn new(dimension:Dimension,block:crate::math::IVec3)->Option<Self> {
         let limit=dimension.coord_limit();
@@ -79,7 +79,7 @@ impl LastDeath {
 /// A frame only when the player's saved death target belongs to the
 /// current dimension. None requires the separate Java random-spin path.
 /// The angle is the existing TechCraft bearing, not Java's visual wobble.
-#[cfg(all(test,feature="qa-recovery-compass-death"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
 pub fn recovery_frame(last:Option<LastDeath>,dimension:Dimension,pos:Vec3,forward:Vec3)->Option<u8>{
     let target=last.filter(|death|death.dimension==dimension)?;
     let p=target.block;

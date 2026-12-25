@@ -2739,6 +2739,11 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active(){
+                    recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);
+                    recipes.push(crate::recovery_qa::recipe());
+                }
                 recipes
             },
             breaking: Breaking::default(),
@@ -11072,6 +11077,11 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&(!self.current_world.as_ref().is_some_and(|entry|crate::recovery_qa::matches(&entry.save_path))||new_city.is_some()
+            ||!save::recovery_no_opaque_claims(&self.world,&self.tech)||self.inactive.iter().any(|d|!save::recovery_no_opaque_claims(&d.world,&d.tech))){
+            self.show_error("BÚSSOLA QA","Mundo ou portador fora do escopo de teste.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){
             let mixed=new_city.is_some()||self.shulker_session.is_some();
@@ -11529,6 +11539,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -14220,6 +14232,11 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    fn recovery_display_frame(&self)->Option<u8>{
+        let (sy,cy)=self.player.yaw.sin_cos();
+        crate::compass::recovery_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy))
+    }
     fn compass_display_frame(&self) -> u8 {
         if let Some(frame) = self.compass_frame.get() { return frame; }
         let (sy, cy) = self.player.yaw.sin_cos();
@@ -14236,6 +14253,12 @@ impl App {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:u16::from(self.recovery_display_frame().unwrap_or(32)),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
                 if stack.item == crate::item::ITEM_COMPASS {
                     return SlotView {
                         color: Some([0.82, 0.86, 0.88, 1.0]),
@@ -14484,6 +14507,10 @@ impl App {
                     } else {
                         camada
                     };
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let camada=if crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado(){
+                        u32::from(crate::recovery_qa::compass_tile(self.recovery_display_frame().unwrap_or(0)))
+                    }else{camada};
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -14571,6 +14598,10 @@ impl App {
             } else {
                 sprite.camada
             };
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let tile=if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
+                u32::from(crate::recovery_qa::compass_tile(self.recovery_display_frame().unwrap_or(0)))
+            }else{tile};
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];

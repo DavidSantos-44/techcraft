@@ -181,6 +181,8 @@ impl App {
 
     fn refresh_worlds_at(&mut self, worlds: &Path, trail_deferred: Option<&Path>, ship_deferred: Option<&Path>) {
         self.worlds = list_worlds(worlds);
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active(){self.worlds.retain(|entry|crate::recovery_qa::matches(&entry.save_path));}
         let hide_trail = trail_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
         let hide_ship = ship_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
         if hide_trail || hide_ship {
@@ -1117,10 +1119,16 @@ impl App {
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;
-        #[cfg(all(test,feature="qa-recovery-compass-death"))]
-        if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){
-            self.survival.last_death=Some(death);
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        let recovery_active=crate::recovery_qa::active();
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        let recovery_active=false;
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        if recovery_active||cfg!(all(test,feature="qa-recovery-compass-death")){
+            if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){self.survival.last_death=Some(death);}
         }
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        let _=recovery_active;
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {
             for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {
@@ -1159,6 +1167,8 @@ impl App {
                 self.goto(ShellScreen::Worlds);
             }
             ButtonId::NewWorld => {
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active(){return false;}
                 self.create_name = String::new();
                 self.create_seed = String::new();
                 self.create_mode = GameMode::Survival;
@@ -2813,5 +2823,133 @@ mod recovery_compass_g37_app_test{
         assert_eq!(reopened.survival.last_death,second);
         if let Some(path)=std::env::var_os("TECHCRAFT_RECOVERY_QA_OUT"){std::fs::write(path,&bytes).unwrap();}
         println!("RECOVERY_APP_QA_OK deaths=2 same_dim=2 wrong_or_absent=4 native_reopens=2 compass_drop=1");
+    }
+}
+
+#[cfg(all(test,feature="qa-recovery-compass-runtime"))]
+mod recovery_compass_playable_test {
+    use super::*;
+    use crate::{recovery_qa as qa,item::{ITEM_COMPASS,ItemId}};
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    // A project-generated one-pixel PNG, fixture only. It proves local
+    // ingestion and frame selection, not visual parity with Java.
+    const PIXEL:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+    #[test]
+    fn g37_recovery_playable_app(){
+        assert!(!qa::active());
+        let registry=ItemRegistry::new();
+        let base_ids=registry.ids().collect::<Vec<_>>();
+        assert!([qa::COMPASS,qa::ECHO].into_iter().all(|id|registry.get(id).is_none()));
+        for id in [4100,4101]{assert_eq!(crate::block::BlockRegistry::new().get(BlockId(id)),crate::block::BlockRegistry::new().get(crate::block::AIR));}
+        let atlas=crate::texture::generate_atlas();
+        let base_layers=crate::texture::atlas_layers();
+        let temp=Temp(std::env::temp_dir().join(format!("techcraft-recovery-playable-{}",std::process::id())));
+        let worlds=temp.0.join("mundos");
+        let entry=crate::shell::create_world_entry(&worlds,qa::SLUG,7,GameMode::Survival.name()).unwrap();
+        assert_eq!(entry.slug,qa::SLUG);
+        std::fs::write(temp.0.join("qa-recovery-root.txt"),qa::ROOT_MARKER).unwrap();
+        std::fs::write(entry.dir.join("qa-recovery-world.txt"),qa::WORLD_MARKER).unwrap();
+        let other=crate::shell::create_world_entry(&worlds,"Controle",8,GameMode::Survival.name()).unwrap();
+        let sentinel=b"ordinary untouched";
+        std::fs::write(&other.save_path,sentinel).unwrap();
+        let assets=temp.0.join("local-fixture");
+        let dir=assets.join("assets/minecraft/textures/item");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..31{std::fs::write(dir.join(format!("recovery_compass_{i:02}.png")),PIXEL).unwrap();}
+        std::fs::write(dir.join("echo_shard.png"),PIXEL).unwrap();
+        assert!(qa::Scope::enter(&temp.0,&assets).is_err());assert!(!qa::active());
+        std::fs::write(dir.join("recovery_compass_31.png"),PIXEL).unwrap();
+        let qa_save;
+        {
+            let scope=qa::Scope::enter(&temp.0,&assets).unwrap();
+            assert!(qa::active()&&qa::matches(&entry.save_path)&&!qa::matches(&other.save_path));
+            let mut active_atlas=crate::texture::generate_atlas();
+            assert_eq!(&active_atlas[..atlas.len()],atlas.as_slice());
+            assert_eq!(crate::texture::atlas_layers(),base_layers+33);
+            crate::texpack::apply_pack_to_atlas(&scope.pack,&mut active_atlas);
+            let bytes=(crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize;
+            for layer in qa::compass_tile(0)..=qa::echo_tile(){
+                let from=usize::from(layer)*bytes;
+                assert!(active_atlas[from..from+bytes].chunks_exact(4).any(|p|p[3]!=0));
+            }
+            let mut app=App::build(AudioEngine::silent_for_test);
+            let ids=app.items.ids().collect::<Vec<_>>();
+            assert_eq!(&ids[..base_ids.len()],base_ids.as_slice());
+            assert_eq!(ids.len(),base_ids.len()+2);
+            assert_eq!(ids.iter().copied().collect::<std::collections::HashSet<_>>().len(),ids.len());
+            assert_eq!(app.recipes.iter().filter(|r|r.output==qa::COMPASS).count(),1);
+            app.world=World::new(7);app.base_seed=7;app.inactive.clear();
+            app.current_world=Some(entry.clone());
+            app.spawn=Vec3::new(0.5,150.,0.5);app.world_spawn=app.spawn;
+            app.player=Player::new(app.spawn);app.screen=ShellScreen::Playing;
+            app.survival.mode=GameMode::Creative;app.open_ui(2,2);
+            app.switch_creative_tab(crate::hud::CreativeTab::Search,false);
+            app.creative_search=qa::COMPASS_NAME.into();
+            let rect=creative_layout(app.aspect()).catalog[0];
+            app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+            app.creative_click(true);
+            assert_eq!(app.cursor_stack.unwrap().item,qa::COMPASS);
+            assert_eq!(app.slot_view(app.cursor_stack).tile,32); // static local icon, no fake spin
+            app.cursor_stack=None; // creative discard during fixture setup
+            app.creative_search=qa::ECHO_NAME.into();app.creative_click(false);
+            assert_eq!(app.cursor_stack.unwrap().item,qa::ECHO);
+            assert_eq!(app.cursor_stack.unwrap().count,64);
+            app.close_ui();
+            app.survival.mode=GameMode::Survival;
+            assert!(app.survival.inventory.remove_plain_item(qa::ECHO,8));
+            let normal=ItemStack::new(&app.items,ITEM_COMPASS,1);
+            app.open_ui(3,3);
+            for i in 0..9{app.craft_grid.cells[i]=Some(ItemStack::new(&app.items,qa::ECHO,1));}
+            assert!(app.craft_grid.preview(&app.recipes,&app.items).is_none());
+            app.craft_grid.cells[4]=Some(normal);
+            assert_eq!(app.craft_grid.preview(&app.recipes,&app.items).unwrap().item,qa::COMPASS);
+            let layout=app.personal_inventory_base_layout();
+            let rect=layout.output;app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+            app.personal_inventory_click(&layout,true);
+            assert!(app.craft_grid.cells.iter().all(Option::is_none));
+            assert_eq!(app.survival.inventory.count_item(qa::COMPASS),1);
+            assert_eq!(app.survival.inventory.count_item(qa::ECHO),56);
+            app.close_ui();
+            // Absence of death remains structured and saves crafted items.
+            assert!(app.save_game(), "{}",app.error_message);
+            let before_death=std::fs::read(&entry.save_path).unwrap();
+            app.load_save_from(&entry.save_path).unwrap();
+            assert!(app.survival.last_death.is_none());
+            assert_eq!(app.survival.inventory.count_item(qa::COMPASS),1);
+            assert_eq!(app.survival.inventory.count_item(qa::ECHO),56);
+            assert!(app.load_save_from(&other.save_path).is_err());
+            assert_eq!(std::fs::read(&other.save_path).unwrap(),sentinel);
+            assert_eq!(std::fs::read(&entry.save_path).unwrap(),before_death);
+            app.player=Player::new(Vec3::new(10.25,150.,0.5));app.on_player_death();
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::COMPASS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+            let icon=Some(ItemStack::new(&app.items,qa::COMPASS,1));
+            app.player=Player::new(Vec3::new(0.5,150.,0.5));
+            let view=app.slot_view(icon);
+            assert_eq!(view.tile,8);
+            assert!(std::ptr::eq(crate::hud::compass_inventory_sprite(view,&scope.pack).unwrap(),
+                scope.pack.recovery_compass_sprite(8).unwrap()));
+            let usual=app.slot_view(Some(normal));assert_eq!(usual.name,None);
+            app.screen=ShellScreen::Playing;
+            app.swap_to_dimension(Dimension::Infernal);
+            assert_eq!(app.slot_view(icon).tile,32);
+            assert!(crate::hud::compass_inventory_sprite(app.slot_view(icon),&scope.pack).is_none());
+            app.swap_to_dimension(Dimension::Overworld);
+            assert!(app.save_game(), "{}",app.error_message);
+            qa_save=std::fs::read(&entry.save_path).unwrap();
+            app.load_save_from(&entry.save_path).unwrap();
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::COMPASS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+            assert!(app.survival.last_death.is_some());
+        }
+        assert!(!qa::active());
+        assert!(crate::save::game_from_bytes(&qa_save).is_err());
+        let registry=ItemRegistry::new();assert!(registry.get(ItemId(4100)).is_none()&&registry.get(ItemId(4101)).is_none());
+        let mut state=SurvivalState::new();state.inventory.slots[0]=Some(ItemStack::new(&registry,qa::COMPASS,1));
+        let pos=Vec3::new(0.5,150.,0.5);
+        let p=crate::save::PlayerSave::new(pos,0.,0.,pos,state);
+        let raw=crate::save::game_to_bytes(&World::new(7),Some(&p),&HashMap::new());
+        assert!(crate::save::game_from_bytes(&raw).is_err());
+        assert_eq!(crate::texture::generate_atlas(),atlas);
+        println!("RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=33 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1");
     }
 }

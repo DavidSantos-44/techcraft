@@ -1,0 +1,43 @@
+name: QA G37 recovery compass playable
+on:
+  push:
+    branches: [dot/qa-g37-recovery-playable]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  recovery:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-g37-recovery-playable
+          save-if: 'false'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check c0e0fba8a278417404175a53ef14973e58b3acd2 HEAD
+          cd jogo
+          cargo +stable test --locked --features render,audio,qa-recovery-compass-runtime --lib g37_recovery_playable_app -- --nocapture --test-threads=1 | tr -d '\r' | tee Play.log
+          grep -Eq '^(test .* \.\.\. )?RECOVERY_PLAYABLE_APP_OK creative=2 craft=1 echo_used=8 frames=32 atlas_append=33 reopens=2 ordinary_refused=2 outside_unchanged=1 valid_bearing=1 wrong_target_deferred=1$' Play.log
+          cargo +stable check --locked --features render,audio,qa-camaras,qa-cidade-ancestral,qa-recovery-compass-runtime --bin jogo-voxel-david
+          cargo +stable test --locked --features render,audio --lib g37_recovery_compass_legacy_bytes -- --nocapture
