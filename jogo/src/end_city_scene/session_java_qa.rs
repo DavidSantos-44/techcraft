@@ -279,7 +279,15 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     let extras=SaveExtras{furnaces:&f,chests:&chests,button_timers:&t,enchanting:&e,anvils:&a,
         tech:None,village:None,endgame:Some(&legacy_end),structures:None,brewing:None,wither:None,beacons:None};
     let inner=game_to_bytes_dimensions(base,&world,None,&extras,&[]);
+    #[cfg(not(feature="qa-end-chorus-runtime"))]
     assert!(game_from_bytes(&inner).unwrap().endgame.shulkers.guards.is_empty());
+    #[cfg(feature="qa-end-chorus-runtime")]
+    {
+        use crate::end_chorus_java_qa::state_id as c;
+        let claims=world.chunks().filter(|ch|ch.edited).any(|ch|ch.blocks().iter().any(|&b|c::registered(b)));
+        if claims{assert!(matches!(game_from_bytes(&inner),Err(crate::save::SaveError::CorruptChunk)));}
+        assert!(c::with_private_read(||game_from_bytes(&inner)).unwrap().endgame.shulkers.guards.is_empty());
+    }
     let next=Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
     let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root=std::env::temp_dir().join(format!("techcraft-ejw-stream-{}-{stamp}",std::process::id()));
@@ -408,11 +416,22 @@ fn end_city_java_runtime_world_sync_boundary(){
         if let Some(plan)=session.resolver.plan_for_chunk(start).unwrap(){if !plan.frame_dependencies.is_empty(){chosen=Some(plan);break 'find;}}
     }}
     let plan=chosen.unwrap();let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();positions.sort_unstable();positions.dedup();
+    let expected_chunk=|at|{
+        let base=plan.new_chunk(at);
+        #[cfg(not(feature="qa-end-chorus-runtime"))]
+        {base}
+        #[cfg(feature="qa-end-chorus-runtime")]
+        {
+            let projected=session.resolver.chunk(at).unwrap().0;
+            assert!(base.blocks().iter().zip(projected.blocks()).all(|(&a,&b)|a==b||(a==AIR&&crate::end_chorus_java_qa::state_id::registered(b))));
+            projected
+        }
+    };
     for at in positions.iter().skip(1){
-        let expected=plan.new_chunk(*at);let c=w.ensure_chunk(*at);assert_eq!(c.blocks(),expected.blocks());
+        let expected=expected_chunk(*at);let c=w.ensure_chunk(*at);assert!(c.blocks()==expected.blocks(),"native sync must match complete projected terrain");
     }
     let at=positions[0];let (x,z)=at.origin();let edit=IVec3::new(x,250,z);
-    let old=plan.new_chunk(at);assert!(!w.contains_chunk(at));
+    let old=expected_chunk(at);assert!(!w.contains_chunk(at));
     w.set_block(edit,STONE);assert!(w.contains_chunk(at));assert_eq!(w.get_block(edit),STONE);
     let mut expected=old;expected.set(0,250,0,STONE);assert_eq!(w.chunk(at).unwrap().blocks(),expected.blocks());
     session.flush_sync(&mut w,&mut e).unwrap();assert_eq!(w.item_frames().len(),1);assert!(w.item_frames()[0].is_supported(&w));
