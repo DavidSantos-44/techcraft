@@ -1,0 +1,46 @@
+name: Native vine states, actual placement and local art
+on:
+  push:
+    branches: ['dot/qa-vine-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-vine-native'
+jobs:
+  vines:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: vine-native
+      - name: Actual placement, climb, shears, mesh, artwork and old reader
+        run: |
+          export TECHCRAFT_VINE_WITNESS="$RUNNER_TEMP/vine-native.dvxl"
+          cargo test --locked --features "$FEATURES" --lib vine_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/vine.log"
+          grep -q VINE_NATIVE_APP_OK "$RUNNER_TEMP/vine.log"
+          grep -q VINE_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/vine.log"
+          grep -q VINE_NATIVE_REGISTRY_OK "$RUNNER_TEMP/vine.log"
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/vine-atlas.log"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/vine-prior-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/vine-atlas.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/vine-prior-atlas.log")
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native --lib vine_native_old_reader_refuses_actual_witness -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib tabela_de_cubo_totalmente_equivalente_para_todos_os_ids
+          cargo test --locked --features "$FEATURES" --lib note_block_instruments_represented_and_heads

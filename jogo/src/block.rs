@@ -1453,6 +1453,8 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(id).is_some(){return Vec::new();}
     #[cfg(feature="qa-lily-pad")]
     if id==LILY_PAD{return vec![(crate::lily_pad::MIN,crate::lily_pad::MAX)];}
     #[cfg(feature="qa-end-chorus-runtime")]
@@ -2016,6 +2018,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(id).is_some(){return false;}
     #[cfg(feature="qa-lily-pad")]
     if id.0==LILY_PAD.0{return false;}
     #[cfg(feature="qa-end-chorus-runtime")]
@@ -4225,6 +4229,16 @@ impl BlockRegistry {
             let base=r.defs[door_block(superior,aberta,0).0 as usize];
             r.defs[3630+superior as usize+2*aberta as usize]=BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base};
         }}
+        #[cfg(feature="qa-vine-native")]
+        {
+            if r.defs.len()<3672{r.defs.resize(3672,reserved);}
+            for mask in 1..32u8{
+                let id=crate::vine_native::Vine::from_mask(mask).unwrap().block();
+                assert_eq!(r.defs[id.0 as usize],reserved,"reserved vine mask collision");
+                r.defs[id.0 as usize]=BlockDef{name:"trepadeira",solid:false,opaque:false,breakable:true,
+                    colors:[[0.32,0.64,0.22];3],alpha:1.,light_attenuation:1,tiles:[tex::TILE_VINE;3],hardness:0.2,drop:None,..reserved};
+            }
+        }
         #[cfg(feature="qa-lily-pad")]
         {
             if r.defs.len()<=LILY_PAD.0 as usize{r.defs.resize(LILY_PAD.0 as usize+1,reserved);}

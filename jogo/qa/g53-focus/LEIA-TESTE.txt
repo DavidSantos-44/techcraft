@@ -1,0 +1,13 @@
+TECHCRAFT - GERAL 53 (candidata)
+Extraia em pasta NOVA. Nao copie saves pessoais.
+Se tiver textures.zip, coloque ao lado de TechCraft.exe.
+Abra Jogar-Geral.cmd e "Cabana, trepadeiras e relogio".
+Apenas os tres pontos novos em COORDENADAS.txt; os anteriores nao devem ser refeitos.
+A. O mundo inicia a noite. Clique direito na cama: deve amanhecer.
+   Aguarde a mudanca do sol. Salve, reabra: a hora deve continuar.
+B. Sem voo ativo, caminhe contra a coluna de trepadeiras e suba.
+   No canto em L, acrescente outra face usando a trepadeira da barra.
+   Remova o bloco de apoio de uma face; a outra deve permanecer.
+C. Voe ate a cabana natural. Confira o gato residente; saia e reabra.
+   O gato deve permanecer. Ha trepadeiras naturais perto da cabana.
+Atualizador desligado; nenhuma textura, musica ou recurso externo embutido.

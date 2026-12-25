@@ -173,6 +173,8 @@ fn candidate(seed: u64, region: (i32, i32), kind: MinorKind) -> (i32, i32, u8) {
 fn search_radius(kind: MinorKind) -> i32 {
     match kind {
         MinorKind::JungleTemple | MinorKind::BuriedTreasure => 96,
+        #[cfg(feature="qa-swamp-hut-native")]
+        MinorKind::WitchHut => 96,
         _ => 0,
     }
 }
@@ -201,6 +203,14 @@ pub fn minor_center(seed: u64, region: (i32, i32), kind: MinorKind) -> Option<(I
     offsets.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     for (ox, oz) in offsets {
         let (cx, cz) = (cx0 + ox, cz0 + oz);
+        #[cfg(feature="qa-swamp-hut-native")]
+        if kind==MinorKind::WitchHut{
+            // Each hut belongs to a single region. Search cannot reach
+            // into a neighboring region or make two plans share a footprint.
+            let margin=RADIUS+6;
+            if region_of(cx,cz)!=region|| !(margin..REGION_SIZE-margin).contains(&cx.rem_euclid(REGION_SIZE))
+                                       || !(margin..REGION_SIZE-margin).contains(&cz.rem_euclid(REGION_SIZE)){continue;}
+        }
         if let Some(center) = center_at(seed, cx, cz, kind) {
             return Some((center, facing));
         }
@@ -226,11 +236,13 @@ fn center_at(seed: u64, cx: i32, cz: i32, kind: MinorKind) -> Option<IVec3> {
                 && !crate::village::village_near(seed, cx, cz)
         }
         MinorKind::JungleTemple => biome == Biome::Jungle && h > SEA_LEVEL + 1 && slope_ok(6, 7),
-        // Sem bioma de pântano no jogo: mata/floresta faz o papel.
         MinorKind::WitchHut => {
-            matches!(biome, Biome::Forest | Biome::DarkForest | Biome::Plains)
-                && h > SEA_LEVEL
-                && slope_ok(4, 6)
+            #[cfg(feature="qa-swamp-hut-native")]
+            { biome==Biome::Swamp && h>=SEA_LEVEL && slope_ok(4,6)
+              && !crate::village::village_near(seed,cx,cz) }
+            #[cfg(not(feature="qa-swamp-hut-native"))]
+            { matches!(biome, Biome::Forest | Biome::DarkForest | Biome::Plains)
+                && h > SEA_LEVEL && slope_ok(4,6) }
         }
         MinorKind::RuinedPortal => {
             !matches!(biome, Biome::Ocean | Biome::DeepOcean | Biome::River | Biome::Lake)
@@ -354,7 +366,7 @@ pub fn minor_plan(seed: u64, region: (i32, i32), kind: MinorKind) -> Option<Mino
     match kind {
         MinorKind::PillagerOutpost => build_outpost(&mut b, &mut rng),
         MinorKind::JungleTemple => build_jungle_temple(&mut b, &mut rng),
-        MinorKind::WitchHut => build_witch_hut(&mut b, &mut rng),
+        MinorKind::WitchHut => build_witch_hut(&mut b, &mut rng,seed),
         MinorKind::RuinedPortal => build_ruined_portal(&mut b, &mut rng),
         MinorKind::BuriedTreasure => build_buried_treasure(&mut b, &mut rng),
     }
@@ -568,12 +580,19 @@ fn build_jungle_temple(b: &mut Builder, rng: &mut Rng) {
 
 /// Casa 7×6 de pinheiro sobre estacas (piso em dy=3), varanda na
 /// frente, caldeirão, mesa, cogumelos, bruxa e gato preto.
-fn build_witch_hut(b: &mut Builder, rng: &mut Rng) {
+fn build_witch_hut(b: &mut Builder, rng: &mut Rng,_seed:u64) {
     // Estacas nos cantos e no meio, do solo ao piso.
     for (dx, dz) in [(-3, -3), (3, -3), (-3, 3), (3, 3), (-3, 0), (3, 0)] {
-        for dy in -2..=2 {
-            b.put(dx, dy, dz, 4, SPRUCE_LOG);
-        }
+        #[cfg(feature="qa-swamp-hut-native")]
+        let from={
+            let p=b.world(dx,0,dz);
+            // Include the ground cell itself; logs descend into lower
+            // swamp edges instead of floating. Do not raise terrain.
+            (terrain_height(_seed,p.x,p.z)-b.center.y).min(-2)
+        };
+        #[cfg(not(feature="qa-swamp-hut-native"))]
+        let from=-2;
+        for dy in from..=2{b.put(dx,dy,dz,4,SPRUCE_LOG);}
     }
     // Piso e varanda frontal (-Z) com cerca.
     b.fill(-3, 3, 3, 3, -4, 3, 4, SPRUCE_PLANKS);
@@ -909,6 +928,17 @@ mod tests {
 
     /// Primeira região com a estrutura varrendo a partir da origem.
     fn first(seed: u64, kind: MinorKind) -> ((i32, i32), MinorPlan) {
+        // The wetland-only opt-in no longer gives huts to common
+        // forests. Locate a real habitat in concentric rings, keeping
+        // the exact same composition and activation assertions.
+        #[cfg(feature="qa-swamp-hut-native")]
+        if kind==MinorKind::WitchHut{
+            for r in 0..=48i32{for rz in -r..=r{for rx in -r..=r{
+                if rx.abs().max(rz.abs())!=r{continue;}
+                if let Some(plan)=cached_plan(seed,(rx,rz),kind){return ((rx,rz),(*plan).clone());}
+            }}}
+            panic!("seed {seed} sem pantano com cabana em 97x97 regiões");
+        }
         for rz in -10..=10 {
             for rx in -10..=10 {
                 if let Some(plan) = cached_plan(seed, (rx, rz), kind) {
@@ -971,6 +1001,8 @@ mod tests {
     fn cabana_tem_bruxa_gato_preto_e_caldeirao() {
         for seed in [1u64, 42, 20261223] {
             let (_, plan) = first(seed, MinorKind::WitchHut);
+            #[cfg(feature="qa-swamp-hut-native")]
+            assert_eq!(biome_at(seed,plan.center.x,plan.center.z),Biome::Swamp);
             assert!(count(&plan, SPRUCE_PLANKS) > 80, "seed {seed}: pinheiro");
             assert!(count(&plan, SPRUCE_LOG) > 20, "seed {seed}: estacas/cantos");
             assert_eq!(count(&plan, CAULDRON_WATER), 1, "seed {seed}: caldeirão");
@@ -1060,7 +1092,7 @@ mod tests {
         assert_eq!(registry.len(), if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Tiles só no fim: 991 anteriores + 12 destas (991..=1002)
         // + 6 da mansão (1003..=1008) = 1009.
-        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +46 arqueologia (1044..=1089) +9 mobs restantes (1090..=1098) +45 ferraria (1099..=1143) +28 vela/corda (1144..=1171) +16 jardim palido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
         assert_eq!(crate::texture::TILE_MINOR_LAST, (1002+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     }
 
@@ -1198,4 +1230,47 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(all(test,feature="qa-swamp-hut-native"))]
+#[test]
+fn swamp_hut_native_region_centers_and_post_support(){
+    let mut sites=0;
+    let mut worst=0;
+    for seed in [1u64,42,191]{
+        let mut valid=Vec::new();
+        for rz in -5..=5{for rx in -5..=5{
+            let region=(rx,rz);
+            if let Some((center,facing))=minor_center(seed,region,MinorKind::WitchHut){
+                assert_eq!(biome_at(seed,center.x,center.z),Biome::Swamp);
+                assert_eq!(region_of(center.x,center.z),region);
+                let plan=minor_plan(seed,region,MinorKind::WitchHut).unwrap();
+                let other=minor_plan(seed,region,MinorKind::WitchHut).unwrap();
+                assert_eq!(plan.center,center);assert_eq!(plan.facing,facing);
+                assert_eq!(plan.placements,other.placements);
+                assert_eq!(plan.mobs,other.mobs);
+                assert_eq!(plan.mobs.len(),2);
+                assert!(plan.chests.is_empty());
+                assert!(plan.mobs.iter().any(|x|x.0==MobKind::Witch));
+                assert!(plan.mobs.iter().any(|x|x.0==MobKind::Cat));
+                let b=Builder{cells:HashMap::new(),center,facing,chests:Vec::new(),mobs:Vec::new(),dispensers:Vec::new()};
+                for (dx,dz) in [(-3,-3),(3,-3),(-3,3),(3,3),(-3,0),(3,0)]{
+                    let at=b.world(dx,0,dz);
+                    let h=terrain_height(seed,at.x,at.z);
+                    let low=(h-center.y).min(-2);
+                    worst=worst.max(-low);
+                    for y in low..=2{assert!(plan.placements.contains(&(b.world(dx,y,dz),SPRUCE_LOG)));}
+                }
+                for p in &valid{
+                    let p:&IVec3=p;
+                    assert!((p.x-center.x).abs()>2*RADIUS||(p.z-center.z).abs()>2*RADIUS);
+                }
+                valid.push(center);
+                sites+=1;
+            }
+        }}
+        println!("SWAMP_HUT_NATIVE_SEED seed={seed} count={}",valid.len());
+    }
+    assert!(sites>=3,"only {sites} natural huts sampled");
+    println!("SWAMP_HUT_NATIVE_REGION_OK sites={sites} supports=6 worst_depth={worst} duplicate_regions=0");
 }

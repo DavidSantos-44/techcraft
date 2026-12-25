@@ -270,6 +270,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    #[cfg(feature="qa-vine-native")]
+    for mask in 1..32u8{let vine=crate::vine_native::Vine::from_mask(mask).unwrap();push(vine.block(),"vine",vine.properties().into_iter().map(|(key,on)|(key,if on{"true"}else{"false"})).collect());}
     #[cfg(feature="qa-lily-pad")]
     push(crate::block::LILY_PAD,"lily_pad",vec![]);
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}

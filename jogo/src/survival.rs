@@ -1339,6 +1339,10 @@ pub fn block_drops_with(
         return if silk{vec![ItemStack::new(registry,crate::item::ITEM_TURTLE_EGG,count)]}
             else{Vec::new()};
     }
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(block).is_some(){
+        return if held.is_some_and(|s|s.item==crate::item::ITEM_SHEARS){vec![ItemStack::new(registry,crate::item::ITEM_VINE,1)]}else{Vec::new()};
+    }
     if block==crate::tartaruga::SEAGRASS {
         let shears=held.is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS);
         return if shears{vec![ItemStack::new(registry,crate::item::ITEM_SEAGRASS,1)]}

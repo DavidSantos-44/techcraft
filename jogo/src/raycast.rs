@@ -105,6 +105,13 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
             }
             return Some(distance);
         }
+        #[cfg(feature="qa-vine-native")]
+        if let Some(v)=crate::vine_native::Vine::from_block(id){
+            let (d,side)=crate::vine_native::ray_selection(v,cell,origin,dir,max_dist)?;
+            if d<entry-1e-5||d>exit+1e-5{return None;}
+            let off=side.offset();shape_normal=Some(IVec3::new(-off.x,-off.y,-off.z));
+            return Some(d);
+        }
         if let Some(facing)=crate::block::ladder_facing(id) {
             let (a,b)=crate::block::ladder_bounds(facing);
             let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);

@@ -15,6 +15,11 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [[example]]
+name = "qa_general53_native_hut_clock_stage"
+path = "examples/qa_general53_native_hut_clock_stage.rs"
+required-features = ["main-consolidada", "qa-hut-cat-native", "qa-vine-worldgen", "qa-native-world-clock"]
+
+[[example]]
 name = "qa_general52_native_automation_stage"
 path = "examples/qa_general52_native_automation_stage.rs"
 required-features = ["main-consolidada", "qa-common-hopper-brewing", "qa-common-hopper-dispenser", "qa-swamp-native"]
@@ -126,6 +131,13 @@ qa-common-hopper-drops = ["qa-common-hopper-chest"]
 qa-common-hopper-dispenser = ["qa-common-hopper-drops"]
 qa-lily-pad = []
 qa-swamp-native = ["qa-lily-pad"]
+qa-swamp-hut-native = ["qa-swamp-native"]
+qa-hut-cat-native = ["qa-swamp-hut-native"]
+
+qa-vine-kernel = []
+qa-vine-native = ["qa-vine-kernel", "qa-swamp-native"]
+qa-vine-worldgen = ["qa-vine-native"]
+qa-native-world-clock = []
 qa-common-hopper-brewing = ["qa-common-hopper-drops"]
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]

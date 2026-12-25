@@ -310,7 +310,7 @@ impl TintGrid {
                     1.0 + (veg[2] - 1.0) * 0.35,
                 ]
             }
-        } else if is_leaves(id) || is_cross_plant(id) {
+        } else if is_leaves(id) || is_cross_plant(id) || is_native_vine(id) {
             crate::biome::vegetation_tint(self.climate(wx, wz))
         } else if is_water(id) {
             crate::biome::water_tint(self.climate(wx, wz), y)
@@ -1284,6 +1284,15 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     let (sky,block)=light_at([x,y,z]);
                     push_ladder(&mut mesh,[ox+x,y,oz+z],facing,[light_curve(sky),light_curve(block)]);
                     continue;
+                }
+                #[cfg(feature="qa-vine-native")]
+                if let Some(vine)=crate::vine_native::Vine::from_block(id){
+                    if models.and_then(|m|m.quads(id)).is_none(){
+                        let (sky,block)=light_at([x,y,z]);
+                        let tint=tint_grid.map(|g|g.tint(id,1,1,ox+x,y,oz+z)).unwrap_or([32;3]);
+                        push_native_vine(&mut mesh,[ox+x,y,oz+z],vine,[light_curve(sky),light_curve(block)],tint);
+                        continue;
+                    }
                 }
                 let track_shape = is_rail(id).then(|| rail_shape_at(&get, [x, y, z]));
                 if let Some(shape @ RailShape::Ascending(_)) = track_shape {
@@ -2462,6 +2471,33 @@ fn push_quad(
 /// reto ou de curva com o UV girado para casar com os vizinhos.
 /// O tile reto corre norte-sul; o de curva dobra do norte para o
 /// leste (canto nordeste) e gira daí.
+fn is_native_vine(id:BlockId)->bool{
+    #[cfg(feature="qa-vine-native")]
+    {crate::vine_native::Vine::from_block(id).is_some()}
+    #[cfg(not(feature="qa-vine-native"))]
+    {let _=id;false}
+}
+#[cfg(feature="qa-vine-native")]
+fn push_native_vine(mesh:&mut Mesh,cell:[i32;3],v:crate::vine_native::Vine,light:[f32;2],tint:[u8;3]){
+    use crate::vine_native::Side;
+    let inset=1./32.;let origin=[cell[0]as f32,cell[1]as f32,cell[2]as f32];
+    let color=[tint[0]as f32/32.,tint[1]as f32/32.,tint[2]as f32/32.,1.];
+    for s in Side::ALL{if !v.has(s){continue;}
+        let(off,corners)=match s{
+            Side::North=>([0.,0.,1.],[[0.,0.,inset],[0.,1.,inset],[1.,1.,inset],[1.,0.,inset]]),
+            Side::South=>([0.,0.,-1.],[[1.,0.,1.-inset],[1.,1.,1.-inset],[0.,1.,1.-inset],[0.,0.,1.-inset]]),
+            Side::East=>([-1.,0.,0.],[[1.-inset,0.,0.],[1.-inset,1.,0.],[1.-inset,1.,1.],[1.-inset,0.,1.]]),
+            Side::West=>([1.,0.,0.],[[inset,0.,1.],[inset,1.,1.],[inset,1.,0.],[inset,0.,0.]]),
+            Side::Up=>([0.,-1.,0.],[[0.,1.-inset,0.],[0.,1.-inset,1.],[1.,1.-inset,1.],[1.,1.-inset,0.]]),
+        };
+        let base=mesh.vertices.len()as u32;
+        for(p,uv)in corners.into_iter().zip([[0.,1.],[0.,0.],[1.,0.],[1.,1.]]){
+            mesh.vertices.push(Vertex{position:[origin[0]+p[0],origin[1]+p[1],origin[2]+p[2]],normal:off,color,uv,tile:crate::texture::TILE_VINE as u32,light});
+        }
+        mesh.indices.extend([0,1,2,0,2,3,0,2,1,0,3,2].into_iter().map(|n|base+n));
+    }
+}
+
 fn push_ladder(mesh:&mut Mesh,cell:[i32;3],facing:u8,light:[f32;2]) {
     let (a,b)=crate::block::ladder_bounds(facing);
     let (dx,dz)=facing_offset(facing);
@@ -2739,4 +2775,14 @@ fn composter_common_native_mesh_empty_to_ready_with_and_without_local_catalog(){
         assert!(cross.into_iter().zip(q.normal).map(|(a,b)|a*b).sum::<f32>()>0.,"bad winding level {level}");
     }}
     println!("COMPOSTER_COMMON_NATIVE_MESH_OK levels=9 fallback=1 local_catalog=1 ready_distinct=1 state_snapshot=1 world_id_unchanged=1 winding=126");
+}
+
+#[cfg(all(test,feature="qa-vine-native"))]
+#[test]
+fn vine_native_fallback_multiface_geometry(){
+    let mut mesh=Mesh::default();
+    push_native_vine(&mut mesh,[4,9,-2],crate::vine_native::Vine::from_mask(31).unwrap(),[1.,0.],[32;3]);
+    assert_eq!(mesh.vertices.len(),20);assert_eq!(mesh.indices.len(),60);
+    assert!(mesh.vertices.iter().all(|v|v.tile==crate::texture::TILE_VINE as u32));
+    println!("VINE_NATIVE_MESH_OK faces=5 vertices=20 double_sided_indices=60");
 }
