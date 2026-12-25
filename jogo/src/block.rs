@@ -4170,6 +4170,12 @@ impl BlockRegistry {
             let base=r.defs[door_block(superior,aberta,0).0 as usize];
             r.defs[3630+superior as usize+2*aberta as usize]=BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base};
         }}
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active(){
+            assert!(r.defs.len()<3800);
+            r.defs.resize(3800,reserved);
+            r.defs.resize(4056,crate::chiseled_bookshelf_runtime::block_def());
+        }
         r
     }
 

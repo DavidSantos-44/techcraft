@@ -755,6 +755,8 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         qa_root: Option<&Path>, local_jar: Option<&Path>, experimental_new_world: bool,
     ) -> Result<bool, String> {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active(){return Err("A bancada Estante QA não cria outros mundos".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){return Err("A bancada Cortador QA não cria outros mundos".into());}
         let proof = end_ship_jar(worlds, qa_root, local_jar, experimental_new_world, Vec::new)
@@ -766,6 +768,8 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         proof: Option<VerifiedShipPlan>,
     ) -> Result<bool, String> {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active(){return Err("A bancada Estante QA não cria outros mundos".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){return Err("A bancada Cortador QA não cria outros mundos".into());}
         let spawn = crate::generation::find_dry_spawn(seed)
@@ -784,6 +788,8 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,&entry.save_path)){self.show_error("MUNDO NÃO AUTORIZADO","Use somente Estante QA neste processo.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(&entry.save_path){self.show_error("MUNDO NÃO AUTORIZADO","Use apenas Cortador QA neste processo.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -1030,6 +1036,8 @@ impl App {
     }
 
     pub(super) fn create_world(&mut self) {
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::active(){self.show_error("CRIAÇÃO BLOQUEADA","Use somente Estante QA neste processo.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){self.show_error("CRIAÇÃO BLOQUEADA","A bancada Cortador QA usa apenas o mundo preparado.".into(),ShellScreen::Worlds);return;}
         let name = if self.create_name.trim().is_empty() {

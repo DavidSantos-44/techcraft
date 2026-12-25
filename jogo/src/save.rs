@@ -3481,6 +3481,7 @@ impl<'a> Reader<'a> {
     }
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
+        if item.0==3800{return Err(SaveError::CorruptChunk);}
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3541,7 +3542,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if item.0==3700{return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3551,7 +3552,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if output.0==3700{return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -3703,9 +3704,12 @@ fn game_from_bytes_sem_tridente(data:&[u8])->Result<SaveGame,SaveError>{
     reject_private_station_item_references(game)
 }
 pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
+    no_reserved_extra_claims(w,3700,3700..=3703)
+}
+fn no_reserved_extra_claims(w:&World,item:u16,block_range:std::ops::RangeInclusive<u16>)->bool{
     use crate::farm_save::FarmExtra;
-    let reserved_item=|s:Option<ItemStack>|s.is_some_and(|s|s.item.0==3700);
-    let reserved_block=|b:BlockId|(3700..=3703).contains(&b.0);
+    let reserved_item=|s:Option<ItemStack>|s.is_some_and(|s|s.item.0==item);
+    let reserved_block=|b:BlockId|block_range.contains(&b.0);
     !w.farm_records().iter().any(|r|match r.extra{
         Some(FarmExtra::Allay{given,carry})=>reserved_item(given)||reserved_item(carry),
         Some(FarmExtra::Fox{held,..})=>reserved_item(held),_=>false})
@@ -3716,6 +3720,11 @@ pub(crate) fn private_station_no_extra_claims(w:&World)->bool{
 fn reject_private_station_item_references(game:SaveGame)->Result<SaveGame,SaveError>{
     let id=ItemId(3700);
     if !private_station_no_extra_claims(&game.world)||tech_references_item(&game.tech,id)||game.others.iter().any(|d|!private_station_no_extra_claims(&d.world)||tech_references_item(&d.tech,id)){return Err(SaveError::CorruptChunk);}
+    let shelf=ItemId(3800);
+    if !no_reserved_extra_claims(&game.world,3800,3800..=4055)||tech_references_item(&game.tech,shelf)
+        ||game.others.iter().any(|d|!no_reserved_extra_claims(&d.world,3800,3800..=4055)||tech_references_item(&d.tech,shelf)){
+        return Err(SaveError::CorruptChunk);
+    }
     Ok(game)
 }
 fn game_from_bytes_sem_cidade(data:&[u8])->Result<SaveGame,SaveError>{
@@ -5365,6 +5374,13 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            if (3800..=4055).contains(&id.0){
+                #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
+                let allowed=crate::chiseled_bookshelf_app_carrier::private_read();
+                #[cfg(not(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime")))]
+                let allowed=false;
+                if !allowed{return Err(SaveError::CorruptChunk);}
+            }
             if (3700..=3703).contains(&id.0){
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 let permitted=crate::stonecutter_station_qa::private_read();

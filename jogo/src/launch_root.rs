@@ -17,13 +17,15 @@ const MESH_BITSET_FLAG:&str="TECHCRAFT_QA_MESH_BITSET";
 const MESH_BITSET_ROOT:&str="TECHCRAFT_QA_MESH_BITSET_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
+const SHELF_FLAG:&str="TECHCRAFT_QA_SHELF";
+const SHELF_ROOT:&str="TECHCRAFT_QA_SHELF_ROOT";
 const STC_FLAG:&str="TECHCRAFT_QA_STONECUTTER";
 const STC_ROOT:&str="TECHCRAFT_QA_STONECUTTER_ROOT";
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,shelf_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,golem_creation:bool,mesh_bitset:bool,grindstone_room:bool,connectivity_map:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -40,7 +42,13 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// Outros módulos QA podem verificar a raiz aprovada, sem reabrir o
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
-    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()).map(Binding::root)
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()&&b.shelf_jar.is_none()).map(Binding::root)
+}
+/// Dedicated L identity never borrows normal/T/C or performance authorization.
+#[cfg(feature="qa-chiseled-bookshelf-runtime")]
+pub fn authenticated_shelf_scope()->Option<(&'static Path,&'static Path)>{
+    let b=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="L"&&b.stonecutter_jar.is_none())?;
+    Some((b.root(),b.shelf_jar.as_deref()?))
 }
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
@@ -156,9 +164,9 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,shelf_exe:Option<String>}
 impl Manifest{
-    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
 }
 const ASTRA_ANY:bool=cfg!(feature="qa-camaras")||cfg!(feature="qa-cidade-ancestral");
@@ -262,13 +270,25 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
                 ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room})
+    // Shelf L must have a separate digest; the old T-wide opt-in is not
+    // accepted. Check all sha256_* identities, including future R/K fields.
+    if json.get("qa_shelf_room").is_some(){return Err(Error::Manifest);}
+    let shelf_exe=match json.get("sha256_shelf"){
+        None=>None,
+        Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
+            let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_shelf").count()!=1
+                ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_shelf"
+                    &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
+            if !matches!(version,40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            Some(raw.to_ascii_lowercase())}
+    };
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,shelf_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
 }
 fn expected_root(package:&Path,root:&Path,mode:&str)->Result<String,Error>{
-    let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto",
+    let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto","L"=>"qa-estante-entalhada",
         "M-A"|"M-B"=>{
             let pair=root.parent().ok_or(Error::Root)?;
             if pair.parent()!=Some(package){return Err(Error::Root);}
@@ -446,6 +466,29 @@ fn stonecutter_flags(env:&Env,root:&Path)->Result<(),Error>{
     if jar.extension().and_then(|x|x.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
     Ok(())
 }
+fn shelf_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-estante-root.txt",b"TECHCRAFT CSQ1 TEST ROOT\n".as_slice()),
+        ("mundos/qa-estante/qa-estante-world.txt",b"TECHCRAFT CSQ1 TEST ROOM\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let room=root.join("mundos/qa-estante");
+    real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;
+    let dirs=fs::read_dir(root.join("mundos")).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
+    if dirs.len()!=1||dirs[0].path()!=room{return Err(Error::Root);}
+    Ok(())
+}
+fn shelf_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
+    if !cfg!(feature="qa-chiseled-bookshelf-runtime")||!env.value(SHELF_FLAG,"1")||!same_path(env,SHELF_ROOT,root)
+        ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
+        ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
+        ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,SHELF_FLAG|SHELF_ROOT)){return Err(Error::Flags);}
+    shelf_scene_scope(root)?;
+    let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
+    real(&jar,false)?;
+    if jar.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
+    canonical(&jar)
+}
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
@@ -503,13 +546,14 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // Flags novas incompletas são explícitas e não podem cair no legado.
     let requested=env.present(MODE_ENV)||env.present(ROOT_ENV);
     let stonecutter=env.present(STC_FLAG)||env.present(STC_ROOT);
+    let shelf_requested=env.present(SHELF_FLAG)||env.present(SHELF_ROOT);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
         // Promoção #153/#154: o binário com AS DUAS features é o
         // jogo normal (geração comum) e pode abrir na pasta do
         // executável como qualquer binário comum. Perfil parcial
         // (só uma feature) continua recusado fora do manifesto.
-        if cfg!(feature="qa-g38-perf-companion")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
+        if cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||shelf_requested||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -517,7 +561,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,shelf_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,golem_creation:false,mesh_bitset:false,grindstone_room:false,connectivity_map:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -534,6 +578,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
+    let shelf=mode=="L";
+    // The dedicated binary is never a normal/T/C/performance executable,
+    // even if somebody copies its digest into another manifest field.
+    if cfg!(feature="qa-chiseled-bookshelf-runtime")!=shelf||shelf_requested&&!shelf{return Err(Error::Flags);}
+    if shelf&&(stonecutter||ASTRA_ANY||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||m.shelf_exe.is_none()){return Err(Error::Flags);}
     // CAM1/CTS1 contaminaram registro e receitas comuns quando compilados.
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
@@ -616,7 +665,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         if !cfg!(feature="qa-grindstone-runtime"){return Err(Error::Flags);}
         grindstone_scene_scope(&root)?;
     }
-    if stonecutter{stonecutter_flags(env,&root)?;}else{flags(env,mode,&root)?;}
+    let shelf_jar=if shelf{Some(shelf_flags(env,&root)?)}else{None};
+    if stonecutter{stonecutter_flags(env,&root)?;}else if !shelf{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
     if mesh_bitset&&!m.mesh_bitset_ab{return Err(Error::Flags);}
@@ -631,7 +681,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
     let trial_visual14=wants_astra&&m.trial_visual_sha.is_some()&&cfg!(feature="qa-trial-vault-origin");
     let golem_creation=wants_astra&&m.golem_creation_sha.is_some()&&cfg!(feature="qa-golem-created-repair");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,shelf_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,golem_creation,mesh_bitset,grindstone_room,connectivity_map})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -786,7 +836,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,shelf_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1431,4 +1481,46 @@ fn geral39_stonecutter_dedicated_mode_isolation(){
     assert!(select(&c,&root,&env("C")).is_err());
     write(38,&format!(r#","sha256_stonecutter":"{ch}""#));assert!(manifest(&package).is_err());
     println!("STONECUTTER_G39_IDENTITY_OK C_39_40={} legacy_T={} swapped_refused=4 wrong_mode_refused=3 missing_flag_refused=2 duplicate_refused=4 v38_refused=1",2*usize::from(enabled),usize::from(enabled));
+}
+
+#[cfg(test)]
+#[test]
+fn chiseled_bookshelf_g40_l_dedicated_identity(){
+    let tmp=std::env::temp_dir().join(format!("tc-g40-shelf-auth-{}",std::process::id()));
+    fs::create_dir(&tmp).unwrap();let package=canonical(&tmp).unwrap();
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _c=Clean(package.clone());let exe=package.join("shelf.exe");let normal=package.join("normal.exe");
+    fs::write(&exe,b"shelf fixture").unwrap();fs::write(&normal,b"normal").unwrap();
+    let sh=sha256_hex(b"shelf fixture");let nh=sha256_hex(b"normal");let ph="b".repeat(64);let ch="c".repeat(64);let kh="d".repeat(64);let src="e".repeat(40);
+    let root=package.join("qa-estante-entalhada");let room=root.join("mundos/qa-estante");fs::create_dir_all(&room).unwrap();
+    fs::write(root.join("atualizador.txt"),b"off").unwrap();
+    fs::write(root.join("qa-estante-root.txt"),b"TECHCRAFT CSQ1 TEST ROOT\n").unwrap();
+    fs::write(room.join("qa-estante-world.txt"),b"TECHCRAFT CSQ1 TEST ROOM\n").unwrap();
+    fs::write(room.join("meta.cfg"),b"fixture").unwrap();fs::write(room.join("mundo.dvxl"),b"fixture").unwrap();
+    let jar=package.join("fixture.jar");fs::write(&jar,b"fixture").unwrap();
+    let write=|v:u16,shelf:Option<&str>,extra:&str|{
+        let cap=shelf.map_or(String::new(),|h|format!(r#","sha256_shelf":"{h}""#));
+        fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{src}","sha256":"{nh}","sha256_perf":"{ph}","sha256_stonecutter":"{ch}"{cap}{extra}}}"#)).unwrap();
+    };
+    write(39,Some(&sh),"");assert!(manifest(&package).is_err());
+    write(40,None,"");assert!(manifest(&package).unwrap().shelf_exe.is_none());
+    for h in [&nh,&ph,&ch]{write(40,Some(h),"");assert!(manifest(&package).is_err());}
+    write(40,Some(&sh),&format!(r#","sha256_recovery":"{sh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),&format!(r#","sha256_k":"{sh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),&format!(r#","sha256_shelf":"{kh}""#));assert!(manifest(&package).is_err());
+    write(40,Some(&sh),r#","qa_shelf_room":true"#);assert!(manifest(&package).is_err());
+    write(40,Some(&sh),&format!(r#","sha256_k":"{kh}""#));
+    let m=manifest(&package).unwrap();assert_eq!(m.hash_for_mode("L"),sh);assert_eq!(m.hash_for_mode("N"),nh);assert_eq!(m.hash_for_mode("T"),nh);assert_eq!(m.hash_for_mode("M-B"),ph);assert_eq!(m.hash_for_scope("C",true),ch);
+    fs::write(root.join(ROOT_MARKER),marker(&m,"L","qa-estante-entalhada")).unwrap();
+    let mut env=Env(HashMap::new());let set=|e:&mut Env,k:&str,v:OsString|{e.0.insert(k.into(),v);};
+    set(&mut env,MODE_ENV,"L".into());set(&mut env,ROOT_ENV,root.as_os_str().into());set(&mut env,SHELF_FLAG,"1".into());
+    set(&mut env,SHELF_ROOT,root.as_os_str().into());set(&mut env,"TECHCRAFT_UPDATE_URL","off".into());set(&mut env,"TECHCRAFT_JAVA_REF",jar.as_os_str().into());
+    let enabled=cfg!(feature="qa-chiseled-bookshelf-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-g38-perf-companion");
+    assert_eq!(select(&exe,&root,&env).is_ok_and(|b|b.mode()=="L"&&b.shelf_jar.is_some()&&b.stonecutter_jar.is_none()&&!b.golem_creation&&!b.grindstone_room&&!b.mesh_bitset&&!b.connectivity_map),enabled);
+    assert!(select(&normal,&root,&env).is_err());
+    let mut invalid=Env(env.0.clone());invalid.0.remove(std::ffi::OsStr::new(SHELF_FLAG));assert!(select(&exe,&root,&invalid).is_err());
+    let mut invalid=Env(env.0.clone());set(&mut invalid,STC_FLAG,"1".into());assert!(select(&exe,&root,&invalid).is_err());
+    fs::create_dir(root.join("mundos/other")).unwrap();assert!(select(&exe,&root,&env).is_err());fs::remove_dir(root.join("mundos/other")).unwrap();
+    fs::write(room.join("qa-estante-world.txt"),b"wrong").unwrap();assert!(select(&exe,&root,&env).is_err());
+    println!("SHELF_L_IDENTITY_OK enabled={} old39_refused=1 no_manifest_off=1 collisions=5 duplicate_digest_field_refused=1 old_t_cap_refused=1 other_hashes_preserved=4 mixed_c_refused=1 extra_world_refused=1 marker_refused=1",u8::from(enabled));
 }

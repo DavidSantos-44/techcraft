@@ -4394,6 +4394,8 @@ static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 /// Pacote global, descoberto e carregado na primeira chamada
 /// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
 pub fn global() -> Option<&'static TexturePack> {
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if let Some(pack)=crate::chiseled_bookshelf_runtime::pack(){return Some(pack);}
     #[cfg(feature="qa-stonecutter-runtime")]
     if let Some(data)=crate::stonecutter_station_qa::runtime_pack(){return Some(data);}
     GLOBAL

@@ -1,0 +1,49 @@
+name: QA Shelf dedicated L G40
+on:
+  push:
+    branches: [dot/qa-shelf-runtime-g40]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  SHELF_FEATURES: render,qa-chiseled-bookshelf-runtime,qa-local-log-ends
+jobs:
+  shelf:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: L launcher adapter synthetic proof
+        shell: pwsh
+        working-directory: jogo
+        run: ./tests/shelf_l_launcher.ps1
+      - name: Normal raw reader and L identity refused/off
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --lib chiseled_bookshelf -- --nocapture
+      - name: Dedicated L signed unit and App proofs
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --features $env:SHELF_FEATURES --lib chiseled_bookshelf -- --nocapture
+      - name: Dedicated L real executable local-source and native room proof
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --features $env:SHELF_FEATURES --test shelf_runtime_process -- --nocapture
+      - name: Dedicated C identity remains separate
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --features qa-stonecutter-runtime,qa-local-log-ends --lib geral39_stonecutter_dedicated_mode_isolation -- --nocapture
+      - name: Promoted normal N/T identity remains separate
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo test --locked --features qa-camaras,qa-cidade-ancestral --lib geral39_perf_companion_identity -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --features qa-camaras,qa-cidade-ancestral --lib geral40_perf_companion_identity -- --nocapture
