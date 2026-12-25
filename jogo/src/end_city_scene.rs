@@ -1692,8 +1692,45 @@ mod archipelago_city_cohort_qa{
         let (a,fa)=build(&footprints[0]);let (b,fb)=build(&footprints[1]);
         assert_ne!(fa.at,fb.at);
         assert!(EndCityWorkerPlan::combine_archipelago_qa(seed,vec![build(&footprints[0]).0,build(&footprints[0]).0]).is_none());
-        let plan=Arc::new(EndCityWorkerPlan::combine_archipelago_qa(seed,vec![a,b]).unwrap());
-        assert!(plan.to_persisted_bytes().is_err());
+        let original=EndCityWorkerPlan::combine_archipelago_qa(seed,vec![a,b]).unwrap();
+        assert!(original.to_persisted_bytes().is_err());
+        let bytes=original.to_archipelago_bytes().unwrap();
+        assert_eq!(&bytes[..4],b"EAP1");
+        // A CRC-correct archive cannot substitute air for the supporting block.
+        let support=fa.support();
+        let owner=ChunkPos::from_world(support.x,support.z);
+        let idx=((support.y*CHUNK_SIZE+support.z.rem_euclid(CHUNK_SIZE))*CHUNK_SIZE+support.x.rem_euclid(CHUNK_SIZE))as u16;
+        let mut broken=bytes.clone();let mut cursor=16;let mut patched=false;
+        for _ in 0..u16::from_le_bytes(bytes[12..14].try_into().unwrap()){
+            let x=i32::from_le_bytes(bytes[cursor..cursor+4].try_into().unwrap());
+            let z=i32::from_le_bytes(bytes[cursor+4..cursor+8].try_into().unwrap());
+            let n=u32::from_le_bytes(bytes[cursor+8..cursor+12].try_into().unwrap())as usize;
+            cursor+=12;
+            for _ in 0..n{
+                if (x,z)==(owner.x,owner.z)&&u16::from_le_bytes(bytes[cursor..cursor+2].try_into().unwrap())==idx{
+                    broken[cursor+2..cursor+4].copy_from_slice(&crate::block::AIR.0.to_le_bytes());patched=true;
+                }
+                cursor+=4;
+            }
+        }
+        assert!(patched);
+        let n=broken.len()-4;let crc=crate::texpack::crc32(&broken[..n]);broken[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&broken,seed).is_err());
+        assert!(EndCityWorkerPlan::from_persisted_bytes(&bytes,seed).is_err());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed.wrapping_add(1)).is_err());
+        let mut corrupted=bytes.clone();corrupted[20]^=1;
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&corrupted,seed).is_err());
+        let plan=Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed).unwrap());
+        assert_eq!(plan.to_archipelago_bytes().unwrap(),bytes);
+        let reordered=EndCityWorkerPlan::combine_archipelago_qa(seed,vec![build(&footprints[1]).0,build(&footprints[0]).0]).unwrap();
+        assert_eq!(reordered.to_archipelago_bytes().unwrap(),bytes);
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&reordered.to_archipelago_bytes().unwrap()[..bytes.len()-1],seed).is_err());
+        let empty=EndCityWorkerPlan::archipelago_qa(seed);
+        let mut forged=empty.to_archipelago_bytes().unwrap();
+        // Change the type tag and recompute the CRC: the dedicated decoder must still reject it.
+        forged[..4].copy_from_slice(b"ECP5");let n=forged.len()-4;
+        let crc=crate::texpack::crc32(&forged[..n]);forged[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&forged,seed).is_err());
         assert!(world.bind_end_city_plan(Arc::clone(&plan)));
         let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();
         positions.sort_unstable();positions.dedup();
@@ -1714,5 +1751,25 @@ mod archipelago_city_cohort_qa{
         }
         assert!(world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
         println!("END_CITY_ARCHIPELAGO_MULTI_OK regions=2 native_frames=2 treasures=4 floor_support=2 duplicate_owner_refused=1 take_once=2 worker_order=1 old_codec_refused=1 synthetic=1");
+        // The immutable QA profile and native gameplay archive are deliberately separate.
+        // This exercises explicit rebind, not a normal-world file format or menu.
+        use crate::save::{game_to_bytes_dimensions,game_from_bytes,SaveExtras};
+        use std::collections::HashMap;
+        let edit=footprints[0].at+IVec3::new(1,1,1);
+        world.set_block(edit,crate::block::STONE);
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let saved=game_to_bytes_dimensions(base,&world,None,&extras,&[]);
+        let mut reopened=game_from_bytes(&saved).unwrap();
+        let restored=Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed).unwrap());
+        assert!(reopened.world.bind_end_city_plan(restored));
+        for p in &positions{reopened.world.ensure_chunk(*p);}
+        assert_eq!(reopened.world.get_block(edit),crate::block::STONE);
+        assert_eq!(reopened.world.item_frames().len(),2);
+        assert_eq!(reopened.world.ship_treasures().len(),4);
+        for at in [fa.at,fb.at]{assert!(!reopened.world.take_frame_elytra(at));}
+        assert!(reopened.world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
+        println!("END_CITY_ARCHIPELAGO_EAP1_OK regions=2 canonical_order=1 old_reader_refused=1 wrong_seed=1 crc=1 truncated=1 retag_refused=1 unsupported_frame_refused=1 native_reopen=1 edit_preserved=1 collected_preserved=2 bytes={}",bytes.len());
     }
 }

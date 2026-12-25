@@ -47,3 +47,12 @@ ordem dos workers não duplica o item. O plano combinado limita número de
 regiões e marcadores, recusa compartilhamento de chunk entre cidades e
 o codec ECP antigo. Ainda não contém o algoritmo Java de composição,
 geração preguiçosa de infinitas cidades, nem persistência normal.
+
+## Perfil explícito de teste EAP1
+O codec dedicado salva os planos resolvidos com seed, ordenação canônica,
+limites, CRC e suportes/baús reais. O leitor ECP1–5 recusa EAP1; o leitor
+QA recusa ECP (inclusive tag trocada com CRC válido), seed divergente,
+truncamento e apoio de frame adulterado. Reabertura explícita do arquivo
+nativo preserva edições e dois frames já esvaziados. O perfil é técnico,
+separado do save comum: falta vinculá-lo atomicamente à sessão e ao
+catálogo local; não há promoção normal, nem promessa de algoritmo Java.
