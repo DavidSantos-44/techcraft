@@ -1,0 +1,161 @@
+name: Geral 46 prévia focada sem testes aprovados
+on:
+  push:
+    branches: ['dot/qa-previa-geral-46-focus-build']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FOCUS_LLAMA: '1'
+  RECOVERY_FEATURES: 'render,qa-recovery-compass-runtime,qa-local-log-ends'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu,qa-llama-player-lead,qa-bat-native,qa-endermite-native
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g46-focused-windows
+          cache-on-failure: true
+      - name: Validar escopo focado e preservar parser legado
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --lib launch_root:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G46_FOCUS_MANIFEST_OK identities=2 new_rooms_only=1 approved_profiles_refused=1 invalid_manifests=6 extra_world_refused=1 old_markers_refused=2 optional_llama=1')){throw 'Focused manifest test'}
+      - name: Compilar o jogo normal completo e preparar apenas novidades
+        id: stage
+        run: |
+          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'SHA diferente'}
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-geral46-focada'
+          $t=Join-Path $root 'qa-end-nativo'
+          New-Item -ItemType Directory -Path $root,(Join-Path $root 'mundos'),$t,(Join-Path $t 'mundos') -Force|Out-Null
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Normal build'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            cargo build --locked --features $env:FEATURES --example qa_bat_native_stage --example qa_endermite_native_stage --example qa_llama_lead_stage
+            if($LASTEXITCODE -ne 0){throw 'Stages'}
+            cargo build --locked --release --features $env:RECOVERY_FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Recovery build'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-Recovery.exe')
+            cargo build --locked --features $env:RECOVERY_FEATURES --example qa_recovery_scene
+            if($LASTEXITCODE -ne 0){throw 'Recovery stage'}
+          }finally{Pop-Location}
+          foreach($file in @('Jogar-Geral.cmd','Testar-Novidades.cmd','Testar-Bussola.cmd','Configurar-Java-Local.cmd','Configurar-Java-Local.ps1')){
+            Copy-Item (Join-Path 'jogo/qa/g39-package' $file) $root
+          }
+          foreach($file in @('Abrir-Testes.cmd','LEIA-TESTE.txt')){Copy-Item (Join-Path 'jogo/qa/g46-focus' $file) $root}
+          foreach($file in @('Liga-Raiz-Geral.ps1','Resolve-Java-Geral39.ps1','Jogar-Testes-Geral39.ps1','Jogar-Bussola-Geral41.ps1')){
+            Copy-Item (Join-Path 'jogo/qa/visual-b' $file) $root
+          }
+          foreach($file in Get-ChildItem $root -Filter '*.ps1'){
+            $tok=$null;$err=$null;$null=[System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tok,[ref]$err)
+            if($err.Count){throw "Parser $($file.Name): $err"}
+          }
+          $normal=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          $recovery=(Get-FileHash (Join-Path $root 'TechCraft-Recovery.exe')).Hash.ToLowerInvariant()
+          if($normal -ceq $recovery){throw 'Identidades iguais'}
+          $utf=[Text.UTF8Encoding]::new($false)
+          foreach($off in @($root,$t)){[IO.File]::WriteAllText((Join-Path $off 'atualizador.txt'),"off",$utf)}
+          [IO.File]::WriteAllText((Join-Path $t 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`ntipo=previa-geral-46`nsource=$env:GITHUB_SHA`nexe_sha256=$normal`nrelative=qa-end-nativo",$utf)
+          foreach($spec in @(@('qa_bat_native_stage','qa-morcego-nativo','qa-bat-root.txt','BAT_NATIVE_STAGE_OK'),@('qa_endermite_native_stage','qa-endermite-nativo','qa-endermite-root.txt','ENDERMITE_NATIVE_STAGE_OK'))){
+            $stage=Join-Path $env:RUNNER_TEMP ('focus-'+$spec[0])
+            $rows=@(& ("./jogo/target/debug/examples/"+$spec[0]+".exe") $stage);$status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch $spec[3])){throw "Stage $($spec[0])"}
+            if($spec[0] -ceq 'qa_endermite_native_stage' -and -not($rows -cmatch 'life_ticks=0')){throw 'Endermite stage expiration'}
+            Copy-Item (Join-Path (Join-Path $stage 'mundos') $spec[1]) (Join-Path (Join-Path $t 'mundos') $spec[1]) -Recurse
+            Copy-Item (Join-Path $stage $spec[2]) $t
+          }
+          $llama=$env:FOCUS_LLAMA -ceq '1'
+          if($llama){
+            $rows=@(& jogo/target/debug/examples/qa_llama_lead_stage.exe $t);$status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'G42_LLAMA_LEAD_STAGE_OK')){throw 'Llama stage'}
+          }else{
+            $menu=Join-Path $root 'Abrir-Testes.cmd';(Get-Content $menu -Raw).Replace(', trela de lhama','')|Set-Content -Encoding ascii $menu
+            $guide=Join-Path $root 'LEIA-TESTE.txt';(Get-Content $guide|Where-Object {$_ -notmatch '^    Lhama:'})|Set-Content -Encoding utf8 $guide
+          }
+          $r=Join-Path $root 'qa-bussola-recuperacao'
+          & jogo/target/debug/examples/qa_recovery_scene.exe $r
+          if($LASTEXITCODE -ne 0){throw 'Recovery stage'}
+          [IO.File]::WriteAllText((Join-Path $r 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=R`ntipo=previa-geral-46`nsource=$env:GITHUB_SHA`nexe_sha256=$recovery`nrelative=qa-bussola-recuperacao",$utf)
+          $count=if($llama){4}else{3}
+          [ordered]@{tipo='previa-geral-46';fonte=$env:GITHUB_SHA;sha256=$normal;sha256_recovery=$recovery;qa_focus_only=$true;qa_bat_native=$true;qa_endermite_native=$true;qa_focus_llama=$llama;atualizador='off';mundos=$count}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'previa-manifesto.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Provar processos reais focados sem modificar arquivos do pacote
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $rows=@(python qa-trabalho/integracao/focus_g46_process.py --package $env:PACKAGE --examples (Resolve-Path jogo/target/debug/examples));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G46_FOCUS_ACTUAL_PROCESS_OK normal=1 identities=2 native_fauna=2 recovery=1 approved_room_refused=1 approved_digest_refused=1 original_unchanged=1')){throw 'Focused real process'}
+          $rows=@(python qa-trabalho/integracao/recovery_g40_process.py (Join-Path $env:PACKAGE 'TechCraft-Recovery.exe') (Resolve-Path jogo/target/debug/examples/qa_recovery_scene.exe));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK G40=1 G41=1') -or -not($rows -cmatch 'RECOVERY_R_WINDOWS_LAUNCHER_OK mode=R')){throw 'R regressão'}
+      - name: Abrir jogo e os dois modos focados no Windows real
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $jar=Join-Path $env:RUNNER_TEMP 'focus-synthetic.jar'
+          python -c "import sys;sys.path.insert(0,'qa-trabalho/integracao');from recovery_g40_process import fixture;fixture(sys.argv[1])" $jar
+          if($LASTEXITCODE -ne 0){throw 'Synthetic fixture'}
+          foreach($spec in @(@('Jogar-Geral.cmd','jogo.log','N'),@('Testar-Novidades.cmd','qa-end-nativo/jogo.log','T'),@('Testar-Bussola.cmd','qa-bussola-recuperacao/jogo.log','R'))){
+            $copy=Join-Path $env:RUNNER_TEMP ('g46-smoke-'+$spec[2]);Copy-Item -LiteralPath $env:PACKAGE -Destination $copy -Recurse
+            $env:TECHCRAFT_G39_SMOKE='1';$env:TECHCRAFT_G40_SMOKE='1';$env:TECHCRAFT_G41_SMOKE='1'
+            $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+            $env:MINECRAFT_HOME=Join-Path $env:RUNNER_TEMP 'focus-empty-java';$env:APPDATA=Join-Path $env:RUNNER_TEMP 'focus-empty-appdata'
+            New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+            $env:TECHCRAFT_JAVA_REF=if($spec[2] -ceq 'N'){$null}else{$jar}
+            Push-Location $copy
+            try{& cmd.exe /d /c $spec[0] --check;if($LASTEXITCODE -ne 0){throw "Focused launcher check $($spec[2])"}}finally{Pop-Location}
+            $stdout=Join-Path $env:RUNNER_TEMP ('focus-'+$spec[2]+'-out.log');$stderr=Join-Path $env:RUNNER_TEMP ('focus-'+$spec[2]+'-err.log')
+            $proc=Start-Process cmd.exe -ArgumentList ('/d /c '+$spec[0]) -WorkingDirectory $copy -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            $log=Join-Path $copy $spec[1]
+            try{
+              $ok=$false
+              for($i=0;$i -lt 90;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado')){
+                  Start-Sleep -Seconds 2;$proc.Refresh();$s=Get-Content $log -Raw
+                  if(-not $proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break}}
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path $log){Get-Content $log|Write-Output}
+              if(-not $ok){Get-Content $stdout,$stderr -ErrorAction SilentlyContinue|Write-Output;throw "Focused first frame $($spec[2])"}
+              Write-Output "G46_FOCUS_FIRST_FRAME_OK mode=$($spec[2])"
+            }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+          }
+      - name: Compactar somente jogo e testes pendentes
+        id: zip
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $m=Get-Content (Join-Path $root 'previa-manifesto.json') -Raw|ConvertFrom-Json
+          $files=Get-ChildItem $root -Recurse -File
+          $worlds=@($files|Where-Object Name -eq 'mundo.dvxl')
+          if($worlds.Count -ne $m.mundos -or @($files|Where-Object Extension -eq '.exe').Count -ne 2 -or @($files|Where-Object {$_.Name -match 'compoteira|estante|golem|cortador|desempenho|malha|reluz|trader|fortaleza|qa-astra|end-procedural|jogo.log|\.jar$|textures\.zip$|java-local\.json$|process-copy|process-proof'}).Count){throw 'Approved or temporary files in focused package'}
+          if(@(Get-ChildItem (Join-Path $root 'mundos') -Force).Count -ne 0){throw 'Normal gameplay must start with no previous test worlds'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-46-Focada.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "G46_FOCUS_PACKAGE_OK worlds=$($m.mundos) executables=2 bytes=$((Get-Item $zip).Length) sha256=$sha approved_files=0"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-46-Focada
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

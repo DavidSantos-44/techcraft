@@ -56,6 +56,19 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($version -lt 23 -or $m.fonte -notmatch '^[0-9a-f]{40}$' -or $m.sha256 -notmatch '^[0-9a-f]{64}$'){
         throw 'Raiz geral: manifesto inválido.'
     }
+    if($version -gt 46){throw 'Versão geral futura não suportada.'}
+    if($version -eq 46){
+        $fields=@('tipo','fonte','sha256','sha256_recovery','qa_focus_only','qa_bat_native','qa_endermite_native','qa_focus_llama','atualizador','mundos')
+        $actual=@($m.PSObject.Properties.Name)
+        if($actual.Count -ne $fields.Count -or @($actual|Where-Object {$_ -cnotin $fields}).Count -ne 0 -or
+            $m.qa_focus_only -isnot [bool] -or -not $m.qa_focus_only -or
+            $m.qa_bat_native -isnot [bool] -or -not $m.qa_bat_native -or
+            $m.qa_endermite_native -isnot [bool] -or -not $m.qa_endermite_native -or
+            $m.qa_focus_llama -isnot [bool] -or $m.atualizador -cne 'off' -or
+            $m.mundos -ne $(if($m.qa_focus_llama){4}else{3}) -or
+            $m.sha256_recovery -isnot [string] -or $m.sha256_recovery -notmatch '^[0-9a-f]{64}$' -or
+            $mode -cnotin @('N','T','R') -or $Stonecutter){throw 'Manifesto focado Geral46 inválido.'}
+    }elseif($null -ne $m.PSObject.Properties['qa_focus_only'] -or $null -ne $m.PSObject.Properties['qa_focus_llama']){throw 'Perfil focado exige Geral46.'}
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
     $hasPerf=$null -ne $m.PSObject.Properties['sha256_perf']
     if($hasPerf -and ($version -cnotin @(38,39,40,41,42,43,44,45) -or $m.sha256_perf -isnot [string] -or $m.sha256_perf -notmatch '^[0-9a-f]{64}$' -or $m.sha256_perf -ieq $m.sha256 -or ($hasQA -and $m.sha256_perf -ieq $m.sha256_qa))){throw 'Identidade companion Geral38 inválida.'}
@@ -89,7 +102,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($Stonecutter -and ((-not $hasSTC) -or -not (($stcLegacy -and $mode -ceq 'T') -or ($stcModern -and $mode -ceq 'C')))){throw 'Cortador exige perfil opcional C declarado (T somente no legado).'}
     if($null -ne $m.PSObject.Properties['qa_recovery_compass']){throw 'A antiga capability T da bússola não é suportada.'}
     $hasR=$null -ne $m.PSObject.Properties['sha256_recovery']
-    if($hasR -and ($version -cnotin @(40,41,42,43,44,45) -or $m.sha256_recovery -isnot [string] -or $m.sha256_recovery -notmatch '^[0-9a-f]{64}$' -or $m.sha256_recovery -ieq $m.sha256 -or ($hasQA -and $m.sha256_recovery -ieq $m.sha256_qa) -or ($hasPerf -and $m.sha256_recovery -ieq $m.sha256_perf) -or ($hasSTC -and $m.sha256_recovery -ieq $m.sha256_stonecutter))){throw 'Identidade R inválida.'}
+    if($hasR -and ($version -cnotin @(40,41,42,43,44,45,46) -or $m.sha256_recovery -isnot [string] -or $m.sha256_recovery -notmatch '^[0-9a-f]{64}$' -or $m.sha256_recovery -ieq $m.sha256 -or ($hasQA -and $m.sha256_recovery -ieq $m.sha256_qa) -or ($hasPerf -and $m.sha256_recovery -ieq $m.sha256_perf) -or ($hasSTC -and $m.sha256_recovery -ieq $m.sha256_stonecutter))){throw 'Identidade R inválida.'}
     if($hasR){foreach($field in $m.PSObject.Properties){if($field.Name -like 'sha256_*' -and $field.Name -cne 'sha256_recovery' -and $field.Value -is [string] -and $field.Value -ieq $m.sha256_recovery){throw 'Identidade R coincide com outro executável.'}}}
     if($mode -ceq 'R' -and ($Stonecutter -or -not $hasR)){throw 'Modo R exige sua identidade dedicada.'}
     if($null -ne $m.PSObject.Properties['qa_shelf_room']){throw 'A antiga capability T da estante não é suportada.'}
@@ -235,7 +248,23 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Marker R inválido.'}
         }
     }
-    if(-not $Stonecutter -and $mode -ceq 'T' -and ($null -ne $m.PSObject.Properties['sha256_qa'] -or [int]($m.tipo -replace '^previa-geral-','') -ge 33)){
+    if($mode -ceq 'T' -and $m.tipo -ceq 'previa-geral-46'){
+        $slugs=@('qa-morcego-nativo','qa-endermite-nativo')
+        $markers=@(@('qa-bat-root.txt',"TECHCRAFT BAT QA ROOT 1`n"),@('mundos/qa-morcego-nativo/qa-bat-world.txt',"TECHCRAFT BAT QA ROOM 1`n"),@('qa-endermite-root.txt',"TECHCRAFT ENDERMITE QA ROOT 1`n"),@('mundos/qa-endermite-nativo/qa-endermite-world.txt',"TECHCRAFT ENDERMITE QA ROOM 1`n"))
+        if($m.qa_focus_llama){$slugs+= 'qa-lhama-trela';$markers+=@(@('qa-llama-lead-root.txt',"TECHCRAFT LLAMA LEAD ROOT 1`n"),@('mundos/qa-lhama-trela/qa-llama-lead-room.txt',"TECHCRAFT LLAMA LEAD ROOM 1`n"))}
+        $actual=@(Get-ChildItem -LiteralPath (Join-Path $root 'mundos') -Force)
+        if($actual.Count -ne $slugs.Count -or @($actual|Where-Object {$_.Name -cnotin $slugs -or -not $_.PSIsContainer}).Count){throw 'Raiz focada tem sala extra ou ausente.'}
+        foreach($slug in $slugs){
+          $scene=Geral-Real (Join-Path $root ('mundos/'+$slug)) $true
+          $null=Geral-Real (Join-Path $scene 'meta.cfg') $false
+          $null=Geral-Real (Join-Path $scene 'mundo.dvxl') $false
+        }
+        foreach($spec in $markers){
+          $path=Geral-Real (Join-Path $root $spec[0]) $false
+          if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Marker focado inválido.'}
+        }
+    }
+    if($m.tipo -cne 'previa-geral-46' -and -not $Stonecutter -and $mode -ceq 'T' -and ($null -ne $m.PSObject.Properties['sha256_qa'] -or [int]($m.tipo -replace '^previa-geral-','') -ge 33)){
         foreach($spec in @(@('qa-astra-root.txt',"TECHCRAFT QA ASTRA ROOT 1`n"),@('qa-end-procedural.txt',"TECHCRAFT QA END PROCEDURAL 1`n"))){
             $path=Geral-Real (Join-Path $root $spec[0]) $false
             $raw=[IO.File]::ReadAllBytes($path)

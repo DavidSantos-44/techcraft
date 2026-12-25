@@ -7,7 +7,7 @@ Clear-GeralLaunchRoot
 $package=Geral-Real $PSScriptRoot $true
 $normal=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $manifest=Geral-Manifest $package $normal 'N'
-if($manifest.tipo -cnotin @('previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44','previa-geral-45') -or $null -eq $manifest.PSObject.Properties['sha256_recovery']){throw 'Sala R não declarada.'}
+if($manifest.tipo -cnotin @('previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44','previa-geral-45','previa-geral-46') -or $null -eq $manifest.PSObject.Properties['sha256_recovery']){throw 'Sala R não declarada.'}
 $root=Geral-Real (Join-Path $package 'qa-bussola-recuperacao') $true
 $exe=Select-GeralExecutable $package $normal 'R'
 $java=Resolve-Geral39Java $package -CheckOnly:$CheckOnly

@@ -1,0 +1,18 @@
+TECHCRAFT — Geral 46 focada
+Extraia o ZIP inteiro em pasta nova, coloque seu textures.zip ao lado
+de TechCraft.exe e abra Abrir-Testes.cmd. Atualizador desligado.
+A opção 1 abre o jogo normal; o pacote não traz novamente os mundos
+de testes já aprovados.
+
+Testes desta rodada:
+2 — Apenas morcego, endermite e lhama com trela (se ainda não aprovado):
+    Morcego: aproxime-se do animal pousado, observe voo/colisão e reabra.
+    Endermite: nomeie com etiqueta, salve/reabra. Sem nome expira em 2 min.
+    Lhama: prenda com trela, solte, salve/reabra; verifique consumo.
+3 — Bússola de recuperação: guarde reserva perto do respawn ou pegue
+    no Criativo após morrer. Sem morte ou em outra dimensão, a agulha gira.
+    Na dimensão da última morte, aponta para seu local; confira ao reabrir.
+
+Se a instalação original Java não for encontrada, use a opção 0.
+As salas usam seus arquivos locais; nenhuma mídia ou molde original
+está incluído. Não copie mundos de teste para seus mundos pessoais.

@@ -192,7 +192,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>,light_hybrid_exe:Option<String>,composter_exe:Option<String>,composter_dual:bool,bat_room:bool,endermite_room:bool}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>,light_hybrid_exe:Option<String>,composter_exe:Option<String>,composter_dual:bool,bat_room:bool,endermite_room:bool,focus_llama:bool}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="R"{self.recovery_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="P"{self.composter_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"H-A"|"H-B"){self.light_hybrid_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -206,7 +206,22 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let field=|n|json.get(n).and_then(|x|x.as_str()).map(str::to_owned).ok_or(Error::Manifest);
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
-    if version<23||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
+    if !(23..=46).contains(&version)||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
+    // Focused user packages are a separate explicit version; old full
+    // G43–45 manifests continue requiring all their previous identities.
+    let focus_llama=if version==46{
+        const FIELDS:[&str;10]=["tipo","fonte","sha256","sha256_recovery","qa_focus_only","qa_bat_native","qa_endermite_native","qa_focus_llama","atualizador","mundos"];
+        let entries=json.as_obj().ok_or(Error::Manifest)?;
+        if entries.len()!=FIELDS.len()||!FIELDS.iter().all(|name|entries.iter().filter(|(key,_)|key==name).count()==1)
+            ||json.get("qa_focus_only").and_then(|v|v.as_bool())!=Some(true)
+            ||json.get("atualizador").and_then(|v|v.as_str())!=Some("off"){return Err(Error::Manifest);}
+        let llama=json.get("qa_focus_llama").and_then(|v|v.as_bool()).ok_or(Error::Manifest)?;
+        if json.get("mundos").and_then(|v|v.as_f64())!=Some(if llama{4.}else{3.}){return Err(Error::Manifest);}
+        llama
+    }else{
+        if json.get("qa_focus_only").is_some()||json.get("qa_focus_llama").is_some(){return Err(Error::Manifest);}
+        false
+    };
     let qa_exe=match json.get("sha256_qa"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;if !hex(raw,64)||raw.eq_ignore_ascii_case(&exe){return Err(Error::Manifest);}Some(raw.to_ascii_lowercase())}
@@ -287,7 +302,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let bat_room=match json.get("qa_bat_native"){None=>false,Some(v) if version>=39&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_bat_native").count()==1)=>true,_=>return Err(Error::Manifest)};
     let endermite_room=match json.get("qa_endermite_native"){None=>false,Some(v) if version>=39&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_endermite_native").count()==1)=>true,_=>return Err(Error::Manifest)};
-    if version==45&&!(bat_room&&endermite_room){return Err(Error::Manifest);}
+    if matches!(version,45|46)&&!(bat_room&&endermite_room){return Err(Error::Manifest);}
     let grindstone_room=match json.get("qa_grindstone_room"){
         None=>false,Some(v)if matches!(version,38|39|40|41|42|43|44|45)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
@@ -310,7 +325,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_recovery").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_recovery"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41|42|43|44|45)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42|43|44|45|46)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     // Shelf L must have a separate digest; the old T-wide opt-in is not
@@ -352,7 +367,8 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         _=>return Err(Error::Manifest),
     };
     if matches!(version,44|45)&&!composter_dual{return Err(Error::Manifest);}
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe,composter_exe,composter_dual,bat_room,endermite_room})
+    if version==46&&recovery_exe.is_none(){return Err(Error::Manifest);}
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe,composter_exe,composter_dual,bat_room,endermite_room,focus_llama})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -409,6 +425,25 @@ fn astra_scope(root:&Path)->Result<(),Error>{
         let scene=root.join("mundos").join(slug);real(&scene,true)?;
         real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
     }Ok(())
+}
+fn focused_t_scope(root:&Path,llama:bool)->Result<(),Error>{
+    let worlds=root.join("mundos");
+    let mut expected=vec![worlds.join("qa-morcego-nativo"),worlds.join("qa-endermite-nativo")];
+    if llama{
+        expected.push(worlds.join("qa-lhama-trela"));
+        if !cfg!(feature="qa-llama-player-lead"){return Err(Error::Flags);}
+        for (name,magic) in [("qa-llama-lead-root.txt",b"TECHCRAFT LLAMA LEAD ROOT 1\n".as_slice()),
+            ("mundos/qa-lhama-trela/qa-llama-lead-room.txt",b"TECHCRAFT LLAMA LEAD ROOM 1\n".as_slice())]{
+            if read(&root.join(name),128)?!=magic{return Err(Error::Marker);}
+        }
+    }else if root.join("qa-llama-lead-root.txt").symlink_metadata().is_ok(){return Err(Error::Marker);}
+    for room in &expected{real(room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;}
+    let dirs=fs::read_dir(&worlds).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
+    if dirs.len()!=expected.len()||dirs.iter().any(|e|!expected.contains(&e.path())){return Err(Error::Root);}
+    for old in ["qa-astra-root.txt","qa-end-procedural.txt","qa-redstone-block-root.txt"]{
+        if root.join(old).symlink_metadata().is_ok(){return Err(Error::Marker);}
+    }
+    Ok(())
 }
 fn pearl_scope(root:&Path)->Result<(),Error>{
     for (name,expected) in [("qa-pearl-root.txt","TECHCRAFT QA PEARL ROOT 1\n"),
@@ -709,6 +744,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
+    if m.version==46&&(!matches!(mode,"T"|"R")||stonecutter||env.present(RSB_FLAG)||env.present(RSB_ROOT)){return Err(Error::Flags);}
     let composter=mode=="P";
     if cfg!(feature="qa-composter-runtime")!=composter||composter_requested&&!composter{return Err(Error::Flags);}
     if composter&&(!matches!(m.version,43|44|45)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
@@ -789,7 +825,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         }
         if matches!(m.kind.as_str(),"previa-geral-31"|"previa-geral-32")&&m.snowball_room!=cfg!(feature="qa-player-snowball-runtime"){return Err(Error::Flags);}
         if m.snowball_room{snowball_scene_scope(&root)?;}
-        astra_scope(&root)?;
+        if m.version==46{focused_t_scope(&root,m.focus_llama)?;}else{astra_scope(&root)?;}
         if matches!(m.kind.as_str(),"previa-geral-28"|"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32"){
             if !cfg!(feature="qa-pearl-runtime"){return Err(Error::Flags);}
             pearl_scope(&root)?;
@@ -872,7 +908,7 @@ fn promoted_end_catalog_preflight(exe:&Path,jar:&Path,env:&Env)->Result<(),Error
     if !ASTRA_BOTH||!cfg!(feature="experimental-end-new-world")||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")||cfg!(feature="qa-composter-runtime"){return Err(Error::Flags);}
     if env.present(MODE_ENV)||env.present(ROOT_ENV)||env.qa_keys().next().is_some()||PERF_FLAGS.iter().any(|f|env.present(f))||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")||!env.value("TECHCRAFT_UPDATE_URL","off")||!env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1")||!env.value("TECHCRAFT_END_NAVIO_EXIGIR","1"){return Err(Error::Flags);}
     real(exe,false)?;let exe=canonical(exe)?;let package=exe.parent().ok_or(Error::Path)?;let m=manifest(package)?;
-    if m.version<33||sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.exe{return Err(Error::Manifest);}
+    if m.version<33||m.version==46||sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.exe{return Err(Error::Manifest);}
     if text(&read(&package.join("atualizador.txt"),64)?)?.trim()!="off"{return Err(Error::Updater);}
     let reference=local_jar_for_end_catalog(env)?;
     if !jar.is_absolute(){return Err(Error::Flags);}real(jar,false)?;
@@ -1034,7 +1070,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None,light_hybrid_exe:None,composter_exe:None,composter_dual:false,bat_room:false,endermite_room:false};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None,light_hybrid_exe:None,composter_exe:None,composter_dual:false,bat_room:false,endermite_room:false,focus_llama:false};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1976,4 +2012,40 @@ fn g44_composter_dual_manifest_identity_all_profiles(){
     let allowed=cfg!(feature="qa-composter-dual-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime")&&!cfg!(feature="qa-light-hybrid-runtime");
     assert_eq!(select(&p,&root,&env).is_ok(),allowed);assert!(select(&normal,&root,&env).is_err());
     println!("G44_COMPOSTER_DUAL_MANIFEST_OK identities=7 modes=10 dual_scope={} missing_capability_refused=1 future_refused=1",u8::from(allowed));
+}
+
+#[cfg(test)]
+#[test]
+fn g46_focus_manifest_excludes_approved_profiles_and_worlds(){
+    let tmp=std::env::temp_dir().join(format!("tc-g46-focus-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&tmp).unwrap();
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    let package=canonical(&tmp).unwrap();
+    let file=package.join("previa-manifesto.json");
+    let core=format!("{{\"tipo\":\"previa-geral-46\",\"fonte\":\"{}\",\"sha256\":\"{}\",\"sha256_recovery\":\"{}\",\"qa_focus_only\":true,\"qa_bat_native\":true,\"qa_endermite_native\":true,\"qa_focus_llama\":false,\"atualizador\":\"off\",\"mundos\":3}}","1".repeat(40),"a".repeat(64),"b".repeat(64));
+    fs::write(&file,&core).unwrap();let m=manifest(&package).unwrap();
+    assert_eq!(m.version,46);assert!(m.bat_room&&m.endermite_room&&!m.focus_llama);
+    assert!(m.composter_exe.is_none()&&m.shelf_exe.is_none()&&m.stonecutter_exe.is_none()&&m.perf_exe.is_none());
+    for bad in [
+        core.replace("\"qa_focus_only\":true","\"qa_focus_only\":false"),
+        core.replace("\"qa_bat_native\":true","\"qa_bat_native\":false"),
+        core.replace("\"mundos\":3","\"mundos\":17"),
+        core.replace("\"mundos\":3","\"mundos\":3,\"sha256_composter\":\"cccc\""),
+        core.replace("\"mundos\":3","\"mundos\":3,\"qa_focus_only\":true"),
+        core.replace("previa-geral-46","previa-geral-45"),
+    ]{fs::write(&file,bad).unwrap();assert!(manifest(&package).is_err());}
+    fs::write(&file,core.replace("\"qa_focus_llama\":false","\"qa_focus_llama\":true").replace("\"mundos\":3","\"mundos\":4")).unwrap();
+    assert!(manifest(&package).unwrap().focus_llama);
+    fs::write(&file,&core).unwrap();
+    let root=package.join("qa-end-nativo");fs::create_dir_all(root.join("mundos")).unwrap();
+    for name in ["qa-morcego-nativo","qa-endermite-nativo"]{
+        let d=root.join("mundos").join(name);fs::create_dir(&d).unwrap();
+        fs::write(d.join("meta.cfg"),b"fixture").unwrap();fs::write(d.join("mundo.dvxl"),b"fixture").unwrap();
+    }
+    assert!(focused_t_scope(&root,false).is_ok());
+    fs::create_dir(root.join("mundos/qa-compoteira-tempo")).unwrap();assert!(focused_t_scope(&root,false).is_err());fs::remove_dir(root.join("mundos/qa-compoteira-tempo")).unwrap();
+    fs::write(root.join("qa-astra-root.txt"),b"old").unwrap();assert!(focused_t_scope(&root,false).is_err());fs::remove_file(root.join("qa-astra-root.txt")).unwrap();
+    fs::write(root.join("qa-llama-lead-root.txt"),b"old").unwrap();assert!(focused_t_scope(&root,false).is_err());fs::remove_file(root.join("qa-llama-lead-root.txt")).unwrap();
+    assert!(focused_t_scope(&root,false).is_ok());
+    println!("G46_FOCUS_MANIFEST_OK identities=2 new_rooms_only=1 approved_profiles_refused=1 invalid_manifests=6 extra_world_refused=1 old_markers_refused=2 optional_llama=1");
 }
