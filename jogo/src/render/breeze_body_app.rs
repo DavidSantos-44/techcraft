@@ -23,6 +23,8 @@ fn read(p:&Path)->Result<Vec<u8>,String>{
 }
 pub(super) struct Session{root:std::path::PathBuf,path:std::path::PathBuf,sha:String,
     #[cfg(feature="qa-breeze-native-phase")] pub(super) phase:Option<super::breeze_body_phase::Clock>,
+    #[cfg(feature="qa-breeze-native-wind-launch")] pub(super) wind:Option<super::breeze_wind_launch::Launch>,
+    #[cfg(feature="qa-breeze-native-wind-launch")] pub(super) wind_plan:Option<super::breeze_wind_launch::Plan>,
 }
 impl Session{
     pub(super) fn persist(&mut self,p:&Path,base:&[u8],mobs:&[Mob])->Result<(),String>{
@@ -34,6 +36,12 @@ impl Session{
         if crate::updater::sha256_hex(&old)!=self.sha{return Err("BRQ1 stale".into());}
         let bytes=breeze::seal(base,body.filter(|m|m.health>0.))?;
         breeze::open(&bytes)?;
+        #[cfg(feature="qa-breeze-native-wind-launch")]
+        let bytes=if let Some(l)=self.wind{
+            use super::breeze_wind_launch as wind;
+            if !marker(&self.root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope changed".into());}
+            let wrapped=wind::seal(&bytes,l)?;wind::open(&wrapped)?;wrapped
+        }else{bytes};
         let tmp=p.with_extension("breeze-body.tmp");
         let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|e|e.to_string())?;
         let result=f.write_all(&bytes).and_then(|_|f.sync_all());drop(f);
@@ -53,14 +61,27 @@ impl App{
         if self.gfx.is_some()||!marker(&root.join("qa-breeze-body-process-copy.txt"),b"TECHCRAFT BREEZE BODY PROCESS COPY 1\n"){
             return Some(Err("BRQ1: modelo/Brain ainda não comprovados; somente prova nativa descartável".into()));
         }
-        Some(read(p).and_then(|raw|{let(g,m)=breeze::open(&raw)?;Ok((g,Session{root:root.into(),path:p.into(),sha:crate::updater::sha256_hex(&raw),
+        Some(read(p).and_then(|raw|{
+            #[cfg(feature="qa-breeze-native-wind-launch")]
+            let (g,m,wind)=if super::breeze_wind_launch::is_archive(&raw){
+                use super::breeze_wind_launch as wind;
+                if !marker(&root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope invalid".into());}
+                let(g,m,l)=wind::open(&raw)?;(g,m,Some(l))
+            }else{let(g,m)=breeze::open(&raw)?;(g,m,None)};
+            #[cfg(not(feature="qa-breeze-native-wind-launch"))] let(g,m)=breeze::open(&raw)?;
+            Ok((g,Session{root:root.into(),path:p.into(),sha:crate::updater::sha256_hex(&raw),
             #[cfg(feature="qa-breeze-native-phase")] phase:None,
+            #[cfg(feature="qa-breeze-native-wind-launch")] wind,
+            #[cfg(feature="qa-breeze-native-wind-launch")] wind_plan:None,
         },m))}))
     }
     pub(super) fn breeze_body_can_save(&self,new_city:bool)->bool{
         let Some(s)=self.breeze_body_session.as_ref()else{return self.mobs.iter().all(|m|m.kind!=MobKind::Breeze)&&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Breeze));};
         #[cfg(feature="qa-breeze-native-phase")]
         if s.phase.as_ref().is_some_and(|c|!c.settled()){return false;}
+        #[cfg(feature="qa-breeze-native-wind-launch")]
+        if s.wind_plan.is_some()||s.wind.is_some()&&(!marker(&s.root.join(super::breeze_wind_launch::MARK),super::breeze_wind_launch::MARK_BYTES)
+            ||!self.mobs.iter().any(|m|m.id==breeze::ID&&m.kind==MobKind::Breeze&&m.health>0.)){return false;}
         !new_city&&self.world.dimension==Dimension::Overworld&&self.base_seed==breeze::SEED&&self.world.seed==breeze::SEED
             &&self.current_world.as_ref().is_some_and(|e|e.save_path==s.path&&scoped(&s.root,&s.path))
             &&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Breeze))
@@ -85,6 +106,8 @@ pub fn breeze_body_process_probe()->Result<(),String>{
         a.eco=None;a.grabbed=true;Ok(())
     }
     open(&mut a,breeze::SLUG)?;assert!(a.breeze_body_session.is_some());
+    #[cfg(feature="qa-breeze-native-wind-launch")]
+    if marker(&root.join(super::breeze_wind_launch::MARK),super::breeze_wind_launch::MARK_BYTES){return super::breeze_wind_launch::verify(&mut a);}
     #[cfg(feature="qa-breeze-native-phase")]
     if marker(&root.join("qa-breeze-phase-process.txt"),b"TECHCRAFT BREEZE PHASE PROCESS 1\n"){return super::breeze_body_phase::verify(&mut a);}
     let get=|a:&App|a.mobs.iter().find(|m|m.kind==MobKind::Breeze).copied().unwrap();

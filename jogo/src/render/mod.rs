@@ -27092,6 +27092,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
 #[cfg(feature="qa-breeze-native-body")] mod breeze_body_app;
 #[cfg(feature="qa-breeze-native-phase")] mod breeze_body_phase;
+#[cfg(feature="qa-breeze-native-wind-launch")] mod breeze_wind_launch;
 #[cfg(feature="qa-breeze-native-body")] pub use breeze_body_app::breeze_body_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]

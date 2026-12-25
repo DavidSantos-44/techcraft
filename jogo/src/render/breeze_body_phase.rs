@@ -64,6 +64,20 @@ impl App {
         };
         let d=resident.zip(target).map(|(m,p)|{let v=p-m.pos;f64::from(v.dot(v))});
         clock.tick(dt,d);
+        #[cfg(feature="qa-breeze-native-wind-launch")]
+        if clock.launch_requests==1&&session.wind.is_none(){
+            if let (Some(p),Some(m),Some(target))=(session.wind_plan,resident,target){
+                if clock.observation.target==Target::Player{
+                    let difficulty=match self.settings.difficulty{
+                        crate::shell::Difficulty::Peaceful=>0,crate::shell::Difficulty::Easy=>1,
+                        crate::shell::Difficulty::Normal=>2,crate::shell::Difficulty::Hard=>3,
+                    };
+                    if let Some(l)=super::breeze_wind_launch::Launch::from_observed(m,target,crate::physics::PLAYER_HEIGHT,difficulty,p){
+                        session.wind=Some(l);session.wind_plan=None;clock.launch_requests=0;
+                    }
+                }
+            }
+        }
     }
 }
 /// Only called by the disposable headless native App probe. No persisted
@@ -130,5 +144,14 @@ pub(super) fn verify(a:&mut App)->Result<(),String>{
     // Actual save path cannot overwrite BRQ1 with an unresolved shot.
     assert!(!a.save_game());assert_eq!(std::fs::read(&original).map_err(|e|e.to_string())?,bytes);
     println!("BREEZE_NATIVE_STANDING_PHASE_OK range_edges=2 memory_refusals=5 native_target_kinds=2 interrupted=1 charge15=1 request_offset16=1 recovery4=1 stop21=1 cooldown10=1 release32=1 split_step=1 facing_strict=1 pending_save_refused=1 projectile_minted=0 source_unchanged=1");
+    Ok(())
+}
+
+#[cfg(feature="qa-breeze-native-wind-launch")]
+pub(super) fn start_wind_proof(a:&mut App,p:super::breeze_wind_launch::Plan)->Result<(),String>{
+    let s=a.breeze_body_session.as_mut().ok_or("missing native owner")?;
+    if s.wind.is_some()||s.wind_plan.is_some()||s.phase.is_some(){return Err("BWL1 duplicate launch owner".into());}
+    s.wind_plan=Some(p);
+    s.phase=Some(Clock::new(Observation{target:Target::Player,shoot:true,walking:false,jumping:false,standing:true,facing:1.}));
     Ok(())
 }
