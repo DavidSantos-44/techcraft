@@ -1,0 +1,9 @@
+# Native Breeze standing Shoot phase witness (G43 workfront, G41 base)
+
+Exact parent 0247758fa8f3ff551fddccb1dff0c3f799354d9b / c71c271282f6f9fd94408482bfd1f6b2e67f34c6. Same genuine BRQ1 native body and native save owners; no changes to existing Trial or common spawning. Uses the previously documented Java 1.21.1 facts from c39888549 / 09a4fd1a, no new protected source/asset retrieval.
+
+An additional compile feature qa-breeze-native-phase is OFF unless explicitly selected. This dependency activates the body feature, not normal-world spawns. The signed T body room must pass the existing disposable-process checks plus the explicit phase-only proof marker. Within this proof, the actual native App projectile tick sees the existing live Breeze MobKind and actual Player or Golem positions. External/test-observed Shoot, walking, jumping, standing, target and facing memories are explicitly supplied, not synthesized as autonomous AI. Neither a real projectile nor target damage is claimed.
+
+Source-backed strict squared range (4,256); only Player and Iron Golem accepted. Missing target or Shoot memory interrupts; in-range start S, charge through S+15, launch **request** at S+16 only when facing dot>0.5, recovery through S+20, stop at S+21, cooldown through S+31, release S+32. A launch request is a proof-only unresolved event; active/unresolved phase blocks actual save. On failed save original BRQ1 bytes stay identical. No new BRQ1 schema, no fake projectile/impact/exposure/deflection, no assets, no renderer, no music, no Trial transition. Feature off and legacy body tests retain behavior.
+
+Next: establish full native Brain memory persistence and real typed wind projectile contact/exposure/deflection ownership; source-verified visual/model still unavailable. Not a gameplay-preview candidate.
