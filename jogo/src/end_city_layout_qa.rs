@@ -163,15 +163,25 @@ pub(crate) fn compose(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3
 fn compose_reference(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>)->Option<Vec<Piece>>{
     compose_with(world,start,size,Source::IndependentReference)
 }
-fn compose_with(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>,source:Source)->Option<Vec<Piece>>{
-    let max=crate::dimension::WORLD_LIMIT/16;
-    if !(-max..=max).contains(&start.x)||!(-max..=max).contains(&start.z){return None;}
+fn chunk_rng(world:u64,start:ChunkPos)->Java48{
     let mut seed=Java48::new(world);
     let a=seed.next_long();let b=seed.next_long();
-    let mixed=a.wrapping_mul(i64::from(start.x)as u64)^b.wrapping_mul(i64::from(start.z)as u64)^world;
-    let mut p=Planner{rng:Java48::new(mixed),size,ship_claimed:false,issued:0,source};
+    Java48::new(a.wrapping_mul(i64::from(start.x)as u64)^b.wrapping_mul(i64::from(start.z)as u64)^world)
+}
+pub(crate) fn start_turn(world:u64,start:ChunkPos)->u8{chunk_rng(world,start).bounded(4).unwrap()as u8}
+pub(crate) fn compose_at_java_anchor(world:u64,start:ChunkPos,anchor:IVec3,size:impl Fn(Kind)->Option<[i32;3]>)->Option<Vec<Piece>>{
+    if anchor.x!=start.x.checked_mul(16)?.checked_add(7)?||anchor.z!=start.z.checked_mul(16)?.checked_add(7)?{return None;}
+    compose_at(world,start,anchor,size,Source::Java1211)
+}
+fn compose_with(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>,source:Source)->Option<Vec<Piece>>{
+    compose_at(world,start,IVec3::new(start.x.checked_mul(16)?.checked_add(8)?,0,start.z.checked_mul(16)?.checked_add(8)?),size,source)
+}
+fn compose_at(world:u64,start:ChunkPos,anchor:IVec3,size:impl Fn(Kind)->Option<[i32;3]>,source:Source)->Option<Vec<Piece>>{
+    let max=crate::dimension::WORLD_LIMIT/16;
+    if !(-max..=max).contains(&start.x)||!(-max..=max).contains(&start.z){return None;}
+    let mut p=Planner{rng:chunk_rng(world,start),size,ship_claimed:false,issued:0,source};
     let turn=p.pick(4)as u8;
-    let root=p.piece(Kind::Base,turn,IVec3::new(start.x*16+8,0,start.z*16+8),0)?;
+    let root=p.piece(Kind::Base,turn,anchor,0)?;
     let mut out=vec![root];
     let second=p.add_same(&mut out,root,Kind::Second1,[-1,0,-1])?;
     let third=p.add_same(&mut out,second,Kind::Third1,[-1,4,-1])?;

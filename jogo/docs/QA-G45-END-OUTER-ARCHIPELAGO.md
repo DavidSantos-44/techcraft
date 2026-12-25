@@ -176,3 +176,13 @@ edição tardia preservada e seed incompatível voltando ao legado. O codec
 EAP1 e o leitor antigo recusam este perfil diferente. Não há coros/loot
 inventados. Ainda falta fundação e cidade nesta geometria, gateway real,
 novo codec/sessão e teste de tela.
+
+## Posição e bioma da cidade Java 1.21.1
+O método direto da estrutura escolhe a rotação pelo RNG do chunk, consulta
+quatro alturas nos cantos rotacionados ±5 a partir do pivô local (7,7),
+aceita mínimo de 60 e filtra pelo bioma End Highlands ou End Midlands.
+A composição anterior validada com âncora sintética (8,8) continua como
+prova isolada; a conexão nova exige a âncora verdadeira (7,7,y).
+Comparação oficial 784 casos: 55 passaram altura, 40 bioma; rotações e
+âncoras (ou recusa) exatas. CI guarda somente hashes de números, sem
+recursos da referência. Nada de procurar outro solo ou preencher fundação.

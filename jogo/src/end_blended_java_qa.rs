@@ -85,6 +85,8 @@ impl EndBlendedNoise{
 pub(crate) struct EndTerrainDensity{islands:EndIslandDensity,blended:EndBlendedNoise}
 impl EndTerrainDensity{
     pub(crate) fn new(seed:u64)->Self{Self{islands:EndIslandDensity::new(seed),blended:EndBlendedNoise::new(seed)}}
+    pub(crate) fn biome(&self,x:i32,z:i32)->crate::end_island_java_qa::EndBiome{self.islands.biome(x.div_euclid(4),z.div_euclid(4))}
+    pub(crate) fn top(&self,x:i32,z:i32)->i32{self.column(x,z).iter().rposition(|&v|v).map_or(-1,|i|i as i32)}
     fn corner(&self,x:i32,y:i32,z:i32,island:f64)->f64{
         let cheese=island+self.blended.sample(x,y,z);
         let top=lerp(((f64::from(y)-56.)/256.).clamp(0.,1.),1.,0.);
