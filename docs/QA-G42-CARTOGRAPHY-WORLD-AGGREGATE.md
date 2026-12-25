@@ -1,0 +1,7 @@
+# Amostragem de pixel mapa, escala 1 a 4 (QA)
+
+Base: etapa de colunas nativas e catálogo mínimo da `dot/qa-g42-map-world-sample`. Fonte factual Java 1.21.1 e [Guava LinkedHashMultiset](https://guava.dev/releases/32.1.2-jre/api/docs/com/google/common/collect/LinkedHashMultiset.html), [Multisets.copyHighestCountFirst](https://guava.dev/releases/32.1.2-jre/api/docs/com/google/common/collect/Multisets.html#copyHighestCountFirst(com.google.common.collect.Multiset)). A versão do server bundle usa Guava 32.1.2-jre. Nenhum código ou asset Java distribuído.
+
+Pixel lê `f×f` colunas, f=2^scale (0..4), X externo e Z interno. Empates finais conservam primeira cor encontrada, inclusive NONE (não ordenar por id ou cor RGB). Altura média `sum(y)/area` exata em f64 pois área potência de dois. Profundidade de fluido soma inteiros e trunca por área, inclusive zeros das colunas não-fluidas. A origem alinhada divide o chunk nativo de 16 células, logo uma leitura de chunk por pixel. Cada coluna continua recusando material incerto e o pixel é integralmente recusado se a coluna atual ou anterior não puder ser resolvida. Atualização de byte usa raio 128/f e o contrato de sombra já verificado, mas não a cadência Java do mapa segurado. Testes preservam o gate anterior de 14 colunas/4 pixels, adicionam empates, ordem X/Z, NONE, água e rollback.
+
+Ainda não é mapa completo: catálogo geral, modos de teto, stripes/time, decorações, render, save DVXL, item/mesa e UI seguem isolados, sem ativação normal.

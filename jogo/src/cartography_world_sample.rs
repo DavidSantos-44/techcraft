@@ -1,8 +1,8 @@
-//! Limited native resident-column sampler for scale-zero Overworld maps.
+//! Limited native resident-column and pixel square sampler for Overworld maps.
 //! Original implementation from Java 1.21.1 observable map rules. This
 //! is QA-only: no chunk generation, map clock, broad palette, waterlogged
 //! block approximation, renderer, physical item registration or DVXL save.
-use crate::{block::{self,BlockId},cartography_core::{MapId,MapStore,Error as MapError},cartography_sampling_core::{self as numeric,MapShade},chunk::{ChunkPos,CHUNK_SIZE,WORLD_HEIGHT},dimension::Dimension,world::World};
+use crate::{block::{self,BlockId},cartography_core::{MapId,MapStore,Error as MapError},cartography_sampling_core::{self as numeric,MapShade},chunk::{Chunk,ChunkPos,CHUNK_SIZE,WORLD_HEIGHT},dimension::Dimension,world::World};
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum SampleError { WrongDimension, UnsupportedScale, NonResident, UnknownBlock(BlockId), Bounds, OutsideRadius, Store(MapError) }
@@ -26,6 +26,9 @@ pub fn sample_column(world:&World,x:i32,z:i32)->Result<ColumnSample,SampleError>
     if world.dimension!=Dimension::Overworld{return Err(SampleError::WrongDimension);}
     let chunk=world.chunk(ChunkPos::from_world(x,z)).ok_or(SampleError::NonResident)?;
     let lx=x.rem_euclid(CHUNK_SIZE);let lz=z.rem_euclid(CHUNK_SIZE);
+    sample_resident_column(chunk,lx,lz)
+}
+fn sample_resident_column(chunk:&Chunk,lx:i32,lz:i32)->Result<ColumnSample,SampleError>{
     let get=|y|chunk.get(lx,y,lz);
     let top=(0..WORLD_HEIGHT).rev().find(|&y|get(y)!=block::AIR);
     // Java samples bedrock if first available height is at most min+1.
@@ -50,22 +53,48 @@ pub fn sample_column(world:&World,x:i32,z:i32)->Result<ColumnSample,SampleError>
     }
     Ok(ColumnSample{base_color,height:y,fluid_depth:depth})
 }
-/// One admitted scale-zero pixel, not the Java stripe schedule. Both
-/// resident columns must resolve before any change to the actual MapStore.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct PixelSample {pub base_color:u8,pub average_height:f64,pub average_fluid_depth:u32}
+/// One aligned f×f square, f=2^scale, guaranteed to fit a single
+/// native chunk. All material states must be resolved; no partial pixel.
+/// X is the outer loop and Z the inner loop. Equal final counts preserve
+/// the first encountered color, not numeric/color order.
+pub fn sample_square(world:&World,x:i32,z:i32,scale:u8)->Result<PixelSample,SampleError>{
+    if world.dimension!=Dimension::Overworld{return Err(SampleError::WrongDimension);}
+    if scale>4{return Err(SampleError::UnsupportedScale);}
+    let f=1i32<<scale;
+    if x.rem_euclid(f)!=0||z.rem_euclid(f)!=0||x.checked_add(f-1).is_none()||z.checked_add(f-1).is_none(){return Err(SampleError::Bounds);}
+    let chunk=world.chunk(ChunkPos::from_world(x,z)).ok_or(SampleError::NonResident)?;
+    let lx=x.rem_euclid(CHUNK_SIZE);let lz=z.rem_euclid(CHUNK_SIZE);
+    let mut counts=[0u16;64];let mut first=[u16::MAX;64];let mut height=0i32;let mut depth=0u32;let mut order=0u16;
+    for dx in 0..f {for dz in 0..f {
+        let sample=sample_resident_column(chunk,lx+dx,lz+dz)?;
+        let color=usize::from(sample.base_color);if counts[color]==0{first[color]=order;}counts[color]+=1;
+        height+=sample.height;depth+=sample.fluid_depth;order+=1;
+    }}
+    let mut dominant=0usize;
+    for i in 1..64{if counts[i]>counts[dominant]||(counts[i]==counts[dominant]&&first[i]<first[dominant]){dominant=i;}}
+    let area=(f*f)as u32;
+    // A power-of-two denominator makes this exactly equivalent to the
+    // sum of each integral sample divided by the area in Java double.
+    Ok(PixelSample{base_color:dominant as u8,average_height:f64::from(height)/f64::from(area),average_fluid_depth:depth/area})
+}
+/// One admitted pixel, not the Java stripe schedule. Both resident
+/// squares must resolve before any change to the actual MapStore.
 pub fn update_pixel(store:&mut MapStore,id:MapId,world:&World,x:i32,z:i32,player_x:f64,player_z:f64)->Result<bool,SampleError>{
     let state=store.get(id).ok_or(SampleError::Store(MapError::Missing))?;
     let spec=state.spec();
     if world.dimension!=Dimension::Overworld||spec.dimension!=world.dimension{return Err(SampleError::WrongDimension);}
     if state.locked(){return Err(SampleError::Store(MapError::Locked));}
-    if spec.scale!=0{return Err(SampleError::UnsupportedScale);}
     if !(0..128).contains(&x)||!(0..128).contains(&z){return Err(SampleError::Bounds);}
     let (cx,cz)=numeric::pixel_cursor(spec,player_x,player_z).ok_or(SampleError::Bounds)?;
-    if !numeric::pixel_write_admitted(x,z,cx,cz,128){return Err(SampleError::OutsideRadius);}
+    let radius=numeric::update_radius(spec.scale,false).ok_or(SampleError::UnsupportedScale)?;
+    if !numeric::pixel_write_admitted(x,z,cx,cz,radius){return Err(SampleError::OutsideRadius);}
     let (wx,wz)=numeric::sample_origin(spec,x,z).ok_or(SampleError::Bounds)?;
     let (px,pz)=numeric::sample_origin(spec,x,z-1).ok_or(SampleError::Bounds)?;
-    let current=sample_column(world,wx,wz)?;
-    let previous=sample_column(world,px,pz)?;
-    let shade:MapShade=if current.base_color==12{numeric::water_shade(current.fluid_depth,x,z)}else{numeric::terrain_shade(f64::from(current.height),f64::from(previous.height),0,x,z)}.ok_or(SampleError::Bounds)?;
+    let current=sample_square(world,wx,wz,spec.scale)?;
+    let previous=sample_square(world,px,pz,spec.scale)?;
+    let shade:MapShade=if current.base_color==12{numeric::water_shade(current.average_fluid_depth,x,z)}else{numeric::terrain_shade(current.average_height,previous.average_height,spec.scale,x,z)}.ok_or(SampleError::Bounds)?;
     let packed=shade.pack(current.base_color).ok_or(SampleError::Bounds)?;
     store.update_color(id,world.dimension,x as usize,z as usize,packed).map_err(SampleError::Store)
 }
@@ -122,9 +151,46 @@ mod tests{
         let nz=NonZeroU8::new(1).unwrap();let mut slots=CartographySlots{input:Some(MapStack{id,count:nz}),material:Some(MaterialStack{kind:Material::GlassPane,count:nz})};
         let preview=slots.preview(&store).unwrap();let mut out=None;slots.take(&mut store,preview,&mut out,NonZeroU8::new(64).unwrap()).unwrap();let locked=out.unwrap().id;
         let before=store.encode();
-        assert_eq!(update_pixel(&mut store,zoom,&w,64,65,0.,0.),Err(SampleError::UnsupportedScale));
+        assert_eq!(update_pixel(&mut store,zoom,&w,64,65,0.,0.),Err(SampleError::NonResident));
         assert_eq!(update_pixel(&mut store,locked,&w,64,65,0.,0.),Err(SampleError::Store(MapError::Locked)));
         assert_eq!(store.encode(),before);assert_eq!(w.chunk_count(),1);
         println!("CARTOGRAPHY_WORLD_PIXEL_OK real_world=1 exact_pixels=4 idempotent=4 refused=7 codec=1 no_generation=1");
     }
+    #[test]
+    fn cartography_world_aggregate_exact_order_height_and_depth(){
+        for scale in 1..=4{let f=1i32<<scale;let mut w=World::new(71);let mut c=Chunk::new(ChunkPos::new(-1,-1));
+            // First encountered SAND is a tie with GRASS despite
+            // GRASS having the lower numeric ID.
+            for dx in 0..f{for dz in 0..f{let x=16-f+dx;let z=16-f+dz;let is_sand=(dx==0&&dz==0)||(dx*f+dz>=f*f/2+1);let id=if is_sand{block::SAND}else{block::GRASS};put(&mut c,x,100+dx+dz,z,id);}}
+            let test_x=-f;let test_z=-f;w.insert_chunk(c);
+            let a=sample_square(&w,test_x,test_z,scale).unwrap();assert_eq!(a.base_color,2);assert_eq!(a.average_height,100.+f64::from(f-1));assert_eq!(a.average_fluid_depth,0);
+            assert_eq!(sample_square(&w,test_x+1,test_z,scale),Err(SampleError::Bounds));assert_eq!(sample_square(&w,0,0,scale),Err(SampleError::NonResident));
+        }
+        let mut w=World::new(72);let mut c=Chunk::new(ChunkPos::new(0,0));
+        // True X-major versus Z-major witness: first cell stone loses;
+        // the first dominant color seen is SAND along Z, GRASS along X.
+        let order=[block::STONE,block::SAND,block::GRASS,block::GRASS,block::GRASS,block::SAND,block::GRASS,block::SAND,block::SAND,block::GRASS,block::SAND,block::GRASS,block::SAND,block::GRASS,block::SAND,block::STONE];
+        for dx in 0..4{for dz in 0..4{put(&mut c,8+dx,100,8+dz,order[(dx*4+dz)as usize]);}}
+        // 2×2: water depths 1,2,4 and zero. Average depth truncates to1,
+        // height averages exactly101.75. Three waters dominate dirt.
+        for (x,z,d) in [(0,2,1),(0,3,2),(1,2,4),(1,3,0)]{put(&mut c,x,100,z,block::DIRT);for y in 101..=100+d{put(&mut c,x,y,z,block::WATER);}}
+        // Previous row entirely stone, and an explicit ordering test where
+        // NONE is encountered first but is a final tie with stone.
+        for x in 0..2{for z in 0..2{put(&mut c,x,100,z,block::STONE);}}
+        for (x,z) in [(2,0),(2,1)]{put(&mut c,x,2,z,block::GLASS);}
+        for (x,z) in [(3,0),(3,1)]{put(&mut c,x,1,z,block::STONE);}
+        // Unknown in final cell must refuse whole multi-column pixel.
+        for x in 4..6{for z in 0..2{put(&mut c,x,100,z,block::STONE);}}
+        put(&mut c,5,1,1,block::DEEPSLATE);put(&mut c,5,101,1,block::DEEPSLATE);
+        w.insert_chunk(c);
+        assert_eq!(sample_square(&w,8,8,2).unwrap().base_color,2);
+        let a=sample_square(&w,0,2,1).unwrap();assert_eq!(a,PixelSample{base_color:12,average_height:101.75,average_fluid_depth:1});
+        let b=sample_square(&w,2,0,1).unwrap();assert_eq!(b.base_color,0);assert_eq!(b.average_height,0.5);
+        assert_eq!(sample_square(&w,4,0,1),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
+        let mut maps=MapStore::default();let id=maps.create(MapSpec::from_position(0.,0.,Dimension::Overworld,1).unwrap()).unwrap();
+        assert_eq!(update_pixel(&mut maps,id,&w,32,33,0.,0.),Ok(true));assert_eq!(maps.get(id).unwrap().color(32,33),Some(50));
+        let bytes=maps.encode();assert_eq!(MapStore::decode(&bytes).unwrap().encode(),bytes);assert_eq!(w.chunk_count(),1);
+        println!("CARTOGRAPHY_WORLD_AGGREGATE_OK scales=4 ties=6 water_depth_trunc=1 none_dominant=1 unknown_refused=1 native_pixel=1");
+    }
+
 }
