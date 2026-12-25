@@ -117,6 +117,19 @@ impl MapStore {
         state.revision = revision;
         Ok(true)
     }
+    /// Atomic unique pixel update for the bounded technical raster plan.
+    /// No live map is changed if any coordinate/revision is invalid.
+    pub(crate) fn update_pixel_batch(&mut self,id:MapId,dimension:Dimension,updates:&[(usize,usize,u8)])->Result<usize,Error>{
+        let state=self.rows.get_mut(id.0 as usize).ok_or(Error::Missing)?;
+        if state.spec.dimension!=dimension{return Err(Error::WrongDimension);}
+        if state.locked{return Err(Error::Locked);}
+        if updates.len()>PIXELS{return Err(Error::OutOfBounds);}
+        let mut used=[0u64;PIXELS/64];let mut changed=0usize;
+        for &(x,z,value) in updates{if x>=SIDE||z>=SIDE{return Err(Error::OutOfBounds);}let index=z*SIDE+x;let bit=1u64<<(index%64);if used[index/64]&bit!=0{return Err(Error::InvalidEncoding);}used[index/64]|=bit;if state.colors[index]!=value{changed+=1;}}
+        let revision=state.revision.checked_add(changed as u64).ok_or(Error::Capacity)?;
+        for &(x,z,value) in updates{state.colors[z*SIDE+x]=value;}
+        state.revision=revision;Ok(changed)
+    }
     /// Canonical standalone QA format. It is NOT integrated with DVXL or
     /// a Java NBT representation. No filesystem writes here.
     pub fn encode(&self) -> Vec<u8> {
