@@ -60,17 +60,26 @@ jobs:
           $out=@(cargo +stable test --locked --features qa-local-log-ends,qa-stonecutter-runtime --lib geral37_golem_creation_explicit_manifest_and_scene_hash -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'GERAL37_GOLEM_CREATION_CAP_OK')){throw 'Manifest compatibility'}
-          # G37 source-only checkout lacks the historical DVXL binary fixture.
-          # Keep its test unchanged; if the real fixture exists, check ALL targets.
-          if(Test-Path -LiteralPath 'tests/fixtures/fortaleza_c7060e03.dvxl'){
+          # Missing source-only binary fixtures are not fabricated. Check
+          # the complete target set whenever both real fixtures exist.
+          $skip=@()
+          if(-not(Test-Path -LiteralPath 'tests/fixtures/fortaleza_c7060e03.dvxl')){
+            $skip+='fortaleza'
+            Write-Output 'G37_UNAVAILABLE_FIXTURE fortaleza_c7060e03.dvxl'
+          }
+          if(-not(Test-Path -LiteralPath 'tests/fixtures/music_own_stereo_61s.ogg')){
+            $skip+='sons_externos'
+            Write-Output 'G37_UNAVAILABLE_FIXTURE music_own_stereo_61s.ogg'
+          }
+          if($skip.Count -eq 0){
             cargo +stable check --locked --all-targets
           }else{
             $testArgs=@()
             foreach($test in @(Get-ChildItem -LiteralPath 'tests' -Filter '*.rs' -File | Sort-Object Name)){
-              if($test.BaseName -cne 'fortaleza'){$testArgs+=@('--test',$test.BaseName)}
+              if($test.BaseName -cnotin $skip){$testArgs+=@('--test',$test.BaseName)}
             }
             if($testArgs.Count -lt 2){throw 'Missing G37 integration inventory'}
-            Write-Output "G37_SOURCE_ONLY_CHECK integration_targets=$($testArgs.Count/2) unavailable=fortaleza_c7060e03.dvxl"
+            Write-Output "G37_SOURCE_ONLY_CHECK integration_targets=$($testArgs.Count/2) unavailable_targets=$($skip -join ',')"
             cargo +stable check --locked --lib --bins --examples @testArgs
           }
           if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}
