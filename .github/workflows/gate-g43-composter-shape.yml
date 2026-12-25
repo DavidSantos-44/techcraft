@@ -1,0 +1,36 @@
+name: G43 composter shape and native raycast
+on:
+  push:
+    branches: ['dot/qa-g43-composter-shape']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Outline collision interaction feedback and actual App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-shape,qa-composter-local-catalog --lib composter_ -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_ACTUAL_RAY_SHAPE_OK outline_distances=9 collision_constant=9 face_override_only=1 outline_miss=1 normal_control_exact=1 inside_ties_not_claimed=1','COMPOSTER_SHAPE_FEEDBACK_OK outlines=9 collision_constant=1 support_constant=1 interaction_full=1 particles=180 draw_order=1 invalid_samples_refused=2 no_render_audio=1','COMPOSTER_ACTUAL_APP_OK real_clicks=18 positions=2 comparator_independent=1 native_drops=1 no_duplicate=1 reopens=2 invalid_marker=1 legacy_refused=1 fixed_tick_hook=1 frame_updates=25 split_dt=10 render_not_proven=1','COMPOSTER_RACK_TICK_OK positions=3 independent=1','COMPOSTER_CPS1_NATIVE_OK reopens=2 inventory_exact=1 drops=1 native_exact=1','COMPOSTER_LOCAL_CATALOG_OK levels=9','COMPOSTER_LOCAL_ZIP_OK actual_archive=1','COMPOSTER_REAL_JAR_NOT_CHECKED no_local_reference=1','COMPOSTER_MANUAL_DROP_OK levels_pass=8')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "missing proof $m"}}
+      - name: Normal and feature-enabled non-test builds
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo check --locked --no-default-features --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --locked --no-default-features --features qa-composter-shape --lib

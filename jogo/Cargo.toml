@@ -74,6 +74,7 @@ qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
 qa-composter-app = ["qa-composter-rack","render"]
+qa-composter-shape = ["qa-composter-app"]
 qa-composter-mesh = ["qa-composter-app","qa-composter-local-catalog","qa-mesh-sections"]
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
