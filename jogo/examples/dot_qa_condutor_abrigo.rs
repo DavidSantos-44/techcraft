@@ -38,7 +38,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (z,height) in [(4,1),(5,2),(6,3),(7,4),(8,5)]{for y in 141..=140+height{w.set_block_quiet(IVec3::new(13,y,z),STONE);}}
     w.relight_chunk(cp);
     let roof=Vec3::new(3.5,142.0,8.5);let open=Vec3::new(5.5,142.0,8.5);let wet=Vec3::new(9.5,143.5,9.5);
-    assert_eq!(condutor::avaliar(&w,center),(42,3));assert!(!condutor::molhado(&w,roof,true));assert!(condutor::molhado(&w,open,true));assert!(condutor::molhado(&w,wet,false));
+    let rain_at=|p:Vec3|precipitation_at(WeatherKind::Rain,jogo_voxel::biome::biome_at(seed,p.x.floor() as i32,p.z.floor() as i32))==Precipitation::Rain;
+    assert_eq!(condutor::avaliar(&w,center),(42,3));assert!(!condutor::molhado(&w,roof,Some(&rain_at)));assert!(condutor::molhado(&w,open,Some(&rain_at)));assert!(condutor::molhado(&w,wet,None::<&fn(Vec3)->bool>));
     let items=ItemRegistry::new();let mut state=SurvivalState::new();state.mode=GameMode::Survival;
     for (i,(item,count)) in [(ITEM_HEART_OF_THE_SEA,1),(ITEM_NAUTILUS_SHELL,8),(ITEM_PRISMARINE,24),(ITEM_GLASS,16),(ITEM_BREAD,16)].into_iter().enumerate(){state.inventory.slots[i]=Some(ItemStack::new(&items,item,count));}
     let spawn=Vec3::new(3.5,141.,8.5);
@@ -50,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let entry=create_world_entry(&out.join("mundos"),"QA Condutor abrigo",seed,GameMode::Survival.name())?;
     save_game_dimensions_weather(seed,&w,&player,&extras,&[],&weather,&entry.save_path)?;
     let back=load_game(&entry.save_path)?;assert_eq!(back.versao,126);assert_eq!(back.weather.kind,WeatherKind::Rain);
-    assert_eq!(condutor::avaliar(&back.world,center),(42,3));assert!(!condutor::molhado(&back.world,roof,true));assert!(condutor::molhado(&back.world,open,true));assert!(condutor::molhado(&back.world,wet,false));
+    assert_eq!(condutor::avaliar(&back.world,center),(42,3));assert!(!condutor::molhado(&back.world,roof,Some(&rain_at)));assert!(condutor::molhado(&back.world,open,Some(&rain_at)));assert!(condutor::molhado(&back.world,wet,None::<&fn(Vec3)->bool>));
     assert_eq!(back.player.unwrap().survival.inventory.count_item(ITEM_NAUTILUS_SHELL),8);
     std::fs::write(out.join("ROTEIRO.txt"),"Mundo QA Condutor abrigo. Você começa sob o teto de vidro, em piso seco. Aguarde 2 segundos: sem Poder do Condutor. Saia para o piso sem teto enquanto chove: aura aparece. Volte para baixo do teto e aguarde 15 segundos: aura deve expirar. Repita removendo o teto. Não é teste da coexistência água/bloco nem do modelo visual final do condutor. Salve/reabra se desejar.\n")?;
     println!("G41_CONDUTOR_STAGE_OK frame=42 active=3 rain=1 roof_dry=1 open_wet=1 basin_wet=1 reopen=1 v126=1");Ok(())

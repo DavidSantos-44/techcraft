@@ -1,4 +1,4 @@
-name: G42 base integration rain echo and shelf discovery
+name: G42 base integration rain echo shelf and map import guard
 on:
   push:
     branches: ['dot/qa-g42-base-rain-echo-shelf']
@@ -51,6 +51,10 @@ jobs:
           }
           $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib condutor_local_rain -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
           foreach($marker in @('CONDUTOR_LOCAL_RAIN_APP_OK player_rain=1 snow_swimming=0','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=0','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Regional rain proof missing $marker"}}
+          $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib cartography_import_map_recipe_not_treasure -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12 unrelated_recipe=1 treasure_alias_preserved=2 ordinary_registry=1')){throw 'Map importer regression'}
+          cargo test --locked --features $env:TEST_FEATURES --lib tem_tres_baus_com_papeis_e_saque_proprio -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Treasure source regression'}
           cargo test --locked --features $env:TEST_FEATURES --test aldeia_zumbi -- --nocapture
           if($LASTEXITCODE -ne 0){throw 'ALZ1/CAR1 regression'}
           cargo check --locked --features $env:FULL_FEATURES --lib --bins --examples
