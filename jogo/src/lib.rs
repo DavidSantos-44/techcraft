@@ -326,3 +326,6 @@ pub mod cartography_world_sample;
 
 #[cfg(feature="qa-cartography-core")]
 pub mod cartography_raster_tick;
+
+#[cfg(feature="qa-cartography-core")]
+pub mod cartography_raster_rgba;

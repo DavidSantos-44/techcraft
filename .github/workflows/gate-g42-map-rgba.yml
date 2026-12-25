@@ -1,0 +1,33 @@
+name: G42 cartography combined native map raster and RGBA
+on:
+  push:
+    branches: ['dot/qa-g42-map-combined-rgba']
+permissions:
+  contents: read
+jobs:
+  map:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Source-verified Java coordinate and numeric sampling contracts
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-cartography-item-carrier --lib cartography_ -- --nocapture 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('CARTOGRAPHY_JAVA_CENTER_ZOOM_OK intervals=175 negative=12 flags=1 fresh_pixels=1','CARTOGRAPHY_SAMPLING_COORD_OK negative_trunc=7 sample_bounds=1 radii=10 annulus=1 packed=256','CARTOGRAPHY_SAMPLING_SHADE_OK water=6 terrain=5 refused=4 no_palette=1','CARTOGRAPHY_NATIVE_ZOOM_OK paper_debit=1 map_debit=1 new_id=1 blank_raster=1 old_map_preserved=1 no_merge=1','CARTOGRAPHY_WORLD_COLUMN_OK known=14 refusals=5 no_generation=1','CARTOGRAPHY_WORLD_PIXEL_OK real_world=1 exact_pixels=4 idempotent=4 refused=7 codec=1 no_generation=1','CARTOGRAPHY_WORLD_AGGREGATE_OK scales=4 ties=6 water_depth_trunc=1 none_dominant=1 unknown_refused=1 native_pixel=1','CARTOGRAPHY_RASTER_STRIPE_OK steps=3 propagation=1 stop=1 missing_keeps_height=1 empty_resident=1 signed_wrap=1 independent_map=1','CARTOGRAPHY_RASTER_BOUNDS_OK zminusone_height=1 missing_gap_height=1 unknown_column_rollback=1 locked=1 wrong_dimension=1 batch_atomic=1 codec=1','CARTOGRAPHY_NATIVE_EMPTY_USE_OK client_noop=1 survival_hand=2 survival_inventory=1 offhand=1 overflow_pending=1 creative_inventory=1 creative_full_discard=1 identities=7 atomic_refusals=2 reopen=1','CARTOGRAPHY_RGBA_COLOR_OK base_ids=8 brightness_each=4 transparent=12 endian=2 factual_vectors=11 unknown_refused=212','CARTOGRAPHY_RGBA_RASTER_OK pixels=16384 rgba_bytes=65536 corners=4 unknown_atomic=1 wrong_size=1 missing_map=1 reopen=1','CARTOGRAPHY_NATIVE_SAVE_GUARD_OK','CARTOGRAPHY_CODEC_OK dimensions=3 scales=5 malformed=9 canonical=1 zoom=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Map proof missing $marker"}}
+      - name: Ordinary feature-off compile
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
