@@ -1,0 +1,35 @@
+name: G42 real H window with required synthetic local material
+on:
+  push:
+    branches: ['dot/qa-g42-h-local-texture-window']
+permissions:
+  contents: read
+jobs:
+  real-window:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu,qa-light-hybrid-runtime'
+      PERF_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset,qa-connectivity-map-retention,qa-g38-perf-companion'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile real H and scene preparer
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo build --locked --features $env:FEATURES --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'H real compile'}
+          Copy-Item -LiteralPath target/debug/jogo-voxel-david.exe -Destination (Join-Path $env:RUNNER_TEMP 'proof-H.exe')
+          cargo build --locked --features $env:PERF_FEATURES --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'H preparer'}
+      - name: Real H windows A+B, exact source, no runtime guard changes
+        shell: pwsh
+        run: |
+          $rows=@(& ./qa-trabalho/integracao/h_hybrid_synthetic_window.ps1 -Exe (Join-Path $env:RUNNER_TEMP 'proof-H.exe') -Prep (Resolve-Path jogo/target/debug/examples/dot_qa_malha_ab.exe).Path -Workspace $pwd.Path 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_H_WINDOWS_FIRST_FRAME_OK mode=A synthetic_local=1') -or -not($rows -cmatch 'G42_H_WINDOWS_FIRST_FRAME_OK mode=B synthetic_local=1') -or -not($rows -cmatch 'H_SYNTHETIC_WINDOW_PAIR_OK roots=2 real_frames=2 assets_outside_package=1')){throw 'H real A/B window'}
