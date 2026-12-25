@@ -390,8 +390,8 @@ mod tests {
             t(&mut r,&mut w);assert!(!powered(&w,p2));
             t(&mut r,&mut w);assert!(powered(&w,p2));
         }
-        // Suporte de poções: HAS_BOTTLE e FUEL disparam; ida/volta no
-        // mesmo tick coalesce; ingrediente não entra no código.
+        // Suporte de poções: HAS_BOTTLE dispara; FUEL é BlockEntity e
+        // não dispara. Ida/volta antes do pulso continua coalescida.
         {
             let mut w=World::new(44);let mut r=Redstone::new();
             w.set_block_quiet(p,block(2,false));w.set_block_quiet(front,BREWING_STAND);
@@ -399,9 +399,9 @@ mod tests {
             w.note_observer_brewing(front,0,0b001);
             pulse(&mut w,&mut r);
             w.note_observer_brewing(front,0b001,0b001|(20<<3));
-            pulse(&mut w,&mut r);
+            for _ in 0..4{t(&mut r,&mut w);assert!(!powered(&w,p));}
             w.note_observer_brewing(front,0b001|(20<<3),0b001|(19<<3));
-            pulse(&mut w,&mut r);
+            for _ in 0..4{t(&mut r,&mut w);assert!(!powered(&w,p));}
             // Ida/volta antes do pulso: agenda na ida, não cancela.
             w.note_observer_brewing(front,0b001|(19<<3),0b011|(19<<3));
             w.note_observer_brewing(front,0b011|(19<<3),0b001|(19<<3));
@@ -427,7 +427,7 @@ mod tests {
             assert!(saw_on,"observador movido pelo pistão deve pulsar");
             assert!(!powered(&w,moved));
         }
-        println!("OBSERVER_MATRIX_OK placement=6 rail=1 barrel=2 note=1 brewing=3 coalesce=1 piston=1");
+        println!("OBSERVER_MATRIX_OK placement=6 rail=1 barrel=2 note=1 brewing=1 fuel_no_pulse=2 coalesce=1 piston=1");
     }
 
     #[test]

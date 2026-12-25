@@ -9109,12 +9109,15 @@ impl App {
         (layout,pack)
     }
 
+    fn brewing_bottle_mask(state:&BrewingStandState)->u8{
+        // Java 1.21.1: somente HAS_BOTTLE_0/1/2 é BlockState.
+        // Carga, combustível, ingrediente e conteúdo são BlockEntity.
+        state.bottles.iter().enumerate()
+            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i))
+    }
+
     fn brewing_observer_mask(&self,pos:IVec3)->u8{
-        // Estado observado do suporte: HAS_BOTTLE_0/1/2 (bits 0-2) e
-        // FUEL 0-20 (bits 3-7). Ingrediente/combustível no slot e a
-        // troca do conteúdo de um frasco ocupado não mudam o estado.
-        self.brewing.get(&pos).map_or(0,|b|(b.fuel_charges.min(20)<<3)|b.bottles.iter().enumerate()
-            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i)))
+        self.brewing.get(&pos).map_or(0,Self::brewing_bottle_mask)
     }
     fn notify_brewing_observer_mask(&mut self,pos:IVec3,before:u8){
         let after=self.brewing_observer_mask(pos);
@@ -11985,6 +11988,25 @@ impl App {
         }
     }
 
+    fn tick_regular_brewing(&mut self, dt:f32) {
+        // Suportes preparam mesmo com a tela fechada (20 s por passo).
+        let mut brewed = 0;
+        let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
+        for (pos,state) in self.brewing.iter_mut() {
+            let before=Self::brewing_bottle_mask(state);
+            if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
+            let after=Self::brewing_bottle_mask(state);
+            if before!=after{brewing_state_changes.push((*pos,before,after));}
+        }
+        for (pos,before,after) in brewing_state_changes {
+            self.world.note_observer_brewing(pos,before,after);
+        }
+        if brewed > 0 {
+            self.audio.play(Sound::UiClick, 0.8);
+            println!("Suporte de pocoes: preparo pronto ({brewed}).");
+        }
+    }
+
     fn tick_survival_effects(&mut self, dt:f32) {
         let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
             .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
@@ -13690,24 +13712,7 @@ impl App {
             }
         }
         self.tick_regular_furnaces(dt);
-        // Suportes preparam mesmo com a tela fechada (20 s por passo).
-        let mut brewed = 0;
-        let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
-        for (pos,state) in self.brewing.iter_mut() {
-            let before=(state.fuel_charges.min(20)<<3)|state.bottles.iter().enumerate()
-                .fold(0u8,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i));
-            if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
-            let after=(state.fuel_charges.min(20)<<3)|state.bottles.iter().enumerate()
-                .fold(0u8,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i));
-            if before!=after{brewing_state_changes.push((*pos,before,after));}
-        }
-        for (pos,before,after) in brewing_state_changes {
-            self.world.note_observer_brewing(pos,before,after);
-        }
-        if brewed > 0 {
-            self.audio.play(Sound::UiClick, 0.8);
-            println!("Suporte de pocoes: preparo pronto ({brewed}).");
-        }
+        self.tick_regular_brewing(dt);
         self.drink_tick(dt.min(0.1));
         // Tech unificada: rede localizada com orçamento por tick;
         // fluido que o conduíte colocou/tirou pede remesh e aviso.
@@ -19677,6 +19682,55 @@ mod tests_pocao_ciclo {
         assert!(state.bottles.iter().all(|b| b.is_some_and(|s|s.item==awkward)));
         assert_eq!(state.fuel_charges,BREWS_PER_BLAZE_POWDER-1);
         assert!(state.ingredient.is_none());
+    }
+
+    #[test]
+    fn observer_brewing_fuel_never_pulses_all_six_faces(){
+        use crate::observer as o;
+        let mut app=player_world();
+        app.world.set_block_quiet(STAND,BREWING_STAND);
+        app.player.pitch=-0.15;
+        stock(&mut app,0,ITEM_WATER_BOTTLE,1);
+        stock(&mut app,1,ITEM_BLAZE_POWDER,1);
+        stock(&mut app,2,ITEM_NETHER_WART,1);
+        let layout=open_stand(&mut app);
+        let sensors=(0u8..6).map(|face| {
+            let pos=STAND+o::offset(face^1);
+            app.world.set_block_quiet(pos,o::block(face,false));
+            pos
+        }).collect::<Vec<_>>();
+        let assert_power=|a:&App,expected:bool|{
+            for &p in &sensors {
+                assert_eq!(o::state(a.world.get_block(p)).unwrap().powered,expected,"sensor {p:?}");
+            }
+        };
+        let step_red=|a:&mut App,n:usize|{for _ in 0..n{a.tick_scoped_redstone(0.05);}};
+        click(&mut app,layout.inventory[0]);click(&mut app,layout.bottles[0]);
+        step_red(&mut app,1);assert_power(&app,false);
+        step_red(&mut app,1);assert_power(&app,true);
+        step_red(&mut app,2);assert_power(&app,false);
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.fuel);
+        click(&mut app,layout.inventory[2]);click(&mut app,layout.ingredient);
+        assert_eq!(app.brewing[&STAND].fuel_charges,0);
+        assert!(app.cursor_stack.is_none());
+        // This is the same App brewing tick as ordinary gameplay.
+        // Loading fuel, and later consuming it when brewing finishes,
+        // must not look like a block state change while slot occupancy is fixed.
+        app.tick_regular_brewing(0.05);
+        assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER);
+        for _ in 0..4 {step_red(&mut app,1);assert_power(&app,false);}
+        for _ in 0..((BREW_SECS*20.) as usize+4) {
+            app.tick_regular_brewing(0.05);
+            step_red(&mut app,1);assert_power(&app,false);
+        }
+        assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER-1);
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,
+            brew_step(ITEM_WATER_BOTTLE,ITEM_NETHER_WART).unwrap());
+        click(&mut app,layout.bottles[0]);
+        step_red(&mut app,1);assert_power(&app,false);
+        step_red(&mut app,1);assert_power(&app,true);
+        step_red(&mut app,2);assert_power(&app,false);
+        println!("OBSERVER_BREW_FUEL_APP_OK faces=6 load=0 consume=0 insert=6 remove=6");
     }
 
     #[test]
