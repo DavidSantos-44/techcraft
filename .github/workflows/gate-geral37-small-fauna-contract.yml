@@ -1,0 +1,44 @@
+name: QA Geral37 PR161 small-fauna App contract
+on:
+  push:
+    branches: ['dot/qa-geral37-small-fauna-contract']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: off
+  TEXTURAS_MINECRAFT: off
+  DADOS_MINECRAFT: off
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual G37 App frame and click contracts
+        run: |
+          $features='render,qa-small-fauna-contract,qa-masmorra,qa-tridente,qa-aldeia,qa-camaras,qa-cidade-ancestral'
+          $out=@(cargo +stable test --locked --features $features --lib small_fauna_g37_app_ambient_roost_and_trust_contract -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'SMALL_FAUNA_G37_APP_OK ordinary_off=1 roost=1 wake=1 flight=1 wall_refused=1 wrong_item=1 survival_debit=1 creative_preserved=1 trust_not_taming=1 unarchived_refused=2 source_unchanged=1')){throw 'G37 App contract'}
+      - name: Feature off normal G37 build
+        run: |
+          cargo +stable check --locked --features render,qa-masmorra,qa-tridente,qa-aldeia,qa-camaras,qa-cidade-ancestral
+          if($LASTEXITCODE -ne 0){throw 'G37 ordinary check'}

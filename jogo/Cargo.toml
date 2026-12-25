@@ -95,6 +95,7 @@ qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []
 qa-aldeia = []
+qa-small-fauna-contract = []
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.

@@ -81,6 +81,8 @@ pub mod armadillo;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;
+#[cfg(all(test, feature="qa-small-fauna-contract"))]
+mod small_fauna_qa;
 pub mod cake;
 pub mod campfire;
 pub mod chunk;

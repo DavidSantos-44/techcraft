@@ -18,6 +18,8 @@
 //! embutido no vértice, da cor vibrante e do céu, que custam quase nada.
 
 mod city_banner;
+#[cfg(all(test,feature="qa-small-fauna-contract"))]
+mod small_fauna_app_qa;
 mod phantom_qa;
 mod phantom_draw;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -2319,6 +2321,8 @@ struct App {
     startup_error: Option<String>,
     config: Config,
     world: World,
+    #[cfg(all(test,feature="qa-small-fauna-contract"))]
+    small_fauna_trial:Option<small_fauna_app_qa::Trial>,
     #[cfg(feature="experimental-jukebox")]
     jukebox_tick_acc:f32,
     #[cfg(feature="experimental-jukebox")]
@@ -2703,6 +2707,8 @@ impl App {
             startup_error: None,
             config,
             world,
+            #[cfg(all(test,feature="qa-small-fauna-contract"))]
+            small_fauna_trial:None,
             base_seed: SEED,
             fishing: crate::fishing::Fishing::new(SEED),
             fish_acc: 0.0,
@@ -5946,6 +5952,8 @@ impl App {
         if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(all(test,feature="qa-small-fauna-contract"))]
+        if initial_click&&self.use_small_fauna_trial(eye,dir){return;}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){
             use crate::stonecutter_station_qa as qa;
@@ -11065,6 +11073,8 @@ impl App {
     }
 
     fn save_game(&mut self) -> bool {
+        #[cfg(all(test,feature="qa-small-fauna-contract"))]
+        if self.small_fauna_trial.is_some(){self.show_error("FAUNA QA","Estado experimental sem codec nativo".into(),ShellScreen::Paused);return false;}
         self.save_game_with_new_city(None)
     }
 
@@ -11529,6 +11539,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(all(test,feature="qa-small-fauna-contract"))]
+        if self.small_fauna_trial.is_some(){return Err("Fauna QA não arquivada".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -12466,6 +12478,8 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(all(test,feature="qa-small-fauna-contract"))]
+        self.step_small_fauna_trial(dt);
         #[cfg(feature="qa-regional-clock-prototype")]
         let qa_clock_frame=self.capture_qa_clock_frame();
         #[cfg(feature="qa-feather-runtime-room")]
