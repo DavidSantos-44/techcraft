@@ -7,6 +7,8 @@ struct Geometry {
     spans: Vec<std::ops::Range<u32>>,
 }
 pub(in crate::render) struct Renderer {
+    #[cfg(test)]
+    pub(super) reverse: bool,
     geometry: [Geometry; 3],
     pipeline: RenderPipeline,
     instances: Buffer,
@@ -55,6 +57,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Self {
+            #[cfg(test)]
+            reverse: false,
             geometry,
             pipeline,
             instances,
@@ -92,7 +96,14 @@ impl Renderer {
             }
             pass.set_vertex_buffer(0, g.vertices.slice(..));
             pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
-            for (i, r) in g.spans.iter().enumerate() {
+            for i in 0..g.spans.len() {
+                #[cfg(test)]
+                let i = if self.reverse {
+                    g.spans.len() - 1 - i
+                } else {
+                    i
+                };
+                let r = &g.spans[i];
                 let range = self.ranges[l * PARTS + i].clone();
                 if !range.is_empty() {
                     pass.draw_indexed(r.clone(), 0, range);

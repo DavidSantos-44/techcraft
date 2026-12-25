@@ -36,11 +36,16 @@ fn linho_offscreen() {
         ub,
     } = rig_test::scene(&u);
     let mut rig = linho::Renderer::new(&device, format, &pl);
+    rig.reverse = std::env::var_os("ASTRA_REVERSE").is_some();
+    let angle: f32 = std::env::var("ASTRA_YAW")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.);
     let mut app = App::build(AudioEngine::silent_for_test);
     app.player.pos = Vec3::new(0., 0., -6.);
     let point = Vec3::ZERO;
     let mut mob = Mob::new(MobKind::Villager, point, 9);
-    mob.yaw = std::f32::consts::PI;
+    mob.yaw = std::f32::consts::PI + angle;
     mob.vel.x = 2.;
     let (width, height): (u32, u32) = if portrait { (2112, 1792) } else { (512, 512) };
     let tex = device.create_texture(&TextureDescriptor {
@@ -134,7 +139,7 @@ fn linho_offscreen() {
                                 job: if col == 10 { 8 } else { col },
                                 baby: col == 10,
                             },
-                            mob.pos + Vec3::new(0., 1.58, 6.),
+                            mob.pos + Vec3::new(angle.sin() * 6., 1.58, angle.cos() * 6.),
                             1.,
                             0,
                             [1., 0.],

@@ -11,6 +11,19 @@ struct Surface {
  @location(3) effect:vec4f,
  @location(4) uv:vec2f,
 }
+// The voxel grid snaps independent pieces onto identical planes. Resolve
+// ties in clip space without moving the silhouette, UVs or joint pivots.
+fn layer(part:u32)->f32 {
+ switch part {
+  case 1u,7u,9u,10u:{return 1.;} // head, apron, legs
+  case 3u,4u,8u:{return 2.;} // sleeves, belt
+  case 11u,12u,13u,14u,16u,18u,19u,28u:{return 3.;} // outer cloth
+  case 2u,6u,15u,30u:{return 4.;} // nose, lower forearm, flower, ingot
+  case 5u,17u,20u:{return 5.;} // upper forearm and eyewear
+  case 21u,22u,23u,24u,25u,26u,27u:{return 6.;} // tools
+  default:{return 0.;}
+ }
+}
 @vertex fn body(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) mat:u32,
  @location(3) x:vec4f,@location(4) y:vec4f,@location(5) z:vec4f,
  @location(6) origin:vec4f,@location(7) style:vec4f)->Surface {
@@ -20,6 +33,9 @@ struct Surface {
  let sun=0.78+0.32*max(dot(normal,scene.sun.xyz),0.)+0.08*normal.y;
  var o:Surface;
  o.clip=scene.camera*vec4f(world,1.);
+ // Use a bounded clip offset per layer, decreasing in NDC with distance
+ // to keep the accessories behind nearby terrain.
+ o.clip.z-=layer(u32(z.w))*min(o.clip.w,1.)*0.00000762939453125;
  o.light=max(vec3f(0.26),max(scene.daylight.rgb*style.x,vec3f(1.,0.8,0.6)*style.y))*sun;
  o.local=p-n*0.001;
  o.uv=select(select(p.xz,p.yz,abs(n.x)>0.5),p.xy,abs(n.z)>0.5)*3.;
@@ -121,10 +137,13 @@ fn rgb(c:u32)->vec3f{
  case 22u:{c=select(0x96724bu,cream,(u+z)%4==0);}
  default:{}
  }
+ // Fade the weave towards its mean before a pixel covers a whole thread.
+ let footprint=fwidth(s.uv)*24.;
+ let detail=1.-smoothstep(0.35,1.,max(footprint.x,footprint.y));
  let thread=vec2u(fract(s.uv)*24.);
  let weave=f32((thread.x+thread.y)%2u)*0.08+0.96;
  let tone=min(5u,(grain+((hash>>21u)%13u))/12u);
- let tint=shade*(0.825+0.07*f32(tone))*select(weave,1.,s.effect.y>0.);
+ let tint=shade*(0.825+0.07*f32(tone))*select(mix(1.,weave,detail),1.,s.effect.y>0.);
  let color=rgb(c)*(s.light*tint+vec3f(glow));
  return vec4f(mix(mix(color,vec3f(0.8,0.03,0.04),s.effect.z*0.46),scene.fog.rgb,s.effect.w),1.);
 }
