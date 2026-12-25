@@ -192,6 +192,7 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
@@ -817,6 +818,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    umbra: umbra::Renderer,
     entity_buffer: wgpu::Buffer,
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
@@ -1621,6 +1623,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let umbra = umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("drops-vertices"),
             size: (ENTITY_CAPACITY * std::mem::size_of::<GpuVertex>()) as u64,
@@ -1677,6 +1680,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            umbra,
             entity_buffer,
             frames_presented: 0,
         };
@@ -1963,6 +1967,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        sculpted: &umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
         viewmodel_uniforms: &Uniforms,
@@ -2012,7 +2017,7 @@ impl Gfx {
             );
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
-        stats.entity_vertices = entity_count;
+        stats.entity_vertices = entity_count + self.umbra.upload(&self.queue,sculpted);
         if entity_count > 0 {
             self.queue.write_buffer(
                 &self.entity_buffer,
@@ -2187,6 +2192,7 @@ impl Gfx {
                 }
             }
 
+            self.umbra.draw(&mut pass,&self.bind_group);
             // 1c) Céu depois dos opacos (LessEqual em z=1: só onde não
             // há mundo) e antes dos translúcidos, para a água/vidro
             // misturarem por cima do céu. O fbm das nuvens só roda nos
@@ -2569,6 +2575,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    umbra: std::cell::RefCell<umbra::Frame>,
     start: Instant,
     // --- casca do jogo (título/mundos/pausa/configurações) ---
     screen: ShellScreen,
@@ -2875,6 +2882,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            umbra: Default::default(),
             start: Instant::now(),
             screen: ShellScreen::Title,
             settings: Settings::default(),
@@ -12708,6 +12716,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
             Vec::new()
         } else {
@@ -12732,6 +12741,7 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
@@ -12834,7 +12844,11 @@ impl App {
             {
                 continue;
             }
-            self.mob_vertices(&mut out, mob);
+            if mob.kind == MobKind::Enderman {
+                self.umbra_instance(mob,time,&mut out);
+            } else {
+                self.mob_vertices(&mut out, mob);
+            }
         }
         // Projéteis em voo (bola de fogo, olho, pérola): cubinhos com
         // o tile do item/núcleo, brilhando no escuro.
@@ -15374,6 +15388,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,
                             &viewmodel_uniforms,
