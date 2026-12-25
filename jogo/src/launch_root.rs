@@ -761,7 +761,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         if read(&root.join(LIGHT_HYBRID_MARKER),128)?!=b"TECHCRAFT QA LIGHT HYBRID ROOT 1
 "
             ||root.join(LIGHT_HYBRID_REPORT).symlink_metadata().is_ok(){return Err(Error::Marker);}
+        #[cfg(feature="qa-light-hybrid-runtime")]
         crate::mesh_ab_scene::checked_root(&root).map_err(|_|Error::Marker)?;
+        #[cfg(not(feature="qa-light-hybrid-runtime"))]
+        return Err(Error::Flags);
     }
     let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
     if mesh_bitset&&!m.mesh_bitset_ab{return Err(Error::Flags);}
@@ -1700,11 +1703,26 @@ fn geral42_light_hybrid_identity_scope(){
     assert_eq!(m.hash_for_mode("H-A"),h_sha);assert_eq!(m.hash_for_mode("H-B"),h_sha);
     assert_eq!(m.hash_for_mode("M-B"),"c".repeat(64));assert_eq!(m.hash_for_mode("N"),normal_sha);
     let pair=package.join(format!("reluz-ab-{}","1".repeat(32)));fs::create_dir(&pair).unwrap();
-    let a=pair.join("A");crate::mesh_ab_scene::prepare_fresh(&a).unwrap();
+    let a=pair.join("A");
+    #[cfg(feature="qa-light-hybrid-runtime")]
+    let relative_save={
+        crate::mesh_ab_scene::prepare_fresh(&a).unwrap();
+        let (_,entry)=crate::mesh_ab_scene::checked_root(&a).unwrap();
+        entry.save_path.strip_prefix(&a).unwrap().to_owned()
+    };
+    #[cfg(not(feature="qa-light-hybrid-runtime"))]
+    let relative_save={
+        // The feature-off proof never imports the renderer/scene module.
+        // A valid digest and root topology are still insufficient.
+        let rel=PathBuf::from("mundos/synthetic/mundo.dvxl");
+        fs::create_dir_all(a.join("mundos/synthetic")).unwrap();
+        fs::write(a.join(&rel),b"synthetic save").unwrap();
+        fs::write(a.join("atualizador.txt"),b"off\n").unwrap();
+        rel
+    };
     fn copy(src:&Path,dst:&Path){fs::create_dir(dst).unwrap();for f in fs::read_dir(src).unwrap(){let f=f.unwrap();let p=dst.join(f.file_name());if f.path().is_dir(){copy(&f.path(),&p)}else{fs::copy(f.path(),p).unwrap();}}}
     let b=pair.join("B");copy(&a,&b);
-    let (_,entry)=crate::mesh_ab_scene::checked_root(&a).unwrap();
-    let initial=fs::read(&entry.save_path).unwrap();
+    let initial=fs::read(a.join(&relative_save)).unwrap();
     let save_sha=sha256_hex(&initial);
     fs::write(pair.join("identidade.txt"),format!("save_inicial_sha256={save_sha}\nexe_sha256={h_sha}\njava_sha256={jar_sha}\n")).unwrap();
     let enabled=cfg!(feature="qa-light-hybrid-runtime")&&ASTRA_BOTH&&!cfg!(feature="qa-g38-perf-companion");
@@ -1726,7 +1744,7 @@ fn geral42_light_hybrid_identity_scope(){
         fs::write(root.join(LIGHT_HYBRID_REPORT),b"used").unwrap();assert!(select(&exe,root,&env).is_err());fs::remove_file(root.join(LIGHT_HYBRID_REPORT)).unwrap();
         fs::write(root.join(LIGHT_HYBRID_MARKER),b"wrong").unwrap();assert!(select(&exe,root,&env).is_err());fs::write(root.join(LIGHT_HYBRID_MARKER),b"TECHCRAFT QA LIGHT HYBRID ROOT 1\n").unwrap();
         fs::write(&jar,b"changed").unwrap();assert!(select(&exe,root,&env).is_err());fs::write(&jar,b"synthetic no assets").unwrap();
-        assert_eq!(fs::read(crate::mesh_ab_scene::checked_root(root).unwrap().1.save_path).unwrap(),initial);
+        assert_eq!(fs::read(root.join(&relative_save)).unwrap(),initial);
     }
     if enabled{assert!(select(&exe,&package,&Env(HashMap::new())).is_err());}
     println!("G42_LIGHT_HYBRID_IDENTITY_OK runtime={} roots=2 manifest_refused=5 mixed_refused=14 wrong_mode=2 reused=2 marker=2 jar=2 writes=0",u8::from(enabled));
