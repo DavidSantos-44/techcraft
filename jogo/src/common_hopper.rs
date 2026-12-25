@@ -81,19 +81,58 @@ pub(crate) fn tick_vertical(
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64
 )->Option<Transfer>{
-    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None)
+    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None,#[cfg(feature="qa-common-hopper-furnace")] None)
 }
 #[cfg(feature="qa-common-hopper-chain")]
 pub(crate) fn tick_chain(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
-)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers))}
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),#[cfg(feature="qa-common-hopper-furnace")] None)}
+#[cfg(feature="qa-common-hopper-furnace")]
+pub(crate) fn tick_furnace_chain(
+    w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
+    chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
+    items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces))}
+#[cfg(feature="qa-common-hopper-furnace")]
+fn furnace_valid(f:&crate::furnace::FurnaceState,items:&ItemRegistry)->bool{
+    f.inventory_slots().into_iter().flatten().all(|s|safe_stack(s,items))
+}
+#[cfg(feature="qa-common-hopper-furnace")]
+fn furnace_top_insert(f:&mut crate::furnace::FurnaceState,slots:&mut[Option<ItemStack>;5],items:&ItemRegistry)->bool{
+    if !furnace_valid(f,items){return false;}
+    for slot in slots{
+        let Some(s)=*slot else{continue;};
+        let empty=f.input.is_none();
+        // A furnace's top face is its input slot, even for a non-recipe
+        // item. Fuel is a side face, never selected by recipe heuristics.
+        if insert_one(std::slice::from_mut(&mut f.input),s,items){
+            spend(slot);if empty{f.cook_progress=0.;}return true;
+        }
+    }
+    false
+}
+#[cfg(feature="qa-common-hopper-furnace")]
+fn furnace_bottom_pull(f:&mut crate::furnace::FurnaceState,slots:&mut[Option<ItemStack>;5],items:&ItemRegistry)->bool{
+    if !furnace_valid(f,items){return false;}
+    // Bottom prioritizes result, then only a bucket returned in fuel slot.
+    // XP remains with the furnace until a manual result withdrawal.
+    if let Some(s)=f.output{
+        if insert_one(slots,s,items){spend(&mut f.output);return true;}
+    }
+    if let Some(s)=f.fuel.filter(|s|matches!(s.item,crate::item::ITEM_BUCKET|crate::item::ITEM_WATER_BUCKET)){
+        if insert_one(slots,s,items){spend(&mut f.fuel);return true;}
+    }
+    false
+}
 fn tick_vertical_inner(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,
     #[cfg(feature="qa-common-hopper-chain")] mut peers:Option<ChainPeers<'_>>,
+    #[cfg(feature="qa-common-hopper-furnace")] mut furnaces:Option<&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>>,
 )->Option<Transfer>{
     use crate::{block::{CHEST,COMPOSTER,HOPPER},math::IVec3,composter::Attempt,item::ITEM_BONE_MEAL};
     let above=pos+IVec3::new(0,1,0);let below=pos+IVec3::new(0,-1,0);
@@ -128,6 +167,17 @@ fn tick_vertical_inner(
                                 break;
                             }
                         }
+                    }
+                }
+            }
+            #[cfg(feature="qa-common-hopper-furnace")]
+            id if crate::furnace::FurnaceKind::from_block(id).is_some()=>{
+                if let Some(m)=furnaces.as_mut(){
+                    if let Some(f)=m.get_mut(&below){r.pushed=furnace_top_insert(f,&mut slots,items);}
+                    else{
+                        let mut f=crate::furnace::FurnaceState::new();
+                        r.pushed=furnace_top_insert(&mut f,&mut slots,items);
+                        if r.pushed{m.insert(below,f);}
                     }
                 }
             }
@@ -166,6 +216,12 @@ fn tick_vertical_inner(
                             }
                         }
                     }
+                }
+            }
+            #[cfg(feature="qa-common-hopper-furnace")]
+            id if crate::furnace::FurnaceKind::from_block(id).is_some()=>{
+                if let Some(f)=furnaces.as_mut().and_then(|m|m.get_mut(&above)){
+                    r.pulled=furnace_bottom_pull(f,&mut slots,items);
                 }
             }
             COMPOSTER=>{
@@ -250,4 +306,43 @@ fn common_hopper_chain_receiver_cooldown_and_powered_inventory(){
         ch.get_mut(&dst).unwrap().slots.fill(None);w.set_block_quiet(lever,LEVER_ON);
     }
     println!("COMMON_HOPPER_CHAIN_CLOCK_OK receiver_order=2 after8=1 after7=1 powered_external_insert=1 push_then_pull=1 fifth_slot=1 exact_total=2");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-furnace"))]
+#[test]
+fn common_hopper_furnace_top_bottom_slot_contract(){
+    use crate::{furnace::FurnaceState,item::{ITEM_RAW_IRON,ITEM_IRON_INGOT,ITEM_COAL,ITEM_BUCKET,ITEM_WATER_BUCKET,ITEM_LAVA_BUCKET,ITEM_STONE}};
+    let items=ItemRegistry::new();let make=|id,n|ItemStack::new(&items,id,n);
+    let mut f=FurnaceState::new();f.cook_progress=3.;let mut slots=[None,None,None,None,Some(make(ITEM_COAL,2))];
+    assert!(furnace_top_insert(&mut f,&mut slots,&items));assert_eq!(f.input,Some(make(ITEM_COAL,1)));assert!(f.fuel.is_none());assert_eq!(f.cook_progress,0.);
+    slots=[Some(make(ITEM_RAW_IRON,2)),None,None,None,None];let orig=slots;assert!(!furnace_top_insert(&mut f,&mut slots,&items));assert_eq!(slots,orig);assert_eq!(f.input,Some(make(ITEM_COAL,1)));
+    f.input=None;assert!(furnace_top_insert(&mut f,&mut slots,&items));assert_eq!(f.input,Some(make(ITEM_RAW_IRON,1)));assert_eq!(slots[0],Some(make(ITEM_RAW_IRON,1)));
+    f.output=Some(make(ITEM_IRON_INGOT,2));f.fuel=Some(make(ITEM_BUCKET,1));f.xp_pending=1.4;let mut dst=[None;5];
+    assert!(furnace_bottom_pull(&mut f,&mut dst,&items));assert_eq!(dst[0],Some(make(ITEM_IRON_INGOT,1)));assert_eq!(f.fuel,Some(make(ITEM_BUCKET,1)));assert_eq!(f.xp_pending,1.4);
+    assert!(furnace_bottom_pull(&mut f,&mut dst,&items));assert_eq!(dst[0],Some(make(ITEM_IRON_INGOT,2)));assert!(f.output.is_none());
+    assert!(furnace_bottom_pull(&mut f,&mut dst,&items));assert_eq!(dst[1],Some(make(ITEM_BUCKET,1)));assert!(f.fuel.is_none());assert_eq!(f.xp_pending,1.4);
+    f.fuel=Some(make(ITEM_WATER_BUCKET,1));assert!(furnace_bottom_pull(&mut f,&mut dst,&items));assert_eq!(dst[2],Some(make(ITEM_WATER_BUCKET,1)));
+    for fuel in [ITEM_COAL,ITEM_LAVA_BUCKET]{f.fuel=Some(make(fuel,1));let old=dst;assert!(!furnace_bottom_pull(&mut f,&mut dst,&items));assert_eq!(dst,old);assert_eq!(f.fuel,Some(make(fuel,1)));}
+    f.output=Some(make(ITEM_IRON_INGOT,1));f.fuel=Some(make(ITEM_BUCKET,1));let mut full=[Some(make(ITEM_STONE,64));5];
+    let before=f.clone();assert!(!furnace_bottom_pull(&mut f,&mut full,&items));assert_eq!(f,before);
+    println!("COMMON_HOPPER_FURNACE_SLOT_OK top_input_only=1 arbitrary_input=1 output_first=1 empty_water_bucket=1 fuel_refused=2 full_atomic=1 xp_retained=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-furnace"))]
+#[test]
+fn common_hopper_furnace_unopened_lazy_state_and_incompatible_refusal(){
+    use crate::{block::{HOPPER,FURNACE},world::World,math::IVec3,item::{ITEM_STONE,ITEM_COAL}};
+    use std::collections::{HashMap,HashSet};
+    let items=ItemRegistry::new();let mut w=World::new(73);
+    let p=IVec3::new(5,152,8);let below=p+IVec3::new(0,-1,0);w.set_block_quiet(p,HOPPER);w.set_block_quiet(below,FURNACE);
+    let mut node=KineticNodeState::default();assert!(node.claim_common_hopper(&items));
+    let mut chests=HashMap::new();let mut furnaces=HashMap::new();let mut peers=HashMap::new();let active=HashSet::from([p]);let ticked=HashSet::new();
+    let mut tick=|node:&mut KineticNodeState,furnaces:&mut HashMap<_,_>|tick_furnace_chain(&mut w,p,node,&mut chests,furnaces,&items,||panic!(),ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked}).unwrap();
+    assert!(!tick(&mut node,&mut furnaces).pushed);assert!(furnaces.is_empty());
+    let coal=ItemStack::new(&items,ITEM_COAL,1);assert!(node.replace_common_hopper_slots([None,None,None,None,Some(coal)],&items));
+    assert!(tick(&mut node,&mut furnaces).pushed);assert_eq!(furnaces[&below].input,Some(coal));assert!(furnaces[&below].fuel.is_none());assert_eq!(node.hopper_cooldown,8);
+    let stone=ItemStack::new(&items,ITEM_STONE,1);assert!(node.replace_common_hopper_slots([Some(stone),None,None,None,None],&items));
+    for _ in 0..8{assert!(!tick(&mut node,&mut furnaces).pushed);}
+    assert_eq!(node.common_hopper_slots().unwrap()[0],Some(stone));assert_eq!(furnaces[&below].input,Some(coal));
+    println!("COMMON_HOPPER_FURNACE_LAZY_OK no_empty_state=1 unopened_insert=1 incompatible_refused=1");
 }

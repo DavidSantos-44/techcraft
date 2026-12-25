@@ -45,6 +45,26 @@ impl App{
     }
 
     #[cfg(feature="qa-common-hopper-runtime")]
+    fn common_hopper_furnace_endpoint(&self,_id:crate::block::BlockId)->bool{
+        #[cfg(feature="qa-common-hopper-furnace")]
+        {crate::furnace::FurnaceKind::from_block(_id).is_some()}
+        #[cfg(not(feature="qa-common-hopper-furnace"))]
+        {false}
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
+    pub(super) fn common_hopper_furnace_seed(&self,_p:IVec3)->bool{
+        #[cfg(feature="qa-common-hopper-furnace")]
+        {
+            let ends=[_p+IVec3::new(0,1,0),_p+IVec3::new(0,-1,0)];
+            ends.into_iter().any(|q|self.common_hopper_furnace_endpoint(self.world.get_block(q)))
+                &&ends.into_iter().all(|q|{
+                    let id=self.world.get_block(q);(!crate::block::is_kinetic_block(id)||id==crate::block::HOPPER)&&crate::block::belt_facing(id).is_none()
+                })
+        }
+        #[cfg(not(feature="qa-common-hopper-furnace"))]
+        {false}
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
     fn tick_common_composter_hoppers(&mut self){
         use crate::block::{HOPPER,COMPOSTER};
         // Private P and shulker worlds retain their established owners.
@@ -54,7 +74,8 @@ impl App{
         let mut positions=self.tech.kinetic.nodes.keys().copied().filter(|&p|
             self.streamer.is_active(ChunkPos::from_world(p.x,p.z))&&self.world.get_block(p)==HOPPER
                 &&(self.tech.kinetic.nodes[&p].common_hopper.is_some()||
-                    [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].iter().any(|&q|self.world.get_block(q)==COMPOSTER)))
+                    [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].iter().any(|&q|self.world.get_block(q)==COMPOSTER)
+                    ||self.common_hopper_furnace_seed(p)))
             .collect::<Vec<_>>();
         #[cfg(feature="qa-common-hopper-chain")]
         let (active,mut ticked)={
@@ -69,7 +90,7 @@ impl App{
                         &&[q+IVec3::new(0,1,0),q+IVec3::new(0,-1,0)].into_iter().all(|end|{
                             let id=self.world.get_block(end);
                             (!crate::block::is_kinetic_block(id)||id==HOPPER)&&crate::block::belt_facing(id).is_none()
-                                &&!self.furnaces.contains_key(&end)
+                                &&(!self.furnaces.contains_key(&end)||self.common_hopper_furnace_endpoint(id))
                         })
                         &&connected.insert(q){positions.push(q);}
                 }
@@ -98,7 +119,12 @@ impl App{
             let result={
                 let mut node=self.tech.kinetic.nodes.remove(&p).unwrap();
                 let rng=&mut self.farm_rng;
+                #[cfg(not(feature="qa-common-hopper-furnace"))]
                 let result=crate::common_hopper::tick_chain(&mut self.world,p,&mut node,&mut self.chests,&self.items,
+                    ||((rng.next()>>11)as f64)*(1./9007199254740992.),
+                    crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked});
+                #[cfg(feature="qa-common-hopper-furnace")]
+                let result=crate::common_hopper::tick_furnace_chain(&mut self.world,p,&mut node,&mut self.chests,&mut self.furnaces,&self.items,
                     ||((rng.next()>>11)as f64)*(1./9007199254740992.),
                     crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked});
                 self.tech.kinetic.nodes.insert(p,node);ticked.insert(p);result
@@ -229,4 +255,37 @@ fn common_hopper_chain_actual_app_four_nodes_and_save(){
     assert_eq!(a.chests[&dst].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
     assert!(a.save_game());drop(a);let a=open();assert_eq!(a.chests[&dst].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
     println!("COMMON_HOPPER_CHAIN_APP_OK hoppers=4 source=7 result=1 two_reopens=2 native_ticks={}",delivery.unwrap());
+}
+
+#[cfg(all(test,feature="qa-common-hopper-furnace"))]
+#[test]
+fn common_hopper_furnace_actual_app_smelts_and_reopens(){
+    use crate::{block::{AIR,CHEST,FURNACE,HOPPER},item::{ITEM_RAW_IRON,ITEM_IRON_INGOT,ITEM_LAVA_BUCKET,ITEM_BUCKET},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-native-furnace-hopper-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(5,150,8);let off=|y|p+IVec3::new(0,y,0);let(top,bottom)=(off(1),off(-1));let(src,dst)=(off(2),off(-2));
+    let mut world=World::new(73);for x in 2..=13{for z in 4..=11{for y in 145..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==145||y==149{STONE}else{AIR});}}}
+    for(at,id)in[(top,HOPPER),(bottom,HOPPER),(src,CHEST),(dst,CHEST),(p,FURNACE)]{world.set_block_quiet(at,id);}
+    let items=ItemRegistry::new();let mut chests=HashMap::from([(src,crate::storage::ChestState::new()),(dst,crate::storage::ChestState::new())]);
+    chests.get_mut(&src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_RAW_IRON,2));
+    let mut furnace=FurnaceState::new();furnace.fuel=Some(ItemStack::new(&items,ITEM_LAVA_BUCKET,1));let furnaces=HashMap::from([(p,furnace)]);
+    let mut tech=TechState::new();tech.ensure_kinetic(top);tech.ensure_kinetic(bottom);
+    let spawn=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let(t,e,an)=(Default::default(),Default::default(),Default::default());let extras=save::SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&world,Some(&player),&extras,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let snapshot=|a:&App|(a.furnaces[&p].clone(),a.tech.kinetic.nodes[&top].common_hopper_slots().unwrap(),a.tech.kinetic.nodes[&bottom].common_hopper_slots().unwrap());
+    let mut a=open();for _ in 0..100{a.update(0.05);}assert!(a.tech.kinetic.nodes[&top].common_hopper.is_some()&&a.tech.kinetic.nodes[&bottom].common_hopper.is_some());
+    assert!(a.furnaces[&p].cook_progress>0.);let before=snapshot(&a);assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(snapshot(&a),before);
+    for _ in 0..450{a.update(0.05);}
+    let dst_count=|a:&App,id|a.chests[&dst].slots.iter().flatten().filter(|s|s.item==id).map(|s|u32::from(s.count)).sum::<u32>();
+    assert_eq!(dst_count(&a,ITEM_IRON_INGOT),2);assert_eq!(dst_count(&a,ITEM_BUCKET),1);assert!(a.chests[&src].is_empty());
+    assert!(a.furnaces[&p].input.is_none()&&a.furnaces[&p].output.is_none()&&a.furnaces[&p].fuel.is_none());
+    assert!((a.furnaces[&p].xp_pending-1.4).abs()<0.001);assert_eq!(a.survival.experience.total,0);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open();assert_eq!(dst_count(&a,ITEM_IRON_INGOT),2);assert_eq!(dst_count(&a,ITEM_BUCKET),1);assert!((a.furnaces[&p].xp_pending-1.4).abs()<0.001);
+    println!("COMMON_HOPPER_FURNACE_APP_OK seed=73 ore=2 ingots=2 lava_bucket_return=1 xp_retained=1 two_reopens=1 no_duplicate=1");
 }
