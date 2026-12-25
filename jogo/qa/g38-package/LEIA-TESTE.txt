@@ -1,0 +1,19 @@
+TECHCRAFT — Geral 38
+Extraia inteiro em pasta nova, atualizador desligado.
+Coloque seu textures.zip ao lado do EXE; o jogo procura separadamente os dados e
+sons da instalação Minecraft Java já existente. Não distribui esses arquivos.
+Sem recursos locais, deve abrir com fallback; isso não confirma aparência ou som.
+
+Abra Jogar-Geral.cmd e o mundo “QA toca-discos e molduras”.
+1. O toca-discos fica à frente. Com o disco selecionado, clique direito: deve
+   entrar (uma unidade sai), lâmpada responde e música toca com seus sons locais.
+   Clique direito vazio: disco sai, som para. Confira o outro disco.
+2. À direita ficam duas molduras: uma vazia e uma com olho. Devem ter corpo
+   sólido de pedra e borda correta, sem ícone flutuando pelas faces. Use o Olho
+   do Ender na vazia; veja a peça elevada e as faces. Não confunda com o campo
+   de estrelas central do portal.
+3. Opcional novidade: mundo “Fortaleza das quatro alas”, sala do portal agora
+   contém gerador de peixe-prata; não repita biblioteca/altar já aprovados.
+Os testes de ovelhas, pérola, élitro, phantom e observador já aprovados por você
+não precisam ser refeitos por rotina. Se o disco não entrar ou ficar sem som,
+o jogo.log fica ao lado do EXE.

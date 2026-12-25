@@ -3180,7 +3180,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     let started = std::time::Instant::now();
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
-    let mut jukebox_songs: Option<(String,Vec<(String,Vec<u8>)>)> = None;
+    let mut jukebox_songs: Option<(String,crate::jukebox::SongCatalog)> = None;
     let mut recipe_discoveries: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut advancements: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
@@ -3237,7 +3237,11 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
                     recipes = Some((label.clone(), pieces.recipes));
                 }
                 if jukebox_songs.is_none()&&!pieces.jukebox_songs.is_empty(){
-                    jukebox_songs=Some((label.clone(),pieces.jukebox_songs));
+                    let catalog=crate::jukebox::SongCatalog::from_local(&pieces.jukebox_songs);
+                    if catalog.rejected>0{warnings.push(format!("jukebox {label}: {} registros rejeitados",catalog.rejected));}
+                    if !catalog.is_empty(){
+                        jukebox_songs=Some((label.clone(),catalog));
+                    }
                 }
                 if recipe_discoveries.is_none() && !pieces.recipe_discoveries.is_empty() {
                     recipe_discoveries = Some((label.clone(), pieces.recipe_discoveries));
@@ -3272,8 +3276,8 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     let mut data = VanillaData { warnings, ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
     let mut jukebox_source=None;
-    if let Some((label,files))=jukebox_songs{
-        data.jukebox_songs=crate::jukebox::SongCatalog::from_local(&files);
+    if let Some((label,catalog))=jukebox_songs{
+        data.jukebox_songs=catalog;
         #[cfg(feature="experimental-jukebox")]
         {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&HashMap::new());}
         if !data.jukebox_songs.is_empty(){jukebox_source=Some(format!("jukebox songs de {label}"));}
@@ -3359,28 +3363,32 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         Some(data)
     }
 }
-/// A instalação Java padrão só complementa os pacotes explícitos e
-/// os arquivos locais. Usa a versão de referência, não escolhe um
-/// snapshot ou modpack pelo nome/data nem varre outras instalações.
-#[cfg(any(windows, test))]
-fn append_padrao_java(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
-    let Some(root) = appdata.filter(|p| p.is_absolute()) else {
-        return;
-    };
-    let java = root.join(".minecraft");
-    let jar = java.join("versions").join("1.21.1").join("1.21.1.jar");
-    let assets = java.join("assets");
-    for candidate in [
-        jar.is_file().then_some(jar),
-        (assets.join("indexes").is_dir() && assets.join("objects").is_dir())
-            .then_some(assets),
-    ].into_iter().flatten() {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
+/// Complementa os pacotes locais com a referência explícita e as duas
+/// versões suportadas pelo launcher. Só arquivos existentes; nenhum
+/// download, importação de modpack ou leitura de áudio.
+fn append_java_data(candidates:&mut Vec<PathBuf>,pin:Option<&Path>,roots:&[PathBuf]){
+    let mut roots=roots.to_vec();
+    if let Some(pin)=pin.filter(|p|p.is_absolute()&&p.is_file()&&p.extension().is_some_and(|e|e=="jar")){
+        if !candidates.iter().any(|p|p==pin){candidates.push(pin.to_owned());}
+        if let Some(root)=crate::texpack::java_root_for_pin(pin){
+            roots.retain(|p|p!=&root);roots.insert(0,root);
+        }
+    }
+    for root in &roots{
+        if !root.is_absolute(){continue;}
+        for v in ["1.21.1","1.21.8"]{
+            let jar=root.join("versions").join(v).join(format!("{v}.jar"));
+            if jar.is_file()&&!candidates.contains(&jar){candidates.push(jar);}
+        }
+    }
+    for root in roots{
+        if !root.is_absolute(){continue;}
+        let assets=root.join("assets");
+        if assets.join("indexes").is_dir()&&assets.join("objects").is_dir()&&!candidates.contains(&assets){
+            candidates.push(assets);
         }
     }
 }
-
 /// Carga completa pela descoberta (env, ao lado do executável e
 /// instalação Java padrão no Windows). Não registra log; quem
 /// chama (`global`) registra uma vez.
@@ -3398,15 +3406,9 @@ pub fn load() -> Option<VanillaData> {
                     dirs.push(cwd);
                 }
             }
-            let candidates = discover_in(&dirs);
-            #[cfg(windows)]
-            let candidates = {
-                let mut candidates = candidates;
-                let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-                append_padrao_java(&mut candidates, appdata.as_deref());
-                candidates
-            };
-            let pin = std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from);
+            let mut candidates = discover_in(&dirs);
+            let pin = crate::texpack::java_data_reference();
+            append_java_data(&mut candidates,pin.as_deref(),&crate::texpack::java_roots());
             let visual = pin.as_deref().filter(|pin|
                 crate::texpack::global().is_some_and(|pack| pack.source_path == *pin));
             load_from_paths_with_visual(&candidates, visual)
@@ -3433,6 +3435,7 @@ pub fn global() -> Option<&'static VanillaData> {
             }
             match load() {
                 Some(mut data) => {
+                    crate::diag::info(&format!("toca-discos: catalogo local {}/{} discos ({}); somente dados locais",data.jukebox_songs.len(),crate::jukebox::DISC_NAMES.len(),data.source));
                     if std::env::var_os(crate::advancement_qa::ROOT_ENV).is_some(){
                         if let Some(pack)=crate::texpack::global(){data.bake_advancement_visuals(&pack.source_path);}
                     }
@@ -3517,7 +3520,7 @@ pub fn global() -> Option<&'static VanillaData> {
                 }
                 None => {
                     crate::diag::info(
-                        "dados vanilla: nenhum jar/assets aproveitavel ao lado do executavel; \
+                        "dados vanilla: nenhum jar/assets aproveitavel ao lado do executavel; toca-discos sem catalogo local (configure MINECRAFT_HOME ou TECHCRAFT_JAVA_REF com o JAR local); \
                          nomes/receitas/loot proprios",
                     );
                     None
@@ -4014,7 +4017,7 @@ mod java_install_data_tests {
         std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
         std::fs::create_dir_all(assets.join("indexes")).unwrap();
         let mut candidates = Vec::new();
-        append_padrao_java(&mut candidates, Some(&root));
+        append_java_data(&mut candidates,None,std::slice::from_ref(&java));
         assert!(candidates.is_empty());
 
         let lang_json = br#"{ "item.minecraft.stick": "Graveto Mock" }"#;
@@ -4028,8 +4031,8 @@ mod java_install_data_tests {
         std::fs::write(assets.join("indexes/17.json"), index).unwrap();
         // Jar corrupto não cala o idioma dos assets; modpack não é lido.
         std::fs::write(&jar, "sintetico, incompatível com ZIP".as_bytes()).unwrap();
-        append_padrao_java(&mut candidates, Some(&root));
-        append_padrao_java(&mut candidates, Some(&root));
+        append_java_data(&mut candidates,None,std::slice::from_ref(&java));
+        append_java_data(&mut candidates,None,std::slice::from_ref(&java));
         assert_eq!(candidates, [jar.clone(), assets.clone()]);
         let data = load_from_paths(&candidates).expect("idioma local aproveitável");
         assert_eq!(data.names_resolved(), 1);

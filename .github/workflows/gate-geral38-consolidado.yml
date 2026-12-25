@@ -33,14 +33,27 @@ jobs:
           $features=($line -replace '^  FEATURES: ','') -split ','
           if($features -cnotcontains 'experimental-jukebox-audio'){throw 'Perfil de origem incorreto'}
           $testFeatures=($features|Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
-          $cases=@('observer_','masmorra','stronghold','sheep_color_app_dye_shear_regrow_reopen_death','perola_e_retorno_no_mundo_normal_sem_qa','elytra_equips_empty_chest_slot_not_inventory_and_preserves_wear_in_save','phantom_natural_salva_bando_ferido_e_saque_apos_trocar_dimensao')
+          $cases=@('observer_','masmorra','stronghold','end_frame_','end_portal_starfield_tests','clica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava','jukebox_app_coloca_toca_salva_reabre_ejeta_comparador','sheep_color_app_dye_shear_regrow_reopen_death','vitoria_e_perola_abrem_ida_e_volta_no_mesmo_end','pearl_envelope_two_real_app_reopens_and_rejects_foreign_data','elytra_equips_empty_chest_slot_not_inventory_and_preserves_wear_in_save','phantom_natural_salva_bando_ferido_e_saque_apos_trocar_dimensao')
           foreach($case in $cases){
             $rows=@(cargo test --locked --lib --features $testFeatures $case -- --nocapture 2>&1)
             $code=$LASTEXITCODE
             $rows|Write-Output
             if($code -ne 0 -or -not(($rows -join "`n") -match 'test result: ok\. [1-9][0-9]* passed; 0 failed')){throw "Falhou: $case"}
           }
-          Write-Output 'G38_COMBINED_GATE_OK observer=1 masmorra=1 stronghold=1 approvals=4'
+          Write-Output 'G38_COMBINED_GATE_OK observer=1 masmorra=1 stronghold=1 frame=1 jukebox=1 approvals=4'
+      - name: App real — descoberta local Java 1.21.8 e disco (somente metadados sintéticos)
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')
+          $env:CARGO_PROFILE_DEV_DEBUG='0';$env:CARGO_PROFILE_DEV_OPT_LEVEL='1'
+          cargo build --locked --features "$features,qa-jukebox-local-discovery" --example dot_qa_jukebox_local_discovery
+          if($LASTEXITCODE -ne 0){throw 'Build de descoberta local falhou'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python qa/visual-b/testa-jukebox-local-discovery.py --exe "target/debug/examples/dot_qa_jukebox_local_discovery$ext")
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'JUKEBOX_LOCAL_DISCOVERY_MATRIX_OK cases=3 explicit_root=1 explicit_pin=1 prior_hash_pin=1 tampered_pin_refused=1 original_files_unchanged=1 explicit_off=2 opaque_only=1')){throw 'Matriz local falhou'}
       - name: Sem feature masmorra — footprint e avanço legados
         shell: pwsh
         working-directory: jogo

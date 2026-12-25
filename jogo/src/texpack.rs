@@ -1123,6 +1123,65 @@ pub(crate) fn java_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// A referência explícita do launcher, quando fica no layout Java
+/// versions/<versão>/<versão>.jar, também identifica a raiz dos dados
+/// e objetos de áudio. Não procura fora dessa instalação.
+pub(crate) fn java_root_for_pin(path:&Path)->Option<PathBuf>{
+    if !path.is_absolute()||!path.is_file(){return None;}
+    let version=path.parent()?;
+    let versions=version.parent()?;
+    if versions.file_name()?.to_str()?!="versions"||path.extension()?.to_str()?!="jar"
+        ||path.file_stem()?!=version.file_name()?{return None;}
+    Some(versions.parent()?.to_owned())
+}
+
+/// Reutiliza somente os pins locais já produzidos pelo launcher oficial
+/// da bancada A/B. Não abre diretórios arbitrários ou pesquisa discos.
+/// Arquivo alterado, caminho relativo ou digest inválido são recusados.
+fn read_java_pin(path:&Path)->Option<PathBuf>{
+    if !path.metadata().ok().is_some_and(|m|m.is_file()&&m.len()<=16*1024){return None;}
+    let bytes=std::fs::read(path).ok()?;
+    let json=crate::vanilla_data::parse_json(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?;
+    let jar=PathBuf::from(json.get("path")?.as_str()?);
+    let hash=json.get("sha256")?.as_str()?;
+    if !jar.is_absolute()||jar.extension().is_none_or(|e|e!="jar")
+        ||hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_hexdigit())
+        ||!jar.metadata().ok().is_some_and(|m|m.is_file()&&m.len()<=256*1024*1024){return None;}
+    let bytes=std::fs::read(&jar).ok()?;
+    if !crate::updater::sha256_hex(&bytes).eq_ignore_ascii_case(hash){return None;}
+    Some(jar)
+}
+fn discover_previous_java_pin(dirs:&[PathBuf],profile:Option<&Path>)->Option<PathBuf>{
+    for dir in dirs{
+        if let Some(jar)=read_java_pin(&dir.join("java-local.json")){return Some(jar);}
+    }
+    let mut places:Vec<PathBuf>=dirs.iter().filter_map(|dir|dir.parent().map(Path::to_owned)).collect();
+    if let Some(profile)=profile.filter(|p|p.is_absolute()){places.push(profile.join("Downloads"));}
+    places.sort();places.dedup();
+    for place in places{
+        let mut candidates:Vec<_>=std::fs::read_dir(place).into_iter().flatten().flatten()
+            .filter(|e|e.file_name().to_str().is_some_and(|s|s.starts_with("techcraft-bancada-texturas-ab-java-local-02ac257")))
+            .map(|e|e.path().join("Resultados/referencia-java.json")).collect();
+        candidates.sort();
+        for candidate in candidates.into_iter().take(64){
+            if let Some(jar)=read_java_pin(&candidate){return Some(jar);}
+        }
+    }
+    None
+}
+/// Referência de dados e áudio, sem interferir na escolha do atlas.
+/// Override do processo vence; pin antigo validado só quando ausente.
+pub(crate) fn java_data_reference()->Option<PathBuf>{
+    static REFERENCE:OnceLock<Option<PathBuf>>=OnceLock::new();
+    REFERENCE.get_or_init(||{
+        if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF").filter(|v|!v.is_empty()){
+            return Some(PathBuf::from(path));
+        }
+        let profile=std::env::var_os("USERPROFILE").map(PathBuf::from);
+        discover_previous_java_pin(&nearby_dirs(),profile.as_deref())
+    }).clone()
+}
+
 /// Descoberta legada de pacote explícito ou ao lado do jogo.
 /// A instalação Java só é considerada em `load_preferred`, onde
 /// o conteúdo do JAR pode ser validado antes da escolha.
@@ -1568,7 +1627,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_END_ROD, "block/end_rod"),
     t!(tex::TILE_MAGENTA_GLASS, "block/magenta_stained_glass"),
     t!(tex::TILE_FINAL_FRAME, "block/end_portal_frame_side"),
-    t2!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye", "block/end_portal_frame_top"),
+    // A textura do encaixe e a do olho são materiais distintos. Um
+    // alias aqui faria o resolvedor JSON escolher a camada do olho
+    // também no topo das molduras vazias.
+    t!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye"),
     t2!(tex::TILE_FINAL_PORTAL, "entity/end_portal", "block/end_portal"),
     t!(tex::TILE_CRYSTAL, "item/end_crystal"),
     t!(tex::TILE_CHORUS_STEM, "block/chorus_plant"),
@@ -5213,7 +5275,7 @@ fn lingering_local_bottle_particle_frames_and_atlas(){
 }
 
 #[cfg(test)]
-mod end_portal_starfield_tests {
+pub(crate) mod end_portal_starfield_tests {
     use super::*;
 
     /// Folha de estrelas sintética (sem asset de terceiros): fundo
@@ -5267,6 +5329,93 @@ mod end_portal_starfield_tests {
         chunk(&mut out, b"IDAT", &idat);
         chunk(&mut out, b"IEND", &[]);
         out
+    }
+
+    // Synthetic opaque colors and independently specified boxes exercise
+    // the actual local PNG/JSON readers, not an external resource pack.
+    pub(crate) fn end_frame_fixture(root:&std::path::Path) {
+        let write=|path:&str,bytes:&[u8]| {
+            let p=root.join(path);std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p,bytes).unwrap();
+        };
+        for (path,color) in [
+            ("block/end_portal_frame_side",[215,30,50,255]),
+            ("block/end_portal_frame_top",[40,185,70,255]),
+            ("block/end_portal_frame_eye",[235,215,40,255]),
+            ("block/end_stone",[60,70,200,255]),
+            ("item/ender_eye",[160,10,170,255]),
+        ] {
+            let image=Image{width:16,height:16,rgba:color.repeat(16*16)};
+            write(&texture_rel(path),&png_bytes(&image));
+        }
+        write(&texture_rel("entity/end_portal"),&png_bytes(&synthetic_stars(64)));
+        write("assets/minecraft/lang/pt_br.json",r#"{"block.minecraft.end_portal_frame":"Moldura sintetica"}"#.as_bytes());
+        write("assets/minecraft/blockstates/end_portal_frame.json",br#"{"variants":{"eye=false,facing=south":{"model":"minecraft:block/end_portal_frame"},"eye=true,facing=south":{"model":"minecraft:block/end_portal_frame_filled"}}}"#);
+        let base=r##"{"from":[0,0,0],"to":[16,13,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}}"##;
+        let insert=r##"{"from":[4,13,4],"to":[12,16,12],"faces":{"up":{"texture":"#eye"},"north":{"texture":"#eye"},"south":{"texture":"#eye"},"west":{"texture":"#eye"},"east":{"texture":"#eye"}}}"##;
+        let textures=r##"{"top":"minecraft:block/end_portal_frame_top","bottom":"minecraft:block/end_stone","side":"minecraft:block/end_portal_frame_side","eye":"minecraft:block/end_portal_frame_eye"}"##;
+        for (name,elements) in [("end_portal_frame",base.to_owned()),("end_portal_frame_filled",format!("{base},{insert}"))] {
+            let json=format!(r#"{{"textures":{textures},"elements":[{elements}]}}"#);
+            write(&format!("assets/minecraft/models/block/{name}.json"),json.as_bytes());
+        }
+        write("assets/minecraft/models/item/end_portal_frame.json",br#"{"parent":"minecraft:block/end_portal_frame"}"#);
+    }
+
+    #[test]
+    fn end_frame_local_art_and_actual_world_mesh() {
+        use crate::{block::{BlockRegistry,FINAL_FRAME,FINAL_FRAME_EYE,AIR},chunk::{Chunk,ChunkPos},meshing::mesh_chunk_with_models};
+        let root=std::env::temp_dir().join(format!("tc-end-frame-art-{}",std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let _clean=Cleanup(root.clone());
+        end_frame_fixture(&root);
+        let pack=load_from_path(&root).unwrap();
+        let data=crate::vanilla_data::load_from_path(&root).unwrap();
+        assert_eq!(tile_for_texture_path("block/end_portal_frame_top"),Some(tex::TILE_END_PORTAL_FRAME_TOP));
+        assert_eq!(tile_for_texture_path("block/end_portal_frame_side"),Some(tex::TILE_FINAL_FRAME));
+        assert_eq!(tile_for_texture_path("block/end_portal_frame_eye"),Some(tex::TILE_FINAL_FRAME_EYE));
+        assert_eq!(tile_for_texture_path("block/end_stone"),Some(tex::TILE_VOID_STONE));
+        let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+        let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
+        for (id,color) in [(tex::TILE_FINAL_FRAME,[215,30,50,255]),
+            (tex::TILE_END_PORTAL_FRAME_TOP,[40,185,70,255]),
+            (tex::TILE_FINAL_FRAME_EYE,[235,215,40,255]),(tex::TILE_VOID_STONE,[60,70,200,255])] {
+            assert!(atlas[id as usize*n..(id as usize+1)*n].chunks_exact(4).all(|p|p==color));
+        }
+        let star=pack.tile(tex::TILE_FINAL_PORTAL).unwrap();
+        assert_eq!(star,&compose_end_portal_tile(&synthetic_stars(64),None));
+        assert!(star.rgba.chunks_exact(4).all(|px|px[3]==255));
+        let registry=BlockRegistry::new();
+        for (id,has_eye) in [(FINAL_FRAME,false),(FINAL_FRAME_EYE,true)] {
+            assert!(data.models.has_model(id), "fixture should load local world model");
+            let mut ch=Chunk::new(ChunkPos::new(0,0));ch.set(2,16,2,id);
+            for models in [Some(&data.models),None] {
+                let mesh=mesh_chunk_with_models(&ch,&registry,|_|AIR,|_|(15,0),models);
+                assert!(mesh.transparent_vertices.is_empty());
+                assert!(!mesh.vertices.is_empty());
+                let mut top=0;let mut sides=0;let mut bottom=0;let mut insert=0;
+                for q in mesh.vertices.chunks_exact(4) {
+                    let tile=q[0].tile as u16;let normal=q[0].normal;
+                    assert!(q.iter().all(|v|v.tile as u16==tile && v.color[3]==1.0));
+                    match tile {
+                        tex::TILE_END_PORTAL_FRAME_TOP=>{assert_eq!(normal,[0.,1.,0.]);assert!(q.iter().all(|v|v.position[1]==16.+13./16.));top+=1;}
+                        tex::TILE_FINAL_FRAME=>{assert_eq!(normal[1],0.);assert!(q.iter().all(|v|v.position[1]<=16.+13./16.));sides+=1;}
+                        tex::TILE_VOID_STONE=>{assert_eq!(normal,[0.,-1.,0.]);bottom+=1;}
+                        tex::TILE_FINAL_FRAME_EYE=>{assert!(has_eye);assert!(normal[1]>=0.);assert!(q.iter().all(|v| (2.25..=2.75).contains(&v.position[0])&&(2.25..=2.75).contains(&v.position[2])&&((16.+13./16.)..=17.).contains(&v.position[1])));insert+=1;}
+                        x=>panic!("frame sampled foreign tile {x}"),
+                    }
+                }
+                assert_eq!((top,sides,bottom,insert),(1,4,1,if has_eye{5}else{0}));
+            }
+        }
+        assert!(pack.inventory_model_sprite("moldura do portal final").is_some());
+        assert!(pack.creative_model_sprite("moldura do portal final").is_some());
+        // A partial pack missing the insert must not alias the base top to its tile.
+        std::fs::remove_file(root.join(texture_rel("block/end_portal_frame_eye"))).unwrap();
+        let partial=load_from_path(&root).unwrap();
+        assert!(partial.tile(tex::TILE_FINAL_FRAME_EYE).is_none());
+        assert_eq!(partial.tile(tex::TILE_END_PORTAL_FRAME_TOP).unwrap().pixel(0,0),[40,185,70,255]);
+        println!("END_FRAME_ART_OK local_models=2 fallback=2 sides=4 top=1 bottom=1 eye=5 inventory=1 creative=1 missing_eye_disjoint=1 starfield_exact=1");
     }
 
     #[test]

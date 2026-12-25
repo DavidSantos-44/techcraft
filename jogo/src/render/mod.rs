@@ -206,6 +206,8 @@ mod campfires_ui;
 mod cod_ui;
 #[cfg(feature="experimental-jukebox")]
 mod jukebox_ui;
+#[cfg(feature="qa-jukebox-local-discovery")]
+pub use jukebox_ui::local_discovery_probe;
 
 #[cfg(feature="experimental-beacon-parity")]
 mod beacon_session_ui;
@@ -16071,12 +16073,14 @@ fn push_dropped_item_bounded(
         static GATE: OnceLock<Mesh> = OnceLock::new();
         static FENCE: OnceLock<Mesh> = OnceLock::new();
         static WALL: OnceLock<Mesh> = OnceLock::new();
+        static END_FRAME: OnceLock<Mesh> = OnceLock::new();
         let fallback = match placed {
             WOOD_STAIRS => Some(&WOOD),
             STONE_STAIRS => Some(&STONE),
             FENCE_GATE_CLOSED => Some(&GATE),
             OAK_FENCE => Some(&FENCE),
             COBBLESTONE_WALL => Some(&WALL),
+            crate::block::FINAL_FRAME => Some(&END_FRAME),
             _ => None,
         };
         if let Some(cache) = fallback {
@@ -18849,6 +18853,55 @@ mod tests_entrada_end_real {
         let d = target - p.eye();
         p.yaw = (-d.x).atan2(-d.z);
         p.pitch = d.y.atan2((d.x * d.x + d.z * d.z).sqrt());
+    }
+
+    #[test]
+    fn end_frame_real_app_click_mesh_and_inventory_drop(){
+        use crate::{block::AIR,texpack::end_portal_starfield_tests::end_frame_fixture,texture as t};
+        let root=std::env::temp_dir().join(format!("tc-end-frame-app-{}",std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let _guard=Cleanup(root.clone());end_frame_fixture(&root);
+        let local=crate::vanilla_data::load_from_path(&root).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(91);app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.survival.mode=GameMode::Survival;
+        let center=IVec3::new(8,148,8);let p=IVec3::new(8,150,6);
+        for at in final_frame_positions(center){app.world.set_block_quiet(at,FINAL_FRAME);}
+        app.player=Player::new(Vec3::new(8.5,150.,8.5));
+        aim(&mut app.player,center_of(p));
+        let assert_mesh=|a:&App,expected:usize|{
+            let cp=ChunkPos::from_world(p.x,p.z);
+            for models in [Some(&local.models),None] {
+                let mesh=crate::meshing::mesh_chunk_with_models(
+                    a.world.chunk(cp).unwrap(),&a.world.registry,|q|a.world.get_block(q),|q|a.world.get_light(q),models);
+                let count=|tile|mesh.vertices.iter().filter(|v|v.tile==u32::from(tile)).count();
+                assert_eq!(count(t::TILE_FINAL_FRAME_EYE),expected);
+                assert_eq!(count(t::TILE_END_PORTAL_FRAME_TOP),12*4);
+                assert_eq!(count(t::TILE_FINAL_PORTAL),0);
+            }
+        };
+        assert_mesh(&app,0);
+        assert_eq!(raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap().block,p);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_EYE_OF_ENDER,1));
+        app.survival.inventory.selected=0;app.use_right(true);
+        assert_eq!(app.world.get_block(p),FINAL_FRAME_EYE);
+        assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER),0);
+        assert_eq!(final_portal_eye_count(&app.world,center),1);
+        assert!(final_portal_cells(center).iter().all(|&at|app.world.get_block(at)==AIR));
+        assert_mesh(&app,5*4);
+        for models in [Some(&local.models),None] {
+            let mut verts=Vec::new();
+            push_dropped_item(&mut verts,app.items.get(crate::item::ITEM_FINAL_FRAME),&app.world.registry,models,Vec3::ZERO,0.,[1.,1.]);
+            assert_eq!(verts.len(),36);
+            let count=|tile|verts.iter().filter(|v|v.tile==u32::from(tile)).count();
+            assert_eq!(count(t::TILE_FINAL_FRAME),24);
+            assert_eq!(count(t::TILE_END_PORTAL_FRAME_TOP),6);
+            assert_eq!(count(t::TILE_VOID_STONE),6);
+            assert_eq!(count(t::TILE_FINAL_FRAME_EYE),0);
+            assert!(verts.iter().all(|v|v.position[1]<=((13./16.-0.5)*0.28)+1e-6));
+        }
+        println!("END_FRAME_APP_MESH_OK click=1 debit=1 rims=12 eye_vertices=20 drop_quads=6 local=1 fallback=1 portal_unchanged=1");
     }
 
     #[test]
@@ -23819,6 +23872,36 @@ fn geral_abelhas_coleta_e_cria_mesmo_save() {
 mod sheep_color_app_tests {
     use super::*;
     use crate::{dye_palette::DyeColor as C, item::{ITEM_DIAMOND_SWORD, ITEM_SHEARS}};
+    #[cfg(feature="experimental-jukebox")]
+    fn read_mixed_game_inner(app:&App,path:&std::path::Path,expected:u32)->Vec<u8>{
+        let bytes=std::fs::read(path).unwrap();
+        // A região real pode ter masmorra registrada. Provar o envelope
+        // MSR1 e todos os registros nativos antes de inspecionar versões
+        // internas legadas (V67, V70, V63/V76).
+        #[cfg(not(feature="qa-masmorra"))]
+        let _=app;
+        #[cfg(feature="qa-masmorra")]
+        let bytes=if app.world.masmorra.perfil||!app.world.masmorra.geradores.is_empty()
+            ||!app.world.masmorra.peixes.is_empty()||!app.world.masmorra.registros.is_empty(){
+            assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"MSR1")));
+            let loaded=save::load_game(path).expect("MSR1 native mixed decode");
+            assert_eq!(loaded.world.masmorra.geradores,app.world.masmorra.geradores);
+            assert_eq!(loaded.world.masmorra.peixes,app.world.masmorra.peixes);
+            assert_eq!(loaded.world.masmorra.registros,app.world.masmorra.registros);
+            let end=bytes.len().checked_sub(12).expect("MSR1 footer");
+            assert_eq!(crate::texpack::crc32(&bytes[..bytes.len()-4]).to_le_bytes(),bytes[bytes.len()-4..]);
+            let len=u32::from_le_bytes(bytes[end..end+4].try_into().unwrap())as usize;
+            let start=end.checked_sub(len).filter(|&n|n>=8).expect("MSR1 payload");
+            let inner=u32::from_le_bytes(bytes[end+4..end+8].try_into().unwrap());
+            assert_eq!(inner,expected);
+            let mut base=bytes[..start].to_vec();
+            base[4..8].copy_from_slice(&inner.to_le_bytes());
+            base.extend(crate::texpack::crc32(&base).to_le_bytes());
+            base
+        }else{bytes};
+        assert_eq!(save::save_version_of(&bytes),Some(expected));
+        bytes
+    }
     #[test]
     fn sheep_color_app_dye_shear_regrow_reopen_death() {
         let mut app=App::build(AudioEngine::silent_for_test);
@@ -24025,7 +24108,7 @@ mod sheep_color_app_tests {
             for _ in 0..17{app.tick_jukeboxes(0.05);}
             assert_eq!(app.world.jukebox_record(at).unwrap().ticks,17);
             assert!(app.save_game(),"{}",app.error_message);
-            let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(67));
+            let bytes=read_mixed_game_inner(&app,&path,67);
             let split=crate::jukebox_archive::split_game(&bytes).unwrap();
             assert_eq!(save::save_version_of(split.base.as_ref()),Some(63));
             app.load_save_from(&path).unwrap();app.eco=None;
@@ -24152,7 +24235,7 @@ mod sheep_color_app_tests {
             let wolf_id=3011;let mut wolf=Mob::new(MobKind::Wolf,Vec3::new(8.5,171.,8.5),wolf_id);wolf.id=wolf_id;
             app.mobs.push(wolf);
             assert!(app.save_game(),"{}",app.error_message);
-            let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(70));
+            let bytes=read_mixed_game_inner(&app,&path,70);
             let f=bytes.len()-4-12;assert_eq!(&bytes[f+8..f+12],b"DPT1");assert_eq!(u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap()),67);
             let start=f-u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
             let mut inner=bytes[..start].to_vec();inner[4..8].copy_from_slice(&67u32.to_le_bytes());

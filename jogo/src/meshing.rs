@@ -1617,6 +1617,14 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         shape_tint, get, cobre_tile, seam_boxes, if is_water(id) { crate::chunk::river_code(river_columns,[x,y,z]) } else { 0 },
                     );
                 }
+                // Fallback visual da moldura preenchida: base 13/16
+                // já emitida acima, olho central elevado e separado.
+                // Modelos Java locais saem antes por push_model_quads.
+                if id==crate::block::FINAL_FRAME_EYE{
+                    push_shape_box_with_tile(&mut mesh,registry,id,[ox+x,y,oz+z],
+                        [4./16.,13./16.,4./16.],[12./16.,1.,12./16.],
+                        light,shape_tint,get,Some(crate::texture::TILE_FINAL_FRAME_EYE),None,0);
+                }
             }
         }
         }
@@ -2049,6 +2057,10 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
         water_uv_rotation(water_uv_direction(get_local,registry,local,id))
     } else { None };
     for (mut normal, mut corners, axis, sign) in faces {
+        // O fundo do olho está encostado no topo da base, não é uma
+        // face visível. Evita quads coplanares na junção das duas peças.
+        if id==crate::block::FINAL_FRAME_EYE && tile_override==Some(crate::texture::TILE_FINAL_FRAME_EYE)
+            && axis==1 && sign<0 {continue;}
         if let Some(h) = heights {
             let mut n = local;
             n[axis] += sign;

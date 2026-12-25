@@ -2844,13 +2844,13 @@ impl BlockRegistry {
             .drop(it::ITEM_VOID_STONE, 1, 1));
         // Moldura inquebrável no survival (como no clássico): o olho
         // entra com botão direito; no criativo a paleta coloca vazia.
-        for (name, tile) in [
-            ("moldura do portal final", tex::TILE_FINAL_FRAME),
-            ("moldura do portal final com olho", tex::TILE_FINAL_FRAME_EYE),
-        ] {
+        for name in ["moldura do portal final","moldura do portal final com olho"] {
             add(Def {
                 breakable: false,
-                ..custom(name, [0.28, 0.52, 0.48], tile, true)
+                // A base é igual nos dois estados; o olho é apenas o
+                // encaixe elevado, nunca o material da lateral.
+                tiles: [tex::TILE_END_PORTAL_FRAME_TOP,tex::TILE_FINAL_FRAME,tex::TILE_VOID_STONE],
+                ..custom(name, [0.28, 0.52, 0.48], tex::TILE_FINAL_FRAME, true)
             }
             .hardness(-1.0));
         }

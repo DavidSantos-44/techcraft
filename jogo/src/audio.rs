@@ -1483,6 +1483,11 @@ impl AudioEngine {
     pub fn set_local_record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
         self.mixer.lock().map(|mut m|m.record_gain(key,gain)).unwrap_or(false)
     }
+    #[cfg(feature="experimental-jukebox-audio")]
+    pub(crate) fn set_local_record_gain_state(&mut self,key:RecordKey,gain:[f32;2])->Option<crate::music_stream::StreamState>{
+        let mut mixer=self.mixer.lock().ok()?;
+        mixer.record_gain(key,gain).then(||mixer.record_state(key).cloned()).flatten()
+    }
     pub fn pause_local_records(&mut self,paused:bool){
         if let Ok(mut m)=self.mixer.lock(){m.pause_records(paused);}
     }
