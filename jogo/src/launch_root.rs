@@ -1447,6 +1447,9 @@ fn geral40_perf_companion_identity(){perf_companion_identity(40);}
 #[cfg(test)]
 #[test]
 fn geral41_perf_companion_identity(){perf_companion_identity(41);}
+#[cfg(test)]
+#[test]
+fn geral42_perf_companion_identity(){perf_companion_identity(42);}
 
 #[cfg(test)]
 fn perf_companion_identity(version:u16){
@@ -1535,7 +1538,8 @@ fn perf_companion_identity(version:u16){
         assert_eq!(binding.is_ok_and(|x|!x.golem_creation&&!x.grindstone_room&&!x.mesh_bitset&&!x.connectivity_map),perf_ok);
         set(&mut base,MAP_CACHE_FLAG,"1".into());set(&mut base,MAP_CACHE_ROOT,b.as_os_str().into());
         assert_eq!(select(&perf,&b,&base).is_ok_and(|x|x.connectivity_map&&!x.golem_creation&&!x.grindstone_room),perf_ok);
-        write(42,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
+        // G42 is now explicitly supported; the next unknown version remains refused.
+        write(43,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
         println!("G39_SHARED_CAPS_OK golem=1 grindstone=1 perf_isolated=1 future_version_refused=1");
     }
     // Missing companion declaration cannot fall through to old ordinary identity.

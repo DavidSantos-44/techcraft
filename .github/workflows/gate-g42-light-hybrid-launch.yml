@@ -54,6 +54,9 @@ jobs:
           $o=@(cargo +stable test --locked --no-default-features --features qa-g38-perf-companion --lib geral41_perf_companion_identity -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$o|Write-Output
           if($status -ne 0 -or -not($o -cmatch 'G41_PERF_IDENTITY_OK companion=1')){throw 'Legacy K identity'}
+          $o=@(cargo +stable test --locked --no-default-features --features qa-g38-perf-companion --lib geral42_perf_companion_identity -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G42_PERF_IDENTITY_OK companion=1')){throw 'G42 K identity'}
       - name: H dedicated scope and scripted exact native App source edits
         run: |
           $f=$env:APP_FEATURES+',qa-light-hybrid-runtime'
