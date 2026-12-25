@@ -9,7 +9,7 @@ pub const RGBA_BYTES:usize=PIXELS*4;
 pub enum RgbaError { MissingMap, WrongOutputSize, UnknownColor(u8) }
 fn rgb(id:u8)->Option<u32>{Some(match id{
     0|62|63=>0, // 62/63 are unassigned in the Java palette, fall back to NONE.
-    1=>0x7FB238,2=>0xF7E9A3,7=>0x007C00,10=>0x976D4D,11=>0x707070,12=>0x4040FF,13=>0x8F7748,34=>0x815631,
+    1=>0x7FB238,2=>0xF7E9A3,5=>0xA0A0FF,7=>0x007C00,8=>0xFFFFFF,9=>0xA4A8B8,10=>0x976D4D,11=>0x707070,12=>0x4040FF,13=>0x8F7748,15=>0xD87F33,26=>0x664C33,28=>0x993333,34=>0x815631,59=>0x646464,
     _=>return None,
 })}
 /// Java's packed palette decoder masks to a byte, then produces ABGR
@@ -40,15 +40,15 @@ mod tests{
     use super::*;use crate::dimension::Dimension;
     #[test]
     fn cartography_raster_rgba_integer_channels_and_host_order(){
-        // Independently written witnesses for all eight audited non-NONE
+        // Independently written witnesses for all fifteen audited non-NONE
         // base codes; highest brightness must preserve each RGB exactly.
-        let expected=[(1,[127,178,56,255]),(2,[247,233,163,255]),(7,[0,124,0,255]),(10,[151,109,77,255]),(11,[112,112,112,255]),(12,[64,64,255,255]),(13,[143,119,72,255]),(34,[129,86,49,255])];
+        let expected=[(1,[127,178,56,255]),(2,[247,233,163,255]),(5,[160,160,255,255]),(7,[0,124,0,255]),(8,[255,255,255,255]),(9,[164,168,184,255]),(10,[151,109,77,255]),(11,[112,112,112,255]),(12,[64,64,255,255]),(13,[143,119,72,255]),(15,[216,127,51,255]),(26,[102,76,51,255]),(28,[153,51,51,255]),(34,[129,86,49,255]),(59,[100,100,100,255])];
         for (id,rgba) in expected{assert_eq!(packed_abgr(id*4+2).unwrap().to_le_bytes(),rgba);for (shade,m) in [(0,180u16),(1,220),(3,135)]{let expected=[(u16::from(rgba[0])*m/255)as u8,(u16::from(rgba[1])*m/255)as u8,(u16::from(rgba[2])*m/255)as u8,255];assert_eq!(packed_abgr(id*4+shade).unwrap().to_le_bytes(),expected);}}
         assert_eq!(packed_abgr(1*4+2),Ok(0xff38b27f));assert_eq!(packed_abgr(12*4),Ok(0xffb42d2d));
         for (packed,expected) in [(4,[89,125,39,255]),(5,[109,153,48,255]),(7,[67,94,29,255]),(44,[79,79,79,255]),(45,[96,96,96,255]),(46,[112,112,112,255]),(47,[59,59,59,255]),(48,[45,45,180,255]),(49,[55,55,220,255]),(51,[33,33,135,255]),(137,[111,74,42,255])]{assert_eq!(packed_abgr(packed).unwrap().to_le_bytes(),expected);}
         for id in [0,62,63]{for shade in 0..4{assert_eq!(packed_abgr(id*4+shade),Ok(0));}}
         for id in 0..64{if rgb(id).is_none(){for shade in 0..4{assert_eq!(packed_abgr(id*4+shade),Err(RgbaError::UnknownColor(id)));}}}
-        println!("CARTOGRAPHY_RGBA_COLOR_OK base_ids=8 brightness_each=4 transparent=12 endian=2 factual_vectors=11 unknown_refused=212");
+        println!("CARTOGRAPHY_RGBA_COLOR_OK base_ids=15 brightness_each=4 transparent=12 endian=2 factual_vectors=11 unknown_refused=184");
     }
     #[test]
     fn cartography_raster_rgba_exact_rows_and_refusal_atomic(){

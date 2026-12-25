@@ -57,7 +57,7 @@ impl RasterSteps{
 }
 #[cfg(test)]
 mod tests{
-    use super::*;use crate::{cartography_core::{MapSpec,MapStack,CartographySlots,MaterialStack,Material},chunk::{Chunk,ChunkPos},block::{STONE,SAND,DEEPSLATE},math::IVec3};use std::num::NonZeroU8;
+    use super::*;use crate::{cartography_core::{MapSpec,MapStack,CartographySlots,MaterialStack,Material},chunk::{Chunk,ChunkPos},block::{STONE,SAND,BlockId},math::IVec3};use std::num::NonZeroU8;
     fn spec()->MapSpec{MapSpec::from_position(0.,0.,Dimension::Overworld,4).unwrap()}
     fn tile(w:&mut World,x:i32,z:i32,height:i32,id:crate::block::BlockId){let (wx,wz)=numeric::sample_origin(spec(),x,z).unwrap();let mut c=Chunk::new(ChunkPos::from_world(wx,wz));for dx in 0..16{for dz in 0..16{c.set(dx,height,dz,id);}}w.insert_chunk(c);}
     fn cursor(x:i32,z:i32)->(f64,f64){let (a,b)=numeric::sample_origin(spec(),x,z).unwrap();(f64::from(a),f64::from(b))}
@@ -82,7 +82,7 @@ mod tests{
     #[test]
     fn cartography_raster_tick_zminus_one_hole_unknown_and_locked(){
         let mut w=World::new(9);tile(&mut w,65,-1,100,STONE);tile(&mut w,65,0,100,STONE);tile(&mut w,65,2,100,SAND);
-        tile(&mut w,66,0,100,STONE);tile(&mut w,66,1,101,DEEPSLATE);
+        tile(&mut w,66,0,100,STONE);tile(&mut w,66,1,101,BlockId(65000));
         let (px,pz)=cursor(64,0);let mut maps=MapStore::default();let id=maps.create(spec()).unwrap();let mut steps=RasterSteps::default();
         let r=steps.tick(&mut maps,id,&w,px,pz,true,true).unwrap();assert_eq!(r.changed,2);assert_eq!(r.unresolved_columns,1);assert_eq!(maps.get(id).unwrap().color(65,0),Some(45));assert_eq!(maps.get(id).unwrap().color(65,2),Some(9));assert_eq!(maps.get(id).unwrap().color(66,0),Some(0));
         assert_eq!(maps.get(id).unwrap().color(65,1),Some(0));
