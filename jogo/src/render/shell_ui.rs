@@ -794,7 +794,7 @@ impl App {
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
         #[cfg(all(test,feature="qa-cartography-item-carrier"))]
-        if self.cartography_test.is_some(){self.show_error("MAPA QA","Bancada descartável não abre/cria outros mundos.".into(),ShellScreen::Worlds);return;}
+        if self.cartography_test.as_ref().is_some_and(|s|!s.allows_open(self,&entry.save_path)){self.show_error("MAPA QA","Bancada descartável não abre outros mundos.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,&entry.save_path)){self.show_error("MUNDO NÃO AUTORIZADO","Use somente Estante QA neste processo.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-stonecutter-runtime")]

@@ -11180,7 +11180,9 @@ impl App {
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
         #[cfg(all(test,feature="qa-cartography-item-carrier"))]
-        if self.cartography_test.is_some(){self.show_error("MAPA QA","Carrier runtime ainda não aprovado; save recusado sem alteração.".into(),ShellScreen::Paused);return false;}
+        if self.cartography_test.as_ref().is_some_and(|s|new_city.is_some()||!s.save_preflight(self)){
+            self.show_error("MAPA QA","Carrier bloqueado ou escopo inválido; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11217,7 +11219,9 @@ impl App {
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
         #[cfg(all(test,feature="qa-cartography-item-carrier"))]
-        if self.cartography_test.is_some(){self.show_error("MAPA QA","Carrier runtime ainda não aprovado; save recusado sem alteração.".into(),ShellScreen::Paused);return false;}
+        if self.cartography_test.as_ref().is_some_and(|s|new_city.is_some()||!s.save_preflight(self)){
+            self.show_error("MAPA QA","Carrier bloqueado ou escopo inválido; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11286,7 +11290,15 @@ impl App {
                 ShellScreen::Paused);
             return false;
         }
-        if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        let map_projection=match self.cartography_test.as_ref().map(|s|s.projection(self)).transpose(){
+            Ok(p)=>p,Err(e)=>{self.show_error("MAPA QA",format!("Projection refused: {e}; arquivo anterior mantido."),ShellScreen::Paused);return false;}
+        };
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        let live_drops=map_projection.as_ref().map_or(self.drops.as_slice(),|p|p.ordinary_drops.as_slice());
+        #[cfg(not(all(test,feature="qa-cartography-item-carrier")))]
+        let live_drops=&self.drops;
+        if let Err(error) = self.world.set_drop_records(live_drops, &self.items)
             .and_then(|()| self.world.set_orb_records(&self.orbs))
             .and_then(|()| {
                 for dim in &mut self.inactive {
@@ -11429,9 +11441,19 @@ impl App {
             self.spawn,
             self.survival.clone(),
         );
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if map_projection.as_ref().is_some_and(|p|!p.matches_live(&player,&self.chests,&self.drops)){
+            self.show_error("MAPA QA","Live projection changed during native save; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        let player=map_projection.as_ref().map_or(player.clone(),|p|p.player.clone());
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        let ordinary_chests=map_projection.as_ref().map_or(&self.chests,|p|&p.chests);
+        #[cfg(not(all(test,feature="qa-cartography-item-carrier")))]
+        let ordinary_chests=&self.chests;
         let extras = save::SaveExtras {
             furnaces: &self.furnaces,
-            chests: &self.chests,
+            chests: ordinary_chests,
             button_timers: self.redstone.button_timers(),
             enchanting: &self.enchanting,
             anvils: &self.anvils,
@@ -11487,6 +11509,18 @@ impl App {
                 }
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
+        }
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if let Some(projection)=map_projection.as_ref(){
+            let result=(||->Result<String,String>{
+                let session=self.cartography_test.as_ref().ok_or("Map session absent")?;
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                session.persist_native(&save_path,&bytes,projection,&self.items)
+            })();
+            return match result{
+                Ok(sha)=>{self.cartography_test.as_mut().unwrap().committed(sha);true},
+                Err(e)=>{self.show_error("MAPA QA",format!("{e}; arquivo anterior mantido."),ShellScreen::Paused);false}
+            };
         }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if let Some(state)=self.world.qa_shelf.as_ref(){
@@ -11678,7 +11712,19 @@ impl App {
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
         #[cfg(all(test,feature="qa-cartography-item-carrier"))]
-        if self.cartography_test.is_some(){return Err("Mapa QA: troca/reabertura recusada antes de carrier runtime".into());}
+        let mut map_loaded_state=None;
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        let map_loaded=if let Some(session)=self.cartography_test.as_ref(){
+            if root.is_some()||shulker.is_some()||phantom_root.is_some(){return Err("Map QA other scopes refused".into());}
+            let loaded=session.load_app(self,path)?;
+            map_loaded_state=Some((loaded.maps,loaded.live_drops));
+            Some(Ok((None,None,loaded.game)))
+        }else{
+            if path.parent().is_some_and(|p|p.join("qa-map-persist-world.txt").exists()){return Err("Map QA persistence requires exact test room scope".into());}
+            None
+        };
+        #[cfg(not(all(test,feature="qa-cartography-item-carrier")))]
+        let map_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
         #[cfg(feature="qa-recovery-compass-runtime")]
         if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
@@ -11752,7 +11798,7 @@ impl App {
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
-        let loaded=if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        let loaded=if let Some(r)=map_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -12110,6 +12156,11 @@ impl App {
                     }
                 }
                 self.drops = self.world.take_drop_records();
+                #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+                if let Some((maps,live_drops))=map_loaded_state.take(){
+                    self.drops=live_drops;
+                    self.cartography_test.as_mut().expect("authenticated map load").restore_map_state(maps);
+                }
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;

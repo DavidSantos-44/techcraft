@@ -14,6 +14,25 @@ const MAX_ROWS:usize=1024;
 const MARK:IVec3=IVec3::new(1,149,1);
 const CHEST_AT:IVec3=IVec3::new(5,150,5);
 const SCOPE_MARK:&[u8]=b"TECHCRAFT MCQ1 DISPOSABLE TEST ONLY\n";
+pub(crate) const APP_SEED:u64=434302;
+pub(crate) const APP_SLUG:&str="qa-map-persist";
+pub(crate) const APP_ROOT_MARK:&[u8]=b"TECHCRAFT MCQ1 APP DISPOSABLE ROOT 1\n";
+pub(crate) const APP_WORLD_MARK:&[u8]=b"TECHCRAFT MCQ1 APP DISPOSABLE ROOM 1\nseed=434302\n";
+pub(crate) const APP_CHEST:IVec3=IVec3::new(6,150,5);
+pub(crate) const APP_MARK:[(IVec3,crate::block::BlockId);3]=[
+    (IVec3::new(1,149,1),crate::block::STONE),
+    (IVec3::new(2,149,1),crate::block::SAND),
+    (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum Scope{Technical,App}
+impl Scope{
+    fn seed(self)->u64{match self{Self::Technical=>SEED,Self::App=>APP_SEED}}
+    fn world(self,w:&World)->bool{match self{Self::Technical=>scope(w),Self::App=>app_world_scope(w)}}
+}
+pub(crate) fn app_world_scope(w:&World)->bool{
+    w.seed==APP_SEED&&w.dimension==Dimension::Overworld&&APP_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
+}
+
 fn invalid()->SaveError{SaveError::CorruptChunk}
 fn scope(world:&World)->bool{
     world.seed==SEED&&world.dimension==Dimension::Overworld&&world.is_resident(MARK)&&world.get_block(MARK)==crate::block::GOLD_BLOCK
@@ -93,10 +112,10 @@ fn destination(g:&mut SaveGame,key:Key)->Option<&mut Option<ItemStack>>{
         _=>None,
     }
 }
-fn validate(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registry:&ItemRegistry,ids:MapItemIds)->Result<(SaveGame,Vec<DroppedItem>),SaveError>{
+fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registry:&ItemRegistry,ids:MapItemIds,expected:Scope)->Result<(SaveGame,Vec<DroppedItem>),SaveError>{
     if native.len()>MAX_FILE||!native.starts_with(b"DVXL")||rows.len()>MAX_ROWS||total_drops>DROP_ARCHIVE_LIMIT{return Err(invalid());}
     let mut g=game_from_bytes(native)?;
-    if g.base_seed!=SEED||!scope(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
+    if g.base_seed!=expected.seed()||!expected.world(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
     let mut private_drops=BTreeMap::new();
     for(&key,row) in rows{
         canonical_map(row.stack,maps,registry,ids)?;
@@ -142,11 +161,15 @@ fn frame(native:&[u8],store:&[u8],keys:&[u8],raw:&[u8],n:usize,nrows:usize,total
     let sum=crc32(&b);b.extend(sum.to_le_bytes());if b.len()>MAX_FILE{return Err(invalid());}Ok(b)
 }
 fn encode(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
-    validate(native,maps,rows,total,registry,ids)?;
+    encode_for(native,maps,rows,total,registry,ids,Scope::Technical)
+}
+fn encode_for(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<Vec<u8>,SaveError>{
+    validate_for(native,maps,rows,total,registry,ids,scope)?;
     let m=maps.encode();let(keys,raw)=row_bytes(rows,maps,registry,ids)?;
     frame(native,&m,&keys,&raw,rows.len(),rows.len(),total)
 }
-fn decode(b:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<Loaded,SaveError>{
+fn decode(b:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<Loaded,SaveError>{decode_for(b,registry,ids,Scope::Technical)}
+fn decode_for(b:&[u8],registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<Loaded,SaveError>{
     if b.len()<HEAD+4||b.len()>MAX_FILE{return Err(invalid());}
     let(body,tail)=b.split_at(b.len()-4);if crc32(body).to_le_bytes()!=tail{return Err(SaveError::ChecksumMismatch);}
     let mut r=Reader{data:body,at:0};if r.take(4)?!=MAGIC{return Err(SaveError::BadMagic);}
@@ -173,8 +196,8 @@ fn decode(b:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<Loaded,SaveErro
         if rows.insert(key,Row{stack,drop}).is_some(){return Err(invalid());}
     }
     if r.at!=raw.len(){return Err(invalid());}
-    let(game,live_drops)=validate(native,&maps,&rows,total,registry,ids)?;
-    if encode(native,&maps,&rows,total,registry,ids)?.as_slice()!=b{return Err(invalid());}
+    let(game,live_drops)=validate_for(native,&maps,&rows,total,registry,ids,scope)?;
+    if encode_for(native,&maps,&rows,total,registry,ids,scope)?.as_slice()!=b{return Err(invalid());}
     Ok(Loaded{native:native.to_vec(),game,maps,live_drops,rows,total_drops:total})
 }
 
@@ -183,12 +206,36 @@ fn decode(b:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<Loaded,SaveErro
 /// Guard removes the temporary ordinary archive even if encoding fails.
 struct DropProjection<'a>(&'a mut World);
 impl Drop for DropProjection<'_>{fn drop(&mut self){self.0.take_drop_records();}}
-fn snapshot(world:&mut World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
-    if !scope(world)||!world.drop_records().is_empty()||live.len()>DROP_ARCHIVE_LIMIT{return Err(invalid());}
-    let normal=ItemRegistry::new();let mut p=player.clone();let mut chests=chests.clone();let mut rows=Rows::new();
+/// App snapshot projection: only admitted live slots/ground claims removed;
+/// full ordinary App native extras are preserved by its existing writer.
+pub(crate) struct AppProjection{
+    pub(crate) player:PlayerSave,pub(crate) chests:HashMap<IVec3,ChestState>,
+    pub(crate) ordinary_drops:Vec<DroppedItem>,
+    rows:Rows,source_player:PlayerSave,source_chests:HashMap<IVec3,ChestState>,source_drops:Vec<DroppedItem>,
+}
+pub(crate) fn drop_bits_equal(a:&DroppedItem,b:&DroppedItem)->bool{
+    a.stack==b.stack&&[a.pos.x,a.pos.y,a.pos.z,a.vel.x,a.vel.y,a.vel.z,a.age,a.pickup_delay].into_iter()
+        .zip([b.pos.x,b.pos.y,b.pos.z,b.vel.x,b.vel.y,b.vel.z,b.age,b.pickup_delay]).all(|(x,y)|x.to_bits()==y.to_bits())
+}
+impl AppProjection{
+    pub(crate) fn matches_live(&self,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,drops:&[DroppedItem])->bool{
+        &self.source_player==player&&&self.source_chests==chests&&self.source_drops.len()==drops.len()
+            &&self.source_drops.iter().zip(drops).all(|(a,b)|drop_bits_equal(a,b))
+    }
+    pub(crate) fn encode_app(&self,native:&[u8],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+        encode_for(native,maps,&self.rows,self.source_drops.len(),registry,ids,Scope::App)
+    }
+}
+pub(crate) fn project_app(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
+    if !app_world_scope(world){return Err(invalid());}
+    project_claims(world,player,chests,live,maps,registry,ids)
+}
+fn project_claims(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
+    if live.len()>DROP_ARCHIVE_LIMIT{return Err(invalid());}
+    let normal=ItemRegistry::new();let mut p=player.clone();let mut projected_chests=chests.clone();let mut rows=Rows::new();
     for(i,slot)in p.survival.inventory.slots.iter_mut().enumerate(){extract_slot(slot,Key::Inventory(i as u16),&mut rows,maps,registry,ids,&normal)?;}
     extract_slot(p.survival.offhand_slot_mut(),Key::Offhand,&mut rows,maps,registry,ids,&normal)?;
-    for(pos,c)in &mut chests{
+    for(pos,c)in &mut projected_chests{
         for(i,slot)in c.slots.iter_mut().enumerate(){extract_slot(slot,Key::Chest{dim:world.dimension.id(),pos:[pos.x,pos.y,pos.z],slot:i as u8},&mut rows,maps,registry,ids,&normal)?;}
     }
     let mut ordinary=Vec::new();
@@ -198,13 +245,18 @@ fn snapshot(world:&mut World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState
         else{canonical_map(d.stack,maps,registry,ids)?;rows.insert(Key::Drop{dim:world.dimension.id(),row:i as u16},Row{stack:d.stack,drop:Some(d)});}
     }
     if rows.len()>MAX_ROWS{return Err(invalid());}
-    world.set_drop_records(&ordinary,&normal).map_err(|_|invalid())?;
+    Ok(AppProjection{player:p,chests:projected_chests,ordinary_drops:ordinary,rows,source_player:player.clone(),source_chests:chests.clone(),source_drops:live.to_vec()})
+}
+fn snapshot(world:&mut World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+    if !scope(world)||!world.drop_records().is_empty(){return Err(invalid());}
+    let projection=project_claims(world,player,chests,live,maps,registry,ids)?;
+    world.set_drop_records(&projection.ordinary_drops,&ItemRegistry::new()).map_err(|_|invalid())?;
     let guard=DropProjection(world);
     let(furnaces,button_timers,enchanting,anvils)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
-    let extras=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&button_timers,enchanting:&enchanting,anvils:&anvils,
+    let extras=SaveExtras{furnaces:&furnaces,chests:&projection.chests,button_timers:&button_timers,enchanting:&enchanting,anvils:&anvils,
         tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
-    let native=game_to_bytes_extras(guard.0,Some(&p),&extras);
-    encode(&native,maps,&rows,live.len(),registry,ids)
+    let native=game_to_bytes_extras(guard.0,Some(&projection.player),&extras);
+    encode(&native,maps,&projection.rows,live.len(),registry,ids)
 }
 
 fn real(path:&Path,dir:bool)->bool{
@@ -212,38 +264,74 @@ fn real(path:&Path,dir:bool)->bool{
     #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
     !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
 }
+fn marker(path:&Path,expected:&[u8])->bool{
+    real(path,false)&&path.metadata().is_ok_and(|m|m.len()==expected.len()as u64)&&fs::read(path).ok().as_deref()==Some(expected)
+}
+pub(crate) fn app_room_path(root:&Path)->Option<PathBuf>{
+    let worlds=root.join("mundos");let room=worlds.join(APP_SLUG);let file=room.join("mundo.dvxl");
+    if !root.is_absolute()||!real(root,true)||root.canonicalize().ok()?.as_path()!=root||!real(&worlds,true)||!real(&room,true)||!real(&file,false)
+        ||file.canonicalize().ok()?.as_path()!=file||!marker(&root.join("qa-map-persist-root.txt"),APP_ROOT_MARK)
+        ||!marker(&room.join("qa-map-persist-world.txt"),APP_WORLD_MARK){return None;}
+    let entries=fs::read_dir(&worlds).ok()?.collect::<Result<Vec<_>,_>>().ok()?;
+    (entries.len()==1&&entries[0].path()==room).then_some(file)
+}
 /// Test-created root only, never a normal game directory.
-struct Session{root:PathBuf,path:PathBuf,old_hash:String}
+struct Session{root:PathBuf,path:PathBuf,old_hash:String,scope:Scope}
 impl Session{
-    fn path(root:&Path)->Option<PathBuf>{
+    fn path(root:&Path,scope:Scope)->Option<PathBuf>{
+        if scope==Scope::App{return app_room_path(root);}
         let file=root.join("mundo.dvxl");
         if !root.is_absolute()||!real(root,true)||root.canonicalize().ok()?.as_path()!=root||!real(&file,false)
-            ||file.canonicalize().ok()?.as_path()!=file||!real(&root.join("mcq1-test-root.txt"),false)
-            ||fs::read(root.join("mcq1-test-root.txt")).ok().as_deref()!=Some(SCOPE_MARK){return None;}
+            ||file.canonicalize().ok()?.as_path()!=file||!marker(&root.join("mcq1-test-root.txt"),SCOPE_MARK){return None;}
         Some(file)
     }
     fn read(path:&Path)->Result<Vec<u8>,SaveError>{
         if !real(path,false)||fs::metadata(path)?.len()>MAX_FILE as u64{return Err(invalid());}
         let b=fs::read(path)?;if b.len()>MAX_FILE{return Err(invalid());}Ok(b)
     }
-    fn authorize(root:&Path)->Result<Self,SaveError>{let path=Self::path(root).ok_or_else(invalid)?;let old_hash=sha256_hex(&Self::read(&path)?);Ok(Self{root:root.to_path_buf(),path,old_hash})}
+    fn authorize(root:&Path)->Result<Self,SaveError>{Self::authorize_for(root,Scope::Technical)}
+    fn authorize_for(root:&Path,scope:Scope)->Result<Self,SaveError>{
+        let path=Self::path(root,scope).ok_or_else(invalid)?;let old_hash=sha256_hex(&Self::read(&path)?);Ok(Self{root:root.to_path_buf(),path,old_hash,scope})
+    }
     fn persist(&self,bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<(),SaveError>{
         let old=Self::read(&self.path)?;
-        if Self::path(&self.root).as_ref()!=Some(&self.path)||sha256_hex(&old)!=self.old_hash{return Err(invalid());}
-        if old.starts_with(MAGIC){decode(&old,registry,ids)?;}else{
-            let g=game_from_bytes(&old)?;if !scope(&g.world)||!no_private_native(&g,&old){return Err(invalid());}
+        if Self::path(&self.root,self.scope).as_ref()!=Some(&self.path)||sha256_hex(&old)!=self.old_hash{return Err(invalid());}
+        if old.starts_with(MAGIC){decode_for(&old,registry,ids,self.scope)?;}else{
+            let g=game_from_bytes(&old)?;if !self.scope.world(&g.world)||!no_private_native(&g,&old){return Err(invalid());}
         }
-        decode(bytes,registry,ids)?;
+        decode_for(bytes,registry,ids,self.scope)?;
         if game_from_bytes(bytes).is_ok(){return Err(invalid());}
         let temp=self.path.with_extension("mcq1-tmp");
         let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
         let result=(||{
             f.write_all(bytes)?;f.sync_all()?;drop(f);
-            if Self::path(&self.root).as_ref()!=Some(&self.path)||sha256_hex(&Self::read(&self.path)?)!=self.old_hash{return Err(invalid());}
+            if Self::path(&self.root,self.scope).as_ref()!=Some(&self.path)||sha256_hex(&Self::read(&self.path)?)!=self.old_hash{return Err(invalid());}
             fs::rename(&temp,&self.path)?;Ok(())
         })();
         if result.is_err(){let _=fs::remove_file(&temp);}result
     }
+}
+pub(crate) struct AppLoaded{pub(crate) game:SaveGame,pub(crate) maps:MapStore,pub(crate) live_drops:Vec<DroppedItem>}
+pub(crate) fn app_open(root:&Path,path:&Path,old_sha:&str,registry:&ItemRegistry,ids:MapItemIds)->Result<AppLoaded,SaveError>{
+    let session=Session::authorize_for(root,Scope::App)?;
+    if session.path!=path||session.old_hash!=old_sha{return Err(invalid());}
+    let bytes=Session::read(path)?;
+    if sha256_hex(&bytes)!=old_sha{return Err(invalid());}
+    if bytes.starts_with(MAGIC){
+        let loaded=decode_for(&bytes,registry,ids,Scope::App)?;
+        Ok(AppLoaded{game:loaded.game,maps:loaded.maps,live_drops:loaded.live_drops})
+    }else{
+        let mut game=game_from_bytes(&bytes)?;
+        if game.base_seed!=APP_SEED||!app_world_scope(&game.world)||!no_private_native(&game,&bytes){return Err(invalid());}
+        let live_drops=game.world.take_drop_records();
+        Ok(AppLoaded{game,maps:MapStore::default(),live_drops})
+    }
+}
+pub(crate) fn app_persist(root:&Path,path:&Path,old_sha:&str,bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds)->Result<String,SaveError>{
+    let session=Session::authorize_for(root,Scope::App)?;
+    if session.path!=path||session.old_hash!=old_sha{return Err(invalid());}
+    session.persist(bytes,registry,ids)?;
+    Ok(sha256_hex(bytes))
 }
 
 fn fixture_world()->World{
