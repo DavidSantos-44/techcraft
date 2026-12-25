@@ -26,6 +26,11 @@ jobs:
         working-directory: jogo
         shell: pwsh
     steps:
+      - name: Scope-only test feature set (no missing unrelated audio fixture)
+        run: |
+          $unitFeatures=($env:FEATURE_SET -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          if(($env:FEATURE_SET -split ',').Count -ne (($unitFeatures -split ',').Count+1)){throw 'Expected precisely one audio-only test exclusion'}
+          "UNIT_FEATURE_SET=$unitFeatures" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -35,13 +40,13 @@ jobs:
           save-if: 'false'
       - name: Exclusive scope and old bitset scope unchanged
         run: |
-          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
+          $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_SCOPE_TEST_OK feature=1 mutual_refused=1 legacy=1 marker=1 capability=1')){throw 'Scope'}
-          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib geral37_connectivity_map_dedicated_identity -- --nocapture)
+          $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib geral37_connectivity_map_dedicated_identity -- --nocapture)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_G37_IDENTITY_OK feature=1 astra=0 dedicated=1 modes_refused=4')){throw 'G37 dedicated identity'}
-          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib ordered_bitset_scope_exact -- --nocapture)
+          $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib ordered_bitset_scope_exact -- --nocapture)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'MESH_BITSET_SCOPE_TEST_OK feature=1 invalid=10 baseline=1')){throw 'Old bitset scope'}
           $out=@(cargo +stable test --locked --no-default-features --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
@@ -62,13 +67,13 @@ jobs:
       - name: Actual App streaming, partial publication, stale rejection and device
         run: |
           $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
-          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib connectivity_retention_actual_app_stream_edit_device -- --nocapture --test-threads=1)
+          $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib connectivity_retention_actual_app_stream_edit_device -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_ACTUAL_APP_OK.*stale=1 device=1.*exact=1 order=1 published=9 headless_gpu=1 visible_cache=1')){throw 'Actual App'}
       - name: Actual runtime helper native trace exact and timing
         run: |
           $env:TECHCRAFT_PERF_VISIBLE_QUEUE='1'
-          $out=@(cargo +stable test --locked --features $env:FEATURE_SET --lib connectivity_runtime_visible_frame_trace -- --ignored --nocapture --test-threads=1)
+          $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib connectivity_runtime_visible_frame_trace -- --ignored --nocapture --test-threads=1)
           $status=$LASTEXITCODE;$out|Write-Output
           if($status -ne 0 -or -not($out -cmatch 'CONNECTIVITY_MAP_RUNTIME_TRACE_OK worlds=2 radius=6 shadows=1280 views=864.*exact=1 order=1 actual_helper=1 visible_cache=1 device=1 veto=0')){throw 'Trace or timing veto'}
       - name: Real executable K0 K1 and legacy M and B scopes
