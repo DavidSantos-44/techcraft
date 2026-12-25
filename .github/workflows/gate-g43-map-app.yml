@@ -1,0 +1,50 @@
+name: G43 map reconciliation — headless App test-only
+on:
+  push:
+    branches: ['dot/qa-g43-map-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Reconcile map core, palette, MCQ1, local catalogue, ordinary guard, actual App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          Remove-Item Env:TECHCRAFT_QA_MAP_LOCAL_JAR -ErrorAction SilentlyContinue
+          $env:TECHCRAFT_QA_MCQ1_OUT=Join-Path $env:RUNNER_TEMP "g43-mcq1.dvxl"
+          $rows=@(cargo test --locked --no-default-features --features render,qa-cartography-item-carrier --lib cartography_ -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          foreach($mark in @('CARTOGRAPHY_APP_TEST_SCOPE_OK headless=1 main=1 offhand=1 full_drop=1 identities=3 ui_clicks=2 blank_rgba=65536','save_refused=2 foreign_load_refused=1 create_refused=1 dimension_refused=1 native_bytes_unchanged=1 local_jar_unchanged=1 production_registry=0 renderer=0','CARTOGRAPHY_FUTURE_ID_PROBE_OK ids=4200,4201,4202 ordinary_free=3 admitted=0 reserved=0','CARTOGRAPHY_MCQ1_NATIVE_OK rows=6','malformed=19 source_unchanged=1 no_placeholder=1','CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12','CARTOGRAPHY_LOCAL_MAP_CATALOG_OK version=1.21.1 synthetic=1','CARTOGRAPHY_LOCAL_REAL_JAR_NOT_CHECKED','CARTOGRAPHY_RGBA_RASTER_OK','CARTOGRAPHY_TERRAIN_COVERAGE known=3072 total=3072 unknown={} no_guess=1','CARTOGRAPHY_TERRAIN_PALETTE_OK')){
+            if($code -ne 0 -or -not($rows -cmatch ([regex]::Escape($mark)))){throw "Map missing gate $mark"}
+          }
+      - name: Feature off legacy bytes plus ordinary executable compile
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $env:TECHCRAFT_QA_MCQ1_INPUT=Join-Path $env:RUNNER_TEMP "g43-mcq1.dvxl"
+          $rows=@(cargo test --locked --no-default-features --lib cartography_native_legacy_mcq1_refusal -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_NATIVE_LEGACY_OK sha=05645d9922ed5c779d60f6f4761e9845d6d95483cc4bf0c6b7ac593cbf6a04aa bytes=797 ordinary_refused=1')){throw 'Ordinary DVXL'}
+          cargo check --locked --no-default-features --features render,qa-cartography-item-carrier --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'No test-only App fields in executable'}
+          Remove-Item -LiteralPath $env:TECHCRAFT_QA_MCQ1_INPUT -ErrorAction SilentlyContinue

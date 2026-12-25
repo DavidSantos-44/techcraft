@@ -169,7 +169,7 @@ impl Catalog{
         for icon in &self.icons{planes.push((out.len()/STRIDE)as u32);out.extend(icon.image.scaled_nearest(64,64).rgba);}
         Ok((out,planes))
     }
-    fn held_inputs<'a>(&'a self,maps:&MapStore,id:MapId)->Result<(&'a Image,&'a Image,Vec<u8>),String>{
+    pub(crate) fn held_inputs<'a>(&'a self,maps:&MapStore,id:MapId)->Result<(&'a Image,&'a Image,Vec<u8>),String>{
         let mut raster=vec![0;crate::cartography_raster_rgba::RGBA_BYTES];
         crate::cartography_raster_rgba::convert_map(maps,id,&mut raster).map_err(|e|format!("{e:?}"))?;
         // No icon tint, map decorations, frame pose or hand drawing here.
@@ -203,7 +203,7 @@ mod tests{
         let mut h=Vec::new();h.extend(side.to_be_bytes());h.extend(side.to_be_bytes());h.extend([8,6,0,0,0]);
         chunk(b"IHDR",&h);chunk(b"IDAT",&z);chunk(b"IEND",&[]);(out,rgba)
     }
-    fn fixture()->HashMap<String,Vec<u8>>{
+    pub(super) fn fixture()->HashMap<String,Vec<u8>>{
         let mut f=HashMap::new();
         for(path,bytes)in [
             (VERSION,br#"{"id":"1.21.1","name":"synthetic"}"#.as_slice()),
@@ -216,7 +216,7 @@ mod tests{
             f.insert(path.into(),png(side,r,icon).0);
         }f
     }
-    fn archive(rows:&[(String,Vec<u8>)])->Vec<u8>{
+    pub(super) fn archive(rows:&[(String,Vec<u8>)])->Vec<u8>{
         let mut out=Vec::new();let mut cd=Vec::new();
         for(name,b)in rows{
             let at=out.len()as u32;let crc=crc32(b);let n=b.len()as u32;let l=name.len()as u16;
@@ -305,6 +305,25 @@ mod tests{
         assert_eq!(fs::read(&jar).unwrap(),bytes);
         println!("CARTOGRAPHY_LOCAL_MAP_CATALOG_OK version=1.21.1 synthetic=1 empty_recipe=1 paper_debit=8 compass_debit=1 icons=3 hud_exact=3 generic_mesh_quads={total_quads} atlas_prefix_exact=1 layers={base}->{} held_sources_separate=1 raster_bytes=65536 id_refusals=5 malformed={} source_unchanged=1 production_registry=0 held_renderer=0",base+3,bads.len()+2);
     }
+}
+
+/// Shared synthetic test-only archive for headless App scope. Never an
+/// installation, distribution or replacement for the user's local JAR.
+pub(crate) fn synthetic_archive()->Vec<u8>{
+    let mut rows:Vec<_>=tests::fixture().into_iter().collect();rows.sort_by(|a,b|a.0.cmp(&b.0));
+    tests::archive(&rows)
+}
+
+/// Probe potential future IDs without reserving/activating them. On this
+/// branch they are absent from the current ordinary registry; scope/private
+/// compile registration and external concurrent branches still need audit.
+#[test]
+fn cartography_local_catalog_future_id_probe_not_registration(){
+    let ids=MapItemIds{empty:ItemId(4200),filled:ItemId(4201),glass_pane:ItemId(4202)};
+    let status=IdPreflight::inspect(ids);
+    assert!(status.distinct&&status.item_free&&status.block_namespace_free&&status.known_private_free);
+    assert!(!status.test_ids_only&&!status.fixture_admitted());
+    println!("CARTOGRAPHY_FUTURE_ID_PROBE_OK ids=4200,4201,4202 ordinary_free=3 admitted=0 reserved=0");
 }
 
 /// On an authorized developer machine only. No network or fallback. CI

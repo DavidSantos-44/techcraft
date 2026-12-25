@@ -2350,7 +2350,11 @@ impl Gfx {
 mod chiseled_bookshelf_app;
 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
 pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
+#[cfg(all(test,feature="qa-cartography-item-carrier"))]
+mod cartography_app_qa;
 struct App {
+    #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+    cartography_test:Option<cartography_app_qa::Session>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
     gfx: Option<Gfx>,
@@ -2939,6 +2943,8 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             magic_qa:None,
+            #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+            cartography_test:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
             #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
             #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
@@ -6010,6 +6016,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.is_some(){self.cartography_test_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){self.shelf_use(initial_click);return;}
         #[cfg(feature="qa-golem-created-repair")]
@@ -10327,6 +10335,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11169,6 +11179,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.is_some(){self.show_error("MAPA QA","Carrier runtime ainda não aprovado; save recusado sem alteração.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11204,6 +11216,8 @@ impl App {
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.is_some(){self.show_error("MAPA QA","Carrier runtime ainda não aprovado; save recusado sem alteração.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11663,6 +11677,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.is_some(){return Err("Mapa QA: troca/reabertura recusada antes de carrier runtime".into());}
         let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
         #[cfg(feature="qa-recovery-compass-runtime")]
         if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
