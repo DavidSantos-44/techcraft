@@ -1,0 +1,38 @@
+name: Typed Swift Sneak book composition gate
+on:
+  push:
+    branches: ['dot/qa-typed-loot-swift-book']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  book:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: typed-swift-book
+      - name: Actual rolled enchanted book to real native anvil and save
+        run: |
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-swift-book --lib typed_loot -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-swift-book --lib swift_sneak_native -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-swift-book --test loot_tags_receitas -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-potion,qa-swift-sneak-native --lib typed_loot -- --nocapture --test-threads=1

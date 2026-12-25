@@ -790,16 +790,27 @@ struct RolledStack {
     count: i64,
     #[cfg(feature="qa-typed-loot-damage")]
     remaining: Option<u16>,
+    #[cfg(feature="qa-typed-loot-swift-book")]
+    swift_book:Option<u8>,
 }
 impl RolledStack {
     fn plain(item:ItemId,count:i64)->Self{
-        Self{item,count,#[cfg(feature="qa-typed-loot-damage")] remaining:None}
+        Self{item,count,#[cfg(feature="qa-typed-loot-damage")] remaining:None,#[cfg(feature="qa-typed-loot-swift-book")] swift_book:None}
     }
     fn materialize(self,registry:&ItemRegistry,count:u8)->ItemStack{
         let stack=ItemStack::new(registry,self.item,count);
         #[cfg(feature="qa-typed-loot-damage")]
         let stack=if let Some(remaining)=self.remaining{ItemStack{durability:Some(remaining),..stack}}else{stack};
+        #[cfg(feature="qa-typed-loot-swift-book")]
+        let stack=if let Some(level)=self.swift_book{
+            let mut stack=stack;stack.enchants.set(crate::enchant::Enchantment::PassoVelado,level);stack
+        }else{stack};
         stack
+    }
+    #[cfg(feature="qa-typed-loot-swift-book")]
+    fn specific_swift_book(rng:&mut LootRng)->Self{
+        let n=loop{let n=rng.next_u64();if n>=1{break n;}}; // exact unbiased three-way level, engine RNG sequence
+        Self{swift_book:Some(1+(n%3)as u8),..Self::plain(crate::item::ITEM_ENCHANTED_BOOK,1)}
     }
 }
 #[cfg(feature="qa-typed-loot-damage")]
@@ -868,6 +879,8 @@ type ConditionedFunction = (LootFunction, Vec<Condition>);
 #[derive(Clone, Debug)]
 enum EntryKind {
     Item(ItemId),
+    #[cfg(feature="qa-typed-loot-swift-book")]
+    SpecificSwiftBook,
     Empty,
     /// Tag resolvida por completo: escolhe um membro uniforme.
     Tag(Vec<ItemId>),
@@ -1041,6 +1054,8 @@ impl LootEntry {
         let mut stacks: Vec<RolledStack> = Vec::new();
         match &self.kind {
             EntryKind::Item(item) => stacks.push(RolledStack::plain(*item,1)),
+            #[cfg(feature="qa-typed-loot-swift-book")]
+            EntryKind::SpecificSwiftBook=>stacks.push(RolledStack::specific_swift_book(rng)),
             EntryKind::Empty => {}
             EntryKind::Tag(items) => {
                 if !items.is_empty() {
@@ -1179,6 +1194,8 @@ fn apply_functions(
                         stack.item = recipe.output;
                         #[cfg(feature="qa-typed-loot-damage")]
                         {stack.remaining=None;}
+                        #[cfg(feature="qa-typed-loot-swift-book")]
+                        {stack.swift_book=None;}
                     }
                 }
             }
@@ -1722,6 +1739,29 @@ impl Converter<'_> {
             .and_then(|v| v.as_str())
             .map(strip_namespace)
             .ok_or("entrada sem tipo")?;
+        #[cfg(feature="qa-typed-loot-swift-book")]
+        if kind_id=="item"&&json.get("name").and_then(Json::as_str)==Some("minecraft:book"){
+            if let Some(funcs)=json.get("functions").and_then(Json::as_arr){
+                if funcs.iter().any(|f|f.get("function").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="enchant_randomly")){
+                    strict_damage_fields(json,&["type","name","weight","quality","conditions","functions"])?;
+                    let [f]=funcs else{return Err("specific enchanted book must have exactly one function".into());};
+                    strict_damage_fields(f,&["function","options"])?;
+                    if f.get("function").and_then(Json::as_str)!=Some("minecraft:enchant_randomly")
+                        ||f.get("options").and_then(Json::as_str)!=Some("minecraft:swift_sneak"){
+                        return Err("unverified random book enchant set".into());
+                    }
+                    let integer=|name:&str,default:i64,lo:f64|->Result<i64,String>{
+                        match json.get(name){
+                            None=>Ok(default),
+                            Some(j)=>j.as_f64().filter(|v|v.is_finite()&&v.fract()==0.&&(lo..=1_000_000.).contains(v)).map(|v|v as i64).ok_or(format!("invalid book {name}"))
+                        }
+                    };
+                    if json.get("conditions").is_some_and(|j|j.as_arr().is_none_or(|a|!a.is_empty())){return Err("unverified conditional random book".into());}
+                    return Ok(LootEntry{kind:EntryKind::SpecificSwiftBook,weight:integer("weight",1,0.)?,quality:integer("quality",0,-1_000_000.)?,
+                        conditions:Vec::new(),functions:Vec::new()});
+                }
+            }
+        }
         // Resolve constant, unconditional PotionContents at bake time.
         // Unknown/custom/conditional tipped arrows remain unsupported rather
         // than silently becoming a regular arrow or losing their metadata.
@@ -2268,4 +2308,34 @@ fn typed_loot_potion_strong_regeneration_native_content(){
     assert_eq!(spec.effect(),Some((EffectKind::Regeneration,1,22.5)));
     for bad in [fixture.replace("minecraft:strong_regeneration","minecraft:healing"),fixture.replace("minecraft:strong_regeneration","custom:strong_regeneration"),fixture.replace("minecraft:set_potion","custom:set_potion"),fixture.replace(r#""id":"minecraft:strong_regeneration""#,r#""id":"minecraft:strong_regeneration","id":"minecraft:strong_regeneration""#),fixture.replace(r#""id":"minecraft:strong_regeneration""#,r#""id":"minecraft:strong_regeneration","conditions":[]"#),fixture.replace(r#""id":"minecraft:strong_regeneration"}"#,r#""id":"minecraft:strong_regeneration"},{"function":"minecraft:set_potion","id":"minecraft:strong_regeneration"}"#)]{assert!(convert(&bad).is_err());}
     println!("TYPED_LOOT_POTION_OK seeds=64 drinkable=1 ticks=450 level=2 quantity=3 strict_refusals=6");
+}
+
+
+#[cfg(all(test,feature="qa-typed-loot-swift-book"))]
+#[test]
+fn typed_loot_swift_book_exact_native_levels_anvil_and_refusals(){
+    use crate::{enchant::{Enchantment,anvil_preview},item::{ITEM_ENCHANTED_BOOK,ITEM_IRON_LEGGINGS,ITEM_IRON_BOOTS}};
+    let r=ItemRegistry::new();let resolver=IdResolver::new();
+    let fixture=r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","functions":[{"function":"minecraft:enchant_randomly","options":"minecraft:swift_sneak"}]}]}]}"#;
+    let convert=|s:&str|convert_table(&parse_json(s.as_bytes()).unwrap(),&resolver,&HashMap::new());let table=convert(fixture).unwrap();
+    let mut levels=[0usize;3];
+    for seed in 0..65536{
+        let out=table.roll(&LootContext::new(seed),&r,&|_|None);let [book]=out.as_slice()else{panic!()};
+        assert_eq!((book.item,book.count,book.durability),(ITEM_ENCHANTED_BOOK,1,None));assert_eq!(book.enchants.iter().count(),1);
+        let level=book.enchants.level(Enchantment::PassoVelado);levels[(level-1)as usize]+=1;
+        assert!(crate::item::persistable_stack(*book,&r));
+        let leggings=anvil_preview(ItemStack::new(&r,ITEM_IRON_LEGGINGS,1),Some(*book),"",&r).unwrap();
+        assert_eq!(leggings.output.enchants,book.enchants);assert_eq!(leggings.level_cost,u32::from(level)*4);
+        assert!(anvil_preview(ItemStack::new(&r,ITEM_IRON_BOOTS,1),Some(*book),"",&r).is_none());
+    }
+    for n in levels{assert!((21100..=22500).contains(&n),"{levels:?}");}
+    for bad in [fixture.replace("minecraft:swift_sneak","#minecraft:on_random_loot"),fixture.replace("minecraft:swift_sneak","minecraft:unbreaking"),fixture.replace("minecraft:swift_sneak","custom:swift_sneak"),fixture.replace("minecraft:enchant_randomly","custom:enchant_randomly"),fixture.replace(r#""options":"minecraft:swift_sneak""#,r#""options":"minecraft:swift_sneak","options":"minecraft:swift_sneak""#),fixture.replace(r#""options":"minecraft:swift_sneak"}"#,r#""options":"minecraft:swift_sneak"},{"function":"minecraft:set_count","count":2}"#),fixture.replace(r#""name":"minecraft:book""#,r#""name":"minecraft:book","weight":-1"#),fixture.replace(r#""name":"minecraft:book""#,r#""name":"minecraft:book","conditions":[{}]"#)]{assert!(convert(&bad).is_err());}
+    println!("TYPED_LOOT_SWIFT_BOOK_OK seeds=65536 levels={levels:?} real_anvil_legs=1 boots_refused=1 unsupported=8");
+}
+
+#[cfg(all(test,not(feature="qa-typed-loot-swift-book")))]
+#[test]
+fn typed_loot_swift_book_feature_off_refused(){
+    let fixture=br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","functions":[{"function":"minecraft:enchant_randomly","options":"minecraft:swift_sneak"}]}]}]}"#;
+    assert!(convert_table(&parse_json(fixture).unwrap(),&IdResolver::new(),&HashMap::new()).is_err());
 }

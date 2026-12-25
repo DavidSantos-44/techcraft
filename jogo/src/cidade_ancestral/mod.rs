@@ -244,11 +244,10 @@ pub fn publicar(
     if passo && (agachado || la(w, p + IVec3::new(0, -1, 0))) || la(w, p) {
         return out;
     }
-    let raio = if passo {
-        8 - 2 * passo_velado.min(3) as i32
-    } else {
-        8
-    };
+    #[cfg(feature="qa-swift-sneak-native")]
+    let raio={let _=passo_velado;8};
+    #[cfg(not(feature="qa-swift-sneak-native"))]
+    let raio = if passo {8 - 2 * passo_velado.min(3) as i32}else{8};
     if let Some(g) = &w.cidade.guardiao {
         let q = g.pos.block_pos();
         if distancia(p, q) <= raio as f32 * 2. && !abafado(w, p, q) {
@@ -365,4 +364,19 @@ pub fn espalhar(w: &mut World, p: IVec3, xp: u32) -> Vec<IVec3> {
         }
     }
     mudou
+}
+
+
+#[cfg(all(test,feature="qa-swift-sneak-native"))]
+#[test]
+fn swift_sneak_native_does_not_change_vibration_radius(){
+    let p=IVec3::new(4,150,4);let sensor=IVec3::new(10,150,4);
+    for level in 0..=3{
+        let mut w=World::new(73);w.set_block_quiet(p,crate::block::AIR);w.set_block_quiet(sensor,SENSOR);
+        publicar(&mut w,p,Evento::Passo,meio(p),false,level);
+        assert_eq!(w.cidade.pulsos.len(),1);assert_eq!(w.cidade.pulsos[0].pos,sensor);
+        w.cidade.pulsos.clear();publicar(&mut w,p,Evento::Passo,meio(p),true,level);
+        assert!(w.cidade.pulsos.is_empty());
+    }
+    println!("SWIFT_SNEAK_NATIVE_VIBRATION_OK walking_all_levels=1 crouched_silent=1");
 }

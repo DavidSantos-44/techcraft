@@ -47,6 +47,8 @@ pub struct Player {
     /// desce é o `down` do `update` (mesma tecla). Sem mudar a
     /// altura da caixa/câmera nesta etapa.
     pub sneaking: bool,
+    #[cfg(feature="qa-swift-sneak-native")]
+    pub sneak_enchantment_level:u8,
     /// Empurrão de golpe (decai rápido; somado ao controle direto).
     pub knockback: Vec3,
     /// Multiplicador de velocidade por poção (velocidade/lentidão);
@@ -91,6 +93,8 @@ impl Player {
             head_in_water: false,
             sprinting: false,
             sneaking: false,
+            #[cfg(feature="qa-swift-sneak-native")]
+            sneak_enchantment_level:0,
             knockback: Vec3::ZERO,
             speed_multiplier: 1.0,
             swim_multiplier: 1.0,
@@ -261,7 +265,10 @@ impl Player {
         } else if self.sneaking && self.on_ground && !swimming {
             // Agachado no chão: devagar (e sem correr junto). No ar
             // não freia; na água quem manda é a natação + `down`.
-            SNEAK_SPEED
+            #[cfg(feature="qa-swift-sneak-native")]
+            {WALK_SPEED*crate::enchant::swift_sneak_fraction(self.sneak_enchantment_level)}
+            #[cfg(not(feature="qa-swift-sneak-native"))]
+            {SNEAK_SPEED}
         } else if self.sprinting {
             SPRINT_SPEED
         } else {
@@ -642,4 +649,23 @@ pub(crate) fn aabb_collides(world: &World, bb: Aabb) -> bool {
         }
     }
     false
+}
+
+
+#[cfg(all(test,feature="qa-swift-sneak-native"))]
+#[test]
+fn swift_sneak_native_ground_walk_ratio_and_flight_isolation(){
+    let mut w=World::new(73);
+    for x in 2..12{for z in 2..12{w.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);}}
+    for level in 0..=3{
+        let mut p=Player::new(Vec3::new(7.5,150.,7.5));p.on_ground=true;p.sneaking=true;p.sneak_enchantment_level=level;
+        p.update(&w,Vec3::new(1.,0.,0.),false,true,0.05);
+        let expected=[0.30,0.45,0.60,0.75][level as usize]*WALK_SPEED;
+        assert!((p.vel.x-expected).abs()<1e-5);assert!((p.pos.x-(7.5+expected*0.05)).abs()<1e-5);
+        let mut standing=Player::new(Vec3::new(7.5,150.,7.5));standing.on_ground=true;standing.sneak_enchantment_level=level;
+        standing.update(&w,Vec3::new(1.,0.,0.),false,false,0.05);assert_eq!(standing.vel.x,WALK_SPEED);
+        let mut flying=Player::new(Vec3::new(7.5,155.,7.5));flying.flying=true;flying.sneaking=true;flying.sneak_enchantment_level=level;
+        flying.update(&w,Vec3::new(1.,0.,0.),false,true,0.05);assert_eq!(flying.vel.x,FLY_SPEED);
+    }
+    println!("SWIFT_SNEAK_NATIVE_MOVEMENT_OK ratios=.30,.45,.60,.75 ground=1 standing_unchanged=1 flight_unchanged=1");
 }
