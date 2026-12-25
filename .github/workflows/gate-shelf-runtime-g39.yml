@@ -1,0 +1,37 @@
+name: QA Shelf runtime G39
+on:
+  push:
+    branches: [dot/qa-shelf-runtime-g39]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-chiseled-bookshelf-runtime
+jobs:
+  shelf:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Normal raw shelf IDs refused
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --lib chiseled_bookshelf_normal_raw_refused -- --nocapture
+      - name: Full G39 signed room unit and App proofs
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          # Existing G39 audio fixture is intentionally not embedded in this checkout.
+          $unitFeatures=($env:FEATURES -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          cargo test --locked --features $unitFeatures --lib chiseled_bookshelf -- --nocapture
+      - name: Full G39 executable synthetic local JAR and room proof
+        shell: pwsh
+        working-directory: jogo
+        run: cargo test --locked --features $env:FEATURES --test shelf_runtime_process -- --nocapture

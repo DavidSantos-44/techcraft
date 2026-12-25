@@ -154,6 +154,20 @@ pub struct ModelBake {
 }
 
 impl ModelBake {
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    pub(crate) fn install_shelf_catalog(&mut self,catalog:&crate::chiseled_bookshelf_catalog_qa::Catalog)->bool{
+        use crate::chiseled_bookshelf_catalog_qa::{FIRST,LAST};
+        let rows:Option<Vec<_>>=(FIRST..=LAST).map(|raw|{
+            let q=catalog.quads(BlockId(raw))?;
+            (!q.is_empty()&&!self.has_model(BlockId(raw))).then(||q.to_vec())
+        }).collect();
+        let Some(rows)=rows else{return false;};
+        if self.by_block.len()<LAST as usize+1{self.by_block.resize(LAST as usize+1,None);}
+        for (i,q) in rows.into_iter().enumerate(){
+            self.quads_total+=q.len();self.by_block[FIRST as usize+i]=Some(q);
+        }
+        self.mapped+=256;self.converted+=256;true
+    }
     pub fn is_empty(&self) -> bool {
         self.converted == 0
     }

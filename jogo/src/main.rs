@@ -64,6 +64,13 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if let Err(reason)=jogo_voxel::chiseled_bookshelf_runtime::initialize_runtime(){eprintln!("SHELF_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-shelf-probe"{
+        if let Err(reason)=jogo_voxel::render::shelf_runtime_process_probe(){eprintln!("SHELF_PROCESS_REFUSED {reason}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-stonecutter-runtime")]
     if let Err(reason)=jogo_voxel::stonecutter_station_qa::initialize_runtime(){eprintln!("STONECUTTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
     #[cfg(feature="qa-feather-runtime-room")]
@@ -107,6 +114,11 @@ fn main() {
         if let Err(e)=jogo_voxel::render::grindstone_process_probe(){eprintln!("GRINDSTONE_RUNTIME_REFUSED {e}");std::process::exit(1);}return;
     }
     if check{
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if jogo_voxel::chiseled_bookshelf_runtime::active(){
+            if let Err(e)=jogo_voxel::chiseled_bookshelf_runtime::check_runtime(){eprintln!("SHELF_RUNTIME_REFUSED {e}");std::process::exit(1);}
+            return;
+        }
         let cwd=std::env::current_dir().expect("cwd verificado");
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
