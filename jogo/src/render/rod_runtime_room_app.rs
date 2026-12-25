@@ -22,7 +22,11 @@ impl App{
             self.feather_room_active&&self.base_seed==Room::Rod.seed()&&Room::Rod.world(&self.world)
                 &&self.fishing.typed_qa_matches(self.survival.inventory.selected,self.held_stack())
                 &&self.fishing.bobber().is_some_and(|p|self.typed_rod_dry_sky(p))
-        }else{self.held_stack().is_none_or(|s|s.components.is_empty())}
+        }else{
+            #[cfg(feature="qa-mending-native-rod-acquisition")]
+            if self.held_stack().is_some_and(|s|save::native_mending_rod_valid(s,&self.items)){return false;}
+            self.held_stack().is_none_or(|s|s.components.is_empty())
+        }
     }
     pub(super) fn use_typed_rod_qa(&mut self,eye:Vec3,dir:Vec3){
         let Some(stack)=self.held_stack()else{self.fishing.cancel();return;};
@@ -46,8 +50,16 @@ impl App{
         self.rod_component_result=Some(result);
         if matches!(result,QaReel::Empty|QaReel::Caught{..}|QaReel::Unresolved{..}){self.fishing_use_elapsed=Some(0.);}
         match result{
-            QaReel::Caught{reward,xp,..}=>{
+            QaReel::Caught{reward,xp,category:_category}=>{
+                #[cfg(feature="qa-mending-native-rod-acquisition")]
+                let orb=save::native_mending_rod_valid(stack,&self.items)&&!self.survival.mode.is_creative();
+                #[cfg(feature="qa-mending-native-rod-acquisition")]
+                if orb&&self.orbs.len()>=crate::drops::XP_ORB_ARCHIVE_LIMIT{
+                    self.rod_component_result=Some(QaReel::Unresolved{category:_category,key:"native_rod_xp_archive_full"});return;
+                }
                 if let Some(award)=rod_component_qa::award_typed_qa(reward,xp,&mut self.survival,&self.items){
+                    #[cfg(feature="qa-mending-native-rod-acquisition")]
+                    if orb{self.orbs.push(XpOrb::new(u32::from(xp),self.player.pos+Vec3::new(0.,0.9,0.)));}
                     if let Some(left)=award.leftover{self.drops.push(DroppedItem::new(left,self.player.pos+Vec3::new(0.,0.6,0.),Vec3::ZERO));}
                     self.observe_qa_advancement(crate::advancement::Event::FishingCaught(&award.reward));
                 }
@@ -184,6 +196,8 @@ pub fn rod_room_process_probe()->Result<(),String>{
     damaged_loot_probe(&mut app)?;
     #[cfg(feature="qa-rod-treasure")]
     treasure_rod_probe(&mut app)?;
+    #[cfg(feature="qa-mending-native-rod-acquisition")]
+    native_mending_rod_probe(&mut app)?;
     Ok(())
 }
 
@@ -299,5 +313,54 @@ fn treasure_rod_probe(app:&mut App)->Result<(),String>{
     assert_eq!(app.survival.experience.total,xp+u32::from(gain2));
     println!("ROD_TREASURE_REAL_ITEM seed={seed} consume_seed={consume_seed} durability={} components={:?} unbreaking={n} spared={} catch_xp={gain} consume_xp={gain2}",reward.durability.unwrap(),reward.components.bytes(),u8::from(spare));
     println!("ROD_TREASURE_APP_OK complete_pool=5 unsupported_no_debit=1 caught_rod=1 equip_ui=1 actual_consume=1 reopens=2 metadata_exact=1 rng_sequence_claim=0");
+    Ok(())
+}
+
+#[cfg(feature="qa-mending-native-rod-acquisition")]
+fn native_mending_rod_probe(app:&mut App)->Result<(),String>{
+    use crate::{fishing::rod_component_qa::Category,extended_enchant::ExtendedKind,enchant::Enchantment,item::ITEM_FISHING_ROD};
+    let controls=[0,1,2,3,4,9].map(|i|(i,app.survival.inventory.slots[i]));
+    app.survival.inventory.selected=5;aim(app);
+    let (seed,expected)=find_reel(app,|result|matches!(result,QaReel::Caught{category:Category::Treasure,reward,..}
+        if reward.item==ITEM_FISHING_ROD&&reward.enchants.extended().get(ExtendedKind::Mending)==1
+        &&reward.enchants.extended().get(ExtendedKind::LuckOfTheSea)>0&&reward.enchants.extended().get(ExtendedKind::Lure)>0
+        &&reward.durability.is_some_and(|v|v>=2)))?;
+    let QaReel::Caught{reward,xp:gain,..}=expected else{unreachable!()};
+    assert!(save::native_mending_rod_valid(reward,&app.items)&&reward.components.is_empty());
+    assert!(!app.survival.inventory.slots.contains(&Some(reward)));
+    let before=app.survival.experience.total;run_reel(app,seed,expected);
+    assert!(app.survival.inventory.slots.contains(&Some(reward)));assert_eq!(app.survival.experience.total,before+u32::from(gain));
+    reopen(app)?;assert!(app.survival.inventory.slots.contains(&Some(reward)));
+    // Equip the item actually earned, via personal inventory clicks.
+    let slot=app.survival.inventory.slots.iter().position(|s|*s==Some(reward)).unwrap();
+    if slot!=8{
+        let old=app.survival.inventory.slots[8];app.open_ui(2,2);
+        let layout=crate::hud::java_inventory_layout(1280,720);let center=|(l,b,r,t):crate::hud::Rect|((l+r)*0.5,(b+t)*0.5);
+        app.mouse_ndc=center(layout.inventory[slot]);app.personal_inventory_click(&layout,false);assert_eq!(app.cursor_stack,Some(reward));
+        app.mouse_ndc=center(layout.inventory[8]);app.personal_inventory_click(&layout,false);assert_eq!(app.cursor_stack,old);
+        if old.is_some(){app.mouse_ndc=center(layout.inventory[slot]);app.personal_inventory_click(&layout,false);}
+        assert!(app.cursor_stack.is_none());app.close_ui();
+    }
+    app.survival.inventory.selected=8;aim(app);assert_eq!(app.held_stack(),Some(reward));
+    let (seed2,fish_result)=find_reel(app,|r|matches!(r,QaReel::Caught{category:Category::Fish,..}))?;
+    let QaReel::Caught{reward:fish,xp:gain2,..}=fish_result else{unreachable!()};
+    let n=reward.enchants.level(Enchantment::Unbreaking);let counter=app.survival.use_counter;let spared=n>0&&crate::survival::unbreaking_spares(n,counter);
+    let worn=reward.durability.unwrap()-u16::from(!spared);let xp=app.survival.experience.total;let count=app.survival.inventory.count_item(fish.item);assert!(app.orbs.is_empty());
+    run_reel(app,seed2,fish_result);
+    assert_eq!(app.survival.inventory.count_item(fish.item),count+u32::from(fish.count));assert_eq!(app.survival.experience.total,xp);
+    assert_eq!(app.held_stack().unwrap().durability,Some(worn));assert_eq!(app.survival.use_counter,counter.wrapping_add(u64::from(n>0)));
+    assert_eq!(app.orbs.len(),1);assert_eq!(app.orbs[0].amount,u32::from(gain2));
+    // Persist the emitted, still-uncollected XP through the actual menu
+    // before the native pickup and repair. No extra reward on reopen.
+    let orb=app.orbs.clone();reopen(app)?;
+    app.survival.inventory.selected=8;assert_eq!(app.orbs,orb);
+    assert_eq!(app.held_stack().unwrap().durability,Some(worn));assert_eq!(app.survival.experience.total,xp);
+    // Actual native App pickup, not an arbitrary direct grant or repair.
+    let repair=(64-worn).min(2*u16::from(gain2));let remaining=u32::from(gain2)-u32::from(repair/2);
+    app.update(0.05);assert!(app.orbs.is_empty());let repaired=app.held_stack().unwrap();
+    assert_eq!(repaired.durability,Some(worn+repair));assert_eq!(repaired.enchants,reward.enchants);assert_eq!(app.survival.experience.total,xp+remaining);
+    reopen(app)?;assert_eq!(app.survival.inventory.slots[8],Some(repaired));assert_eq!(app.survival.experience.total,xp+remaining);assert!(app.orbs.is_empty());
+    for (i,old) in controls{assert_eq!(app.survival.inventory.slots[i],old);}
+    println!("MENDING_NATIVE_ROD_ACQUISITION_APP_OK seed={seed} seed2={seed2} obtained=1 equipped_ui=1 orb=1 repair={repair} native_reopens=3 metadata_exact=1 legacy_rows_preserved=1 uncollected_orb_reopen=1");
     Ok(())
 }

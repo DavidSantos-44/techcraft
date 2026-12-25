@@ -1,0 +1,45 @@
+name: Native Mending rod treasure and actual signed App
+on:
+  push:
+    branches: ['dot/qa-mending-native-rod-acquisition']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: mending-native-rod-acquisition
+      - name: Exact weighted treasure, new native archive and old selection
+        run: |
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-acquisition --lib treasure_rod_exact_pool_and_damage -- --nocapture
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-acquisition --lib mending_native_rod_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-acquisition --lib fishing -- --test-threads=1
+      - name: Actual signed T process, old assets not required, preserve old ICM1 rows
+        run: |
+          cargo build --locked --features render,qa-camaras,qa-cidade-ancestral,qa-pearl-runtime,qa-mending-native-rod-acquisition --bin jogo-voxel-david --example qa_feather_runtime_stage --example qa_rod_runtime_stage
+          suffix=''
+          if [ "$RUNNER_OS" = 'Windows' ]; then suffix='.exe'; fi
+          python ../qa-trabalho/integracao/mending_native_rod_process.py --exe "target/debug/jogo-voxel-david$suffix" --stage-exe "target/debug/examples/qa_feather_runtime_stage$suffix" --rod-stage-exe "target/debug/examples/qa_rod_runtime_stage$suffix" --source "$GITHUB_SHA"

@@ -6137,9 +6137,13 @@ impl App {
     fn use_fishing_rod(&mut self, eye: Vec3, dir: Vec3) {
         // The save carrier does not certify the new rod's fishing behavior.
         // Do not silently route a mixed enchanted rod to the old plain loot.
-        #[cfg(feature="qa-mending-native-rod-save")]
+        #[cfg(all(feature="qa-mending-native-rod-save",not(feature="qa-mending-native-rod-acquisition")))]
         if self.held_stack().is_some_and(|s|save::native_mending_rod_valid(s,&self.items)){
             self.fishing.cancel();self.fishing_use_elapsed=None;return;
+        }
+        #[cfg(feature="qa-mending-native-rod-acquisition")]
+        if self.held_stack().is_some_and(|s|save::native_mending_rod_valid(s,&self.items)){
+            self.use_typed_rod_qa(eye,dir);return;
         }
         #[cfg(feature="qa-rod-runtime-room")]
         if self.fishing.typed_qa_active()||self.held_stack().is_some_and(|s|!s.components.is_empty()){

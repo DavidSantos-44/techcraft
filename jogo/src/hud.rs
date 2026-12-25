@@ -3679,6 +3679,12 @@ fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32
         let name=data.and_then(|d|d.display_name("enchantment.minecraft.mending")).unwrap_or("Reparação");
         enchantments.push(name.to_string());
     }
+    #[cfg(feature="qa-mending-native-rod-acquisition")]
+    for (kind,key,fallback) in [(crate::extended_enchant::ExtendedKind::LuckOfTheSea,"enchantment.minecraft.luck_of_the_sea","Sorte do mar"),(crate::extended_enchant::ExtendedKind::Lure,"enchantment.minecraft.lure","Isca")]{
+        let level=view.enchantments.extended().get(kind);if level==0{continue;}
+        let name=data.and_then(|d|d.display_name(key)).unwrap_or(fallback);
+        enchantments.push(format!("{name} {}",["","I","II","III"][level as usize]));
+    }
     // Enfeite como no clássico: padrão e material em linhas próprias.
     if let Some(trim)=view.trim {
         enchantments.push(format!("Enfeite {}", trim.pattern_def().name));

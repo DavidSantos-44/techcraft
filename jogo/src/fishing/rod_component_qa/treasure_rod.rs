@@ -56,6 +56,7 @@ fn remaining(sample:u32)->Option<u16>{
 }
 pub(super) fn reward(sample:u32,plan:Plan,items:&ItemRegistry)->Result<ItemStack,&'static str>{
     if plan.levels[3]!=0{return Err("random_rod_vanishing_not_supported");}
+    #[cfg(not(feature="qa-mending-native-rod-acquisition"))]
     if plan.levels[4]!=0{return Err("random_rod_mending_not_supported");}
     let mut rod=ItemStack::new(items,ITEM_FISHING_ROD,1);
     if rod.durability!=Some(64){return Err("unverified_treasure_rod_max");}
@@ -63,6 +64,14 @@ pub(super) fn reward(sample:u32,plan:Plan,items:&ItemRegistry)->Result<ItemStack
     if left==0{return Err("vanilla_treasure_max_damage_not_persistable");}
     rod.durability=Some(left);
     rod.enchants.set(Enchantment::Unbreaking,plan.levels[0]);
+    #[cfg(feature="qa-mending-native-rod-acquisition")]
+    if plan.levels[4]!=0{
+        use crate::extended_enchant::{ExtendedEnchantments,ExtendedKind};
+        let mut ext=ExtendedEnchantments::EMPTY;
+        if !ext.set(ExtendedKind::Mending,plan.levels[4])||!ext.set(ExtendedKind::LuckOfTheSea,plan.levels[1])||!ext.set(ExtendedKind::Lure,plan.levels[2]){return Err("invalid_native_rod_levels");}
+        rod.enchants=rod.enchants.restore_extended(ext).ok_or("invalid_native_rod_levels")?;
+        return crate::save::native_mending_rod_valid(rod,items).then_some(rod).ok_or("invalid_native_rod");
+    }
     if plan.levels[1]!=0||plan.levels[2]!=0{
         ItemComponents::restore_rod(rod,[2,plan.levels[1],plan.levels[2],0],items).ok_or("unverified_treasure_rod_component")
     }else if persistable_stack(rod,items)&&!rod.enchants.is_empty(){Ok(rod)}else{Err("unverified_treasure_rod_metadata")}
@@ -108,7 +117,24 @@ mod tests{
         let p=script(&q).unwrap();assert_eq!((p.levels,p.order,p.len),([3,2,2,1,1],[0,1,2,3,4],5));
         let items=ItemRegistry::new();assert_eq!(reward(UNIT_MAX-1,p,&items),Err("random_rod_vanishing_not_supported"));
         let mut q=base();q.extend([(Draw::Bounded(12),10),(Draw::Bounded(50),49)]);
+        #[cfg(not(feature="qa-mending-native-rod-acquisition"))]
         assert_eq!(reward(UNIT_MAX-1,script(&q).unwrap(),&items),Err("random_rod_mending_not_supported"));
+        #[cfg(feature="qa-mending-native-rod-acquisition")]
+        {
+            use crate::extended_enchant::ExtendedKind;
+            let m=reward(UNIT_MAX-1,script(&q).unwrap(),&items).unwrap();
+            assert_eq!(m.enchants.extended().get(ExtendedKind::Mending),1);assert!(m.components.is_empty());assert_eq!(m.durability,Some(16));
+            assert_eq!(reward(0,script(&q).unwrap(),&items),Err("vanilla_treasure_max_damage_not_persistable"));
+            // Exhaust the actual selected levels, including the combined
+            // native carrier; the original eligibility/weights above stay.
+            for u in [0,3]{for luck in 0..=3{for lure in 0..=3{
+                let p=Plan{power:36,levels:[u,luck,lure,0,1],order:[0;5],len:1};
+                let m=reward(UNIT_MAX-1,p,&items).unwrap();let e=m.enchants.extended();
+                assert_eq!(e.get(ExtendedKind::Mending),1);assert_eq!(e.get(ExtendedKind::LuckOfTheSea),luck);assert_eq!(e.get(ExtendedKind::Lure),lure);assert_eq!(m.enchants.level(Enchantment::Unbreaking),u);
+                assert!(m.components.is_empty()&&crate::save::native_mending_rod_valid(m,&items));
+            }}}
+            println!("ROD_TREASURE_MENDING_NATIVE_OK combined=32 zero_damage_refused=1 original_pool=1");
+        }
         // A wholly representable mixed exact roll: Luck II + Unbreaking III.
         let mut q=base();q.extend([(Draw::Bounded(12),5),(Draw::Bounded(50),31),(Draw::Bounded(10),0),(Draw::Bounded(50),16)]);
         let p=script(&q).unwrap();let rod=reward(UNIT_MAX-1,p,&items).unwrap();
@@ -120,6 +146,7 @@ mod tests{
         }
         assert_eq!(hash,0x1204059f55d20c75);assert_eq!((bins[0],bins[1],bins[16]),(3,1048576,1048573));
         assert!(bins[17..].iter().all(|&n|n==0));assert_eq!(bins.iter().sum::<u32>(),UNIT_MAX);
-        println!("ROD_TREASURE_EXACT_OK power=26..36 full_pool=5 weights=5,2,2,1,2 samples=16777216 zero_refused=3 frozen_levels=1 unsupported=2 power_samples=50331648 power_digest=3 rng_sequence_claim=0");
+        let unsupported=if cfg!(feature="qa-mending-native-rod-acquisition"){1}else{2};
+        println!("ROD_TREASURE_EXACT_OK power=26..36 full_pool=5 weights=5,2,2,1,2 samples=16777216 zero_refused=3 frozen_levels=1 unsupported={unsupported} power_samples=50331648 power_digest=3 rng_sequence_claim=0");
     }
 }

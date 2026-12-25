@@ -114,6 +114,11 @@ pub(super) struct Rod{
     selected:usize,stack:ItemStack,luck:u8,lure:u8,pub(super) clock:Clock,open_history:bool,
 }
 fn levels(stack:ItemStack,items:&ItemRegistry)->Option<(u8,u8)>{
+    #[cfg(feature="qa-mending-native-rod-acquisition")]
+    if crate::save::native_mending_rod_valid(stack,items){
+        use crate::extended_enchant::ExtendedKind;
+        let e=stack.enchants.extended();return Some((e.get(ExtendedKind::LuckOfTheSea),e.get(ExtendedKind::Lure)));
+    }
     let b=stack.components.bytes();
     if b[0]!=2||stack.item!=ITEM_FISHING_ROD{return None;}
     let plain=ItemStack{components:ItemComponents::EMPTY,..stack};
@@ -191,7 +196,12 @@ impl Fishing{
 }
 pub(crate) fn award_typed_qa(reward:ItemStack,xp:u8,state:&mut crate::survival::SurvivalState,items:&ItemRegistry)->Option<CatchAward>{
     if !(1..=6).contains(&xp)||!state.inventory.slots.get(state.inventory.selected).copied().flatten().is_some_and(|s|levels(s,items).is_some()){return None;}
-    award_reward(reward,u32::from(xp),state,items)
+    let points=u32::from(xp);
+    // Preserve the old signed ICM1 transaction. A native Mending rod
+    // instead gets its XP through the real App's ground orb path.
+    #[cfg(feature="qa-mending-native-rod-acquisition")]
+    let points=if state.inventory.slots[state.inventory.selected].is_some_and(|s|crate::save::native_mending_rod_valid(s,items)){0}else{points};
+    award_reward(reward,points,state,items)
 }
 #[test]
 fn rod_component_clock_weights_exact(){

@@ -59,8 +59,22 @@ impl App{
         #[cfg(feature="qa-regional-clock-prototype")]
         if self.regional_clock_session.is_some(){return None;}
         let mut rows=Rows::new();
+        #[cfg(feature="qa-mending-native-rod-acquisition")]
+        let mut native_rows=Vec::new();
         let mut push=|key:Key,s:ItemStack|->Option<()>{
-            if s.components.is_empty(){return Some(());}
+            if s.components.is_empty(){
+                // Independent XEN claims are not stripped into ICM1.
+                // Certify their live carrier exactly; the native writer
+                // still refuses any unsupported carrier or unprojected
+                // extended metadata. Never discard an unknown claim.
+                #[cfg(feature="qa-mending-native-rod-acquisition")]
+                if !s.enchants.extended().is_empty(){
+                    if room!=Room::Rod||!matches!(key,Key::Inventory(_)|Key::Chest{..}|Key::Drop{..})
+                        ||!save::native_mending_rod_valid(s,&self.items){return None;}
+                    native_rows.push(s);
+                }
+                return Some(());
+            }
             if room.restore(core(s),s.components.bytes(),&self.items)!=Some(s){return None;}
             if rows.insert(key,s).is_some(){return None;}Some(())
         };
@@ -105,6 +119,8 @@ impl App{
         }
         // Exact multiset comparison, including duplicate equal values.
         for s in rows.values(){let i=claims.iter().position(|v|v==s)?;claims.swap_remove(i);}
+        #[cfg(feature="qa-mending-native-rod-acquisition")]
+        for s in &native_rows{let i=claims.iter().position(|v|v==s)?;claims.swap_remove(i);}
         if !claims.is_empty(){return None;}Some(rows)
     }
     fn feather_live_slot(&mut self,key:Key)->Option<&mut ItemStack>{
