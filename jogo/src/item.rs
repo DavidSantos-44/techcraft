@@ -2142,6 +2142,18 @@ impl ItemRegistry {
         self.defs.iter().map(|d| d.id)
     }
 
+    // Only a test fixture: these IDs and transparent test definitions
+    // are never inserted by ItemRegistry::new or available to a game.
+    #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+    pub(crate) fn cartography_test_registry()->(Self,crate::cartography_item_carrier::MapItemIds){
+        let mut r=Self::new();let template=*r.get(ITEM_PAPER).unwrap();
+        let ids=crate::cartography_item_carrier::MapItemIds{filled:ItemId(65000),empty:ItemId(65001),glass_pane:ItemId(65002)};
+        for (id,name) in [(ids.filled,"TEST filled map"),(ids.empty,"TEST empty map"),(ids.glass_pane,"TEST pane")]{
+            assert!(r.get(id).is_none());r.defs.push(ItemDef{id,name,..template});
+        }
+        (r,ids)
+    }
+
     /// Item canônico que coloca este bloco (Toque Suave, drop do bloco
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
@@ -2317,6 +2329,21 @@ impl ItemComponents{
     pub fn is_empty(self)->bool{self==Self::EMPTY}
     #[cfg(feature="qa-feather-runtime-room")]
     pub(crate) fn bytes(self)->[u8;4]{self.0}
+    /// Cartography's internal map identity is a separate tag in the
+    /// existing QA component carrier. No map item is registered here.
+    #[cfg(feature="qa-cartography-item-carrier")]
+    pub(crate) fn map_for_id(id:crate::cartography_core::MapId)->Option<Self>{
+        let raw=id.value().to_le_bytes();(raw[3]==0).then(||Self([4,raw[0],raw[1],raw[2]]))
+    }
+    #[cfg(feature="qa-cartography-item-carrier")]
+    pub(crate) fn map_payload(self)->Option<[u8;4]>{(self.0[0]==4).then_some(self.0)}
+    #[cfg(feature="qa-cartography-item-carrier")]
+    pub(crate) fn restore_map(core:ItemStack,b:[u8;4],filled:ItemId,items:&ItemRegistry,store:&crate::cartography_core::MapStore)->Option<ItemStack>{
+        if b[0]!=4||core.item!=filled||!persistable_stack(core,items)||core.durability.is_some()||!core.enchants.is_empty()
+            ||core.name.is_some()||core.trim.is_some()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some(){return None;}
+        let raw=u32::from_le_bytes([b[1],b[2],b[3],0]);let id=store.id_from_value(raw)?;
+        Some(ItemStack{components:Self::map_for_id(id)?,..core})
+    }
     /// Only Feather is admitted by this runtime room, never Rod/Omen.
     #[cfg(feature="qa-feather-runtime-room")]
     pub(crate) fn restore_feather(core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{

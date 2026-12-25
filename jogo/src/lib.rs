@@ -312,3 +312,8 @@ fn chiseled_bookshelf_normal_raw_refused(){
     let b=save::world_to_bytes(&w);assert_eq!(save::world_to_bytes(&save::world_from_bytes(&b).unwrap()),b);
     println!("CHISELED_SHELF_NORMAL_RESERVED_OK registry_empty=256 raw_blocks=4 raw_item=1 legacy_exact=1");
 }
+#[cfg(feature="qa-cartography-core")]
+pub mod cartography_core;
+
+#[cfg(feature="qa-cartography-item-carrier")]
+pub(crate) mod cartography_item_carrier;

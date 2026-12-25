@@ -1,0 +1,33 @@
+name: G41 cartography native item identity QA
+on:
+  push:
+    branches: ['dot/qa-g41-cartography-native-item']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native inventory, atomic table, map identity and save refusal
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-cartography-item-carrier --lib cartography_ -- --nocapture 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('CARTOGRAPHY_NATIVE_COMPONENT_OK','CARTOGRAPHY_NATIVE_TABLE_OK','CARTOGRAPHY_NATIVE_SAVE_GUARD_OK ordinary_refused=1 chest_refused=1 previous_save_unchanged=2 native_reopen=2 map_sidecar_not_enabled=1','CARTOGRAPHY_SHARED_ID_OK','CARTOGRAPHY_CODEC_OK','CARTOGRAPHY_CAPACITY_OK')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Map proof missing $marker"}}
+      - name: Ordinary feature-off check, no map registry
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
