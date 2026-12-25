@@ -1,0 +1,54 @@
+name: G42 promoted normal End ship new-world scope
+on:
+  push:
+    branches: ['dot/qa-g42-end-new-world-promoted']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native normal-off and promoted preflight scope
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --lib g42_promoted_end_catalog_preflight -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_PREFLIGHT_SCOPE_OK allowed=0 mixed_refused=6 wrong_jar=1 tampered_exe=1 updater=1 root_created=0 log=0')){throw 'Ordinary off profile'}
+          $rows=@(cargo test --locked --no-default-features --features 'qa-camaras,qa-cidade-ancestral,experimental-end-new-world' --lib g42_promoted_end_catalog_preflight -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_PREFLIGHT_SCOPE_OK allowed=1 mixed_refused=6 wrong_jar=1 tampered_exe=1 updater=1 root_created=0 log=0')){throw 'Promoted scope'}
+      - name: Synthetic user-local NBT mock and genuine App new world route
+        working-directory: jogo
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE=Join-Path $env:RUNNER_TEMP 'g42-end-only-synthetic.jar'
+          python qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if($LASTEXITCODE -ne 0){throw 'Synthetic fixture'}
+          $f='render,qa-camaras,qa-cidade-ancestral,experimental-end-new-world'
+          $rows=@(cargo test --locked --features $f --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_STRICT_N_MENU_OK seed=81 discovered1218=1 invalid_override_refused=1 reopens=2 frame=1 elytra=1 chests=2 legacy_unchanged=1')){throw 'Real native App creation'}
+          cargo build --locked --features $f --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Real promoted executable'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python ../qa-trabalho/integracao/end_n_promoted_g42_process.py "target/debug/jogo-voxel-david$ext" $env:TECHCRAFT_TEST_END_FIXTURE 'qa/visual-b');$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_REAL_PROCESS_OK valid=1 missing_scope=1 wrong_jar=1 bad_catalog=1 mixed=1 bound_N=1 wrong_cwd=1 normal=1 no_saves=1 unchanged=3')){throw 'Native process'}
+          if($IsWindows -and -not($rows -cmatch 'END_N_PROMOTED_PS51_OK checked=1 invalid_refused=1 actual_N_entry=1 no_save=1')){throw 'Classic PS5.1 launcher'}

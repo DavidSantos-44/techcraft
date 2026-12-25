@@ -735,6 +735,30 @@ pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
 }
 
+/// Read-only End catalog preflight for the promoted normal executable,
+/// before the optional N root exists. Partial Astra, companion, C/R/L
+/// binaries and scopes remain refused. No marker/root/save is created.
+fn local_jar_for_end_catalog(env:&Env)->Result<PathBuf,Error>{
+    let p=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
+    real(&p,false)?;if p.extension().and_then(|x|x.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}canonical(&p)
+}
+fn promoted_end_catalog_preflight(exe:&Path,jar:&Path,env:&Env)->Result<(),Error>{
+    if !ASTRA_BOTH||!cfg!(feature="experimental-end-new-world")||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime"){return Err(Error::Flags);}
+    if env.present(MODE_ENV)||env.present(ROOT_ENV)||env.qa_keys().next().is_some()||PERF_FLAGS.iter().any(|f|env.present(f))||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")||!env.value("TECHCRAFT_UPDATE_URL","off")||!env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1")||!env.value("TECHCRAFT_END_NAVIO_EXIGIR","1"){return Err(Error::Flags);}
+    real(exe,false)?;let exe=canonical(exe)?;let package=exe.parent().ok_or(Error::Path)?;let m=manifest(package)?;
+    if m.version<33||sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.exe{return Err(Error::Manifest);}
+    if text(&read(&package.join("atualizador.txt"),64)?)?.trim()!="off"{return Err(Error::Updater);}
+    let reference=local_jar_for_end_catalog(env)?;
+    if !jar.is_absolute(){return Err(Error::Flags);}real(jar,false)?;
+    if canonical(jar)?!=reference{return Err(Error::Flags);}
+    Ok(())
+}
+/// Used only by the CLI catalog check when both formerly QA structure
+/// features are compiled into the promoted normal binary.
+pub fn promoted_end_catalog_preflight_allowed(jar:&Path)->bool{
+    std::env::current_exe().ok().is_some_and(|exe|promoted_end_catalog_preflight(&exe,jar,&Env::process()).is_ok())
+}
+
 /// Diagnostic only: exercise the same catalog and crafting code as App.
 /// No registry changes, save writes, on-frame calls, or external inputs.
 #[doc(hidden)]
@@ -1627,4 +1651,21 @@ fn chiseled_bookshelf_g40_l_dedicated_identity(){
     fs::create_dir(root.join("mundos/other")).unwrap();assert!(select(&exe,&root,&env).is_err());fs::remove_dir(root.join("mundos/other")).unwrap();
     fs::write(room.join("qa-estante-world.txt"),b"wrong").unwrap();assert!(select(&exe,&root,&env).is_err());
     println!("SHELF_L_IDENTITY_OK enabled={} old39_refused=1 no_manifest_off=1 collisions=5 duplicate_digest_field_refused=1 old_t_cap_refused=1 other_hashes_preserved=4 mixed_c_refused=1 extra_world_refused=1 marker_refused=1",u8::from(enabled));
+}
+
+#[cfg(test)]
+#[test]
+fn g42_promoted_end_catalog_preflight_scope_no_writes(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let root=std::env::temp_dir().join(format!("tc-g42-end-catalog-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&root).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _g=Guard(root.clone());
+    let exe=root.join("TechCraft.exe");let jar=root.join("java-local.jar");let other=root.join("other.jar");let raw=b"test exe identity";fs::write(&exe,raw).unwrap();fs::write(&jar,b"local catalog fixture").unwrap();fs::write(&other,b"other").unwrap();fs::write(root.join("atualizador.txt"),b"off\n").unwrap();
+    let manifest_path=root.join("previa-manifesto.json");let normal=sha256_hex(raw);let manifest=format!(r#"{{"tipo":"previa-geral-41","fonte":"{}","sha256":"{}"}}"#,"a".repeat(40),normal);fs::write(&manifest_path,&manifest).unwrap();
+    let mut env=Env(HashMap::new());for (k,v) in [("TECHCRAFT_UPDATE_URL",OsString::from("off")),("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS",OsString::from("1")),("TECHCRAFT_END_NAVIO_EXIGIR",OsString::from("1")),("TECHCRAFT_JAVA_REF",jar.as_os_str().into())]{env.0.insert(k.into(),v);}
+    let allowed=ASTRA_BOTH&&cfg!(feature="experimental-end-new-world")&&!cfg!(feature="qa-g38-perf-companion")&&!cfg!(feature="qa-stonecutter-runtime")&&!cfg!(feature="qa-recovery-compass-runtime")&&!cfg!(feature="qa-chiseled-bookshelf-runtime");
+    assert_eq!(promoted_end_catalog_preflight(&exe,&jar,&env).is_ok(),allowed);
+    let baseline=env.0.clone();for key in [MODE_ENV,ROOT_ENV,"TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_NASCENTES_NOVO_MUNDO","TECHCRAFT_NASCENTES_RUNTIME_SESSION"]{env.0=baseline.clone();env.0.insert(key.into(),"1".into());assert!(promoted_end_catalog_preflight(&exe,&jar,&env).is_err());}
+    env.0=baseline;assert!(promoted_end_catalog_preflight(&exe,&other,&env).is_err());fs::write(&exe,b"changed").unwrap();assert!(promoted_end_catalog_preflight(&exe,&jar,&env).is_err());fs::write(&exe,raw).unwrap();fs::write(root.join("atualizador.txt"),b"on").unwrap();assert!(promoted_end_catalog_preflight(&exe,&jar,&env).is_err());fs::write(root.join("atualizador.txt"),b"off\n").unwrap();
+    assert!(!root.join("mundo-livre").exists()&&!root.join("jogo.log").exists());assert_eq!(fs::read(&exe).unwrap(),raw);assert_eq!(fs::read(&manifest_path).unwrap(),manifest.as_bytes());
+    println!("END_N_PROMOTED_PREFLIGHT_SCOPE_OK allowed={} mixed_refused=6 wrong_jar=1 tampered_exe=1 updater=1 root_created=0 log=0",u8::from(allowed));
 }
