@@ -47,7 +47,12 @@ impl App{
     #[cfg(feature="qa-common-hopper-runtime")]
     fn common_hopper_furnace_endpoint(&self,_id:crate::block::BlockId)->bool{
         #[cfg(feature="qa-common-hopper-furnace")]
-        {crate::furnace::FurnaceKind::from_block(_id).is_some()}
+        {
+            let furnace=crate::furnace::FurnaceKind::from_block(_id).is_some();
+            #[cfg(feature="qa-common-hopper-dispenser")]
+            let furnace=furnace||crate::dispenser::state(_id).is_some();
+            furnace
+        }
         #[cfg(not(feature="qa-common-hopper-furnace"))]
         {false}
     }
@@ -528,4 +533,50 @@ fn common_hopper_drops_actual_app_fresh_down_partial_lock_and_reopen(){
     assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4],Some(ItemStack::new(&items,ITEM_SEEDS,6)));
     assert!(a.save_game());drop(a);let a=open();assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,6);assert!(a.drops.iter().any(|d|d.stack.item==ITEM_COAL&&d.stack.count==7));
     println!("COMMON_HOPPER_DROPS_APP_OK fresh_down_click=1 lock=1 delayed_stack=20 partial=4 remain=6 metadata_exact=1 neighbor_unchanged=1 two_reopens=2 no_duplicate=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-dispenser"))]
+#[test]
+fn common_hopper_dispenser_actual_app_nine_slots_redstone_and_two_reopens(){
+    use crate::{block::{AIR,CHEST,HOPPER,LEVER_ON,LEVER_OFF,oriented_hopper},common_hopper::HopperFacing,dispenser::{self,Kind,State},
+        item::{ITEM_COAL,ITEM_SEEDS,ITEM_STONE},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-native-hopper-dispensers-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let h=IVec3::new(5,150,8);let dropper=h+IVec3::new(1,0,0);let dst=dropper+IVec3::new(1,0,0);let src=h+IVec3::new(0,1,0);
+    let lever=dropper+IVec3::new(0,0,-1);let cmp=dropper+IVec3::new(0,0,1);
+    let out=IVec3::new(10,150,8);let dispenser=out+IVec3::new(0,1,0);let sink=out+IVec3::new(0,-1,0);
+    let mut w=World::new(73);for x in 2..=13{for z in 3..=13{for y in 147..=155{w.set_block_quiet(IVec3::new(x,y,z),if y==147{STONE}else{AIR});}}}
+    for (at,id) in [(h,oriented_hopper(HopperFacing::East)),(dropper,dispenser::block(State{kind:Kind::Dropper,facing:2,triggered:false})),(dst,CHEST),(src,CHEST),
+        (lever,LEVER_OFF),(cmp,crate::block::comparator_block(1,false,0)),(out,HOPPER),(dispenser,dispenser::block(State{kind:Kind::Dispenser,facing:0,triggered:false})),(sink,CHEST)]{w.set_block_quiet(at,id);}
+    let items=ItemRegistry::new();
+    let mut chests=HashMap::from([(src,crate::storage::ChestState::new()),(dst,crate::storage::ChestState::new()),(sink,crate::storage::ChestState::new())]);
+    chests.get_mut(&src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_COAL,3));
+    assert!(dispenser::prepare_inventory_slot_qa(&mut w,dispenser,0,ItemStack::new(&items,ITEM_STONE,2),&items));
+    assert!(dispenser::prepare_inventory_slot_qa(&mut w,dispenser,8,ItemStack::new(&items,ITEM_SEEDS,1),&items));
+    let mut tech=TechState::new();tech.ensure_kinetic(h);tech.ensure_kinetic(out);assert!(tech.kinetic.nodes.get_mut(&h).unwrap().claim_common_hopper(&items));
+    let spawn=Vec3::new(4.5,148.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let(f,t,e,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let ex=save::SaveExtras{furnaces:&f,chests:&chests,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&w,Some(&player),&ex,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();for _ in 0..12{a.update(0.05);}
+    assert!(a.tech.kinetic.nodes[&out].common_hopper_valid(&items));assert!(a.world.dispensers.inventories[&dropper].slots[0].is_some());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();
+    for _ in 0..60{a.update(0.05);}
+    assert_eq!(dispenser::inventory_slot_qa(&a.world,dropper,0),Some(ItemStack::new(&items,ITEM_COAL,3)));
+    assert!(a.world.dispensers.inventories[&dispenser].slots.iter().all(Option::is_none));
+    assert_eq!(a.chests[&sink].slots[0],Some(ItemStack::new(&items,ITEM_STONE,2)));assert_eq!(a.chests[&sink].slots[1],Some(ItemStack::new(&items,ITEM_SEEDS,1)));
+    assert_eq!(crate::block::comparator_state(a.world.get_block(cmp)).unwrap().output,1);
+    for expected in 1..=3{
+        a.world.set_block_quiet(lever,LEVER_ON);a.redstone.notify(lever);for _ in 0..12{a.update(0.05);}
+        assert_eq!(a.chests[&dst].slots[0].unwrap().count,expected);
+        a.world.set_block_quiet(lever,LEVER_OFF);a.redstone.notify(lever);for _ in 0..8{a.update(0.05);}
+    }
+    assert_eq!(crate::block::comparator_state(a.world.get_block(cmp)).unwrap().output,0);
+    assert!(a.world.dispensers.inventories[&dropper].slots.iter().all(Option::is_none));assert!(a.chests[&src].is_empty());
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.chests[&dst].slots[0].unwrap().count,3);assert_eq!(a.chests[&sink].slots[1].unwrap().count,1);
+    println!("COMMON_HOPPER_DISPENSER_APP_OK side_dropper=3 lower_dispenser=3 ninth_slot=1 actual_redstone_pulses=3 comparator_rise_fall=1 two_reopens=2 no_duplicate=1");
 }

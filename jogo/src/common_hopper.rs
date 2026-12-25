@@ -333,6 +333,14 @@ fn tick_vertical_inner(
                     }
                 }
             }
+            #[cfg(feature="qa-common-hopper-dispenser")]
+            id if crate::dispenser::state(id).is_some()=>{
+                if let Some(dst)=w.dispensers.inventories.get_mut(&below).filter(|d|d.slots.iter().flatten().all(|&s|safe_stack(s,items))){
+                    for slot in &mut slots{let Some(s)=*slot else{continue;};
+                        if insert_one(&mut dst.slots,s,items){spend(slot);r.pushed=true;break;}
+                    }
+                }
+            }
             COMPOSTER if below.y<pos.y=>{
                 let mut roll=Some(roll);
                 for src in &mut slots{
@@ -379,6 +387,14 @@ fn tick_vertical_inner(
             id if crate::furnace::FurnaceKind::from_block(id).is_some()=>{
                 if let Some(f)=furnaces.as_mut().and_then(|m|m.get_mut(&above)){
                     r.pulled=furnace_bottom_pull(f,&mut slots,items);
+                }
+            }
+            #[cfg(feature="qa-common-hopper-dispenser")]
+            id if crate::dispenser::state(id).is_some()=>{
+                if let Some(src)=w.dispensers.inventories.get_mut(&above).filter(|d|d.slots.iter().flatten().all(|&s|safe_stack(s,items))){
+                    for slot in &mut src.slots{let Some(s)=*slot else{continue;};
+                        if insert_one(&mut slots,s,items){spend(slot);r.pulled=true;break;}
+                    }
                 }
             }
             COMPOSTER=>{
@@ -616,4 +632,24 @@ fn common_hopper_drops_index_dense_exact_order_against_scan(){
     let bound=8*drops.len();
     assert!(matches>100&&naive>=64*bound);
     println!("COMMON_HOPPER_DROPS_INDEX_DENSE_OK hoppers={} drops={} exact_matches={} exhaustive_checks={} spatial_probe_upper_bound={} candidate_order=1",active.len(),drops.len(),matches,naive,bound);
+}
+
+#[cfg(all(test,feature="qa-common-hopper-dispenser"))]
+#[test]
+fn common_hopper_dispenser_refuses_missing_or_invalid_inventory_atomic(){
+    use crate::{world::World,math::IVec3,block::HOPPER,dispenser::{self,State,Kind},item::{ITEM_COAL,ITEM_STONE}};
+    use std::collections::{HashMap,HashSet};
+    let p=IVec3::new(5,150,8);let dst=p+IVec3::new(0,-1,0);let above=p+IVec3::new(0,1,0);
+    let mut w=World::new(73);let items=ItemRegistry::new();
+    let id=dispenser::block(State{kind:Kind::Dispenser,facing:2,triggered:false});
+    for(q,id)in[(p,HOPPER),(dst,id),(above,id)]{w.set_block_quiet(q,id);}
+    let mut node=KineticNodeState::default();assert!(node.claim_common_hopper(&items));let coal=ItemStack::new(&items,ITEM_COAL,3);
+    assert!(node.replace_common_hopper_slots([Some(coal),None,None,None,None],&items));
+    w.dispensers.inventories.remove(&dst);
+    let mut invalid=dispenser::Inventory::default();invalid.slots[0]=Some(ItemStack{count:0,..ItemStack::new(&items,ITEM_STONE,1)});
+    w.dispensers.inventories.insert(above,invalid.clone());
+    let mut chests=HashMap::new();let mut furnaces=HashMap::new();let mut peers=HashMap::new();let active=HashSet::from([p]);let ticked=HashSet::new();
+    let result=tick_facing_chain(&mut w,p,&mut node,&mut chests,&mut furnaces,&items,||0.0,ChainPeers{nodes:&mut peers,active:&active,ticked:&ticked},HopperFacing::Down).unwrap();
+    assert!(!result.pushed&&!result.pulled);assert_eq!(node.common_hopper_slots().unwrap()[0],Some(coal));assert!(!w.dispensers.inventories.contains_key(&dst));assert_eq!(w.dispensers.inventories[&above],invalid);
+    println!("COMMON_HOPPER_DISPENSER_GUARDS_OK missing=1 invalid=1 no_debit=1 no_fabrication=1");
 }
