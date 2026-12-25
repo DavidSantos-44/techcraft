@@ -12252,6 +12252,8 @@ impl App {
         self.tick_projectiles_with_loot(dt,targetable,data);
     }
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="qa-breeze-native-flight")]
+        self.breeze_native_flight_tick(dt,targetable);
         #[cfg(feature="qa-breeze-native-phase")]
         self.breeze_body_phase_tick(dt,targetable);
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -27093,6 +27095,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-breeze-native-body")] mod breeze_body_app;
 #[cfg(feature="qa-breeze-native-phase")] mod breeze_body_phase;
 #[cfg(feature="qa-breeze-native-wind-launch")] mod breeze_wind_launch;
+#[cfg(feature="qa-breeze-native-flight")] mod breeze_native_flight;
 #[cfg(feature="qa-breeze-native-body")] pub use breeze_body_app::breeze_body_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]

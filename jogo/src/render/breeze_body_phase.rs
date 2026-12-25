@@ -64,6 +64,17 @@ impl App {
         };
         let d=resident.zip(target).map(|(m,p)|{let v=p-m.pos;f64::from(v.dot(v))});
         clock.tick(dt,d);
+        #[cfg(feature="qa-breeze-native-flight")]
+        if clock.launch_requests==1&&session.flight.is_none(){
+            if let(Some(p),Some(m),Some(target))=(session.flight_plan,resident,target){
+                if clock.observation.target==Target::Player{
+                    let difficulty=match self.settings.difficulty{crate::shell::Difficulty::Peaceful=>0,crate::shell::Difficulty::Easy=>1,crate::shell::Difficulty::Normal=>2,crate::shell::Difficulty::Hard=>3};
+                    if let Some(f)=super::breeze_native_flight::Flight::new(m,target,crate::physics::PLAYER_HEIGHT,difficulty,p){
+                        session.flight=Some(f);session.flight_plan=None;clock.launch_requests=0;
+                    }
+                }
+            }
+        }
         #[cfg(feature="qa-breeze-native-wind-launch")]
         if clock.launch_requests==1&&session.wind.is_none(){
             if let (Some(p),Some(m),Some(target))=(session.wind_plan,resident,target){
@@ -151,7 +162,16 @@ pub(super) fn verify(a:&mut App)->Result<(),String>{
 pub(super) fn start_wind_proof(a:&mut App,p:super::breeze_wind_launch::Plan)->Result<(),String>{
     let s=a.breeze_body_session.as_mut().ok_or("missing native owner")?;
     if s.wind.is_some()||s.wind_plan.is_some()||s.phase.is_some(){return Err("BWL1 duplicate launch owner".into());}
+    #[cfg(feature="qa-breeze-native-flight")]
+    if s.flight.is_some()||s.flight_plan.is_some(){return Err("BWF1 existing owner".into());}
     s.wind_plan=Some(p);
     s.phase=Some(Clock::new(Observation{target:Target::Player,shoot:true,walking:false,jumping:false,standing:true,facing:1.}));
     Ok(())
+}
+
+#[cfg(feature="qa-breeze-native-flight")]
+pub(super) fn start_flight_proof(a:&mut App,p:super::breeze_wind_launch::Plan)->Result<(),String>{
+    let s=a.breeze_body_session.as_mut().ok_or("missing native owner")?;
+    if s.flight.is_some()||s.flight_plan.is_some()||s.wind.is_some()||s.wind_plan.is_some()||s.phase.is_some(){return Err("BWF1 duplicate owner".into());}
+    s.flight_plan=Some(p);s.phase=Some(Clock::new(Observation{target:Target::Player,shoot:true,walking:false,jumping:false,standing:true,facing:1.}));Ok(())
 }

@@ -25,6 +25,8 @@ pub(super) struct Session{root:std::path::PathBuf,path:std::path::PathBuf,sha:St
     #[cfg(feature="qa-breeze-native-phase")] pub(super) phase:Option<super::breeze_body_phase::Clock>,
     #[cfg(feature="qa-breeze-native-wind-launch")] pub(super) wind:Option<super::breeze_wind_launch::Launch>,
     #[cfg(feature="qa-breeze-native-wind-launch")] pub(super) wind_plan:Option<super::breeze_wind_launch::Plan>,
+    #[cfg(feature="qa-breeze-native-flight")] pub(super) flight:Option<super::breeze_native_flight::Flight>,
+    #[cfg(feature="qa-breeze-native-flight")] pub(super) flight_plan:Option<super::breeze_wind_launch::Plan>,
 }
 impl Session{
     pub(super) fn persist(&mut self,p:&Path,base:&[u8],mobs:&[Mob])->Result<(),String>{
@@ -41,6 +43,12 @@ impl Session{
             use super::breeze_wind_launch as wind;
             if !marker(&self.root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope changed".into());}
             let wrapped=wind::seal(&bytes,l)?;wind::open(&wrapped)?;wrapped
+        }else{bytes};
+        #[cfg(feature="qa-breeze-native-flight")]
+        let bytes=if let Some(f)=self.flight{
+            use super::breeze_native_flight as flight;
+            if self.wind.is_some()||!marker(&self.root.join(flight::MARK),flight::MARK_BYTES){return Err("BWF1 scope changed".into());}
+            let wrapped=flight::seal(&bytes,f)?;flight::open(&wrapped)?;wrapped
         }else{bytes};
         let tmp=p.with_extension("breeze-body.tmp");
         let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|e|e.to_string())?;
@@ -62,7 +70,17 @@ impl App{
             return Some(Err("BRQ1: modelo/Brain ainda não comprovados; somente prova nativa descartável".into()));
         }
         Some(read(p).and_then(|raw|{
-            #[cfg(feature="qa-breeze-native-wind-launch")]
+            #[cfg(feature="qa-breeze-native-flight")]
+            let (g,m,wind,flight)=if super::breeze_native_flight::is_archive(&raw){
+                use super::breeze_native_flight as flight;
+                if !marker(&root.join(flight::MARK),flight::MARK_BYTES){return Err("BWF1 scope invalid".into());}
+                let(g,m,f)=flight::open(&raw)?;(g,m,None,Some(f))
+            }else if super::breeze_wind_launch::is_archive(&raw){
+                use super::breeze_wind_launch as wind;
+                if !marker(&root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope invalid".into());}
+                let(g,m,l)=wind::open(&raw)?;(g,m,Some(l),None)
+            }else{let(g,m)=breeze::open(&raw)?;(g,m,None,None)};
+            #[cfg(all(feature="qa-breeze-native-wind-launch",not(feature="qa-breeze-native-flight")))]
             let (g,m,wind)=if super::breeze_wind_launch::is_archive(&raw){
                 use super::breeze_wind_launch as wind;
                 if !marker(&root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope invalid".into());}
@@ -73,6 +91,8 @@ impl App{
             #[cfg(feature="qa-breeze-native-phase")] phase:None,
             #[cfg(feature="qa-breeze-native-wind-launch")] wind,
             #[cfg(feature="qa-breeze-native-wind-launch")] wind_plan:None,
+            #[cfg(feature="qa-breeze-native-flight")] flight,
+            #[cfg(feature="qa-breeze-native-flight")] flight_plan:None,
         },m))}))
     }
     pub(super) fn breeze_body_can_save(&self,new_city:bool)->bool{
@@ -82,6 +102,8 @@ impl App{
         #[cfg(feature="qa-breeze-native-wind-launch")]
         if s.wind_plan.is_some()||s.wind.is_some()&&(!marker(&s.root.join(super::breeze_wind_launch::MARK),super::breeze_wind_launch::MARK_BYTES)
             ||!self.mobs.iter().any(|m|m.id==breeze::ID&&m.kind==MobKind::Breeze&&m.health>0.)){return false;}
+        #[cfg(feature="qa-breeze-native-flight")]
+        if s.flight_plan.is_some()||s.flight.is_some()&&(!marker(&s.root.join(super::breeze_native_flight::MARK),super::breeze_native_flight::MARK_BYTES)||s.wind.is_some()){return false;}
         !new_city&&self.world.dimension==Dimension::Overworld&&self.base_seed==breeze::SEED&&self.world.seed==breeze::SEED
             &&self.current_world.as_ref().is_some_and(|e|e.save_path==s.path&&scoped(&s.root,&s.path))
             &&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Breeze))
@@ -106,6 +128,11 @@ pub fn breeze_body_process_probe()->Result<(),String>{
         a.eco=None;a.grabbed=true;Ok(())
     }
     open(&mut a,breeze::SLUG)?;assert!(a.breeze_body_session.is_some());
+    #[cfg(feature="qa-breeze-native-flight")]
+    if marker(&root.join(super::breeze_native_flight::MARK),super::breeze_native_flight::MARK_BYTES){
+        let case=std::fs::read_to_string(root.join("qa-breeze-flight-case.txt")).map_err(|e|e.to_string())?;
+        return super::breeze_native_flight::verify(&mut a,case.trim());
+    }
     #[cfg(feature="qa-breeze-native-wind-launch")]
     if marker(&root.join(super::breeze_wind_launch::MARK),super::breeze_wind_launch::MARK_BYTES){return super::breeze_wind_launch::verify(&mut a);}
     #[cfg(feature="qa-breeze-native-phase")]
