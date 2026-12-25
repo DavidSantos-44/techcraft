@@ -53,7 +53,7 @@ impl EndCityWorkerPlan {
     /// Encode the resolved plan, not a recipe to re-run when the JAR or
     /// generator changes. Collected frames belong in the game save only.
     pub fn to_persisted_bytes(&self) -> Result<Vec<u8>> {
-        #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+        #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
         if self.archipelago_qa{return Err(CityPlanError::UnsupportedVersion);}
         self.encode_profile(false)
     }
@@ -344,9 +344,9 @@ impl EndCityWorkerPlan {
             }
         }
         let mut plan = Self {
-            #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+            #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
             archipelago_qa:version==EAP1,
-            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
             java_terrain:None,
             seed,
             ship_rewards_only: matches!(version,ECP5|EAP1),
@@ -445,9 +445,9 @@ mod tests {
             (owner, vec![((200, 15, 0), AIR)].into_boxed_slice()),
         ]);
         EndCityWorkerPlan {
-            #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+            #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
             archipelago_qa:false,
-            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
             java_terrain:None,
             seed: 42,
             ship_rewards_only: false,

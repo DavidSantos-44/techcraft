@@ -347,10 +347,10 @@ impl Sentries {
         true
     }
 
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn qa_valid_record(row:SentryRecord)->bool{row.restore().is_some()}
 
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn qa_register_region_record(&mut self,world:&World,row:SentryRecord,limit:usize)->bool{
         if world.dimension!=crate::dimension::Dimension::Final||self.guards.len()>=limit||row.health<=0.0{return false;}
         let Some(guard)=row.restore()else{return false;};
@@ -364,10 +364,19 @@ impl Sentries {
 
     /// Capture all changed state before removing dormant/dead entries.
     /// The isolated procedural profile owns the returned records.
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn qa_capture_region_records(&mut self,world:&World)->Vec<SentryRecord>{
+        self.qa_capture_region_records_where(world,|_|true)
+    }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn qa_capture_region_records_where(&mut self,world:&World,mut active:impl FnMut(crate::chunk::ChunkPos)->bool)->Vec<SentryRecord>{
         let records=self.records().collect::<Vec<_>>();
-        self.guards.retain(|g|g.health>0.0&&world.is_resident(g.pos)&&world.is_resident(g.pos+g.attached));
+        self.guards.retain(|g|{
+            let support=g.pos+g.attached;
+            g.health>0.0&&world.is_resident(g.pos)&&world.is_resident(support)
+                &&active(crate::chunk::ChunkPos::from_world(g.pos.x,g.pos.z))
+                &&active(crate::chunk::ChunkPos::from_world(support.x,support.z))
+        });
         records
     }
 

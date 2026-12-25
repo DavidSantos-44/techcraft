@@ -167,6 +167,7 @@ impl Book{
         Ok(result)
     }
 }
+#[cfg(test)]
 fn verify_native_outer_route(catalog:Arc<Catalog>,placement:Placement){
     use crate::block::STONE;
     let base=42;
@@ -241,6 +242,7 @@ fn end_gateway_java_native_fallback_fixture(){
     println!("END_GATEWAY_JAVA_NATIVE_FALLBACK_OK base=0 index=0 island_cells={} full_support=1 cavity=45 route_reopens=1",island.len());
 }
 
+#[cfg(test)]
 fn persist_route_book(s:Arc<Session>,w:&mut World,e:&mut EndgameState,catalog:Arc<Catalog>,placement:Placement)->usize{
     use crate::save::{SaveExtras,game_to_bytes_dimensions};
     use std::collections::HashMap;

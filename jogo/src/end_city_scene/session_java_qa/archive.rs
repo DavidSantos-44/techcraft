@@ -13,7 +13,7 @@ const MAX_INNER:usize=128*1024*1024;
 const FILE:&str="end-java.ejw";
 const TEMP:&str="end-java.ejw.tmp";
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum ArchiveError{Invalid,Source,Seed,Scope,Stale,Io,LostHistory}
+pub(crate) enum ArchiveError{Invalid,Source,Seed,Scope,Stale,Io,LostHistory}
 type Result<T>=std::result::Result<T,ArchiveError>;
 fn sha(bytes:&[u8])->[u8;32]{let mut s=Sha256::new();s.update(bytes);s.finalize()}
 fn put_len(s:&mut Sha256,n:usize){s.update(&(n as u64).to_le_bytes());}
@@ -92,9 +92,9 @@ fn file_hash(path:&Path,len:u64)->Result<[u8;32]>{
     loop{let n=f.read(&mut buf).map_err(|_|ArchiveError::Io)?;if n==0{break;}count+=n as u64;if count>len{return Err(ArchiveError::Stale);}h.update(&buf[..n]);}
     if count!=len{return Err(ArchiveError::Stale);}Ok(h.finalize())
 }
-pub(super) struct Archive{dir:PathBuf,session:Arc<Session>,len:u64,digest:[u8;32],ledger:Vec<u8>,gateways:Vec<u8>}
+pub(crate) struct Archive{dir:PathBuf,session:Arc<Session>,len:u64,digest:[u8;32],ledger:Vec<u8>,gateways:Vec<u8>}
 impl Archive{
-    pub(super) fn create(dir:&Path,session:Arc<Session>,inner:&[u8],ledger:&[u8],gateways:&[u8])->Result<Self>{
+    pub(crate) fn create(dir:&Path,session:Arc<Session>,inner:&[u8],ledger:&[u8],gateways:&[u8])->Result<Self>{
         let bytes=pack(&session,inner,ledger,gateways)?;
         fs::create_dir(dir).map_err(|_|ArchiveError::Io)?;
         let dir=dir.canonicalize().map_err(|_|ArchiveError::Io)?;
@@ -108,7 +108,7 @@ impl Archive{
         if let Err(e)=result{let _=fs::remove_dir(&dir);return Err(e);}
         Ok(Self{dir,session,len:bytes.len() as u64,digest:sha(&bytes),ledger:ledger.to_vec(),gateways:gateways.to_vec()})
     }
-    pub(super) fn open(dir:&Path,session:Arc<Session>)->Result<(Self,SaveGame)>{
+    pub(crate) fn open(dir:&Path,session:Arc<Session>)->Result<(Self,SaveGame)>{
         let dir=dir.canonicalize().map_err(|_|ArchiveError::Io)?;let path=dir.join(FILE);
         let meta=fs::symlink_metadata(&path).map_err(|_|ArchiveError::Io)?;
         if !meta.file_type().is_file()||meta.len()>(HEADER+MAX_INNER+MAX_LEDGER+MAX_GATEWAYS+4)as u64{return Err(ArchiveError::Invalid);}
@@ -119,7 +119,7 @@ impl Archive{
         bind_inner(&session,&mut game)?;
         Ok((Self{dir,session,len:bytes.len() as u64,digest:sha(&bytes),ledger:ledger.to_vec(),gateways:gateways.to_vec()},game))
     }
-    pub(super) fn save(&mut self,inner:&[u8],ledger:&[u8],gateways:&[u8])->Result<()>{
+    pub(crate) fn save(&mut self,inner:&[u8],ledger:&[u8],gateways:&[u8])->Result<()>{
         let bytes=pack(&self.session,inner,ledger,gateways)?;
         let before=Ledger::decode(&self.ledger).ok_or(ArchiveError::Invalid)?;
         let after=Ledger::decode(ledger).ok_or(ArchiveError::Invalid)?;
@@ -153,7 +153,7 @@ fn end_city_java_archive_atomic_and_bound_source(){
     let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
         tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
-    let inner=game_to_bytes_dimensions(base,&world,None,&extras,&[]);let ledger=session.snapshot_ledger(&world,&mut end).unwrap();let gateways=session.snapshot_gateways();
+    let inner=game_to_bytes_dimensions(base,&world,None,&extras,&[]);let ledger=session.snapshot_ledger(&mut world,&mut end).unwrap();let gateways=session.snapshot_gateways();
     let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root=std::env::temp_dir().join(format!("techcraft-ejw-{}-{stamp}",std::process::id()));
     struct Cleanup(PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}

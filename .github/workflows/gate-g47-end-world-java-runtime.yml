@@ -1,0 +1,52 @@
+name: G47 End opt-in runtime synchronous boundary and active ownership
+on:
+  push:
+    branches: ['dot/qa-g47-end-world-java-runtime']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g45-end-native
+      - name: Native End world, gateway route, ledger and prior archive regressions
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-java-runtime --lib end_city_scene:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_GATEWAY_JAVA_NATIVE_FALLBACK_OK base=0 index=0 island_cells=451 full_support=1 cavity=45 route_reopens=1')){throw 'fallback island'}
+          if(-not($rows -cmatch 'END_GATEWAY_JAVA_NATIVE_OUTER_OK pairs=2 issued_before_link=2 reverse_link=1 return=1 ring_order=1 real_terrain=1 cavity=45 initial_y_compat=96 duplicate_refused=1 stale_edit_refused=1 transaction_preserved=1 route_reopens=2 fallback_count=0 chunks=35')){throw 'native gateway routes'}
+          if(-not($rows -cmatch 'END_CITY_JAVA_STREAM_ARCHIVE_OK cities=2 atomic=1 reopens=2 stale=1 old_reader=1 records=180 history_loss_refused=1 resurrection_refused=1 ledger_native_preserved=1')){throw 'prior native ledger'}
+          if(-not($rows -cmatch 'END_CITY_JAVA_ARCHIVE_OK atomic=1 two_reopens=1 old_reader_refused=1 changed_catalog=1 changed_placement=1 wrong_seed=1 stale_refused=1 corruption=1 edits_preserved=2 no_tmp=1 source_digest_only=1')){throw 'prior native archive'}
+          if(-not($rows -cmatch 'END_JAVA_WORLD_SYNC_OK native_chunks=13 sync_edit_preserved=1 arrival_markers=1 invalid_scope_scratch_not_resident=1 edit_refused_after_error=1 save_refused=1 ordinary_unchanged=1')){throw 'synchronous world boundary'}
+          if(-not($rows -cmatch 'END_CITY_JAVA_SESSION_STREAM_OK .*sentries=180 .* inactive_resident_exact=1')){throw 'inactive resident sentry preservation'}
+      - name: Direct Java gateway numeric digests
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-java-runtime --lib end_gateway_java1211_digest_matrix -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_GATEWAY_JAVA1211_DIGEST_OK rows=475 ring_seeds=7 ring_positions=20 tentative=120 tallest=210 spawn=105 island=12 geometry=45 mutable_cursor_exact=1 explicit_air=32')){throw 'official gateway digest'}
+      - name: Previous legacy save and feature-off
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-java-runtime --lib save::shulker_save_tests:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'test result: ok. 4 passed; 0 failed')){throw 'legacy shulker archive'}
+          cargo check --locked --no-default-features --features qa-end-java-runtime --lib
+          if($LASTEXITCODE -ne 0){throw 'opt-in runtime non-test compile'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature off'}

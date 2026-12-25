@@ -6,13 +6,13 @@ use super::{*,region_cache_qa::{Resolver,Error as ResolveError}};
 use crate::{dimension::Dimension,world::World,endgame::EndgameState,end_city_region_qa::Placement};
 use std::{sync::{Arc,Mutex,mpsc::{channel,Sender,Receiver}},collections::BTreeSet,thread::JoinHandle};
 mod ledger;
-mod archive;
-mod gateway;
+pub(crate) mod archive;
+pub(crate) mod gateway;
 use ledger::Ledger;
 const IN_FLIGHT:usize=16;
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-enum Error{WrongWorld,ForeignSession,Resolve(ResolveError),QueueFull,Duplicate,Closed,LegacyCapacity}
-struct Session{
+pub(crate) enum Error{WrongWorld,ForeignSession,Resolve(ResolveError),QueueFull,Duplicate,Closed,LegacyCapacity,SyncUnavailable}
+pub(crate) struct Session{
     resolver:Arc<Resolver>,
     profile:Arc<EndCityWorkerPlan>,
     identity:Arc<()>,
@@ -22,21 +22,29 @@ struct Session{
     ledger:Mutex<Ledger>,
     gateways:Mutex<gateway::Book>,
 }
-struct Prepared{
+pub(crate) struct Prepared{
     identity:Arc<()>,chunk:Chunk,owner:Option<Arc<EndCityWorkerPlan>>,
 }
 impl Session{
-    fn new(base:u64,placement:Placement,catalog:Arc<Catalog>)->Option<Self>{
+    pub(crate) fn new(base:u64,placement:Placement,catalog:Arc<Catalog>)->Option<Self>{
         let source=archive::catalog_identity(placement,&catalog);
         Some(Self{resolver:Arc::new(Resolver::new_java(base,placement,catalog,128)?),
             profile:Arc::new(EndCityWorkerPlan::java_terrain_qa(base)),
             identity:Arc::new(()),seed:Dimension::Final.seed_for(base),base,source,ledger:Mutex::new(Ledger::default()),gateways:Mutex::new(gateway::Book::default())})
     }
-    fn validate(&self,world:&World)->Result<(),Error>{
-        if world.dimension!=Dimension::Final||world.seed!=self.seed||!world.matches_end_city_plan(&self.profile){return Err(Error::WrongWorld);}
+    pub(crate) fn from_local(base:u64,jar:&std::path::Path)->Result<Self,String>{
+        let catalog=Arc::new(crate::end_city::load_baked_catalog(jar)?);
+        let placement=crate::vanilla_data::end_city_region_catalog_from_local(jar)?;
+        Self::new(base,placement,catalog).ok_or_else(||"Catálogo local do End inválido".into())
+    }
+    pub(crate) fn base_seed(&self)->u64{self.base}
+    pub(crate) fn resolver(&self)->Arc<Resolver>{Arc::clone(&self.resolver)}
+    pub(crate) fn validate(&self,world:&World)->Result<(),Error>{
+        if world.dimension!=Dimension::Final||world.seed!=self.seed||!world.matches_end_city_plan(&self.profile)||!world.matches_java_sync(&self.resolver){return Err(Error::WrongWorld);}
+        if world.java_sync_error().is_some(){return Err(Error::SyncUnavailable);}
         Ok(())
     }
-    fn check_capacity<'a>(&self,world:&World,end:&EndgameState,plans:impl IntoIterator<Item=&'a EndCityWorkerPlan>)->Result<(),Error>{
+    pub(crate) fn check_capacity<'a>(&self,world:&World,end:&EndgameState,plans:impl IntoIterator<Item=&'a EndCityWorkerPlan>)->Result<(),Error>{
         let plans=plans.into_iter().collect::<Vec<_>>();
         self.ledger.lock().unwrap().capacity(world,end,plans.iter().copied())?;
         let mut frames=world.item_frames().iter().map(|f|(f.at.x,f.at.y,f.at.z)).collect::<BTreeSet<_>>();
@@ -50,22 +58,47 @@ impl Session{
     }
     /// Resolve all resident edited owners before touching the world.
     /// Reopening cannot silently bind a different source to a live session.
-    fn bind(&self,world:&mut World,end:&mut EndgameState)->Result<(),Error>{
+    pub(crate) fn bind(&self,world:&mut World,end:&mut EndgameState)->Result<(),Error>{
         if world.dimension!=Dimension::Final||world.seed!=self.seed{return Err(Error::WrongWorld);}
+        if world.java_sync_error().is_some(){return Err(Error::SyncUnavailable);}
         let mut owners=Vec::new();
         for at in world.chunk_positions(){
             if let Some(p)=self.resolver.plan_for_chunk(at).map_err(Error::Resolve)?{owners.push((at,p));}
         }
         self.check_capacity(world,end,owners.iter().map(|(_,p)|p.as_ref()))?;
-        if !world.bind_end_city_plan(Arc::clone(&self.profile)){return Err(Error::WrongWorld);}
+        if !world.bind_end_city_plan(Arc::clone(&self.profile))||!world.bind_java_sync(Arc::clone(&self.resolver),&self.profile){return Err(Error::WrongWorld);}
         for (at,p) in owners{p.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&p,at)?;}
         Ok(())
     }
-    fn prepare(&self,at:ChunkPos)->Result<Prepared,Error>{
+    pub(crate) fn flush_sync(&self,world:&mut World,end:&mut EndgameState)->Result<(),Error>{
+        self.validate(world)?;
+        let pending=world.java_sync_pending();
+        if let Err(e)=self.check_capacity(world,end,pending.iter().map(|(_,p)|p.as_ref())){
+            world.fail_java_sync(pending.first().map_or(ChunkPos::new(0,0),|(at,_)|*at),format!("{e:?}"));return Err(e);
+        }
+        for (at,owner) in pending{
+            if let Err(e)=self.ledger.lock().unwrap().arrive(world,end,&owner,at){world.fail_java_sync(at,format!("{e:?}"));return Err(e);}
+        }
+        self.ledger.lock().unwrap().capture(world,end)
+    }
+    pub(crate) fn retain_active(&self,world:&World,end:&mut EndgameState,active:impl FnMut(ChunkPos)->bool)->Result<(),Error>{
+        self.validate(world)?;self.ledger.lock().unwrap().capture_where(world,end,active)
+    }
+    pub(crate) fn activate_resident(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<(),Error>{
+        self.validate(world)?;
+        if !world.contains_chunk(at){return Err(Error::WrongWorld);}
+        if let Some(owner)=self.resolver.plan_for_chunk(at).map_err(Error::Resolve)?{
+            self.check_capacity(world,end,Some(owner.as_ref()))?;
+            owner.install_markers_on_arrival(at,world);
+            self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn prepare(&self,at:ChunkPos)->Result<Prepared,Error>{
         let (chunk,owner)=self.resolver.chunk(at).map_err(Error::Resolve)?;
         Ok(Prepared{identity:Arc::clone(&self.identity),chunk,owner})
     }
-    fn install(&self,world:&mut World,end:&mut EndgameState,p:Prepared)->Result<bool,Error>{
+    pub(crate) fn install(&self,world:&mut World,end:&mut EndgameState,p:Prepared)->Result<bool,Error>{
         self.validate(world)?;
         if !Arc::ptr_eq(&p.identity,&self.identity){return Err(Error::ForeignSession);}
         let at=p.chunk.pos;
@@ -75,40 +108,40 @@ impl Session{
         if let Some(owner)=p.owner{owner.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;}
         Ok(true)
     }
-    fn snapshot_gateways(&self)->Vec<u8>{self.gateways.lock().unwrap().encode(self.base)}
-    fn restore_gateways(&self,bytes:&[u8])->Result<(),Error>{
+    pub(crate) fn snapshot_gateways(&self)->Vec<u8>{self.gateways.lock().unwrap().encode(self.base)}
+    pub(crate) fn restore_gateways(&self,bytes:&[u8])->Result<(),Error>{
         let decoded=gateway::Book::decode(self.base,bytes).ok_or(Error::ForeignSession)?;
         let mut state=self.gateways.lock().unwrap();if !state.is_empty(){return Err(Error::ForeignSession);}
         *state=decoded;Ok(())
     }
-    fn snapshot_ledger(&self,world:&World,end:&mut EndgameState)->Result<Vec<u8>,Error>{
-        self.validate(world)?;let mut ledger=self.ledger.lock().unwrap();ledger.capture(world,end)?;Ok(ledger.encode())
+    pub(crate) fn snapshot_ledger(&self,world:&mut World,end:&mut EndgameState)->Result<Vec<u8>,Error>{
+        self.flush_sync(world,end)?;let ledger=self.ledger.lock().unwrap();Ok(ledger.encode())
     }
-    fn restore_ledger(&self,bytes:&[u8])->Result<(),Error>{
+    pub(crate) fn restore_ledger(&self,bytes:&[u8])->Result<(),Error>{
         let loaded=Ledger::decode(bytes).ok_or(Error::ForeignSession)?;
         loaded.verify_owners(&self.resolver)?;
         let mut old=self.ledger.lock().unwrap();if old.len()!=0{return Err(Error::ForeignSession);}
         *old=loaded;Ok(())
     }
-    fn unload(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<bool,Error>{
+    pub(crate) fn unload(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<bool,Error>{
         self.validate(world)?;
         if world.chunk(at).is_some_and(|c|c.edited){return Ok(false);}
         let removed=world.remove_chunk(at).is_some();
         self.ledger.lock().unwrap().capture(world,end)?;Ok(removed)
     }
-    fn ensure(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<bool,Error>{
+    pub(crate) fn ensure(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<bool,Error>{
         self.validate(world)?;
         if world.contains_chunk(at){return Ok(false);}
         self.install(world,end,self.prepare(at)?)
     }
 }
-struct Pool{
+pub(crate) struct Pool{
     tx:Option<Sender<ChunkPos>>,
     rx:Receiver<(ChunkPos,Result<Prepared,Error>)>,
     pending:BTreeSet<ChunkPos>,workers:Vec<JoinHandle<()>>,
 }
 impl Pool{
-    fn new(session:Arc<Session>,workers:usize)->Self{
+    pub(crate) fn new(session:Arc<Session>,workers:usize)->Self{
         let (tx,requests)=channel();let requests=Arc::new(Mutex::new(requests));
         let (results,rx)=channel();let mut handles=vec![];
         for _ in 0..workers.clamp(1,4){
@@ -120,13 +153,14 @@ impl Pool{
         }
         Self{tx:Some(tx),rx,pending:BTreeSet::new(),workers:handles}
     }
-    fn submit(&mut self,at:ChunkPos)->Result<(),Error>{
+    pub(crate) fn submit(&mut self,at:ChunkPos)->Result<(),Error>{
         if self.pending.contains(&at){return Err(Error::Duplicate);}
         if self.pending.len()>=IN_FLIGHT{return Err(Error::QueueFull);}
         self.tx.as_ref().ok_or(Error::Closed)?.send(at).map_err(|_|Error::Closed)?;
         self.pending.insert(at);Ok(())
     }
-    fn recv(&mut self)->Option<(ChunkPos,Result<Prepared,Error>)>{
+    pub(crate) fn in_flight(&self)->usize{self.pending.len()}
+    pub(crate) fn recv(&mut self)->Option<(ChunkPos,Result<Prepared,Error>)>{
         let p=self.rx.try_recv().ok()?;
         assert!(self.pending.remove(&p.0));
         Some(p)
@@ -135,6 +169,7 @@ impl Pool{
 impl Drop for Pool{
     fn drop(&mut self){self.tx.take();for h in self.workers.drain(..){let _=h.join();}}
 }
+#[cfg(test)]
 fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool){
     use crate::{block::STONE,item::{ItemRegistry,ItemStack,ITEM_DIAMOND},save::{game_to_bytes_dimensions,game_from_bytes,SaveExtras},
         ship_treasure::{open_ship_treasure,Outcome}};
@@ -180,7 +215,7 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     assert_eq!(world.item_frames().len(),1);assert_eq!(world.ship_treasures().len(),chests_expected);assert_eq!(end.shulkers.guards.len(),sentries_expected);
     if expect_capacity{assert!(sentries_expected>crate::shulker::CAP);}
     let killed=end.shulkers.records().next().map(|r|r.marker);if let Some(guard)=end.shulkers.guards.first_mut(){assert!(guard.hurt(1000.0,false));assert_eq!(guard.health,0.0);}
-    let ledger_bytes=session.snapshot_ledger(&world,&mut end).unwrap();let gateway_bytes=session.snapshot_gateways();
+    let ledger_bytes=session.snapshot_ledger(&mut world,&mut end).unwrap();let gateway_bytes=session.snapshot_gateways();
     let mut forged=ledger_bytes.clone();
     forged[0]^=1;assert!(Ledger::decode(&forged).is_none());
     if killed.is_some(){
@@ -236,6 +271,19 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     assert_eq!(game.world.get_block(edit),STONE);assert!(!game.world.take_frame_elytra(frame.at));
     assert_eq!(open_ship_treasure(&mut game.world,&mut game.chests,chest,&items,|_|panic!("loot twice")),Outcome::AlreadyResolved);
     assert_eq!(game.chests.get(&chest).unwrap().slots.iter().flatten().copied().collect::<Vec<_>>(),[ItemStack::new(&items,ITEM_DIAMOND,1)]);
+    if sentries_expected>0{
+        // The game keeps edited chunks in World even when streaming
+        // removes them from the active simulation radius. The active
+        // set, not mere residence, owns the live sentry vector.
+        let active_before=game.endgame.shulkers.records().collect::<Vec<_>>();
+        next.retain_active(&game.world,&mut game.endgame,|_|false).unwrap();
+        assert!(game.endgame.shulkers.guards.is_empty());
+        assert_eq!(next.ledger.lock().unwrap().len(),sentries_expected);
+        for &pos in &at{next.activate_resident(&mut game.world,&mut game.endgame,pos).unwrap();}
+        let after=game.endgame.shulkers.records().collect::<Vec<_>>();
+        assert_eq!(after.len(),active_before.len());
+        assert!(active_before.iter().all(|r|after.contains(r)));
+    }
     let mut dormant=0;
     if sentries_expected>0{
         let row=game.endgame.shulkers.records().find(|r|r.health>0.0&&crate::shulker::SentryPlacement{marker:r.marker,dy:r.dy,side:r.side}.cells().is_some_and(|(p,_)|{
@@ -258,7 +306,7 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     // then reopen with a fresh session. The entire ledger and inner
     // native inventory/chunks advance in one file transaction.
     let edit2=edit+IVec3::new(1,0,0);game.world.set_block(edit2,STONE);
-    let ledger2=next.snapshot_ledger(&game.world,&mut game.endgame).unwrap();
+    let ledger2=next.snapshot_ledger(&mut game.world,&mut game.endgame).unwrap();
     let mut end2=game.endgame.clone();end2.shulkers.guards.clear();
     let extras2=SaveExtras{furnaces:&f,chests:&game.chests,button_timers:&t,enchanting:&e,anvils:&a,
         tech:None,village:None,endgame:Some(&end2),structures:None,brewing:None,wither:None,beacons:None};
@@ -274,7 +322,7 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     assert_eq!(again.endgame.shulkers.guards.len(),sentries_expected-usize::from(killed.is_some()));
     assert_eq!(third.ledger.lock().unwrap().len(),sentries_expected);
     println!("END_CITY_JAVA_STREAM_ARCHIVE_OK cities=2 atomic=1 reopens=2 stale=1 old_reader=1 records={sentries_expected} history_loss_refused={} resurrection_refused={} ledger_native_preserved=1",usize::from(killed.is_some()),usize::from(killed.is_some()));
-    println!("END_CITY_JAVA_SESSION_STREAM_OK cities={} chunks={} workers=3 max_in_flight={IN_FLIGHT} duplicate_refused=1 late_edit=1 native_reopen=1 old_session_refused=1 wrong_seed_refused=1 loot_once=1 elytra_once=1 unload_reload=1 chests={chests_expected} sentries={sentries_expected} no_sentry_respawn=1 ledger_bytes={} legacy_sentry_cap_unchanged={} dormant_exact={dormant} forged_owner_refused={}",plans.len(),at.len(),ledger_bytes.len(),crate::shulker::CAP,usize::from(killed.is_some()));
+    println!("END_CITY_JAVA_SESSION_STREAM_OK cities={} chunks={} workers=3 max_in_flight={IN_FLIGHT} duplicate_refused=1 late_edit=1 native_reopen=1 old_session_refused=1 wrong_seed_refused=1 loot_once=1 elytra_once=1 unload_reload=1 chests={chests_expected} sentries={sentries_expected} no_sentry_respawn=1 ledger_bytes={} legacy_sentry_cap_unchanged={} dormant_exact={dormant} forged_owner_refused={} inactive_resident_exact={}",plans.len(),at.len(),ledger_bytes.len(),crate::shulker::CAP,usize::from(killed.is_some()),usize::from(sentries_expected>0));
 }
 
 #[test]
@@ -305,4 +353,36 @@ fn end_city_java_native_session_synthetic_many_sentries(){
     let a=t.rotated_clockwise();let b=a.rotated_clockwise();let c=b.rotated_clockwise();
     catalog.insert("base_floor".into(),[t,a,b,c].map(|t|BakedPiece::compile(&t).unwrap()));
     verify_session(Arc::new(catalog),Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular},true);
+}
+
+#[test]
+fn end_city_java_runtime_world_sync_boundary(){
+    use crate::{block::{STONE,AIR},end_city_region_qa::Spread};
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let catalog=Arc::new(super::region_native_qa::tests::synthetic_catalog());
+    let session=Session::new(base,placement,catalog).unwrap();
+    let mut w=World::new_dimension(base,Dimension::Final);let mut e=EndgameState::default();session.bind(&mut w,&mut e).unwrap();
+    let mut chosen=None;
+    'find:for z in -8..=8{for x in -8..=8{
+        let start=placement.start_from_world_seed(base,(x,z)).unwrap();
+        if let Some(plan)=session.resolver.plan_for_chunk(start).unwrap(){if !plan.frame_dependencies.is_empty(){chosen=Some(plan);break 'find;}}
+    }}
+    let plan=chosen.unwrap();let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();positions.sort_unstable();positions.dedup();
+    for at in positions.iter().skip(1){
+        let expected=plan.new_chunk(*at);let c=w.ensure_chunk(*at);assert_eq!(c.blocks(),expected.blocks());
+    }
+    let at=positions[0];let (x,z)=at.origin();let edit=IVec3::new(x,250,z);
+    let old=plan.new_chunk(at);assert!(!w.contains_chunk(at));
+    w.set_block(edit,STONE);assert!(w.contains_chunk(at));assert_eq!(w.get_block(edit),STONE);
+    let mut expected=old;expected.set(0,250,0,STONE);assert_eq!(w.chunk(at).unwrap().blocks(),expected.blocks());
+    session.flush_sync(&mut w,&mut e).unwrap();assert_eq!(w.item_frames().len(),1);assert!(w.item_frames()[0].is_supported(&w));
+    let bad=ChunkPos::new(crate::dimension::WORLD_LIMIT/16+2,0);let n=w.chunk_positions().len();
+    assert_eq!(w.ensure_chunk(bad).pos,bad);assert!(!w.contains_chunk(bad));assert_eq!(w.chunk_positions().len(),n);
+    assert!(w.java_sync_error().is_some());assert_eq!(session.flush_sync(&mut w,&mut e),Err(Error::SyncUnavailable));
+    let old=w.get_block(edit);w.set_block(edit,AIR);assert_eq!(w.get_block(edit),old);
+    assert!(session.snapshot_ledger(&mut w,&mut e).is_err());
+    let mut normal=World::new_dimension(base,Dimension::Final);let normal_seed=normal.seed;let normal_chunk=normal.ensure_chunk(ChunkPos::new(0,0));
+    assert_eq!(normal_chunk.blocks(),crate::generation::generate_final_chunk(normal_seed,ChunkPos::new(0,0)).blocks());
+    assert!(normal.java_sync_error().is_none());
+    println!("END_JAVA_WORLD_SYNC_OK native_chunks={} sync_edit_preserved=1 arrival_markers=1 invalid_scope_scratch_not_resident=1 edit_refused_after_error=1 save_refused=1 ordinary_unchanged=1",n);
 }

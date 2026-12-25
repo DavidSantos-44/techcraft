@@ -4,6 +4,7 @@
 //! air-overlap policy is explicitly supplied by the caller, not defaulted.
 use super::*;
 use crate::{end_city_layout_qa::{self as layout,Kind},end_outer_archipelago_qa as arch,end_city_region_qa::Placement};
+#[cfg(test)]
 fn fixed_foundation(seed:u64,lo:IVec3,hi:IVec3)->Option<Foundation>{
     if hi.x-lo.x>=16||hi.z-lo.z>=16||hi.x<lo.x||hi.z<lo.z{return None;}
     let mut cache=BTreeMap::new();let mut tops=Vec::new();let (mut low,mut high)=(i32::MAX,i32::MIN);
@@ -19,6 +20,7 @@ fn fixed_foundation(seed:u64,lo:IVec3,hi:IVec3)->Option<Foundation>{
     Some(Foundation{origin:IVec3::new(lo.x,height,lo.z),fills:tops.into_iter().filter_map(|(x,z,y)|
         (y+1<height).then_some((IVec3::new(x,y+1,z),height))).collect()})
 }
+#[cfg(test)]
 pub(super) fn plan_from_region(
     world_seed:u64,terrain_seed:u64,placement:Placement,region:(i32,i32),
     catalog:&Catalog,carve:impl Fn(Kind)->Option<bool>,
@@ -204,7 +206,7 @@ pub(super) mod tests{
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub(super) enum JavaPlanError{InvalidScope,AcceptedButUnsupported(Unsupported)}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
-pub(super) enum Unsupported{Catalog,Layout,Vertical,WorldBounds,Central,Stamp,Frame,Treasure}
+pub(crate) enum Unsupported{Catalog,Layout,Vertical,WorldBounds,Central,Stamp,Frame,Treasure}
 pub(super) fn plan_from_java_region(
     base:u64,placement:Placement,region:(i32,i32),catalog:&Catalog,
 )->Result<Option<EndCityWorkerPlan>,JavaPlanError>{

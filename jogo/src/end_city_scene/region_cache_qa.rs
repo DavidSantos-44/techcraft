@@ -11,13 +11,13 @@ const BUDGET:usize=24*1024*1024;
 const MAX_ENTRIES:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
+pub(crate) enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
 type Resolved=Result<Option<Arc<EndCityWorkerPlan>>,Error>;
 type Region=(i32,i32);
 type Slot=Arc<OnceLock<Resolved>>;
 struct Entry{slot:Slot,last:u64,weight:usize}
 struct Cache{entries:BTreeMap<Region,Entry>,clock:u64,weight:usize}
-pub(super) struct Resolver{
+pub(crate) struct Resolver{
     base:u64,terrain:u64,placement:Placement,catalog:Arc<Catalog>,
     carve:BTreeMap<&'static str,bool>,java:Option<Arc<JavaTerrain>>,
     cache:Mutex<Cache>,builds:AtomicUsize,entries:usize,
@@ -38,7 +38,8 @@ impl Resolver{
         Some(Self{base,terrain,placement,catalog,carve:policy,java:None,entries,builds:AtomicUsize::new(0),
             cache:Mutex::new(Cache{entries:BTreeMap::new(),clock:0,weight:0})})
     }
-    pub(super) fn new_java(base:u64,placement:Placement,catalog:Arc<Catalog>,entries:usize)->Option<Self>{
+    pub(crate) fn matches_java_seed(&self,seed:u64)->bool{self.java.is_some()&&self.terrain==seed}
+    pub(crate) fn new_java(base:u64,placement:Placement,catalog:Arc<Catalog>,entries:usize)->Option<Self>{
         let profile=Arc::new(JavaTerrain::new(base));
         let mut resolver=Self::new(base,profile.derived_seed(),placement,catalog,|k|Some(k.java_include_air()),entries)?;
         resolver.java=Some(profile);
@@ -72,7 +73,12 @@ impl Resolver{
             let plan=if let Some(profile)=&self.java{
                 super::region_native_qa::plan_from_java_profile(profile,self.placement,region,&self.catalog)
                     .map_err(|e|match e{JavaPlanError::InvalidScope=>Error::InvalidScope,JavaPlanError::AcceptedButUnsupported(reason)=>Error::UnsupportedJava(reason)})?
-            }else{super::region_native_qa::plan_from_region(self.base,self.terrain,self.placement,region,&self.catalog,|k|self.carve.get(k.name()).copied())};
+            }else{
+                #[cfg(test)]
+                {super::region_native_qa::plan_from_region(self.base,self.terrain,self.placement,region,&self.catalog,|k|self.carve.get(k.name()).copied())}
+                #[cfg(not(test))]
+                {return Err(Error::InvalidScope);}
+            };
             if let Some(p)=plan{
                 let fits=|at:ChunkPos|(at.x-start.x).abs().max((at.z-start.z).abs())<=REACH;
                 if !p.writes.keys().copied().chain(p.marker_chunks()).chain(p.sentry_chunks()).all(fits){return Err(Error::ReachExceeded);}
@@ -86,7 +92,7 @@ impl Resolver{
         }
         self.trim(&mut cache);result
     }
-    pub(super) fn plan_for_chunk(&self,at:ChunkPos)->Resolved{
+    pub(crate) fn plan_for_chunk(&self,at:ChunkPos)->Resolved{
         let mut selected=None;
         for (region,start) in self.placement.nearby_starts(self.base,at,REACH).ok_or(Error::InvalidScope)?{
             let Some(p)=self.get(region,start)?else{continue;};
@@ -96,11 +102,16 @@ impl Resolver{
         }
         Ok(selected)
     }
-    pub(super) fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
+    pub(crate) fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
         let plan=self.plan_for_chunk(at)?;
         let chunk=if let Some(p)=&plan{p.new_chunk(at)}
             else if let Some(profile)=&self.java{profile.generate(at).ok_or(Error::InvalidScope)?}
-            else{arch::generate(self.terrain,at).ok_or(Error::InvalidScope)?};
+            else{
+                #[cfg(test)]
+                {arch::generate(self.terrain,at).ok_or(Error::InvalidScope)?}
+                #[cfg(not(test))]
+                {return Err(Error::InvalidScope);}
+            };
         Ok((chunk,plan))
     }
     fn stats(&self)->(usize,usize,usize){

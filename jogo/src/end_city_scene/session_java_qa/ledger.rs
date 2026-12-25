@@ -29,13 +29,14 @@ impl Ledger{
         if keys.len()>TOTAL||active.len()>ACTIVE{return Err(Error::LegacyCapacity);}
         Ok(())
     }
-    pub(super) fn capture(&mut self,world:&World,end:&mut EndgameState)->Result<(),Error>{
+    pub(super) fn capture(&mut self,world:&World,end:&mut EndgameState)->Result<(),Error>{self.capture_where(world,end,|_|true)}
+    pub(super) fn capture_where(&mut self,world:&World,end:&mut EndgameState,active:impl FnMut(ChunkPos)->bool)->Result<(),Error>{
         let current=end.shulkers.records().collect::<Vec<_>>();
         if current.iter().filter(|r|!self.rows.contains_key(&key(r.marker))).count()+self.rows.len()>TOTAL{return Err(Error::LegacyCapacity);}
         for r in &current{
             if self.rows.get(&key(r.marker)).is_some_and(|old|(old.dy,old.side)!=(r.dy,r.side)||old.health<=0.0&&r.health>0.0){return Err(Error::ForeignSession);}
         }
-        for r in end.shulkers.qa_capture_region_records(world){self.rows.insert(key(r.marker),r);}
+        for r in end.shulkers.qa_capture_region_records_where(world,active){self.rows.insert(key(r.marker),r);}
         Ok(())
     }
     pub(super) fn arrive(&mut self,world:&World,end:&mut EndgameState,plan:&EndCityWorkerPlan,at:ChunkPos)->Result<(),Error>{

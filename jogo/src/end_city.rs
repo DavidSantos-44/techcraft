@@ -262,7 +262,7 @@ pub struct BakedPiece {
 impl BakedPiece {
     pub fn dimensions(&self) -> [i32; 3] { self.size }
 
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn update_qa_identity(&self,sha:&mut crate::updater::Sha256){
         use crate::updater::Sha256;
         use crate::vanilla_structure::{BannerLayer,BannerLayers};

@@ -279,3 +279,17 @@ edited gateway center validation and history preservation. Two reopens
 recover links without rebuilding them, including the 451-cell island.
 Same behavior locally with synthetic and local authorized catalog; no
 ordinary App/portal key hook or public preview yet.
+
+### Opt-in live library boundary (no ordinary activation)
+New feature `qa-end-java-runtime` compiles the direct Java profile in a
+non-test executable while preserving the ordinary feature-off path.
+No legacy EAP1 encoder or synthetic region resolver is enabled live.
+The World synchronous fallback path for player edits/prime uses the
+same regional resolver and queues native markers for the session.
+An unsupported query reports an error; the scratch chunk is not a
+resident or save chunk, further edits/snapshots refuse, and no
+legacy/approximate island is substituted. Asynchronous typed generation
+remains separate. Edited chunks kept resident outside the active radius
+no longer keep shulkers active: all 180 synthetic records become dormant
+and restore exact health/position state on reactivation. The feature has
+no normal menu/root activation yet.

@@ -12,19 +12,19 @@ use crate::math::IVec3;
 use crate::shulker::SentryPlacement;
 
 mod persistence;
-#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
 mod region_native_qa;
-#[cfg(all(test,feature="qa-end-city-region-catalog"))]
-mod region_cache_qa;
-#[cfg(all(test,feature="qa-end-city-region-catalog"))]
-mod session_java_qa;
-#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+pub(crate) mod region_cache_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+pub(crate) mod session_java_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
 mod java_terrain_native_qa;
 mod walk;
 pub mod ship_progression;
 pub use persistence::CityPlanError;
 
-type Catalog = BTreeMap<String, [BakedPiece; 4]>;
+pub(crate) type Catalog = BTreeMap<String, [BakedPiece; 4]>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Foundation {
@@ -263,9 +263,9 @@ const MAX_PLAN_BANNERS: usize = 256;
 /// Plano possuído, sem referências ao catálogo ou à cena. Pode ser
 /// entregue por Arc a um worker de geração depois de preparado.
 pub struct EndCityWorkerPlan {
-    #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+    #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
     archipelago_qa:bool,
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     java_terrain:Option<std::sync::Arc<java_terrain_native_qa::JavaTerrain>>,
     seed: u64,
     ship_rewards_only: bool,
@@ -277,14 +277,14 @@ pub struct EndCityWorkerPlan {
 }
 
 impl EndCityWorkerPlan {
-    #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+    #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
     pub(crate) fn archipelago_qa(seed:u64)->Self{
-        Self{archipelago_qa:true,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:None,seed,ship_rewards_only:true,writes:BTreeMap::new(),
+        Self{archipelago_qa:true,#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]java_terrain:None,seed,ship_rewards_only:true,writes:BTreeMap::new(),
             frame_dependencies:BTreeMap::new(),treasure_markers:BTreeMap::new(),
             sentry_dependencies:BTreeMap::new(),banners:BTreeMap::new()}
     }
 
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn java_terrain_qa(base:u64)->Self{
         let profile=std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base));
         let mut plan=Self::archipelago_qa(profile.derived_seed());
@@ -341,6 +341,15 @@ impl EndCityWorkerPlan {
     }
 
     pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn java_legacy_markers_fit(&self,world:&crate::world::World)->bool{
+        let mut frames=world.item_frames().iter().map(|f|(f.at.x,f.at.y,f.at.z)).collect::<std::collections::BTreeSet<_>>();
+        frames.extend(self.frame_dependencies.values().flatten().map(|f|(f.at.x,f.at.y,f.at.z)));
+        let mut treasures=world.ship_treasures().iter().map(|r|(r.at.x,r.at.y,r.at.z)).collect::<std::collections::BTreeSet<_>>();
+        treasures.extend(self.treasure_markers.values().flatten().map(|p|(p.x,p.y-1,p.z)));
+        frames.len()<=crate::item_frame::MAX_LEGACY_FRAMES&&treasures.len()<=crate::ship_treasure::MAX_SHIP_TREASURES
+    }
+
 
     pub(crate) fn generate_for(profile: Option<&Self>, dimension: crate::dimension::Dimension, seed: u64, at: ChunkPos) -> Chunk {
         match profile {
@@ -409,17 +418,20 @@ impl EndCityWorkerPlan {
 
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
-        #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+        #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
         if self.archipelago_qa {
-            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
             let java=self.java_terrain.as_ref().and_then(|profile|profile.generate(at));
-            #[cfg(not(all(test,feature="qa-end-city-region-catalog")))]
+            #[cfg(not(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime")))]
             let java:Option<Chunk>=None;
             let mut chunk=java.unwrap_or_else(||{
                 // Java profile never substitutes the old approximate archipelago.
-                #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+                #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
                 if self.java_terrain.is_some(){return Chunk::new(at);}
-                crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at))
+                #[cfg(test)]
+                {crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at))}
+                #[cfg(not(test))]
+                {Chunk::new(at)} // only Java runtime profiles can reach this branch
             });
             if let Some(writes)=self.writes.get(&at){
                 for &((y,z,x),id) in writes.iter(){chunk.set(x,y,z,id);}
@@ -448,7 +460,7 @@ impl CityChunkIndex<'_> {
     pub fn worker_plan(&self) -> EndCityWorkerPlan {self.worker_plan_inner(false,None)}
     #[cfg(all(test,feature="qa-end-city-region-catalog"))]
     fn archipelago_worker_plan(&self)->EndCityWorkerPlan{self.worker_plan_inner(true,None)}
-    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     fn java_worker_plan(&self,base:u64)->EndCityWorkerPlan{self.worker_plan_inner(true,Some(base))}
     fn worker_plan_inner(&self,archipelago:bool,java_base:Option<u64>)->EndCityWorkerPlan {
         let _=(archipelago,java_base);
@@ -503,19 +515,19 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:java_base.map(|base|std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base))),seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))] archipelago_qa:archipelago,#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]java_terrain:java_base.map(|base|std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base))),seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         // The older ECP profile is ship-only. For archipelago QA,
         // native city towers also have real chest markers.
-        #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
         let all_treasures=if archipelago{Some(self.work.iter().filter_map(|(&at,w)|{
             let markers=w.markers.iter().filter_map(|&(p,name)|(name=="Chest").then_some(p)).collect::<Vec<_>>();
             (!markers.is_empty()).then_some((at,markers))
         }).collect::<BTreeMap<_,_>>())}else{None};
-        #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
         let treasure_source=all_treasures.as_ref().unwrap_or(&self.treasure_markers);
-        #[cfg(not(all(test,feature="qa-end-city-region-catalog")))]
+        #[cfg(not(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime")))]
         let treasure_source=&self.treasure_markers;
         for (&at, markers) in treasure_source {
             let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,legacy))
