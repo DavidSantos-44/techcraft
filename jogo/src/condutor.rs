@@ -4,8 +4,8 @@
 //!
 //! Números do clássico (Java): a armação são três anéis 5×5 que
 //! se cruzam a 2 blocos do centro (42 posições únicas); ativa
-//! com 16 blocos de armação, raio da aura 32/64/96 nos marcos
-//! 16/24/42 e, com a armação completa (42), ataca hostis
+//! com 16 blocos de armação, raio da aura 32/48/64/80/96
+//! nos marcos 16/21/28/35/42 e, com a armação completa (42), ataca hostis
 //! molhados a até 8 blocos com 4 de dano a cada 2 s. A aura só
 //! pega em quem está na água ou na chuva e concede respiração
 //! aquática, visão noturna e pressa de mineração (efeito único
@@ -44,21 +44,20 @@ use crate::world::World;
 pub const BLOCO: BlockId = BlockId(3620);
 pub const ITEM: ItemId = ItemId(3620);
 
-/// Marcos da armação (clássico): ativa com 16, raio sobe em 24
-/// e a armação completa de 42 libera o ataque.
+/// Marcos da armação: ativa com 16, a faixa visual intermediária
+/// permanece em 24 e a armação completa de 42 libera o ataque.
+/// O raio da aura usa a contagem exata, não a faixa visual.
 pub const MINIMO: u8 = 16;
 pub const INTERMEDIARIO: u8 = 24;
 pub const COMPLETO: u8 = 42;
-/// Raio da aura por nível (1/2/3), clássico 32/64/96.
-pub const RAIOS: [f32; 3] = [32.0, 64.0, 96.0];
 /// Ataque da armação completa: alcance, dano e período.
 pub const ATAQUE_RAIO: f32 = 8.0;
 pub const ATAQUE_DANO: f32 = 4.0;
 pub const ATAQUE_PERIODO: f32 = 2.0;
 /// Pulso da aura e duração reaplicada a cada pulso (a aura
-/// expira sozinha ~12 s depois de sair do alcance/molhado).
+/// expira sozinha 13 s depois da última reaplicação).
 pub const PULSO_PERIODO: f32 = 1.0;
-pub const AURA_DURACAO: f32 = 12.0;
+pub const AURA_DURACAO: f32 = 13.0; // Java 1.21.1: 260 ticks
 
 /// Claim do envelope condicional v126: bloco ou item novo.
 pub fn is_new_block(id: BlockId) -> bool {
@@ -105,8 +104,8 @@ pub fn contar_armacao(world: &World, pos: IVec3) -> u8 {
     total
 }
 
-/// Nível pela contagem da armação: 0 desligado, 1/2/3 nos
-/// marcos 16/24/42.
+/// Faixa visual/ataque da armação: 0 desligado, 1/2/3 nos
+/// marcos históricos 16/24/42; não determina o alcance da aura.
 pub fn nivel_por_contagem(contagem: u8) -> u8 {
     if contagem >= COMPLETO {
         3
@@ -119,9 +118,14 @@ pub fn nivel_por_contagem(contagem: u8) -> u8 {
     }
 }
 
-/// Raio da aura do nível (0 = desligado).
-pub fn raio(nivel: u8) -> f32 {
-    RAIOS.get(nivel.wrapping_sub(1) as usize).copied().unwrap_or(0.0)
+/// Alcance da aura pela quantidade de suportes: lotes completos
+/// de sete suportes dão 16 blocos cada (Java 1.21.1).
+pub fn raio(armacao: u8) -> i32 {
+    if (MINIMO..=COMPLETO).contains(&armacao) {
+        i32::from(armacao / 7) * 16
+    } else {
+        0
+    }
 }
 
 /// Água em alguma célula vizinha (substituto do waterlogged).
@@ -149,14 +153,19 @@ pub fn avaliar(world: &World, pos: IVec3) -> (u8, u8) {
     (contagem, nivel_por_contagem(contagem))
 }
 
-/// O ponto está dentro do raio da aura deste condutor?
-pub fn cobre(nivel: u8, pos: IVec3, ponto: Vec3) -> bool {
-    let r = raio(nivel);
-    if r <= 0.0 {
+/// Alcance estrito pela célula dos pés, não pelo centro do jogador.
+/// Distância quadrática em coordenadas de blocos; evita sqrt e
+/// evita overflow na subtração de coordenadas distantes.
+pub fn cobre(armacao: u8, pos: IVec3, pes: Vec3) -> bool {
+    let r = f64::from(raio(armacao));
+    if r == 0.0 || !pes.x.is_finite() || !pes.y.is_finite() || !pes.z.is_finite() {
         return false;
     }
-    let centro = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
-    (ponto - centro).length() <= r
+    let p = pes.block_pos();
+    let dx = f64::from(p.x) - f64::from(pos.x);
+    let dy = f64::from(p.y) - f64::from(pos.y);
+    let dz = f64::from(p.z) - f64::from(pos.z);
+    dx*dx + dy*dy + dz*dz < r*r
 }
 
 /// Chuva não atravessa uma cobertura sólida, inclusive vidro.
@@ -309,8 +318,7 @@ pub fn tick(
         }
         eventos.ativos.push((pos, nivel));
         if let Some((pes, molhado_jogador)) = jogador {
-            let centro = pes + Vec3::new(0.0, 0.9, 0.0);
-            if molhado_jogador && cobre(nivel, pos, centro) {
+            if molhado_jogador && cobre(armacao, pos, pes) {
                 survival.apply_player_effect(EffectKind::ConduitPower, 0, AURA_DURACAO);
             }
         }
@@ -433,7 +441,7 @@ mod tests {
         assert_eq!(nivel_por_contagem(24), 2);
         assert_eq!(nivel_por_contagem(41), 2);
         assert_eq!(nivel_por_contagem(42), 3);
-        assert_eq!([raio(0), raio(1), raio(2), raio(3)], [0.0, 32.0, 64.0, 96.0]);
+        assert_eq!([raio(0), raio(16), raio(21), raio(28), raio(35), raio(42)], [0, 32, 48, 64, 80, 96]);
     }
 
     #[test]
@@ -493,20 +501,45 @@ mod tests {
     }
 
     #[test]
-    fn raio_por_nivel_e_aura_aplica_e_expira() {
+    fn condutor_aura_core_all_support_counts_and_boundaries() {
+        let p=IVec3::new(-100,120,90);
+        let feet=Vec3::new(-100.,120.,90.);
+        for n in 0..=u8::MAX {
+            let expected=match n {
+                16..=20=>32,21..=27=>48,28..=34=>64,35..=41=>80,42=>96,_=>0
+            };
+            assert_eq!(raio(n),expected,"support count {n}");
+            if expected>0{
+                let r=expected as f32;
+                assert!(cobre(n,p,feet+Vec3::new(r-0.1,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(r,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(-r+0.1,0.,0.)));
+                assert!(cobre(n,p,feet+Vec3::new(-r+1.1,0.,0.)));
+                assert!(!cobre(n,p,feet+Vec3::new(0.75*r,0.,0.75*r)));
+            }else{
+                assert!(!cobre(n,p,feet));
+            }
+        }
+        assert!(!cobre(42,p,Vec3::new(f32::NAN,0.,0.)));
+        assert!(!cobre(42,IVec3::new(i32::MIN,0,0),Vec3::new(i32::MAX as f32,0.,0.)));
+        println!("CONDUTOR_AURA_CORE_OK counts=256 strict=1 nonfinite=1 overflow_guard=1");
+    }
+
+    #[test]
+    fn raio_por_contagem_e_aura_aplica_e_expira() {
         for (n, nivel, dentro, fora) in
-            [(16usize, 1u8, 31.0f32, 33.0f32), (24, 2, 63.0, 65.0), (42, 3, 95.0, 97.0)]
+            [(16usize, 1u8, 31.0f32, 32.0f32), (24, 2, 47.0, 48.0), (42, 3, 95.0, 96.0)]
         {
             let (mut world, pos) = mundo_com_armacao(n);
             assert_eq!(avaliar(&world, pos).1, nivel);
             let centro = Vec3::new(8.5, 64.5, 8.5);
-            assert!(cobre(nivel, pos, centro + Vec3::new(dentro, 0.0, 0.0)));
-            assert!(!cobre(nivel, pos, centro + Vec3::new(fora, 0.0, 0.0)));
+            assert!(cobre(n as u8, pos, centro + Vec3::new(dentro, 0.0, 0.0)));
+            assert!(!cobre(n as u8, pos, centro + Vec3::new(fora, 0.0, 0.0)));
             // Aura: molhado dentro do raio ganha o efeito; seco ou
             // fora, não. O registro vem do set_block do mundo.
             let mut survival = SurvivalState::new();
             let mut mobs = Vec::new();
-            let pes = Vec3::new(8.5 + dentro, 63.6, 8.5);
+            let pes = Vec3::new(8.5 + dentro, 64.01, 8.5);
             let mut estado = std::mem::take(&mut world.condutores);
             tick(&world, &mut estado, 1.0, Some((pes, true)), &mut survival, &mut mobs, false);
             assert!(survival.effects.has(EffectKind::ConduitPower), "nível {nivel}");
