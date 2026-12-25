@@ -4202,22 +4202,23 @@ impl App {
         if self.world.condutores.is_empty() {
             return;
         }
-        let chovendo = self.world.dimension == Dimension::Overworld
-            && precipitation_at(
-                self.weather.kind,
-                crate::biome::biome_at(
-                    self.base_seed,
-                    self.player.pos.x.floor() as i32,
-                    self.player.pos.z.floor() as i32,
-                ),
-            ) == Precipitation::Rain;
+        // A chuva pode mudar de bioma entre o jogador e o hostil.
+        // Usa o mesmo resolver climático do jogo, só no ponto pedido.
+        let dimension = self.world.dimension;
+        let weather_kind = self.weather.kind;
+        let seed = self.base_seed;
+        let chovendo_em = (dimension == Dimension::Overworld && weather_kind.is_precipitating())
+            .then_some(|at: Vec3| precipitation_at(
+                weather_kind,
+                crate::biome::biome_at(seed, at.x.floor() as i32, at.z.floor() as i32),
+            ) == Precipitation::Rain);
         let jogador = if self.survival.is_dead() {
             None
         } else {
             let centro = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
             let molhado = crate::fluid::water_contains_point(&self.world, centro)
                 || crate::fluid::water_contains_point(&self.world, self.player.eye())
-                || (chovendo && crate::condutor::exposto_ao_ceu(&self.world, centro));
+                || chovendo_em.as_ref().is_some_and(|local| crate::condutor::exposto_ao_ceu(&self.world, centro) && local(centro));
             Some((self.player.pos, molhado))
         };
         let mut estado = std::mem::take(&mut self.world.condutores);
@@ -4228,7 +4229,7 @@ impl App {
             jogador,
             &mut self.survival,
             &mut self.mobs,
-            chovendo,
+            chovendo_em,
         );
         self.world.condutores = estado;
         for (pos, _nivel) in eventos.ativos {

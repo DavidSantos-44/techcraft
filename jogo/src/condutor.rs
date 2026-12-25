@@ -180,10 +180,12 @@ pub fn exposto_ao_ceu(world: &World, ponto: Vec3) -> bool {
     world.surface_height(x, z) <= y
 }
 
-/// Molhado para a aura/ataque: dentro da água ou exposto à chuva.
-pub fn molhado(world: &World, ponto: Vec3, chovendo: bool) -> bool {
+/// Molhado para a aura/ataque: dentro da água ou exposto à
+/// chuva no próprio ponto. Consulta a precipitação só quando
+/// necessário (sem consultar bioma de hostil submerso ou coberto).
+pub fn molhado(world: &World, ponto: Vec3, chovendo_em: Option<&impl Fn(Vec3)->bool>) -> bool {
     crate::fluid::water_contains_point(world, ponto)
-        || (chovendo && exposto_ao_ceu(world, ponto))
+        || chovendo_em.is_some_and(|local| exposto_ao_ceu(world, ponto) && local(ponto))
 }
 
 /// Runtime de um condutor registrado (derivado, fora do save).
@@ -279,8 +281,8 @@ pub struct Eventos {
 }
 
 /// Avança os condutores registrados. `jogador` é (pés, molhado)
-/// ou `None` (morto/ausente); `chovendo` alimenta o "molhado"
-/// dos mobs. Fora do pulso de 1 s, não avalia nada.
+/// ou `None` (morto/ausente); `chovendo_em` fornece a chuva
+/// no ponto de cada mob. Fora do pulso de 1 s, não avalia nada.
 pub fn tick(
     world: &World,
     estado: &mut Estado,
@@ -288,7 +290,7 @@ pub fn tick(
     jogador: Option<(Vec3, bool)>,
     survival: &mut SurvivalState,
     mobs: &mut Vec<Mob>,
-    chovendo: bool,
+    chovendo_em: Option<impl Fn(Vec3)->bool>,
 ) -> Eventos {
     let mut eventos = Eventos::default();
     if estado.mapa.is_empty() || !dt.is_finite() || dt <= 0.0 {
@@ -326,7 +328,7 @@ pub fn tick(
             runtime.ataque_em -= PULSO_PERIODO;
             if runtime.ataque_em <= 0.0 {
                 runtime.ataque_em = ATAQUE_PERIODO;
-                atacar(world, pos, mobs, chovendo, &mut eventos);
+                atacar(world, pos, mobs, chovendo_em.as_ref(), &mut eventos);
             }
         } else {
             runtime.ataque_em = 0.0;
@@ -337,7 +339,7 @@ pub fn tick(
 
 /// Ataque da armação completa: hostis molhados a até 8 blocos
 /// levam 4 de dano (clássico), com empurrão para fora.
-fn atacar(world: &World, pos: IVec3, mobs: &mut Vec<Mob>, chovendo: bool, eventos: &mut Eventos) {
+fn atacar(world: &World, pos: IVec3, mobs: &mut Vec<Mob>, chovendo_em: Option<&impl Fn(Vec3)->bool>, eventos: &mut Eventos) {
     let centro = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
     for index in (0..mobs.len()).rev() {
         let mob = &mobs[index];
@@ -345,7 +347,7 @@ fn atacar(world: &World, pos: IVec3, mobs: &mut Vec<Mob>, chovendo: bool, evento
             continue;
         }
         let alvo = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
-        if (alvo - centro).length() > ATAQUE_RAIO || !molhado(world, alvo, chovendo) {
+        if (alvo - centro).length() > ATAQUE_RAIO || !molhado(world, alvo, chovendo_em) {
             continue;
         }
         let dir = Vec3::new(alvo.x - centro.x, 0.0, alvo.z - centro.z);
@@ -452,19 +454,19 @@ mod tests {
         w.set_block_quiet(floor,STONE);
         assert!(w.registry.get(GLASS).solid&&!w.registry.get(GLASS).opaque);
         assert!(exposto_ao_ceu(&w,p));
-        assert!(!molhado(&w,p,false));assert!(molhado(&w,p,true));
+        assert!(!molhado(&w,p,None::<&fn(Vec3)->bool>));assert!(molhado(&w,p,Some(&|_|true)));
         // Prime and verify the existing solid surface cache, then edit.
         assert_eq!(w.surface_height(8,8),149);
         w.set_block_quiet(roof,GLASS);
         assert_eq!(w.surface_height(8,8),154);
         assert!(!exposto_ao_ceu(&w,p),"weather under a solid glass roof");
-        assert!(!molhado(&w,p,true));
+        assert!(!molhado(&w,p,Some(&|_|true)));
         assert!(exposto_ao_ceu(&w,Vec3::new(8.5,155.5,8.5)));
         w.set_block_quiet(roof,AIR);
         assert_eq!(w.surface_height(8,8),149);
-        assert!(exposto_ao_ceu(&w,p));assert!(molhado(&w,p,true));
+        assert!(exposto_ao_ceu(&w,p));assert!(molhado(&w,p,Some(&|_|true)));
         w.set_block_quiet(roof,STONE);assert!(!exposto_ao_ceu(&w,p));
-        w.set_block_quiet(p.block_pos(),WATER);assert!(molhado(&w,p,false),"swimming is still wet under roof");
+        w.set_block_quiet(p.block_pos(),WATER);assert!(molhado(&w,p,None::<&fn(Vec3)->bool>),"swimming is still wet under roof");
         // The cached highest-solid predicate must preserve prior
         // opaque roof behavior for every registered block.
         for i in 0..w.registry.len(){
@@ -472,6 +474,34 @@ mod tests {
             assert!(!def.opaque||def.solid,"opaque non-solid block {i}");
         }
         println!("CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1");
+    }
+
+    #[test]
+    fn condutor_local_rain_core_lazy_and_local(){
+        use std::cell::Cell;
+        use crate::block::{AIR,GLASS,STONE};
+        let mut w=World::new(7);
+        let p=Vec3::new(8.5,150.5,8.5);
+        let q=Vec3::new(9.5,150.5,8.5);
+        for a in [p,q]{
+            let cell=a.block_pos();
+            w.set_block_quiet(cell-IVec3::new(0,1,0),STONE);
+            for y in cell.y..WORLD_HEIGHT{
+                w.set_block_quiet(IVec3::new(cell.x,y,cell.z),AIR);
+            }
+        }
+        let calls=Cell::new(0);
+        let local=|at:Vec3|{calls.set(calls.get()+1);at.block_pos().x==8};
+        assert!(molhado(&w,p,Some(&local)));
+        assert!(!molhado(&w,q,Some(&local)));
+        assert_eq!(calls.get(),2);
+        assert!(!molhado(&w,p,None::<&fn(Vec3)->bool>));
+        assert_eq!(calls.get(),2);
+        w.set_block_quiet(p.block_pos()+IVec3::new(0,4,0),GLASS);
+        assert!(!molhado(&w,p,Some(&local)));assert_eq!(calls.get(),2);
+        w.set_block_quiet(q.block_pos(),WATER);
+        assert!(molhado(&w,q,Some(&local)));assert_eq!(calls.get(),2);
+        println!("CONDUTOR_LOCAL_RAIN_CORE_OK queried=2 clear_skip=1 covered_skip=1 submerged_skip=1");
     }
 
     #[test]
@@ -541,7 +571,7 @@ mod tests {
             let mut mobs = Vec::new();
             let pes = Vec3::new(8.5 + dentro, 64.01, 8.5);
             let mut estado = std::mem::take(&mut world.condutores);
-            tick(&world, &mut estado, 1.0, Some((pes, true)), &mut survival, &mut mobs, false);
+            tick(&world, &mut estado, 1.0, Some((pes, true)), &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
             assert!(survival.effects.has(EffectKind::ConduitPower), "nível {nivel}");
             world.condutores = estado;
             // Expira sozinho depois da duração reaplicada.
@@ -549,7 +579,7 @@ mod tests {
             assert!(!survival.effects.has(EffectKind::ConduitPower));
             // Seco dentro do raio: sem aura.
             let mut estado = std::mem::take(&mut world.condutores);
-            tick(&world, &mut estado, 1.0, Some((pes, false)), &mut survival, &mut mobs, false);
+            tick(&world, &mut estado, 1.0, Some((pes, false)), &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
             assert!(!survival.effects.has(EffectKind::ConduitPower), "seco nível {nivel}");
             world.condutores = estado;
         }
@@ -571,14 +601,14 @@ mod tests {
         let mut survival = SurvivalState::new();
         let mut estado = std::mem::take(&mut world.condutores);
         // Primeiro pulso ataca; o seguinte (1 s) ainda não.
-        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, false);
+        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
         assert_eq!(ev.ativos, vec![(pos, 3)]);
         assert_eq!(ev.atingidos.len(), 1);
         assert_eq!(mobs[0].health, vida - ATAQUE_DANO);
         assert_eq!(mobs.len(), 3, "ninguém morreu nem sumiu");
-        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, false);
+        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
         assert!(ev.atingidos.is_empty(), "período de 2 s");
-        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, false);
+        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
         assert_eq!(ev.atingidos.len(), 1);
         assert_eq!(mobs[0].health, vida - 2.0 * ATAQUE_DANO);
         world.condutores = estado;
@@ -588,7 +618,7 @@ mod tests {
         world.set_block_quiet(IVec3::new(11, 64, 8), WATER);
         let mut mobs = vec![Mob::new(MobKind::Zombie, perto, 1)];
         let mut estado = std::mem::take(&mut world.condutores);
-        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, false);
+        let ev = tick(&world, &mut estado, 1.0, None, &mut survival, &mut mobs, None::<fn(Vec3)->bool>);
         assert!(ev.atingidos.is_empty());
         assert_eq!(mobs[0].health, vida);
     }
