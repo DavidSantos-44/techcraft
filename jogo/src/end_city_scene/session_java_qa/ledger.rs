@@ -56,6 +56,10 @@ impl Ledger{
         }
         Ok(())
     }
+    pub(super) fn preserves_history(&self,previous:&Self)->bool{
+        previous.rows.iter().all(|(k,old)|self.rows.get(k).is_some_and(|r|
+            (r.dy,r.side)==(old.dy,old.side)&&(old.health>0.0||r.health==0.0)))
+    }
     pub(super) fn len(&self)->usize{self.rows.len()}
     pub(super) fn record(&self,p:IVec3)->Option<SentryRecord>{self.rows.get(&key(p)).copied()}
     pub(super) fn encode(&self)->Vec<u8>{

@@ -238,3 +238,15 @@ chest and collected elytra survive reopen. The test strips guards from the
 legacy inner state and rebinds ledger explicitly; disk envelope and
 ordinary App integration are not yet present. Frame/chest legacy caps and
 projectile archive remain independent limitations.
+
+### EJW1 atomic profile archive
+The explicit QA disk envelope carries exact native DVXL bytes and the
+canonical ESL1 ledger together, plus base seed and a versioned local
+catalog/placement SHA-256 identity. It never contains a baked template or
+JAR. Changing a cell with the same dimensions, changing placement salt,
+wrong seed, CRC corruption, legacy reader, stale writer and existing
+directory all refuse. Two actual native reopens preserve edits, chest,
+collected elytra and 180 synthetic or 63 authorized local catalog
+sentries; a writer cannot silently remove ledger history or resurrect
+a dead guard. This profile still requires explicit fallible session
+binding: the ordinary App and menu do not yet open it.

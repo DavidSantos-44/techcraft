@@ -1,0 +1,184 @@
+//! Experimental envelope for the unshifted procedural End. The only
+//! generation metadata stored is a versioned source-identity digest.
+//! No baked templates, assets or resolved world generation plans are
+//! added to the archive. Native DVXL inner state remains unchanged.
+use super::*;
+use crate::{save::{SaveGame,game_from_bytes},texpack::crc32,updater::Sha256};
+use std::{fs,io::{Write,Read},path::{Path,PathBuf}};
+const MAGIC:[u8;4]=*b"EJW1";
+const HEADER:usize=64;
+const MAX_LEDGER:usize=12+65536*24;
+const MAX_INNER:usize=128*1024*1024;
+const FILE:&str="end-java.ejw";
+const TEMP:&str="end-java.ejw.tmp";
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum ArchiveError{Invalid,Source,Seed,Scope,Stale,Io,LostHistory}
+type Result<T>=std::result::Result<T,ArchiveError>;
+fn sha(bytes:&[u8])->[u8;32]{let mut s=Sha256::new();s.update(bytes);s.finalize()}
+fn put_len(s:&mut Sha256,n:usize){s.update(&(n as u64).to_le_bytes());}
+fn put_text(s:&mut Sha256,t:&str){put_len(s,t.len());s.update(t.as_bytes());}
+/// Names, ordered cells, markers, pending states and banner descriptors
+/// are hashed locally. The digest cannot reconstruct template material.
+pub(super) fn catalog_identity(placement:Placement,catalog:&Catalog)->[u8;32]{
+    let mut s=Sha256::new();s.update(b"TechCraft End Java 1.21.1 unshifted profile schema 1\0");
+    for n in [placement.spacing,placement.separation,placement.salt]{s.update(&n.to_le_bytes());}
+    s.update(&[match placement.spread{crate::end_city_region_qa::Spread::Linear=>0,crate::end_city_region_qa::Spread::Triangular=>1}]);
+    put_len(&mut s,catalog.len());
+    for (name,variants) in catalog{
+        put_text(&mut s,name);
+        for (turn,piece) in variants.iter().enumerate(){s.update(&[turn as u8]);piece.update_qa_identity(&mut s);}
+    }
+    s.finalize()
+}
+fn read_inner(session:&Session,inner:&[u8])->Result<SaveGame>{
+    if inner.is_empty()||inner.len()>MAX_INNER{return Err(ArchiveError::Invalid);}
+    let game=game_from_bytes(inner).map_err(|_|ArchiveError::Invalid)?;
+    if game.base_seed!=session.base{return Err(ArchiveError::Seed);}
+    let mut found=0;
+    if game.world.dimension==Dimension::Final{
+        if !game.endgame.shulkers.guards.is_empty(){return Err(ArchiveError::Scope);}found+=1;
+    }
+    for other in &game.others{
+        if other.world.dimension==Dimension::Final{
+            if !other.endgame.shulkers.guards.is_empty(){return Err(ArchiveError::Scope);}found+=1;
+        }
+    }
+    if found!=1{return Err(ArchiveError::Scope);}
+    Ok(game)
+}
+fn bind_inner(session:&Session,game:&mut SaveGame)->Result<()>{
+    if game.world.dimension==Dimension::Final{session.bind(&mut game.world,&mut game.endgame).map_err(|_|ArchiveError::Scope)?;}
+    for other in &mut game.others{
+        if other.world.dimension==Dimension::Final{session.bind(&mut other.world,&mut other.endgame).map_err(|_|ArchiveError::Scope)?;}
+    }
+    Ok(())
+}
+fn validate_ledger(session:&Session,ledger:&[u8])->Result<()>{
+    let parsed=Ledger::decode(ledger).ok_or(ArchiveError::Invalid)?;
+    parsed.verify_owners(&session.resolver).map_err(|_|ArchiveError::Scope)?;
+    if parsed.encode()!=ledger{return Err(ArchiveError::Invalid);}Ok(())
+}
+fn pack(session:&Session,inner:&[u8],ledger:&[u8])->Result<Vec<u8>>{
+    read_inner(session,inner)?;validate_ledger(session,ledger)?;
+    let mut bytes=Vec::with_capacity(HEADER+inner.len()+ledger.len()+4);
+    bytes.extend(MAGIC);bytes.extend(1u16.to_le_bytes());bytes.extend(0u16.to_le_bytes());
+    bytes.extend(session.base.to_le_bytes());bytes.extend(session.source);
+    bytes.extend((inner.len() as u64).to_le_bytes());bytes.extend((ledger.len() as u64).to_le_bytes());
+    assert_eq!(bytes.len(),HEADER);
+    bytes.extend(inner);bytes.extend(ledger);bytes.extend(crc32(&bytes).to_le_bytes());Ok(bytes)
+}
+fn unpack<'a>(session:&Session,bytes:&'a[u8])->Result<(&'a[u8],&'a[u8])>{
+    if bytes.len()<HEADER+5||bytes[..4]!=MAGIC||bytes[4..8]!=[1,0,0,0]{return Err(ArchiveError::Invalid);}
+    let n=u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+    let l=u64::from_le_bytes(bytes[56..64].try_into().unwrap());
+    if n==0||n>MAX_INNER as u64||l<12||l>MAX_LEDGER as u64||bytes.len()!=HEADER+n as usize+l as usize+4{return Err(ArchiveError::Invalid);}
+    if bytes[bytes.len()-4..]!=crc32(&bytes[..bytes.len()-4]).to_le_bytes(){return Err(ArchiveError::Invalid);}
+    if bytes[16..48]!=session.source{return Err(ArchiveError::Source);}
+    if bytes[8..16]!=session.base.to_le_bytes(){return Err(ArchiveError::Seed);}
+    let split=HEADER+n as usize;
+    Ok((&bytes[HEADER..split],&bytes[split..bytes.len()-4]))
+}
+fn file_hash(path:&Path,len:u64)->Result<[u8;32]>{
+    let meta=fs::symlink_metadata(path).map_err(|_|ArchiveError::Io)?;
+    if !meta.file_type().is_file()||meta.len()!=len{return Err(ArchiveError::Stale);}
+    let mut f=fs::File::open(path).map_err(|_|ArchiveError::Io)?;let mut h=Sha256::new();let mut buf=[0u8;16384];let mut count=0;
+    loop{let n=f.read(&mut buf).map_err(|_|ArchiveError::Io)?;if n==0{break;}count+=n as u64;if count>len{return Err(ArchiveError::Stale);}h.update(&buf[..n]);}
+    if count!=len{return Err(ArchiveError::Stale);}Ok(h.finalize())
+}
+pub(super) struct Archive{dir:PathBuf,session:Arc<Session>,len:u64,digest:[u8;32],ledger:Vec<u8>}
+impl Archive{
+    pub(super) fn create(dir:&Path,session:Arc<Session>,inner:&[u8],ledger:&[u8])->Result<Self>{
+        let bytes=pack(&session,inner,ledger)?;
+        fs::create_dir(dir).map_err(|_|ArchiveError::Io)?;
+        let dir=dir.canonicalize().map_err(|_|ArchiveError::Io)?;
+        let temp=dir.join(TEMP);
+        let result=(||->Result<()>{
+            let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&temp).map_err(|_|ArchiveError::Io)?;
+            f.write_all(&bytes).map_err(|_|ArchiveError::Io)?;f.sync_all().map_err(|_|ArchiveError::Io)?;drop(f);
+            fs::hard_link(&temp,dir.join(FILE)).map_err(|_|ArchiveError::Io)
+        })();
+        let _=fs::remove_file(&temp);
+        if let Err(e)=result{let _=fs::remove_dir(&dir);return Err(e);}
+        Ok(Self{dir,session,len:bytes.len() as u64,digest:sha(&bytes),ledger:ledger.to_vec()})
+    }
+    pub(super) fn open(dir:&Path,session:Arc<Session>)->Result<(Self,SaveGame)>{
+        let dir=dir.canonicalize().map_err(|_|ArchiveError::Io)?;let path=dir.join(FILE);
+        let meta=fs::symlink_metadata(&path).map_err(|_|ArchiveError::Io)?;
+        if !meta.file_type().is_file()||meta.len()>(HEADER+MAX_INNER+MAX_LEDGER+4)as u64{return Err(ArchiveError::Invalid);}
+        let bytes=fs::read(&path).map_err(|_|ArchiveError::Io)?;
+        let (inner,ledger)=unpack(&session,&bytes)?;
+        let mut game=read_inner(&session,inner)?;validate_ledger(&session,ledger)?;
+        session.restore_ledger(ledger).map_err(|_|ArchiveError::Scope)?;
+        bind_inner(&session,&mut game)?;
+        Ok((Self{dir,session,len:bytes.len() as u64,digest:sha(&bytes),ledger:ledger.to_vec()},game))
+    }
+    pub(super) fn save(&mut self,inner:&[u8],ledger:&[u8])->Result<()>{
+        let bytes=pack(&self.session,inner,ledger)?;
+        let before=Ledger::decode(&self.ledger).ok_or(ArchiveError::Invalid)?;
+        let after=Ledger::decode(ledger).ok_or(ArchiveError::Invalid)?;
+        if !after.preserves_history(&before){return Err(ArchiveError::LostHistory);}
+        let temp=self.dir.join(TEMP);let target=self.dir.join(FILE);
+        let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&temp).map_err(|_|ArchiveError::Io)?;
+        let result=(||->Result<()>{
+            if file_hash(&target,self.len)?!=self.digest{return Err(ArchiveError::Stale);}
+            f.write_all(&bytes).map_err(|_|ArchiveError::Io)?;f.sync_all().map_err(|_|ArchiveError::Io)
+        })();drop(f);
+        let result=result.and_then(|()|fs::rename(&temp,&target).map_err(|_|ArchiveError::Io));
+        if let Err(e)=result{let _=fs::remove_file(&temp);return Err(e);}
+        self.len=bytes.len()as u64;self.digest=sha(&bytes);self.ledger=ledger.to_vec();Ok(())
+    }
+}
+
+#[test]
+fn end_city_java_archive_atomic_and_bound_source(){
+    use crate::{save::{SaveExtras,game_to_bytes_dimensions},block::STONE};
+    use std::collections::HashMap;
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular};
+    let catalog=Arc::new(super::super::region_native_qa::tests::synthetic_catalog());
+    let fresh=||Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
+    let session=fresh();let mut world=World::new_dimension(base,Dimension::Final);let mut end=EndgameState::default();
+    session.bind(&mut world,&mut end).unwrap();
+    let at=ChunkPos::new(0,0);session.ensure(&mut world,&mut end,at).unwrap();
+    let p=IVec3::new(4,249,4);world.set_block(p,STONE);
+    let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+        tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let inner=game_to_bytes_dimensions(base,&world,None,&extras,&[]);let ledger=session.snapshot_ledger(&world,&mut end).unwrap();
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("techcraft-ejw-{}-{stamp}",std::process::id()));
+    struct Cleanup(PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fs::create_dir(&root).unwrap();let _cleanup=Cleanup(root.clone());let dir=root.join("disposable");
+    let mut archive=Archive::create(&dir,Arc::clone(&session),&inner,&ledger).unwrap();
+    let path=dir.join(FILE);let first=fs::read(&path).unwrap();
+    assert_eq!(unpack(&session,&first).unwrap(),(inner.as_slice(),ledger.as_slice()));
+    assert!(game_from_bytes(&first).is_err());assert!(Archive::create(&dir,fresh(),&inner,&ledger).is_err());
+    // Different spacing/salt or different baked cell identity cannot
+    // reopen the native archive, even though the seed is unchanged.
+    let changed=Arc::new(Session::new(base,Placement{salt:18,..placement},Arc::clone(&catalog)).unwrap());
+    assert!(matches!(Archive::open(&dir,changed),Err(ArchiveError::Source)));
+    let mut changed_catalog=super::super::region_native_qa::tests::synthetic_catalog();
+    // Baked content changes without changing dimensions or rotation contract.
+    let size=changed_catalog.get("base_roof").unwrap()[0].dimensions();
+    let template=crate::vanilla_structure::Template{size,palette:vec![crate::vanilla_structure::TemplateState{name:"minecraft:purpur_block".into(),properties:Default::default()}],
+        cells:vec![crate::vanilla_structure::TemplateCell{pos:[1,0,1],state:0,marker:None}],banners:BTreeMap::new(),entities:vec![]};
+    let a=template.rotated_clockwise();let b=a.rotated_clockwise();let c=b.rotated_clockwise();
+    changed_catalog.insert("base_roof".into(),[template,a,b,c].map(|t|BakedPiece::compile(&t).unwrap()));
+    let changed=Arc::new(Session::new(base,placement,Arc::new(changed_catalog)).unwrap());
+    assert!(matches!(Archive::open(&dir,changed),Err(ArchiveError::Source)));
+    let wrong=Arc::new(Session::new(base+1,placement,Arc::clone(&catalog)).unwrap());
+    assert!(matches!(Archive::open(&dir,wrong),Err(ArchiveError::Seed)));
+    let (mut stale,mut opened)=Archive::open(&dir,fresh()).unwrap();
+    assert_eq!(opened.world.get_block(p),STONE);
+    let p2=IVec3::new(5,249,5);opened.world.set_block(p2,STONE);
+    let new_inner=game_to_bytes_dimensions(base,&opened.world,None,&extras,&[]);
+    archive.save(&new_inner,&ledger).unwrap();
+    let second=fs::read(&path).unwrap();assert_ne!(first,second);
+    assert_eq!(stale.save(&inner,&ledger),Err(ArchiveError::Stale));assert_eq!(fs::read(&path).unwrap(),second);
+    let (_,again)=Archive::open(&dir,fresh()).unwrap();
+    assert_eq!((again.world.get_block(p),again.world.get_block(p2)),(STONE,STONE));
+    let mut corrupt=second.clone();corrupt[HEADER]^=1;fs::write(&path,&corrupt).unwrap();
+    assert!(matches!(Archive::open(&dir,fresh()),Err(ArchiveError::Invalid)));
+    assert!(archive.save(&new_inner,&ledger).is_err());assert_eq!(fs::read(&path).unwrap(),corrupt);
+    assert!(!dir.join(TEMP).exists());
+    println!("END_CITY_JAVA_ARCHIVE_OK atomic=1 two_reopens=1 old_reader_refused=1 changed_catalog=1 changed_placement=1 wrong_seed=1 stale_refused=1 corruption=1 edits_preserved=2 no_tmp=1 source_digest_only=1");
+}
