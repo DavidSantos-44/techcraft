@@ -104,12 +104,16 @@ impl App {
         #[cfg(feature="qa-trader-native-menu")]
         if matches!(alvo,Alvo::Visita)&&self.try_open_trader_menu(){return true;}
         let creative=self.survival.mode.is_creative();
+        let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
         let i = &mut self.survival.inventory;
         match alvo {
             Alvo::Doente(k) => return curar(&mut self.mobs[k], i),
             Alvo::Visita => {
-                a.visita.as_mut().unwrap().usar(i, &self.items);
+                let v=a.visita.as_mut().unwrap();
+                if v.usar(i,&self.items){
+                    self.audio.play_at(Sound::WanderingTraderYes,listener,right,v.pos);
+                }
             }
             Alvo::Lhama(k) => {
                 let l = &mut a.lhamas[k];
@@ -133,6 +137,7 @@ impl App {
         let dano =
             attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus();
         crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
+        let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
         let l = &mut a.lhamas[k];
         l.vida -= dano;
@@ -141,6 +146,9 @@ impl App {
             // Peaceful. Damage inflicted on the llama is still real.
             if self.settings.difficulty != crate::shell::Difficulty::Peaceful {
                 let boca = l.pos + Vec3::new(0., 1.5, 0.);
+                // The attempt emits once, even if the existing contact
+                // sweep then hits a wall. No flight/AI timing claim.
+                self.audio.play_at(Sound::LlamaSpit,listener,right,boca);
                 let (contact,hit)=spit_contact(&self.world,boca,o,self.player.aabb());
                 for n in 0..7 {
                     self.particles.spawn_burst(
@@ -370,6 +378,9 @@ fn g38_aldeia_spit_contact_and_peaceful(){
     assert!(a.world.aldeia.lhamas[0].vida<llama_hp);
     assert_eq!(a.survival.health,before-1.);
     assert_eq!(a.particles.len(),7);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::LlamaSpit).count(),1);
+    a.break_tick(0.05); // still within melee cooldown
+    assert!(!a.audio.drain_test_events().contains(&Sound::LlamaSpit));
     // Aim below an overhead block, while the existing mouth-to-eye spit
     // path crosses the occupied block. The player's attack still connects.
     let wall=IVec3::new(8,151,9);
@@ -380,6 +391,7 @@ fn g38_aldeia_spit_contact_and_peaceful(){
     assert!(a.world.aldeia.lhamas[0].vida<llama_hp,"player strike must reach the llama under the wall");
     assert_eq!(a.survival.health,before,"native contact must stop at wall");
     assert_eq!(a.particles.len(),7);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::LlamaSpit).count(),1);
     a.world.set_block_quiet(wall,crate::block::AIR);
     a.settings.difficulty=Difficulty::Peaceful;
     aim(&mut a);
@@ -387,6 +399,7 @@ fn g38_aldeia_spit_contact_and_peaceful(){
     a.particles.clear();a.break_tick(0.05);
     assert!(a.world.aldeia.lhamas[0].vida<llama_hp);
     assert_eq!(a.survival.health,before);assert!(a.particles.is_empty());
+    assert!(!a.audio.drain_test_events().contains(&Sound::LlamaSpit));
     a.mouse_left=false;
     let temp=Temp(std::env::temp_dir().join(format!("tc-g38-llama-{}",std::process::id())));
     let entry=crate::shell::create_world_entry(&temp.0,"Lhama QA",993,GameMode::Survival.name()).unwrap();
@@ -405,6 +418,8 @@ fn g38_aldeia_spit_contact_and_peaceful(){
     b.particles.clear();b.break_tick(0.05);
     assert!(b.world.aldeia.lhamas[0].vida<llama_hp);
     assert_eq!(b.survival.health,before);assert!(b.particles.is_empty());
+    assert!(!b.audio.drain_test_events().contains(&Sound::LlamaSpit));
+    println!("G42_LLAMA_AUDIO_APP_OK open_attempt=1 wall_attempt=1 cooldown_silent=1 peaceful_silent=2 native_reopen=1");
     println!("G38_ALDEIA_SPIT_CONTACT_OK normal_hit=1 blocked=1 peaceful_no_spit=2 llama_hit=4 native_reopen=1 no_flight_claim=1");
 }
 
@@ -464,6 +479,7 @@ fn g38_llama_real_carpet_app_and_save(){
         b.break_tick(0.05);
     }
     assert!(b.world.aldeia.lhamas.is_empty());
+    assert!(!b.audio.drain_test_events().contains(&Sound::LlamaSpit)); // lethal hits do not retaliate
     let drop_count=|app:&App,id:crate::item::ItemId|app.drops.iter().filter(|d|d.stack.item==id).map(|d|u32::from(d.stack.count)).sum::<u32>();
     assert_eq!(drop_count(&b,ITEM_RED_CARPET),1); // paid carpet exactly once
     assert_eq!(drop_count(&b,DyeColor::Blue.wool()),1); // old wool claim unchanged
@@ -589,6 +605,7 @@ fn g41_trader_atomic_feedback_app_native_save(){
     hint(&a,"Inventario cheio");a.use_right(true);
     assert_eq!(a.survival.inventory,before);
     assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[0;4]);
+    assert!(!a.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     // Full inventory is valid if exact payment empties a slot.
     a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,3));
     hint(&a,"Botao direito: comprar");
@@ -597,6 +614,7 @@ fn g41_trader_atomic_feedback_app_native_save(){
     assert_eq!(a.survival.inventory.slots[0],Some(ItemStack::new(&a.items,ITEM_SAPLING,1)));
     assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),0);
     assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[1,0,0,0]);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::WanderingTraderYes).count(),1);
     // Prepare an additional inventory fixture, keeping the one result
     // and buying the four remaining units. This is not a refill.
     a.survival.inventory=Inventory::new();
@@ -605,10 +623,12 @@ fn g41_trader_atomic_feedback_app_native_save(){
     for _ in 0..4{hint(&a,"Botao direito: comprar");a.use_right(true);}
     assert_eq!(a.survival.inventory.count_item(ITEM_EMERALD),3);
     assert_eq!(a.survival.inventory.count_item(ITEM_SAPLING),5);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::WanderingTraderYes).count(),4);
     hint(&a,"Esgotado");
     let before=a.survival.inventory.clone();
     a.use_right(true);assert_eq!(a.survival.inventory,before);
     assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[5,0,0,0]);
+    assert!(!a.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     // The existing day/night transition must not re-stock this visit.
     let mut state=std::mem::take(&mut a.world.aldeia);
     assert_eq!(state.ciclo(&a.world,a.spawn,0.01,true),Some(Bebida::Invisibilidade));
@@ -624,10 +644,12 @@ fn g41_trader_atomic_feedback_app_native_save(){
     b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
     b.player=Player::new(a.spawn);b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
     hint(&b,"Esgotado");b.use_right(true);
+    assert!(!b.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     assert_eq!(b.survival.inventory,before);
     assert_eq!(b.world.aldeia.visita.as_ref().unwrap().usos,[5,0,0,0]);
     assert!(b.save_game(),"{}",b.error_message);
     b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
     assert_eq!(b.world.aldeia,saved);assert_eq!(b.survival.inventory,before);
+    println!("G42_TRADER_DIRECT_AUDIO_APP_OK paid=5 selection_refusals_silent=1 exhausted_silent=2 native_reopens=2");
     println!("G41_TRADER_APP_OK empty_cycle4=1 no_hold_repeat=1 named_refused=1 insufficient_refused=1 no_room_rollback=1 freed_slot_paid=1 total_paid=5 exhausted_refused=1 day_night_no_restock=1 native_reopens=2");
 }

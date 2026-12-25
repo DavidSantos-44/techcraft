@@ -113,16 +113,23 @@ impl App{
                 }
             }
             TradeHit::Output=>{
-                let v=self.world.aldeia.visita.as_mut().unwrap();
+                let v=self.world.aldeia.visita.as_mut().unwrap();let pos=v.pos;
+                let mut paid=false;
                 if shift{
                     let Some(q)=self.trade_session.trader_quote(v,&self.items)else{return;};
                     for _ in 0..q.offer.max_uses{
                         if self.trade_session.trader_quote(v,&self.items).map(|x|x.index)!=Some(q.index){break;}
                         if self.trade_session.trader_take_inventory(v,&mut self.survival.inventory,&self.items).is_err(){break;}
+                        paid=true;
                     }
                 }else{
-                    let _=self.trade_session.trader_take_cursor(v,&mut self.cursor_stack,&self.items);
+                    paid=self.trade_session.trader_take_cursor(v,&mut self.cursor_stack,&self.items).is_ok();
                 }
+                // Confirmation is once per admitted UI operation, not
+                // every internal unit of a shift batch or an unpaid quote.
+                if paid{let listener=self.player.eye();let right=self.right_vec();
+                    self.audio.play_at(Sound::WanderingTraderYes,listener,right,pos);}
+
             }
         }
     }
@@ -131,7 +138,13 @@ impl App{
         match trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)?{
             TradeHit::Input(i)=>take_for_drop(&mut self.trade_session.inputs[i],all),
             TradeHit::Inventory(i)=>take_for_drop(&mut self.survival.inventory.slots[i],all),
-            TradeHit::Output=>self.trade_session.trader_take_drop(self.world.aldeia.visita.as_mut().unwrap(),&self.items),
+            TradeHit::Output=>{
+                let v=self.world.aldeia.visita.as_mut().unwrap();let pos=v.pos;
+                let out=self.trade_session.trader_take_drop(v,&self.items);
+                if out.is_some(){let listener=self.player.eye();let right=self.right_vec();
+                    self.audio.play_at(Sound::WanderingTraderYes,listener,right,pos);}
+                out
+            },
             TradeHit::Offer(_)|TradeHit::Scrollbar=>None,
         }
     }
@@ -201,10 +214,12 @@ fn g42_native_trader_menu_signed_app_and_reopen(){
     assert_eq!((a.trade_session.clone(),a.world.aldeia.visita.clone(),a.cursor_stack),before);
     click(&mut a,layout.inventory[2],false);
     assert!(a.cursor_stack.is_none());
+    assert!(!a.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     click(&mut a,layout.output,true);
     assert_eq!(a.cursor_stack,Some(ItemStack::new(&a.items,ITEM_SAPLING,1)));
     assert_eq!(a.trade_session.inputs[0].unwrap().count,15);
     assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[1,0,0,0]);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::WanderingTraderYes).count(),1);
     click(&mut a,layout.inventory[3],false);
     click(&mut a,layout.rows[1],false);
     assert_eq!(a.trade_session.selected,Some(1));assert_eq!(a.trade_session.inputs[0].unwrap().count,15);
@@ -216,13 +231,16 @@ fn g42_native_trader_menu_signed_app_and_reopen(){
     let blocked=(a.trade_session.clone(),a.world.aldeia.visita.clone(),a.survival.inventory.clone());
     click(&mut a,layout.output,false);
     assert_eq!((a.trade_session.clone(),a.world.aldeia.visita.clone(),a.survival.inventory.clone()),blocked);
+    assert!(!a.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     a.survival.inventory=inv_before; // restore disposable full-inventory probe
     click(&mut a,layout.output,false);a.keys.clear();
     assert_eq!(a.world.aldeia.visita.as_ref().unwrap().usos,[5,0,0,0]);
     assert_eq!(a.survival.inventory.count_item(ITEM_SAPLING),5);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::WanderingTraderYes).count(),1);
     assert_eq!(a.trade_session.inputs[0].unwrap().count,3);
     assert!(a.trade_session.trader_output(a.world.aldeia.visita.as_ref().unwrap(),&a.items).is_none());
     click(&mut a,layout.output,false);assert!(a.cursor_stack.is_none());
+    assert!(!a.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
     assert_eq!(a.trade_session.inputs[0].unwrap().count,3); // never buys a different offer
     assert!(a.save_game(),"{}",a.error_message); // existing save closes/returns real escrow
     assert!(!a.trader_menu_active());assert!(a.trade_session.inputs.iter().all(Option::is_none));
@@ -241,6 +259,7 @@ fn g42_native_trader_menu_signed_app_and_reopen(){
     click(&mut b,layout.rows[2],false);
     assert_eq!(b.trade_session.inputs[0].unwrap().count,3);
     b.mouse_ndc=point(layout.output);b.drop_key();
+    assert_eq!(b.audio.drain_test_events().into_iter().filter(|s|*s==Sound::WanderingTraderYes).count(),1);
     assert_eq!(b.drops.iter().filter(|d|d.stack.item==ITEM_CACTUS).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
     assert_eq!(b.world.aldeia.visita.as_ref().unwrap().usos,[5,0,1,0]);
     assert_eq!(b.trade_session.inputs[0].unwrap().count,1);
@@ -264,6 +283,8 @@ fn g42_native_trader_menu_signed_app_and_reopen(){
     let mut legacy=crate::aldeia_zumbi::Estado::default();assert!(legacy.chegar(pos,TRADER_SEED));
     let v=legacy.visita.as_ref().unwrap();
     assert_eq!(v.estado_compra(&b.survival.inventory,&b.items),CompraEstado::SemSaldo);
+    assert!(!b.audio.drain_test_events().contains(&Sound::WanderingTraderYes));
+    println!("G42_TRADER_MENU_AUDIO_APP_OK cursor=1 shift_batch=1 q=1 blocked_and_selection_silent=1 expiry_silent=1 native_reopens=2");
     println!("G42_TRADER_MENU_APP_OK missing_markers_refused=1 real_hud=1 selection_no_debit=1 cursor_blocked=1 cursor_paid=1 shift_full_refused=1 shift_paid=4 no_fallback=1 q_paid=1 native_reopens=2 expiry_refund=1 emerald_remaining=1");
 }
 
