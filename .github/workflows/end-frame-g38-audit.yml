@@ -1,0 +1,71 @@
+name: End frame G38 RED/GREEN (QA only)
+on:
+  push:
+    branches: ['dot/qa-g38-end-frame-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+jobs:
+  frame:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 123328e43caa2f905ce7b63287bcb5213e28addc
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Reproduce actual texture alias and empty frame eye material
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ((git rev-parse HEAD).Trim() -ne '123328e43caa2f905ce7b63287bcb5213e28addc') { throw 'Wrong RED source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '904ef404a4e0d05ddb0f74b36f81d0a368a83988') { throw 'Wrong RED tree' }
+          cargo test --locked --features render --lib end_frame_ -- --nocapture 2>&1 | Tee-Object -FilePath red.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw red.txt
+          if ($code -eq 0 -or $log -notmatch '0 passed; 2 failed' -or $log -notmatch '(?s)left: Some\(129\)\s+right: Some\(289\)' -or $log -notmatch '(?s)left: 48\s+right: 0') { throw 'Exact RED defects not reproduced' }
+          Write-Output 'END_FRAME_RED_CONFIRMED'
+          exit 0
+      - uses: actions/checkout@v4
+        with:
+          ref: f9bb423e388bd2091b915fceddf02c1061fc12e6
+          persist-credentials: false
+          clean: false
+      - name: Verify exact GREEN source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne 'f9bb423e388bd2091b915fceddf02c1061fc12e6') { throw 'Wrong GREEN source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '217fd787e7bde44a9045fc95ac20821c699fba77') { throw 'Wrong GREEN tree' }
+      - name: Real App, local/fallback world material, inventory and drop
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked --features render --lib end_frame_ -- --nocapture 2>&1 | Tee-Object -FilePath green.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw green.txt
+          if ($code -ne 0 -or $log -notmatch '2 passed; 0 failed' -or $log -notmatch 'END_FRAME_ART_OK local_models=2 fallback=2 sides=4 top=1 bottom=1 eye=5 inventory=1 creative=1 missing_eye_disjoint=1 starfield_exact=1' -or $log -notmatch 'END_FRAME_APP_MESH_OK click=1 debit=1 rims=12 eye_vertices=20 drop_quads=6 local=1 fallback=1 portal_unchanged=1') { throw 'GREEN frame regression failed' }
+          Write-Output 'END_FRAME_GREEN_CONFIRMED'
+      - name: Preserve approved portal starfield and natural entry
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked --features render --lib end_portal_starfield_tests -- --nocapture 2>&1 | Tee-Object -FilePath stars.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw stars.txt
+          if ($code -ne 0 -or $log -notmatch '3 passed; 0 failed' -or $log -notmatch 'END_PORTAL_STARFIELD_OK' -or $log -notmatch 'END_PORTAL_PACK_OK') { throw 'Starfield regression' }
+          cargo test --locked --features render --lib clica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava -- --nocapture 2>&1 | Tee-Object -FilePath entry.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw entry.txt
+          if ($code -ne 0 -or $log -notmatch '1 passed; 0 failed' -or $log -notmatch 'olhos naturais=3, encaixados=9, trocou em 2 passos') { throw 'Portal entry regression' }
+          Write-Output 'END_FRAME_PORTAL_UNCHANGED'
