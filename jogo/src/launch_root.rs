@@ -44,8 +44,14 @@ pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
 }
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
-    let binding=PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T")?;
+    let binding=PROCESS_BINDING.get().filter(|b|b.is_general()&&matches!(b.mode(),"T"|"C"))?;
     Some((binding.root(),binding.stonecutter_jar.as_deref()?))
+}
+/// Modern C proof may mutate only an explicitly marked disposable copy.
+#[cfg(feature="qa-stonecutter-runtime")]
+pub(crate) fn stonecutter_process_proof_allowed()->bool{
+    let Some(b)=PROCESS_BINDING.get().filter(|b|b.stonecutter_jar.is_some())else{return false;};
+    b.mode()=="T"||(b.mode()=="C"&&read(&b.root().join("qa-stonecutter-process-proof.txt"),128).ok().as_deref()==Some(b"TECHCRAFT STONECUTTER DISPOSABLE PROCESS PROOF 1\n"))
 }
 /// Only the explicitly declared, checked G30 Omen room can use the
 /// shared clock. A generic legacy T binding is insufficient.
@@ -173,7 +179,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let perf_exe=match json.get("sha256_perf"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,38|39)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,38|39|40)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let golem_repair=match json.get("qa_golem_repair") {
@@ -208,14 +214,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
+        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
     let connectivity_map_ab=match json.get("qa_connectivity_map_ab"){
         None if json.get("malha_map_helper_sha256").is_none()=>false,
-        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39)&&perf_exe.is_some()))
+        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40)&&perf_exe.is_some()))
             &&value.as_bool()==Some(true)
             &&json.get("malha_map_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
@@ -239,17 +245,21 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
         (None,None)=>None,
-        (Some(value),Some(hash)) if matches!(version,37|38|39)&&qa_exe.is_none()&&value.as_bool()==Some(true)
+        (Some(value),Some(hash)) if matches!(version,37|38|39|40)&&qa_exe.is_none()&&value.as_bool()==Some(true)
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
     let grindstone_room=match json.get("qa_grindstone_room"){
-        None=>false,Some(v)if matches!(version,38|39)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+        None=>false,Some(v)if matches!(version,38|39|40)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            let legacy=matches!(version,29|30|31|32)&&qa_exe.is_some();
+            let dedicated=matches!(version,39|40);
+            if !(legacy||dedicated)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)
+                ||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw))
+                ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room})
@@ -519,7 +529,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let package=exe.parent().ok_or(Error::Path)?;
     let root=canonical(&requested_root)?;
     let relative=if stonecutter{
-        if mode!="T"||root!=package.join("qa-cortador-pedra"){return Err(Error::Root);}
+        if !matches!(mode,"T"|"C")||root!=package.join("qa-cortador-pedra"){return Err(Error::Root);}
         "qa-cortador-pedra".to_owned()
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
@@ -532,7 +542,13 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // conteúdo do jogo normal, então N e T exigem o binário com as
     // duas features (mesmo exe, ou exe QA distinto com extras, via
     // sha256_qa). Manifesto <=32 mantém a identidade dual antiga.
-    if stonecutter&&(!cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!matches!(m.kind.as_str(),"previa-geral-29"|"previa-geral-30"|"previa-geral-31"|"previa-geral-32")||m.stonecutter_exe.is_none()){return Err(Error::Flags);}
+    if stonecutter{
+        // Legacy G29-32 used mode T with a different root/capability.
+        // G39/40 requires explicit C; it cannot impersonate promoted T/N or K.
+        let old=matches!(m.version,29|30|31|32)&&mode=="T";
+        let modern=matches!(m.version,39|40)&&mode=="C";
+        if !cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!(old||modern)||m.stonecutter_exe.is_none(){return Err(Error::Flags);}
+    }
     // G37 comparator has its own non-Astra executable + manifest. Never let
     // this dedicated identity masquerade as G37 N/T or another scope.
     if m.version==37&&m.connectivity_map_ab&&(ASTRA_ANY||mode!="M-B"||stonecutter){return Err(Error::Flags);}
@@ -540,8 +556,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // The companion is unusable outside S/M and cannot impersonate legacy,
     // standalone, N/T, or an Astra-feature executable.
     let perf_mode=matches!(mode,"S"|"M-A"|"M-B");
-    let wants_perf=matches!(m.version,38|39)&&perf_mode&&m.perf_exe.is_some();
-    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
+    let wants_perf=matches!(m.version,38|39|40)&&perf_mode&&m.perf_exe.is_some();
+    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
     let promoted=m.version>=33;
     let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
     // S/M-A/M-B são identidades próprias sem as features Astra:
@@ -1276,6 +1292,9 @@ fn geral38_perf_companion_identity(){perf_companion_identity(38);}
 #[cfg(test)]
 #[test]
 fn geral39_perf_companion_identity(){perf_companion_identity(39);}
+#[cfg(test)]
+#[test]
+fn geral40_perf_companion_identity(){perf_companion_identity(40);}
 
 #[cfg(test)]
 fn perf_companion_identity(version:u16){
@@ -1351,10 +1370,12 @@ fn perf_companion_identity(version:u16){
     assert!(select(&perf,&b,&e).is_err());
     e.0.remove(std::ffi::OsStr::new(MAP_CACHE_FLAG));e.0.remove(std::ffi::OsStr::new(MAP_CACHE_ROOT));
     assert_eq!(select(&perf,&b,&e).is_ok_and(|binding|binding.mesh_bitset&&!binding.connectivity_map),perf_ok);
-    if version==39{
-        let both=format!(r#"{ph_cap}{caps},"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_grindstone_room":true"#);
+    if matches!(version,39|40){
+        let stc="f".repeat(64);
+        let both=format!(r#"{ph_cap}{caps},"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_grindstone_room":true,"sha256_stonecutter":"{stc}""#);
         write(version,&both);let both=manifest(&package).unwrap();
         assert_eq!(both.golem_creation_sha.as_deref(),Some(h.as_str()));assert!(both.grindstone_room);
+        assert_eq!(both.stonecutter_exe.as_deref(),Some(stc.as_str()));
         // Golem/Rebolo capabilities do not grant any capability to the
         // performance identity, even when both manifests are present.
         let mut base=env_for("M-B",&b);
@@ -1362,10 +1383,52 @@ fn perf_companion_identity(version:u16){
         assert_eq!(binding.is_ok_and(|x|!x.golem_creation&&!x.grindstone_room&&!x.mesh_bitset&&!x.connectivity_map),perf_ok);
         set(&mut base,MAP_CACHE_FLAG,"1".into());set(&mut base,MAP_CACHE_ROOT,b.as_os_str().into());
         assert_eq!(select(&perf,&b,&base).is_ok_and(|x|x.connectivity_map&&!x.golem_creation&&!x.grindstone_room),perf_ok);
-        write(40,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
+        write(41,&format!(r#"{ph_cap}{caps}"#));assert!(manifest(&package).is_err());
         println!("G39_SHARED_CAPS_OK golem=1 grindstone=1 perf_isolated=1 future_version_refused=1");
     }
     // Missing companion declaration cannot fall through to old ordinary identity.
     write(version,"");assert!(select(&perf,&b,&e).is_err());assert!(select(&normal,&b,&e).is_err());
     println!("G{version}_PERF_IDENTITY_OK companion={} astra={} perf_modes={} normal_modes={} mutual_refused=1 invalid_manifest=7 hash_separated=1",u8::from(cfg!(feature="qa-g38-perf-companion")),u8::from(ASTRA_ANY),if perf_ok{3}else{0},if normal_ok{2}else{0});
+}
+
+#[test]
+fn geral39_stonecutter_dedicated_mode_isolation(){
+    let temp=std::env::temp_dir().join(format!("tc-stc-g39-auth-{}",std::process::id()));
+    fs::create_dir(&temp).unwrap();let package=canonical(&temp).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(package.clone());
+    let normal=package.join("normal.exe");let perf=package.join("perf.exe");let c=package.join("c.exe");let legacy_qa=package.join("oldqa.exe");let jar=package.join("fixture.jar");
+    for(p,b)in [(&normal,b"normal".as_slice()),(&perf,b"performance".as_slice()),(&c,b"cutter".as_slice()),(&legacy_qa,b"legacy".as_slice()),(&jar,b"synthetic selector".as_slice())]{fs::write(p,b).unwrap();}
+    let n=sha256_hex(b"normal");let p=sha256_hex(b"performance");let ch=sha256_hex(b"cutter");let q=sha256_hex(b"legacy");let src="d".repeat(40);let h="e".repeat(64);
+    let root=package.join("qa-cortador-pedra");let room=root.join("mundos/qa-cortador-pedra");
+    fs::create_dir_all(&room).unwrap();
+    for (file,b)in [("meta.cfg",b"fixture".as_slice()),("mundo.dvxl",b"fixture".as_slice()),("qa-stonecutter-world.txt",b"TECHCRAFT STONECUTTER QA ROOM 1\n".as_slice())]{fs::write(room.join(file),b).unwrap();}
+    fs::write(root.join("qa-stonecutter-root.txt"),b"TECHCRAFT STONECUTTER QA RUNTIME 1\n").unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();
+    let write=|version:u16,extras:&str|{
+        fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{src}","sha256":"{n}"{extras}}}"#)).unwrap();
+    };
+    let env=|mode:&str|{
+        let rows=[(MODE_ENV,OsString::from(mode)),(ROOT_ENV,root.as_os_str().into()),(STC_FLAG,"1".into()),(STC_ROOT,root.as_os_str().into()),("TECHCRAFT_UPDATE_URL","off".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().into())];
+        Env(rows.into_iter().map(|(k,v)|(k.into(),v)).collect())
+    };
+    let enabled=cfg!(feature="qa-stonecutter-runtime")&&!ASTRA_ANY&&!cfg!(feature="qa-g38-perf-companion");
+    let modern=format!(r#","sha256_perf":"{p}","sha256_stonecutter":"{ch}","qa_grindstone_room":true,"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_connectivity_map_ab":true,"malha_map_helper_sha256":"{h}","malha_preparador_sha256":"{h}""#);
+    for version in [39,40]{
+        write(version,&modern);let m=manifest(&package).unwrap();
+        fs::write(root.join(ROOT_MARKER),marker(&m,"C","qa-cortador-pedra")).unwrap();
+        assert_eq!(select(&c,&root,&env("C")).is_ok_and(|b|b.mode()=="C"&&b.stonecutter_jar.is_some()&&!b.grindstone_room&&!b.golem_creation&&!b.connectivity_map&&!b.mesh_bitset),enabled);
+        assert!(select(&normal,&root,&env("C")).is_err());assert!(select(&perf,&root,&env("C")).is_err());
+        assert!(select(&c,&root,&env("T")).is_err());
+        let mut off=env("C");off.0.remove(std::ffi::OsStr::new(STC_FLAG));assert!(select(&c,&root,&off).is_err());
+        for hash in [&n,&p]{
+            write(version,&format!(r#","sha256_perf":"{p}","sha256_stonecutter":"{hash}""#));
+            assert!(manifest(&package).is_err());
+        }
+    }
+    write(31,&format!(r#","sha256_qa":"{q}","sha256_stonecutter":"{ch}""#));
+    let m=manifest(&package).unwrap();fs::write(root.join(ROOT_MARKER),marker(&m,"T","qa-cortador-pedra")).unwrap();
+    assert_eq!(select(&c,&root,&env("T")).is_ok_and(|b|b.mode()=="T"&&b.stonecutter_jar.is_some()),enabled);
+    assert!(select(&c,&root,&env("C")).is_err());
+    write(38,&format!(r#","sha256_stonecutter":"{ch}""#));assert!(manifest(&package).is_err());
+    println!("STONECUTTER_G39_IDENTITY_OK C_39_40={} legacy_T={} swapped_refused=4 wrong_mode_refused=3 missing_flag_refused=2 duplicate_refused=4 v38_refused=1",2*usize::from(enabled),usize::from(enabled));
 }

@@ -14,7 +14,7 @@ function Geral-Real([string]$path,[bool]$directory) {
 function Geral-ModeHash($m,[string]$mode,[switch]$Stonecutter){
     if($Stonecutter){return $m.sha256_stonecutter}
     if($mode -ceq 'T' -and $null -ne $m.PSObject.Properties['sha256_qa']){return $m.sha256_qa}
-    if($m.tipo -cin @('previa-geral-38','previa-geral-39') -and $mode -cin @('S','M-A','M-B')){
+    if($m.tipo -cin @('previa-geral-38','previa-geral-39','previa-geral-40') -and $mode -cin @('S','M-A','M-B')){
         if($null -eq $m.PSObject.Properties['sha256_perf']){throw 'Geral38 sem companion de desempenho.'}
         return $m.sha256_perf
     }
@@ -32,7 +32,7 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     }
     $hasQA=$null -ne $m.PSObject.Properties['sha256_qa']
     $hasPerf=$null -ne $m.PSObject.Properties['sha256_perf']
-    if($hasPerf -and ($version -cnotin @(38,39) -or $m.sha256_perf -isnot [string] -or $m.sha256_perf -notmatch '^[0-9a-f]{64}$' -or $m.sha256_perf -ieq $m.sha256 -or ($hasQA -and $m.sha256_perf -ieq $m.sha256_qa))){throw 'Identidade companion Geral38 inválida.'}
+    if($hasPerf -and ($version -cnotin @(38,39,40) -or $m.sha256_perf -isnot [string] -or $m.sha256_perf -notmatch '^[0-9a-f]{64}$' -or $m.sha256_perf -ieq $m.sha256 -or ($hasQA -and $m.sha256_perf -ieq $m.sha256_qa))){throw 'Identidade companion Geral38 inválida.'}
     if($version -cin @(28,29,30,31,32) -and -not $hasQA){throw 'Geral 28/29/30/31 exige identidade dual.'}
     if($null -ne $m.PSObject.Properties['qa_golem_repair'] -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.qa_golem_repair -isnot [bool] -or -not $m.qa_golem_repair)){throw 'Geral29 golem capability inválida.'}
     if($null -ne $m.PSObject.Properties['qa_omen_app'] -and ($version -cnotin @(30,31,32) -or -not $hasQA -or $m.qa_omen_app -isnot [bool] -or -not $m.qa_omen_app)){throw 'Geral30 agouro capability inválida.'}
@@ -47,18 +47,20 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     if($hasTrialVisual -ne $hasTrialVisualHash -or ($hasTrialVisual -and ($version -ne 32 -or -not $hasQA -or $m.qa_omen_app -ne $true -or $m.qa_trial_visual14 -isnot [bool] -or -not $m.qa_trial_visual14 -or $m.trial_visual_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral32 TrialVisual capability inválida.'}
     $hasGolemCreate=$null -ne $m.PSObject.Properties['qa_golem_creation']
     $hasGolemCreateHash=$null -ne $m.PSObject.Properties['golem_creation_manifest_sha256']
-    if($hasGolemCreate -ne $hasGolemCreateHash -or ($hasGolemCreate -and ($version -cnotin @(37,38,39) -or $hasQA -or $m.qa_golem_creation -isnot [bool] -or -not $m.qa_golem_creation -or $m.golem_creation_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral37/38 golem creation capability inválida.'}
-    if($null -ne $m.PSObject.Properties['qa_grindstone_room'] -and ($version -cnotin @(38,39) -or $m.qa_grindstone_room -isnot [bool] -or -not $m.qa_grindstone_room)){throw 'Geral38 rebolo capability inválida.'}
+    if($hasGolemCreate -ne $hasGolemCreateHash -or ($hasGolemCreate -and ($version -cnotin @(37,38,39,40) -or $hasQA -or $m.qa_golem_creation -isnot [bool] -or -not $m.qa_golem_creation -or $m.golem_creation_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral37/38 golem creation capability inválida.'}
+    if($null -ne $m.PSObject.Properties['qa_grindstone_room'] -and ($version -cnotin @(38,39,40) -or $m.qa_grindstone_room -isnot [bool] -or -not $m.qa_grindstone_room)){throw 'Geral38 rebolo capability inválida.'}
     $hasBitset=$null -ne $m.PSObject.Properties['qa_mesh_bitset_ab']
     $hasBitsetHash=$null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']
-    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ((-not (($version -cin @(31,32) -and $hasQA) -or ($version -cin @(38,39) -and $hasPerf))) -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
+    if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ((-not (($version -cin @(31,32) -and $hasQA) -or ($version -cin @(38,39,40) -and $hasPerf))) -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
     $hasMap=$null -ne $m.PSObject.Properties['qa_connectivity_map_ab']
     $hasMapHash=$null -ne $m.PSObject.Properties['malha_map_helper_sha256']
-    if($hasMap -ne $hasMapHash -or ($hasMap -and ((-not (($version -eq 31 -and $hasQA) -or ($version -eq 37 -and -not $hasQA -and -not $hasBitset) -or ($version -cin @(38,39) -and $hasPerf))) -or $m.qa_connectivity_map_ab -isnot [bool] -or -not $m.qa_connectivity_map_ab -or $m.malha_map_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Connectivity map capability inválida.'}
+    if($hasMap -ne $hasMapHash -or ($hasMap -and ((-not (($version -eq 31 -and $hasQA) -or ($version -eq 37 -and -not $hasQA -and -not $hasBitset) -or ($version -cin @(38,39,40) -and $hasPerf))) -or $m.qa_connectivity_map_ab -isnot [bool] -or -not $m.qa_connectivity_map_ab -or $m.malha_map_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Connectivity map capability inválida.'}
     if($hasQA -and ($m.sha256_qa -notmatch '^[0-9a-f]{64}$' -or $m.sha256_qa -ieq $m.sha256)){throw 'Raiz geral: manifesto dual inválido.'}
     $hasSTC=$null -ne $m.PSObject.Properties['sha256_stonecutter']
-    if($hasSTC -and ($version -cnotin @(29,30,31,32) -or -not $hasQA -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or $m.sha256_stonecutter -ieq $m.sha256_qa)){throw 'Raiz geral: identidade Cortador inválida.'}
-    if($Stonecutter -and ($mode -cne 'T' -or -not $hasSTC)){throw 'Cortador exige perfil opcional Geral29 declarado.'}
+    $stcLegacy=$version -cin @(29,30,31,32) -and $hasQA
+    $stcModern=$version -cin @(39,40)
+    if($hasSTC -and ((-not ($stcLegacy -or $stcModern)) -or $m.sha256_stonecutter -notmatch '^[0-9a-f]{64}$' -or $m.sha256_stonecutter -ieq $m.sha256 -or ($hasQA -and $m.sha256_stonecutter -ieq $m.sha256_qa) -or ($hasPerf -and $m.sha256_stonecutter -ieq $m.sha256_perf))){throw 'Raiz geral: identidade Cortador inválida.'}
+    if($Stonecutter -and ((-not $hasSTC) -or -not (($stcLegacy -and $mode -ceq 'T') -or ($stcModern -and $mode -ceq 'C')))){throw 'Cortador exige perfil opcional C declarado (T somente no legado).'}
     $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $hash){throw 'Raiz geral: executável diferente do manifesto.'}
     return $m
@@ -68,13 +70,15 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
 function Select-GeralExecutable([string]$package,[string]$exe,[string]$mode,[switch]$Stonecutter) {
     $m=Geral-Manifest $package $exe
     if($Stonecutter){
-        if($mode -cne 'T' -or $m.tipo -cnotin @('previa-geral-29','previa-geral-30','previa-geral-31','previa-geral-32') -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige perfil Geral29.'}
+        $legacy=$m.tipo -cin @('previa-geral-29','previa-geral-30','previa-geral-31','previa-geral-32') -and $mode -ceq 'T'
+        $modern=$m.tipo -cin @('previa-geral-39','previa-geral-40') -and $mode -ceq 'C'
+        if((-not ($legacy -or $modern)) -or $null -eq $m.PSObject.Properties['sha256_stonecutter']){throw 'Cortador exige modo C declarado.'}
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Stonecutter.exe'}else{'TechCraft-Stonecutter'}
         $selected=Geral-Real (Join-Path $package $name) $false
-        $null=Geral-Manifest $package $selected 'T' -Stonecutter
+        $null=Geral-Manifest $package $selected $mode -Stonecutter
         return $selected
     }
-    if($m.tipo -cin @('previa-geral-38','previa-geral-39') -and $mode -cin @('S','M-A','M-B')){
+    if($m.tipo -cin @('previa-geral-38','previa-geral-39','previa-geral-40') -and $mode -cin @('S','M-A','M-B')){
         if($null -eq $m.PSObject.Properties['sha256_perf']){throw 'Geral38 sem companion de desempenho.'}
         $name=if([IO.Path]::GetExtension($exe) -ieq '.exe'){'TechCraft-Perf.exe'}else{'TechCraft-Perf'}
         $selected=Geral-Real (Join-Path $package $name) $false
@@ -126,7 +130,7 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
     $selected=Select-GeralExecutable $package $exe $mode -Stonecutter:$Stonecutter
     $m=Geral-Manifest $package $selected $mode -Stonecutter:$Stonecutter
     $hash=Geral-ModeHash $m $mode -Stonecutter:$Stonecutter
-    $relative=if($Stonecutter){if($mode -cne 'T'){throw 'Cortador exige T.'};'qa-cortador-pedra'}else{switch -CaseSensitive ($mode) {
+    $relative=if($Stonecutter){'qa-cortador-pedra'}else{switch -CaseSensitive ($mode) {
         'T' {'qa-end-nativo'}
         'N' {'mundo-livre'}
         'S' {'mundo-nascentes-piloto'}

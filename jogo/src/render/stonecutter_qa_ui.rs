@@ -304,6 +304,7 @@ pub fn stonecutter_process_proof()->Result<(),String>{
     use crate::stonecutter_station_qa as qa;
     use crate::item::{ITEM_IRON_INGOT,ITEM_STONE,ITEM_WOODEN_PICKAXE,ITEM_STONE_BRICKS};
     if !qa::runtime_active(){return Err("runtime off".into());}
+    if !crate::launch_root::stonecutter_process_proof_allowed(){return Err("Dedicated disposable C process proof marker required".into());}
     let (root,_) = crate::launch_root::authenticated_stonecutter_scope().ok_or("auth missing")?;
     let dir=root.join("mundos/qa-cortador-pedra");let path=dir.join("mundo.dvxl");
     let entry=WorldEntry{name:"QA Cortador Pedra".into(),slug:"qa-cortador-pedra".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
