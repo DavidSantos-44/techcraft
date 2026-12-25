@@ -336,3 +336,25 @@ pub(super) fn build(l: usize) -> Mesh {
     m.compact_vertices();
     m
 }
+
+#[cfg(test)]
+#[test]
+fn prisma_index_width_probe(){
+    use std::collections::HashSet;
+    for lod in 0..3{
+        let m=build(lod);let mut sum_unique=0usize;let mut max_relative=0u32;let mut max_unique=0usize;
+        for r in &m.spans{
+            let ix=&m.indices[r.start as usize..r.end as usize];
+            let lo=*ix.iter().min().unwrap();let hi=*ix.iter().max().unwrap();
+            let unique=ix.iter().copied().collect::<HashSet<_>>().len();
+            sum_unique+=unique;max_unique=max_unique.max(unique);max_relative=max_relative.max(hi-lo);
+        }
+        let global=*m.indices.iter().max().unwrap();
+        let vertex_size=std::mem::size_of::<super::super::carving::Vertex>();
+        let old=m.vertices.len()*vertex_size+m.indices.len()*4;
+        let relative=if max_relative<=65535{m.vertices.len()*vertex_size+m.indices.len()*2}else{old};
+        let remap=sum_unique*vertex_size+m.indices.len()*2;
+        println!("PRISMA_INDEX_PROBE lod={lod} vertices={} indices={} global_max={global} span_range_max={max_relative} span_unique_max={max_unique} duplicated_vertices={} old_bytes={old} relative_bytes={relative} remap_bytes={remap}",m.vertices.len(),m.indices.len(),sum_unique-m.vertices.len());
+        assert!(m.indices.iter().all(|i|(*i as usize)<m.vertices.len()));
+    }
+}

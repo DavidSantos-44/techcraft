@@ -21,6 +21,11 @@ fn prisma_offscreen() {
         ..
     } = rig_test::scene(&u);
     let mut rig = prisma::Renderer::new(&device, &queue, format, &layout);
+    #[cfg(feature="qa-prisma-packed-normal")]
+    let compare=std::env::var_os("ASTRA_PRISMA_COMPARE_VERTEX").is_some()&&!portrait;
+    #[cfg(not(feature="qa-prisma-packed-normal"))]
+    let compare=false;
+    let mut wide=compare.then(||prisma::Renderer::new_packed(&device,&queue,format,&layout,false));
     let mut app = App::build(AudioEngine::silent_for_test);
     let (width, height) = if portrait {
         (1536u32, 960u32)
@@ -118,7 +123,9 @@ fn prisma_offscreen() {
         u.camera_pos = [eye.x, eye.y, eye.z, 160.];
         queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
         for run in if portrait { 1..2 } else { 0..8 } {
-            let new = run % 2 == 1;
+            let packed=run%2==1;
+            let new=packed||compare;
+            let rig=if compare&&!packed{wide.as_mut().unwrap()}else{&mut rig};
             let start = Instant::now();
             for frame in 0..if portrait { 1 } else { 16 } {
                 vertices.clear();
@@ -197,10 +204,8 @@ fn prisma_offscreen() {
             }
             if !portrait {
                 let ms = start.elapsed().as_secs_f64() * 1000. / 16.;
-                println!(
-                    "LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
-                    1000. / ms
-                );
+                if compare{println!("PRISMA_VERTEX_AB lod={lod} run={run} packed={packed} ms={ms:.4}");}
+                else{println!("LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",1000. / ms);}
             }
         }
     }
