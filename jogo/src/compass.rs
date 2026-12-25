@@ -47,3 +47,36 @@ pub fn frame(
 pub const fn tile(frame: u8) -> u16 {
     TILE_COMPASS_FIRST + (frame % FRAMES) as u16
 }
+
+pub fn agulha(id: crate::item::ItemId) -> bool {
+    matches!(id, crate::item::ITEM_COMPASS | crate::item::BUSSOLA_RETORNO)
+}
+
+pub fn retorno(
+    morte: Option<(Dimension, Vec3)>,
+    dim: Dimension,
+    pos: Vec3,
+    frente: Vec3,
+    seed: u64,
+    tick: u64,
+) -> u8 {
+    // O cálculo angular é o mesmo em qualquer dimensão válida.
+    match morte {
+        Some((d, alvo)) if d == dim => frame(Dimension::Overworld, pos, frente, alvo, seed, tick),
+        _ => frame(Dimension::Infernal, pos, frente, pos, seed, tick),
+    }
+}
+
+/// Deslocamento no mapa com norte no topo e escala adaptativa.
+pub fn mapa(seed: u64, dim: Dimension, pos: Vec3) -> Option<(f32, f32, u32)> {
+    if dim != Dimension::Overworld {
+        return None;
+    }
+    let (centro, dist) = crate::endgame::nearest_stronghold(seed, pos);
+    let escala = dist.max(32.);
+    Some((
+        (centro.x as f32 + 0.5 - pos.x) / escala,
+        (centro.z as f32 + 0.5 - pos.z) / escala,
+        dist.round() as u32,
+    ))
+}

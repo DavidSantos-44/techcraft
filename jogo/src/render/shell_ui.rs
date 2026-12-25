@@ -1070,6 +1070,7 @@ impl App {
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;
+        self.survival.ultima_morte = Some((self.world.dimension, death_pos));
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {
             for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {

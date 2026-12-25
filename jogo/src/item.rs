@@ -432,6 +432,9 @@ pub const ITEM_ENDER_CHEST: ItemId = ItemId(662);
 pub const ITEM_DRAGON_HEAD: ItemId = ItemId(663);
 pub const ITEM_CHORUS_FLOWER: ItemId = ItemId(664);
 pub const ITEM_PHANTOM_MEMBRANE: ItemId = ItemId(665);
+pub const FRAGMENTO_ECO: ItemId = ItemId(971);
+pub const BUSSOLA_RETORNO: ItemId = ItemId(972);
+pub const MAPA_FORTALEZA: ItemId = ItemId(973);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -684,6 +687,9 @@ impl ItemRegistry {
             places: Some(crate::block::CAMPFIRE_LIT),
             ..material(ITEM_CAMPFIRE,"fogueira",[0.71,0.41,0.23],tex::TILE_CAMPFIRE_LIT)
         });
+        add(material(FRAGMENTO_ECO, "fragmento de eco", [0.12,0.55,0.53],tex::TILE_EMERALD));
+        add(material(BUSSOLA_RETORNO, "bussola de recuperacao", [0.2,0.8,0.8],tex::TILE_COMPASS_FIRST));
+        add(material(MAPA_FORTALEZA, "mapa da fortaleza", [0.91,0.79,0.52],tex::TILE_WOOL));
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
         for (id, name, block, color, tile) in [

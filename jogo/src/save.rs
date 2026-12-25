@@ -2667,8 +2667,12 @@ fn write_player(out: &mut Vec<u8>, player: Option<&PlayerSave>) {
 match player {
     None => out.push(0),
     Some(player) => {
-        out.push(1);
         let st = &player.survival;
+        // Flag 1 mantém exatamente o registro antigo. 2 inclui o destino da bússola.
+        if let Some((dim, pos)) = st.ultima_morte {
+            out.extend_from_slice(&[2, dim.id()]);
+            for v in [pos.x, pos.y, pos.z] { out.extend_from_slice(&v.to_le_bytes()); }
+        } else { out.push(1); }
         out.push(match st.mode {
             GameMode::Survival => 0,
             GameMode::Creative => 1,
@@ -4032,7 +4036,15 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     let mut chunk_features = read_chunks_into(&mut r, &mut world, version)?;
     // Jogador: só existe na v2 com a flag ligada; v1 volta padrão.
     let mut player = None;
-    if version >= 2 && r.u8()? == 1 {
+    let flag = if version >= 2 { r.u8()? } else { 0 };
+    if flag > 2 { return Err(SaveError::CorruptChunk); }
+    if flag != 0 {
+        let morte = if flag == 2 {
+            let dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let pos = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+            if ![pos.x,pos.y,pos.z].into_iter().all(f32::is_finite) { return Err(SaveError::CorruptChunk); }
+            Some((dim,pos))
+        } else { None };
         let mode = if r.u8()? == 1 { GameMode::Creative } else { GameMode::Survival };
         let health = r.f32()?;
         let hunger = r.f32()?;
@@ -4048,6 +4060,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
+        survival.ultima_morte = morte;
         survival.mode = mode;
         survival.health = health;
         survival.hunger = hunger;
