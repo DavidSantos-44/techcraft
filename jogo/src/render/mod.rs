@@ -11228,6 +11228,10 @@ impl App {
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
+        #[cfg(feature="qa-aldeia")]
+        if !self.world.aldeia.valid_cargo(&self.items)||self.inactive.iter().any(|d|!d.world.aldeia.valid_cargo(&self.items)){
+            self.show_error("NÃO DEU PARA SALVAR","Carga da lhama inválida para ALZ1. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();

@@ -788,6 +788,19 @@ fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
     }
 }
 
+/// ALZ1 cargo uses legacy v5 slots and no auxiliary item claims.
+#[cfg(feature="qa-aldeia")]
+pub(crate) fn alz1_cargo_stack(s:ItemStack,items:&crate::item::ItemRegistry)->bool{
+    // The typed/noncanonical stack must never reach write_slot's
+    // authenticated-component assertion or silently lose a sidecar.
+    if !crate::item::persistable_stack(s,items)||s.hive_payload.is_some()
+        ||s.shulker_box.is_some()||s.fish_bucket_health.is_some()
+        ||matches!(s.item.0,3700|3800|4100|4101){return false;}
+    let mut bytes=Vec::with_capacity(34);write_slot(&mut bytes,Some(s));
+    let mut r=Reader{data:&bytes,at:0};
+    r.slot(5).ok().flatten()==Some(s)&&r.at==bytes.len()
+}
+
 pub fn game_to_bytes(
     world: &World,
     player: Option<&PlayerSave>,

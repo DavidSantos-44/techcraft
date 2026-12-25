@@ -186,11 +186,7 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
         }
         for _ in 0..qtd {
             let s = r.slot(5)?.ok_or(ERRO)?;
-            if s.count > reg.get(s.item).ok_or(ERRO)?.max_stack
-                || s.hive_payload.is_some()
-                || s.shulker_box.is_some()
-                || s.fish_bucket_health.is_some()
-            {
+            if !alz1_cargo_stack(s,&reg) {
                 return Err(ERRO);
             }
             l.carga.push(s)
@@ -302,4 +298,28 @@ fn g42_paid_llama_lead_feature_off_refuses_suffix(){
     let n=bytes.len()-4;let crc=crc32(&bytes[..n]);bytes[n..].copy_from_slice(&crc.to_le_bytes());
     assert!(game_from_bytes(&bytes).is_err());
     println!("G42_LLAMA_LEAD_FEATURE_OFF_OK legacy=1 paid_suffix_refused=1");
+}
+
+#[test]
+fn g42_llama_cargo_codec(){
+    use crate::item::{ITEM_IRON_BOOTS,ITEM_STONE};
+    let mut world=World::new(993);let reg=ItemRegistry::new();
+    let mut l=Lhama::nova(Vec3::new(8.5,150.,8.5),2);l.domada=true;l.bau=true;
+    let mut boots=ItemStack::new(&reg,ITEM_IRON_BOOTS,1);
+    boots.durability=Some(17);boots.name=ItemName::new("Botas QA");
+    boots.enchants.set(crate::enchant::Enchantment::Protection,2);
+    l.carga.push(boots);world.aldeia.lhamas.push(l);
+    let old=game_to_bytes(&world,None,&HashMap::new());
+    let loaded=game_from_bytes(&old).unwrap();
+    assert_eq!(loaded.world.aldeia,world.aldeia);
+    assert_eq!(game_to_bytes(&loaded.world,None,&HashMap::new()),old);
+    for bad in [ItemStack{count:65,..ItemStack::new(&reg,ITEM_STONE,1)},
+        ItemStack{durability:Some(0),..boots},
+        ItemStack::new(&reg,ItemId(4100),1)]{
+        assert!(!alz1_cargo_stack(bad,&reg));
+        world.aldeia.lhamas[0].carga[0]=bad;
+        let bytes=game_to_bytes(&world,None,&HashMap::new());
+        assert!(game_from_bytes(&bytes).is_err());
+    }
+    println!("G42_LLAMA_CARGO_CODEC_OK legacy_exact=1 malformed_refused=3");
 }

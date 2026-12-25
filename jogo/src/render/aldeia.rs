@@ -796,3 +796,64 @@ fn g42_paid_llama_lead_signed_app_reopen(){
     assert_eq!(drops(&b),4);
     println!("G42_LLAMA_LEAD_APP_OK paid=3 missing_markers_refused=1 trader_refused=1 creative_refused=1 string_refused=1 expiry_retained=2 short6=1 pull8=1 exact10_held=1 snap10_1=1 detach=1 llama_death=1 player_death=1 drops=4 native_reopens=2 out_of_scope_refused=1");
 }
+
+#[test]
+fn g42_llama_cargo_guard_app(){
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g42-llama-cargo-{}",std::process::id())));
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    let pos=Vec3::new(8.5,150.,8.5);
+    a.spawn=pos+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    let mut l=Lhama::nova(pos,2);l.domada=true;l.bau=true;a.world.aldeia.lhamas.push(l);
+    let mut boots=ItemStack::new(&a.items,ITEM_IRON_BOOTS,1);
+    boots.durability=Some(17);boots.name=crate::item::ItemName::new("Botas QA");
+    boots.enchants.set(crate::enchant::Enchantment::Protection,2);
+    assert!(crate::save::alz1_cargo_stack(boots,&a.items));
+    a.survival.inventory.slots[0]=Some(boots);a.use_right(true);
+    assert!(a.survival.inventory.slots[0].is_none());assert_eq!(a.world.aldeia.lhamas[0].carga,[boots]);
+    let invalids=[ItemStack{count:0,..ItemStack::new(&a.items,ITEM_STONE,1)},
+        ItemStack{count:65,..ItemStack::new(&a.items,ITEM_STONE,1)},ItemStack{durability:Some(0),..boots}];
+    for bad in invalids{
+        a.survival.inventory.slots[0]=Some(bad);a.use_right(true);
+        assert_eq!(a.survival.inventory.slots[0],Some(bad));assert_eq!(a.world.aldeia.lhamas[0].carga,[boots]);
+    }
+    a.survival.inventory.slots[0]=None; // disposable malformed fixtures only
+    let entry=crate::shell::create_world_entry(&temp.0,"QA carga lhama",993,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    let before=std::fs::read(&entry.save_path).unwrap();
+    // A malformed in-memory carrier, even if supplied by another subsystem,
+    // cannot replace a previously valid save or reach the native writer.
+    a.world.aldeia.lhamas[0].carga.push(invalids[1]);
+    assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),before);
+    a.world.aldeia.lhamas[0].carga.pop();
+    #[cfg(feature="qa-feather-runtime-room")]
+    {
+        let typed=crate::item::ItemComponents::restore_feather(boots,[1,4,0,0],&a.items).unwrap();
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+        a.survival.inventory.slots[0]=Some(typed);
+        a.use_right(true);assert_eq!(a.survival.inventory.slots[0],Some(typed));
+        assert_eq!(a.world.aldeia.lhamas[0].carga,[boots]);
+        a.survival.inventory.slots[0]=None; // fixture injected solely to test refusal
+        a.world.aldeia.lhamas[0].carga.push(typed);
+        assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),before);
+        a.world.aldeia.lhamas[0].carga.pop();
+        println!("G42_LLAMA_CARGO_TYPED_OK preserved_inventory=1 writer_refused=1 disk_unchanged=1");
+    }
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(b.world.aldeia.lhamas[0].carga,[boots]);
+    b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    b.player=Player::new(a.spawn);b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
+    b.use_right(true);assert!(b.world.aldeia.lhamas[0].carga.is_empty());
+    assert!(b.survival.inventory.slots.iter().any(|s|*s==Some(boots)));
+    assert!(b.save_game(),"{}",b.error_message);
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert!(b.world.aldeia.lhamas[0].carga.is_empty());
+    assert_eq!(b.survival.inventory.slots.iter().filter(|s|**s==Some(boots)).count(),1);
+    println!("G42_LLAMA_CARGO_GUARD_OK malformed_clicks_refused=3 save_refused=1 exact_wear_name_enchant=1 native_reopens=2 recovered=1");
+}

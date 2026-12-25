@@ -165,11 +165,7 @@ impl Lhama {
             }
             return;
         }
-        if self.carga.len() < self.capacidade()
-            && s.hive_payload.is_none()
-            && s.shulker_box.is_none()
-            && s.fish_bucket_health.is_none()
-        {
+        if self.carga.len() < self.capacidade() && crate::save::alz1_cargo_stack(s,r) {
             self.carga.push(s);
             i.slots[i.selected] = None;
         }
@@ -290,6 +286,9 @@ fn apoio(w: &World, x: i32, z: i32, y: i32) -> Option<Vec3> {
     None
 }
 impl Estado {
+    pub(crate) fn valid_cargo(&self,r:&ItemRegistry)->bool{
+        self.lhamas.iter().all(|l|l.carga.len()<=l.capacidade()&&l.carga.iter().all(|&s|crate::save::alz1_cargo_stack(s,r)))
+    }
     #[cfg(feature="qa-llama-player-lead")]
     pub fn has_paid_leads(&self)->bool{self.lhamas.iter().any(|l|l.paid_player_lead)}
     pub fn chegar(&mut self, pos: Vec3, seed: u64) -> bool {
