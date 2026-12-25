@@ -98,6 +98,8 @@ pub mod ecossistema;
 pub mod endgame;
 #[cfg(feature="qa-end-outer-archipelago")]
 pub mod end_outer_archipelago_qa;
+#[cfg(feature="qa-end-city-region-catalog")]
+pub mod end_city_region_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;

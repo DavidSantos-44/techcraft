@@ -1,0 +1,44 @@
+name: G45 End city local structure-set and highland foundations
+on:
+  push:
+    branches: ['dot/qa-g45-end-city-region-catalog']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Local placement parameters and actual highland foundations
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_region -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('END_CITY_REGION_CATALOG_QA_OK negative_floor=1 triangular_draws=4 linear_draws=2 java48=3 bound_refused=1 malformed=8 upper_seed_ignored=1 no_default=1','END_CITY_REGION_FOUNDATION_QA_OK accepted=84 refused=445 highland_only=1 support_verified=1 deterministic=1 no_city_stamped=1','test result: ok. 2 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "region $m"}}
+          cargo build --locked --no-default-features --features qa-end-city-region-catalog --example qa_end_city_region_catalog
+          if($LASTEXITCODE -ne 0){throw 'catalog reader build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python qa/visual-b/testa-end-city-region-catalog.py "target/debug/examples/qa_end_city_region_catalog$ext");$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_LOCAL_CATALOG_PROCESS_OK exact_entry=1 source_unchanged=1 duplicate_refused=1 missing_refused=1 malformed_refused=1 synthetic=1')){throw 'local metadata'}
+      - name: Earlier archipelago and normal feature off
+        run: |
+          cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_outer_archipelago -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'previous archipelago'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature off'}

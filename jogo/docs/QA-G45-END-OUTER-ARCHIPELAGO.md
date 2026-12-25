@@ -23,3 +23,18 @@ editados vencem resultados atrasados. O codec ECP antigo recusa o plano QA;
 sem normal, pacote, save pessoal ou navegação automática. A seguir: catálogo
 local das cidades em regiões grandes, perfil persistente separado e auditoria
 da função de densidade exata Java em instalação autorizada.
+
+## Catálogo de regiões
+O leitor usa exclusivamente o JSON local
+`data/minecraft/worldgen/structure_set/end_cities.json` dentro do JAR
+selecionado, exige um único end_city, random_spread, spacing > separation,
+salt e spread type; recusa duplicação, campos desconhecidos e extensão
+ou entrada inválida. Dados sintéticos da bancada não são os valores Java.
+A aritmética linear/triangular e o algoritmo matemático de Random são
+testados com seed explícita. A transformação seed do mundo -> seed da
+região Minecraft ainda não foi provada; nenhuma alegação de sequência Java.
+Referências: [RandomSpreadStructurePlacement 1.21.1](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/world/gen/chunk/placement/RandomSpreadStructurePlacement.html),
+[JDK Random](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Random.html).
+As fundações no chunk candidato exigem todas as colunas em highland,
+variação vertical <=2 e excluem gateway. 84/529 candidatos sintéticos
+aceitos no teste local, 445 recusados; sem cidade já estampada.
