@@ -282,3 +282,51 @@ fn phase1_faces_native_timing(){
     println!("PHASE1_FACES_NATIVE_GATE_OK veto={}",u8::from(veto));
     assert!(!veto,"predeclared retained memory or CPU regression veto");
 }
+
+#[test]
+#[ignore="diagnostic only; classify CPU phase and pure face copy, no promotion gate"]
+fn phase1_faces_phase_profile(){
+    let fixture=Fixture::natural(7,Dimension::Overworld,ChunkPos::new(2,0),6);
+    let(mut a,mut b)=(fixture.world(),fixture.world());
+    let(mut fa,mut fb)=(FluidSystem::new(),FluidSystem::new_qa_phase1_faces());
+    let(mut phase_a,mut phase_b)=([Vec::<f64>::new(),Vec::new()],[Vec::<f64>::new(),Vec::new()]);
+    let phase=|w:&mut World,f:&mut FluidSystem,on:bool,rows:&mut[Vec<f64>;2]|{
+        fixture.edit(w,f,on);
+        while f.light_backlog()!=0{
+            let index=f.light_active.as_ref().map_or(0,|j|usize::from(j.phase==2));
+            let t=Instant::now();f.process_light_units_for_mesh(w,Some(fixture.center),1);
+            rows[index].push(t.elapsed().as_secs_f64()*1000.);
+        }
+    };
+    for on in [true,false]{let(mut da,mut db)=([Vec::new(),Vec::new()],[Vec::new(),Vec::new()]);phase(&mut a,&mut fa,on,&mut da);phase(&mut b,&mut fb,on,&mut db);}
+    for i in 0..16{
+        if i%4<2{phase(&mut a,&mut fa,i%2==0,&mut phase_a);phase(&mut b,&mut fb,i%2==0,&mut phase_b);}
+        else{phase(&mut b,&mut fb,i%2==0,&mut phase_b);phase(&mut a,&mut fa,i%2==0,&mut phase_a);}
+        same_world(&a,&b);
+    }
+    for i in 0..2{
+        println!("PHASE1_FACES_CPU_PHASE_DIAG phase={} units={} old_p50_ms={:.5} new_p50_ms={:.5} old_p95_ms={:.5} new_p95_ms={:.5} old_total_ms={:.5} new_total_ms={:.5}",i+1,phase_a[i].len(),pct(&phase_a[i],50),pct(&phase_b[i],50),pct(&phase_a[i],95),pct(&phase_b[i],95),phase_a[i].iter().sum::<f64>(),phase_b[i].iter().sum::<f64>());
+    }
+    // Isolate only face extraction from already-computed draft channels.
+    // Both actual phase1 calls use the same World border path and exact
+    // light kernel; the copy measurement itself is not a runtime change.
+    let group=positions(&a).into_iter().collect::<HashSet<_>>();
+    let mut select=positions(&a);select.sort_unstable_by_key(|p|(p.dist2(fixture.center),p.x,p.z));select.truncate(29);
+    let mut scratch=(Vec::new(),Vec::new());
+    let(mut old,mut new,mut copy)=(Vec::new(),Vec::new(),Vec::new());
+    for i in 0..12{for (index,&pos) in select.iter().enumerate(){
+        let (full,retained)=if (i+index)%2==0{
+            let t=Instant::now();let full=a.relight_chunk_phase1(pos,&group).unwrap();old.push(t.elapsed().as_secs_f64()*1000.);
+            let t=Instant::now();let retained=a.relight_chunk_phase1_faces(pos,&group,&mut scratch).unwrap();new.push(t.elapsed().as_secs_f64()*1000.);
+            (full,retained)
+        }else{
+            let t=Instant::now();let retained=a.relight_chunk_phase1_faces(pos,&group,&mut scratch).unwrap();new.push(t.elapsed().as_secs_f64()*1000.);
+            let t=Instant::now();let full=a.relight_chunk_phase1(pos,&group).unwrap();old.push(t.elapsed().as_secs_f64()*1000.);
+            (full,retained)
+        };
+        assert_eq!(scratch,full);
+        let t=Instant::now();let copied=World::qa_copy_phase1_faces(pos,&scratch,&group);copy.push(t.elapsed().as_secs_f64()*1000.);
+        assert_eq!(copied,retained);
+    }}
+    println!("PHASE1_FACES_COPY_DIAG chunks=29 pairs=12 old_full_p50={:.5} new_full_p50={:.5} old_full_p95={:.5} new_full_p95={:.5} face_copy_p50={:.5} face_copy_p95={:.5} exact=1 diagnostic_only=1",pct(&old,50),pct(&new,50),pct(&old,95),pct(&new,95),pct(&copy,50),pct(&copy,95));
+}

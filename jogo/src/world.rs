@@ -1103,6 +1103,10 @@ impl World {
         light::recompute_draft(chunk,scratch,self.relight_border(pos,Some(group),None,ambient),ambient);
         Some(light_faces_from_channels(pos,&scratch.0,&scratch.1,group))
     }
+    #[cfg(all(test,feature="qa-light-phase1-faces"))]
+    pub(crate) fn qa_copy_phase1_faces(pos:ChunkPos,draft:&LightDraft,group:&HashSet<ChunkPos>)->LightBorders{
+        light_faces_from_channels(pos,&draft.0,&draft.1,group)
+    }
     #[cfg(feature="qa-light-phase1-faces")]
     pub(crate) fn relight_chunk_phase2_faces(&mut self,pos:ChunkPos,phase1:&HashMap<ChunkPos,LightBorders>){
         self.relight_chunk_inner(pos,None,Some(FirstPass::Borders(phase1)));
