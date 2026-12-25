@@ -16,6 +16,8 @@ mod persistence;
 mod region_native_qa;
 #[cfg(all(test,feature="qa-end-city-region-catalog"))]
 mod region_cache_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod java_terrain_native_qa;
 mod walk;
 pub mod ship_progression;
 pub use persistence::CityPlanError;
@@ -261,6 +263,8 @@ const MAX_PLAN_BANNERS: usize = 256;
 pub struct EndCityWorkerPlan {
     #[cfg(all(test,feature="qa-end-outer-archipelago"))]
     archipelago_qa:bool,
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    java_terrain:Option<std::sync::Arc<java_terrain_native_qa::JavaTerrain>>,
     seed: u64,
     ship_rewards_only: bool,
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
@@ -273,9 +277,16 @@ pub struct EndCityWorkerPlan {
 impl EndCityWorkerPlan {
     #[cfg(all(test,feature="qa-end-outer-archipelago"))]
     pub(crate) fn archipelago_qa(seed:u64)->Self{
-        Self{archipelago_qa:true,seed,ship_rewards_only:true,writes:BTreeMap::new(),
+        Self{archipelago_qa:true,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:None,seed,ship_rewards_only:true,writes:BTreeMap::new(),
             frame_dependencies:BTreeMap::new(),treasure_markers:BTreeMap::new(),
             sentry_dependencies:BTreeMap::new(),banners:BTreeMap::new()}
+    }
+
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn java_terrain_qa(base:u64)->Self{
+        let profile=std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base));
+        let mut plan=Self::archipelago_qa(profile.derived_seed());
+        plan.java_terrain=Some(profile);plan
     }
 
     /// Bounded immutable multi-region proof. Distinct plans cannot
@@ -286,7 +297,7 @@ impl EndCityWorkerPlan {
         if plans.is_empty()||plans.len()>8{return None;}
         let mut out=Self::archipelago_qa(seed);
         for p in plans{
-            if !p.archipelago_qa||p.seed!=seed||!p.ship_rewards_only{return None;}
+            if !p.archipelago_qa||p.seed!=seed||!p.ship_rewards_only||p.java_terrain.is_some(){return None;}
             macro_rules! append_unique {
                 ($field:ident)=>{for (k,v) in p.$field{if out.$field.insert(k,v).is_some(){return None;}}};
             }
@@ -398,7 +409,16 @@ impl EndCityWorkerPlan {
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
         #[cfg(all(test,feature="qa-end-outer-archipelago"))]
         if self.archipelago_qa {
-            let mut chunk=crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at));
+            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            let java=self.java_terrain.as_ref().and_then(|profile|profile.generate(at));
+            #[cfg(not(all(test,feature="qa-end-city-region-catalog")))]
+            let java:Option<Chunk>=None;
+            let mut chunk=java.unwrap_or_else(||{
+                // Java profile never substitutes the old approximate archipelago.
+                #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+                if self.java_terrain.is_some(){return Chunk::new(at);}
+                crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at))
+            });
             if let Some(writes)=self.writes.get(&at){
                 for &((y,z,x),id) in writes.iter(){chunk.set(x,y,z,id);}
             }
@@ -478,7 +498,7 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:None,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         // The older ECP profile is ship-only. For archipelago QA,

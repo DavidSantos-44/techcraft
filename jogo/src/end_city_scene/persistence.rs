@@ -60,7 +60,7 @@ impl EndCityWorkerPlan {
 
     #[cfg(all(test,feature="qa-end-city-region-catalog"))]
     pub(crate) fn to_archipelago_bytes(&self)->Result<Vec<u8>>{
-        if !self.archipelago_qa || !self.ship_rewards_only{return Err(CityPlanError::UnsupportedVersion);}
+        if !self.archipelago_qa || !self.ship_rewards_only || self.java_terrain.is_some(){return Err(CityPlanError::UnsupportedVersion);}
         self.encode_profile(true)
     }
 
@@ -346,6 +346,8 @@ impl EndCityWorkerPlan {
         let mut plan = Self {
             #[cfg(all(test,feature="qa-end-outer-archipelago"))]
             archipelago_qa:version==EAP1,
+            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            java_terrain:None,
             seed,
             ship_rewards_only: matches!(version,ECP5|EAP1),
             writes,
@@ -445,6 +447,8 @@ mod tests {
         EndCityWorkerPlan {
             #[cfg(all(test,feature="qa-end-outer-archipelago"))]
             archipelago_qa:false,
+            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            java_terrain:None,
             seed: 42,
             ship_rewards_only: false,
             writes,

@@ -164,3 +164,15 @@ ocupação numa máscara de 4 KiB; 12 chunks comparados com cada coluna.
 Isso é terreno-base, não inclui plantas, estruturas, dragão/gateways ou
 tradução vertical para o mundo existente do TechCraft. Nenhuma mudança
 ao gerador normal até a integração isolada ser concluída.
+
+## Worker nativo com terreno-base Java
+Perfil isolado vincula seed base ao End derivado e reutiliza o sampler por
+Arc. As colunas Java de y=0..127 são traduzidas +96, exclusivamente para
+manter a referência vertical da arena central aprovada (topo legado 160).
+Três chunks centrais continuam idênticos ao anterior, incluindo luz;
+oito antigas ilhas fixas ficam no vazio correto. Outros nove chunks
+conferidos contra máscaras exatas (sete sólidos, dois vazios), três workers,
+edição tardia preservada e seed incompatível voltando ao legado. O codec
+EAP1 e o leitor antigo recusam este perfil diferente. Não há coros/loot
+inventados. Ainda falta fundação e cidade nesta geometria, gateway real,
+novo codec/sessão e teste de tela.
