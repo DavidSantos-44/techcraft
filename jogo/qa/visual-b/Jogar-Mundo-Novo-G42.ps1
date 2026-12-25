@@ -37,7 +37,7 @@ if($explicit){
             $pin=Validated-G39Pin (Join-Path $folder.FullName 'Resultados/referencia-java.json');if($pin){$candidates+=$pin}
         }
     }
-    $roots=@($env:MINECRAFT_HOME);if($env:APPDATA){$roots+=(Join-Path $env:APPDATA '.minecraft')}
+    $roots=@(Get-Geral39JavaRoots)
     foreach($ver in @('1.21.1','1.21.8')){foreach($rootCandidate in ($roots|Select-Object -Unique)){if($rootCandidate){$candidates+=(Join-Path $rootCandidate ('versions/'+$ver+'/'+$ver+'.jar'))}}}
     foreach($candidate in ($candidates|Select-Object -Unique)){$java=Test-NLocalCatalog $candidate;if($java){break}}
     if(-not $java -and -not $CheckOnly){

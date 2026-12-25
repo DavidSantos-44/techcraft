@@ -25,6 +25,21 @@ function Validated-G39Pin([string]$pin){
         if($jar -and (Geral-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ieq $ref.sha256){return $jar}
     }catch{return}
 }
+# Keep the same bounded installation roots as the Rust resource discovery.
+# CurseForge uses its own vanilla game files under Install, not Instances.
+function Get-Geral39JavaRoots {
+    $roots=@($env:MINECRAFT_HOME)
+    if($env:APPDATA){$roots+=(Join-Path $env:APPDATA '.minecraft')}
+    if($env:USERPROFILE){$roots+=(Join-Path $env:USERPROFILE 'curseforge/minecraft')}
+    $result=@()
+    foreach($root in ($roots|Select-Object -Unique)){
+        if(-not $root -or -not [IO.Path]::IsPathRooted($root)){continue}
+        $result+=$root
+        $install=Join-Path $root 'Install'
+        if(Test-Path -LiteralPath (Join-Path $install 'versions') -PathType Container){$result+=$install}
+    }
+    return ($result|Select-Object -Unique)
+}
 function Resolve-Geral39Java([string]$package,[switch]$CheckOnly){
     $java=Compatible-G39Jar $env:TECHCRAFT_JAVA_REF
     if($java){return $java}
@@ -39,8 +54,7 @@ function Resolve-Geral39Java([string]$package,[switch]$CheckOnly){
             if($java){return $java}
         }
     }
-    $roots=@($env:MINECRAFT_HOME)
-    if($env:APPDATA){$roots+=(Join-Path $env:APPDATA '.minecraft')}
+    $roots=@(Get-Geral39JavaRoots)
     foreach($version in @('1.21.1','1.21.8')){
         foreach($root in ($roots|Select-Object -Unique)){
             if($root){

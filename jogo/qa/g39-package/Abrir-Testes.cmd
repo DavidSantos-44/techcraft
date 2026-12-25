@@ -13,9 +13,11 @@ echo 6 - Comparador de desempenho opcional
 echo 7 - Mundo novo: cidade/navio do End com seu Java local
 echo 8 - Comparador de relight H-A/H-B opcional
 echo 9 - Compoteira: duas salas, funis automaticos e mineracao
+echo 0 - Localizar instalacao Java se o CurseForge estiver em outra pasta
 echo Q - Sair
-choice /C 123456789Q /N /M "Escolha: "
-if errorlevel 10 exit /b 0
+choice /C 1234567890Q /N /M "Escolha: "
+if errorlevel 11 exit /b 0
+if errorlevel 10 (call Configurar-Java-Local.cmd & goto menu)
 if errorlevel 9 (call Testar-Compoteira-Dual.cmd & goto menu)
 if errorlevel 8 (call Testar-Luz-Geral42.cmd & goto menu)
 if errorlevel 7 (call Testar-Mundo-Novo.cmd & goto menu)

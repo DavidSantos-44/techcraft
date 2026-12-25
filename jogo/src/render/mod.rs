@@ -1173,7 +1173,11 @@ impl Gfx {
         #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some();
         #[cfg(not(feature="qa-endermite-native"))] let want_endermite=false;
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
-        let reserved = available.min(u32::from(want_phantom)+u32::from(want_bat)+u32::from(want_endermite)
+        // The two optional fauna sheets never displace existing item,
+        // phantom, banner or cat layers. If the device is full, only
+        // their own signed graphical rooms refuse; the normal atlas
+        // remains byte/order-compatible with the prior source.
+        let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
@@ -1212,7 +1216,7 @@ impl Gfx {
             });
             let source = std::env::var_os("TECHCRAFT_JAVA_REF");
             let atlas = match crate::cat_qa::visual::atlas::CatAtlas::append(
-                &mut atlas_data, max_layers, banner_layers+u32::from(want_bat)+u32::from(want_endermite), opted_in, source.as_deref().map(Path::new),
+                &mut atlas_data, max_layers, banner_layers, opted_in, source.as_deref().map(Path::new),
             ) {
                 Ok(atlas) => atlas,
                 Err(error) => {
