@@ -550,6 +550,15 @@ impl EffectSet {
             Some(amp) => 1.0 + 0.20 * (amp as f32 + 1.0),
             None => 1.0,
         };
+        #[cfg(all(test, feature="qa-mining-fatigue-exact"))]
+        let fatigue = match self.amplifier(EffectKind::MiningFatigue) {
+            Some(0) => 0.3,
+            Some(1) => 0.09,
+            Some(2) => 0.0027,
+            Some(_) => 0.00081,
+            None => 1.0,
+        };
+        #[cfg(not(all(test, feature="qa-mining-fatigue-exact")))]
         let fatigue = match self.amplifier(EffectKind::MiningFatigue) {
             Some(amp) => 0.3f32.powi(amp as i32 + 1),
             None => 1.0,

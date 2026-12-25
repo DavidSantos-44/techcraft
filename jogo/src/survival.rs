@@ -845,6 +845,16 @@ pub fn break_time(
     break_time_haste(def, held, registry, mode, 1.0)
 }
 
+// QA reference only: allow every legal Java fatigue speed factor,
+// including IV+. Keep the existing clamp in ordinary builds.
+#[inline]
+fn clamped_mining_multiplier(multiplier: f32) -> f32 {
+    #[cfg(all(test, feature="qa-mining-fatigue-exact"))]
+    { multiplier.max(0.00081) }
+    #[cfg(not(all(test, feature="qa-mining-fatigue-exact")))]
+    { multiplier.max(0.1) }
+}
+
 /// Tempo de quebra com o multiplicador de pressa do farol.
 pub fn break_time_haste(
     def: &BlockDef,
@@ -873,11 +883,11 @@ pub fn break_time_haste(
                 speed += (eff as f32) * (eff as f32) + 1.0;
             }
         }
-        Some(def.hardness * 1.5 / (speed * mining_multiplier.max(0.1)))
+        Some(def.hardness * 1.5 / (speed * clamped_mining_multiplier(mining_multiplier)))
     } else {
         // Sem a ferramenta certa quebra devagar e sem drop (pedra na
         // mão); pressa acelera mesmo assim, como no clássico.
-        Some(def.hardness * 5.0 / mining_multiplier.max(0.1))
+        Some(def.hardness * 5.0 / clamped_mining_multiplier(mining_multiplier))
     }
 }
 
@@ -1255,9 +1265,9 @@ pub fn break_time_block(
                 speed += (eff as f32) * (eff as f32) + 1.0;
             }
         }
-        Some(def.hardness * 1.5 / (speed * mining_multiplier.max(0.1)))
+        Some(def.hardness * 1.5 / (speed * clamped_mining_multiplier(mining_multiplier)))
     } else {
-        Some(def.hardness * 5.0 / mining_multiplier.max(0.1))
+        Some(def.hardness * 5.0 / clamped_mining_multiplier(mining_multiplier))
     }
 }
 

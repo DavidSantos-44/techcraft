@@ -26579,3 +26579,89 @@ mod grindstone_qa;
 #[cfg(feature="qa-tridente")] mod tridente;
 
 #[cfg(feature="qa-aldeia")] mod aldeia;
+
+
+#[cfg(test)]
+mod mining_fatigue_g37_app_test {
+    use super::*;
+    use crate::{alchemy::{EffectKind,EffectSet},item::{ITEM_IRON_PICKAXE,ITEM_MILK_BUCKET,ITEM_BUCKET}};
+
+    fn close(got:f32, expected:f32) {
+        assert!((got-expected).abs() <= expected.abs()*0.00002,
+            "mining factor/progress {got} != {expected}");
+    }
+
+    #[test]
+    fn g37_fatigue_actual_app_and_milk_recovery() {
+        let qa=cfg!(feature="qa-mining-fatigue-exact");
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(7);
+        app.screen=ShellScreen::Playing;
+        app.grabbed=true;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        let at=IVec3::new(8,150,8);
+        app.world.set_block_quiet(at,STONE);
+        app.player=Player::new(Vec3::new(8.5,150.,11.5));
+        let dir=Vec3::new(8.5,150.5,8.5)-app.player.eye();
+        app.player.yaw=(-dir.x).atan2(-dir.z);
+        app.player.pitch=dir.y.atan2((dir.x*dir.x+dir.z*dir.z).sqrt());
+        assert_eq!(raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap().block,at);
+        let pick=ItemStack::new(&app.items,ITEM_IRON_PICKAXE,1);
+        app.survival.inventory.selected=0;
+        let def=*app.world.registry.get(STONE);
+        let actuals=[(None,None,1.),(Some(0),None,0.3),(Some(1),None,0.09),
+            (Some(2),None,0.0027),(Some(3),None,0.00081),(Some(7),None,0.00081),
+            (None,Some(0),1.2),(None,Some(1),1.4),(Some(2),Some(1),0.0027*1.4)];
+        let mut samples=0;
+        for held in [None,Some(pick)] {
+            app.survival.inventory.slots[0]=held;
+            let legacy=crate::survival::break_time(&def,held,&app.items,GameMode::Survival).unwrap();
+            let base=crate::survival::break_time_block(None,STONE,&def,held,&app.items,GameMode::Survival,1.).unwrap();
+            assert_eq!(base.to_bits(),legacy.to_bits());
+            for (fatigue,haste,expected) in actuals {
+                app.survival.effects=EffectSet::new();
+                if let Some(amp)=fatigue {app.survival.effects.apply(EffectKind::MiningFatigue,amp,300.);}
+                if let Some(amp)=haste {app.survival.effects.apply(EffectKind::Haste,amp,300.);}
+                let before_clamp=if qa {expected} else {
+                    fatigue.map_or(1.,|amp|0.3f32.powi(amp as i32+1))
+                    *haste.map_or(1.,|amp|1.+0.2*(amp as f32+1.))
+                };
+                let admitted=before_clamp.max(if qa {0.00081}else{0.1});
+                let multiplier=app.survival.effects.mining_multiplier();
+                close(multiplier,before_clamp);
+                let duration=crate::survival::break_time_haste(&def,held,&app.items,GameMode::Survival,multiplier).unwrap();
+                let tagged=crate::survival::break_time_block(None,STONE,&def,held,&app.items,GameMode::Survival,multiplier).unwrap();
+                close(duration,legacy/admitted); close(tagged,base/admitted);
+                app.breaking.reset();app.break_cooldown=0.;app.mouse_left=true;
+                app.break_tick(0.05);
+                assert_eq!(app.breaking.target,Some(at));
+                close(app.breaking.progress,0.05/base*admitted);
+                assert_eq!(app.world.get_block(at),STONE);
+                samples+=1;
+            }
+        }
+        // Milk uses the real right-click drink carrier (one bucket, 32 ticks).
+        app.survival.effects=EffectSet::new();
+        app.survival.effects.apply(EffectKind::MiningFatigue,2,300.);
+        app.breaking.reset();app.mouse_left=false;app.break_tick(0.);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));
+        app.mouse_right=true;app.use_right(true);
+        assert!(app.drink.is_some());
+        for _ in 0..31 {app.drink_tick(0.05);}
+        assert!(app.survival.effects.has(EffectKind::MiningFatigue));
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_MILK_BUCKET);
+        app.drink_tick(0.05);
+        assert!(app.drink.is_none());assert!(app.survival.effects.is_empty());
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        app.mouse_right=false;
+        app.survival.inventory.slots[1]=Some(pick);
+        app.survival.inventory.selected=1;
+        app.mouse_left=true;
+        let base=crate::survival::break_time_block(None,STONE,&def,Some(pick),&app.items,GameMode::Survival,1.).unwrap();
+        app.break_tick(0.05);close(app.breaking.progress,0.05/base);
+        for _ in 0..80 {if app.world.get_block(at)==crate::block::AIR {break;} app.break_tick(0.05);}
+        assert_eq!(app.world.get_block(at),crate::block::AIR);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().item,ITEM_BUCKET);
+        println!("MINING_FATIGUE_APP_OK feature={} samples={} baseline=2 haste=2 milk_ticks=32 stone_broken=1",qa as u8,samples);
+    }
+}

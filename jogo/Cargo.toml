@@ -45,6 +45,8 @@ path = "examples/qa_snowball_scene.rs"
 required-features = ["qa-player-snowball-runtime"]
 
 [features]
+# Test-only mining progression reference; no release/world activation.
+qa-mining-fatigue-exact = ["render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []
