@@ -1,0 +1,50 @@
+name: G42 MCQ1 — native map claim envelope (test only)
+on:
+  push:
+    branches: ['dot/qa-g42-map-native-carrier']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact native DVXL plus MPC2/claim bijection and atomic filesystem
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $file=Join-Path $env:RUNNER_TEMP 'mcq1-g42-gate.dvxl'
+          $env:TECHCRAFT_QA_MCQ1_OUT=$file
+          try {
+            $on=@(cargo test --locked --no-default-features --features qa-cartography-item-carrier --lib cartography_native_ -- --nocapture --test-threads=1 2>&1)
+            $code=$LASTEXITCODE;$on|Write-Output
+            if($code -ne 0 -or -not($on -cmatch 'CARTOGRAPHY_MCQ1_NATIVE_OK rows=6 inventory=1 offhand=1 chest=2 drops=2 ordinary_drops=2 order=1 maps=3 unused_map=1') -or -not($on -cmatch 'malformed=19 source_unchanged=1 no_placeholder=1 stale_refused=1 native_refused=1 twice_reopened=1') -or -not(Test-Path -LiteralPath $file -PathType Leaf)){throw 'Feature-on MCQ1 gate'}
+            $shaOn=[regex]::Match(($on -join "`n"),'CARTOGRAPHY_NATIVE_LEGACY_OK sha=([a-f0-9]{64}) bytes=([0-9]+)')
+            if(-not $shaOn.Success){throw 'Missing native reference'}
+            Remove-Item Env:TECHCRAFT_QA_MCQ1_OUT
+            $env:TECHCRAFT_QA_MCQ1_INPUT=$file
+            $off=@(cargo test --locked --no-default-features --lib cartography_native_legacy_mcq1_refusal -- --nocapture 2>&1)
+            $code=$LASTEXITCODE;$off|Write-Output
+            $shaOff=[regex]::Match(($off -join "`n"),'CARTOGRAPHY_NATIVE_LEGACY_OK sha=([a-f0-9]{64}) bytes=([0-9]+) ordinary_refused=1')
+            if($code -ne 0 -or -not $shaOff.Success -or $shaOn.Groups[1].Value -cne $shaOff.Groups[1].Value -or $shaOn.Groups[2].Value -cne $shaOff.Groups[2].Value){throw 'Feature-off native bytes or refusal'}
+            Write-Host "CARTOGRAPHY_MCQ1_FEATURE_OFF_GATE_OK sha=$($shaOff.Groups[1].Value) bytes=$($shaOff.Groups[2].Value) _ordinary_refused=1"
+          } finally {
+            Remove-Item Env:TECHCRAFT_QA_MCQ1_OUT,Env:TECHCRAFT_QA_MCQ1_INPUT -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+          }

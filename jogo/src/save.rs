@@ -8805,6 +8805,10 @@ fn generated_temple_pending_dispenser_rows_preserve_scope_and_late_loot() {
 
 #[cfg(feature="qa-feather-runtime-room")]
 pub(crate) mod feather_runtime_room;
+#[cfg(all(test,feature="qa-cartography-item-carrier"))]
+mod cartography_native_qa;
+#[cfg(test)]
+mod cartography_native_legacy_qa;
 
 #[cfg(test)]
 #[test]
