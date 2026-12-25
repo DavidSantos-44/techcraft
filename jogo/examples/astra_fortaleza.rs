@@ -49,7 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let player = PlayerSave::new(inicio, 0., 0., inicio, p);
     let mut state = StructureState::default();
     let mut chests = HashMap::new();
-    activate_structures(seed, &w, &mut chests, &mut state, &r, inicio.x, inicio.z);
+    // Mesma entrada do App: o saque das fortalezas não é entregue pelo
+    // ativador genérico de templos/naufrágios. Exigir os cinco baús reais.
+    assert_eq!(jogo_voxel::fortalezas::activate_stronghold_chests(
+        seed, &w, &mut chests, &mut state, &r, inicio.x, inicio.z, |_| {}
+    ), 5);
     let extras = SaveExtras {
         furnaces: &HashMap::new(),
         chests: &chests,

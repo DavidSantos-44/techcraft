@@ -20,12 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Confirmar base G37 sem alteração de código
+          fetch-depth: 3
+      - name: Confirmar G37 e somente ajuste de preparação do teste
         run: |
           $base='970504cd07c735490256c3d7e0761cc3da42a880'
-          if ((git rev-parse HEAD^).Trim() -cne $base) { throw 'Base diferente' }
-          if ((git diff --name-only $base HEAD | Where-Object {$_ -notlike 'jogo/qa/g37-rebuild/*' -and $_ -ne '.github/workflows/reconstruir-geral37.yml'})) {throw 'Mudança fora do estritamente necessário para reconstrução.'}
+          git merge-base --is-ancestor $base HEAD
+          if($LASTEXITCODE -ne 0){throw 'Base diferente'}
+          if ((git diff --name-only $base HEAD | Where-Object {$_ -notlike 'jogo/qa/g37-rebuild/*' -and $_ -ne '.github/workflows/reconstruir-geral37.yml' -and $_ -ne 'jogo/examples/astra_fortaleza.rs'})) {throw 'Mudança fora do launcher, workflow e preparador descartável.'}
           rustup toolchain install stable --profile minimal
       - name: Compilar EXE e três preparadores descartáveis
         working-directory: jogo
