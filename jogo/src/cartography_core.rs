@@ -1,6 +1,6 @@
-//! Isolated cartography data carrier for ordinary maps. Mapping/decoration,
-//! Java coordinate snapping, palette, inventory integration and DVXL are not
-//! enabled here. No block/item IDs or Java assets are introduced.
+//! Isolated ordinary-map data carrier and source-verified coordinate/zoom
+//! contract. No world sampling, palette, decoration rendering, registered
+//! map items, or DVXL integration. No Java assets.
 use crate::dimension::Dimension;
 use std::num::NonZeroU8;
 
@@ -9,8 +9,8 @@ pub const PIXELS: usize = SIDE * SIDE;
 pub const MAX_SCALE: u8 = 4;
 // Deliberate QA storage bound, not a Minecraft limit.
 const LIMIT: usize = 512;
-const HEADER: &[u8; 4] = b"MPC1";
-const ROW_SIZE: usize = 4 + 4 + 4 + 1 + 1 + 1 + 8 + PIXELS;
+const HEADER: &[u8; 4] = b"MPC2";
+const ROW_SIZE: usize = 4 + 4 + 4 + 1 + 1 + 1 + 1 + 8 + PIXELS;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MapId(u32);
@@ -22,28 +22,63 @@ pub struct MapSpec {
     pub dimension: Dimension,
     pub scale: u8,
 }
+/// Java MapState.createFresh grid: exact half-open tiles, including
+/// negative coordinates. Resolve separately on both horizontal axes.
+pub fn map_center(coordinate:f64,scale:u8)->Result<i32,Error>{
+    if scale>MAX_SCALE{return Err(Error::InvalidScale);}
+    if !coordinate.is_finite(){return Err(Error::InvalidCenter);}
+    let side=(128u32<<scale)as f64;
+    let center=((coordinate+64.)/side).floor()*side+side/2.-64.;
+    if !center.is_finite()||center<i32::MIN as f64||center>i32::MAX as f64{return Err(Error::InvalidCenter);}
+    Ok(center as i32)
+}
+impl MapSpec{
+    pub fn from_position(x:f64,z:f64,dimension:Dimension,scale:u8)->Result<Self,Error>{
+        Ok(Self{center_x:map_center(x,scale)?,center_z:map_center(z,scale)?,dimension,scale})
+    }
+    fn validate(self)->Result<(),Error>{
+        if Self::from_position(self.center_x as f64,self.center_z as f64,self.dimension,self.scale)?!=self{return Err(Error::InvalidCenter);}
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MapTracking{pub show_decorations:bool,pub unlimited_tracking:bool}
+impl MapTracking{
+    // Ordinary map creation flags, verified independently of rendering.
+    pub const ORDINARY:Self=Self{show_decorations:true,unlimited_tracking:false};
+    fn bits(self)->u8{u8::from(self.show_decorations)|(u8::from(self.unlimited_tracking)<<1)}
+    fn from_bits(bits:u8)->Option<Self>{(bits<=3).then(||Self{show_decorations:bits&1!=0,unlimited_tracking:bits&2!=0})}
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MapState {
     spec: MapSpec,
     locked: bool,
+    tracking: MapTracking,
     revision: u64,
     colors: Box<[u8]>,
 }
 impl MapState {
     pub fn spec(&self) -> MapSpec { self.spec }
     pub fn locked(&self) -> bool { self.locked }
+    pub fn tracking(&self)->MapTracking{self.tracking}
     pub fn colors(&self) -> &[u8] { &self.colors }
     pub fn color(&self, x: usize, z: usize) -> Option<u8> {
         if x >= SIDE || z >= SIDE { return None; }
         Some(self.colors[z * SIDE + x])
     }
-    // Scale contract only: no guessed grid-center rules or zoom map creation.
+    // The table refuses a locked map and the maximum scale.
     pub fn next_scale(&self) -> Option<u8> {
         (!self.locked && self.spec.scale < MAX_SCALE).then(||self.spec.scale + 1)
     }
+    fn blank(spec:MapSpec,tracking:MapTracking)->Self{Self{spec,locked:false,tracking,revision:0,colors:vec![0;PIXELS].into_boxed_slice()}}
+    fn expanded_spec(&self)->Result<MapSpec,Error>{
+        if self.locked{return Err(Error::Locked);}
+        let scale=self.next_scale().ok_or(Error::InvalidScale)?;
+        MapSpec::from_position(self.spec.center_x as f64,self.spec.center_z as f64,self.spec.dimension,scale)
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error { InvalidScale, Missing, OutOfBounds, WrongDimension, Locked, Capacity, Stale, UnsupportedZoom, InvalidEncoding, Checksum }
+pub enum Error { InvalidScale, InvalidCenter, Missing, OutOfBounds, WrongDimension, Locked, Capacity, Stale, InvalidEncoding, Checksum }
 #[derive(Default, Clone, Debug, Eq, PartialEq)]
 pub struct MapStore { rows: Vec<MapState> }
 impl MapStore {
@@ -53,13 +88,15 @@ impl MapStore {
         if self.rows.len() >= LIMIT { return Err(Error::Capacity); }
         Ok(MapId(self.rows.len() as u32))
     }
-    /// The center is already resolved by the caller. This does not claim
-    /// the Java world-coordinate snapping algorithm.
-    pub fn create(&mut self, spec: MapSpec) -> Result<MapId, Error> {
-        if spec.scale > MAX_SCALE { return Err(Error::InvalidScale); }
-        let id = self.next_id()?;
-        self.rows.push(MapState { spec, locked: false, revision: 0, colors: vec![0; PIXELS].into_boxed_slice() });
-        Ok(id)
+    pub fn create(&mut self,spec:MapSpec)->Result<MapId,Error>{self.create_with_tracking(spec,MapTracking::ORDINARY)}
+    /// Empty-map Java route: caller supplies the player's integral block X/Z.
+    pub fn create_empty_map_at(&mut self,x:i32,z:i32,dimension:Dimension)->Result<MapId,Error>{
+        self.create(MapSpec::from_position(x as f64,z as f64,dimension,0)?)
+    }
+    pub fn create_with_tracking(&mut self,spec:MapSpec,tracking:MapTracking)->Result<MapId,Error>{
+        spec.validate()?;
+        let id=self.next_id()?;
+        self.rows.push(MapState::blank(spec,tracking));Ok(id)
     }
     pub fn get(&self, id: MapId) -> Option<&MapState> { self.rows.get(id.0 as usize) }
     /// A decoded numeric item identity is usable only if its state exists.
@@ -93,6 +130,7 @@ impl MapStore {
             out.push(row.spec.dimension.id());
             out.push(row.spec.scale);
             out.push(u8::from(row.locked));
+            out.push(row.tracking.bits());
             out.extend(row.revision.to_le_bytes());
             out.extend(row.colors.iter().copied());
         }
@@ -115,7 +153,9 @@ impl MapStore {
                 dimension: Dimension::from_id(row[12]).ok_or(Error::InvalidEncoding)?,
                 scale: row[13],
             };
-            rows.push(MapState { spec, locked: row[14] == 1, revision: u64::from_le_bytes(row[15..23].try_into().unwrap()), colors: row[23..].to_vec().into_boxed_slice() });
+            spec.validate().map_err(|_|Error::InvalidEncoding)?;
+            let tracking=MapTracking::from_bits(row[15]).ok_or(Error::InvalidEncoding)?;
+            rows.push(MapState { spec, locked: row[14] == 1, tracking, revision: u64::from_le_bytes(row[16..24].try_into().unwrap()), colors: row[24..].to_vec().into_boxed_slice() });
         }
         Ok(Self { rows })
     }
@@ -132,7 +172,7 @@ pub enum Material { EmptyMap, GlassPane, Paper }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MaterialStack { pub kind: Material, pub count: NonZeroU8 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Operation { Clone, Lock }
+pub enum Operation { Clone, Lock, Zoom }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Preview { pub operation: Operation, pub result: MapStack, input: MapStack, material: MaterialStack, revision: u64 }
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,7 +185,7 @@ fn spend_material(stack: MaterialStack) -> Option<MaterialStack> {
 }
 impl CartographySlots {
     /// No map allocation or input debit on preview. Ordinary maps only;
-    /// explorer maps and zoom grid snapping are explicitly not implemented.
+    /// explorer maps remain explicitly out of scope.
     pub fn preview(&self, store: &MapStore) -> Result<Preview, Error> {
         let input = self.input.ok_or(Error::Missing)?;
         let material = self.material.ok_or(Error::Missing)?;
@@ -156,7 +196,10 @@ impl CartographySlots {
                 if state.locked { return Err(Error::Locked); }
                 (Operation::Lock, MapStack { id: store.next_id()?, count: NonZeroU8::new(1).unwrap() })
             }
-            Material::Paper => return Err(if state.locked { Error::Locked } else if state.spec.scale == MAX_SCALE { Error::InvalidScale } else { Error::UnsupportedZoom }),
+            Material::Paper => {
+                state.expanded_spec()?;
+                (Operation::Zoom,MapStack{id:store.next_id()?,count:NonZeroU8::new(1).unwrap()})
+            }
         };
         Ok(Preview { operation, result, input, material, revision: state.revision })
     }
@@ -177,6 +220,12 @@ impl CartographySlots {
             let mut row = store.get(expected.input.id).ok_or(Error::Missing)?.clone();
             row.locked = true;
             store.rows.push(row);
+        }else if expected.operation==Operation::Zoom{
+            // Java scaled fresh map: no resampling or copying old pixels.
+            // Keep the dimension/tracking, snap around old center at s+1.
+            let old=store.get(expected.input.id).ok_or(Error::Missing)?;
+            let next=MapState::blank(old.expanded_spec()?,old.tracking);
+            store.rows.push(next);
         }
         self.input = spend_map(expected.input);
         self.material = spend_material(expected.material);
@@ -189,7 +238,7 @@ impl CartographySlots {
 mod tests {
     use super::*;
     fn nz(value: u8) -> NonZeroU8 { NonZeroU8::new(value).unwrap() }
-    fn spec(d: Dimension, scale: u8) -> MapSpec { MapSpec { center_x: -1024, center_z: 768, dimension: d, scale } }
+    fn spec(d: Dimension, scale: u8) -> MapSpec { MapSpec::from_position(-1024.,768.,d,scale).unwrap() }
     fn slots(id: MapId, kind: Material, maps: u8, materials: u8) -> CartographySlots {
         CartographySlots { input: Some(MapStack { id, count: nz(maps) }), material: Some(MaterialStack { kind, count: nz(materials) }) }
     }
@@ -262,16 +311,51 @@ mod tests {
         println!("CARTOGRAPHY_CAPACITY_OK allocation_lease=1 full_store=1 clone_without_allocation=1 oversized_decode_refused=1");
     }
     #[test]
+    fn cartography_java_centers_tracking_and_fresh_zoom() {
+        let mut count=0;
+        for scale in 0..=MAX_SCALE{
+            let side=(128i32<<scale)as f64;
+            for tile in -3..=3{
+                let lower=f64::from(tile)*side-64.;let center=(lower+side/2.)as i32;
+                for coordinate in [lower,lower+0.25,lower+side/2.,lower+side-0.001]{
+                    assert_eq!(map_center(coordinate,scale),Ok(center));count+=1;
+                }
+                assert_eq!(map_center(lower+side,scale),Ok(center+side as i32));count+=1;
+            }
+        }
+        for (scale,x,expected) in [(0,-65.,-128),(0,-64.,0),(0,63.,0),(0,64.,128),(1,-65.,-192),(1,-64.,64),(1,191.,64),(1,192.,320),(4,-65.,-1088),(4,-64.,960),(4,1983.,960),(4,1984.,3008)]{assert_eq!(map_center(x,scale),Ok(expected));}
+        assert_eq!(map_center(f64::NAN,0),Err(Error::InvalidCenter));assert_eq!(map_center(f64::INFINITY,0),Err(Error::InvalidCenter));
+        assert_eq!(map_center(1e30,0),Err(Error::InvalidCenter));assert_eq!(map_center(0.,5),Err(Error::InvalidScale));
+        let mut store=MapStore::default();let id=store.create_empty_map_at(-65,64,Dimension::Overworld).unwrap();
+        assert_eq!(store.get(id).unwrap().spec(),MapSpec{center_x:-128,center_z:128,dimension:Dimension::Overworld,scale:0});
+        assert_eq!(store.get(id).unwrap().tracking(),MapTracking::ORDINARY);
+        let original=store.create_with_tracking(MapSpec::from_position(-65.,64.,Dimension::Infernal,0).unwrap(),MapTracking{show_decorations:false,unlimited_tracking:true}).unwrap();
+        store.update_color(original,Dimension::Infernal,12,3,51).unwrap();let first=store.get(original).unwrap().clone();
+        let mut table=slots(original,Material::Paper,2,2);let before=store.encode();let slots_before=table;
+        let p=table.preview(&store).unwrap();assert_eq!(p.operation,Operation::Zoom);assert_eq!(table,slots_before);assert_eq!(store.encode(),before);
+        let mut dest=Some(MapStack{id:original,count:nz(1)});assert_eq!(table.take(&mut store,p,&mut dest,nz(64)),Err(Error::Capacity));assert_eq!(store.encode(),before);assert_eq!(table,slots_before);
+        dest=None;table.take(&mut store,p,&mut dest,nz(64)).unwrap();let zoom_id=dest.unwrap().id;let zoom=store.get(zoom_id).unwrap();
+        assert_eq!(zoom.spec(),MapSpec{center_x:-192,center_z:64,dimension:Dimension::Infernal,scale:1});
+        assert_eq!(zoom.tracking(),first.tracking());assert!(!zoom.locked());assert!(zoom.colors().iter().all(|&v|v==0));
+        assert_eq!(*store.get(original).unwrap(),first);assert_eq!(table.input.unwrap().count,nz(1));assert_eq!(table.material.unwrap().count,nz(1));
+        let mut locked=slots(original,Material::GlassPane,1,1);let p=locked.preview(&store).unwrap();let mut result=None;locked.take(&mut store,p,&mut result,nz(64)).unwrap();
+        assert_eq!(slots(result.unwrap().id,Material::Paper,1,1).preview(&store),Err(Error::Locked));
+        assert_eq!(store.create(MapSpec{center_x:1,..spec(Dimension::Final,0)}),Err(Error::InvalidCenter));
+        assert_eq!(MapStore::decode(&store.encode()).unwrap(),store);
+        let mut old=store.encode();old[3]=b'1';assert_eq!(MapStore::decode(&old),Err(Error::InvalidEncoding));
+        println!("CARTOGRAPHY_JAVA_CENTER_ZOOM_OK intervals={} negative=12 flags=1 fresh_pixels=1 old_unchanged=1 locked_refused=1 stale_capacity=1 mpc1_refused=1",count);
+    }
+    #[test]
     fn cartography_canonical_codec_and_scale_bounds() {
         let mut store=MapStore::default();
-        for d in [Dimension::Overworld,Dimension::Infernal,Dimension::Final] { for scale in 0..=MAX_SCALE { let id=store.create(spec(d,scale)).unwrap();let row=store.get(id).unwrap();assert_eq!(row.next_scale(),(scale<4).then(||scale+1));assert_eq!(slots(id,Material::Paper,1,1).preview(&store),Err(if scale<MAX_SCALE{Error::UnsupportedZoom}else{Error::InvalidScale})); } }
-        let encoded=store.encode();assert_eq!(store.create(spec(Dimension::Final,5)),Err(Error::InvalidScale));assert_eq!(store.encode(),encoded);
+        for d in [Dimension::Overworld,Dimension::Infernal,Dimension::Final] { for scale in 0..=MAX_SCALE { let id=store.create(spec(d,scale)).unwrap();let row=store.get(id).unwrap();assert_eq!(row.next_scale(),(scale<4).then(||scale+1));if scale<MAX_SCALE{assert_eq!(slots(id,Material::Paper,1,1).preview(&store).unwrap().operation,Operation::Zoom);}else{assert_eq!(slots(id,Material::Paper,1,1).preview(&store),Err(Error::InvalidScale));} } }
+        let encoded=store.encode();assert_eq!(store.create(MapSpec{scale:5,..spec(Dimension::Final,0)}),Err(Error::InvalidScale));assert_eq!(store.encode(),encoded);
         let with_crc=|mut body:Vec<u8>|{let end=body.len()-4;let crc=crc32(&body[..end]);body[end..].copy_from_slice(&crc.to_le_bytes());body};
-        for (offset,value) in [(8,1),(20,3),(21,5),(22,2)] {let mut bytes=encoded.clone();bytes[offset]=value;assert_eq!(MapStore::decode(&with_crc(bytes)),Err(Error::InvalidEncoding));}
+        for (offset,value) in [(8,1),(12,1),(20,3),(21,5),(22,2),(23,4)] {let mut bytes=encoded.clone();bytes[offset]=value;assert_eq!(MapStore::decode(&with_crc(bytes)),Err(Error::InvalidEncoding));}
         let mut corrupt=encoded.clone();corrupt[31]^=1;assert_eq!(MapStore::decode(&corrupt),Err(Error::Checksum));
         assert_eq!(MapStore::decode(&encoded[..encoded.len()-1]),Err(Error::InvalidEncoding));
         let mut trailing=encoded.clone();trailing.push(0);assert_eq!(MapStore::decode(&trailing),Err(Error::InvalidEncoding));
         assert_eq!(MapStore::decode(&encoded).unwrap().encode(),encoded);assert_eq!(MapStore::decode(&MapStore::default().encode()).unwrap(),MapStore::default());
-        println!("CARTOGRAPHY_CODEC_OK dimensions=3 scales=5 malformed=7 canonical=1 zoom_deferred=1");
+        println!("CARTOGRAPHY_CODEC_OK dimensions=3 scales=5 malformed=9 canonical=1 zoom=1");
     }
 }

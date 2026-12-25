@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use crate::{dimension::Dimension,cartography_core::MapSpec,item::{Inventory,ITEM_STONE,click_stack_slot},storage::{ChestState,shift_transfer},world::World,math::Vec3,survival::SurvivalState,save::{self,PlayerSave}};
     fn nz(n:u8)->NonZeroU8{NonZeroU8::new(n).unwrap()}
-    fn spec(scale:u8)->MapSpec{MapSpec{center_x:0,center_z:0,scale,dimension:Dimension::Overworld}}
+    fn spec(scale:u8)->MapSpec{MapSpec::from_position(0.,0.,Dimension::Overworld,scale).unwrap()}
     #[test]
     fn cartography_native_component_inventory_chest_and_cursor() {
         let(mut store,(reg,ids))=(MapStore::default(),ItemRegistry::cartography_test_registry());
@@ -109,6 +109,22 @@ mod tests {
         let mut invalid=NativeTable{input:dest,material:Some(ItemStack::new(&reg,ITEM_STONE,1))};assert_eq!(invalid.preview(&reopened,&reg,ids),Err(Error::InvalidMaterial));invalid.material=Some(ItemStack::new(&reg,ids.empty,1));
         invalid.input=Some(ItemStack{name:crate::item::ItemName::new("name"),..dest.unwrap()});assert_eq!(invalid.preview(&reopened,&reg,ids),Err(Error::InvalidMap));
         println!("CARTOGRAPHY_NATIVE_TABLE_OK clone=2 lock=1 map_identity_reopen=1 full_rollback=1 input_debit=2 bad_material=1 custom_named_refused=1");
+    }
+    #[test]
+    fn cartography_native_paper_zoom_produces_new_identity(){
+        let(reg,ids)=ItemRegistry::cartography_test_registry();let mut store=MapStore::default();
+        let id=store.create_empty_map_at(-65,64,Dimension::Overworld).unwrap();store.update_color(id,Dimension::Overworld,0,0,139).unwrap();
+        let mut table=NativeTable{input:Some(ids.filled_stack(id,nz(2),&store,&reg).unwrap()),material:Some(ItemStack::new(&reg,ITEM_PAPER,2))};
+        let before=table;let bytes=store.encode();let p=table.preview(&store,&reg,ids).unwrap();assert_eq!(p.operation,core::Operation::Zoom);
+        assert_eq!(table,before);assert_eq!(store.encode(),bytes);
+        let mut out=None;table.take(&mut store,&reg,ids,p,&mut out).unwrap();let result=ids.read_map(out.unwrap(),&store,&reg).unwrap();
+        assert_ne!(result.id,id);assert_eq!(result.count,nz(1));assert_eq!(table.input.unwrap().count,1);assert_eq!(table.material.unwrap().count,1);
+        let zoom=store.get(result.id).unwrap();assert_eq!(zoom.spec().scale,1);assert_eq!(zoom.spec().center_x,-192);assert_eq!(zoom.spec().center_z,64);
+        assert!(zoom.colors().iter().all(|&c|c==0));assert_eq!(store.get(id).unwrap().color(0,0),Some(139));
+        // Distinct zoom result cannot merge with the old map despite same ItemId.
+        let mut inv=Inventory::new();assert_eq!(inv.add(table.input.unwrap(),&reg),None);assert_eq!(inv.add(out.unwrap(),&reg),None);
+        assert!(inv.slots[0].is_some()&&inv.slots[1].is_some());assert_ne!(inv.slots[0].unwrap().components,inv.slots[1].unwrap().components);
+        println!("CARTOGRAPHY_NATIVE_ZOOM_OK paper_debit=1 map_debit=1 new_id=1 blank_raster=1 old_map_preserved=1 no_merge=1");
     }
     #[test]
     fn cartography_native_unscoped_save_refuses_without_overwriting() {
