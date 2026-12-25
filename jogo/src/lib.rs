@@ -340,3 +340,6 @@ pub mod composter_lifecycle;
 
 #[cfg(feature="qa-composter-hopper-core")]
 pub mod composter_hopper;
+
+#[cfg(feature="qa-resident-cure-clock")]
+pub mod resident_cure;

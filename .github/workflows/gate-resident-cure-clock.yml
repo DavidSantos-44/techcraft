@@ -1,0 +1,41 @@
+name: Resident cure clock isolated gate
+on:
+  push:
+    branches: ['dot/qa-resident-cure-clock']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  clock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: resident-cure-clock
+      - name: Actual App and bounded ZCR1 archive
+        run: |
+          export TECHCRAFT_RESIDENT_CURE_OUT="$RUNNER_TEMP/resident-cure.dvxl"
+          cargo test --locked --features main-consolidada,qa-resident-cure-clock --lib resident_cure -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-resident-cure-clock --lib render::aldeia:: -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada --lib resident_cure_feature_off_refuses -- --nocapture
+          cargo test --locked --features main-consolidada --lib g39_infected_native_resident_app_reopens -- --nocapture
+          cargo test --locked --features main-consolidada --lib aldeia_app -- --nocapture
+          cargo test --locked --no-default-features --lib resident_cure_feature_off_refuses -- --nocapture

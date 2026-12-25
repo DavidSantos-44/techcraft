@@ -374,7 +374,11 @@ mod masmorra;
 #[cfg(feature="qa-tridente")]
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
+#[cfg(feature="qa-resident-cure-clock")]
+mod resident_cure_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-resident-cure-clock")]
+    if version==resident_cure_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1263,6 +1267,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
+    #[cfg(feature="qa-resident-cure-clock")] let out=resident_cure_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3713,6 +3718,8 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-resident-cure-clock")]
+    if save_version_of(data)==Some(resident_cure_profile::VERSION){return resident_cure_profile::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
     // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
@@ -8916,4 +8923,13 @@ mod recovery_compass_g37_codec_test {
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub(crate) fn recovery_no_opaque_claims(world:&World,tech:&TechState)->bool{
     private_station_no_extra_claims(world)&&[4100,4101].into_iter().all(|id|!tech_references_item(tech,ItemId(id)))
+}
+
+#[cfg(all(test,not(feature="qa-resident-cure-clock")))]
+#[test]
+fn resident_cure_feature_off_refuses(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_RESIDENT_CURE_OUT"){
+        let bytes=std::fs::read(path).unwrap();assert!(game_from_bytes(&bytes).is_err());
+        println!("RESIDENT_CURE_FEATURE_OFF_REFUSED=1");
+    }
 }

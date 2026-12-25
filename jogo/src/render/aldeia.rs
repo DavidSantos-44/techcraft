@@ -29,6 +29,19 @@ fn spit_contact(w:&World,from:Vec3,to:Vec3,body:Aabb)->(Vec3,bool){
     }
 }
 impl App {
+    #[cfg(feature="qa-resident-cure-clock")]
+    pub(super) fn tick_resident_cures(&mut self){
+        if self.world.dimension!=Dimension::Overworld||self.screen!=ShellScreen::Playing{return;}
+        let listener=self.player.eye();let right=self.right_vec();
+        for m in &mut self.mobs{
+            let at=m.pos.block_pos();
+            if self.streamer.is_active(ChunkPos::from_world(at.x,at.z))&&self.world.is_resident(at){
+                if crate::resident_cure::tick(m,&self.world){
+                    self.audio.play_at(Sound::ZombieVillagerConverted,listener,right,m.pos);
+                }
+            }
+        }
+    }
     pub(super) fn tick_aldeia(&mut self, dt: f32) {
         if self.world.dimension != Dimension::Overworld {
             #[cfg(feature="qa-trader-native-menu")] self.reconcile_trader_menu();
@@ -124,7 +137,17 @@ impl App {
         let a = &mut self.world.aldeia;
         let i = &mut self.survival.inventory;
         match alvo {
-            Alvo::Doente(k) => return curar(&mut self.mobs[k], i),
+            Alvo::Doente(k) => {
+                #[cfg(feature="qa-resident-cure-clock")]
+                {
+                    let rng=&mut self.farm_rng;
+                    let started=crate::resident_cure::begin(&mut self.mobs[k],i,creative,self.settings.difficulty!=crate::shell::Difficulty::Peaceful,||rng.next());
+                    if started{self.audio.play_at(Sound::ZombieVillagerCure,listener,right,self.mobs[k].pos);}
+                    return started;
+                }
+                #[cfg(not(feature="qa-resident-cure-clock"))]
+                return curar(&mut self.mobs[k], i);
+            }
             Alvo::Visita => {
                 let v=a.visita.as_mut().unwrap();
                 if v.usar(i,&self.items){
@@ -390,7 +413,10 @@ fn aldeia_app() {
     a.splash_impact(alvo, pocao);
     a.survival.inventory.slots[0] = Some(ItemStack::new(&a.items, ITEM_GOLDEN_APPLE, 1));
     a.use_right(true);
+    #[cfg(not(feature="qa-resident-cure-clock"))]
     assert_eq!(a.mobs.last().unwrap().kind, MobKind::Villager);
+    #[cfg(feature="qa-resident-cure-clock")]
+    {let m=a.mobs.last().unwrap();assert_eq!(m.kind,MobKind::ZombieVillager);assert!(m.resident_cure.is_some());}
     let pasta = std::env::temp_dir().join(format!(
         "aldeia-app-{}-{}",
         std::process::id(),
@@ -601,7 +627,15 @@ fn g39_infected_native_resident_app_reopens(){
     assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
     b.mobs[idx].effects.apply(EffectKind::Weakness,0,30.);
     assert!(!b.mobs[idx].try_start_cure(ITEM_GOLDEN_APPLE)); // do not cross into native timer
-    b.use_right(true);assert_eq!(b.mobs[idx].kind,MobKind::Villager);
+    b.use_right(true);
+    #[cfg(feature="qa-resident-cure-clock")]
+    {
+        assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);
+        let left=b.mobs[idx].resident_cure.unwrap().ticks();
+        b.streamer.prime(&mut b.world,ChunkPos::new(0,0),0);
+        for _ in 0..left{b.tick_resident_cures();}
+    }
+    assert_eq!(b.mobs[idx].kind,MobKind::Villager);
     assert_eq!(b.mobs[idx].id,id);
     assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
     assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
@@ -611,7 +645,7 @@ fn g39_infected_native_resident_app_reopens(){
     assert_eq!(resumed.kind,MobKind::Villager);
     assert_eq!(resumed.villager.unwrap().profession,data.profession);
     assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
-    println!("G39_NATIVE_INFECTED_APP_OK id_preserved=1 native_face_body=1 loot_key=1 advancement_key=1 native_reopens=2 weakness_refused=1 legacy_cure_retained=1 no_native_timer=1");
+    println!("G39_NATIVE_INFECTED_APP_OK id_preserved=1 native_face_body=1 loot_key=1 advancement_key=1 native_reopens=2 weakness_refused=1 legacy_cure_retained={} no_native_timer=1",u8::from(!cfg!(feature="qa-resident-cure-clock")));
 }
 
 #[test]
@@ -879,4 +913,58 @@ fn g42_llama_cargo_guard_app(){
     assert!(b.world.aldeia.lhamas[0].carga.is_empty());
     assert_eq!(b.survival.inventory.slots.iter().filter(|s|**s==Some(boots)).count(),1);
     println!("G42_LLAMA_CARGO_GUARD_OK malformed_clicks_refused=3 save_refused=1 exact_wear_name_enchant=1 native_reopens=2 recovered=1");
+}
+
+#[cfg(all(test,feature="qa-resident-cure-clock"))]
+#[test]
+fn resident_cure_actual_app_click_active_ticks_and_reopen(){
+    use crate::alchemy::EffectKind;
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-resident-cure-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Ordinary resident",993,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();a.current_world=Some(entry.clone());
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 5..=12{for z in 5..=13{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);}}
+    let pos=Vec3::new(8.5,150.,8.5);let home=pos.block_pos();
+    a.spawn=pos+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    let mut m=Mob::new(MobKind::Villager,pos,987);let data=crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),home,home,home,home);
+    let id=m.id;m.villager=Some(data);m.home_center=Some(home);infectar(&mut m);a.mobs.push(m);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_GOLDEN_APPLE,2));
+    let idx=a.mobs.iter().position(|m|m.id==id).unwrap();
+    a.use_right(true);assert!(a.mobs[idx].resident_cure.is_none());assert_eq!(a.survival.inventory.count_item(ITEM_GOLDEN_APPLE),2);
+    assert!(!a.audio.drain_test_events().contains(&Sound::ZombieVillagerCure));
+    a.mobs[idx].effects.apply(EffectKind::Weakness,0,30.);
+    a.use_right(true);let initial=a.mobs[idx].resident_cure.unwrap().ticks();
+    assert!((3600..=6000).contains(&initial));assert_eq!(a.mobs[idx].kind,MobKind::ZombieVillager);
+    assert_eq!(a.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    assert_eq!(a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::ZombieVillagerCure).count(),1);
+    a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    assert!(!a.audio.drain_test_events().contains(&Sound::ZombieVillagerCure));
+    // Paused screen suppresses the clock; actual App update invokes the
+    // shared 20 Hz clock once here and no private timer path.
+    a.screen=ShellScreen::Paused;a.tick_resident_cures();assert_eq!(a.mobs[idx].resident_cure.unwrap().ticks(),initial);
+    a.screen=ShellScreen::Playing;a.farm_acc=0.;a.update(0.05);
+    let idx=a.mobs.iter().position(|m|m.id==id).unwrap();
+    assert_eq!(a.mobs[idx].resident_cure.unwrap().ticks(),initial-1);
+    for _ in 0..19{a.tick_resident_cures();}let left=initial-20;
+    assert_eq!(a.mobs[idx].resident_cure.unwrap().ticks(),left);
+    assert!(a.save_game(),"{}",a.error_message);
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();b.screen=ShellScreen::Playing;b.eco=None;
+    let idx=b.mobs.iter().position(|m|m.id==id).unwrap();assert_eq!(b.mobs[idx].resident_cure.unwrap().ticks(),left);
+    for _ in 0..left-1{b.tick_resident_cures();}
+    assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);assert_eq!(b.mobs[idx].resident_cure.unwrap().ticks(),1);
+    assert!(!b.audio.drain_test_events().contains(&Sound::ZombieVillagerConverted));
+    b.tick_resident_cures();assert_eq!(b.mobs[idx].kind,MobKind::Villager);assert_eq!(b.mobs[idx].id,id);
+    assert_eq!(b.audio.drain_test_events().into_iter().filter(|s|*s==Sound::ZombieVillagerConverted).count(),1);
+    b.tick_resident_cures();assert!(!b.audio.drain_test_events().contains(&Sound::ZombieVillagerConverted));
+    assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    assert!(b.save_game(),"{}",b.error_message);b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    let m=b.mobs.iter().find(|m|m.id==id).unwrap();assert_eq!(m.kind,MobKind::Villager);assert!(m.resident_cure.is_none());
+    println!("RESIDENT_CURE_APP_OK actual_click=1 weak_required=1 debit_once=1 pause=1 active_update=1 two_reopens=2 exact_delay={initial} identity=1");
 }

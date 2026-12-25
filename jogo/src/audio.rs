@@ -365,6 +365,8 @@ pub enum Sound {
     /// Only local sounds.json resources, no synthesized fallback.
     #[cfg(feature="qa-aldeia")] WanderingTraderYes,
     #[cfg(feature="qa-aldeia")] LlamaSpit,
+    #[cfg(feature="qa-resident-cure-clock")] ZombieVillagerCure,
+    #[cfg(feature="qa-resident-cure-clock")] ZombieVillagerConverted,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -637,6 +639,8 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
         }
         #[cfg(feature="qa-aldeia")]
         Sound::WanderingTraderYes|Sound::LlamaSpit=>Vec::new(),
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerCure|Sound::ZombieVillagerConverted=>Vec::new(),
         #[cfg(feature="qa-composter-feedback")]
         Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty=>Vec::new(),
         Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),

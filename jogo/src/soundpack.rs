@@ -307,6 +307,8 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::Silence=>&[],
         #[cfg(feature="qa-aldeia")]
         Sound::WanderingTraderYes|Sound::LlamaSpit=>&[],
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerCure|Sound::ZombieVillagerConverted=>&[],
         Sound::WaterSplash => &["liquid/splash"],
         Sound::SwimStroke => &["liquid/swim"],
         Sound::UnderwaterEnter => &["ambient/underwater/enter"],
@@ -500,6 +502,10 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::WanderingTraderYes=>&["entity.wandering_trader.yes"],
         #[cfg(feature="qa-aldeia")]
         Sound::LlamaSpit=>&["entity.llama.spit"],
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerCure=>&["entity.zombie_villager.cure"],
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerConverted=>&["entity.zombie_villager.converted"],
         Sound::WitchDrink=>&["entity.witch.drink"],
         Sound::WitchThrow=>&["entity.witch.throw"],
         Sound::WitchHurt=>&["entity.witch.hurt"],
@@ -664,6 +670,10 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::WanderingTraderYes=>"ambulante troca confirmada".into(),
         #[cfg(feature="qa-aldeia")]
         Sound::LlamaSpit=>"lhama cuspindo".into(),
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerCure=>"aldeao zumbi iniciando cura".into(),
+        #[cfg(feature="qa-resident-cure-clock")]
+        Sound::ZombieVillagerConverted=>"aldeao zumbi curado".into(),
         Sound::WitchDrink=>"bruxa bebendo".into(),
         Sound::WitchThrow=>"bruxa arremessando".into(),
         Sound::WitchHurt=>"bruxa ferida".into(),
@@ -749,6 +759,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::Boss,
     ]);
     #[cfg(feature="qa-aldeia")] sounds.extend([Sound::WanderingTraderYes,Sound::LlamaSpit]);
+    #[cfg(feature="qa-resident-cure-clock")] sounds.extend([Sound::ZombieVillagerCure,Sound::ZombieVillagerConverted]);
     #[cfg(feature="qa-composter-feedback")]
     sounds.extend([Sound::ComposterFill,Sound::ComposterFillSuccess,Sound::ComposterReady,Sound::ComposterEmpty]);
     sounds.extend(crate::note_block::Instrument::ALL.into_iter().map(|i|Sound::NoteBlock(i,12)));
@@ -1216,6 +1227,8 @@ impl SoundPack {
             if matches!(sound,Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty){silencio_sem_recurso.push(label);continue;}
             #[cfg(feature="qa-aldeia")]
             if matches!(sound,Sound::WanderingTraderYes|Sound::LlamaSpit){silencio_sem_recurso.push(label);continue;}
+            #[cfg(feature="qa-resident-cure-clock")]
+            if matches!(sound,Sound::ZombieVillagerCure|Sound::ZombieVillagerConverted){silencio_sem_recurso.push(label);continue;}
             if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk|MobVoice::Stray)|Sound::NoteBlock(..)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
@@ -2429,4 +2442,15 @@ fn sweet_berry_pick_uses_local_event_or_silence(){
     assert_eq!(vanilla_events(Sound::BlockPlace(Material::BerryBush)),&["block.sweet_berry_bush.place"]);
     assert_eq!(vanilla_events(Sound::BerryHurt),&["entity.player.hurt_sweet_berry_bush"]);
     println!("SWEET_BERRY_SOUND_OK local_event=1 absent_silent=1");
+}
+
+
+#[cfg(all(test,feature="qa-resident-cure-clock"))]
+#[test]
+fn resident_cure_sound_events_local_only(){
+    for (sound,event) in [(Sound::ZombieVillagerCure,"entity.zombie_villager.cure"),(Sound::ZombieVillagerConverted,"entity.zombie_villager.converted")]{
+        assert_eq!(vanilla_events(sound), &[event]);
+        assert!(candidate_stems(sound).is_empty());
+        assert!(crate::audio::synth(sound,48000,7).is_empty());
+    }
 }

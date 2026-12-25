@@ -181,6 +181,7 @@ qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []
 qa-aldeia = []
+qa-resident-cure-clock = ["qa-aldeia","render"]
 qa-trader-native-menu = ["qa-aldeia","render"]
 qa-llama-player-lead = ["qa-trader-native-menu"]
 # Bancada de jukebox. Ativação somente no executável de prova.

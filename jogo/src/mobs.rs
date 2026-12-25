@@ -927,6 +927,7 @@ pub struct Mob {
     /// Cura do zumbi aldeão em andamento (segundos restantes; 0 =
     /// não está curando). Ao zerar, vira aldeão.
     pub cure_timer:f32,
+    #[cfg(feature="qa-resident-cure-clock")] pub(crate) resident_cure:Option<crate::resident_cure::Clock>,
     /// Camelo sentado (não anda; levanta ao apanhar/montar).
     camel_sitting:bool,
     /// Dash do camelo montado: tempo restante e recarga.
@@ -1069,6 +1070,7 @@ impl Mob {
             slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
             witch: crate::witch::Runtime::default(),
             witch_seen:0,witch_route:None,witch_retry:0.,beam_charge:0.,fangs:[(Vec3::ZERO,0.);16],fang_count:0,cast_vex_next:false,cure_timer:0.,
+            #[cfg(feature="qa-resident-cure-clock")] resident_cure:None,
             camel_sitting:false,dash_left:0.,dash_cooldown:0.,
             sniff_cooldown:crate::mobs_novos::SNIFFER_DIG_MIN_SECS,sniff_left:0.,
             bogged_sheared:false,creaking_heart:None,creaking_observed:false,creaking_resin_pending:false,

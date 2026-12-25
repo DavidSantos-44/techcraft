@@ -13726,6 +13726,8 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
+            #[cfg(feature="qa-resident-cure-clock")]
+            self.tick_resident_cures();
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some(){
                 #[cfg(feature="qa-composter-clock")]
