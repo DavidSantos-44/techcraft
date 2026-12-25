@@ -16,7 +16,7 @@ fn mul(a:V,b:f64)->V{std::array::from_fn(|i|a[i]*b)}
 fn length(a:V)->f64{a.iter().map(|v|v*v).sum::<f64>().sqrt()}
 fn finite(a:V)->bool{a.iter().all(|v|v.is_finite()&&v.abs()<30_000_100.)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct Exposure{visible:u16,total:u16}
+pub(super) struct Exposure{pub(super) visible:u16,pub(super) total:u16}
 impl Exposure{
     fn valid(self)->bool{self.visible<=self.total&&self.total<=216}
     fn ratio(self)->f64{if self.total==0{0.}else{f64::from(self.visible as f32/self.total as f32)}}
@@ -48,7 +48,7 @@ fn seen(w:&World,sample:V,center:V)->Option<bool>{
     }}}
     Some(!blocked)
 }
-fn exposure(w:&World,lo:V,hi:V,center:V)->Option<Exposure>{
+pub(super) fn exposure(w:&World,lo:V,hi:V,center:V)->Option<Exposure>{
     let size=sub(hi,lo);if !finite(lo)||!finite(hi)||size.iter().any(|x|*x<0.||*x>2.){return None;}
     let step=size.map(|x|1./(x*2.+1.));
     let offset=[(1.-(1./step[0]).floor()*step[0])/2.,0.,(1.-(1./step[2]).floor()*step[2])/2.];
@@ -61,7 +61,7 @@ fn exposure(w:&World,lo:V,hi:V,center:V)->Option<Exposure>{
     }y+=step[1];}x+=step[0];}
     e.valid().then_some(e)
 }
-fn impulse(feet:V,eye_y:f64,center:V,e:Exposure,flying:bool,resistance:f64)->Option<V>{
+pub(super) fn impulse(feet:V,eye_y:f64,center:V,e:Exposure,flying:bool,resistance:f64)->Option<V>{
     if !finite(feet)||!eye_y.is_finite()||!finite(center)||!e.valid()||!resistance.is_finite(){return None;}
     let q=length(sub(feet,center))/REACH;
     let direction=sub([feet[0],eye_y,feet[2]],center);

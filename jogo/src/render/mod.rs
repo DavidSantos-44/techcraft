@@ -12260,6 +12260,8 @@ impl App {
         self.breeze_native_flight_tick(dt,targetable);
         #[cfg(feature="qa-breeze-native-burst")]
         self.breeze_native_burst_tick();
+        #[cfg(feature="qa-breeze-owner-burst")]
+        self.breeze_owner_burst_tick();
         #[cfg(feature="qa-breeze-native-phase")]
         self.breeze_body_phase_tick(dt,targetable);
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -27103,6 +27105,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-breeze-native-wind-launch")] mod breeze_wind_launch;
 #[cfg(feature="qa-breeze-native-flight")] mod breeze_native_flight;
 #[cfg(feature="qa-breeze-native-burst")] mod breeze_native_burst;
+#[cfg(feature="qa-breeze-owner-burst")] mod breeze_owner_burst;
 #[cfg(feature="qa-breeze-native-body")] pub use breeze_body_app::breeze_body_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]

@@ -47,6 +47,9 @@ impl Flight{
     }
     pub(super) fn active(&self)->bool{self.status==Status::Flying}
     #[cfg(feature="qa-breeze-native-burst")]
+    #[cfg(feature="qa-breeze-owner-burst")]
+    pub(super) fn owner_id(&self)->u64{self.owner}
+    #[cfg(feature="qa-breeze-native-burst")]
     pub(super) fn pending_center(&self)->Option<V>{matches!(self.status,Status::BlockPending|Status::EntityPending).then_some(self.burst)}
     fn valid(&self)->bool{
         if self.owner!=body::ID||!finite(self.origin)||!finite(self.center)||!finite(self.position)||!finite(self.burst)
