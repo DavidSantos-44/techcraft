@@ -2888,6 +2888,19 @@ pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled
         crate::chiseled_bookshelf_catalog_qa::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut f,e,CAP).ok()))
     }
 }
+/// Dedicated R diagnostic: exactly one local Ancient City chest loot entry.
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub(crate) fn recovery_echo_catalog_from_local(path:&Path)->Result<crate::recovery_echo_catalog::Catalog,String>{
+    const CAP:u64=256*1024;
+    if path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("R echo requires a local JAR".into());}
+    let (mut file,index)=zip_index(path)?;
+    let mut matched=index.iter().filter(|(name,_)|name==crate::recovery_echo_catalog::LOCAL_PATH);
+    let (_,entry)=matched.next().ok_or("local Ancient City loot entry absent")?;
+    if matched.next().is_some()||entry.compressed_size>CAP||entry.uncompressed_size>CAP{return Err("duplicate or oversized Ancient City loot entry".into());}
+    let bytes=extract_zip_entry(&mut file,entry,CAP)?;
+    if crate::texpack::crc32(&bytes)!=entry.crc{return Err("Ancient City loot CRC mismatch".into());}
+    crate::recovery_echo_catalog::Catalog::from_bytes(&bytes)
+}
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
 /// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB
 /// transitórios na abertura, descartados depois do bake).

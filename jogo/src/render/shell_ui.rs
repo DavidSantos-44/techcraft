@@ -3143,3 +3143,92 @@ pub fn recovery_process_proof()->Result<(),String>{
     println!("RECOVERY_R_PROCESS_OK creative=2 craft_clicks=9 recipe=1 echo_used=8 layers={layers} native_reopens=2 death=1 drop=1 same_dim=1 wrong_dim_static=1 outside_refused=1 create_refused=1");
     Ok(())
 }
+
+/// Fresh, disposable R chest containing only the echo marginal of the local
+/// catalogue. No city generator or normal loot table is changed.
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub fn recovery_echo_room_prepare(root:&Path,local:&Path)->Result<(),String>{
+    use crate::recovery_qa as qa;
+    let meta=local.symlink_metadata().map_err(|e|e.to_string())?;
+    if !local.is_absolute()||!meta.is_file()||meta.file_type().is_symlink(){return Err("Real absolute local JAR required".into());}
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("Redirected local JAR".into());}}
+    let local=local.canonicalize().map_err(|e|e.to_string())?;
+    let cat=crate::vanilla_data::recovery_echo_catalog_from_local(&local)?;
+    // Missing or invalid catalogue leaves no destination, not even a
+    // partially populated chest. Existing destinations are never touched.
+    recovery_room_prepare(root)?;
+    let result=qa::with_echo_stage_binding(root,&local,||{
+        let room=root.join("mundos").join(qa::SLUG);
+        let path=room.join("mundo.dvxl");
+        let mut game=save::game_from_bytes(&std::fs::read(&path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        if game.base_seed!=qa::SEED||!game.chests.is_empty(){return Err("Unexpected initial R room".into());}
+        let p=game.player.as_mut().ok_or("Missing player")?;
+        p.survival.mode=GameMode::Survival;
+        game.world.set_block_quiet(qa::ECHO_CHEST,crate::block::CHEST);
+        let items=ItemRegistry::new();let count=cat.count(qa::echo_seed());
+        if items.get(qa::ECHO).is_none(){return Err("R private item not registered".into());}
+        let mut chest=ChestState::new();let mut left=count;
+        while left>0{
+            let n=left.min(u32::from(items.max_stack(qa::ECHO)))as u8;
+            if n==0||chest.add(ItemStack::new(&items,qa::ECHO,n),&items).is_some(){return Err("Echo chest overflow".into());}left-=u32::from(n);
+        }
+        game.chests.insert(qa::ECHO_CHEST,chest);
+        let extras=save::SaveExtras{furnaces:&game.furnaces,chests:&game.chests,button_timers:&game.button_timers,enchanting:&game.enchanting,
+            anvils:&game.anvils,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let bytes=save::game_to_bytes_extras(&game.world,game.player.as_ref(),&extras);
+        let loaded=save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
+        if loaded.chests!=game.chests||loaded.player.as_ref().unwrap().survival.inventory.count_item(qa::ECHO)!=0{return Err("Echo native roundtrip mismatch".into());}
+        std::fs::write(&path,bytes).map_err(|e|e.to_string())?;
+        std::fs::write(root.join(qa::ECHO_MARKER),qa::echo_marker(&cat)).map_err(|e|e.to_string())?;
+        std::fs::write(room.join("LEIA-TESTE.txt"),b"R: teste isolado somente da quantidade marginal de fragmentos de eco retirada da tabela local da Cidade Ancestral. Os outros resultados permanecem no denominador, mas nao foram colocados no bau; isto nao representa um bau completo do Minecraft nem a geracao da cidade. Abra o bau, recolha os fragmentos (pode haver zero), salve e reabra. Nao ha reposicao. O JAR precisa conservar a mesma tabela local.\n").map_err(|e|e.to_string())?;
+        println!("RECOVERY_ECHO_STAGE_OK count={count} chest=1 local_digest={} marginal_only=1",cat.digest());
+        Ok(())
+    });
+    if result.is_err(){let _=std::fs::remove_dir_all(root);}
+    result
+}
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub fn recovery_echo_process_proof()->Result<(),String>{
+    use crate::recovery_qa as qa;
+    let (root,local)=crate::launch_root::authenticated_recovery_scope().ok_or("Exact R scope required")?;
+    let marker=root.join("qa-recovery-echo-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink())||std::fs::read(marker).ok().as_deref()!=Some(b"TECHCRAFT R ECHO DISPOSABLE PROOF 1\n"){return Err("Dedicated echo disposable proof required".into());}
+    let cat=qa::echo_catalog_for_stage(root,local)?.ok_or("Echo stage absent")?;
+    let count=cat.count(qa::echo_seed());
+    let path=root.join("mundos").join(qa::SLUG).join("mundo.dvxl");
+    let initial=std::fs::read(&path).map_err(|e|e.to_string())?;
+    let game=save::game_from_bytes(&initial).map_err(|e|e.to_string())?;
+    if game.base_seed!=qa::SEED||game.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival||p.survival.inventory.count_item(qa::ECHO)!=0)
+        ||game.chests.get(&qa::ECHO_CHEST).is_none_or(|c|c.slots.iter().flatten().any(|s|s.item!=qa::ECHO)||c.slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>()!=count){return Err("Not a fresh echo stage".into());}
+    // Bound the sample to the native inventory capacity in this diagnostic.
+    if count>35*64{return Err("Echo transfer would exceed inventory".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("echo-probe-audio.cfg"))));
+    let reopen=|a:&mut App|->Result<(),String>{
+        a.refresh_worlds();let e=a.worlds.iter().find(|e|e.slug==qa::SLUG).cloned().ok_or("Missing R stage")?;
+        a.start_loading("Abrir R eco",PendingAction::Open(e));for _ in 0..5{a.shell_after_draw();}
+        if a.screen!=ShellScreen::Playing||a.base_seed!=qa::SEED{return Err(a.error_message.clone());}Ok(())
+    };
+    let open=|a:&mut App|{
+        a.survival.inventory.selected=8;a.grabbed=true;
+        let p=qa::ECHO_CHEST;let d=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+        assert!(a.ui_open&&a.chest_open==Some(p));
+    };
+    reopen(&mut a)?;open(&mut a);
+    let(layout,_)=a.chest_layout_for(false);
+    let click=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(false);};
+    let mut clicks=0;
+    for i in 0..crate::storage::CHEST_SLOTS{
+        if a.chests[&qa::ECHO_CHEST].slots[i].is_none(){continue;}
+        click(&mut a,layout.chest[i]);assert!(a.cursor_stack.is_some_and(|s|s.item==qa::ECHO));
+        let slot=a.survival.inventory.slots.iter().position(|s|s.is_none()).ok_or("No empty inventory slot")?;
+        click(&mut a,layout.inventory[slot]);assert!(a.cursor_stack.is_none());clicks+=2;
+    }
+    a.close_ui();assert_eq!(a.survival.inventory.count_item(qa::ECHO),count);assert!(a.chests[&qa::ECHO_CHEST].is_empty());
+    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);reopen(&mut a)?;
+    open(&mut a);assert!(a.chests[&qa::ECHO_CHEST].is_empty());assert_eq!(a.survival.inventory.count_item(qa::ECHO),count);
+    a.close_ui();a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(qa::ECHO),count);assert!(a.chests[&qa::ECHO_CHEST].is_empty());
+    println!("RECOVERY_ECHO_REAL_CHEST_OK count={count} clicks={clicks} native_reopens=2 chest_empty=1 no_reroll=1 marginal_only=1");
+    Ok(())
+}

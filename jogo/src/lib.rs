@@ -292,6 +292,8 @@ pub mod aldeia_zumbi;
 
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub mod recovery_qa;
+#[cfg(feature="qa-recovery-compass-runtime")]
+mod recovery_echo_catalog;
 #[cfg(test)]
 #[test]
 fn chiseled_bookshelf_normal_raw_refused(){
