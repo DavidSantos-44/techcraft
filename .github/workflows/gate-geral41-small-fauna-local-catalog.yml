@@ -1,0 +1,36 @@
+name: G41 Local fauna sheet preflight
+on:
+  push:
+    branches: ['dot/qa-geral41-small-fauna-local-catalog']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual CLI feature-off and feature-on with synthetic PNG fixtures
+        run: |
+          $ext=if($IsWindows){'.exe'}else{''}
+          cargo +stable build --locked --no-default-features --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature-off build'}
+          Copy-Item "target/debug/jogo-voxel-david$ext" "target/debug/fauna-off$ext"
+          cargo +stable build --locked --no-default-features --features qa-small-fauna-local-catalog --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'fauna catalog build'}
+          python ../qa-trabalho/integracao/small_fauna_catalog_process.py --exe "target/debug/jogo-voxel-david$ext" --off-exe "target/debug/fauna-off$ext"
+          if($LASTEXITCODE -ne 0){throw 'actual read-only catalog gate'}

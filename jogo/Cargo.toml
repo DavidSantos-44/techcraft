@@ -70,6 +70,7 @@ path = "examples/qa_shelf_runtime_stage.rs"
 required-features = ["qa-chiseled-bookshelf-runtime"]
 
 [features]
+qa-small-fauna-local-catalog = []
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]

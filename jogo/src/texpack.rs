@@ -42,6 +42,7 @@ pub mod banner;
 mod inventory_models;
 #[path = "texpack_portrait.rs"]
 pub(crate) mod portrait;
+#[cfg(feature="qa-small-fauna-local-catalog")] pub mod small_fauna_catalog;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

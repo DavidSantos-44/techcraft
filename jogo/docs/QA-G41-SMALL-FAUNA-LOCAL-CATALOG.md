@@ -1,0 +1,11 @@
+# Local fauna preflight and blocked pearl trigger evidence
+Exact G41 base fdc5ad80755713b2304fac5ad38743efa64d1cf6; no current package, main, normal game, mob, atlas or pearl changes.
+
+## Endermite source audit
+Mojang https://www.minecraft.net/en-us/article/endermite confirms a chance to spawn at the player's origin in Java when a pearl lands (not the projectile destination used in Bedrock); it also confirms name-tag persistence and enderman hostility. Yarn1.21.1 https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/entity/projectile/thrown/EnderPearlEntity.html documents onCollision/onEntityHit/canTeleportEntityTo/canTeleportBetween signatures, not their bodies. The older tracker https://bugs.mojang.com/browse/MC-51123 is unreadable and does not establish current exact game-rule/order. The numeric 5% was found only in community posts, not primary 1.21.1 reference. No authorized local 1.21.1 binary/evidence is available here. No protected archive downloaded. Do not add spawn RNG, owner/dimension or transport rules until exact evidence and carrier compatibility are both established. This preserves the player's already approved pearl.
+
+## Read-only CLI
+Build with qa-small-fauna-local-catalog, then run:
+    TechCraft.exe --techcraft-small-fauna-catalog-check C:\absolute\path\1.21.1.jar
+
+The catalog uses only the explicitly selected local .jar/.zip or folder with exact canonical assets/minecraft/textures/entity paths. No recursive probing of neighboring folders, downloads, copies, pins, user worlds, sounds or GPU startup. It checks eight sheets: bat, endermite, ocelot, all five parrot color variants. Reports source PNG byte count and digest, decoded dimensions, opaque/alpha counts and bbox. Status sheet-compatible means decoded bytes fit the **existing candidate layout**, NOT evidence of authentic Mojang artwork, exact entity UVs, models, animation or spawning. No artwork exported. Folder reparse/symlink paths and ambiguous duplicate/alias ZIP entries refuse; file sizes, ZIP local names and CRC, PNG CRC, and bounded image decoding are checked. Feature-off CLI refuses before normal startup; normal usage remains unchanged. Exit 0 all eight compatible, 2 partial validation, 1 invalid input. The actual process test uses only artificial solid-color fixture PNGs and verifies zero file writes.

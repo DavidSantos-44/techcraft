@@ -32,6 +32,28 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; binário sem feature ou Astra QA recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    // Explicit read-only fauna sheet preflight. No GPU, world, log,
+    // sound or texture imports, and no normal startup if disabled.
+    if args.first().is_some_and(|a|a=="--techcraft-small-fauna-catalog-check"){
+        #[cfg(feature="qa-small-fauna-local-catalog")]
+        {
+            use jogo_voxel::texpack::small_fauna_catalog::{inspect,Status};
+            if args.len()!=2{eprintln!("FAUNA_LOCAL_CATALOG_REFUSED argumentos inválidos");std::process::exit(1);}
+            let path=std::path::Path::new(&args[1]);
+            match inspect(path){
+                Ok(rows)=>{
+                    for r in &rows{r.print_line();}
+                    let compatible=rows.iter().filter(|r|r.status==Status::CompatibleSheet).count();
+                    println!("FAUNA_LOCAL_CATALOG sheets={} compatible={} model_verified=0 asset_origin_verified=0 writes=0",rows.len(),compatible);
+                    if compatible!=rows.len(){std::process::exit(2);}
+                    return;
+                }
+                Err(e)=>{eprintln!("FAUNA_LOCAL_CATALOG_REFUSED {e}");std::process::exit(1);}
+            }
+        }
+        #[cfg(not(feature="qa-small-fauna-local-catalog"))]
+        {eprintln!("FAUNA_LOCAL_CATALOG_REFUSED recurso desabilitado");std::process::exit(1);}
+    }
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") || cfg!(feature="qa-camaras") || cfg!(feature="qa-cidade-ancestral") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
