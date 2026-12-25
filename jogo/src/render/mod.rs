@@ -2352,12 +2352,14 @@ impl Gfx {
 mod chiseled_bookshelf_app;
 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
 pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
-#[cfg(all(test,feature="qa-composter-app"))]
+#[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
 mod composter_app;
+#[cfg(feature="qa-composter-runtime")]
+pub use composter_app::composter_runtime_process_probe;
 struct App {
-    #[cfg(all(test,feature="qa-composter-app"))]
+    #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     composter_test_root:Option<std::path::PathBuf>,
-    #[cfg(all(test,feature="qa-composter-clock"))]
+    #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
     composter_clock_state:Option<crate::composter_clock::State>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
@@ -2755,9 +2757,14 @@ impl App {
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         let mut app = Self {
-            #[cfg(all(test,feature="qa-composter-app"))]
-            composter_test_root:None,
-            #[cfg(all(test,feature="qa-composter-clock"))]
+            #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
+            composter_test_root:{
+                #[cfg(feature="qa-composter-runtime")]
+                {crate::composter_runtime::root().map(Path::to_path_buf)}
+                #[cfg(not(feature="qa-composter-runtime"))]
+                {None}
+            },
+            #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
             composter_clock_state:None,
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             shelf_test_root:{
@@ -5138,7 +5145,7 @@ impl App {
     }
 
     fn break_tick(&mut self, dt: f32) {
-        #[cfg(all(test,feature="qa-composter-app"))]
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         if self.world.qa_composter.is_some(){return;}
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){return;}
@@ -6039,7 +6046,7 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
-        #[cfg(all(test,feature="qa-composter-app"))]
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         if self.world.qa_composter.is_some(){self.composter_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){self.shelf_use(initial_click);return;}
@@ -10366,6 +10373,8 @@ impl App {
     fn swap_to_dimension(&mut self, target: Dimension) {
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
+        #[cfg(feature="qa-composter-runtime")]
+        if crate::composter_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){return;} // private Overworld room
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -10452,6 +10461,8 @@ impl App {
     fn travel_through_portal(&mut self) {
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active(){return;}
+        #[cfg(feature="qa-composter-runtime")]
+        if crate::composter_runtime::active(){return;}
         #[cfg(feature="qa-feather-runtime-room")]
         if self.feather_room_active{return;}
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -11208,6 +11219,8 @@ impl App {
     ) -> bool {
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
+        #[cfg(feature="qa-composter-runtime")]
+        if crate::composter_runtime::active()&&(self.world.qa_composter.is_none()||self.composter_clock_state.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
             self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);return false;
@@ -11521,7 +11534,7 @@ impl App {
             })();
             return match result{Ok(())=>true,Err(e)=>{self.show_error("QA ESTANTE",e,ShellScreen::Paused);false}};
         }
-        #[cfg(all(test,feature="qa-composter-app"))]
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         if let Some(rack)=self.world.qa_composter.as_ref(){
             let result=(||->Result<(),String>{
                 let root=self.composter_test_root.as_ref().ok_or("missing CPS1 root")?;
@@ -11719,6 +11732,8 @@ impl App {
         if recovery_marker{return Err("Mundo de bússola exige executável QA".into());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,path)){return Err("mundo fora da Estante QA".into());}
+        #[cfg(feature="qa-composter-runtime")]
+        if crate::composter_runtime::active()&&!self.composter_test_root.as_ref().is_some_and(|r|crate::composter_clock::matches(r,path)){return Err("mundo fora da Compoteira QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -11785,17 +11800,17 @@ impl App {
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
-        #[cfg(all(test,feature="qa-composter-clock"))]
+        #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         let mut loaded_composter_clock=None;
-        #[cfg(all(test,feature="qa-composter-clock"))]
+        #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         let compost_clock_loaded=self.composter_test_root.as_ref().filter(|root|crate::composter_clock::matches(root,path))
             .map(|root|crate::composter_clock::open(root,path).map(|(_,mut g,r,s)|{g.world.qa_composter=Some(r);loaded_composter_clock=Some(s);(None,None,g)}));
-        #[cfg(not(all(test,feature="qa-composter-clock")))]
+        #[cfg(not(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime")))]
         let compost_clock_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
-        #[cfg(all(test,feature="qa-composter-app"))]
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         let compost_loaded=self.composter_test_root.as_ref().filter(|root|crate::composter_rack::matches(root,path))
             .map(|root|crate::composter_rack::open(root,path).map(|(_,mut g,r)|{g.world.qa_composter=Some(r);(None,None,g)}));
-        #[cfg(not(all(test,feature="qa-composter-app")))]
+        #[cfg(not(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime")))]
         let compost_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         if (compost_loaded.is_some()||compost_clock_loaded.is_some())&&(shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("mixed CPS1 scope".into());}
         let loaded=if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
@@ -11940,7 +11955,7 @@ impl App {
                 {self.feather_room_active=feather_room;self.feather_room_runtime=Default::default();}
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
-                #[cfg(all(test,feature="qa-composter-clock"))]
+                #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
                 {self.composter_clock_state=loaded_composter_clock;}
                 self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
                 self.base_seed = loaded.base_seed;
@@ -13446,7 +13461,7 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
-            #[cfg(all(test,feature="qa-composter-app"))]
+            #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some(){
                 #[cfg(feature="qa-composter-clock")]
                 if self.composter_clock_state.is_none(){self.composter_tick();}
@@ -13458,7 +13473,7 @@ impl App {
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active { self.tick_livestock_births(); }
         }
-        #[cfg(all(test,feature="qa-composter-clock"))]
+        #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some()&&self.composter_clock_state.is_some(){self.composter_clock_frame(dt);}
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);

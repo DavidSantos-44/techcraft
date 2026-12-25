@@ -1017,6 +1017,8 @@ pub fn atlas_layers()->u32{
     if crate::recovery_qa::active(){extra+=crate::recovery_qa::ATLAS_EXTRA;}
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     {extra+=crate::chiseled_bookshelf_runtime::extra_layers();}
+    #[cfg(feature="qa-composter-runtime")]
+    {extra+=crate::composter_runtime::extra_layers();}
     ATLAS_LAYERS+extra
 }
 
@@ -7490,6 +7492,8 @@ pub fn generate_atlas() -> Vec<u8> {
     if crate::recovery_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     crate::chiseled_bookshelf_runtime::append_layers(&mut out);
+    #[cfg(feature="qa-composter-runtime")]
+    crate::composter_runtime::append_layers(&mut out);
     debug_assert_eq!(out.len(), (atlas_layers() * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

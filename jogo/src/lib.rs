@@ -329,3 +329,6 @@ pub mod composter_shape;
 
 #[cfg(feature="qa-composter-clock")]
 pub mod composter_clock;
+
+#[cfg(feature="qa-composter-runtime")]
+pub mod composter_runtime;

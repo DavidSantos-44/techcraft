@@ -37,7 +37,7 @@ pub fn raycast_selection(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) 
 fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoor: bool) -> Option<RayHit> {
     let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
-        #[cfg(all(test,feature="qa-composter-shape"))]
+        #[cfg(any(all(test,feature="qa-composter-shape"),feature="qa-composter-runtime"))]
         if id==crate::block::COMPOSTER {
             if let Some(level)=world.qa_composter.as_ref().and_then(|r|r.analog(world,cell)){
                 let (distance,face)=crate::composter_shape::selection_ray(cell,level,origin,dir,max_dist)?;

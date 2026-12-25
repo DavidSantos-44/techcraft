@@ -140,3 +140,61 @@ fn composter_actual_app_cps2_partial_tick_rng_reopen(){
     std::fs::write(root.join("qa-compoteira-tempo-root.txt"),b"invalid").unwrap();assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),original);
     println!("COMPOSTER_ACTUAL_CPS2_OK cps1_isolated=1 actual_half_tick_reopen=1 paused_no_advance=1 ticks_after_reopen=20 rng_draws=12 first_no_draw=1 level7_no_draw=1 extraction_draws5=1 probabilistic_seed_exact=1 drop_unique=1 reopens=2 signed_refused=1");
 }
+
+#[cfg(feature="qa-composter-runtime")]
+pub fn composter_runtime_process_probe()->Result<(),String>{
+    use crate::{composter_clock as clock,composter_runtime as runtime,block::{COMPOSTER,comparator_state},item::{ITEM_BONE_MEAL,ITEM_PUMPKIN_PIE}};
+    let root=runtime::root().ok_or("missing P root")?;
+    let proof=root.join("qa-compoteira-process-proof.txt");
+    if !proof.symlink_metadata().is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink())||std::fs::read(proof).ok().as_deref()!=Some(b"TECHCRAFT COMPOSTER DISPOSABLE PROCESS PROOF 1\n"){return Err("missing disposable process marker".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-proof-audio.cfg"))));
+    let path=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");
+    let open=|a:&mut App|->Result<(),String>{
+        a.refresh_worlds();let e=a.worlds.iter().find(|e|e.slug=="qa-compoteira-tempo").cloned().ok_or("P room missing")?;
+        a.start_loading("Abrir Compoteira QA",PendingAction::Open(e));for _ in 0..8{a.shell_after_draw();}
+        if a.screen!=ShellScreen::Playing||a.world.qa_composter.is_none(){return Err(format!("P open failed: {}",a.error_message));}
+        a.grabbed=true;a.eco=None;Ok(())
+    };
+    open(&mut a)?;
+    let p=IVec3::new(5,150,8);let q=IVec3::new(10,150,8);let ca=p+IVec3::new(1,0,0);
+    let rack=|a:&App,i|a.world.qa_composter.as_ref().and_then(|r|r.analog(&a.world,i));
+    if rack(&a,p)!=Some(0)||rack(&a,q)!=Some(0)||a.composter_clock_state!=Some(clock::State::default())||a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=32{return Err("nonpristine P scene".into());}
+    let click=|a:&mut App,pos:IVec3|->Result<(),String>{
+        a.player.pos=Vec3::new(pos.x as f32+0.5,150.,5.5);
+        let d=Vec3::new(pos.x as f32+0.5,pos.y as f32+0.6,pos.z as f32)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        if !raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).is_some_and(|h|h.block==pos&&h.id==COMPOSTER){return Err("P ray refused".into());}
+        a.use_right(true);Ok(())
+    };
+    let mesh=|a:&App|->Result<crate::meshing::Mesh,String>{
+        let cp=crate::chunk::ChunkPos::from_world(p.x,p.z);
+        let ch=a.world.chunk(cp).ok_or("P mesh chunk missing")?;
+        let snapshot=crate::meshing::ChunkSnapshot::capture_world(ch,&a.world,None);
+        let mut meshes=crate::meshing::mesh_snapshot_sections_with_models(&snapshot,&a.world.registry,Some(&runtime::data().ok_or("P models missing")?.models));
+        Ok(std::mem::take(&mut meshes[(p.y/crate::chunk::SECTION_HEIGHT)as usize]))
+    };
+    runtime::check_runtime()?;
+    let mut atlas=crate::texture::generate_atlas();let stride=(crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize;
+    let extra=runtime::extra_layers();let base=crate::texture::atlas_layers()-extra;
+    if atlas.len()!=crate::texture::atlas_layers()as usize*stride{return Err("P atlas size mismatch".into());}
+    let tail=atlas[base as usize*stride..].to_vec();let _=crate::texpack::apply_to_atlas(&mut atlas);
+    if atlas[base as usize*stride..]!=tail{return Err("P local atlas tail changed".into());}
+    let empty_mesh=mesh(&a)?;
+    a.survival.inventory.set_selected(0);for level in 1..=7{click(&mut a,p)?;if rack(&a,p)!=Some(level){return Err("P level mismatch".into());}}
+    if a.survival.inventory.count_item(ITEM_PUMPKIN_PIE)!=25||rack(&a,q)!=Some(0){return Err("P debit/cell mismatch".into());}
+    let fill_mesh=mesh(&a)?;if fill_mesh==empty_mesh{return Err("P fill mesh unchanged".into());}
+    a.update(0.025);if !a.save_game(){return Err(a.error_message.clone());}
+    a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-proof-audio.cfg"))));open(&mut a)?;if a.composter_clock_state.is_none_or(|s|s.draws()!=6||s.phase()!=f64::from(0.025f32)){return Err("P reopen clock mismatch".into());}
+    a.update(0.025);for _ in 0..19{a.update(0.05);}
+    for _ in 0..6{a.redstone.tick_for_containers(&mut a.world,0.05,&a.furnaces,&a.chests,&a.items);}
+    if rack(&a,p)!=Some(8)||comparator_state(a.world.get_block(ca)).is_none_or(|s|s.output!=8){return Err("P maturity/comparator mismatch".into());}
+    let ready_mesh=mesh(&a)?;if ready_mesh==fill_mesh{return Err("P ready mesh unchanged".into());}
+    a.survival.inventory.set_selected(3);click(&mut a,p)?;click(&mut a,p)?;
+    if rack(&a,p)!=Some(0)||a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count()!=1{return Err("P extraction mismatch".into());}
+    if !a.save_game(){return Err(a.error_message.clone());}
+    a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("composter-proof-audio.cfg"))));open(&mut a)?;
+    if rack(&a,p)!=Some(0)||a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count()!=1||a.composter_clock_state.is_none_or(|s|s.draws()!=11){return Err("P final reopen mismatch".into());}
+    let after=std::fs::read(&path).map_err(|e|e.to_string())?;
+    if save::game_from_bytes(&after).is_ok(){return Err("P ordinary reader unexpectedly accepted".into());}
+    println!("COMPOSTER_RUNTIME_PROCESS_OK actual_exe=1 rays=9 half_tick_reopened=1 two_reopens=1 levels=9 model_transitions=2 atlas_tail_exact=1 cmp8=1 unique_drop=1 ordinary_refused=1 rng11=1");Ok(())
+}

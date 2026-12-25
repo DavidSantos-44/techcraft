@@ -8,6 +8,7 @@ pub struct Catalog {geometries:Vec<Vec<BakedQuad>>,textures:Vec<(String,Image)>,
 impl Catalog{
     pub fn quads(&self,level:u8)->Option<&[BakedQuad]>{self.geometries.get(level as usize).map(Vec::as_slice)}
     pub fn texture_count(&self)->usize{self.textures.len()}
+    pub fn base_layers(&self)->u32{self.base_layers}
     pub fn append_atlas(&self,base:&[u8])->Option<Vec<u8>>{
         let stride=(TILE_SIZE*TILE_SIZE*4)as usize;if base.len()!=self.base_layers as usize*stride{return None;}
         let mut result=base.to_vec();for(_,img)in &self.textures{let i=img.scaled_nearest(TILE_SIZE,TILE_SIZE);if i.rgba.len()!=stride{return None;}result.extend_from_slice(&i.rgba);}Some(result)

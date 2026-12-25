@@ -3501,6 +3501,8 @@ static GLOBAL: OnceLock<Option<VanillaData>> = OnceLock::new();
 /// na abertura (antes do primeiro frame) para o custo ficar fora do
 /// jogo; depois é só consulta.
 pub fn global() -> Option<&'static VanillaData> {
+    #[cfg(feature="qa-composter-runtime")]
+    if let Some(data)=crate::composter_runtime::data(){return Some(data);}
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     if let Some(data)=crate::chiseled_bookshelf_runtime::data(){return Some(data);}
     #[cfg(feature="qa-stonecutter-runtime")]

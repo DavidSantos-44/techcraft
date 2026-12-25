@@ -73,7 +73,7 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
-    #[cfg(all(test,feature="qa-composter-app"))]
+    #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     pub(crate) qa_composter:Option<crate::composter_rack::Rack>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     pub(crate) qa_shelf:Option<crate::chiseled_bookshelf_app_carrier::State>,
@@ -176,7 +176,7 @@ impl World {
     /// Mundo de uma dimensão, com a seed derivada da seed base.
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
-            #[cfg(all(test,feature="qa-composter-app"))]
+            #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             qa_composter:None,
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             qa_shelf:None,
@@ -1748,7 +1748,7 @@ impl World {
         if !self.registry.get(id).solid {
             return Vec::new();
         }
-        #[cfg(all(test,feature="qa-composter-shape"))]
+        #[cfg(any(all(test,feature="qa-composter-shape"),feature="qa-composter-runtime"))]
         if id==crate::block::COMPOSTER&&self.qa_composter.as_ref().and_then(|r|r.analog(self,p)).is_some(){return crate::composter_shape::collision(p).to_vec();}
         if id==crate::block::HONEY_BLOCK{return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver

@@ -1,0 +1,57 @@
+name: G43 dedicated P composter runtime process
+on:
+  push:
+    branches: ['dot/qa-g43-composter-runtime']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native P scope and 22 composter tests
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-runtime --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P=1 bytes_unchanged=1','COMPOSTER_RUNTIME_STAGE_OK create_once=1 two_cells=1 ordinary_refused=1 budget_reject3=1 inactive_normal=1','COMPOSTER_ACTUAL_CPS2_OK cps1_isolated=1 actual_half_tick_reopen=1 paused_no_advance=1 ticks_after_reopen=20 rng_draws=12','COMPOSTER_ACTUAL_MESH_OK levels=9 rendered_faces=53','COMPOSTER_ACTUAL_RAY_SHAPE_OK outline_distances=9 collision_constant=9','COMPOSTER_CPS1_NATIVE_OK reopens=2 inventory_exact=1 drops=1 native_exact=1','test result: ok. 22 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "missing P proof $m"}}
+      - name: Feature-off and G42 identities
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $rows=@(cargo test --locked --no-default-features --lib g43_seven_manifest_composter_scope -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'exclusive_P=0 bytes_unchanged=1')){throw 'P leaks to normal'}
+          cargo test --locked --no-default-features --lib g42_six_executable_manifest_distinct_profiles -- --nocapture
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo check --locked --no-default-features --lib
+      - name: Real P executable and stage, synthetic authorized local archive
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo build --locked --no-default-features --features qa-composter-runtime --bin jogo-voxel-david --example qa_composter_stage
+          if($LASTEXITCODE -ne 0){throw 'P build failed'}
+          $suffix=if($IsWindows){'.exe'}else{''}
+          $exe=(Resolve-Path ("target/debug/jogo-voxel-david"+$suffix)).Path;$stage=(Resolve-Path ("target/debug/examples/qa_composter_stage"+$suffix)).Path
+          $rows=@(python ../qa-trabalho/integracao/composter_g43_process.py $exe $stage 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_RUNTIME_PROCESS_OK actual_exe=1 rays=9 half_tick_reopened=1 two_reopens=1 levels=9 model_transitions=2 atlas_tail_exact=1 cmp8=1 unique_drop=1 ordinary_refused=1 rng11=1') -or -not($rows -cmatch 'COMPOSTER_P_REAL_PROCESS_GATE_OK checks=1 invalid_refused=7 replay_refused=1 native_cps2=1 synthetic_only=1 no_assets_packaged=1')){throw 'P real process failed'}
+      - name: Actual Windows PowerShell 5.1 launcher and first frame
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe=(Resolve-Path jogo/target/debug/jogo-voxel-david.exe).Path;$stage=(Resolve-Path jogo/target/debug/examples/qa_composter_stage.exe).Path
+          $rows=@(& ./qa-trabalho/integracao/composter_g43_windows_launcher.ps1 -Exe $exe -Stage $stage -Workspace $pwd.Path 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_P_WINDOWS_LAUNCHER_OK mode=P powershell51=1 local_pin=1 check_world_exact=1 first_frame=1 synthetic_only=1')){throw 'P launcher or first-frame proof failed'}

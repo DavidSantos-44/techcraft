@@ -67,6 +67,13 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-composter-runtime")]
+    if let Err(reason)=jogo_voxel::composter_runtime::initialize_runtime(){eprintln!("COMPOSTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+    #[cfg(feature="qa-composter-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-composter-probe"{
+        if let Err(reason)=jogo_voxel::render::composter_runtime_process_probe(){eprintln!("COMPOSTER_PROCESS_REFUSED {reason}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     if let Err(reason)=jogo_voxel::chiseled_bookshelf_runtime::initialize_runtime(){eprintln!("SHELF_RUNTIME_REFUSED {reason}");std::process::exit(1);}
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -136,6 +143,12 @@ fn main() {
             assert_eq!(reg.get(jogo_voxel::recovery_qa::COMPASS).is_some(),active);
             assert_eq!(reg.get(jogo_voxel::recovery_qa::ECHO).is_some(),active);
             println!("RECOVERY_RUNTIME_ROOT_OK active={} item={} echo={} base={} layers={}",u8::from(active),u8::from(active),u8::from(active),jogo_voxel::texture::ATLAS_LAYERS,jogo_voxel::texture::atlas_layers());
+        }
+        #[cfg(feature="qa-composter-runtime")]
+        if jogo_voxel::composter_runtime::active(){
+            if let Err(e)=jogo_voxel::composter_runtime::check_runtime(){eprintln!("COMPOSTER_RUNTIME_REFUSED {e}");std::process::exit(1);}
+            println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),binding.root().display());
+            return;
         }
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if jogo_voxel::chiseled_bookshelf_runtime::active(){

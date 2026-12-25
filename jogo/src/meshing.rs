@@ -400,7 +400,7 @@ pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(all(test,feature="qa-composter-mesh"))] None)
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] None)
 }
 
 /// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
@@ -426,7 +426,7 @@ pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(all(test,feature="qa-composter-mesh"))] None)
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] None)
 }
 
 /// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
@@ -459,7 +459,7 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
     (0..SECTIONS_PER_CHUNK)
         .map(|section| {
             let y0 = section as i32 * SECTION_HEIGHT;
-            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(all(test,feature="qa-composter-mesh"))] None)
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] None)
         })
         .collect()
 }
@@ -528,7 +528,7 @@ pub struct ChunkSnapshot {
     /// Estado do cobre do chunk (cera/oxidação da porta/alçapão;
     /// local, ordenado p/ busca), no padrão das velas.
     cobre_estados: Vec<([i32; 3], u8)>,
-    #[cfg(all(test,feature="qa-composter-mesh"))]
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
     composter_levels:Option<Vec<([i32;3],u8)>>,
 }
 
@@ -633,7 +633,7 @@ impl ChunkSnapshot {
         self.lit_furnaces.clear();
         self.lit_furnaces.extend_from_slice(world.lit_furnace_cells(self.pos));
         self.cobre_estados = crate::cobre::estados_do_chunk(world, self.pos);
-        #[cfg(all(test,feature="qa-composter-mesh"))]
+        #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
         {self.composter_levels=world.qa_composter.as_ref().map(|r|r.mesh_cells(world,self.pos));}
         self.candle_colors.clear();
         if !world.candle_colors().is_empty() {
@@ -670,7 +670,7 @@ impl ChunkSnapshot {
             open_barrel: None,
             candle_colors: Vec::new(),
             cobre_estados: Vec::new(),
-            #[cfg(all(test,feature="qa-composter-mesh"))]
+            #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
             composter_levels:None,
         };
         // Interior: cada linha (y, z) do chunk é contígua nos dois
@@ -773,7 +773,7 @@ pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh
         WORLD_HEIGHT,
         &TintCache::new(snapshot.tint_seed, snapshot.pos),
         global_models(),
-        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(all(test,feature="qa-composter-mesh"))] snapshot.composter_levels.as_deref(),
+        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref(),
     )
 }
 
@@ -792,7 +792,7 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
                 y0 + SECTION_HEIGHT,
                 &tint,
                 global_models(),
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(all(test,feature="qa-composter-mesh"))] snapshot.composter_levels.as_deref(),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref(),
             )
         })
         .collect()
@@ -850,7 +850,7 @@ pub(crate) fn qa_mesh_snapshot_sections_bitset(snapshot:&ChunkSnapshot,registry:
     let meshes=(0..SECTIONS_PER_CHUNK).map(|section|{
         let y0=section as i32*SECTION_HEIGHT;
         mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
-            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados, #[cfg(all(test,feature="qa-composter-mesh"))] snapshot.composter_levels.as_deref())
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref())
     }).collect();
     (meshes,(tint.qa_bitset_dense.get(),tint.qa_bitset_build.get(),tint.qa_bitset_scans.get(),tint.qa_bitset_candidates.get()))
 }
@@ -860,7 +860,7 @@ pub(crate) fn mesh_snapshot_sections_bitset_runtime(snapshot:&ChunkSnapshot,regi
     (0..SECTIONS_PER_CHUNK).map(|section|{
         let y0=section as i32*SECTION_HEIGHT;
         mesh_impl(snapshot.pos,registry,&|c|snapshot.get(c),&|c|snapshot.light(c),y0,y0+SECTION_HEIGHT,&tint,
-            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados, #[cfg(all(test,feature="qa-composter-mesh"))] snapshot.composter_levels.as_deref())
+            global_models(),Some(&snapshot.summaries),snapshot.river_columns.as_deref(),&snapshot.lit_furnaces,snapshot.open_barrel,&snapshot.candle_colors,&snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref())
     }).collect()
 }
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
@@ -879,7 +879,7 @@ pub(crate) fn mesh_inventory_block(id: BlockId, registry: &BlockRegistry) -> Mes
     let pos = ChunkPos::new(0, 0);
     let get = |p| if p == POS { id } else { BlockId::AIR };
     let mut mesh = mesh_impl(pos, registry, &get, &|_| (15,0), 1, 2,
-        &TintCache::new(None, pos), None, None, None, &[], None, &[], &[], #[cfg(all(test,feature="qa-composter-mesh"))] None);
+        &TintCache::new(None, pos), None, None, None, &[], None, &[], &[], #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] None);
     for v in mesh.vertices.iter_mut().chain(mesh.transparent_vertices.iter_mut()) {
         v.position[1] -= POS[1] as f32;
     }
@@ -910,7 +910,7 @@ pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(all(test,feature="qa-composter-mesh"))] None)
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[], None, &[], &[], #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] None)
 }
 
 /// Como `mesh_snapshot_sections`, com modelos explícitos (bench
@@ -933,7 +933,7 @@ pub fn mesh_snapshot_sections_with_models(
                 y0 + SECTION_HEIGHT,
                 &tint,
                 models,
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(all(test,feature="qa-composter-mesh"))] snapshot.composter_levels.as_deref(),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel, &snapshot.candle_colors, &snapshot.cobre_estados, #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] snapshot.composter_levels.as_deref(),
             )
         })
         .collect()
@@ -1008,7 +1008,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     open_barrel: Option<[i32;3]>,
     candle_colors: &[([i32; 3], u8)],
     cobre_estados: &[([i32; 3], u8)],
-    #[cfg(all(test,feature="qa-composter-mesh"))] composter_levels:Option<&[([i32;3],u8)]>,
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))] composter_levels:Option<&[([i32;3],u8)]>,
 ) -> Mesh {
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
@@ -1289,7 +1289,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     continue;
                 }
                 if let Some(quads) = models.and_then(|m| {
-                    #[cfg(all(test,feature="qa-composter-mesh"))]
+                    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
                     if id==crate::block::COMPOSTER {
                         if let Some(rows)=composter_levels {
                             let level=rows.binary_search_by_key(&[x,y,z],|r|r.0).ok().map_or(0,|i|rows[i].1);

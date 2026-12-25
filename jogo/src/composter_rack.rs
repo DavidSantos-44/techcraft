@@ -74,7 +74,7 @@ impl Rack{
         }
         Some(out)
     }
-    #[cfg(all(test,feature="qa-composter-mesh"))]
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
     pub(crate) fn mesh_cells(&self,w:&World,c:crate::chunk::ChunkPos)->Vec<([i32;3],u8)>{
         let (x,z)=c.origin();
         let lo=(x,i32::MIN,i32::MIN);let hi=(x+crate::chunk::CHUNK_SIZE,i32::MIN,i32::MIN);
