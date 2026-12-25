@@ -79,6 +79,7 @@ qa-composter-runtime = ["qa-composter-clock","qa-composter-shape","qa-composter-
 qa-composter-lifecycle = ["qa-composter-runtime"]
 qa-composter-hopper-core = ["qa-composter-rack"]
 qa-composter-hopper-carrier = ["qa-composter-hopper-core","qa-composter-clock"]
+qa-composter-hopper-app = ["qa-composter-hopper-carrier"]
 qa-composter-shape = ["qa-composter-app"]
 qa-composter-mesh = ["qa-composter-app","qa-composter-local-catalog","qa-mesh-sections"]
 qa-connectivity-map-retention = []

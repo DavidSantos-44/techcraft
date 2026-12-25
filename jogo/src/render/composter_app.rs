@@ -5,6 +5,8 @@ use crate::{composter::{PlayerUse,ManualExtract,ExtractRolls},composter_rack as 
 impl App{
     fn composter_scope(&self)->bool{
         self.current_world.as_ref().is_some_and(|e|self.composter_test_root.as_ref().is_some_and(|r|{
+            #[cfg(all(test,feature="qa-composter-hopper-app"))]
+            if self.composter_hopper_active{return save::composter_hopper_profile::matches(r,&e.save_path);}
             #[cfg(feature="qa-composter-clock")]
             if self.composter_clock_state.is_some(){return crate::composter_clock::matches(r,&e.save_path);}
             qa::matches(r,&e.save_path)
@@ -52,8 +54,28 @@ impl App{
     #[cfg(feature="qa-composter-clock")]
     pub(super) fn composter_clock_frame(&mut self,dt:f32){
         if !self.composter_scope(){return;}
+        #[cfg(all(test,feature="qa-composter-hopper-app"))]
+        if self.composter_hopper_active&&(!save::composter_hopper_profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items)
+            ||self.composter_clock_state.is_none_or(|s|!s.can_draw(2))){return;}
         let Some(n)=self.composter_clock_state.as_mut().and_then(|s|s.advance(dt))else{return;};
-        for _ in 0..n{self.composter_tick();}
+        for _ in 0..n{
+            self.composter_tick();
+            #[cfg(all(test,feature="qa-composter-hopper-app"))]
+            if self.composter_hopper_active{self.composter_hopper_tick();}
+        }
+    }
+    #[cfg(all(test,feature="qa-composter-hopper-app"))]
+    fn composter_hopper_tick(&mut self){
+        use crate::{composter_hopper as h,save::composter_hopper_profile as profile};
+        if !self.composter_scope()||!profile::live_allowed(&self.world,&self.tech,&self.chests,&self.items){return;}
+        let Some(mut rack)=self.world.qa_composter.take()else{return;};
+        let Some(mut state)=self.composter_clock_state else{self.world.qa_composter=Some(rack);return;};
+        let old=rack.analog(&self.world,profile::COMPOST);
+        let input=h::tick_in(&mut rack,&self.world,profile::HOPPERS[1],self.tech.kinetic.nodes.get_mut(&profile::HOPPERS[1]).unwrap(),self.chests.get_mut(&profile::CHESTS[1]).unwrap(),&self.items,||state.uniform());
+        let output=h::tick_out(&mut rack,&self.world,profile::HOPPERS[0],self.tech.kinetic.nodes.get_mut(&profile::HOPPERS[0]).unwrap(),self.chests.get_mut(&profile::CHESTS[0]).unwrap(),&self.items);
+        let new=rack.analog(&self.world,profile::COMPOST);self.world.qa_composter=Some(rack);self.composter_clock_state=Some(state);
+        if old!=new{self.redstone.notify_furnace_inventory(&self.world,profile::COMPOST);self.world.notify_observer_sensor(profile::COMPOST);}
+        for (i,r) in [(1,input),(0,output)]{if r.is_some_and(|r|r.pushed||r.pulled){self.redstone.notify_chest_inventory(&self.world,profile::CHESTS[i]);self.redstone.notify_chest_inventory(&self.world,profile::HOPPERS[i]);}}
     }
     pub(super) fn composter_tick(&mut self){
         if !self.composter_scope(){return;}
@@ -284,4 +306,57 @@ impl App{
         self.world.qa_composter=Some(rack);self.composter_mining_reset();
         if broken{self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);self.redstone.notify_furnace_inventory(&self.world,p);self.fluids.notify(p);}
     }
+}
+
+#[cfg(feature="qa-composter-hopper-app")]
+#[test]fn composter_hopper_actual_app_cps3_two_native_timers(){
+    use crate::{save::composter_hopper_profile as profile,composter_clock as clock,block::{AIR,COMPOSTER,HOPPER,CHEST,STONE,LEVER_ON},item::{ITEM_PUMPKIN_PIE,ITEM_BONE_MEAL,ITEM_SEEDS,ITEM_STONE},save::{SaveExtras,PlayerSave}};
+    let root=std::env::temp_dir().join(format!("tc-cps3-app-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());let dir=root.join("mundos/qa-compoteira-funis");std::fs::create_dir_all(&dir).unwrap();
+    let marker=root.join("qa-compoteira-funis-root.txt");std::fs::write(&marker,profile::ROOT).unwrap();std::fs::write(dir.join("qa-compoteira-funis-world.txt"),profile::ROOM).unwrap();
+    let path=dir.join("mundo.dvxl");let mut world=World::new(qa::SEED);
+    for x in 2..=9{for z in 2..=9{for y in 147..=154{world.set_block_quiet(IVec3::new(x,y,z),if y==147{STONE}else{AIR});}}}
+    world.set_block_quiet(profile::COMPOST,COMPOSTER);let mut tech=TechState::new();let mut chests=HashMap::new();
+    for p in profile::HOPPERS{world.set_block_quiet(p,HOPPER);tech.ensure_kinetic(p);}
+    for p in profile::CHESTS{world.set_block_quiet(p,CHEST);chests.insert(p,crate::storage::ChestState::new());}
+    let items=ItemRegistry::new();let in_h=profile::HOPPERS[1];let out_h=profile::HOPPERS[0];
+    let source=profile::CHESTS[1];let sink=profile::CHESTS[0];
+    tech.kinetic.nodes.get_mut(&in_h).unwrap().store_hopper_slots_qa([None,None,Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7)),None,Some(ItemStack::new(&items,ITEM_STONE,5))]);
+    chests.get_mut(&source).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,2));
+    let lever=in_h+IVec3::new(1,0,0);world.set_block_quiet(lever,LEVER_ON);
+    let sv=SurvivalState::new();let spawn=Vec3::new(3.5,148.,3.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let native=save::game_to_bytes_dimensions(qa::SEED,&world,Some(&player),&extras,&[]);
+    profile::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default(),&tech,&items).unwrap();
+    let entry=crate::shell::WorldEntry{name:"QA funis".into(),slug:"qa-compoteira-funis".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=App::build(AudioEngine::silent_for_test);a.composter_test_root=Some(root.clone());a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
+    let level=|a:&App|a.world.qa_composter.as_ref().unwrap().analog(&a.world,profile::COMPOST).unwrap();
+    let mut a=open();assert!(a.composter_hopper_active);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[2].unwrap().count,7);
+    a.update(0.05);assert_eq!(level(&a),0);assert_eq!(a.chests[&source].slots[0].unwrap().count,2);
+    a.world.set_block_quiet(lever,AIR);
+    let unrelated:HashMap<_,_>=a.chests.iter().filter(|(p,_)|!profile::CHESTS.contains(p)).map(|(p,c)|(*p,c.clone())).collect();
+    assert!(!unrelated.is_empty(),"App materializes independent native chests");
+    assert!(profile::live_allowed(&a.world,&a.tech,&a.chests,&a.items));
+    a.update(0.025);assert_eq!(level(&a),0);assert_eq!(a.composter_clock_state.unwrap().phase(),f64::from(0.025f32));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();a.screen=ShellScreen::Paused;a.update(0.05);assert_eq!(level(&a),0);a.screen=ShellScreen::Playing;
+    a.update(0.025);assert_eq!(level(&a),1);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,8);assert_eq!(a.chests[&source].slots[0].unwrap().count,1);
+    // If common tech ticks these two nodes a second time, cooldown/slot
+    // count changes immediately; native scheduler is explicitly bypassed.
+    for _ in 0..7{a.update(0.05);}assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,1);assert_eq!(level(&a),1);
+    a.update(0.05);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_cooldown,8);assert!(a.chests[&source].is_empty());assert_eq!(a.composter_clock_state.unwrap().draws(),1);
+    // Finish via actual update; it spends remaining seeds and seven pies,
+    // then automatic output resets only once and enters the bottom hopper.
+    for _ in 0..180{a.update(0.05);if a.tech.kinetic.nodes[&out_h].hopper_slots_qa().iter().flatten().any(|s|s.item==ITEM_BONE_MEAL){break;}}
+    assert_eq!(level(&a),0);assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_buffer.unwrap().item,ITEM_BONE_MEAL);assert!(a.chests[&sink].is_empty());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_cooldown,8);assert_eq!(a.tech.kinetic.nodes[&out_h].hopper_buffer.unwrap().item,ITEM_BONE_MEAL);
+    for _ in 0..8{a.update(0.05);}assert_eq!(a.chests[&sink].slots[0],Some(ItemStack::new(&items,ITEM_BONE_MEAL,1)));
+    for _ in 0..16{a.update(0.05);}assert_eq!(a.chests[&sink].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
+    assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[4].unwrap().count,5);assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.chests[&sink].slots[0].unwrap().count,1);for (p,c) in unrelated{assert_eq!(a.chests.get(&p),Some(&c));}let old=std::fs::read(&path).unwrap();let snapshot=a.tech.clone();
+    std::fs::write(&marker,b"invalid").unwrap();a.update(0.05);assert_eq!(a.tech,snapshot);assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),old);
+    let blank=App::build(AudioEngine::silent_for_test);assert!(!blank.composter_hopper_active);
+    println!("COMPOSTER_CPS3_APP_OK powered_hold=1 exact8=1 double_tick_refused=1 half_tick_reopen=1 paused_hold=1 source_empty=1 output_transit=1 delivery_once=1 reopens=3 marker_invalid_freeze=1 old_file_intact=1 normal_off=1");
 }

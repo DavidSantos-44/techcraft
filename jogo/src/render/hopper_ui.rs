@@ -185,6 +185,11 @@ mod tests {
 
 impl App {
     pub(super) fn tick_scoped_tech(&mut self,dt:f32)->Vec<IVec3>{
+            // Only the signed CPS3 test owns these two nodes. Never tick
+            // ordinary single-slot tech a second time, even if the room
+            // marker or block is invalidated mid-session.
+            #[cfg(all(test,feature="qa-composter-hopper-app"))]
+            if self.composter_hopper_active&&self.world.qa_composter.is_some(){return Vec::new();}
             let mut tech = std::mem::replace(&mut self.tech, TechState::new());
             let report = if let Some(session)=&mut self.shulker_session {
                 tech.tick_shulker_qa(&mut self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,

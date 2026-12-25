@@ -11,13 +11,19 @@ const MAX:usize=128*1024*1024+4096*14+1024;
 pub const COMPOST:IVec3=IVec3::new(5,150,5);
 pub const HOPPERS:[IVec3;2]=[IVec3::new(5,149,5),IVec3::new(5,151,5)];
 pub const CHESTS:[IVec3;2]=[IVec3::new(5,148,5),IVec3::new(5,152,5)];
+pub(crate) fn live_allowed(w:&crate::world::World,tech:&TechState,chests:&std::collections::HashMap<IVec3,crate::storage::ChestState>,items:&ItemRegistry)->bool{
+    w.seed==crate::composter_rack::SEED&&w.dimension==crate::dimension::Dimension::Overworld
+    &&w.is_resident(COMPOST)&&w.get_block(COMPOST)==COMPOSTER
+    &&HOPPERS.iter().all(|p|w.is_resident(*p)&&w.get_block(*p)==HOPPER
+        &&tech.kinetic.nodes.get(p).is_some_and(|n|composter_hopper::valid_node(n,items)))
+    &&CHESTS.iter().all(|p|w.is_resident(*p)&&w.get_block(*p)==CHEST
+        &&chests.get(p).is_some_and(|c|c.slots.iter().flatten().all(|&s|crate::item::persistable_stack(s,items))))
+    // Other ordinary native chests can be materialized by the App
+    // on load. They are not CPS3 carriers; leave them to DVXL.
+    &&tech.kinetic.nodes.len()==2
+}
 fn allowed(g:&SaveGame,items:&ItemRegistry)->bool{
-    g.world.is_resident(COMPOST)&&g.world.get_block(COMPOST)==COMPOSTER
-    &&HOPPERS.iter().all(|p|g.world.is_resident(*p)&&g.world.get_block(*p)==HOPPER
-        &&g.tech.kinetic.nodes.get(p).is_some_and(|n|composter_hopper::valid_node(n,items)))
-    &&CHESTS.iter().all(|p|g.world.is_resident(*p)&&g.world.get_block(*p)==CHEST
-        &&g.chests.get(p).is_some_and(|c|c.slots.iter().flatten().all(|&s|crate::item::persistable_stack(s,items))))
-    &&g.tech.kinetic.nodes.len()==2&&g.chests.len()==2
+    live_allowed(&g.world,&g.tech,&g.chests,items)
     &&g.others.iter().all(|d|d.tech.kinetic.nodes.is_empty()&&d.chests.is_empty())
 }
 fn protect(body:&mut Vec<u8>){body.extend_from_slice(sha256_hex(body).as_bytes());body.extend_from_slice(&crc32(body).to_le_bytes());}

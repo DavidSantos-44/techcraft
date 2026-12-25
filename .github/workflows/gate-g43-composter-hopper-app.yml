@@ -1,0 +1,34 @@
+name: G43 composter CPS3 actual App timer and native delivery
+on:
+  push:
+    branches: ['dot/qa-g43-composter-hopper-app']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native hopper states, exact transfer order and loss guard
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-hopper-app --lib composter -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_HOPPER_INPUT_TICK_OK push_pull_same_tick=2 first_empty_before_merge=1 first_no_draw=1 failure_spent=1 level_unchanged=1 cooldown8=1 powered_decrement=1 invalid_world_atomic=1 native_five_slots=1','COMPOSTER_HOPPER_OUTPUT_TICK_OK push_pull_same_tick=1 chest_first_empty=1 meal_single=1 reset=1 cooldown8=1 full_ready_preserved=1 incompatible_partial_loss_refused=1 no_scheduler_save=1','COMPOSTER_CPS3_HOPPER_OK two_native_hoppers=1 tail_identity=3 cooldown=8 clock_exact=1 transit_reopen=1 delivery_once=1 malformed5=1 mismatch_refused=1 unsigned_refused=1 old_readers_refuse=2 bytes_unchanged=1','COMPOSTER_CPS3_APP_OK powered_hold=1 exact8=1 double_tick_refused=1 half_tick_reopen=1 paused_hold=1 source_empty=1 output_transit=1 delivery_once=1 reopens=3 marker_invalid_freeze=1 old_file_intact=1 normal_off=1','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_ACTUAL_APP_OK','test result: ok. 19 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "missing hopper witness $m"}}
+      - name: Feature-off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
