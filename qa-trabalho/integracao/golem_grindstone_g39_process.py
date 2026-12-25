@@ -74,7 +74,7 @@ def stage_rooms(root,creation_stage,repair_stage,grind_stage):
 def main():
     p=argparse.ArgumentParser()
     for name in ("exe","creation-stage","repair-stage","grind-stage"):p.add_argument("--"+name,required=True,type=Path)
-    p.add_argument("--source",required=True);p.add_argument("--version",choices=[38,39],type=int,default=39);a=p.parse_args()
+    p.add_argument("--source",required=True);p.add_argument("--version",choices=[38,39,40],type=int,default=39);a=p.parse_args()
     assert len(a.source)==40 and all(c in "0123456789abcdef" for c in a.source)
     with tempfile.TemporaryDirectory(prefix="tc-g38-shared-t-") as tmp:
         package=Path(tmp).resolve();exe=package/("TechCraft.exe" if os.name=="nt" else "TechCraft")

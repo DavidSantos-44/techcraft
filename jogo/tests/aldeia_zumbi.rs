@@ -136,11 +136,12 @@ fn caravana_e_arquivo() {
     let mut i = Inventory::new();
     let r = ItemRegistry::new();
     for l in &mut a.lhamas {
-        for id in [ITEM_WHEAT, ITEM_CHEST, ITEM_WOOL, ITEM_ICE] {
+        for id in [ITEM_WHEAT, ITEM_CHEST, ITEM_RED_CARPET, ITEM_ICE] {
             i.slots[0] = Some(ItemStack::new(&r, id, 1));
             l.usar(&mut i, &r);
         }
-        assert!(l.domada && l.cor.is_some());
+        assert!(l.domada && l.cor==Some(jogo_voxel::dye_palette::DyeColor::Red));
+        assert_eq!(l.red_carpet_paid,Some(true));
         assert_eq!(l.capacidade(), 3 * l.forca as usize);
         assert_eq!(l.carga.len(), 1);
     }
@@ -229,4 +230,19 @@ fn teia_no_atlas() {
     assert!(t.chunks_exact(4).any(|p| p[3] > 0));
     assert!(jogo_voxel::note_block::below(TEIA).is_some());
     println!("{} camadas", atlas_layers());
+}
+
+#[test]
+fn legacy_wool_decorations_preserve_old_alz1_without_car1(){
+    let mut w=World::new(993);
+    let mut l=Lhama::nova(Vec3::new(6.5,101.,6.5),2);
+    l.domada=true;l.cor=Some(jogo_voxel::dye_palette::DyeColor::Blue);
+    assert!(l.red_carpet_paid.is_none());
+    w.aldeia.lhamas.push(l);
+    let bytes=game_to_bytes(&w,None,&HashMap::new());
+    assert!(!bytes.windows(4).any(|m|m==b"CAR1"));
+    let decoded=game_from_bytes(&bytes).unwrap();
+    assert_eq!(decoded.world.aldeia,w.aldeia);
+    assert_eq!(game_to_bytes(&decoded.world,None,&HashMap::new()),bytes);
+    println!("ALDEIA_CARPET_LEGACY_OK no_trailer=1 exact_roundtrip=1 wool_preserved=1");
 }
