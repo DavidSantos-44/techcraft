@@ -97,7 +97,7 @@ fn admitted(native:&[u8])->Option<crate::save::SaveGame>{
     let g=crate::save::game_from_bytes(native).ok()?;
     (g.base_seed==SEED&&g.dimension==Dimension::Overworld&&scope(&g.world)&&g.others.iter().all(|d|d.world.dimension!=Dimension::Overworld&&d.world.chunks().next().is_none()&&d.world.drop_records().is_empty())).then_some(g)
 }
-fn encode(native:&[u8],rack:&Rack)->Option<Vec<u8>>{
+pub(crate) fn encode(native:&[u8],rack:&Rack)->Option<Vec<u8>>{
     let game=admitted(native)?;
     if !rack.valid(&game.world){return None;}
     let mut b=b"CPS1".to_vec();
@@ -112,7 +112,7 @@ fn encode(native:&[u8],rack:&Rack)->Option<Vec<u8>>{
 }
 fn take<'a>(b:&mut &'a[u8],n:usize)->Option<&'a[u8]>{let(a,r)=b.split_at_checked(n)?;*b=r;Some(a)}
 fn u32le(b:&mut &[u8])->Option<u32>{Some(u32::from_le_bytes(take(b,4)?.try_into().ok()?))}
-fn decode(bytes:&[u8])->Option<(Vec<u8>,crate::save::SaveGame,Rack)>{
+pub(crate) fn decode(bytes:&[u8])->Option<(Vec<u8>,crate::save::SaveGame,Rack)>{
     let (hashed,crc)=bytes.split_at_checked(bytes.len().checked_sub(4)?)?;
     if crate::texpack::crc32(hashed)!=u32::from_le_bytes(crc.try_into().ok()?){return None;}
     let (mut b,digest)=hashed.split_at_checked(hashed.len().checked_sub(64)?)?;

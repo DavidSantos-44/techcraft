@@ -2357,6 +2357,8 @@ mod composter_app;
 struct App {
     #[cfg(all(test,feature="qa-composter-app"))]
     composter_test_root:Option<std::path::PathBuf>,
+    #[cfg(all(test,feature="qa-composter-clock"))]
+    composter_clock_state:Option<crate::composter_clock::State>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
     gfx: Option<Gfx>,
@@ -2755,6 +2757,8 @@ impl App {
         let mut app = Self {
             #[cfg(all(test,feature="qa-composter-app"))]
             composter_test_root:None,
+            #[cfg(all(test,feature="qa-composter-clock"))]
+            composter_clock_state:None,
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             shelf_test_root:{
                 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -11523,6 +11527,8 @@ impl App {
                 let root=self.composter_test_root.as_ref().ok_or("missing CPS1 root")?;
                 if new_city.is_some(){return Err("mixed CPS1 session".into());}
                 let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                #[cfg(feature="qa-composter-clock")]
+                if let Some(state)=self.composter_clock_state{return crate::composter_clock::persist(root,&save_path,&bytes,rack,state);}
                 crate::composter_rack::persist(root,&save_path,&bytes,rack)
             })();
             return match result{Ok(())=>true,Err(e)=>{self.show_error("QA COMPOSTEIRA",e,ShellScreen::Paused);false}};
@@ -11779,13 +11785,20 @@ impl App {
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
+        #[cfg(all(test,feature="qa-composter-clock"))]
+        let mut loaded_composter_clock=None;
+        #[cfg(all(test,feature="qa-composter-clock"))]
+        let compost_clock_loaded=self.composter_test_root.as_ref().filter(|root|crate::composter_clock::matches(root,path))
+            .map(|root|crate::composter_clock::open(root,path).map(|(_,mut g,r,s)|{g.world.qa_composter=Some(r);loaded_composter_clock=Some(s);(None,None,g)}));
+        #[cfg(not(all(test,feature="qa-composter-clock")))]
+        let compost_clock_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(all(test,feature="qa-composter-app"))]
         let compost_loaded=self.composter_test_root.as_ref().filter(|root|crate::composter_rack::matches(root,path))
             .map(|root|crate::composter_rack::open(root,path).map(|(_,mut g,r)|{g.world.qa_composter=Some(r);(None,None,g)}));
         #[cfg(not(all(test,feature="qa-composter-app")))]
         let compost_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
-        if compost_loaded.is_some()&&(shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("mixed CPS1 scope".into());}
-        let loaded=if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        if (compost_loaded.is_some()||compost_clock_loaded.is_some())&&(shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("mixed CPS1 scope".into());}
+        let loaded=if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -11927,6 +11940,8 @@ impl App {
                 {self.feather_room_active=feather_room;self.feather_room_runtime=Default::default();}
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
+                #[cfg(all(test,feature="qa-composter-clock"))]
+                {self.composter_clock_state=loaded_composter_clock;}
                 self.eating=crate::eating::EatingUse::default(); // sessão nova; cooldown não é salvo
                 self.base_seed = loaded.base_seed;
                 // Um save guarda o ponto de renascer do jogador, que
@@ -13432,12 +13447,19 @@ impl App {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
             #[cfg(all(test,feature="qa-composter-app"))]
-            if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some(){self.composter_tick();}
+            if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some(){
+                #[cfg(feature="qa-composter-clock")]
+                if self.composter_clock_state.is_none(){self.composter_tick();}
+                #[cfg(not(feature="qa-composter-clock"))]
+                self.composter_tick();
+            }
             if self.world.villager_breed.is_some(){self.tick_villager_breed(sun>0.02);}
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active { self.tick_livestock_births(); }
         }
+        #[cfg(all(test,feature="qa-composter-clock"))]
+        if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some()&&self.composter_clock_state.is_some(){self.composter_clock_frame(dt);}
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
         }

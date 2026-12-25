@@ -326,3 +326,6 @@ pub mod composter_rack;
 
 #[cfg(feature="qa-composter-shape")]
 pub mod composter_shape;
+
+#[cfg(feature="qa-composter-clock")]
+pub mod composter_clock;
