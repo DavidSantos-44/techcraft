@@ -13,13 +13,29 @@ pub struct ColumnSample { pub base_color:u8, pub height:i32, pub fluid_depth:u32
 /// or a generic solid map color (including unknown fluid-containing states).
 fn color(id:BlockId)->Result<u8,SampleError>{
     Ok(match id {
-        block::AIR|block::GLASS=>0,block::GRASS=>1,block::SAND=>2,block::LEAVES=>7,
-        block::DIRT=>10,block::STONE|block::COBBLESTONE|block::BEDROCK=>11,
-        block::LOG=>13,block::OAK_LOG_X|block::OAK_LOG_Z=>34,
-        id if block::is_water(id)=>12,
+        block::AIR|block::GLASS=>0,block::GRASS=>1,
+        block::SAND|block::SANDSTONE|crate::betula::LOG=>2,
+        block::ICE|crate::estruturas_restantes::PACKED_ICE=>5,
+        block::LEAVES|block::SPRUCE_LEAVES|block::JUNGLE_LEAVES|block::ACACIA_LEAVES|block::DARK_OAK_LEAVES|crate::betula::LEAVES|crate::cavernas::AZALEA_LEAVES|crate::cavernas::FLOWERING_AZALEA_LEAVES
+        |block::TALL_GRASS|block::FLOWER|block::DANDELION|block::CACTUS|block::SUGAR_CANE|crate::panda::CAULE|crate::panda::CAULE_FOLHOSO=>7,
+        block::SNOW_BLOCK|block::SNOW_LAYER=>8,block::CLAY=>9,
+        block::DIRT|crate::arqueologia::COARSE_DIRT|block::JUNGLE_LOG=>10,
+        block::STONE|block::COBBLESTONE|block::MOSSY_COBBLESTONE|block::BEDROCK|block::GRAVEL|block::COAL_ORE|block::COPPER_ORE|block::IRON_ORE|block::GOLD_ORE|block::LAPIS_ORE|block::REDSTONE_ORE|block::DIAMOND_ORE|block::EMERALD_ORE=>11,
+        block::LOG|block::DEAD_BUSH|crate::panda::BROTO=>13,
+        block::ACACIA_LOG|block::PUMPKIN=>15,
+        block::DARK_OAK_LOG|block::BROWN_MUSHROOM=>26,
+        block::RED_MUSHROOM=>28,
+        block::OAK_LOG_X|block::OAK_LOG_Z|block::SPRUCE_LOG|crate::panda::PODZOL=>34,
+        block::DEEPSLATE|block::DEEPSLATE_COAL_ORE|block::DEEPSLATE_COPPER_ORE|block::DEEPSLATE_IRON_ORE|block::DEEPSLATE_GOLD_ORE|block::DEEPSLATE_LAPIS_ORE|block::DEEPSLATE_REDSTONE_ORE|block::DEEPSLATE_DIAMOND_ORE|block::DEEPSLATE_EMERALD_ORE=>59,
+        id if crate::vela_corda::flower_index_of_block(id).is_some()=>7,
+        id if map_water(id)=>12,
         _=>return Err(SampleError::UnknownBlock(id)),
     })
 }
+/// Seagrass replaces the native water cell, but its Java counterpart
+/// always owns a source water fluid state. This raster-only correspondence
+/// must not affect physics, fluid queue or actual block semantics.
+fn map_water(id:BlockId)->bool{block::is_water(id)||id==crate::tartaruga::SEAGRASS}
 /// Equivalent heightmap semantics within the native world vertical range.
 /// Do not use `World::surface_height`, which intentionally excludes liquids.
 pub fn sample_column(world:&World,x:i32,z:i32)->Result<ColumnSample,SampleError>{
@@ -43,12 +59,12 @@ fn sample_resident_column(chunk:&Chunk,lx:i32,lz:i32)->Result<ColumnSample,Sampl
     // cursor reaches min. For uninterrupted water above a normal seabed,
     // this is exactly the number of water cells including the surface one.
     let mut depth=0;
-    if y>0&&block::is_water(id){
+    if y>0&&map_water(id){
         let mut cursor=y-1;
         loop{
             let below=get(cursor);color(below)?;
             cursor-=1;depth+=1;
-            if cursor<=0||!block::is_water(below){break;}
+            if cursor<=0||!map_water(below){break;}
         }
     }
     Ok(ColumnSample{base_color,height:y,fluid_depth:depth})
@@ -110,10 +126,10 @@ mod tests{
         for y in 101..=110{put(&mut c,3,y,1,block::WATER);}put(&mut c,3,110,1,block::WATER_FALLING);
         put(&mut c,4,0,3,block::DIRT);put(&mut c,5,1,3,block::WATER);put(&mut c,5,2,3,block::WATER);
         put(&mut c,6,102,1,block::LOG);put(&mut c,7,102,1,block::OAK_LOG_X);put(&mut c,8,102,1,block::OAK_LOG_Z);put(&mut c,9,102,1,block::LEAVES);
-        put(&mut c,10,105,1,block::DEEPSLATE);put(&mut c,11,105,1,block::WATER);put(&mut c,11,104,1,block::DEEPSLATE);
+        put(&mut c,10,105,1,BlockId(65000));put(&mut c,11,105,1,block::WATER);put(&mut c,11,104,1,BlockId(65000));
         put(&mut c,12,100,4,block::STONE);put(&mut c,12,104,4,block::GLASS);
         put(&mut c,13,0,4,block::SAND);put(&mut c,13,2,4,block::GLASS);put(&mut c,14,0,4,block::GLASS);
-        put(&mut c,15,100,4,block::DEEPSLATE);put(&mut c,15,103,4,block::GLASS);
+        put(&mut c,15,100,4,BlockId(65000));put(&mut c,15,103,4,block::GLASS);
         w.insert_chunk(c);w
     }
     #[test]
@@ -122,9 +138,9 @@ mod tests{
         for (x,z,base,height,depth) in [(0,1,1,103,0),(1,1,10,97,0),(2,1,12,104,4),(3,1,12,110,10),(4,3,11,1,0),(5,3,12,2,1),(6,1,13,102,0),(7,1,34,102,0),(8,1,34,102,0),(9,1,7,102,0),(12,3,11,0,0),(12,4,11,100,0),(13,4,2,0,0),(14,4,11,1,0)]{
             assert_eq!(sample_column(&w,x,z),Ok(ColumnSample{base_color:base,height,fluid_depth:depth}));
         }
-        assert_eq!(sample_column(&w,10,1),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
-        assert_eq!(sample_column(&w,11,1),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
-        assert_eq!(sample_column(&w,15,4),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
+        assert_eq!(sample_column(&w,10,1),Err(SampleError::UnknownBlock(BlockId(65000))));
+        assert_eq!(sample_column(&w,11,1),Err(SampleError::UnknownBlock(BlockId(65000))));
+        assert_eq!(sample_column(&w,15,4),Err(SampleError::UnknownBlock(BlockId(65000))));
         assert_eq!(sample_column(&w,-1,1),Err(SampleError::NonResident));
         assert_eq!(sample_column(&World::new_dimension(7,Dimension::Infernal),0,0),Err(SampleError::WrongDimension));
         assert_eq!(w.chunk_count(),1);
@@ -141,7 +157,7 @@ mod tests{
         }
         let bytes=store.encode();
         assert_eq!(MapStore::decode(&bytes).unwrap().encode(),bytes);
-        assert_eq!(update_pixel(&mut store,id,&w,74,65,0.,0.),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
+        assert_eq!(update_pixel(&mut store,id,&w,74,65,0.,0.),Err(SampleError::UnknownBlock(BlockId(65000))));
         assert_eq!(update_pixel(&mut store,id,&w,63,65,0.,0.),Err(SampleError::NonResident));
         assert_eq!(update_pixel(&mut store,id,&w,64,64,0.,0.),Err(SampleError::NonResident));
         assert_eq!(update_pixel(&mut store,id,&w,64,65,1_000_000.,0.),Err(SampleError::OutsideRadius));
@@ -181,16 +197,36 @@ mod tests{
         for (x,z) in [(3,0),(3,1)]{put(&mut c,x,1,z,block::STONE);}
         // Unknown in final cell must refuse whole multi-column pixel.
         for x in 4..6{for z in 0..2{put(&mut c,x,100,z,block::STONE);}}
-        put(&mut c,5,1,1,block::DEEPSLATE);put(&mut c,5,101,1,block::DEEPSLATE);
+        put(&mut c,5,1,1,BlockId(65000));put(&mut c,5,101,1,BlockId(65000));
         w.insert_chunk(c);
         assert_eq!(sample_square(&w,8,8,2).unwrap().base_color,2);
         let a=sample_square(&w,0,2,1).unwrap();assert_eq!(a,PixelSample{base_color:12,average_height:101.75,average_fluid_depth:1});
         let b=sample_square(&w,2,0,1).unwrap();assert_eq!(b.base_color,0);assert_eq!(b.average_height,0.5);
-        assert_eq!(sample_square(&w,4,0,1),Err(SampleError::UnknownBlock(block::DEEPSLATE)));
+        assert_eq!(sample_square(&w,4,0,1),Err(SampleError::UnknownBlock(BlockId(65000))));
         let mut maps=MapStore::default();let id=maps.create(MapSpec::from_position(0.,0.,Dimension::Overworld,1).unwrap()).unwrap();
         assert_eq!(update_pixel(&mut maps,id,&w,32,33,0.,0.),Ok(true));assert_eq!(maps.get(id).unwrap().color(32,33),Some(50));
         let bytes=maps.encode();assert_eq!(MapStore::decode(&bytes).unwrap().encode(),bytes);assert_eq!(w.chunk_count(),1);
         println!("CARTOGRAPHY_WORLD_AGGREGATE_OK scales=4 ties=6 water_depth_trunc=1 none_dominant=1 unknown_refused=1 native_pixel=1");
+    }
+
+    #[test]
+    fn cartography_world_palette_native_terrain_colors(){
+        let expected=[(block::DEEPSLATE,59),(block::GRAVEL,11),(block::COAL_ORE,11),(block::COPPER_ORE,11),(block::IRON_ORE,11),(block::GOLD_ORE,11),(block::LAPIS_ORE,11),(block::REDSTONE_ORE,11),(block::DIAMOND_ORE,11),(block::EMERALD_ORE,11),(block::DEEPSLATE_COAL_ORE,59),(block::DEEPSLATE_COPPER_ORE,59),(block::DEEPSLATE_IRON_ORE,59),(block::DEEPSLATE_GOLD_ORE,59),(block::DEEPSLATE_LAPIS_ORE,59),(block::DEEPSLATE_REDSTONE_ORE,59),(block::DEEPSLATE_DIAMOND_ORE,59),(block::DEEPSLATE_EMERALD_ORE,59),(block::SNOW_BLOCK,8),(block::SNOW_LAYER,8),(block::ICE,5),(crate::estruturas_restantes::PACKED_ICE,5),(block::CACTUS,7),(block::DEAD_BUSH,13),(block::SUGAR_CANE,7),(block::SPRUCE_LOG,34),(block::SPRUCE_LEAVES,7),(block::JUNGLE_LOG,10),(block::JUNGLE_LEAVES,7),(block::ACACIA_LOG,15),(block::ACACIA_LEAVES,7),(block::DARK_OAK_LOG,26),(block::DARK_OAK_LEAVES,7),(crate::betula::LOG,2),(crate::betula::LEAVES,7),(block::SANDSTONE,2),(crate::arqueologia::COARSE_DIRT,10),(crate::panda::PODZOL,34),(block::TALL_GRASS,7),(block::FLOWER,7),(block::DANDELION,7),(block::BROWN_MUSHROOM,26),(block::RED_MUSHROOM,28),(block::PUMPKIN,15),(crate::panda::BROTO,13),(crate::panda::CAULE,7),(crate::panda::CAULE_FOLHOSO,7),(crate::tartaruga::SEAGRASS,12),(crate::cavernas::AZALEA_LEAVES,7),(crate::cavernas::FLOWERING_AZALEA_LEAVES,7),(block::CLAY,9),(block::MOSSY_COBBLESTONE,11)];
+        for (id,c) in expected{assert_eq!(color(id),Ok(c));assert!(crate::cartography_raster_rgba::packed_abgr(c*4+2).is_ok());}
+        for i in 0..crate::vela_corda::FLOWERS.len(){assert_eq!(color(crate::vela_corda::flower_block(i)),Ok(7));}
+        assert_eq!(color(BlockId(65000)),Err(SampleError::UnknownBlock(BlockId(65000))));
+        let mut c=Chunk::new(ChunkPos::new(0,0));put(&mut c,0,100,0,block::SAND);put(&mut c,0,101,0,crate::tartaruga::SEAGRASS);put(&mut c,0,102,0,block::WATER);put(&mut c,1,100,0,block::SAND);put(&mut c,1,101,0,crate::tartaruga::SEAGRASS);
+        assert_eq!(sample_resident_column(&c,0,0),Ok(ColumnSample{base_color:12,height:102,fluid_depth:2}));assert_eq!(sample_resident_column(&c,1,0),Ok(ColumnSample{base_color:12,height:101,fluid_depth:1}));assert!(!block::is_water(crate::tartaruga::SEAGRASS));
+        println!("CARTOGRAPHY_TERRAIN_PALETTE_OK native_ids={} flowers={} unknown_refused=1 rgba_supported=1 seagrass_depth=2",expected.len(),crate::vela_corda::FLOWERS.len());
+    }
+    #[test]
+    fn cartography_world_palette_generated_coverage_report(){
+        let mut known=0usize;let mut unknown=std::collections::BTreeMap::new();
+        for (seed,x,z) in [(7,0,0),(7,9,-17),(91,-11,9),(721,-90,123),(7,-6,-17),(7,11,11),(303,90,-120),(7,-1,0),(7,4,4),(42,-60,24),(99,7,-9),(99,30,30)]{
+            let c=crate::generation::generate_chunk(seed,ChunkPos::new(x,z));
+            for lx in 0..16{for lz in 0..16{match sample_resident_column(&c,lx,lz){Ok(_)=>known+=1,Err(SampleError::UnknownBlock(b))=>*unknown.entry(b.0).or_insert(0usize)+=1,Err(e)=>panic!("{e:?}")}}}
+        }
+        assert_eq!(known+unknown.values().sum::<usize>(),3072);assert_eq!(known,3072);assert!(unknown.is_empty());println!("CARTOGRAPHY_TERRAIN_COVERAGE known={known} total=3072 unknown={unknown:?} no_guess=1");
     }
 
 }
