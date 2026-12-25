@@ -221,3 +221,20 @@ Synthetic and authorized local catalog audits show 16/144 and 15/145
 positive/negative regions with no unsupported results respectively. The
 24 MiB logical budget is not a measured process RSS or Acer FPS.
 Still isolated from the ordinary App and save.
+
+### Fallible stream and sparse sentry ledger
+A separate typed session now requests native region chunks on three
+workers with 16 outstanding jobs, rejects duplicate and foreign-session
+answers, and preserves resident edits on a late result. The old 32-guard
+legacy save limit was a real blocker: two authorized local catalog cities
+contained 63 planned sentries (the earliest plan/registration truncated
+them). The isolated profile removes per-plan truncation and stores visited
+sentry records in a separate canonical ESL1 ledger: 512 active / 65,536
+total defensive caps, including dead and dormant records; old save cap
+remains exactly 32. Rebinding uses actual region ownership to reject
+CRC-correct forged markers. Synthetic 180 guards and real 63 exercise
+streaming, dormant unload/reload, killed guard never respawns, native
+chest and collected elytra survive reopen. The test strips guards from the
+legacy inner state and rebinds ledger explicitly; disk envelope and
+ordinary App integration are not yet present. Frame/chest legacy caps and
+projectile archive remain independent limitations.

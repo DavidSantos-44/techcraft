@@ -276,6 +276,11 @@ impl World {
         true
     }
 
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn matches_end_city_plan(&self,plan:&Arc<EndCityWorkerPlan>)->bool{
+        self.end_city_plan.as_ref().is_some_and(|p|Arc::ptr_eq(p,plan))
+    }
+
     // Só posições derivadas de edição real entram na fila, nunca todos
     // os blocos da borda. A fila fica na instância da dimensão.
     pub(crate) fn defer_chorus_support(&mut self, chunk: ChunkPos, flower: IVec3) {

@@ -347,6 +347,30 @@ impl Sentries {
         true
     }
 
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn qa_valid_record(row:SentryRecord)->bool{row.restore().is_some()}
+
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn qa_register_region_record(&mut self,world:&World,row:SentryRecord,limit:usize)->bool{
+        if world.dimension!=crate::dimension::Dimension::Final||self.guards.len()>=limit||row.health<=0.0{return false;}
+        let Some(guard)=row.restore()else{return false;};
+        let Some((pos,support))=(SentryPlacement{marker:row.marker,dy:row.dy,side:row.side}).cells()else{return false;};
+        if self.guards.iter().any(|g|g.marker==row.marker||g.pos==pos)
+            ||!world.is_resident(pos)||!world.is_resident(support)||!world.get_block(pos).is_air(){return false;}
+        let id=world.get_block(support);
+        if !world.registry.get(id).solid||!is_full_cube(id){return false;}
+        self.guards.push(guard);true
+    }
+
+    /// Capture all changed state before removing dormant/dead entries.
+    /// The isolated procedural profile owns the returned records.
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn qa_capture_region_records(&mut self,world:&World)->Vec<SentryRecord>{
+        let records=self.records().collect::<Vec<_>>();
+        self.guards.retain(|g|g.health>0.0&&world.is_resident(g.pos)&&world.is_resident(g.pos+g.attached));
+        records
+    }
+
     pub fn register(&mut self, world: &World, marker: IVec3) -> bool {
         if world.dimension != crate::dimension::Dimension::Final || self.guards.len() >= CAP
             || !valid_pos(marker) || self.guards.iter().any(|g| g.marker == marker)

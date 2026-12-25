@@ -11,13 +11,13 @@ const BUDGET:usize=24*1024*1024;
 const MAX_ENTRIES:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
+pub(super) enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
 type Resolved=Result<Option<Arc<EndCityWorkerPlan>>,Error>;
 type Region=(i32,i32);
 type Slot=Arc<OnceLock<Resolved>>;
 struct Entry{slot:Slot,last:u64,weight:usize}
 struct Cache{entries:BTreeMap<Region,Entry>,clock:u64,weight:usize}
-struct Resolver{
+pub(super) struct Resolver{
     base:u64,terrain:u64,placement:Placement,catalog:Arc<Catalog>,
     carve:BTreeMap<&'static str,bool>,java:Option<Arc<JavaTerrain>>,
     cache:Mutex<Cache>,builds:AtomicUsize,entries:usize,
@@ -38,7 +38,7 @@ impl Resolver{
         Some(Self{base,terrain,placement,catalog,carve:policy,java:None,entries,builds:AtomicUsize::new(0),
             cache:Mutex::new(Cache{entries:BTreeMap::new(),clock:0,weight:0})})
     }
-    fn new_java(base:u64,placement:Placement,catalog:Arc<Catalog>,entries:usize)->Option<Self>{
+    pub(super) fn new_java(base:u64,placement:Placement,catalog:Arc<Catalog>,entries:usize)->Option<Self>{
         let profile=Arc::new(JavaTerrain::new(base));
         let mut resolver=Self::new(base,profile.derived_seed(),placement,catalog,|k|Some(k.java_include_air()),entries)?;
         resolver.java=Some(profile);
@@ -86,7 +86,7 @@ impl Resolver{
         }
         self.trim(&mut cache);result
     }
-    fn plan_for_chunk(&self,at:ChunkPos)->Resolved{
+    pub(super) fn plan_for_chunk(&self,at:ChunkPos)->Resolved{
         let mut selected=None;
         for (region,start) in self.placement.nearby_starts(self.base,at,REACH).ok_or(Error::InvalidScope)?{
             let Some(p)=self.get(region,start)?else{continue;};
@@ -96,7 +96,7 @@ impl Resolver{
         }
         Ok(selected)
     }
-    fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
+    pub(super) fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
         let plan=self.plan_for_chunk(at)?;
         let chunk=if let Some(p)=&plan{p.new_chunk(at)}
             else if let Some(profile)=&self.java{profile.generate(at).ok_or(Error::InvalidScope)?}

@@ -17,6 +17,8 @@ mod region_native_qa;
 #[cfg(all(test,feature="qa-end-city-region-catalog"))]
 mod region_cache_qa;
 #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod session_java_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
 mod java_terrain_native_qa;
 mod walk;
 pub mod ship_progression;
@@ -532,7 +534,7 @@ impl CityChunkIndex<'_> {
             let mut chunks=BTreeMap::new();
             let mut used=BTreeMap::new();
             for (x,y,z) in markers {
-                if used.len()>=crate::shulker::CAP { break; }
+                if java_base.is_none()&&used.len()>=crate::shulker::CAP { break; }
                 let marker=IVec3::new(x,y,z);
                 let chosen=SentryPlacement::resolve(marker,&registry,|p| {
                     let at=ChunkPos::from_world(p.x,p.z);
