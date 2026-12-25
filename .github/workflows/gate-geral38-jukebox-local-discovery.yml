@@ -1,0 +1,56 @@
+name: G38 jukebox local discovery and App contract
+on:
+  push:
+    branches: ['dot/qa-geral38-jukebox-local-discovery']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Full R1 production feature profile plus isolated example
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'Perfil G37 R1 ausente'}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo +stable build --locked --features "$features,qa-jukebox-local-discovery" --bin jogo-voxel-david --example dot_qa_jukebox_local_discovery
+          if($LASTEXITCODE -ne 0){throw 'Full R1 feature build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python qa/visual-b/testa-jukebox-local-discovery.py --exe "target/debug/examples/dot_qa_jukebox_local_discovery$ext")
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'JUKEBOX_LOCAL_DISCOVERY_MATRIX_OK cases=3 explicit_root=1 explicit_pin=1 prior_hash_pin=1 tampered_pin_refused=1 original_files_unchanged=1 explicit_off=2 opaque_only=1')){throw 'Jukebox local discovery matrix'}
+      - name: Existing UI and parser contracts, no missing OGG fixture
+        run: |
+          # Audio-enabled legacy unit test requires absent historical OGG.
+          # Full audio build and opaque async failure above remain mandatory.
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=(($line -replace '^  FEATURES: ','') -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          $env:DADOS_MINECRAFT='off';$env:TEXTURAS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          foreach($case in @('jukebox_app_coloca_toca_salva_reabre_ejeta_comparador','descoberta_e_bake_na_instalacao_mock_sem_jar_modificado','instala_so_quando_ha_indice_e_objetos_preservando_prioridade')){
+            cargo +stable test --locked --features $features --lib $case -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Existing contract failed: $case"}
+          }

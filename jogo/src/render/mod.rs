@@ -206,6 +206,8 @@ mod campfires_ui;
 mod cod_ui;
 #[cfg(feature="experimental-jukebox")]
 mod jukebox_ui;
+#[cfg(feature="qa-jukebox-local-discovery")]
+pub use jukebox_ui::local_discovery_probe;
 
 #[cfg(feature="experimental-beacon-parity")]
 mod beacon_session_ui;

@@ -202,7 +202,9 @@ impl App{
             let Some(song)=self.world.jukebox_catalog.get(disc)else{continue;};
             let fallback=crate::jukebox::disc_name(disc).map(|name|format!("sounds/records/{name}.ogg"));
             let gain=self.jukebox_record_gain(key.at);
-            if self.audio.play_local_record(key,&song.sound_event,fallback.as_deref(),gain).is_some(){
+            if let Some(logical)=self.audio.play_local_record(key,&song.sound_event,fallback.as_deref(),gain){
+                crate::diag::info(&format!("toca-discos: disco entrou; arquivo local {logical}, evento {}, saida ativa={}, ganho={:.3}",song.sound_event,self.audio.output_active,self.audio.config.sfx_gain()));
+                if !self.audio.output_active{crate::diag::warn("toca-discos: dispositivo de audio indisponivel; confira a saida do Windows");}
                 self.jukebox_audio_active.push((key,disc));
                 self.jukebox_notice.start(key,crate::vanilla_data::global().and_then(|data|data.jukebox_texts.now_playing(disc)));
             } else {
@@ -221,7 +223,12 @@ impl App{
                 self.audio.stop_local_record(key);self.jukebox_notice.stop(key);self.jukebox_audio_active.swap_remove(i);continue;
             }
             let gain=self.jukebox_record_gain(key.at);
-            self.audio.set_local_record_gain(key,gain);
+            // Decoder assíncrono pode falhar depois de abrir o produtor.
+            // Não confundir arquivo indexado com PCM efetivamente válido.
+            if let Some(crate::music_stream::StreamState::Failed(error))=self.audio.set_local_record_gain_state(key,gain){
+                crate::diag::warn(&format!("toca-discos: decode local falhou em {:?}: {error}; disco preservado",key.at));
+                self.audio.stop_local_record(key);self.jukebox_notice.stop(key);self.jukebox_audio_active.swap_remove(i);continue;
+            }
             i+=1;
         }
     }
@@ -519,4 +526,84 @@ mod tests{
         println!("JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0");
     }
 
+}
+
+// QA example only. The synthetic local assets contain deliberately
+// invalid opaque bytes, not samples or music; no device output is opened.
+#[cfg(feature="qa-jukebox-local-discovery")]
+pub fn local_discovery_probe(root:&Path)->Result<(),String>{
+    use crate::{jukebox::{JUKEBOX_ITEM,disc_id},block::{AIR,comparator_block}};
+    if !root.is_absolute()||!root.symlink_metadata().ok().is_some_and(|m|m.is_dir()&&!m.file_type().is_symlink())
+        ||std::fs::read(root.join("qa-jukebox-source-only.txt")).ok().as_deref()!=Some(b"TECHCRAFT QA JUKEBOX SOURCE PROBE 1\n")
+        ||root.join("mundos").exists()||std::env::current_dir().ok().and_then(|p|p.canonicalize().ok())!=root.canonicalize().ok(){return Err("QA requires a fresh disposable marker directory".into());}
+    let data=crate::vanilla_data::global().ok_or("local catalog missing")?;
+    assert_eq!(data.jukebox_songs.len(),2);
+    assert!(data.source.contains("1.21.8.jar"),"{}",data.source);
+    for (disc,event) in [("cat","minecraft:music_disc.cat"),("13","minecraft:music_disc.13")]{
+        assert_eq!(data.jukebox_songs.get(disc_id(disc).unwrap()).unwrap().sound_event,event);
+    }
+    let pack=crate::soundpack::discover_and_load(crate::audio::DEFAULT_SAMPLE_RATE).ok_or("local asset index missing")?;
+    assert!(pack.source().contains("assets"));
+    assert_eq!(pack.local_event_file("minecraft:music_disc.cat",Some("sounds/records/cat.ogg"),0).as_deref(),Some("sounds/records/cat.ogg"));
+    assert_eq!(pack.local_event_file("minecraft:music_disc.13",Some("sounds/records/13.ogg"),0).as_deref(),Some("sounds/records/13.ogg"));
+    assert!(pack.local_event_file("minecraft:music_disc.wait",Some("sounds/records/wait.ogg"),0).is_none());
+    let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("qa-audio.cfg"))));
+    app.audio.attach_sound_pack(pack);
+    app.create_name="QA Toca discos".into();app.create_seed="0".into();app.create_mode=GameMode::Survival;
+    app.create_world();for _ in 0..8{app.shell_after_draw();}
+    assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+    assert_eq!(app.world.jukebox_catalog.len(),2);
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    let center=app.player.pos.block_pos();let at=IVec3::new(center.x,center.y+10,center.z);
+    for x in -2..=2{for z in -2..=3{
+        app.world.set_block_quiet(at+IVec3::new(x,-1,z),STONE);
+        for y in 0..=2{app.world.set_block_quiet(at+IVec3::new(x,y,z),AIR);}
+    }}
+    app.player=Player::new(Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+2.5));
+    fn aim(a:&mut App,target:Vec3){let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));}
+    app.survival.inventory.selected=0;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,JUKEBOX_ITEM,1));
+    aim(&mut app,Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5));
+    app.use_right(true);assert_eq!(app.world.get_block(at),JUKEBOX_BLOCK);
+    assert!(app.survival.inventory.slots[0].is_none());
+    let entry=app.current_world.clone().unwrap();
+    let before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    aim(&mut app,Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5));
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,disc_id("wait").unwrap(),1));
+    app.use_right(true);
+    assert_eq!(app.held_stack().unwrap().item,disc_id("wait").unwrap());assert!(app.world.jukebox_record(at).is_none());
+    let comparator=at+IVec3::new(1,0,0);
+    app.world.set_block_quiet(comparator,comparator_block(2,false,0));app.redstone.notify(comparator);
+    let item=disc_id("cat").unwrap();
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,item,1));
+    app.use_right(true);assert!(app.held_stack().is_none());assert_eq!(app.world.jukebox_record(at).unwrap().stack.item,item);
+    assert_eq!(app.world.jukebox_redstone(at),15);
+    app.sync_jukebox_audio(false);
+    assert_eq!(app.jukebox_audio_active.len(),1,"indexed local transport did not start");
+    // Deliberately invalid file: asynchronous decoder fails; transport
+    // retires and logs the failure, leaving gameplay clock/disc intact.
+    for _ in 0..200{
+        app.audio.update(0.05);app.sync_jukebox_audio(false);
+        if app.jukebox_audio_active.is_empty(){break;}
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(app.jukebox_audio_active.is_empty(),"opaque payload was not rejected");
+    assert!(app.world.jukebox_record(at).unwrap().playing);
+    for _ in 0..4{
+        app.tick_jukeboxes(0.05);
+        app.redstone.tick_for_containers(&mut app.world,0.05,&app.furnaces,&app.chests,&app.items);
+    }
+    assert_eq!(app.world.jukebox_comparator(at),7);assert_eq!(app.world.jukebox_record(at).unwrap().ticks,4);
+    assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,before);
+    assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&entry.save_path)?;
+    app.current_world=Some(entry);app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert_eq!(app.world.jukebox_catalog.len(),2);
+    assert_eq!(app.world.jukebox_record(at).unwrap().stack.item,item);
+    assert_eq!(app.world.jukebox_record(at).unwrap().ticks,4);
+    aim(&mut app,Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5));
+    app.use_right(true);assert!(app.world.jukebox_record(at).is_none());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==item).count(),1);
+    assert!(app.save_game());
+    println!("JUKEBOX_LOCAL_1218_APP_OK catalog=2 object_event=1 string_event=1 index=2 missing_file=1 actual_place=1 missing_disc_refused=1 debit=1 pulse=15 comparator=7 opaque_decode_refused=1 native_reopen=1 eject=1 no_device=1");
+    Ok(())
 }

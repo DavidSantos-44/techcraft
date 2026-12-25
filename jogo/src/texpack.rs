@@ -1123,6 +1123,65 @@ pub(crate) fn java_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// A referência explícita do launcher, quando fica no layout Java
+/// versions/<versão>/<versão>.jar, também identifica a raiz dos dados
+/// e objetos de áudio. Não procura fora dessa instalação.
+pub(crate) fn java_root_for_pin(path:&Path)->Option<PathBuf>{
+    if !path.is_absolute()||!path.is_file(){return None;}
+    let version=path.parent()?;
+    let versions=version.parent()?;
+    if versions.file_name()?.to_str()?!="versions"||path.extension()?.to_str()?!="jar"
+        ||path.file_stem()?!=version.file_name()?{return None;}
+    Some(versions.parent()?.to_owned())
+}
+
+/// Reutiliza somente os pins locais já produzidos pelo launcher oficial
+/// da bancada A/B. Não abre diretórios arbitrários ou pesquisa discos.
+/// Arquivo alterado, caminho relativo ou digest inválido são recusados.
+fn read_java_pin(path:&Path)->Option<PathBuf>{
+    if !path.metadata().ok().is_some_and(|m|m.is_file()&&m.len()<=16*1024){return None;}
+    let bytes=std::fs::read(path).ok()?;
+    let json=crate::vanilla_data::parse_json(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?;
+    let jar=PathBuf::from(json.get("path")?.as_str()?);
+    let hash=json.get("sha256")?.as_str()?;
+    if !jar.is_absolute()||jar.extension().is_none_or(|e|e!="jar")
+        ||hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_hexdigit())
+        ||!jar.metadata().ok().is_some_and(|m|m.is_file()&&m.len()<=256*1024*1024){return None;}
+    let bytes=std::fs::read(&jar).ok()?;
+    if !crate::updater::sha256_hex(&bytes).eq_ignore_ascii_case(hash){return None;}
+    Some(jar)
+}
+fn discover_previous_java_pin(dirs:&[PathBuf],profile:Option<&Path>)->Option<PathBuf>{
+    for dir in dirs{
+        if let Some(jar)=read_java_pin(&dir.join("java-local.json")){return Some(jar);}
+    }
+    let mut places:Vec<PathBuf>=dirs.iter().filter_map(|dir|dir.parent().map(Path::to_owned)).collect();
+    if let Some(profile)=profile.filter(|p|p.is_absolute()){places.push(profile.join("Downloads"));}
+    places.sort();places.dedup();
+    for place in places{
+        let mut candidates:Vec<_>=std::fs::read_dir(place).into_iter().flatten().flatten()
+            .filter(|e|e.file_name().to_str().is_some_and(|s|s.starts_with("techcraft-bancada-texturas-ab-java-local-02ac257")))
+            .map(|e|e.path().join("Resultados/referencia-java.json")).collect();
+        candidates.sort();
+        for candidate in candidates.into_iter().take(64){
+            if let Some(jar)=read_java_pin(&candidate){return Some(jar);}
+        }
+    }
+    None
+}
+/// Referência de dados e áudio, sem interferir na escolha do atlas.
+/// Override do processo vence; pin antigo validado só quando ausente.
+pub(crate) fn java_data_reference()->Option<PathBuf>{
+    static REFERENCE:OnceLock<Option<PathBuf>>=OnceLock::new();
+    REFERENCE.get_or_init(||{
+        if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF").filter(|v|!v.is_empty()){
+            return Some(PathBuf::from(path));
+        }
+        let profile=std::env::var_os("USERPROFILE").map(PathBuf::from);
+        discover_previous_java_pin(&nearby_dirs(),profile.as_deref())
+    }).clone()
+}
+
 /// Descoberta legada de pacote explícito ou ao lado do jogo.
 /// A instalação Java só é considerada em `load_preferred`, onde
 /// o conteúdo do JAR pode ser validado antes da escolha.

@@ -124,22 +124,22 @@ pub fn candidate_paths(env: Option<&str>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     candidates
 }
 
-/// Inclui os arquivos da instalação padrão como último candidato. O
-/// caminho explícito e os pacotes locais continuam ganhando no desempate.
-#[cfg(any(windows, test))]
-fn append_java_install(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
-    let Some(dir) = appdata.filter(|dir| dir.is_absolute()) else {
-        return;
-    };
-    let assets = dir.join(".minecraft").join("assets");
-    if assets.join("indexes").is_dir()
-        && assets.join("objects").is_dir()
-        && !candidates.contains(&assets)
-    {
-        candidates.push(assets);
+/// Acrescenta os objetos das instalações locais conhecidas, inclusive
+/// MINECRAFT_HOME e a raiz do jar escolhido. Não muda o desempate
+/// dos pacotes explícitos, nem carrega áudio antes de requisitado.
+fn append_java_assets(candidates:&mut Vec<PathBuf>,pin:Option<&Path>,roots:&[PathBuf]){
+    let mut roots=roots.to_vec();
+    if let Some(root)=pin.and_then(crate::texpack::java_root_for_pin){
+        roots.retain(|p|p!=&root);roots.insert(0,root);
+    }
+    for root in roots{
+        if !root.is_absolute(){continue;}
+        let assets=root.join("assets");
+        if assets.join("indexes").is_dir()&&assets.join("objects").is_dir()&&!candidates.contains(&assets){
+            candidates.push(assets);
+        }
     }
 }
-
 /// Descoberta real: env `SONS_MINECRAFT`, pasta do executável,
 /// pasta atual e instalação Java padrão no Windows.
 pub fn discover_candidates() -> Vec<PathBuf> {
@@ -161,14 +161,10 @@ pub fn discover_candidates() -> Vec<PathBuf> {
             dirs.push(cwd);
         }
     }
-    let candidates = candidate_paths(env.as_deref(), &dirs);
-    #[cfg(windows)]
-    let candidates = {
-        let mut candidates = candidates;
-        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-        append_java_install(&mut candidates, appdata.as_deref());
-        candidates
-    };
+    let mut candidates = candidate_paths(env.as_deref(), &dirs);
+    let pin=crate::texpack::java_data_reference();
+    append_java_assets(&mut candidates,pin.as_deref(),&crate::texpack::java_roots());
+    if candidates.is_empty(){crate::diag::warn("toca-discos: pasta original assets/indexes + assets/objects nao encontrada; configure MINECRAFT_HOME para a instalacao Java ou SONS_MINECRAFT para a pasta assets");}
     candidates
 }
 
@@ -2219,11 +2215,14 @@ impl SoundPack {
     }
     pub fn stream_local_event_from(&self,event:&str,fallback_indexed:Option<&str>,seed:u64,start_frame:u64)
         ->Option<(String,crate::music_stream::MusicStream)>{
+        self.open_local_stream(self.local_event_file(event,fallback_indexed,seed)?,start_frame)
+    }
+    /// Resolve an indexed local file without reading or decoding its bytes.
+    pub fn local_event_file(&self,event:&str,fallback_indexed:Option<&str>,seed:u64)->Option<String>{
         let event=event.strip_prefix("minecraft:").unwrap_or(event);
         if event.is_empty()||event.len()>128||!event.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/')){return None;}
-        let logical=self.picks_all(&[event],&[],seed).into_iter().next().map(|p|p.logical)
-            .or_else(||fallback_indexed.filter(|name|self.files.contains_key(*name)).map(str::to_owned))?;
-        self.open_local_stream(logical,start_frame)
+        self.picks_all(&[event],&[],seed).into_iter().next().map(|p|p.logical)
+            .or_else(||fallback_indexed.filter(|name|self.files.contains_key(*name)).map(str::to_owned))
     }
     fn open_local_stream(&self,logical:String,start_frame:u64)->Option<(String,crate::music_stream::MusicStream)>{
         let source=self.files.get(&logical)?.clone();
@@ -2374,15 +2373,15 @@ mod java_install_discovery_test {
         let explicit = root.join("custom.zip");
         let mut candidates = vec![explicit.clone()];
 
-        append_java_install(&mut candidates, None);
-        append_java_install(&mut candidates, Some(Path::new("relativo")));
+        append_java_assets(&mut candidates,None,&[]);
+        append_java_assets(&mut candidates,None,&[PathBuf::from("relativo")]);
         assert_eq!(candidates, [explicit.clone()]);
         std::fs::create_dir_all(assets.join("indexes")).unwrap();
-        append_java_install(&mut candidates, Some(&root));
+        append_java_assets(&mut candidates,None,&[root.join(".minecraft")]);
         assert_eq!(candidates, [explicit.clone()]);
         std::fs::create_dir_all(assets.join("objects")).unwrap();
-        append_java_install(&mut candidates, Some(&root));
-        append_java_install(&mut candidates, Some(&root));
+        append_java_assets(&mut candidates,None,&[root.join(".minecraft")]);
+        append_java_assets(&mut candidates,None,&[root.join(".minecraft")]);
         assert_eq!(candidates, [explicit, assets]);
         std::fs::remove_dir_all(root).unwrap();
     }
