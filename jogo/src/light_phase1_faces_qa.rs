@@ -50,8 +50,9 @@ fn same_job(a:&FluidSystem,b:&FluidSystem,check_faces:bool)->usize{
             assert_eq!((&x.positions,&x.group,x.phase,x.next,x.can_skip_mesh),(&y.positions,&y.group,y.phase,y.next,y.can_skip_mesh));
             let mut xr=x.revisions.clone();let mut yr=y.revisions.clone();xr.sort_unstable_by_key(|(p,_)|(p.x,p.z));yr.sort_unstable_by_key(|(p,_)|(p.x,p.z));assert_eq!(xr,yr);
             assert_eq!(x.phase2_draft,y.phase2_draft);
-            assert!(x.phase1_faces.is_none()&&y.phase1.is_empty());
-            let z=y.phase1_faces.as_ref().unwrap();assert_eq!(x.phase1.len(),z.retained.len());
+            assert!(x.phase1_faces.is_none());
+            if let Some(z)=y.phase1_faces.as_ref(){
+            assert!(y.phase1.is_empty()&&y.positions.len()>1);assert_eq!(x.phase1.len(),z.retained.len());
             if check_faces {
                 for (&p,draft) in &x.phase1{
                     let stored=z.retained.get(&p).unwrap();
@@ -72,6 +73,10 @@ fn same_job(a:&FluidSystem,b:&FluidSystem,check_faces:bool)->usize{
                     let last=if x.phase==1{x.positions[x.next-1]}else{*x.positions.last().unwrap()};
                     if let Some(full)=x.phase1.get(&last){assert_eq!(full,&z.scratch);}
                 }
+            }
+            }else{
+                assert_eq!(y.positions.len(),1,"single-resident structural fallback");
+                assert_eq!(x.phase1,y.phase1,"single resident complete draft unchanged");
             }
         },
         _=>panic!("scheduler phase mismatch")
@@ -175,7 +180,7 @@ fn phase1_faces_native_exact(){
         println!("PHASE1_FACES_EXACT_CASE dim={dim:?} chunks={} budget={budget} bytes={} face_cells={} units={} notify={} phase1_old={} phase1_new={} active_old={} active_new={} hash={:016x}",fixture.chunks.len(),out.bytes,out.face_cells,out.units,out.notify,out.peak_old,out.peak_new,out.active_old,out.active_new,out.hash);
         total.bytes+=out.bytes;total.face_cells+=out.face_cells;total.units+=out.units;total.notify+=out.notify;total.hash=total.hash.rotate_left(5)^out.hash;
     }
-    println!("PHASE1_FACES_NATIVE_EXACT_OK cases=4 light_bytes={} face_cells={} units={} notifications={} hash={:016x} order=1 intermediate=1 save=1 selective_skip=1 legacy_notify=1 feature_default_off=1",total.bytes,total.face_cells,total.units,total.notify,total.hash);
+    println!("PHASE1_FACES_NATIVE_EXACT_OK cases=4 light_bytes={} face_cells={} units={} notifications={} hash={:016x} order=1 intermediate=1 save=1 selective_skip=1 legacy_notify=1 feature_default_off=1 single_fallback=1",total.bytes,total.face_cells,total.units,total.notify,total.hash);
 }
 
 #[test]

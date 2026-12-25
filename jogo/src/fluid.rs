@@ -350,13 +350,19 @@ impl FluidSystem {
                     [p, p.offset(1, 0), p.offset(-1, 0), p.offset(0, 1), p.offset(0, -1)]
                 }).collect();
                 let revisions = deps.into_iter().map(|p| (p, world.external_light_revision(p))).collect();
+                // A one-resident job retains exactly one full 128KiB
+                // draft on both routes; face retention cannot save any
+                // payload because its scratch is that same size.
+                // Structurally preserve the old path for that case.
+                #[cfg(feature="qa-light-phase1-faces")]
+                let use_faces=self.qa_phase1_faces&&positions.len()>1;
                 self.light_active = Some(LightJob {
                     positions,
                     group,
                     revisions,
                     phase1: HashMap::new(),
                     #[cfg(feature="qa-light-phase1-faces")]
-                    phase1_faces:self.qa_phase1_faces.then(PhaseOneFaces::default),
+                    phase1_faces:use_faces.then(PhaseOneFaces::default),
                     phase: 1,
                     next: 0,
                     can_skip_mesh: FOR_MESH && self.last_mesh_epoch == Some(world.external_light_epoch()),
