@@ -151,6 +151,9 @@ qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
+qa-light-hybrid-stack = []
+# Exclusive H-A/H-B companion; normal and other signed scopes cannot enable it.
+qa-light-hybrid-runtime = ["qa-light-hybrid-stack","experimental-mesh-sections-app"]
 # Isolated Java pearl kinematics/cooldown planner; never enables App.
 qa-pearl-kinematics = []
 # Test-only independent envelope, no DVXL version allocated.

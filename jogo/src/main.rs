@@ -141,6 +141,8 @@ fn main() {
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
         }
         println!("TECHCRAFT_LAUNCH_ROOT_OK mode={} root={}",binding.mode(),cwd.display());
+        #[cfg(feature="qa-light-hybrid-runtime")]
+        println!("LIGHT_HYBRID_SCOPE_OK enabled={} mesh_bitset={} connectivity_map={}",u8::from(jogo_voxel::light::hybrid_runtime_enabled()),u8::from(binding.mesh_bitset()),u8::from(binding.connectivity_map()));
         #[cfg(feature="qa-mesh-ordered-bitset")]
         println!("MESH_BITSET_SCOPE_OK enabled={}",u8::from(binding.mesh_bitset()));
         #[cfg(feature="qa-connectivity-map-retention")]

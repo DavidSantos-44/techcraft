@@ -11,6 +11,9 @@ const ROOT_MARKER:&str="techcraft-geral-root.txt";
 const MAX_HASH_FILE:u64=256*1024*1024;
 const PERF_FLAGS:[&str;5]=["TECHCRAFT_MALHA_PARCIAL","TECHCRAFT_ENTITY_FACE_ARRAY","TECHCRAFT_PERF_HUD_EXATO","TECHCRAFT_PERF_VISIBLE_QUEUE","TECHCRAFT_PERF_FRUSTUM_MASK"];
 const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTOM_ROOT","TECHCRAFT_QA_CAT_ROOT","TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT","TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT","TECHCRAFT_QA_SHULKER_ROOT","TECHCRAFT_QA_AVANCOS"];
+const LIGHT_HYBRID_ROOT:&str="TECHCRAFT_QA_LIGHT_HYBRID_ROOT";
+const LIGHT_HYBRID_MARKER:&str="qa-light-hybrid-root.txt";
+const LIGHT_HYBRID_REPORT:&str="resultado-luz.txt";
 const MAP_CACHE_FLAG:&str="TECHCRAFT_QA_CONNECTIVITY_MAP";
 const MAP_CACHE_ROOT:&str="TECHCRAFT_QA_CONNECTIVITY_MAP_ROOT";
 const MESH_BITSET_FLAG:&str="TECHCRAFT_QA_MESH_BITSET";
@@ -126,6 +129,15 @@ fn connectivity_map_scope(env:&Env,root:&Path)->bool{
     cfg!(feature="qa-connectivity-map-retention")&&env.value(MAP_CACHE_FLAG,"1")&&same_path(env,MAP_CACHE_ROOT,root)
         &&read(&root.join("qa-connectivity-map-root.txt"),128).is_ok_and(|v|v==b"TECHCRAFT QA CONNECTIVITY MAP ROOT 1\n")
 }
+#[cfg(feature="qa-light-hybrid-runtime")]
+pub(crate) fn authenticated_light_hybrid_enabled()->bool{
+    PROCESS_BINDING.get().is_some_and(|b|b.mode()=="H-B")
+}
+#[cfg(feature="qa-light-hybrid-runtime")]
+pub(crate) fn authenticated_light_hybrid_root()->Option<(&'static Path,char)>{
+    let b=PROCESS_BINDING.get()?;
+    match b.mode(){"H-A"=>Some((b.root(),'A')),"H-B"=>Some((b.root(),'B')),_=>None}
+}
 /// Tests and purpose-built headless examples can opt in without the
 /// game main. Once main installs a binding, only authenticated T may
 /// read the light diagnostic flags; inherited normal-mode flags are off.
@@ -173,9 +185,9 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,perf_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,connectivity_map_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,golem_creation_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool,recovery_exe:Option<String>,shelf_exe:Option<String>,light_hybrid_exe:Option<String>}
 impl Manifest{
-    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="R"{self.recovery_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
+    fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"S"|"M-A"|"M-B"){self.perf_exe.as_deref().unwrap_or(&self.exe)}else if mode=="R"{self.recovery_exe.as_deref().unwrap_or(&self.exe)}else if mode=="L"{self.shelf_exe.as_deref().unwrap_or(&self.exe)}else if matches!(mode,"H-A"|"H-B"){self.light_hybrid_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
 }
 const ASTRA_ANY:bool=cfg!(feature="qa-camaras")||cfg!(feature="qa-cidade-ancestral");
@@ -196,7 +208,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let perf_exe=match json.get("sha256_perf"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,38|39|40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,38|39|40|41|42)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let golem_repair=match json.get("qa_golem_repair") {
@@ -231,14 +243,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
+        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41|42)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
     let connectivity_map_ab=match json.get("qa_connectivity_map_ab"){
         None if json.get("malha_map_helper_sha256").is_none()=>false,
-        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41)&&perf_exe.is_some()))
+        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41|42)&&perf_exe.is_some()))
             &&value.as_bool()==Some(true)
             &&json.get("malha_map_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
@@ -262,18 +274,18 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
         (None,None)=>None,
-        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41)&&qa_exe.is_none()&&value.as_bool()==Some(true)
+        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41|42)&&qa_exe.is_none()&&value.as_bool()==Some(true)
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
     let grindstone_room=match json.get("qa_grindstone_room"){
-        None=>false,Some(v)if matches!(version,38|39|40|41)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+        None=>false,Some(v)if matches!(version,38|39|40|41|42)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             let legacy=matches!(version,29|30|31|32)&&qa_exe.is_some();
-            let dedicated=matches!(version,39|40|41);
+            let dedicated=matches!(version,39|40|41|42);
             if !(legacy||dedicated)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)
                 ||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw))
                 ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
@@ -288,7 +300,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_recovery").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_recovery"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     // Shelf L must have a separate digest; the old T-wide opt-in is not
@@ -300,24 +312,36 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_shelf").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_shelf"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe})
+    let light_hybrid_exe=match (json.get("sha256_light_hybrid"),json.get("light_hybrid_helper_sha256"),json.get("light_hybrid_preparador_sha256")){
+        (None,None,None)=>None,
+        (Some(v),Some(helper),Some(prep))=>{
+            let raw=v.as_str().ok_or(Error::Manifest)?;
+            let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_light_hybrid").count()!=1
+                ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_light_hybrid"
+                    &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
+            if version!=42||!hex(raw,64)||collision||!helper.as_str().is_some_and(|h|hex(h,64))||!prep.as_str().is_some_and(|h|hex(h,64)){return Err(Error::Manifest);}
+            Some(raw.to_ascii_lowercase())
+        },_=>return Err(Error::Manifest)
+    };
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
 }
 fn expected_root(package:&Path,root:&Path,mode:&str)->Result<String,Error>{
     let leaf=match mode{"T"=>"qa-end-nativo","N"=>"mundo-livre","S"=>"mundo-nascentes-piloto","R"=>"qa-bussola-recuperacao","L"=>"qa-estante-entalhada",
-        "M-A"|"M-B"=>{
+        "M-A"|"M-B"|"H-A"|"H-B"=>{
             let pair=root.parent().ok_or(Error::Root)?;
             if pair.parent()!=Some(package){return Err(Error::Root);}
             real(pair,true)?;
             let pair=pair.file_name().and_then(|x|x.to_str()).ok_or(Error::Root)?;
-            let id=pair.strip_prefix("malha-ab-").ok_or(Error::Root)?;
+            let prefix=if matches!(mode,"H-A"|"H-B"){"reluz-ab-"}else{"malha-ab-"};
+            let id=pair.strip_prefix(prefix).ok_or(Error::Root)?;
             if !hex(id,32){return Err(Error::Root);}
-            let sub=if mode=="M-A"{"A"}else{"B"};
+            let sub=if matches!(mode,"M-A"|"H-A"){"A"}else{"B"};
             if root.file_name().and_then(|x|x.to_str())!=Some(sub){return Err(Error::Root);}
             return Ok(format!("{pair}/{sub}"));
         },_=>return Err(Error::Flags)};
@@ -556,6 +580,16 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
             &&env.value("TECHCRAFT_QA_MALHA_AB_MODE",if mode=="M-A"{"A"}else{"B"})
             &&env.qa_keys().all(|k|matches!(k,"TECHCRAFT_QA_MALHA_AB_ROOT"|"TECHCRAFT_QA_MALHA_AB_MODE")||(mode=="M-B"&&matches!(k,MESH_BITSET_FLAG|MESH_BITSET_ROOT|MAP_CACHE_FLAG|MAP_CACHE_ROOT)))
             &&if mode=="M-A"{clean_perf&&no_bitset&&no_map}else{PERF_FLAGS.iter().all(|f|env.value(f,"1"))&&(no_bitset||mesh_bitset_scope(env,root))&&(no_map||connectivity_map_scope(env,root))&&(no_bitset||no_map)},
+        "H-A"|"H-B"=>no_n&&no_s&&clean_perf&&no_map&&no_bitset
+            &&same_path(env,LIGHT_HYBRID_ROOT,root)
+            &&env.qa_keys().all(|k|k==LIGHT_HYBRID_ROOT)
+            &&T_LIGHT_FLAGS.iter().all(|k|!env.present(k))
+            &&!env.present("TEXTURAS_MINECRAFT")&&!env.present("DADOS_MINECRAFT")&&!env.present("SONS_MINECRAFT")
+            &&env.0.iter().all(|(k,v)|{
+                let name=k.to_string_lossy();let upper=name.to_ascii_uppercase();
+                v.is_empty() || (!upper.starts_with("TECHCRAFT_")&&!matches!(upper.as_str(),"TEXTURAS_MINECRAFT"|"DADOS_MINECRAFT"|"SONS_MINECRAFT"))
+                    ||matches!(name.as_ref(),MODE_ENV|ROOT_ENV|LIGHT_HYBRID_ROOT|"TECHCRAFT_JAVA_REF"|"TECHCRAFT_UPDATE_URL"|"TECHCRAFT_GERAL_PROVA_ROOT")
+            }),
         _=>false,
     };
     if !good{return Err(Error::Flags);}
@@ -591,13 +625,14 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let stonecutter=env.present(STC_FLAG)||env.present(STC_ROOT);
     let recovery_flags_requested=env.present(RECOVERY_FLAG)||env.present(RECOVERY_ROOT);
     let shelf_requested=env.present(SHELF_FLAG)||env.present(SHELF_ROOT);
+    let light_requested=env.present(LIGHT_HYBRID_ROOT);
     let exe_dir=exe.parent().ok_or(Error::Path)?.to_owned();
     if !requested{
         // Promoção #153/#154: o binário com AS DUAS features é o
         // jogo normal (geração comum) e pode abrir na pasta do
         // executável como qualquer binário comum. Perfil parcial
         // (só uma feature) continua recusado fora do manifesto.
-        if cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||shelf_requested||recovery_flags_requested||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
+        if cfg!(feature="qa-light-hybrid-runtime")||light_requested||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||(ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||shelf_requested||recovery_flags_requested||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(MAP_CACHE_FLAG)||env.present(MAP_CACHE_ROOT){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -612,7 +647,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     real(exe,false)?;real(&requested_root,true)?;real(cwd,true)?;
     if requested_root.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)){return Err(Error::Root);}
     real(requested_root.parent().ok_or(Error::Root)?,true)?;
-    if matches!(mode,"M-A"|"M-B"){real(requested_root.parent().and_then(Path::parent).ok_or(Error::Root)?,true)?;}
+    if matches!(mode,"M-A"|"M-B"|"H-A"|"H-B"){real(requested_root.parent().and_then(Path::parent).ok_or(Error::Root)?,true)?;}
     let exe=canonical(exe)?;
     let package=exe.parent().ok_or(Error::Path)?;
     let root=canonical(&requested_root)?;
@@ -622,6 +657,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
+    let light_mode=matches!(mode,"H-A"|"H-B");
+    if cfg!(feature="qa-light-hybrid-runtime")!=light_mode||light_requested&&!light_mode{return Err(Error::Flags);}
+    if light_mode&&(m.version!=42||m.light_hybrid_exe.is_none()||!ASTRA_BOTH||stonecutter
+        ||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")
+        ||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")){return Err(Error::Flags);}
     let recovery=mode=="R";
     if recovery_flags_requested&&!recovery{return Err(Error::Flags);}
     if recovery&&(!cfg!(feature="qa-recovery-compass-runtime")||stonecutter||ASTRA_ANY||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-stonecutter-runtime")||m.recovery_exe.is_none()){return Err(Error::Flags);}
@@ -642,7 +682,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         // Legacy G29-32 used mode T with a different root/capability.
         // G39/40 requires explicit C; it cannot impersonate promoted T/N or K.
         let old=matches!(m.version,29|30|31|32)&&mode=="T";
-        let modern=matches!(m.version,39|40|41)&&mode=="C";
+        let modern=matches!(m.version,39|40|41|42)&&mode=="C";
         if !cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!(old||modern)||m.stonecutter_exe.is_none(){return Err(Error::Flags);}
     }
     // G37 comparator has its own non-Astra executable + manifest. Never let
@@ -652,13 +692,13 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // The companion is unusable outside S/M and cannot impersonate legacy,
     // standalone, N/T, or an Astra-feature executable.
     let perf_mode=matches!(mode,"S"|"M-A"|"M-B");
-    let wants_perf=matches!(m.version,38|39|40|41)&&perf_mode&&m.perf_exe.is_some();
-    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
+    let wants_perf=matches!(m.version,38|39|40|41|42)&&perf_mode&&m.perf_exe.is_some();
+    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41|42)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
     let promoted=m.version>=33;
     let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
     // S/M-A/M-B são identidades próprias sem as features Astra:
     // mantêm a regra antiga mesmo em manifesto promovido.
-    if promoted&&matches!(mode,"N"|"T"){
+    if promoted&&matches!(mode,"N"|"T"|"H-A"|"H-B"){
         if !ASTRA_BOTH{return Err(Error::Flags);}
     }else if wants_astra!=ASTRA_ANY || (wants_astra&&!ASTRA_BOTH){return Err(Error::Flags);}
     if sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=m.hash_for_scope(mode,stonecutter){return Err(Error::Manifest);}
@@ -716,6 +756,13 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let shelf_jar=if shelf{Some(shelf_flags(env,&root)?)}else{None};
     if stonecutter{stonecutter_flags(env,&root)?;}else if !shelf&&!recovery{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
+    if light_mode{
+        mesh_identity(&root,m.hash_for_mode(mode),env)?;
+        if read(&root.join(LIGHT_HYBRID_MARKER),128)?!=b"TECHCRAFT QA LIGHT HYBRID ROOT 1
+"
+            ||root.join(LIGHT_HYBRID_REPORT).symlink_metadata().is_ok(){return Err(Error::Marker);}
+        crate::mesh_ab_scene::checked_root(&root).map_err(|_|Error::Marker)?;
+    }
     let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
     if mesh_bitset&&!m.mesh_bitset_ab{return Err(Error::Flags);}
     let connectivity_map=mode=="M-B"&&connectivity_map_scope(env,&root);
@@ -884,7 +931,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),perf_exe:None,golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,connectivity_map_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,golem_creation_sha:None,stonecutter_exe:None,grindstone_room:false,recovery_exe:None,shelf_exe:None,light_hybrid_exe:None};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1472,7 +1519,7 @@ fn perf_companion_identity(version:u16){
     assert!(select(&perf,&b,&e).is_err());
     e.0.remove(std::ffi::OsStr::new(MAP_CACHE_FLAG));e.0.remove(std::ffi::OsStr::new(MAP_CACHE_ROOT));
     assert_eq!(select(&perf,&b,&e).is_ok_and(|binding|binding.mesh_bitset&&!binding.connectivity_map),perf_ok);
-    if matches!(version,39|40|41){
+    if matches!(version,39|40|41|42){
         let stc="f".repeat(64);
         let both=format!(r#"{ph_cap}{caps},"qa_golem_creation":true,"golem_creation_manifest_sha256":"{h}","qa_grindstone_room":true,"sha256_stonecutter":"{stc}""#);
         write(version,&both);let both=manifest(&package).unwrap();
@@ -1627,4 +1674,60 @@ fn chiseled_bookshelf_g40_l_dedicated_identity(){
     fs::create_dir(root.join("mundos/other")).unwrap();assert!(select(&exe,&root,&env).is_err());fs::remove_dir(root.join("mundos/other")).unwrap();
     fs::write(room.join("qa-estante-world.txt"),b"wrong").unwrap();assert!(select(&exe,&root,&env).is_err());
     println!("SHELF_L_IDENTITY_OK enabled={} old39_refused=1 no_manifest_off=1 collisions=5 duplicate_digest_field_refused=1 old_t_cap_refused=1 other_hashes_preserved=4 mixed_c_refused=1 extra_world_refused=1 marker_refused=1",u8::from(enabled));
+}
+
+#[cfg(test)]
+#[test]
+fn geral42_light_hybrid_identity_scope(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let package=std::env::temp_dir().join(format!("tc-H-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&package).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(package.clone());
+    let normal=package.join("TechCraft.exe");fs::write(&normal,b"normal").unwrap();
+    let exe=package.join("TechCraft-LightHybrid.exe");fs::write(&exe,b"hybrid").unwrap();
+    let jar=package.join("local.jar");fs::write(&jar,b"synthetic no assets").unwrap();
+    let normal_sha=sha256_hex(b"normal");let h_sha=sha256_hex(b"hybrid");let jar_sha=sha256_hex(b"synthetic no assets");
+    let path=package.join("previa-manifesto.json");
+    let full=|v:u16,h:&str,helper:&str,prep:&str|format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{}","sha256":"{normal_sha}","sha256_perf":"{}","sha256_light_hybrid":"{h}","light_hybrid_helper_sha256":"{helper}","light_hybrid_preparador_sha256":"{prep}"}}"#,"b".repeat(40),"c".repeat(64));
+    let valid=full(42,&h_sha,&"d".repeat(64),&"e".repeat(64));
+    for bad in [full(41,&h_sha,&"d".repeat(64),&"e".repeat(64)),full(42,&normal_sha,&"d".repeat(64),&"e".repeat(64)),
+        full(42,&"c".repeat(64),&"d".repeat(64),&"e".repeat(64)),full(42,&h_sha,"bad",&"e".repeat(64)),
+        valid.replace("light_hybrid_preparador_sha256","unrelated_preparador_sha256")]{
+        fs::write(&path,bad).unwrap();assert!(manifest(&package).is_err());
+    }
+    fs::write(&path,&valid).unwrap();let m=manifest(&package).unwrap();
+    assert_eq!(m.hash_for_mode("H-A"),h_sha);assert_eq!(m.hash_for_mode("H-B"),h_sha);
+    assert_eq!(m.hash_for_mode("M-B"),"c".repeat(64));assert_eq!(m.hash_for_mode("N"),normal_sha);
+    let pair=package.join(format!("reluz-ab-{}","1".repeat(32)));fs::create_dir(&pair).unwrap();
+    let a=pair.join("A");crate::mesh_ab_scene::prepare_fresh(&a).unwrap();
+    fn copy(src:&Path,dst:&Path){fs::create_dir(dst).unwrap();for f in fs::read_dir(src).unwrap(){let f=f.unwrap();let p=dst.join(f.file_name());if f.path().is_dir(){copy(&f.path(),&p)}else{fs::copy(f.path(),p).unwrap();}}}
+    let b=pair.join("B");copy(&a,&b);
+    let (_,entry)=crate::mesh_ab_scene::checked_root(&a).unwrap();
+    let initial=fs::read(&entry.save_path).unwrap();
+    let save_sha=sha256_hex(&initial);
+    fs::write(pair.join("identidade.txt"),format!("save_inicial_sha256={save_sha}\nexe_sha256={h_sha}\njava_sha256={jar_sha}\n")).unwrap();
+    let enabled=cfg!(feature="qa-light-hybrid-runtime")&&ASTRA_BOTH&&!cfg!(feature="qa-g38-perf-companion");
+    for (root,mode,sub) in [(&a,"H-A","A"),(&b,"H-B","B")]{
+        fs::write(root.join(LIGHT_HYBRID_MARKER),b"TECHCRAFT QA LIGHT HYBRID ROOT 1\n").unwrap();
+        let rel=format!("reluz-ab-{}/{sub}","1".repeat(32));
+        fs::write(root.join(ROOT_MARKER),marker(&m,mode,&rel)).unwrap();
+        let values=[(MODE_ENV,mode.into()),(ROOT_ENV,root.as_os_str().to_os_string()),(LIGHT_HYBRID_ROOT,root.as_os_str().to_os_string()),("TECHCRAFT_JAVA_REF",jar.as_os_str().to_os_string()),("TECHCRAFT_UPDATE_URL","off".into())];
+        let mut env=Env(values.into_iter().map(|(k,v)|(k.into(),v)).collect());
+        let result=select(&exe,root,&env);
+        assert_eq!(result.is_ok(),enabled,"{mode}: {result:?}");
+        if let Ok(binding)=result{assert_eq!(binding.mode(),mode);assert!(!binding.mesh_bitset&&!binding.connectivity_map);}
+        assert!(select(&normal,root,&env).is_err());
+        for key in [MAP_CACHE_FLAG,MESH_BITSET_FLAG,PERF_FLAGS[0],T_LIGHT_FLAGS[0],"TECHCRAFT_SNAPSHOT_ANTIGO","texturas_minecraft","techcraft_qa_light_closure"]{
+            env.0.insert(key.into(),"1".into());assert!(select(&exe,root,&env).is_err(),"{key}");env.0.remove(std::ffi::OsStr::new(key));
+        }
+        let wrong=if mode=="H-A"{"H-B"}else{"H-A"};
+        env.0.insert(MODE_ENV.into(),wrong.into());assert!(select(&exe,root,&env).is_err());env.0.insert(MODE_ENV.into(),mode.into());
+        fs::write(root.join(LIGHT_HYBRID_REPORT),b"used").unwrap();assert!(select(&exe,root,&env).is_err());fs::remove_file(root.join(LIGHT_HYBRID_REPORT)).unwrap();
+        fs::write(root.join(LIGHT_HYBRID_MARKER),b"wrong").unwrap();assert!(select(&exe,root,&env).is_err());fs::write(root.join(LIGHT_HYBRID_MARKER),b"TECHCRAFT QA LIGHT HYBRID ROOT 1\n").unwrap();
+        fs::write(&jar,b"changed").unwrap();assert!(select(&exe,root,&env).is_err());fs::write(&jar,b"synthetic no assets").unwrap();
+        assert_eq!(fs::read(crate::mesh_ab_scene::checked_root(root).unwrap().1.save_path).unwrap(),initial);
+    }
+    if enabled{assert!(select(&exe,&package,&Env(HashMap::new())).is_err());}
+    println!("G42_LIGHT_HYBRID_IDENTITY_OK runtime={} roots=2 manifest_refused=5 mixed_refused=14 wrong_mode=2 reused=2 marker=2 jar=2 writes=0",u8::from(enabled));
 }
