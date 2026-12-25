@@ -6393,7 +6393,7 @@ impl App {
             return;
         }
         #[cfg(feature="qa-common-hopper-runtime")]
-        if let Some(block)=hit.filter(|h|h.id==crate::block::HOPPER&&!sneaking&&self.common_hopper_ui_eligible(h.block)){
+        if let Some(block)=hit.filter(|h|crate::block::is_hopper_block(h.id)&&!sneaking&&self.common_hopper_ui_eligible(h.block)){
             if initial_click{self.open_common_hopper(block.block);}return;
         }
         if let Some(block) = hit.filter(|h|h.id==crate::block::SHULKER_BOX_QA) {
@@ -7769,6 +7769,13 @@ impl App {
                             axis
                         }),
                         KineticKind::Belt => belt_block(facing),
+                        #[cfg(feature="qa-common-hopper-oriented-app")]
+                        KineticKind::Hopper => {
+                            let private=self.shulker_session.is_some();
+                            #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
+                            let private=private||self.world.qa_composter.is_some();
+                            if private{block}else{crate::block::oriented_hopper(crate::common_hopper::HopperFacing::from_clicked_face(hit.normal).unwrap_or(crate::common_hopper::HopperFacing::Down))}
+                        }
                         _ => block,
                     }
                 });
@@ -7877,6 +7884,9 @@ impl App {
                 } else {
                     block
                 };
+                #[cfg(feature="qa-common-hopper-oriented-app")]
+                if crate::block::is_hopper_block(placed)&&placed!=crate::block::HOPPER
+                    &&(self.tech.kinetic.nodes.contains_key(&pos)||!self.world.is_resident(pos)){return;}
                 if solid_at(self, pos, placed) {
                     return;
                 }
@@ -8060,6 +8070,10 @@ impl App {
                     }
                     if is_kinetic_block(placed) {
                         self.tech.ensure_kinetic(pos);
+                        #[cfg(feature="qa-common-hopper-oriented-app")]
+                        if crate::block::is_hopper_block(placed)&&placed!=crate::block::HOPPER{
+                            assert!(self.tech.kinetic.nodes.get_mut(&pos).unwrap().claim_common_hopper(&self.items));
+                        }
                     }
                     for cell in extinguish_broken_portals(&mut self.world, pos) {
                         self.queue_affected(cell);

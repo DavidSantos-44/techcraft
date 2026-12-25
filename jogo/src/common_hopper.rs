@@ -173,7 +173,7 @@ fn tick_vertical_inner(
     let above=pos+IVec3::new(0,1,0);
     #[cfg(not(feature="qa-common-hopper-facing"))] let below=pos+IVec3::new(0,-1,0);
     #[cfg(feature="qa-common-hopper-facing")] let below=pos+facing.output_offset();
-    if !w.is_resident(pos)||w.get_block(pos)!=HOPPER||!node.common_hopper_valid(items){return None;}
+    if !w.is_resident(pos)||!crate::block::is_hopper_block(w.get_block(pos))||!node.common_hopper_valid(items){return None;}
     let mut r=Transfer::default();node.hopper_cooldown=node.hopper_cooldown.saturating_sub(1);r.powered=crate::redstone::power_at(w,pos)>0;
     if node.hopper_cooldown>0{r.cooling=true;return Some(r);}
     if r.powered{return Some(r);}
@@ -189,7 +189,7 @@ fn tick_vertical_inner(
                 }
             }
             #[cfg(feature="qa-common-hopper-chain")]
-            HOPPER=>{
+            id if crate::block::is_hopper_block(id)=>{
                 if let Some(peer)=peers.as_mut().filter(|p|p.active.contains(&below)){
                     if let Some(dst)=peer.nodes.get_mut(&below).filter(|n|n.common_hopper_valid(items)){
                         let mut target=dst.common_hopper_slots().unwrap();
@@ -246,7 +246,7 @@ fn tick_vertical_inner(
                 }
             }
             #[cfg(feature="qa-common-hopper-chain")]
-            HOPPER=>{
+            id if crate::block::is_hopper_block(id)=>{
                 if let Some(peer)=peers.as_mut().filter(|p|p.active.contains(&above)){
                     if let Some(src)=peer.nodes.get_mut(&above).filter(|n|n.common_hopper_valid(items)){
                         let mut source=src.common_hopper_slots().unwrap();

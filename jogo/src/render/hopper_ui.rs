@@ -8,13 +8,13 @@ impl App {
         let allowed=allowed||(self.composter_hopper_active&&self.composter_scope()&&save::composter_hopper_profile::HOPPERS.contains(&pos));
         #[cfg(feature="qa-common-hopper-runtime")]
         let allowed=allowed||self.tech.kinetic.nodes.get(&pos).is_some_and(|n|n.common_hopper.is_some()&&n.common_hopper_valid(&self.items));
-        allowed && self.world.get_block(pos)==HOPPER
+        allowed && crate::block::is_hopper_block(self.world.get_block(pos))
             && self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
     }
 
     #[cfg(feature="qa-common-hopper-runtime")]
     pub(super) fn common_hopper_ui_eligible(&self,pos:IVec3)->bool{
-        self.world.get_block(pos)==HOPPER&&self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+        crate::block::is_hopper_block(self.world.get_block(pos))&&self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
             &&(self.tech.kinetic.nodes.get(&pos).is_some_and(|n|n.common_hopper.is_some())
                 ||[pos+IVec3::new(0,1,0),pos+IVec3::new(0,-1,0)].iter().any(|&p|self.world.get_block(p)==crate::block::COMPOSTER)
                 ||self.common_hopper_furnace_seed(pos))

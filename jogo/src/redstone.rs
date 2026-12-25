@@ -152,7 +152,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let id=world.get_block(rear);
     // A vanilla cake's seven bite states expose only rear analog input.
     // No redstone source flag, periodic scan or inventory is needed.
-    let common_hopper=if id==crate::block::HOPPER{common_hopper_signal(ctx,world,rear,pos)}else{None};
+    let common_hopper=if crate::block::is_hopper_block(id){common_hopper_signal(ctx,world,rear,pos)}else{None};
     let rear_power=if crate::cobre::lampada_acesa(id)==Some(true){
         15
     }else if let Some(bites)=crate::block::cake_bites(id){
@@ -179,7 +179,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
             let weight=contents.slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
             Some(crate::item::inventory_analog_signal(weight,crate::storage::CHEST_SLOTS as u32))
         }).unwrap_or(0)
-    } else if id==crate::block::HOPPER && common_hopper.is_some(){
+    } else if crate::block::is_hopper_block(id) && common_hopper.is_some(){
         common_hopper.unwrap()
     } else if id==crate::block::HOPPER && ctx.is_some_and(|c|c.shulker.is_some()) {
         ctx.and_then(|c| {
