@@ -1,0 +1,39 @@
+name: Recovery ordinary death target native persistence
+on:
+  push:
+    branches: ['dot/qa-recovery-common-death']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: recovery-common-death
+      - name: Ordinary runtime and actual death transitions
+        run: |
+          export TECHCRAFT_RECOVERY_QA_OUT="$RUNNER_TEMP/recovery-common-save.dvxl"
+          cargo test --locked --features main-consolidada,qa-recovery-common-death --lib g37_recovery_compass -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-death --lib recovery_spin_visual_stable_clock_and_target -- --nocapture
+          cargo check --locked --features main-consolidada,qa-recovery-common-death --bin jogo-voxel-david
+          cargo test --locked --no-default-features --lib g37_recovery_compass_legacy_bytes -- --nocapture

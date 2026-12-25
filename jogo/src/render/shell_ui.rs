@@ -1153,11 +1153,11 @@ impl App {
         let recovery_active=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_active=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
-        if recovery_active||cfg!(all(test,feature="qa-recovery-compass-death")){
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
+        if recovery_active||cfg!(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-common-death")){
             if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){self.survival.last_death=Some(death);}
         }
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death")))]
         let _=recovery_active;
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {

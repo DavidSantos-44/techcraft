@@ -50,14 +50,14 @@ pub const fn tile(frame: u8) -> u16 {
 
 // Isolated carrier for the verified recovery-compass target. No raw item
 // registration here. Display animation is separate from the saved target.
-#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct LastDeath {
     pub dimension: Dimension,
     pub block: crate::math::IVec3,
 }
 
-#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
 impl LastDeath {
     pub fn new(dimension:Dimension,block:crate::math::IVec3)->Option<Self> {
         let limit=dimension.coord_limit();
@@ -78,7 +78,7 @@ impl LastDeath {
 /// A frame only when the player's saved death target belongs to the
 /// current dimension. None uses the separate client-side spin path.
 /// The angle is the existing TechCraft bearing, not Java's visual wobble.
-#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
 pub fn recovery_frame(last:Option<LastDeath>,dimension:Dimension,pos:Vec3,forward:Vec3)->Option<u8>{
     let target=last.filter(|death|death.dimension==dimension)?;
     let p=target.block;
@@ -91,7 +91,7 @@ pub fn recovery_frame(last:Option<LastDeath>,dimension:Dimension,pos:Vec3,forwar
 // different dimension. This original client visual interpolation uses
 // TechCraft's frame clock and deterministic random targets; no claim of
 // Java's exact RNG or angle interpolator sequence. Never writes a target.
-#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
 pub fn recovery_spin_frame(seed:u64,dimension:Dimension,tick:u64)->u8{
     const PERIOD:u64=8;
     let target=|t:u64|{
@@ -107,7 +107,7 @@ pub fn recovery_spin_frame(seed:u64,dimension:Dimension,tick:u64)->u8{
     let offset=(f64::from(delta)*(tick%PERIOD)as f64/PERIOD as f64).round()as i32;
     (a+offset).rem_euclid(32)as u8
 }
-#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+#[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
 pub fn recovery_visual_frame(last:Option<LastDeath>,dimension:Dimension,pos:Vec3,forward:Vec3,seed:u64,tick:u64)->u8{
     recovery_frame(last,dimension,pos,forward).unwrap_or_else(||recovery_spin_frame(seed,dimension,tick))
 }

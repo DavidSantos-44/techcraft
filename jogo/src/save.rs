@@ -2899,7 +2899,7 @@ match player {
         let recovery_room=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_room=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
         if st.last_death.is_some()||recovery_room{
             out.push(2);
             out.extend_from_slice(b"RCP1");
@@ -2910,7 +2910,7 @@ match player {
                 }
             }else{out.push(255);out.extend_from_slice(&[0;12]);}
         }else{out.push(1);}
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death")))]
         {let _=recovery_room;out.push(1);}
         out.push(match st.mode {
             GameMode::Survival => 0,
@@ -4552,11 +4552,11 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     let recovery_room=crate::recovery_qa::active();
     #[cfg(not(feature="qa-recovery-compass-runtime"))]
     let recovery_room=false;
-    if player_flag>2||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
+    if player_flag>2||player_flag==2&&!recovery_room&&!cfg!(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-common-death")){
         return Err(SaveError::CorruptChunk);
     }
     if player_flag!=0{
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
         let last_death=if player_flag==2{
             if version<SAVE_VERSION||dy!=0||r.take(4)?!=b"RCP1"{return Err(SaveError::CorruptChunk);}
             let dim=r.u8()?;
@@ -4582,7 +4582,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-common-death"))]
         { survival.last_death=last_death; }
         survival.mode = mode;
         survival.health = health;

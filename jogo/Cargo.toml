@@ -114,6 +114,7 @@ qa-connectivity-map-retention = []
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
 # Recovery target and native player carrier exist in disposable tests only.
 qa-recovery-compass-death = ["render"]
+qa-recovery-common-death = ["qa-recovery-compass-death"]
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
