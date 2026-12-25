@@ -119,3 +119,59 @@ fn end_sky_actual_gpu_native_texture_and_depth(){
     }}
     println!("END_SKY_ACTUAL_GPU_OK pixels={} exact={} blocked_pixels={} nearest_repeat=1 original_local_image_not_bundled=1",SIDE*SIDE,exact,SIDE*SIDE);
 }
+
+
+#[cfg(feature="qa-end-panorama")]
+pub(super) fn scenic_environment()->([f32;3],[f32;3]){
+    ([0.012,0.009,0.018],[0.80,0.81,0.78])
+}
+#[cfg(all(test,feature="qa-end-panorama"))]
+#[test]
+fn end_sky_scenic_environment_preserves_local_stone_hue(){
+    let(s,l)=scenic_environment();let old=crate::dimension::Dimension::Final.fixed_sky_color().unwrap();
+    assert!(s.iter().zip(old).all(|(&a,b)|a<b));
+    assert!(l[0]>=0.78&&l[1]>=l[0]&&l[2]<=l[0]&&(l[1]-l[2])<0.04);
+    println!("END_SCENIC_ENVIRONMENT_OK darker_sky=1 neutral_ambient=1 normal_unchanged=1");
+}
+
+/// One-time readback from the actual rendered surface, allowed only in
+/// the independently marked disposable E test copy. Normal players do
+/// not allocate a readback buffer or change surface usage.
+#[cfg(feature="qa-end-panorama")]
+pub(super) fn scenic_capture_path()->Option<std::path::PathBuf>{
+    let(root,_)=crate::launch_root::authenticated_java_end_scope()?;
+    let path=root.join("qa-g50-capture.txt");
+    let expected=b"TECHCRAFT G50 DISPOSABLE VISUAL CAPTURE 1\n";
+    if !path.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||std::fs::read(path).ok().as_deref()!=Some(expected){return None;}
+    Some(root.join("g50-vista.ppm"))
+}
+#[cfg(feature="qa-end-panorama")]
+pub(super) struct ScenicCapture{buffer:wgpu::Buffer,width:u32,height:u32,stride:u32,path:std::path::PathBuf}
+#[cfg(feature="qa-end-panorama")]
+pub(super) fn capture_scene(device:&wgpu::Device,encoder:&mut wgpu::CommandEncoder,texture:&wgpu::Texture,width:u32,height:u32)->Option<ScenicCapture>{
+    let path=scenic_capture_path()?;
+    if width==0||height==0||width>4096||height>4096||path.exists(){return None;}
+    let stride=(width*4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)*wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer=device.create_buffer(&wgpu::BufferDescriptor{label:Some("g50-proof-readback"),size:u64::from(stride)*u64::from(height),usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+    encoder.copy_texture_to_buffer(wgpu::ImageCopyTexture{texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},
+        wgpu::ImageCopyBuffer{buffer:&buffer,layout:wgpu::ImageDataLayout{offset:0,bytes_per_row:Some(stride),rows_per_image:Some(height)}},wgpu::Extent3d{width,height,depth_or_array_layers:1});
+    Some(ScenicCapture{buffer,width,height,stride,path})
+}
+#[cfg(feature="qa-end-panorama")]
+impl ScenicCapture{
+    pub(super) fn finish(self,device:&wgpu::Device,format:wgpu::TextureFormat)->Result<(),String>{
+        use std::io::Write;
+        let bgra=matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb);
+        let(tx,rx)=std::sync::mpsc::channel();self.buffer.slice(..).map_async(wgpu::MapMode::Read,move|v|{let _=tx.send(v);});
+        device.poll(wgpu::Maintain::Wait);rx.recv_timeout(std::time::Duration::from_secs(10)).map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+        let bytes=self.buffer.slice(..).get_mapped_range();let mut out=Vec::with_capacity((self.width*self.height*3)as usize);
+        for row in bytes.chunks_exact(self.stride as usize){for p in row[..(self.width*4)as usize].chunks_exact(4){
+            out.extend(if bgra{[p[2],p[1],p[0]]}else{[p[0],p[1],p[2]]});
+        }}
+        drop(bytes);self.buffer.unmap();
+        let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&self.path).map_err(|e|e.to_string())?;
+        write!(file,"P6\n{} {}\n255\n",self.width,self.height).map_err(|e|e.to_string())?;
+        file.write_all(&out).map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;
+        crate::diag::info(&format!("G50_SCENIC_CAPTURE_OK {}x{} bytes={}",self.width,self.height,out.len()));Ok(())
+    }
+}

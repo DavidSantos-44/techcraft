@@ -375,6 +375,11 @@ impl EndCityWorkerPlan {
         (count>0).then_some((lo,hi,count))
     }
 
+    #[cfg(feature="qa-end-panorama")]
+    pub(crate) fn java_scenic_chunks(&self)->Vec<ChunkPos>{
+        self.writes.iter().filter_map(|(&cp,rows)|rows.iter().any(|&(_,id)|!id.is_air()&&id!=VOID_STONE).then_some(cp)).collect()
+    }
+
     #[cfg(feature="qa-end-java-runtime")]
     pub(crate) fn java_frame_probe(&self)->Option<crate::item_frame::ItemFrame>{self.frame_dependencies.values().flatten().next().copied()}
     pub(crate) fn marker_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {

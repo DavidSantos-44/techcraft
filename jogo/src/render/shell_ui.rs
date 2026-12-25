@@ -886,6 +886,14 @@ impl App {
                     }
                     self.current_world = Some(entry);
                     self.goto(ShellScreen::Playing);
+                    #[cfg(feature="qa-end-panorama")]
+                    if crate::launch_root::authenticated_java_end_scope().is_some()&&self.java_end_active()&&self.survival.mode.is_creative(){
+                        if self.player.pos.x.hypot(self.player.pos.z)<768.&&!self.java_city_panorama_active(){
+                            self.show_error("PANORAMA DO END","A cidade nativa não pôde ser enquadrada. Seu save ficou intacto.".into(),ShellScreen::Worlds);return;
+                        }
+                        self.player.flying=true;
+                        crate::diag::info("G50 END VISTA DIRETA: mundo externo, criativo e camera ativa");
+                    }
                     self.set_grab(true);
                 }
                 Err(message) => {

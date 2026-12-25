@@ -857,6 +857,10 @@ struct Gfx {
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
     frames_presented: u64,
+    #[cfg(feature="qa-end-panorama")]
+    scenic_reported:bool,
+    #[cfg(feature="qa-end-panorama")]
+    scenic_capture:bool,
 }
 
 const ENTITY_CAPACITY: usize = 65536; // drops + orbes + mobs + partículas (600x36 vértices no Bonito)
@@ -1046,8 +1050,15 @@ impl Gfx {
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
+        #[cfg(feature="qa-end-panorama")]
+        let scenic_capture=end_sky::scenic_capture_path().is_some()&&caps.usages.contains(wgpu::TextureUsages::COPY_SRC)
+            &&matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb);
+        #[allow(unused_mut)]
+        let mut surface_usage=wgpu::TextureUsages::RENDER_ATTACHMENT;
+        #[cfg(feature="qa-end-panorama")]
+        if scenic_capture{surface_usage|=wgpu::TextureUsages::COPY_SRC;}
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: surface_usage,
             format,
             width: size.width.max(1),
             height: size.height.max(1),
@@ -1780,6 +1791,10 @@ impl Gfx {
             hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
+            #[cfg(feature="qa-end-panorama")]
+            scenic_reported:false,
+            #[cfg(feature="qa-end-panorama")]
+            scenic_capture,
         };
         // Fecha os escopos de erro abertos apos o device: shader ou
         // pipeline rejeitado neste backend vira erro tratavel (e o
@@ -2067,6 +2082,7 @@ impl Gfx {
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
         viewmodel_uniforms: &Uniforms,
+        #[cfg(feature="qa-end-panorama")] scenic_targets:&[ChunkPos],
     ) -> DrawStats {
         let mut stats = DrawStats {
             sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
@@ -2160,6 +2176,8 @@ impl Gfx {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
         let frustum = Frustum::from_view_proj(uniforms.mvp);
+        #[cfg(feature="qa-end-panorama")]
+        let mut scenic_drawn=0usize;
 
         // 0) Shadow map do sol: só profundidade dos opacos dentro do
         // frustum da luz (quem projeta pode estar fora da tela). Só
@@ -2271,6 +2289,8 @@ impl Gfx {
                 drawn_chunks.insert(pos);
             }
             stats.chunks_drawn = drawn_chunks.len();
+            #[cfg(feature="qa-end-panorama")]
+            if !self.scenic_reported{scenic_drawn=scenic_targets.iter().filter(|p|drawn_chunks.contains(p)).count();}
 
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
@@ -2389,7 +2409,24 @@ impl Gfx {
                 pass.draw(0..hud_count as u32, 0..1);
             }
         }
+        #[cfg(feature="qa-end-panorama")]
+        let capture={
+            let ready=!self.scenic_reported&&!scenic_targets.is_empty()&&scenic_drawn>0&&stats.quads_drawn>0
+                &&scenic_targets.iter().all(|p|self.chunks.contains_key(p));
+            if ready{
+                crate::diag::info(&format!("G50_SCENIC_RENDER_READY city_chunks={} drawn={} quads={}",scenic_targets.len(),scenic_drawn,stats.quads_drawn));
+                self.scenic_reported=true;
+            }
+            if ready&&self.scenic_capture{
+                self.scenic_capture=false;
+                end_sky::capture_scene(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height)
+            }else{None}
+        };
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-end-panorama")]
+        if let Some(capture)=capture{
+            if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
+        }
         frame.present();
         self.frames_presented += 1;
         if self.frames_presented == 1 {
@@ -2715,6 +2752,8 @@ struct App {
     city_profile: Option<save::end_city_profile::CityProfile>,
     #[cfg(feature="qa-end-java-runtime")]
     java_end_runtime:Option<java_end_runtime::Runtime>,
+    #[cfg(feature="qa-end-panorama")]
+    scenic_targets:Vec<ChunkPos>,
     city_banners: city_banner::BannerScene,
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
@@ -3103,6 +3142,8 @@ impl App {
             city_profile: None,
             #[cfg(feature="qa-end-java-runtime")]
             java_end_runtime:None,
+            #[cfg(feature="qa-end-panorama")]
+            scenic_targets:Vec::new(),
             city_banners: city_banner::BannerScene::default(),
             shulker_session: None,
             shulker_box_open: None,
@@ -17087,6 +17128,13 @@ impl ApplicationHandler for App {
             },
             Err(error)=>{self.startup_error=Some(error);event_loop.exit();return;}
         }
+        #[cfg(feature="qa-end-panorama")]
+        if crate::launch_root::authenticated_java_end_scope().is_some(){
+            if qa_entry.is_some(){self.startup_error=Some("Vista do End exige somente a sala E".into());event_loop.exit();return;}
+            self.refresh_worlds();
+            qa_entry=self.worlds.iter().find(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path)).cloned();
+            if qa_entry.is_none(){self.startup_error=Some("A sala End assinada ainda não foi preparada".into());event_loop.exit();return;}
+        }
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -17631,6 +17679,13 @@ impl ApplicationHandler for App {
                         .dimension
                         .fixed_light_color()
                         .unwrap_or_else(|| self.day.light_color());
+                    #[cfg(feature="qa-end-panorama")]
+                    if self.java_end_active()&&crate::launch_root::authenticated_java_end_scope().is_some(){
+                        // Reference direction: near-black violet sky, neutral
+                        // ambient light so the local End stone retains its
+                        // pale yellow-green rather than a purple wash.
+                        (sky,light)=end_sky::scenic_environment();
+                    }
                     // Bioma + clima tingem céu/névoa/luz no principal:
                     // névoa puxa para a cor do bioma, chuva escurece e
                     // acinzenta, raio dá clarão. Tudo mistura suave pela
@@ -18574,6 +18629,8 @@ impl ApplicationHandler for App {
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,
                             &viewmodel_uniforms,
+                            #[cfg(feature="qa-end-panorama")]
+                            if self.screen==ShellScreen::Playing&&self.world.dimension==Dimension::Final{&self.scenic_targets}else{&[]},
                         );
                         gfx.window.request_redraw();
                     }

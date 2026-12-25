@@ -164,16 +164,25 @@ impl App{
     }
     #[cfg(feature="qa-end-panorama")]
     pub(super) fn java_city_panorama(&mut self){
-        if crate::launch_root::authenticated_java_end_scope().is_none()||!self.survival.mode.is_creative(){return;}
-        let Some(session)=self.java_session()else{return;};
+        if crate::launch_root::authenticated_java_end_scope().is_none(){return;}
+        self.java_city_panorama_active();
+    }
+    #[cfg(feature="qa-end-panorama")]
+    pub(super) fn java_city_panorama_active(&mut self)->bool{
+        if !self.survival.mode.is_creative()||self.screen!=ShellScreen::Playing{return false;}
+        let Some(session)=self.java_session()else{return false;};
         let center=ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
-        let result=(||->Result<(Vec3,Vec3,usize),String>{
+        let result=(||->Result<(Vec3,Vec3,usize,Vec<ChunkPos>),String>{
             let (_,plan)=session.resolver().locate_city(center,true).map_err(|e|format!("{e:?}"))?;
             let (lo,hi,count)=plan.java_scenic_bounds().ok_or("Cidade sem geometria")?;
             let target=Vec3::new((lo.x+hi.x+1)as f32*0.5,(lo.y+hi.y+1)as f32*0.5,(lo.z+hi.z+1)as f32*0.5);
             let span=Vec3::new((hi.x-lo.x+1)as f32,(hi.y-lo.y+1)as f32,(hi.z-lo.z+1)as f32);
             let far=self.effective_stream_radius()as f32*16.;
-            let distance=(span.x.hypot(span.z)*0.85+span.y*0.35).clamp(36.,far*0.72);
+            // Keep the city within the cylindrical view distance, including
+            // its far edge, not just the geometric center.
+            let width=span.x.hypot(span.z);
+            let distance=(width*0.68+span.y*0.20).clamp(36.,(far-width*0.5-8.).max(36.).min(far*0.72));
+            let chunks=plan.java_scenic_chunks();
             let ship=plan.java_frame_probe().ok_or("Navio ausente")?.at;
             let side=Vec3::new(ship.x as f32-target.x,0.,ship.z as f32-target.z);
             let side=if side.length()>0.01{side.normalized()}else{Vec3::new(1.,0.,0.)};
@@ -185,21 +194,48 @@ impl App{
                 let feet=eye-Vec3::new(0.,1.62,0.);
                 let cell=IVec3::new(feet.x.floor()as i32,feet.y.floor()as i32,feet.z.floor()as i32);
                 if !(1..crate::chunk::WORLD_HEIGHT-2).contains(&cell.y){continue;}
-                let at=ChunkPos::from_world(cell.x,cell.z);
-                session.ensure(&mut self.world,&mut self.endgame,at).map_err(|e|format!("{e:?}"))?;
-                if self.world.get_block(cell).is_air()&&self.world.get_block(cell+IVec3::new(0,1,0)).is_air(){return Ok((feet,target,count));}
+                let body=Player::new(feet).aabb();
+                let min=body.min.block_pos();let max=(body.max-Vec3::new(0.0001,0.0001,0.0001)).block_pos();
+                let a=ChunkPos::from_world(min.x,min.z);let b=ChunkPos::from_world(max.x,max.z);
+                for z in a.z..=b.z{for x in a.x..=b.x{
+                    session.ensure(&mut self.world,&mut self.endgame,ChunkPos::new(x,z)).map_err(|e|format!("{e:?}"))?;
+                }}
+                if crate::armor_stand::clear_box(&self.world,body){return Ok((feet,target,count,chunks));}
             }
             Err("Nenhum ponto panorâmico desobstruído".into())
         })();
         match result{
-            Ok((feet,target,count))=>{
+            Ok((feet,target,count,chunks))=>{
                 self.detach_vehicle();self.swim_audio.reset();self.player.pos=feet;self.player.flying=true;self.player.vel=Vec3::ZERO;
                 self.player.knockback=Vec3::ZERO;self.player.gliding=false;self.player.rocket_timer=0.;self.fall_peak_y=feet.y;
                 let d=target-self.player.eye();self.player.yaw=(-d.x).atan2(-d.z);self.player.pitch=d.y.atan2(d.x.hypot(d.z));
-                self.reset_streaming_around_player();self.java_gateway_cleanup(ChunkPos::from_world(feet.x.floor()as i32,feet.z.floor()as i32));
-                println!("END_CITY_PANORAMA native_structure_cells={count} creative_only=1");
+                self.reset_streaming_around_player();
+                let center=ChunkPos::from_world(feet.x.floor()as i32,feet.z.floor()as i32);
+                let radius=self.effective_stream_radius();
+                if self.screen!=ShellScreen::Playing{return false;}
+                // Prioritize real city/ship chunks and immediately adjacent
+                // native terrain. This replaces the usual wait for the
+                // distant structure to appear; no authored island fill.
+                let mut focus=chunks.iter().copied().collect::<std::collections::BTreeSet<_>>();
+                for cp in &chunks{for d in [(-1,0),(1,0),(0,-1),(0,1)]{focus.insert(cp.offset(d.0,d.1));}}
+                let target_chunk=ChunkPos::from_world(target.x.floor()as i32,target.z.floor()as i32);
+                let mut focus=focus.into_iter().filter(|p|(p.x-center.x).abs().max((p.z-center.z).abs())<=radius).collect::<Vec<_>>();
+                focus.sort_by_key(|p|(!chunks.contains(p),(p.x-target_chunk.x).abs()+(p.z-target_chunk.z).abs(),p.x,p.z));
+                let mut primed=0;
+                for at in focus.into_iter().take(96){
+                    if let Err(e)=session.ensure(&mut self.world,&mut self.endgame,at){self.java_end_error(e);return false;}
+                    for p in self.streamer.prime(&mut self.world,at,0){
+                        self.check_block_support_on_arrival(p);self.falling.loaded(&self.world,p);self.queue_chunk_and_neighbors(p);primed+=1;
+                    }
+                }
+                let visible_city=chunks.iter().filter(|&&p|self.streamer.is_active(p)).count();
+                if visible_city==0||!self.java_gateway_cleanup(center){return false;}
+                self.scenic_targets=chunks.iter().copied().filter(|p|self.streamer.is_active(*p)).collect();
+                if let Some(gfx)=self.gfx.as_mut(){gfx.scenic_reported=false;}
+                println!("END_CITY_PANORAMA native_structure_cells={count} creative_only=1 body_clear=1 city_chunks_active={visible_city}/{} priority_chunks={primed}",chunks.len());
+                true
             }
-            Err(e)=>crate::diag::warn(&format!("Panorama do End: {e}")),
+            Err(e)=>{crate::diag::warn(&format!("Panorama do End: {e}"));false},
         }
     }
     pub(super) fn java_gateway_arrival(&mut self,at:IVec3)->Option<Vec3>{
@@ -355,8 +391,20 @@ pub(super) fn process_proof()->Result<(),String>{
     let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.save_path==path).ok_or("Mundo E ausente")?;
     let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("java-proof-audio.cfg"))));
     app.eco=None;app.current_world=Some(entry.clone());app.load_save_from(&path)?;app.screen=ShellScreen::Playing;
+    #[cfg(feature="qa-end-panorama")]
+    {
+        app.open_world(entry.clone());
+        if app.screen!=ShellScreen::Playing||!app.player.flying||app.player.pos.x.hypot(app.player.pos.z)<768.{return Err("Abertura direta da cidade falhou".into());}
+        println!("G50_DIRECT_SCENIC_OPEN_OK outer=1 creative=1 flying=1");
+    }
     let session=app.java_session().ok_or("App não ligou perfil E")?;
     let base=session.base_seed();let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).ok_or("Ring")?+IVec3::new(0,96,0);
+    #[cfg(feature="qa-end-panorama")]
+    {
+        app.player.pos=Vec3::new(inner.x as f32+0.5,inner.y as f32+1.,inner.z as f32+0.5);
+        app.reset_streaming_around_player();
+        session.ensure(&mut app.world,&mut app.endgame,ChunkPos::from_world(inner.x,inner.z)).map_err(|e|format!("{e:?}"))?;
+    }
     if app.world.get_block(inner)!=END_GATEWAY{return Err("Portal inicial ausente".into());}
     app.try_end_gateway(inner);
     let pair=session.gateway_links().into_iter().find(|(a,_)|*a==inner).ok_or("Link E ausente")?;
@@ -410,6 +458,25 @@ pub(super) fn process_proof()->Result<(),String>{
         if app.effective_stream_radius()!=crate::perf::end_view_radius(app.config.radius)||app.streamer.config().radius!=app.effective_stream_radius(){return Err("Raio do End não corresponde à configuração ativa".into());}
         target
     };
+    #[cfg(feature="qa-end-panorama")]
+    {
+        let center=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
+        let (_,pan)=session.resolver().locate_city(center,true).map_err(|e|format!("{e:?}"))?;
+        let (lo,hi,count)=pan.java_scenic_bounds().ok_or("Panorama: bounds")?;
+        let target=Vec3::new((lo.x+hi.x+1)as f32*0.5,(lo.y+hi.y+1)as f32*0.5,(lo.z+hi.z+1)as f32*0.5);
+        let old=app.player.pos;
+        app.survival.mode=GameMode::Survival;app.java_city_panorama();
+        if app.player.pos!=old{return Err("Panorama alterou o modo sobrevivência".into());}
+        app.survival.mode=GameMode::Creative;app.java_city_panorama();
+        let delta=target-app.player.eye();let far=app.effective_stream_radius()as f32*16.;
+        if app.player.pos==old||!app.player.flying||app.screen!=ShellScreen::Playing
+            ||app.player.look_dir().dot(delta.normalized())<0.999
+            ||delta.x.hypot(delta.z)>far*0.73
+            ||!crate::armor_stand::clear_box(&app.world,app.player.aabb()){
+            return Err("Panorama E não posicionou a câmera com segurança".into());
+        }
+        println!("G50_SCENIC_ACTUAL_PROCESS_OK native_structure_cells={count} camera_target=1 survival_unchanged=1 body_clear=1 flying=1");
+    }
     app.survival.mode=GameMode::Survival; // CI exercises the real elytra drop, not creative deletion.
     let origin=frame.center()+frame.normal()*2.;let direction=frame.normal()*-1.;
     app.player.pos=origin;app.reset_streaming_around_player();
@@ -442,4 +509,36 @@ pub(super) fn process_proof()->Result<(),String>{
     }
     println!("G47_END_SIGNED_APP_PROCESS_OK bootstrap=1 gateway=1 native_city=1 ship_locator=1 no_ship_locator=1 frame=1 chest=1 native_save=1 reopen=1 source_bound=1");
     Ok(())
+}
+
+#[cfg(all(test,feature="qa-end-panorama"))]
+#[test]
+fn end_city_panorama_actual_app_camera_and_mode(){
+    use crate::end_city_region_qa::{Placement,Spread};
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let catalog=std::sync::Arc::new(crate::end_city_scene::region_native_qa::tests::synthetic_catalog());
+    let session=std::sync::Arc::new(Session::new(base,placement,catalog).unwrap());
+    let mut app=App::build(AudioEngine::silent_for_test);app.eco=None;app.base_seed=base;
+    app.world=World::new_dimension(base,Dimension::Final);app.endgame=EndgameState::default();app.inactive.clear();
+    app.java_end_runtime=Some(Runtime::new(std::sync::Arc::clone(&session),None));app.screen=ShellScreen::Playing;
+    app.config.radius=2;app.player.pos=Vec3::new(-88.*16.,80.,-90.*16.);
+    app.reset_streaming_around_player();assert_eq!(app.screen,ShellScreen::Playing);
+    let old=app.player.pos;app.survival.mode=GameMode::Survival;assert!(!app.java_city_panorama_active());assert_eq!(app.player.pos,old);
+    let center=ChunkPos::from_world(old.x.floor()as i32,old.z.floor()as i32);
+    let(_,plan)=session.resolver().locate_city(center,true).unwrap();
+    let(lo,hi,count)=plan.java_scenic_bounds().unwrap();
+    let target=Vec3::new((lo.x+hi.x+1)as f32*0.5,(lo.y+hi.y+1)as f32*0.5,(lo.z+hi.z+1)as f32*0.5);
+    app.survival.mode=GameMode::Creative;
+    // The public shortcut still refuses this unsigned test process.
+    app.java_city_panorama();assert_eq!(app.player.pos,old);
+    assert!(app.java_city_panorama_active(),"{}",app.error_message);
+    let delta=target-app.player.eye();
+    assert_ne!(app.player.pos,old);assert!(app.player.flying&&app.player.look_dir().dot(delta.normalized())>0.999);
+    assert!(delta.x.hypot(delta.z)<=app.effective_stream_radius()as f32*16.*0.73);
+    assert!(crate::armor_stand::clear_box(&app.world,app.player.aabb()));
+    let chunks=plan.java_scenic_chunks();
+    assert!(chunks.iter().filter(|&&p|app.streamer.is_active(p)).count()>0);
+    assert!(app.streamer.active_count()<=25+96);
+    assert_eq!(app.config.radius,2);assert_eq!(app.effective_stream_radius(),8);
+    println!("G50_PANORAMA_CAMERA_APP_OK native_structure_cells={count} body_clear=1 look_target=1 min_radius=8 survival_unchanged=1 unsigned_refused=1");
 }

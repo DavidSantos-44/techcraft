@@ -30,9 +30,9 @@ const RECOVERY_FLAG:&str="TECHCRAFT_QA_RECOVERY_COMPASS";
 const RECOVERY_ROOT:&str="TECHCRAFT_QA_RECOVERY_ROOT";
 const JAVA_END_FLAG:&str="TECHCRAFT_QA_END_JAVA";
 const JAVA_END_ROOT:&str="TECHCRAFT_QA_END_JAVA_ROOT";
-const END_JAVA_PREVIEW_VERSION:u16=if cfg!(feature="qa-end-chorus-runtime"){49}else if cfg!(feature="qa-end-small-islands"){48}else{47};
-pub(crate) const END_JAVA_ROOT_MARKER:&[u8]=if cfg!(feature="qa-end-chorus-runtime"){b"TECHCRAFT END JAVA ROOT 3\n"}else if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOT 2\n"}else{b"TECHCRAFT END JAVA ROOT 1\n"};
-pub(crate) const END_JAVA_ROOM_MARKER:&[u8]=if cfg!(feature="qa-end-chorus-runtime"){b"TECHCRAFT END JAVA ROOM 3\nseed=42\n"}else if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOM 2\nseed=42\n"}else{b"TECHCRAFT END JAVA ROOM 1\nseed=42\n"};
+const END_JAVA_PREVIEW_VERSION:u16=if cfg!(feature="qa-end-panorama"){50}else if cfg!(feature="qa-end-chorus-runtime"){49}else if cfg!(feature="qa-end-small-islands"){48}else{47};
+pub(crate) const END_JAVA_ROOT_MARKER:&[u8]=if cfg!(feature="qa-end-panorama"){b"TECHCRAFT END JAVA ROOT 4\n"}else if cfg!(feature="qa-end-chorus-runtime"){b"TECHCRAFT END JAVA ROOT 3\n"}else if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOT 2\n"}else{b"TECHCRAFT END JAVA ROOT 1\n"};
+pub(crate) const END_JAVA_ROOM_MARKER:&[u8]=if cfg!(feature="qa-end-panorama"){b"TECHCRAFT END JAVA ROOM 4\nseed=42\n"}else if cfg!(feature="qa-end-chorus-runtime"){b"TECHCRAFT END JAVA ROOM 3\nseed=42\n"}else if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOM 2\nseed=42\n"}else{b"TECHCRAFT END JAVA ROOM 1\nseed=42\n"};
 pub(crate) const END_JAVA_SAVE_MAGIC:[u8;4]=if cfg!(feature="qa-end-chorus-runtime"){*b"EJW4"}else if cfg!(feature="qa-end-small-islands"){*b"EJW3"}else{*b"EJW2"};
 
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
@@ -218,7 +218,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let field=|n|json.get(n).and_then(|x|x.as_str()).map(str::to_owned).ok_or(Error::Manifest);
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
-    if !(23..=49).contains(&version)||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
+    if !(23..=50).contains(&version)||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
     // Focused user packages are a separate explicit version; old full
     // G43–45 manifests continue requiring all their previous identities.
     let focus_llama=if version==46{
@@ -230,22 +230,24 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         let llama=json.get("qa_focus_llama").and_then(|v|v.as_bool()).ok_or(Error::Manifest)?;
         if json.get("mundos").and_then(|v|v.as_f64())!=Some(if llama{4.}else{3.}){return Err(Error::Manifest);}
         llama
-    }else if matches!(version,47|48|49){
+    }else if matches!(version,47|48|49|50){
         const FIELDS:[&str;7]=["tipo","fonte","sha256","qa_focus_only","qa_end_java","atualizador","mundos"];
         let entries=json.as_obj().ok_or(Error::Manifest)?;
-        let small=version>=48;let chorus=version==49;
-        if entries.len()!=FIELDS.len()+usize::from(small)+usize::from(chorus)||!FIELDS.iter().all(|name|entries.iter().filter(|(key,_)|key==name).count()==1)
+        let small=version>=48;let chorus=version>=49;let scenic=version==50;
+        if entries.len()!=FIELDS.len()+usize::from(small)+usize::from(chorus)+2*usize::from(scenic)||!FIELDS.iter().all(|name|entries.iter().filter(|(key,_)|key==name).count()==1)
             ||small&&(json.get("qa_end_small_islands").and_then(|v|v.as_bool())!=Some(true)||entries.iter().filter(|(k,_)|k=="qa_end_small_islands").count()!=1)
             ||!small&&json.get("qa_end_small_islands").is_some()
             ||chorus&&(json.get("qa_end_chorus").and_then(|v|v.as_bool())!=Some(true)||entries.iter().filter(|(k,_)|k=="qa_end_chorus").count()!=1)
             ||!chorus&&json.get("qa_end_chorus").is_some()
+            ||scenic&&["qa_end_panorama","qa_end_local_sky"].iter().any(|&k|json.get(k).and_then(|v|v.as_bool())!=Some(true)||entries.iter().filter(|(a,_)|a==k).count()!=1)
+            ||!scenic&&["qa_end_panorama","qa_end_local_sky"].iter().any(|&k|json.get(k).is_some())
             ||json.get("qa_focus_only").and_then(|v|v.as_bool())!=Some(true)
             ||json.get("qa_end_java").and_then(|v|v.as_bool())!=Some(true)
             ||json.get("atualizador").and_then(|v|v.as_str())!=Some("off")
             ||json.get("mundos").and_then(|v|v.as_f64())!=Some(1.){return Err(Error::Manifest);}
         false
     }else{
-        if json.get("qa_focus_only").is_some()||json.get("qa_focus_llama").is_some()||json.get("qa_end_java").is_some()||json.get("qa_end_small_islands").is_some()||json.get("qa_end_chorus").is_some(){return Err(Error::Manifest);}
+        if json.get("qa_focus_only").is_some()||json.get("qa_focus_llama").is_some()||json.get("qa_end_java").is_some()||json.get("qa_end_small_islands").is_some()||json.get("qa_end_chorus").is_some()||json.get("qa_end_panorama").is_some()||json.get("qa_end_local_sky").is_some(){return Err(Error::Manifest);}
         false
     };
     let qa_exe=match json.get("sha256_qa"){
@@ -799,7 +801,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let m=manifest(package)?;
     if m.version==46&&(!matches!(mode,"T"|"R")||stonecutter||env.present(RSB_FLAG)||env.present(RSB_ROOT)){return Err(Error::Flags);}
     let java_end=mode=="E";
-    if java_end!=matches!(m.version,47|48|49)||java_end&&m.version!=END_JAVA_PREVIEW_VERSION||java_end_requested&&!java_end||java_end&&stonecutter{return Err(Error::Flags);}
+    if java_end!=matches!(m.version,47|48|49|50)||java_end&&m.version!=END_JAVA_PREVIEW_VERSION||java_end_requested&&!java_end||java_end&&stonecutter{return Err(Error::Flags);}
     let composter=mode=="P";
     if cfg!(feature="qa-composter-runtime")!=composter||composter_requested&&!composter{return Err(Error::Flags);}
     if composter&&(!matches!(m.version,43|44|45)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
@@ -2114,7 +2116,7 @@ fn g47_end_java_only_signed_focus_scope(){
     let package=canonical(&tmp).unwrap();let exe=package.join("TechCraft.exe");fs::write(&exe,b"fixture executable").unwrap();
     let digest=sha256_hex(b"fixture executable");
     let version=END_JAVA_PREVIEW_VERSION;
-    let extra=if version==49{",\"qa_end_small_islands\":true,\"qa_end_chorus\":true"}else if version==48{",\"qa_end_small_islands\":true"}else{""};
+    let extra=if version==50{",\"qa_end_small_islands\":true,\"qa_end_chorus\":true,\"qa_end_panorama\":true,\"qa_end_local_sky\":true"}else if version==49{",\"qa_end_small_islands\":true,\"qa_end_chorus\":true"}else if version==48{",\"qa_end_small_islands\":true"}else{""};
     let core=format!("{{\"tipo\":\"previa-geral-{version}\",\"fonte\":\"{}\",\"sha256\":\"{digest}\",\"qa_focus_only\":true,\"qa_end_java\":true,\"atualizador\":\"off\",\"mundos\":1{extra}}}","1".repeat(40));
     let manifest_path=package.join("previa-manifesto.json");fs::write(&manifest_path,&core).unwrap();
     let m=manifest(&package).unwrap();assert_eq!(m.version,version);assert!(!m.bat_room&&!m.endermite_room&&!m.focus_llama&&m.recovery_exe.is_none());
@@ -2161,6 +2163,15 @@ fn g47_end_java_only_signed_focus_scope(){
         fs::write(&manifest_path,old).unwrap();assert!(manifest(&package).is_ok());assert!(select(&exe,&root,&make()).is_err());
         fs::write(&manifest_path,&core).unwrap();
         let missing=core.replace(",\"qa_end_chorus\":true","");fs::write(&manifest_path,missing).unwrap();assert!(manifest(&package).is_err());fs::write(&manifest_path,&core).unwrap();
+    }
+    if version==50{
+        let old=core.replace(",\"qa_end_panorama\":true","").replace(",\"qa_end_local_sky\":true","").replace("previa-geral-50","previa-geral-49");
+        fs::write(&manifest_path,old).unwrap();assert!(manifest(&package).is_ok());assert!(select(&exe,&root,&make()).is_err());
+        for field in ["qa_end_panorama","qa_end_local_sky"]{
+            let missing=core.replace(&format!(",\"{field}\":true"),"");
+            fs::write(&manifest_path,missing).unwrap();assert!(manifest(&package).is_err());
+        }
+        fs::write(&manifest_path,&core).unwrap();
     }
     assert!(select(&exe,&package,&make()).is_err());
     println!("END_JAVA_FOCUSED_SCOPE_OK version={version} identities=1 rooms=1 fresh_or_signed_archive=1 approved_room_refused=1 legacy_save_refused=1 wrong_seed_refused=1 mixed_flags_refused=1 normal_off=1 invalid_manifests=5");
