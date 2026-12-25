@@ -26,11 +26,6 @@ jobs:
         working-directory: jogo
         shell: pwsh
     steps:
-      - name: Scope-only test feature set (no missing unrelated audio fixture)
-        run: |
-          $unitFeatures=($env:FEATURE_SET -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
-          if(($env:FEATURE_SET -split ',').Count -ne (($unitFeatures -split ',').Count+1)){throw 'Expected precisely one audio-only test exclusion'}
-          "UNIT_FEATURE_SET=$unitFeatures" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -38,6 +33,11 @@ jobs:
         with:
           workspaces: jogo
           save-if: 'false'
+      - name: Scope-only test feature set (no missing unrelated audio fixture)
+        run: |
+          $unitFeatures=($env:FEATURE_SET -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          if(($env:FEATURE_SET -split ',').Count -ne (($unitFeatures -split ',').Count+1)){throw 'Expected precisely one audio-only test exclusion'}
+          "UNIT_FEATURE_SET=$unitFeatures" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Exclusive scope and old bitset scope unchanged
         run: |
           $out=@(cargo +stable test --locked --features $env:UNIT_FEATURE_SET --lib geral31_connectivity_map_scope_exclusive -- --nocapture)
