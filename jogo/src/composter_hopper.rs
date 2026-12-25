@@ -12,7 +12,7 @@ pub struct Report{pub pushed:bool,pub pulled:bool,pub raised:Option<bool>,pub in
 fn valid_slots(slots:&[Option<ItemStack>],reg:&ItemRegistry)->bool{slots.iter().flatten().all(|&s|persistable_stack(s,reg))}
 fn full(slots:&[Option<ItemStack>;5],reg:&ItemRegistry)->bool{slots.iter().all(|s|s.is_some_and(|s|s.count>=reg.max_stack(s.item)))}
 fn spend(s:&mut Option<ItemStack>){let t=s.unwrap();*s=(t.count>1).then_some(ItemStack{count:t.count-1,..t});}
-fn valid_node(n:&KineticNodeState,reg:&ItemRegistry)->bool{
+pub(crate) fn valid_node(n:&KineticNodeState,reg:&ItemRegistry)->bool{
     n.hopper_cooldown<=COOLDOWN&&n.input.is_none()&&n.output.is_none()&&n.belt_items.is_empty()
         &&valid_slots(&n.hopper_slots_qa(),reg)
 }

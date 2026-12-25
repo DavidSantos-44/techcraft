@@ -50,7 +50,7 @@ impl State{
         ExtractRolls{offset,motion}
     }
 }
-fn encode(native:&[u8],rack:&Rack,state:State)->Option<Vec<u8>>{
+pub(crate) fn encode(native:&[u8],rack:&Rack,state:State)->Option<Vec<u8>>{
     State::checked(state.phase,state.draws)?;
     let inner=qa::encode(native,rack)?;
     let mut b=b"CPS2".to_vec();b.extend_from_slice(&(u32::try_from(inner.len()).ok()?).to_le_bytes());b.extend_from_slice(&inner);
@@ -58,7 +58,7 @@ fn encode(native:&[u8],rack:&Rack,state:State)->Option<Vec<u8>>{
     b.extend_from_slice(crate::updater::sha256_hex(&b).as_bytes());b.extend_from_slice(&crate::texpack::crc32(&b).to_le_bytes());
     (b.len()<=MAX_FILE).then_some(b)
 }
-fn decode(bytes:&[u8])->Option<(Vec<u8>,SaveGame,Rack,State)>{
+pub(crate) fn decode(bytes:&[u8])->Option<(Vec<u8>,SaveGame,Rack,State)>{
     if bytes.len()>MAX_FILE{return None;}
     let (hashed,crc)=bytes.split_at_checked(bytes.len().checked_sub(4)?)?;
     if crate::texpack::crc32(hashed)!=u32::from_le_bytes(crc.try_into().ok()?){return None;}
