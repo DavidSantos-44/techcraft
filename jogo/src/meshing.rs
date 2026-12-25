@@ -329,6 +329,11 @@ impl TintGrid {
 /// compartilhado entre as seções: antes cada seção montava o seu
 /// (16 × 36 amostras de clima por chunk). Preguiçoso de propósito:
 /// chunk de seções todas puláveis (vazio/selado) não paga nada.
+#[cfg(test)]
+#[path="mesh_halo_read_profile_qa.rs"]
+mod halo_read_profile_qa;
+#[cfg(test)]
+pub(crate) use halo_read_profile_qa::{qa_halo_profile_snapshot,HaloProfile};
 struct TintCache {
     seed: Option<u64>,
     pos: ChunkPos,
@@ -340,13 +345,16 @@ struct TintCache {
     #[cfg(test)] qa_bitset_build:std::cell::Cell<usize>,
     #[cfg(test)] qa_bitset_scans:std::cell::Cell<usize>,
     #[cfg(test)] qa_bitset_candidates:std::cell::Cell<usize>,
+    #[cfg(test)] qa_halo_trace_enabled:bool,
+    #[cfg(test)] qa_halo_trace:std::cell::RefCell<Vec<halo_read_profile_qa::ReadTrace>>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
         Self { seed, pos, grid: std::cell::OnceCell::new(), ramps: Default::default(),
             #[cfg(any(test,feature="qa-mesh-ordered-bitset"))] qa_bitset_faces:false,#[cfg(test)] qa_bitset_count:false,
-            #[cfg(test)] qa_bitset_dense:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_build:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_scans:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_candidates:std::cell::Cell::new(0) }
+            #[cfg(test)] qa_bitset_dense:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_build:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_scans:std::cell::Cell::new(0),#[cfg(test)] qa_bitset_candidates:std::cell::Cell::new(0),
+            #[cfg(test)] qa_halo_trace_enabled:false,#[cfg(test)] qa_halo_trace:std::cell::RefCell::new(Vec::new()) }
     }
     /// Cache visual do último Y por coluna. O zero é sentinela.
     fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32; 3]) -> bool {
@@ -1025,7 +1033,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     let (ox, oz) = pos.origin();
     let tint_grid = tint.get();
     let table = class_table();
-    let occludes = |c: [i32; 3]| classify(table, get(c)).opaque;
+    let occludes = |c: [i32; 3]| {
+        #[cfg(test)] if tint.qa_halo_trace_enabled {
+            tint.qa_halo_trace.borrow_mut().push(halo_read_profile_qa::ReadTrace::ao(c));
+        }
+        classify(table, get(c)).opaque
+    };
     // Tint da cor tingida da vela na celula (neutro e [32;3]).
     let candle_tint = |c: [i32; 3]| -> Option<[u8; 3]> {
         if candle_colors.is_empty() { return None; }
@@ -1072,6 +1085,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         c[axis] = slice;
                         c[u] = i as i32;
                         c[v] = j as i32;
+                        #[cfg(test)] if tint.qa_halo_trace_enabled {
+                            tint.qa_halo_trace.borrow_mut().push(halo_read_profile_qa::ReadTrace::own(c));
+                        }
                         let id = get(c);
                         if id.is_air()
                             || models.map(|m| m.has_model(id)).unwrap_or(false)
@@ -1087,6 +1103,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         }
                         let mut n = c;
                         n[axis] += sign;
+                        #[cfg(test)] if tint.qa_halo_trace_enabled {
+                            tint.qa_halo_trace.borrow_mut().push(halo_read_profile_qa::ReadTrace::neighbor(n));
+                        }
                         let nid = get(n);
                         let ndef = classify(table, nid);
                         // Mesmo fluido: a parte compartilhada da face é

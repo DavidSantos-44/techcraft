@@ -1,0 +1,47 @@
+name: G44 QA actual mesh read halo materiality profile
+on:
+  push:
+    branches: ['dot/qa-g44-mesh-halo-profile']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact negative fluids, halo, special, and independent prior K
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib mesh_bitset_dense_six_slabs_fluid_special_halo -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_HALO_PROFILE_NEGATIVE .*scratch_bytes=17496 all_ids=65536 order=1 exact=1') -or -not($o -cmatch 'MESH_BITSET_NEGATIVE_OK .*exact=1')){throw 'Exact negative'}
+      - name: Real trace and fixed 15 percent materiality, including construction and memory
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib mesh_halo_read_profile_native -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'MESH_HALO_READ_PROFILE .*material=1 exact=1 K_off=1')){throw 'Fixed potential veto; no candidate'}
