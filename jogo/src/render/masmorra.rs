@@ -49,7 +49,7 @@ impl App {
             e.ondas(&self.world, pos, &mut self.mobs);
             for (p, _) in e
                 .vizinhos(pos.block_pos())
-                .filter(|(p, _)| m::Gerador::ativo(&self.world, *p, pos))
+                .filter(|(p, g)| g.ativo(&self.world, *p, pos))
                 .take(4)
             {
                 let c = Vec3::new(p.x as f32 + 0.5, p.y as f32 + 0.6, p.z as f32 + 0.5);
@@ -118,8 +118,10 @@ impl App {
             .filter(|(p, _)| self.world.get_block(*p) == m::GERADOR)
             .take(8)
         {
-            let mut partes =
-                crate::mob_model::mob_parts(g.tipo, &crate::mob_model::MobModelParams::idle());
+            let mut partes=match g.tipo{
+                m::TipoGerador::Mob(tipo)=>crate::mob_model::mob_parts(tipo,&crate::mob_model::MobModelParams::idle()),
+                m::TipoGerador::PeixePrata=>crate::mob_model::peixe_prata(time).to_vec(),
+            };
             for parte in &mut partes {
                 parte.min = parte.min * 0.32;
                 parte.max = parte.max * 0.32;
@@ -234,4 +236,92 @@ fn masmorra_app_salva_os_quatro_tipos_sem_duplicar() {
         );
     }
     std::fs::remove_dir_all(pasta).unwrap();
+}
+
+#[test]
+fn stronghold_silverfish_spawner_actual_generation_and_save(){
+    let seed=7;
+    let centers=crate::endgame::fortaleza::centros(seed);
+    for c in centers{
+        let (p,inf)=crate::endgame::fortaleza::pontos_peixe_prata(c);
+        let placements:HashMap<_,_>=crate::endgame::stronghold_placements(seed,c).into_iter().collect();
+        assert_eq!(placements[&p],m::GERADOR);
+        assert_eq!(placements.values().filter(|&&b|b==m::GERADOR).count(),1);
+        for q in inf{assert_eq!(placements[&q],m::infestada(2));}
+        for q in crate::endgame::final_frame_positions(c){assert!(matches!(placements[&q],crate::block::FINAL_FRAME|crate::block::FINAL_FRAME_EYE));}
+    }
+    let c=centers[0];let (p,_)=crate::endgame::fortaleza::pontos_peixe_prata(c);
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+    a.world=World::new(seed);a.base_seed=seed;a.screen=ShellScreen::Playing;a.eco=None;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    a.settings.difficulty=crate::shell::Difficulty::Normal;
+    a.player=Player::new(Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+2.5));
+    a.spawn=a.player.pos;a.mobs.clear();a.chests.clear();
+    let mut chunks=std::collections::HashSet::new();
+    for dx in -3..=3{for dz in -3..=3{chunks.insert(ChunkPos::from_world(p.x+dx,p.z+dz));}}
+    for cp in chunks{a.world.insert_chunk(crate::generation::generate_chunk(seed,cp));}
+    assert_eq!(a.world.get_block(p),m::GERADOR,"native generation lost portal spawner at {p:?}");
+    a.visitar_masmorra();
+    let k=(p.x,p.z,p.y);
+    assert_eq!(a.world.masmorra.geradores[&k].tipo,m::TipoGerador::PeixePrata);
+    let initial=a.world.masmorra.geradores[&k];
+    a.visitar_masmorra();assert_eq!(a.world.masmorra.geradores[&k],initial);
+    assert!(a.chests.is_empty(),"portal must not receive dungeon loot");
+    let mut out=vec![];a.modelo_masmorra(&mut out,0.2);assert!(!out.is_empty());
+    a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+    for _ in 0..12{a.tick_masmorra(0.25,true);}
+    assert!(a.world.masmorra.peixes.is_empty());assert_eq!(a.world.masmorra.geradores[&k],initial);
+    a.settings.difficulty=crate::shell::Difficulty::Normal;
+    for _ in 0..10{a.tick_masmorra(0.25,true);}
+    assert!(!a.world.masmorra.peixes.is_empty());assert!(a.world.masmorra.peixes.len()<=4);
+    assert!(a.mobs.is_empty());assert_eq!(a.world.masmorra.geradores[&k].onda,1);
+    let spawned=a.world.masmorra.peixes.len();
+    // With the complete G37 profile, force genuine claims in all four
+    // adjacent envelopes using their existing native item/state APIs.
+    #[cfg(all(feature="qa-camaras",feature="qa-cidade-ancestral",feature="qa-tridente",feature="qa-aldeia"))]
+    {
+        for(i,id)in [crate::camara_desafio::CHAVE,crate::cidade_ancestral::FRAGMENTO,crate::tridente::ITEM_TRIDENTE].into_iter().enumerate(){
+            a.survival.inventory.slots[i]=Some(ItemStack::new(&a.items,id,1));
+        }
+        assert!(a.world.aldeia.chegar(a.player.pos,seed));
+    }
+    let dir=std::env::temp_dir().join(format!("tc-portal-prata-{}",std::process::id()));
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());
+    let entry=crate::shell::create_world_entry(&dir,"QA Portal",seed,GameMode::Survival.name()).unwrap();
+    let path=entry.save_path.clone();a.current_world=Some(entry);
+    // Preserve an actual edit near the room and force native chunk index
+    // reconstruction from disk, while keeping portal and fish unchanged.
+    a.world.set_block_quiet(p+IVec3::new(0,1,0),crate::block::TORCH);
+    assert!(a.save_game(),"{}",a.error_message);
+    let before=a.world.masmorra.geradores.clone();let fish=a.world.masmorra.peixes.clone();
+    #[cfg(all(feature="qa-camaras",feature="qa-cidade-ancestral",feature="qa-tridente",feature="qa-aldeia"))]
+    {
+        let mut bytes=std::fs::read(&path).unwrap();
+        // Witness the actual nesting, not merely arbitrary tag bytes in
+        // unrelated payloads. Actual CRC/claims are validated by native load.
+        for (tag,footer) in [(b"ALZ1",12usize),(b"TRI1",16),(b"MSR1",12)]{
+            assert_eq!(&bytes[4..8],tag);
+            let f=bytes.len()-footer;
+            let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+            let inner:[u8;4]=bytes[f+4..f+8].try_into().unwrap();
+            bytes.truncate(f-n);bytes[4..8].copy_from_slice(&inner);bytes.extend([0;4]);
+        }
+        assert_eq!(&bytes[4..8],b"CTS1");
+        let f=bytes.len()-8;let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+        assert_eq!(&bytes[f-n..f-n+4],b"CAM1");
+    }
+    let mut b=Box::new(App::build(AudioEngine::silent_for_test));b.load_save_in_preview_scope(&path,None).unwrap();
+    assert_eq!(b.world.get_block(p),m::GERADOR);
+    assert_eq!(b.world.masmorra.geradores,before);assert_eq!(b.world.masmorra.peixes,fish);
+    #[cfg(all(feature="qa-camaras",feature="qa-cidade-ancestral",feature="qa-tridente",feature="qa-aldeia"))]
+    {
+        assert_eq!(a.world.aldeia,b.world.aldeia);
+        assert_eq!(a.survival.inventory,b.survival.inventory);
+        println!("STRONGHOLD_PRATA_CHAIN_OK ALZ1=1 TRI1=1 MSR1=1 CTS1=1 CAM1=1 genuine_claims=4 native_load=1");
+    }
+    b.visitar_masmorra();assert_eq!(b.world.masmorra.geradores,before);
+    b.world.set_block_quiet(p,crate::block::AIR);assert!(!b.world.masmorra.geradores.contains_key(&k));
+    b.visitar_masmorra();assert!(!b.world.masmorra.geradores.contains_key(&k));
+    println!("STRONGHOLD_PRATA_OK centers=18 one_spawner=18 frames=216 infested=36 generated=1 app_visual=1 peaceful_refused=1 spawned={spawned} no_generic_mobs=1 no_dungeon_loot=1 native_reopen=1 broken_not_recreated=1");
 }

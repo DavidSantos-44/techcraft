@@ -3683,6 +3683,11 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_sem_tridente(data:&[u8])->Result<SaveGame,SaveError>{
+    // MSR1 is written OUTSIDE CTS1/CAM1 and all the native claim
+    // envelopes. Unwrap it here so inner certificates are verified once
+    // by masmorra::ler, not reinterpreted as bare claims afterwards.
+    #[cfg(feature="qa-masmorra")]
+    if save_version_of(data)==Some(masmorra::VERSAO){return masmorra::ler(data).and_then(reject_private_station_item_references);}
     // Espelho da escrita: cidade ancestral QA (CTS1) -> camaras
     // QA (CAM1) -> v125 cerco -> v124 fauna infernal -> v123 panda ->
     // v122 urso -> v121 raposa -> v120 abelha ->
@@ -3855,8 +3860,6 @@ fn game_from_bytes_chain(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_without_trim(data:&[u8])->Result<SaveGame,SaveError>{
-    #[cfg(feature="qa-masmorra")]
-    if save_version_of(data)==Some(masmorra::VERSAO){return masmorra::ler(data);}
     if save_version_of(data)==Some(redstone_block_profile::VERSION){
         if !crate::block::qa_redstone_block_enabled(){return Err(SaveError::UnsupportedVersion(redstone_block_profile::VERSION));}
         redstone_block_profile::open(data)

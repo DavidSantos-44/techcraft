@@ -1,5 +1,5 @@
 use super::*;
-use crate::masmorra::{Gerador, Peixe, MAX_PEIXES, TIPOS};
+use crate::masmorra::{Gerador, Peixe, TipoGerador, MAX_PEIXES, TIPOS};
 pub(super) const VERSAO: u32 = u32::from_le_bytes(*b"MSR1");
 pub(super) fn gravar(mut b: Vec<u8>, w: &World, outros: &[(&World, &SaveExtras)]) -> Vec<u8> {
     let Some(w) = std::iter::once(w)
@@ -19,7 +19,7 @@ pub(super) fn gravar(mut b: Vec<u8>, w: &World, outros: &[(&World, &SaveExtras)]
         for v in [x, z, y] {
             b.extend(v.to_le_bytes())
         }
-        b.push(TIPOS.iter().position(|&m| m == g.tipo).unwrap_or(255) as u8);
+        b.push(match g.tipo{TipoGerador::Mob(m)=>TIPOS.iter().position(|&t|t==m).unwrap_or(255)as u8,TipoGerador::PeixePrata=>4});
         b.extend(g.espera.to_le_bytes());
         b.extend(g.onda.to_le_bytes());
     }
@@ -76,7 +76,8 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
     }
     for _ in 0..num {
         let (x, z, y) = (r.i32()?, r.i32()?, r.i32()?);
-        let tipo = *TIPOS.get(r.u8()? as usize).ok_or_else(erro)?;
+        let codigo=r.u8()?;
+        let tipo=if codigo==4{TipoGerador::PeixePrata}else{TipoGerador::Mob(*TIPOS.get(codigo as usize).ok_or_else(erro)?) };
         let g = Gerador {
             tipo,
             espera: r.u16()?,
@@ -86,6 +87,7 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
             || z.unsigned_abs() > 30_000_010
             || !(0..crate::chunk::WORLD_HEIGHT).contains(&y)
             || g.espera > 120
+            || (tipo==TipoGerador::PeixePrata&&!crate::masmorra::portal_pos(w.seed,IVec3::new(x,y,z)))
             || w.masmorra.geradores.insert((x, z, y), g).is_some()
         {
             return Err(erro());

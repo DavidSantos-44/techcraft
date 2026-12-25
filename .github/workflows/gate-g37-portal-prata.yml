@@ -1,0 +1,38 @@
+name: G37 portal silverfish native save
+on:
+  push:
+    branches: ['dot/qa-g37-portal-spawner']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      FEATURES: render,qa-masmorra,qa-camaras,qa-cidade-ancestral,qa-tridente,qa-aldeia
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install stable --profile minimal
+      - name: Real App and save envelope coexistence
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --features "$FEATURES" masmorra -- --nocapture
+      - name: Stronghold and portal progression regression
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --features "$FEATURES" stronghold -- --nocapture
+      - name: Feature-off stronghold regression
+        working-directory: jogo
+        run: cargo +stable test --locked --lib stronghold -- --nocapture
