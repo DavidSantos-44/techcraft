@@ -1,0 +1,38 @@
+name: G42 map local catalogue — detached test preflight
+on:
+  push:
+    branches: ['dot/qa-g42-map-local-catalog']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact catalogue, recipe, local synthetic archive, detached UI inputs
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          Remove-Item Env:TECHCRAFT_QA_MAP_LOCAL_JAR -ErrorAction SilentlyContinue
+          $rows=@(cargo test --locked --no-default-features --features qa-cartography-item-carrier --lib cartography_local_catalog_ -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_LOCAL_MAP_CATALOG_OK version=1.21.1 synthetic=1 empty_recipe=1 paper_debit=8 compass_debit=1 icons=3 hud_exact=3') -or -not($rows -cmatch 'atlas_prefix_exact=1 layers=1878->1881 held_sources_separate=1 raster_bytes=65536 id_refusals=5 malformed=20 source_unchanged=1 production_registry=0 held_renderer=0') -or -not($rows -cmatch 'CARTOGRAPHY_LOCAL_REAL_JAR_NOT_CHECKED no_authorized_archive=1')){throw 'Map catalogue preflight'}
+          $rows=@(cargo test --locked --no-default-features --lib cartography_native_legacy_mcq1_refusal -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_NATIVE_LEGACY_OK sha=05645d9922ed5c779d60f6f4761e9845d6d95483cc4bf0c6b7ac593cbf6a04aa bytes=797')){throw 'Ordinary profile legacy byte regression'}

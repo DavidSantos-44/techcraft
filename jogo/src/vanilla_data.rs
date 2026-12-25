@@ -2888,6 +2888,32 @@ pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled
         crate::chiseled_bookshelf_catalog_qa::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut f,e,CAP).ok()))
     }
 }
+/// Test-only detached map catalog, read exactly one authorized local JAR.
+#[cfg(all(test,feature="qa-cartography-item-carrier"))]
+pub(crate) fn cartography_catalog_from_local(path:&Path)->Result<crate::cartography_local_catalog_qa::Catalog,String>{
+    const CAP:u64=4*1024*1024;
+    let m=path.symlink_metadata().map_err(|e|e.to_string())?;
+    if !path.is_absolute()||!m.is_file()||m.file_type().is_symlink()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("absolute real local JAR required".into());}
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("redirected local JAR refused".into());}}
+    let(mut file,index)=zip_index(path)?;
+    let mut found=HashMap::new();
+    for (name,entry) in index{
+        if crate::cartography_local_catalog_qa::LOCAL_ENTRIES.contains(&name.as_str()){
+            if found.insert(name,entry).is_some(){return Err("duplicate map catalog entry".into());}
+        }
+    }
+    crate::cartography_local_catalog_qa::bake_from_local(|key|{
+        let e=found.get(key).ok_or_else(||format!("missing local {key}"))?;
+        if e.uncompressed_size>CAP||e.compressed_size>CAP{return Err("map catalog entry too large".into());}
+        let h=read_exact_at(&mut file,e.local_offset,30)?;
+        if u32le(&h,0)!=Some(0x04034b50){return Err("wrong local ZIP header".into());}
+        let n=u16le(&h,26).ok_or("missing local filename")?as usize;
+        if read_exact_at(&mut file,e.local_offset+30,n)?!=key.as_bytes(){return Err("local/central filename mismatch".into());}
+        let bytes=extract_zip_entry(&mut file,e,CAP)?;
+        if crate::texpack::crc32(&bytes)!=e.crc{return Err("map ZIP CRC mismatch".into());}
+        Ok(bytes)
+    })
+}
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
 /// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB
 /// transitórios na abertura, descartados depois do bake).
