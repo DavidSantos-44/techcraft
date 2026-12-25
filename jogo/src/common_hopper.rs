@@ -86,6 +86,43 @@ fn spend(slot:&mut Option<ItemStack>){
 fn chest_valid(c:&crate::storage::ChestState,r:&ItemRegistry)->bool{
     c.slots.iter().flatten().all(|&s|safe_stack(s,r))
 }
+#[cfg(feature="qa-common-hopper-chest")]
+fn chest_view(w:&crate::world::World,p:crate::math::IVec3,
+    states:&std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,r:&ItemRegistry)->Option<crate::storage::ChestView>{
+    use crate::storage::{ChestHalf,CHEST_SLOTS};
+    let pose=crate::storage::chest_pose(w.get_block(p))?;
+    let view=crate::storage::automation_chest_view(w,p)?;
+    if pose.half!=ChestHalf::Single&&view.len()!=CHEST_SLOTS*2{return None;}
+    let (first,second)=view.halves();
+    if std::iter::once(first).chain(second).any(|q|!w.is_resident(q)||states.get(&q).is_some_and(|c|!chest_valid(c,r))){return None;}
+    Some(view)
+}
+#[cfg(feature="qa-common-hopper-chest")]
+fn chest_view_push(view:crate::storage::ChestView,states:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    slots:&mut[Option<ItemStack>;5],r:&ItemRegistry)->bool{
+    for src in slots{
+        let Some(stack)=*src else{continue;};
+        for k in 0..view.len(){
+            let (p,i)=view.locate(k).unwrap();
+            let mut cell=[states.get(&p).and_then(|c|c.slots[i])];
+            if insert_one(&mut cell,stack,r){
+                states.entry(p).or_default().slots[i]=cell[0];spend(src);return true;
+            }
+        }
+    }
+    false
+}
+#[cfg(feature="qa-common-hopper-chest")]
+fn chest_view_pull(view:crate::storage::ChestView,states:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    slots:&mut[Option<ItemStack>;5],r:&ItemRegistry)->bool{
+    for k in 0..view.len(){
+        let (p,i)=view.locate(k).unwrap();
+        let Some(cell)=states.get_mut(&p).map(|c|&mut c.slots[i]) else{continue;};
+        let Some(stack)=*cell else{continue;};
+        if insert_one(slots,stack,r){spend(cell);return true;}
+    }
+    false
+}
 #[cfg(feature="qa-common-hopper-chain")]
 pub(crate) struct ChainPeers<'a>{
     pub nodes:&'a mut std::collections::HashMap<crate::math::IVec3,KineticNodeState>,
@@ -181,6 +218,11 @@ fn tick_vertical_inner(
     // Output first, regardless of whether a pull will also be possible.
     if w.is_resident(below){
         match w.get_block(below){
+            #[cfg(feature="qa-common-hopper-chest")]
+            id if crate::block::is_chest(id)=>{
+                if let Some(view)=chest_view(w,below,chests,items){r.pushed=chest_view_push(view,chests,&mut slots,items);}
+            }
+            #[cfg(not(feature="qa-common-hopper-chest"))]
             CHEST=>{
                 if let Some(dst)=chests.get_mut(&below).filter(|c|chest_valid(c,items)){
                     for slot in &mut slots{let Some(s)=*slot else{continue;};
@@ -238,6 +280,11 @@ fn tick_vertical_inner(
     // Input second. A completely full container suppresses the pull.
     if !slots.iter().all(|s|s.is_some_and(|s|s.count>=items.max_stack(s.item)))&&w.is_resident(above){
         match w.get_block(above){
+            #[cfg(feature="qa-common-hopper-chest")]
+            id if crate::block::is_chest(id)=>{
+                if let Some(view)=chest_view(w,above,chests,items){r.pulled=chest_view_pull(view,chests,&mut slots,items);}
+            }
+            #[cfg(not(feature="qa-common-hopper-chest"))]
             CHEST=>{
                 if let Some(src)=chests.get_mut(&above).filter(|c|chest_valid(c,items)){
                     for slot in &mut src.slots{let Some(s)=*slot else{continue;};
@@ -427,4 +474,25 @@ fn common_hopper_facing_four_directions_push_side_pull_above(){
     for normal in [IVec3::new(0,1,0),IVec3::new(0,-1,0)]{assert_eq!(HopperFacing::from_clicked_face(normal),Some(HopperFacing::Down));}
     assert!(HopperFacing::from_clicked_face(IVec3::new(0,0,0)).is_none());assert!(HopperFacing::from_clicked_face(IVec3::new(1,0,1)).is_none());
     println!("COMMON_HOPPER_FACING_KERNEL_OK directions=4 vertical_faces_down=2 wrong_normal_refused=2 chest_side=4 furnace_fuel=4 bucket_limit=4 composter_side_refused=4 pull_above=4");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-chest"))]
+#[test]
+fn common_hopper_chest_view_refuses_unloaded_malformed_and_invalid_pair_without_mutation(){
+    use crate::{world::World,storage::{ChestPose,ChestHalf,ChestFacing,ChestState,chest_block},math::IVec3,item::ITEM_SEEDS,chunk::ChunkPos,block::STONE};
+    use std::collections::HashMap;
+    let l=IVec3::new(15,151,8);let r=IVec3::new(16,151,8);let items=ItemRegistry::new();
+    let mut w=World::new(73);let left=chest_block(ChestPose{facing:ChestFacing::North,half:ChestHalf::Left});let right=chest_block(ChestPose{facing:ChestFacing::North,half:ChestHalf::Right});
+    w.set_block_quiet(l,left);
+    let mut states=HashMap::new();let mut c=ChestState::new();c.slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,3));states.insert(l,c);
+    assert!(chest_view(&w,l,&states,&items).is_none());
+    w.set_block_quiet(r,STONE);assert!(chest_view(&w,l,&states,&items).is_none());
+    w.set_block_quiet(r,right);let view=chest_view(&w,r,&states,&items).unwrap();assert_eq!(view.halves(),(l,Some(r)));
+    assert!(!states.contains_key(&r));
+    let mut c=ChestState::new();c.slots[26]=Some(ItemStack{count:0,..ItemStack::new(&items,ITEM_SEEDS,1)});states.insert(r,c);
+    assert!(chest_view(&w,l,&states,&items).is_none());assert!(chest_view(&w,r,&states,&items).is_none());
+    assert_eq!(states[&l].slots[0].unwrap().count,3);assert_eq!(states[&r].slots[26].unwrap().count,0);
+    states.remove(&r);let chunk=w.remove_chunk(ChunkPos::from_world(r.x,r.z)).unwrap();assert!(chest_view(&w,l,&states,&items).is_none());w.insert_chunk(chunk);
+    assert!(chest_view(&w,l,&states,&items).is_some());assert!(!states.contains_key(&r));
+    println!("COMMON_HOPPER_CHEST_GUARDS_OK unavailable=2 malformed=1 invalid_other_half=2 no_debit=1 no_lazy_state=1");
 }

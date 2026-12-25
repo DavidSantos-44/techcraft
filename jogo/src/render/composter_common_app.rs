@@ -65,6 +65,22 @@ impl App{
         {false}
     }
     #[cfg(feature="qa-common-hopper-runtime")]
+    pub(super) fn common_hopper_chest_seed(&self,_p:IVec3)->bool{
+        #[cfg(feature="qa-common-hopper-chest")]
+        {
+            let Some(facing)=crate::block::hopper_facing(self.world.get_block(_p))else{return false;};
+            let ends=[_p+IVec3::new(0,1,0),_p+facing.output_offset()];
+            ends.into_iter().any(|q|crate::block::is_chest(self.world.get_block(q)))
+                &&ends.into_iter().all(|q|{
+                    let id=self.world.get_block(q);
+                    (!crate::block::is_kinetic_block(id)||crate::block::is_hopper_block(id))&&crate::block::belt_facing(id).is_none()
+                        &&(!self.furnaces.contains_key(&q)||self.common_hopper_furnace_endpoint(id))
+                })
+        }
+        #[cfg(not(feature="qa-common-hopper-chest"))]
+        {false}
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
     fn tick_common_composter_hoppers(&mut self){
         use crate::block::{is_hopper_block,COMPOSTER};
         // Private P and shulker worlds retain their established owners.
@@ -75,7 +91,7 @@ impl App{
             self.streamer.is_active(ChunkPos::from_world(p.x,p.z))&&is_hopper_block(self.world.get_block(p))
                 &&(self.tech.kinetic.nodes[&p].common_hopper.is_some()||
                     [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].iter().any(|&q|self.world.get_block(q)==COMPOSTER)
-                    ||self.common_hopper_furnace_seed(p)))
+                    ||self.common_hopper_furnace_seed(p)||self.common_hopper_chest_seed(p)))
             .collect::<Vec<_>>();
         #[cfg(feature="qa-common-hopper-chain")]
         let (active,mut ticked)={
@@ -394,4 +410,52 @@ fn common_hopper_oriented_actual_app_click_transfer_save_and_lock(){
     assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open();assert_eq!(a.world.get_block(locked),AIR);assert_eq!(count(&a,sink),2);
     assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_HOPPER).count(),1);
     println!("COMMON_HOPPER_ORIENTED_APP_OK real_clicks=4 native_claims=4 push_side=4 pull_above=4 below_decoys=4 powered_lock=1 three_reopens=3 item_debits=4 initial_exact_total=12 peer_chain=1 fifth_slot=1 comparator=1 native_break=1 contents_once=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-chest"))]
+#[test]
+fn common_hopper_chest_actual_app_real_double_order_and_lazy_single(){
+    use crate::{block::{AIR,HOPPER},item::{ITEM_SEEDS,ITEM_COAL,ITEM_STONE},save::PlayerSave,storage::{ChestPose,ChestFacing,ChestHalf,chest_block,ChestState}};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-native-double-chest-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let hopper=IVec3::new(16,150,8);let l=|y|IVec3::new(15,y,8);let r=|y|IVec3::new(16,y,8);
+    let extra=IVec3::new(12,150,5);let top=extra+IVec3::new(0,1,0);let bottom=extra+IVec3::new(0,-1,0);
+    let mut w=World::new(73);
+    for x in 9..=21{for z in 2..=13{for y in 146..=155{w.set_block_quiet(IVec3::new(x,y,z),if y==146{STONE}else{AIR});}}}
+    for y in [149,151]{
+        w.set_block_quiet(l(y),chest_block(ChestPose{facing:ChestFacing::North,half:ChestHalf::Left}));
+        w.set_block_quiet(r(y),chest_block(ChestPose{facing:ChestFacing::North,half:ChestHalf::Right}));
+    }
+    // A solid lid above the left source must not inhibit automation.
+    w.set_block_quiet(l(152),STONE);w.set_block_quiet(hopper,HOPPER);w.set_block_quiet(extra,HOPPER);
+    for at in [top,bottom]{w.set_block_quiet(at,chest_block(ChestPose{facing:ChestFacing::South,half:ChestHalf::Single}));}
+    let items=ItemRegistry::new();let mut ch=HashMap::new();
+    let mut left_src=ChestState::new();left_src.slots[26]=Some(ItemStack::new(&items,ITEM_SEEDS,1));ch.insert(l(151),left_src);
+    let mut right_src=ChestState::new();right_src.slots[0]=Some(ItemStack::new(&items,ITEM_COAL,2));ch.insert(r(151),right_src);
+    let mut left_dst=ChestState::new();left_dst.slots.fill(Some(ItemStack::new(&items,ITEM_STONE,64)));left_dst.slots[26]=None;ch.insert(l(149),left_dst);
+    let mut right_dst=ChestState::new();right_dst.slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,3));right_dst.slots[1]=Some(ItemStack::new(&items,ITEM_COAL,4));ch.insert(r(149),right_dst);
+    let mut extra_src=ChestState::new();extra_src.slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,2));ch.insert(top,extra_src);
+    let mut tech=TechState::new();tech.ensure_kinetic(hopper);tech.ensure_kinetic(extra);
+    let spawn=Vec3::new(14.5,148.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let(f,t,e,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let ex=save::SaveExtras{furnaces:&f,chests:&ch,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&w,Some(&player),&ex,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();assert!(!a.chests.contains_key(&bottom));for _ in 0..17{a.update(0.05);}
+    assert!(a.tech.kinetic.nodes[&hopper].common_hopper_valid(&items)&&a.tech.kinetic.nodes[&extra].common_hopper_valid(&items));
+    assert_eq!(a.chests[&l(149)].slots[26].unwrap().item,ITEM_SEEDS);assert_eq!(a.chests[&r(149)].slots[0].unwrap().count,3);
+    let clock=a.tech.kinetic.nodes[&hopper].hopper_cooldown;let slots=a.tech.kinetic.nodes[&hopper].common_hopper_slots().unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!((a.tech.kinetic.nodes[&hopper].hopper_cooldown,a.tech.kinetic.nodes[&hopper].common_hopper_slots().unwrap()),(clock,slots));
+    for _ in 0..50{a.update(0.05);}
+    assert!(a.chests[&l(151)].is_empty()&&a.chests[&r(151)].is_empty());
+    assert_eq!(a.chests[&l(149)].slots[26],Some(ItemStack::new(&items,ITEM_SEEDS,1)));
+    assert_eq!(a.chests[&r(149)].slots[0],Some(ItemStack::new(&items,ITEM_SEEDS,3)));
+    assert_eq!(a.chests[&r(149)].slots[1],Some(ItemStack::new(&items,ITEM_COAL,6)));
+    assert_eq!(a.chests[&bottom].slots[0],Some(ItemStack::new(&items,ITEM_SEEDS,2)));
+    assert_eq!(a.chests[&l(149)].slots[..26].iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),26*64);
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.chests[&r(149)].slots[1].unwrap().count,6);assert_eq!(a.chests[&bottom].slots[0].unwrap().count,2);
+    println!("COMMON_HOPPER_CHEST_ACTUAL_OK cross_chunk_double=2 canonical_order=1 earlier_empty=1 closed_lid_ignored=1 lazy_single=1 native_auto_claim=2 two_reopens=2 total_preserved=1");
 }
