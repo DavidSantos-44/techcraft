@@ -1,0 +1,42 @@
+name: G43 map grouped pixel top sampling exact and timing
+on:
+  push:
+    branches: ['dot/qa-g43-map-grouped-sample']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cartography exact and grouped native pixel timing gate
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-cartography-item-carrier --lib cartography_ -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_GROUPED_EXACT_OK chunks=14 scales=5 phases=3 pixels=14322 unknown_and_water_edits=1 stable_order=1') -or -not($rows -cmatch 'CARTOGRAPHY_TERRAIN_COVERAGE known=3072 total=3072 unknown={} no_guess=1')){throw 'Exactness failure'}
+          $bench=@($rows|ForEach-Object { $_.ToString() }|Where-Object {$_ -cmatch 'CARTOGRAPHY_GROUPED_BENCH mode='})
+          if($bench.Count -ne 4){throw 'Missing timing cohort'}
+          foreach($line in $bench){
+            $m=[regex]::Match($line,'mode=(generated_sparse|top_dense) factor=(8|16) p50_old_ms=([0-9.]+) p50_new_ms=([0-9.]+) max_old_ms=([0-9.]+) max_new_ms=([0-9.]+) checksum_exact=1');if(-not $m.Success){throw 'Malformed timing row'}
+            $mode=$m.Groups[1].Value;$factor=$m.Groups[2].Value;$old=[double]::Parse($m.Groups[3].Value,[cultureinfo]::InvariantCulture);$new=[double]::Parse($m.Groups[4].Value,[cultureinfo]::InvariantCulture);$oldMax=[double]::Parse($m.Groups[5].Value,[cultureinfo]::InvariantCulture);$newMax=[double]::Parse($m.Groups[6].Value,[cultureinfo]::InvariantCulture)
+            if($old -le 0 -or $new -le 0 -or $oldMax -le 0 -or $newMax -le 0){throw 'Invalid timing sample'}
+            if($mode -ceq 'generated_sparse' -and $new -gt $old*0.85){throw "Sparse median improvement below 15% factor=$factor"}
+            if($mode -ceq 'top_dense' -and ($new -gt $old*1.05 -or $newMax -gt $oldMax*1.10)){throw "Dense control regression factor=$factor"}
+          }
+          Write-Output 'CARTOGRAPHY_GROUPED_PERF_GATE_OK sparse_min_gain=15 dense_p50_cap=5 dense_max_cap=10 cohorts=4'
+      - name: Ordinary profile stays feature-off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
