@@ -81,14 +81,14 @@ jobs:
           if($status -ne 0 -or -not($o -cmatch 'LIGHT_HYBRID_NATIVE_EXACT_OK.*public=1 draft=1 reset=1 order=1 direct_sky=0 feature=0')){throw 'Feature-off route'}
       - name: Actual normal App paired generation and native budgeted relight
         run: |
-          $f=$env:GEN_FEATURES+',qa-light-hybrid-stack'
+          $f=$env:GEN_FEATURES+',render,qa-light-hybrid-stack'
           foreach($mode in @('0','1')){
             $env:TECHCRAFT_QA_DIRECT_SKY=$mode;$env:TECHCRAFT_QA_LIGHT_CLOSURE=$mode
             $on=@(cargo +stable test --locked --no-default-features --features $f --lib light_hybrid_app_normal_exact -- --ignored --nocapture --test-threads=1)
             $status=$LASTEXITCODE;$on|Write-Output
             $w=@($on -cmatch 'LIGHT_HYBRID_APP_EXACT_OK feature=1.*witness=[0-9a-f]{16}.*insertion_order=1 queue_order=1 save_exact=1 backlog=0 bonito=1 radius=6 shadow=1280 headless=1')
             if($status -ne 0 -or $w.Count -ne 1){throw "Native App exactness mode $mode"}
-            $off=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib light_hybrid_app_normal_exact -- --ignored --nocapture --test-threads=1)
+            $off=@(cargo +stable test --locked --no-default-features --features ($env:GEN_FEATURES+',render') --lib light_hybrid_app_normal_exact -- --ignored --nocapture --test-threads=1)
             $status=$LASTEXITCODE;$off|Write-Output
             $r=@($off -cmatch 'LIGHT_HYBRID_APP_EXACT_OK feature=0.*witness=[0-9a-f]{16}.*insertion_order=1 queue_order=1 save_exact=1 backlog=0 bonito=1 radius=6 shadow=1280 headless=1')
             if($status -ne 0 -or $r.Count -ne 1 -or ($w[0] -creplace 'feature=1','feature=0') -cne $r[0]){throw "Feature-off native App witness mode $mode"}
