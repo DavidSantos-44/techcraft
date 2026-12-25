@@ -2352,6 +2352,8 @@ impl Gfx {
 mod chiseled_bookshelf_app;
 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
 pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub use chiseled_bookshelf_app::shelf_multi_app_process_probe;
 #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
 mod composter_app;
 #[cfg(feature="qa-composter-runtime")]
@@ -2365,6 +2367,8 @@ struct App {
     composter_mining:crate::composter_lifecycle::Mining,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+    shelf_mining:crate::chiseled_bookshelf_app_carrier::multi_qa::MiningClock,
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
     /// forma amigavel em vez de a janela fechar calada.
@@ -2777,6 +2781,8 @@ impl App {
                 #[cfg(not(feature="qa-chiseled-bookshelf-runtime"))]
                 {None}
             },
+            #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+            shelf_mining:Default::default(),
             gfx: None,
             startup_error: None,
             config,
@@ -5157,6 +5163,12 @@ impl App {
         }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){return;}
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if self.world.qa_shelves_multi.is_some(){
+            #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+            self.shelf_multi_break_tick(dt);
+            return;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
@@ -6054,6 +6066,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if self.world.qa_shelves_multi.is_some(){self.shelf_multi_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         if self.world.qa_composter.is_some(){self.composter_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
@@ -10393,6 +10407,9 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        // Discharge the local paid tether in its source dimension
+        // before native world swap; no claim of Java leash teleport.
+        #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
         self.magic_qa=None;
         #[cfg(feature="qa-husk-fresh-evidence")]
         if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
@@ -11225,8 +11242,21 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-llama-player-lead")]
+        if self.inactive.iter().any(|dim|dim.world.aldeia.has_paid_leads())
+            ||((self.world.aldeia.has_paid_leads()||self.llama_lead_requested())
+                &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|self.llama_lead_scope_path(&e.save_path,self.base_seed)))){
+
+            self.show_error("QA TRELA","Trela paga fora da bancada T assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
-        if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
+        if crate::chiseled_bookshelf_runtime::active(){
+            #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+            let matches=if crate::chiseled_bookshelf_runtime::multi_app_active(){self.world.qa_shelves_multi.is_some()&&self.world.qa_shelf.is_none()}else{self.world.qa_shelf.is_some()&&self.world.qa_shelves_multi.is_none()};
+            #[cfg(not(feature="qa-chiseled-bookshelf-multi-app"))]
+            let matches=self.world.qa_shelf.is_some();
+            if !matches||new_city.is_some(){return false;}
+        }
         #[cfg(feature="qa-composter-runtime")]
         if crate::composter_runtime::active()&&(self.world.qa_composter.is_none()||self.composter_clock_state.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11262,6 +11292,10 @@ impl App {
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
+        #[cfg(feature="qa-aldeia")]
+        if !self.world.aldeia.valid_cargo(&self.items)||self.inactive.iter().any(|d|!d.world.aldeia.valid_cargo(&self.items)){
+            self.show_error("NÃO DEU PARA SALVAR","Carga da lhama inválida para ALZ1. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11531,6 +11565,16 @@ impl App {
                 }
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
+        }
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if let Some(state)=self.world.qa_shelves_multi.as_ref(){
+            let result=(||->Result<(),String>{
+                let root=self.shelf_test_root.as_ref().ok_or("missing signed multi shelf root")?;
+                if new_city.is_some()||!crate::chiseled_bookshelf_runtime::multi_app_active(){return Err("mixed multi shelf session".into());}
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                crate::chiseled_bookshelf_app_carrier::multi_qa::persist_multi_signed(root,&save_path,&bytes,state,&self.items)
+            })();
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("QA ESTANTE MULTI",e,ShellScreen::Paused);false}};
         }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if let Some(state)=self.world.qa_shelf.as_ref(){
@@ -11803,7 +11847,11 @@ impl App {
         }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         let shelf_loaded=self.shelf_test_root.as_ref().filter(|root|crate::chiseled_bookshelf_app_carrier::matches(root,path))
-            .map(|root|crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g)));
+            .map(|root|{
+                #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+                if crate::chiseled_bookshelf_runtime::multi_app_active(){return crate::chiseled_bookshelf_app_carrier::multi_qa::open_multi_signed(root,path,&self.items).map(|g|(None,None,g));}
+                crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g))
+            });
         #[cfg(not(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime")))]
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
@@ -11891,6 +11939,13 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-llama-player-lead")]
+                if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
+                    ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
+                        ||!self.llama_lead_scope_path(path,loaded.base_seed))){
+                    return Err("Trela paga só abre na bancada T assinada".into());
+                }
+
                 #[cfg(feature="qa-recovery-compass-runtime")]
                 if crate::recovery_qa::runtime_active()&&(loaded.base_seed!=crate::recovery_qa::SEED||profile.is_some()||shulker_session.is_some()){
                     return Err("Mundo R fora da seed ou perfil autorizado".into());

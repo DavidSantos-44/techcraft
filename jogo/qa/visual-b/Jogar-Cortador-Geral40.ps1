@@ -7,7 +7,7 @@ Clear-GeralLaunchRoot
 $package=Geral-Real $PSScriptRoot $true
 $normal=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $manifest=Geral-Manifest $package $normal 'N'
-if($manifest.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42') -or $null -eq $manifest.PSObject.Properties['sha256_stonecutter']){throw 'Sala C não declarada.'}
+if($manifest.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43') -or $null -eq $manifest.PSObject.Properties['sha256_stonecutter']){throw 'Sala C não declarada.'}
 $root=Geral-Real (Join-Path $package 'qa-cortador-pedra') $true
 Assert-GeralStonecutterRoot $root
 $exe=Select-GeralExecutable $package $normal 'C' -Stonecutter

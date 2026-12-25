@@ -1,0 +1,47 @@
+name: QA G42 trader llama local audio events
+on:
+  push:
+    branches: [dot/qa-g42-trader-llama-local-audio]
+jobs:
+  audio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          key: qa-g42-trader-llama-local-audio
+      - name: Native event routes and local decoder
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          git diff --check fe2cfad6988ae2bc293f0a6e605d08e7520ae49f HEAD
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --lib render::aldeia -- --nocapture --test-threads=1 2>&1 | tee aldeia-audio.log
+          grep -F 'G42_LLAMA_AUDIO_APP_OK open_attempt=1 wall_attempt=1 cooldown_silent=1 peaceful_silent=2 native_reopen=1' aldeia-audio.log
+          grep -F 'G42_TRADER_DIRECT_AUDIO_APP_OK paid=5 selection_refusals_silent=1 exhausted_silent=2 native_reopens=2' aldeia-audio.log
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --lib g42_native_trader_menu_signed_app_and_reopen -- --nocapture --test-threads=1 2>&1 | tee menu-audio.log
+          grep -F 'G42_TRADER_MENU_AUDIO_APP_OK cursor=1 shift_batch=1 q=1 blocked_and_selection_silent=1 expiry_silent=1 native_reopens=2' menu-audio.log
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --test trader_llama_local_audio g42_trader_llama_exact_local_event_only -- --nocapture --test-threads=1 2>&1 | tee local-audio.log
+          grep -F 'G42_TRADER_LLAMA_LOCAL_AUDIO_OK exact_events=2 decoded=2 mixer_voices=2 no_pack_silent=2 missing_refused=1 corrupt_refused=1 generated_fixture_only=1' local-audio.log
+      - name: Feature-on and feature-off compile
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features render,audio,qa-trader-native-menu
+          cargo +stable check --locked --features render,audio

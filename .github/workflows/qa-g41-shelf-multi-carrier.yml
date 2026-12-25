@@ -1,0 +1,48 @@
+name: G41 diagnostic shelf CSQ2 multi-position carrier
+on:
+  push:
+    branches: ['dot/qa-g41-shelf-multi-carrier']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Diagnostic CSQ2 multiple native positions, transaction and file atomicity
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $lines=@(cargo test --locked --no-default-features --features qa-chiseled-bookshelf-multi-carrier --lib shelf_multi -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          foreach($marker in @('SHELF_MULTI_NATIVE_CONTRACT_OK','SHELF_MULTI_FAIL_CLOSED_OK','SHELF_MULTI_FILE_ATOMIC_OK')){if($code -ne 0 -or -not($lines -cmatch $marker)){throw "missing $marker"}}
+      - name: Existing CSQ1 actual App and ordinary raw reader remain unchanged
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $lines=@(cargo test --locked --no-default-features --features qa-chiseled-bookshelf-multi-carrier --lib chiseled_bookshelf -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          foreach($marker in @('CHISELED_SHELF_SIGNED_APP_OK','CHISELED_SHELF_NORMAL_RESERVED_OK')){if($code -ne 0 -or -not($lines -cmatch $marker)){throw "missing $marker"}}
+      - name: Feature-off ordinary raw reader refuses private IDs
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $lines=@(cargo test --locked --no-default-features --lib chiseled_bookshelf_normal_raw_refused -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          if($code -ne 0 -or -not($lines -cmatch 'CHISELED_SHELF_NORMAL_RESERVED_OK')){throw 'ordinary reader regression'}

@@ -305,6 +305,8 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
         Sound::NoteBlock(..)=>&[],
         Sound::Silence=>&[],
+        #[cfg(feature="qa-aldeia")]
+        Sound::WanderingTraderYes|Sound::LlamaSpit=>&[],
         Sound::WaterSplash => &["liquid/splash"],
         Sound::SwimStroke => &["liquid/swim"],
         Sound::UnderwaterEnter => &["ambient/underwater/enter"],
@@ -488,6 +490,10 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::BarrelClose=>&["block.barrel.close"],
         Sound::BerryPick=>&["block.sweet_berry_bush.pick_berries"],
         Sound::BerryHurt=>&["entity.player.hurt_sweet_berry_bush"],
+        #[cfg(feature="qa-aldeia")]
+        Sound::WanderingTraderYes=>&["entity.wandering_trader.yes"],
+        #[cfg(feature="qa-aldeia")]
+        Sound::LlamaSpit=>&["entity.llama.spit"],
         Sound::WitchDrink=>&["entity.witch.drink"],
         Sound::WitchThrow=>&["entity.witch.throw"],
         Sound::WitchHurt=>&["entity.witch.hurt"],
@@ -644,6 +650,10 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::BerryPick=>"colher bagas doces".into(),
         Sound::BerryHurt=>"dano bagas doces".into(),
         Sound::BarrelClose=>"barril fechando".into(),
+        #[cfg(feature="qa-aldeia")]
+        Sound::WanderingTraderYes=>"ambulante troca confirmada".into(),
+        #[cfg(feature="qa-aldeia")]
+        Sound::LlamaSpit=>"lhama cuspindo".into(),
         Sound::WitchDrink=>"bruxa bebendo".into(),
         Sound::WitchThrow=>"bruxa arremessando".into(),
         Sound::WitchHurt=>"bruxa ferida".into(),
@@ -728,6 +738,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::ShieldBreak,
         Sound::Boss,
     ]);
+    #[cfg(feature="qa-aldeia")] sounds.extend([Sound::WanderingTraderYes,Sound::LlamaSpit]);
     sounds.extend(crate::note_block::Instrument::ALL.into_iter().map(|i|Sound::NoteBlock(i,12)));
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));
     sounds
@@ -1189,6 +1200,8 @@ impl SoundPack {
                 continue;
             }
             let label = sound_label(sound);
+            #[cfg(feature="qa-aldeia")]
+            if matches!(sound,Sound::WanderingTraderYes|Sound::LlamaSpit){silencio_sem_recurso.push(label);continue;}
             if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk|MobVoice::Stray)|Sound::NoteBlock(..)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);

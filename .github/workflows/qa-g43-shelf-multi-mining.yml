@@ -1,0 +1,60 @@
+name: G43 signed L actual shelf mining
+on:
+  push:
+    branches: ['dot/qa-g43-shelf-multi-mining']
+permissions:
+  contents: read
+jobs:
+  multi-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ordinary feature-off raw private ID refusal
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $lines=@(cargo test --locked --no-default-features --lib chiseled_bookshelf_normal_raw_refused -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          if($code -ne 0 -or -not($lines -cmatch 'CHISELED_SHELF_NORMAL_RESERVED_OK')){throw 'ordinary reader regression'}
+      - name: Actual dedicated L executable four-face native App, scope, realistic placement
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-chiseled-bookshelf-multi-mining,qa-local-log-ends'
+          $lines=@(cargo test --locked --no-default-features --features $f --test shelf_runtime_process -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          foreach($marker in @('SHELF_MULTI_ACTUAL_APP_OK','SHELF_MULTI_ACTUAL_PLACEMENT_OK','SHELF_MULTI_ACTUAL_MINING_OK','SHELF_MULTI_APP_SCOPE_OK','SHELF_MULTI_LIFECYCLE_NATIVE_OK','SHELF_CRAFT_NATIVE_APP_OK','SHELF_EXACT_LOCAL_ITEM_RENDER_OK','SHELF_RUNTIME_PROCESS_OK')){if($code -ne 0 -or -not($lines -cmatch $marker)){throw "missing $marker"}}
+      - name: CSQ1 CSQ2 contract and L identity retained with multi feature
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-chiseled-bookshelf-multi-mining,qa-local-log-ends'
+          $lines=@(cargo test --locked --no-default-features --features $f --lib chiseled_bookshelf -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          foreach($marker in @('SHELF_MULTI_NATIVE_CONTRACT_OK','SHELF_MULTI_FILE_ATOMIC_OK','CHISELED_SHELF_SIGNED_APP_OK','SHELF_L_IDENTITY_OK')){if($code -ne 0 -or -not($lines -cmatch $marker)){throw "missing $marker"}}
+          cargo check --locked --no-default-features --features $f --example qa_shelf_multi_app_stage
+          if($LASTEXITCODE -ne 0){throw 'stage example compile failed'}
+      - name: Previous old L executable without multi feature and unchanged CSQ1 process
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-chiseled-bookshelf-runtime,qa-local-log-ends'
+          $lines=@(cargo test --locked --no-default-features --features $f --test shelf_runtime_process -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          if($code -ne 0 -or -not($lines -cmatch 'SHELF_RUNTIME_PROCESS_OK') -or ($lines -cmatch 'SHELF_MULTI_ACTUAL_APP_OK')){throw 'old L process regression'}

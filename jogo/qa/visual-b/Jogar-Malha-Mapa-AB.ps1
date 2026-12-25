@@ -35,7 +35,7 @@ try {
     if([IO.Path]::GetExtension($jar) -ine '.jar'){throw 'Referencia Java invalida.'}
     $manifest=Geral-Manifest $package $exe
     $runExe=Select-GeralExecutable $package $exe 'M-B'
-        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-37','previa-geral-38','previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42') -or $manifest.qa_connectivity_map_ab -isnot [bool] -or -not $manifest.qa_connectivity_map_ab){throw 'K0/K1 exige capability Geral37 QA.'}
+        if($manifest.tipo -cnotin @('previa-geral-31','previa-geral-37','previa-geral-38','previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43') -or $manifest.qa_connectivity_map_ab -isnot [bool] -or -not $manifest.qa_connectivity_map_ab){throw 'K0/K1 exige capability Geral37 QA.'}
         Assert-GeralHelper $package (Join-Path $package "Jogar-Malha-Mapa-AB.ps1") 'malha_map_helper_sha256' $manifest
         Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
     $pair0=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))

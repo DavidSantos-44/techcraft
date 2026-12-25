@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $package=Geral-Real $PSScriptRoot $true
 $normal=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $manifest=Geral-Manifest $package $normal 'N'
-if($manifest.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42') -or $manifest.qa_connectivity_map_ab -ne $true){throw 'Bancada K não declarada.'}
+if($manifest.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43') -or $manifest.qa_connectivity_map_ab -ne $true){throw 'Bancada K não declarada.'}
 $java=Resolve-Geral39Java $package -CheckOnly:$CheckOnly
 if(-not $java){throw 'Bancada K exige o JAR da sua instalação Java.'}
 $perf=Select-GeralExecutable $package $normal 'M-B'

@@ -77,6 +77,8 @@ pub struct World {
     pub(crate) qa_composter:Option<crate::composter_rack::Rack>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     pub(crate) qa_shelf:Option<crate::chiseled_bookshelf_app_carrier::State>,
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    pub(crate) qa_shelves_multi:Option<crate::chiseled_bookshelf_app_carrier::multi_qa::Multi>,
     /// Cerco à vila (porte PR #156): presságio, ondas, herói.
     pub cerco: crate::cerco::Estado,
     /// Condutores oceânicos registrados (condutor.rs): posições
@@ -180,6 +182,8 @@ impl World {
             qa_composter:None,
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             qa_shelf:None,
+            #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+            qa_shelves_multi:None,
             #[cfg(feature="qa-masmorra")]
             masmorra:Default::default(),
             #[cfg(feature="qa-tridente")]

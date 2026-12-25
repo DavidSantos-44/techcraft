@@ -68,6 +68,11 @@ pub(super) fn gravar(
         b.extend_from_slice(b"CAR1");
         for l in &a.lhamas{b.push(match l.red_carpet_paid{None=>0,Some(true)=>1,Some(false)=>2});}
     }
+    #[cfg(feature="qa-llama-player-lead")]
+    if a.has_paid_leads(){
+        b.extend_from_slice(b"LPL1");
+        for l in &a.lhamas{b.push(l.paid_player_lead as u8);}
+    }
     b.extend(((b.len() - inicio) as u32).to_le_bytes());
     b.extend_from_within(4..8);
     b[4..8].copy_from_slice(&VERSAO.to_le_bytes());
@@ -181,11 +186,7 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
         }
         for _ in 0..qtd {
             let s = r.slot(5)?.ok_or(ERRO)?;
-            if s.count > reg.get(s.item).ok_or(ERRO)?.max_stack
-                || s.hive_payload.is_some()
-                || s.shulker_box.is_some()
-                || s.fish_bucket_health.is_some()
-            {
+            if !alz1_cargo_stack(s,&reg) {
                 return Err(ERRO);
             }
             l.carga.push(s)
@@ -198,8 +199,8 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
         }
         a.lider = Some(k as usize)
     }
-    if r.at!=r.data.len(){
-        if r.take(4)?!=b"CAR1"{return Err(ERRO);}
+    if r.data.get(r.at..r.at+4)==Some(b"CAR1".as_slice()){
+        r.take(4)?;
         let mut any=false;
         for l in &mut a.lhamas{
             l.red_carpet_paid=match r.u8()?{0=>None,1=>Some(true),2=>Some(false),_=>return Err(ERRO)};
@@ -209,6 +210,20 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
             }
         }
         if !any{return Err(ERRO);} // canonical: absent claims use legacy bytes
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    if r.data.get(r.at..r.at+4)==Some(b"LPL1".as_slice()){
+        r.take(4)?;
+        if a.lider.is_some(){return Err(ERRO);}
+        let mut any=false;
+        for l in &mut a.lhamas{
+            l.paid_player_lead=flag(&mut r)?;
+            if l.paid_player_lead{
+                if !l.domada||l.vida<=0.{return Err(ERRO);}
+                any=true;
+            }
+        }
+        if !any{return Err(ERRO);}
     }
     if r.at != r.data.len() {
         return Err(ERRO);
@@ -236,4 +251,75 @@ fn g38_carpet_car1_rejects_invalid_claims(){
     let invalid=game_to_bytes(&world,None,&HashMap::new());
     assert!(game_from_bytes(&invalid).is_err());
     println!("G38_CARPET_CODEC_OK paid_roundtrip=1 crc_valid_invalid=4");
+}
+
+#[cfg(all(test,feature="qa-llama-player-lead"))]
+#[test]
+fn g42_paid_llama_lead_alz1_codec(){
+    let mut w=World::new(993);
+    let mut l=Lhama::nova(Vec3::new(8.5,150.,8.5),2);
+    l.domada=true;l.cor=Some(DyeColor::Red);l.red_carpet_paid=Some(true);
+    w.aldeia.lhamas.push(l);
+    let old=game_to_bytes(&w,None,&HashMap::new());
+    assert!(!old.windows(4).any(|b|b==b"LPL1"));
+    w.aldeia.lhamas[0].paid_player_lead=true;
+    let bytes=game_to_bytes(&w,None,&HashMap::new());
+    let mark=bytes.windows(4).position(|b|b==b"LPL1").unwrap();
+    assert!(bytes[..mark].windows(4).any(|b|b==b"CAR1"));
+    assert_eq!(bytes[mark+4],1);
+    assert_eq!(game_from_bytes(&bytes).unwrap().world.aldeia,w.aldeia);
+    for value in [0,2,255]{
+        let mut bad=bytes.clone();bad[mark+4]=value;let n=bad.len()-4;
+        let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(game_from_bytes(&bad).is_err());
+    }
+    w.aldeia.lider=Some(0);assert!(game_from_bytes(&game_to_bytes(&w,None,&HashMap::new())).is_err());
+    w.aldeia.lider=None;w.aldeia.lhamas[0].vida=0.;
+    assert!(game_from_bytes(&game_to_bytes(&w,None,&HashMap::new())).is_err());
+    w.aldeia.lhamas[0].vida=22.;w.aldeia.lhamas[0].paid_player_lead=false;
+    assert_eq!(game_to_bytes(&w,None,&HashMap::new()),old);
+    println!("G42_LLAMA_LEAD_CODEC_OK legacy_exact=1 carpet_coexists=1 invalid_claims=5");
+}
+
+#[cfg(all(test,not(feature="qa-llama-player-lead")))]
+#[test]
+fn g42_paid_llama_lead_feature_off_refuses_suffix(){
+    let mut w=World::new(993);
+    let mut l=Lhama::nova(Vec3::new(8.5,150.,8.5),2);l.domada=true;
+    w.aldeia.lhamas.push(l);
+    let old=game_to_bytes(&w,None,&HashMap::new());
+    assert_eq!(game_from_bytes(&old).unwrap().world.aldeia,w.aldeia);
+    // A structurally valid ALZ1 with a canonical paid-claim suffix
+    // must never silently discard the item in a feature-off reader.
+    let mut bytes=old.clone();let footer=bytes.len()-12;
+    let size=u32::from_le_bytes(bytes[footer..footer+4].try_into().unwrap());
+    bytes.splice(footer..footer,b"LPL1\x01".iter().copied());
+    let footer=footer+5;bytes[footer..footer+4].copy_from_slice(&(size+5).to_le_bytes());
+    let n=bytes.len()-4;let crc=crc32(&bytes[..n]);bytes[n..].copy_from_slice(&crc.to_le_bytes());
+    assert!(game_from_bytes(&bytes).is_err());
+    println!("G42_LLAMA_LEAD_FEATURE_OFF_OK legacy=1 paid_suffix_refused=1");
+}
+
+#[test]
+fn g42_llama_cargo_codec(){
+    use crate::item::{ITEM_IRON_BOOTS,ITEM_STONE};
+    let mut world=World::new(993);let reg=ItemRegistry::new();
+    let mut l=Lhama::nova(Vec3::new(8.5,150.,8.5),2);l.domada=true;l.bau=true;
+    let mut boots=ItemStack::new(&reg,ITEM_IRON_BOOTS,1);
+    boots.durability=Some(17);boots.name=ItemName::new("Botas QA");
+    boots.enchants.set(crate::enchant::Enchantment::Protection,2);
+    l.carga.push(boots);world.aldeia.lhamas.push(l);
+    let old=game_to_bytes(&world,None,&HashMap::new());
+    let loaded=game_from_bytes(&old).unwrap();
+    assert_eq!(loaded.world.aldeia,world.aldeia);
+    assert_eq!(game_to_bytes(&loaded.world,None,&HashMap::new()),old);
+    for bad in [ItemStack{count:65,..ItemStack::new(&reg,ITEM_STONE,1)},
+        ItemStack{durability:Some(0),..boots},
+        ItemStack::new(&reg,ItemId(4100),1)]{
+        assert!(!alz1_cargo_stack(bad,&reg));
+        world.aldeia.lhamas[0].carga[0]=bad;
+        let bytes=game_to_bytes(&world,None,&HashMap::new());
+        assert!(game_from_bytes(&bytes).is_err());
+    }
+    println!("G42_LLAMA_CARGO_CODEC_OK legacy_exact=1 malformed_refused=3");
 }

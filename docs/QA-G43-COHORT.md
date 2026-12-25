@@ -1,0 +1,3 @@
+# Geral43: integração de frentes isoladas
+Candidato consolidado sobre a base Geral42 e perfil P dedicado. Integra composteira CPS2 (níveis/mesh/shape/clock/colocação/mineração), estante CSQ2 multi com fabricação/colocação/mineração, comerciante/llama áudio local, trela paga e validação de carga. Preserva a lógica e os testes G42 (incluindo fix de ambiente estrito H), perfis C/R/K/H e antigos CSQ1, sem nova ativação normal de P/L. Ajuste dos lançadores para manifesto43 com sete hashes separáveis e P exclusivo.
+Local: L processo real multi 1/1; conjunto trader/lead/cargo 7/7; P23/23; P processo final separado. Não é pacote entregue. Gates Windows/Linux separados por perfil, usuário ainda deve testar visual e desempenho. Nenhum recurso de terceiros incluído.

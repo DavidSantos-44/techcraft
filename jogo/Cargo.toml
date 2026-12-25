@@ -69,6 +69,11 @@ name = "qa_shelf_runtime_stage"
 path = "examples/qa_shelf_runtime_stage.rs"
 required-features = ["qa-chiseled-bookshelf-runtime"]
 
+[[example]]
+name = "qa_shelf_multi_app_stage"
+path = "examples/qa_shelf_multi_app_stage.rs"
+required-features = ["qa-chiseled-bookshelf-multi-app"]
+
 [features]
 qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
@@ -89,8 +94,12 @@ qa-mesh-ordered-bitset = []
 qa-loom-core = []
 qa-chiseled-bookshelf-core = []
 qa-chiseled-bookshelf-app = ["qa-chiseled-bookshelf-core","render"]
+qa-chiseled-bookshelf-multi-carrier = ["qa-chiseled-bookshelf-app"]
 qa-chiseled-bookshelf-catalog = ["qa-chiseled-bookshelf-core"]
 qa-chiseled-bookshelf-runtime = ["qa-chiseled-bookshelf-app","qa-chiseled-bookshelf-catalog"]
+qa-chiseled-bookshelf-multi-lifecycle = ["qa-chiseled-bookshelf-runtime"]
+qa-chiseled-bookshelf-multi-app = ["qa-chiseled-bookshelf-multi-lifecycle"]
+qa-chiseled-bookshelf-multi-mining = ["qa-chiseled-bookshelf-multi-app"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
@@ -146,6 +155,7 @@ qa-masmorra = ["experimental-jukebox"]
 qa-tridente = []
 qa-aldeia = []
 qa-trader-native-menu = ["qa-aldeia","render"]
+qa-llama-player-lead = ["qa-trader-native-menu"]
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
@@ -304,3 +314,7 @@ required-features = ["qa-aldeia"]
 [[example]]
 name = "qa_trader_menu_stage"
 required-features = ["qa-trader-native-menu"]
+
+[[example]]
+name = "qa_llama_lead_stage"
+required-features = ["qa-llama-player-lead"]

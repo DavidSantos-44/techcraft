@@ -114,3 +114,8 @@ pub fn persist(root:&Path,path:&Path,inner:&[u8],state:&State,items:&ItemRegistr
     std::fs::write(&tmp,&bytes).map_err(|e|e.to_string())?;
     std::fs::rename(&tmp,path).map_err(|e|e.to_string())
 }
+
+// Diagnostic carrier; no ordinary App, registry, loader or CSQ1 changes.
+#[cfg(any(all(test,feature="qa-chiseled-bookshelf-multi-carrier"),feature="qa-chiseled-bookshelf-multi-lifecycle"))]
+#[path="chiseled_bookshelf_multi_qa.rs"]
+pub(crate) mod multi_qa;

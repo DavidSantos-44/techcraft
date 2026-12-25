@@ -1126,6 +1126,7 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_owner_dead();
         #[cfg(feature="qa-omen-app")]

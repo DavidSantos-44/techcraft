@@ -354,6 +354,9 @@ pub enum Sound {
     WitchDrink,WitchThrow,WitchHurt,WitchDeath,
     NoteBlock(crate::note_block::Instrument,u8),
     HuskHurt,HuskDeath,HuskConvert,StrayHurt,StrayDeath,LingeringThrow,LingeringBreak,
+    /// Only local sounds.json resources, no synthesized fallback.
+    #[cfg(feature="qa-aldeia")] WanderingTraderYes,
+    #[cfg(feature="qa-aldeia")] LlamaSpit,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -624,6 +627,8 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
+        #[cfg(feature="qa-aldeia")]
+        Sound::WanderingTraderYes|Sound::LlamaSpit=>Vec::new(),
         Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).

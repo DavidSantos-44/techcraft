@@ -1,0 +1,47 @@
+name: QA G42 llama cargo save guard
+on:
+  push:
+    branches: [dot/qa-g42-llama-cargo-guard]
+jobs:
+  cargo:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          key: qa-g42-llama-cargo-guard
+      - name: App typed item and codec nonrepresentable cargo refusal
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          git diff --check a48a2e36adf47deba1932d1d8be74e7fbee0b87c HEAD
+          cargo +stable test --locked --features render,audio,qa-aldeia,qa-feather-runtime-room --lib g42_llama_cargo -- --nocapture --test-threads=1 2>&1 | tee typed.log
+          grep -F 'G42_LLAMA_CARGO_TYPED_OK preserved_inventory=1 writer_refused=1 disk_unchanged=1' typed.log
+          grep -F 'G42_LLAMA_CARGO_GUARD_OK malformed_clicks_refused=3 save_refused=1 exact_wear_name_enchant=1 native_reopens=2 recovered=1' typed.log
+          grep -F 'G42_LLAMA_CARGO_CODEC_OK legacy_exact=1 malformed_refused=3' typed.log
+      - name: Standard ALZ1 and lead regressions, feature-off compilation
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked --features render,audio,qa-llama-player-lead --lib render::aldeia -- --nocapture --test-threads=1
+          cargo +stable test --locked --features render,audio,qa-llama-player-lead --lib save::aldeia -- --nocapture --test-threads=1
+          cargo +stable test --locked --features render,audio,qa-llama-player-lead --test aldeia_zumbi -- --nocapture --test-threads=1
+          cargo +stable check --locked --no-default-features

@@ -9,7 +9,7 @@ function Set-GeralShelfLaunchRoot([string]$package,[string]$normal,[string]$java
     $package=Geral-Real $package $true
     $normal=Geral-Real $normal $false
     $m=Geral-Manifest $package $normal 'N'
-    if($m.tipo -cnotin @('previa-geral-40','previa-geral-41','previa-geral-42') -or $null -ne $m.PSObject.Properties['qa_shelf_room'] -or
+    if($m.tipo -cnotin @('previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43') -or $null -ne $m.PSObject.Properties['qa_shelf_room'] -or
        $null -eq $m.PSObject.Properties['sha256_shelf'] -or $m.sha256_shelf -isnot [string] -or
        $m.sha256_shelf -notmatch '^[0-9a-f]{64}$' -or $m.sha256_shelf -ieq $m.sha256){
         throw 'Estante exige identidade L separada.'

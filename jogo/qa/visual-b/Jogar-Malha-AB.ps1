@@ -41,7 +41,7 @@ try {
         Assert-GeralHelper $package $scene 'malha_preparador_sha256' $manifest
     }elseif(Test-Path -LiteralPath (Join-Path $package 'previa-manifesto.json') -PathType Leaf){
         $prepManifest=Get-Content -LiteralPath (Join-Path $package 'previa-manifesto.json') -Raw|ConvertFrom-Json
-        if($prepManifest.tipo -cin @('previa-geral-38','previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42')){$runExe=Select-GeralExecutable $package $exe 'M-B'}
+        if($prepManifest.tipo -cin @('previa-geral-38','previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43')){$runExe=Select-GeralExecutable $package $exe 'M-B'}
     }
     $pair=Join-Path $package ('malha-ab-'+[Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $pair | Out-Null

@@ -106,6 +106,40 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     let stdout=String::from_utf8_lossy(&ok.stdout);let stderr=String::from_utf8_lossy(&ok.stderr);
     assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");assert!(stdout.contains("SHELF_CRAFT_NATIVE_APP_OK"),"{stdout}");assert!(stdout.contains("SHELF_EXACT_LOCAL_ITEM_RENDER_OK"),"{stdout}");assert!(stdout.contains("SHELF_LOOSE_ITEM_NATIVE_OK"),"{stdout}");assert!(stdout.contains("SHELF_LOCAL_RECIPE_DISCOVERY_OK"),"{stdout}");
     assert_ne!(std::fs::read(&path).unwrap(),before);
+    #[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
+    {
+        let legacy=std::fs::read(&path).unwrap();let arg="--techcraft-qa-shelf-multi-lifecycle-probe";
+        let refused=run(&exe,&root,&jar,true,"L",arg);assert!(!refused.status.success());assert!(String::from_utf8_lossy(&refused.stderr).contains("SHELF_MULTI_LIFECYCLE_REFUSED"));
+        assert!(!root.join("qa-shelf-multi-life.csq2").exists());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        std::fs::write(root.join("qa-shelf-multi-life-proof.txt"),b"TECHCRAFT SHELF MULTI LIFECYCLE DISPOSABLE 1\n").unwrap();
+        let refused=run(&exe,&root,&no_item,true,"L",arg);assert!(!refused.status.success());assert!(String::from_utf8_lossy(&refused.stderr).contains("SHELF_MULTI_LIFECYCLE_REFUSED"));
+        assert!(!root.join("qa-shelf-multi-life.csq2").exists());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        let result=run(&exe,&root,&jar,true,"L",arg);let out=String::from_utf8_lossy(&result.stdout);let err=String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(),"multi lifecycle process failed: {out}\n{err}");assert!(out.contains("SHELF_MULTI_LIFECYCLE_NATIVE_OK"));
+        assert!(root.join("qa-shelf-multi-life.csq2").is_file());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        let multi_before=std::fs::read(root.join("qa-shelf-multi-life.csq2")).unwrap();
+        let replay=run(&exe,&root,&jar,true,"L",arg);assert!(!replay.status.success());assert_eq!(std::fs::read(&path).unwrap(),legacy);assert_eq!(std::fs::read(root.join("qa-shelf-multi-life.csq2")).unwrap(),multi_before);
+        println!("{out}SHELF_MULTI_LIFECYCLE_PROCESS_SCOPE_OK missing_marker_refused=1 missing_item_art_refused=1 replay_refused=1 csq1_unchanged=1");
+    }
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    {
+        let legacy=std::fs::read(&path).unwrap();let package2=package.join("separate-multi-app-package");std::fs::create_dir(&package2).unwrap();
+        let exe2=package2.join("TechCraft-shelf.exe");std::fs::copy(&exe,&exe2).unwrap();std::fs::copy(&manifest,package2.join("previa-manifesto.json")).unwrap();
+        let room=package2.join("qa-estante-entalhada");std::fs::create_dir_all(room.join("mundos")).unwrap();std::fs::write(room.join("atualizador.txt"),b"off").unwrap();
+        std::fs::copy(root.join("techcraft-geral-root.txt"),room.join("techcraft-geral-root.txt")).unwrap();
+        let multi_path=jogo_voxel::chiseled_bookshelf_runtime::stage_multi_scene(&room).unwrap();let initial=std::fs::read(&multi_path).unwrap();
+        let arg="--techcraft-qa-shelf-multi-app-probe";let refusal=run(&exe2,&room,&jar,true,"L",arg);assert!(!refusal.status.success());assert_eq!(std::fs::read(&multi_path).unwrap(),initial);
+        let partial=room.join("mundos/qa-estante/qa-shelf-multi-app-world.txt");std::fs::remove_file(&partial).unwrap();
+        let refusal=run(&exe2,&room,&jar,true,"L","--techcraft-launch-root-check");assert!(!refusal.status.success());assert!(String::from_utf8_lossy(&refusal.stderr).contains("SHELF_RUNTIME_REFUSED"));
+        std::fs::write(&partial,b"TECHCRAFT SHELF MULTI APP ROOM 1\n").unwrap();
+        std::fs::write(room.join("qa-shelf-multi-app-proof.txt"),b"TECHCRAFT SHELF MULTI APP DISPOSABLE PROOF 1\n").unwrap();
+        let result=run(&exe2,&room,&jar,true,"L",arg);let out=String::from_utf8_lossy(&result.stdout);let err=String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(),"multi App proof failed: {out}\n{err}");assert!(out.contains("SHELF_MULTI_ACTUAL_APP_OK"));assert!(out.contains("SHELF_MULTI_ACTUAL_PLACEMENT_OK"));
+        #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+        assert!(out.contains("SHELF_MULTI_ACTUAL_MINING_OK"));assert_ne!(std::fs::read(&multi_path).unwrap(),initial);assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        let after=std::fs::read(&multi_path).unwrap();let refused=run(&exe2,&room,&jar,true,"L",arg);assert!(!refused.status.success());assert_eq!(std::fs::read(&multi_path).unwrap(),after);
+        println!("{out}SHELF_MULTI_APP_SCOPE_OK separate_package=1 missing_proof_refused=1 partial_marker_refused=1 source_csq1_exact=1 replay_refused=1");
+    }
     println!("{stdout}");
     println!("SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK real_exe=1 local_file=1 synthetic_1_21_1_check=1 synthetic_1_21_8=1 refused_missing_asset=1 absent_flag=1 absent_manifest=1 other_modes_refused=6 standalone_refused=1 untouched_before=1 actual_java_assets=0");
 }
