@@ -180,6 +180,8 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub use shell_ui::{recovery_room_prepare,recovery_process_proof};
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
@@ -1152,12 +1154,24 @@ impl Gfx {
         }
         // Extras de drop são opcionais: não elevam a exigência do atlas
         // da mão em adaptadores com menos camadas.
-        let want_phantom = std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        let recovery_room=crate::recovery_qa::active();
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        let recovery_room=false;
+        // This dedicated room has no End-banner/phantom visual scene.
+        // Do not reserve their optional layers here; all other T/normal
+        // launches keep the existing reservation and visual behavior.
+        let want_phantom = !recovery_room&&std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
             && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
-        let want_banners = std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
+        let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
+            return Err(format!("Bússola QA: atlas completo exige {}, limite disponível {} (nenhuma qualidade reduzida)",
+                sprite_atlas.total_camadas(),max_layers-reserved));
+        }
         let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
         let drop_layer_limit = total_layers;
         let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
@@ -2761,6 +2775,11 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active(){
+                    recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);
+                    recipes.push(crate::recovery_qa::recipe());
+                }
                 recipes
             },
             breaking: Breaking::default(),
@@ -11133,6 +11152,12 @@ impl App {
         if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
             self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);return false;
         }
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if crate::recovery_qa::active()&&(!self.current_world.as_ref().is_some_and(|entry|crate::recovery_qa::matches(&entry.save_path))||new_city.is_some()
+            ||(crate::recovery_qa::runtime_active()&&self.base_seed!=crate::recovery_qa::SEED)
+            ||!save::recovery_no_opaque_claims(&self.world,&self.tech)||self.inactive.iter().any(|d|!save::recovery_no_opaque_claims(&d.world,&d.tech))){
+            self.show_error("BÚSSOLA QA","Mundo ou portador fora do escopo de teste.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){
             let mixed=new_city.is_some()||self.shulker_session.is_some();
@@ -11605,6 +11630,11 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        if recovery_marker{return Err("Mundo de bússola exige executável QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -11734,6 +11764,10 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::runtime_active()&&(loaded.base_seed!=crate::recovery_qa::SEED||profile.is_some()||shulker_session.is_some()){
+                    return Err("Mundo R fora da seed ou perfil autorizado".into());
+                }
                 #[cfg(feature="qa-omen-app")]
                 let omen_session={
                     let surface=std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).find(|w|w.dimension==Dimension::Overworld);
@@ -14337,6 +14371,11 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-recovery-compass-runtime")]
+    fn recovery_display_frame(&self)->Option<u8>{
+        let (sy,cy)=self.player.yaw.sin_cos();
+        crate::compass::recovery_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy))
+    }
     fn compass_display_frame(&self) -> u8 {
         if let Some(frame) = self.compass_frame.get() { return frame; }
         let (sy, cy) = self.player.yaw.sin_cos();
@@ -14353,6 +14392,12 @@ impl App {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
+                #[cfg(feature="qa-recovery-compass-runtime")]
+                if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:u16::from(self.recovery_display_frame().unwrap_or(32)),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
                 if stack.item == crate::item::ITEM_COMPASS {
                     return SlotView {
                         color: Some([0.82, 0.86, 0.88, 1.0]),
@@ -14601,6 +14646,11 @@ impl App {
                     } else {
                         camada
                     };
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let recovery_frame=(crate::recovery_qa::active()&&def.id==crate::recovery_qa::COMPASS&&!crate::viewmodel::uv_debug_ligado())
+                        .then(||self.recovery_display_frame().unwrap_or(0));
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -14645,11 +14695,15 @@ impl App {
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
                             let c = quad.corners[i];
                             let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]) * escala);
+                            #[cfg(feature="qa-recovery-compass-runtime")]
+                            let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                            #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                            let uv=quad.uv[i];
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
                                 color: [quad.shade, quad.shade, quad.shade, 1.0],
-                                uv: quad.uv[i],
+                                uv,
                                 tile: camada,
                                 light,
                             });
@@ -14688,14 +14742,23 @@ impl App {
             } else {
                 sprite.camada
             };
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let recovery_frame=(crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS)
+                .then(||self.recovery_display_frame().unwrap_or(0));
+            #[cfg(feature="qa-recovery-compass-runtime")]
+            let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
+                    #[cfg(feature="qa-recovery-compass-runtime")]
+                    let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
+                    #[cfg(not(feature="qa-recovery-compass-runtime"))]
+                    let uv=quad.uv[i];
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,
                         color: [quad.shade, quad.shade, quad.shade, 1.0],
-                        uv: quad.uv[i], tile, light,
+                        uv, tile, light,
                     });
                 }
             }

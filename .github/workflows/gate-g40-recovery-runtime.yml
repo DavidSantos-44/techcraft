@@ -1,0 +1,60 @@
+name: Recovery compass — isolated signed R runtime
+on:
+  push:
+    branches: ['dot/qa-g40-recovery-compass']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Recovery core, native Application and legacy isolation
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-recovery-compass-runtime,qa-local-log-ends'
+          cargo test --locked --lib --features $f recovery -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Recovery test failed'}
+          cargo test --locked --lib g37_recovery_compass_legacy_bytes -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Legacy test failed'}
+          foreach($feature in @('','qa-g38-perf-companion','qa-camaras,qa-cidade-ancestral','qa-stonecutter-runtime')){
+            $args=@('test','--locked','--lib','--no-default-features')
+            if($feature){$args+=@('--features',$feature)}
+            $args+=@('g40_recovery_launch_scope','--','--nocapture')
+            cargo @args
+            if($LASTEXITCODE -ne 0){throw "Scope failed: $feature"}
+          }
+      - name: Native R executable process and real room reopen
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-recovery-compass-runtime,qa-local-log-ends'
+          cargo build --locked --features $f --bin jogo-voxel-david --example qa_recovery_scene
+          if($LASTEXITCODE -ne 0){throw 'Build R'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          Push-Location ..
+          try {
+            $rows=@(python qa-trabalho/integracao/recovery_g40_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_recovery_scene$ext")
+            $status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK G40=1 G41=1')){throw 'R native process'}
+            if($IsWindows -and -not($rows -cmatch 'RECOVERY_R_WINDOWS_LAUNCHER_OK')){throw 'R Windows launcher'}
+          }finally{Pop-Location}
