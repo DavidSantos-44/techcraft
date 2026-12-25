@@ -1,0 +1,53 @@
+name: G39 QA exact per-column ravine cache
+on:
+  push:
+    branches: ['dot/qa-g39-ravine-column-cache']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Predicate remains exact and ridge reuse is 33x
+        run: |
+          $features=$env:GEN_FEATURES+',qa-ravine-column-cache'
+          $o=@(cargo +stable test --locked --no-default-features --features $features --lib ravine_column_predicate_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'RAVINE_PREDICATE_OK.*reduction=33x cache_bytes=8')){throw 'Ravine predicate changed'}
+      - name: Actual native chunk generation, exact hashes, predeclared timing veto
+        run: |
+          $features=$env:GEN_FEATURES+',qa-ravine-column-cache'
+          $o=@(cargo +stable test --locked --no-default-features --features $features --lib ravine_column_native_trace -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'RAVINE_NATIVE_EXACT_OK.*metadata=1 order=1 cold=2 natural_bees=1 feature=1') -or -not($o -cmatch 'RAVINE_NATIVE_GATE_OK veto=0')){throw 'Exactness or predeclared gain veto'}
+      - name: Feature-off compiled and original predicate remains available
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib ravine_column_predicate_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'RAVINE_PREDICATE_OK.*reduction=33x cache_bytes=8')){throw 'Feature-off baseline'}
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib ravine_column_public_route_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'RAVINE_PUBLIC_ROUTE_OK feature=0.*exact=1')){throw 'Default route changed'}

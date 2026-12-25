@@ -60,6 +60,8 @@ path = "examples/qa_grindstone_scene.rs"
 required-features = ["qa-grindstone-runtime"]
 
 [features]
+# Exact column-local ravine FBM reuse; isolated QA only until timing gate.
+qa-ravine-column-cache = []
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]

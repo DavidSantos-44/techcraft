@@ -301,6 +301,26 @@ fn is_ravine(seed: u64, wx: i32, y: i32, wz: i32, surface: i32) -> bool {
     ridge > threshold
 }
 
+// QA: cache local, por coluna. Mesmo FBM, expressão, comparação e
+// faixa do oráculo acima. Só o primeiro Y elegível paga o ruído;
+// nenhum estado global, alocação ou mudança no trajeto do gerador.
+#[inline]
+fn is_ravine_column_cached(seed: u64, wx: i32, y: i32, wz: i32, surface: i32, cached: &mut Option<f32>) -> bool {
+    if y > surface - 2 || y < surface - 34 || surface < SEA_LEVEL + 4 {
+        return false;
+    }
+    let ridge = *cached.get_or_insert_with(|| {
+        1.0 - (2.0 * fbm(seed ^ 0x2A71, wx as f32 / 210.0, wz as f32 / 210.0) - 1.0).abs()
+    });
+    let depth_t = (surface - y) as f32 / 34.0;
+    let threshold = 0.972 - depth_t * 0.012;
+    ridge > threshold
+}
+
+#[cfg(test)]
+#[path = "generation_ravine_cache_qa.rs"]
+mod ravine_cache_qa;
+
 /// Minério nesta posição, se houver. Faixas por Y exibido no modelo
 /// clássico (pico triangular onde indicado), veio por célula 2×2×2.
 /// Abaixo do Y 0 (interno 64) a variante é a de ardósia profunda, com
@@ -988,7 +1008,7 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
-    generate_chunk_river::<true, true, true, false>(seed, pos, &mut Vec::new())
+    generate_chunk_river::<true, true, true, false, {cfg!(feature="qa-ravine-column-cache")}>(seed, pos, &mut Vec::new())
 }
 
 /// Proveniência do gerador experimental, consumida somente pela inserção QA.
@@ -1006,7 +1026,7 @@ impl NaturalBeesQaChunk {
 #[cfg(any(test, feature = "qa-natural-bees"))]
 pub fn generate_chunk_natural_bees_qa(seed: u64, pos: ChunkPos) -> NaturalBeesQaChunk {
     let mut nests = Vec::new();
-    let chunk = generate_chunk_river::<true, true, true, true>(seed, pos, &mut nests);
+    let chunk = generate_chunk_river::<true, true, true, true, {cfg!(feature="qa-ravine-column-cache")}>(seed, pos, &mut nests);
     nests.retain(|(at,id)| chunk.get(at.x.rem_euclid(16),at.y,at.z.rem_euclid(16)) == *id);
     NaturalBeesQaChunk { seed, chunk, nests }
 }
@@ -1042,7 +1062,7 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 }
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
-fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const NATURAL_BEES: bool>(
+fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const NATURAL_BEES: bool, const RAVINE_COLUMN_CACHE: bool>(
     seed: u64, pos: ChunkPos, nests: &mut Vec<(crate::math::IVec3, BlockId)>,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
@@ -1225,6 +1245,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     original + ((11 + a - original) as f32 * t_mar).round() as i32
                 }
             };
+            let mut ravine_ridge = None;
             for y in 0..=h {
                 // Bedrock irregular nas 5 camadas do fundo (Y -64..-60).
                 if y == 0
@@ -1236,7 +1257,11 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                 }
                 let cave = y <= h - 1
                     && (is_cave(&caves, lx, y, lz, h)
-                        || is_ravine(seed, wx, y, wz, h));
+                        || if RAVINE_COLUMN_CACHE {
+                            is_ravine_column_cached(seed, wx, y, wz, h, &mut ravine_ridge)
+                        } else {
+                            is_ravine(seed, wx, y, wz, h)
+                        });
                 if cave && y < h {
                     if y <= DEEP_LAVA_CEILING {
                         // Lago de lava no fundo do mundo.
@@ -3206,10 +3231,10 @@ mod rio_continuidade_ab {
         let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
         let mut max_cut = 0;
         for (seed,p) in chunks() {
-            let before = generate_chunk_river::<false, true, false, false>(seed,p,&mut Vec::new());
+            let before = generate_chunk_river::<false, true, false, false, false>(seed,p,&mut Vec::new());
             // Isola apenas a incisão do eixo, sem a limpeza separada
             // de células avulsas da cascata (gate em dot_agua_java_referencia).
-            let after = generate_chunk_river::<true, true, false, false>(seed,p,&mut Vec::new());
+            let after = generate_chunk_river::<true, true, false, false, false>(seed,p,&mut Vec::new());
             let (ox,oz) = p.origin();
             for z in 0..16 { for x in 0..16 {
                 let c = river_at(seed,ox+x,oz+z);
@@ -3251,7 +3276,7 @@ mod rio_continuidade_ab {
         let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
         let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
         let (a,b)=(
-            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false, false>(s,p,&mut Vec::new())); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false, false, false>(s,p,&mut Vec::new())); t.elapsed().as_nanos() },
             |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
         );
         // Aquecer geografia (custo comum), separar cache de costura.
@@ -3330,7 +3355,7 @@ fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let p = ChunkPos::new(dx, dz);
-                let a = generate_chunk_river::<true, false, true, false>(seed, p, &mut Vec::new());
+                let a = generate_chunk_river::<true, false, true, false, false>(seed, p, &mut Vec::new());
                 let b = generate_chunk(seed, p);
                 assert!(!b.edited);
                 let (ox, oz) = p.origin();
