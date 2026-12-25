@@ -11537,7 +11537,7 @@ impl App {
         let breeze_body_result=self.breeze_body_session.as_mut().map(|session|{
             let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
-            session.persist(&save_path,&base,&self.mobs)
+            session.persist(&save_path,&base,&self.mobs,#[cfg(feature="qa-breeze-native-burst")] breeze_native_burst::Motion::get(&self.player))
         });
         #[cfg(not(feature="qa-breeze-native-body"))] let breeze_body_result:Option<Result<(),String>>=None;
         let result = if let Some(result)=breeze_body_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
@@ -12105,6 +12105,8 @@ impl App {
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
+                #[cfg(feature="qa-breeze-native-burst")]
+                if self.breeze_body_session.as_ref().is_some_and(|s|s.burst.is_some()){self.player.knockback=Vec3::ZERO;}
                 #[cfg(feature="qa-breeze-native-body")]
                 {self.breeze_body_session=None;if let Some((session,body))=loaded_breeze_body.take(){self.breeze_body_session=Some(session);if let Some(m)=body{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
@@ -12128,6 +12130,8 @@ impl App {
                         self.player.flying = false;
                     }
                 }
+                #[cfg(feature="qa-breeze-native-burst")]
+                if let Some(motion)=self.breeze_body_session.as_ref().and_then(|s|s.burst_motion){motion.restore(&mut self.player);}
                 self.drops = self.world.take_drop_records();
                 self.refresh_piston_edits();
                 self.breaking.reset();
@@ -12254,6 +12258,8 @@ impl App {
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
         #[cfg(feature="qa-breeze-native-flight")]
         self.breeze_native_flight_tick(dt,targetable);
+        #[cfg(feature="qa-breeze-native-burst")]
+        self.breeze_native_burst_tick();
         #[cfg(feature="qa-breeze-native-phase")]
         self.breeze_body_phase_tick(dt,targetable);
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -27096,6 +27102,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-breeze-native-phase")] mod breeze_body_phase;
 #[cfg(feature="qa-breeze-native-wind-launch")] mod breeze_wind_launch;
 #[cfg(feature="qa-breeze-native-flight")] mod breeze_native_flight;
+#[cfg(feature="qa-breeze-native-burst")] mod breeze_native_burst;
 #[cfg(feature="qa-breeze-native-body")] pub use breeze_body_app::breeze_body_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]

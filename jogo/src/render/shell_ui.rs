@@ -927,6 +927,10 @@ impl App {
         {self.regional_clock_session=None;}
         #[cfg(feature="qa-golem-creation-app")]
         {self.golem_creation_session=None;}
+        #[cfg(feature="qa-breeze-native-burst")]
+        if self.breeze_body_session.as_ref().is_some_and(|s|s.burst.is_some()){
+            self.player.vel=Vec3::ZERO;self.player.knockback=Vec3::ZERO;
+        }
         #[cfg(feature="qa-breeze-native-body")]
         {self.breeze_body_session=None;self.mobs.retain(|m|m.kind!=MobKind::Breeze);}
         #[cfg(feature="qa-husk-fresh-evidence")]
@@ -1070,6 +1074,10 @@ impl App {
         if !self.save_game() { return; }
         #[cfg(feature="qa-golem-creation-app")]
         {self.golem_creation_session=None;}
+        #[cfg(feature="qa-breeze-native-burst")]
+        if self.breeze_body_session.as_ref().is_some_and(|s|s.burst.is_some()){
+            self.player.vel=Vec3::ZERO;self.player.knockback=Vec3::ZERO;
+        }
         #[cfg(feature="qa-breeze-native-body")]
         {self.breeze_body_session=None;self.mobs.retain(|m|m.kind!=MobKind::Breeze);}
         #[cfg(feature="qa-omen-app")]

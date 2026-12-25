@@ -1,0 +1,46 @@
+name: G43 Breeze player wind burst exposure and receipt
+on:
+  push:
+    branches: ['dot/qa-geral43-breeze-native-burst']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual G41 executable and native stage
+        run: |
+          $line=Get-Content ../.github/workflows/previa-geral41.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'G41 profile missing'}
+          $features=($line -replace '^  FEATURES: ','')+',qa-breeze-native-burst'
+          cargo +stable build --locked --features $features --bin jogo-voxel-david --example qa_breeze_native_body_stage --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          if($LASTEXITCODE -ne 0){throw 'Actual G41 build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          python ../qa-trabalho/integracao/breeze_burst_g43_process.py --exe "target/debug/jogo-voxel-david$ext" --examples target/debug/examples --source $env:GITHUB_SHA
+          if($LASTEXITCODE -ne 0){throw 'Actual native Breeze process'}
+      - name: Ordinary feature profile preserved
+        run: |
+          $line=Get-Content ../.github/workflows/previa-geral41.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo +stable check --locked --features $features --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'Ordinary G41 compile'}

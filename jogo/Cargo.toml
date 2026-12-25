@@ -74,6 +74,7 @@ qa-breeze-native-body = ["render","qa-camaras"]
 qa-breeze-native-phase = ["qa-breeze-native-body"]
 qa-breeze-native-wind-launch = ["qa-breeze-native-phase"]
 qa-breeze-native-flight = ["qa-breeze-native-wind-launch"]
+qa-breeze-native-burst = ["qa-breeze-native-flight"]
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]

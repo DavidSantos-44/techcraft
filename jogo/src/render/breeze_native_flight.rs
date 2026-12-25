@@ -45,7 +45,9 @@ impl Flight{
         let velocity=vel(center,aim,p.samples,difficulty)?;
         Some(Self{owner:m.id,ticks:0,fraction:0.,difficulty,passenger:p.passenger,status:Status::Flying,left_owner:false,normal:[0;3],direct:false,origin,center,aim,draw:p.samples,velocity,position:origin,burst:[0.;3]})
     }
-    fn active(&self)->bool{self.status==Status::Flying}
+    pub(super) fn active(&self)->bool{self.status==Status::Flying}
+    #[cfg(feature="qa-breeze-native-burst")]
+    pub(super) fn pending_center(&self)->Option<V>{matches!(self.status,Status::BlockPending|Status::EntityPending).then_some(self.burst)}
     fn valid(&self)->bool{
         if self.owner!=body::ID||!finite(self.origin)||!finite(self.center)||!finite(self.position)||!finite(self.burst)
             ||self.origin[0]!=self.center[0]||self.origin[2]!=self.center[2]
