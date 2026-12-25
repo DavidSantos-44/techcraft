@@ -1,0 +1,44 @@
+name: QA G41 trader atomic feedback
+on:
+  push:
+    branches: [dot/qa-g41-trader-feedback]
+jobs:
+  trader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          key: qa-g41-trader-feedback
+      - name: Native App and all village regressions
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          git diff --check 6653b0ec1afcebf6a1df68ec54a05bdcc21450ab HEAD
+          cargo +stable test --locked --features render,audio,qa-aldeia --lib render::aldeia -- --nocapture --test-threads=1 2>&1 | tee trader-app.log
+          grep -F 'G41_TRADER_APP_OK empty_cycle4=1 no_hold_repeat=1 named_refused=1 insufficient_refused=1 no_room_rollback=1 freed_slot_paid=1 total_paid=5 exhausted_refused=1 day_night_no_restock=1 native_reopens=2' trader-app.log
+          grep -F 'G38_LLAMA_CARPET_APP_OK' trader-app.log
+          grep -F 'G39_NATIVE_INFECTED_APP_OK' trader-app.log
+          cargo +stable test --locked --features render,audio,qa-aldeia --test aldeia_zumbi -- --nocapture --test-threads=1 2>&1 | tee trader-legacy.log
+          grep -F 'G41_TRADER_REFUSAL_OK invalid_index_empty=1 invalid_index_paid=1 invisible=1 unchanged=1' trader-legacy.log
+          grep -F 'G39_TYPED_ALZ1_OK' trader-legacy.log
+          grep -F 'ALDEIA_CARPET_LEGACY_OK' trader-legacy.log
+      - name: Feature-off compile
+        working-directory: jogo
+        run: cargo +stable check --locked --no-default-features

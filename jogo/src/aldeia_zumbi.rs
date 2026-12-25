@@ -132,6 +132,31 @@ pub struct Comerciante {
     pub gole: f32,
     pub cor: DyeColor,
 }
+/// A situação da oferta é derivada do mesmo plano atômico usado na
+/// compra. Não persiste nem muda a tabela de ofertas da prévia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompraEstado {
+    Pronta,
+    Selecionar,
+    Indisponivel,
+    Esgotada,
+    MaoInvalida,
+    SemSaldo,
+    SemEspaco,
+}
+impl CompraEstado {
+    pub fn dica(self) -> &'static str {
+        match self {
+            Self::Pronta=>"Botao direito: comprar",
+            Self::Selecionar=>"Mao vazia: proxima oferta",
+            Self::Indisponivel=>"Oferta indisponivel",
+            Self::Esgotada=>"Esgotado",
+            Self::MaoInvalida=>"Use esmeralda comum",
+            Self::SemSaldo=>"Esmeraldas insuficientes",
+            Self::SemEspaco=>"Inventario cheio",
+        }
+    }
+}
 impl Comerciante {
     pub fn ofertas(&self) -> [TradeOffer; 4] {
         [
@@ -141,30 +166,42 @@ impl Comerciante {
             offer(1, ITEM_EMERALD, 2, ITEM_ICE, 2, 3, 0),
         ]
     }
-    pub fn usar(&mut self, i: &mut Inventory, r: &ItemRegistry) -> bool {
-        if self.invisivel {
-            return false;
+    pub fn oferta_atual(&self) -> Option<(usize, TradeOffer)> {
+        let k=self.indice as usize;
+        self.ofertas().get(k).copied().map(|o|(k,o))
+    }
+    fn preparar_compra(&self,i:&Inventory,r:&ItemRegistry)->Result<(usize,Inventory),CompraEstado>{
+        if self.invisivel{return Err(CompraEstado::Indisponivel);}
+        let (k,o)=self.oferta_atual().ok_or(CompraEstado::Indisponivel)?;
+        let Some(held)=i.held() else{return Err(CompraEstado::Selecionar);};
+        if self.usos[k]>=o.max_uses{return Err(CompraEstado::Esgotada);}
+        // A mão inicia esta compra direta QA. Uma esmeralda especial
+        // não deve autorizar um débito de esmeraldas comuns escondidas.
+        if (ItemStack{count:1,..held})!=ItemStack::new(r,o.cost_item,1){
+            return Err(CompraEstado::MaoInvalida);
         }
-        if i.held().is_none() {
-            self.indice = (self.indice + 1) % 4;
-            return false;
+        let mut inv=i.clone();
+        if !inv.remove_plain_item(o.cost_item,o.cost_count.into()){
+            return Err(CompraEstado::SemSaldo);
         }
-        let k = self.indice as usize;
-        let o = self.ofertas()[k];
-        if i.held().unwrap().item != ITEM_EMERALD || self.usos[k] >= o.max_uses {
-            return false;
+        // Teste após o débito tentativo: pagar pode liberar exatamente
+        // o slot que o resultado precisa, inclusive mochila lotada.
+        if inv.add(ItemStack::new(r,o.result_item,o.result_count),r).is_some(){
+            return Err(CompraEstado::SemEspaco);
         }
-        let mut inv = i.clone();
-        if !inv.remove_plain_item(o.cost_item, o.cost_count.into())
-            || inv
-                .add(ItemStack::new(r, o.result_item, o.result_count), r)
-                .is_some()
-        {
-            return false;
+        Ok((k,inv))
+    }
+    pub fn estado_compra(&self,i:&Inventory,r:&ItemRegistry)->CompraEstado{
+        // Um plano sobre 36 slots (sem alocação/efeito), somente ao
+        // consultar o vendedor na mira. A confirmação recalcula.
+        self.preparar_compra(i,r).map_or_else(|e|e,|_|CompraEstado::Pronta)
+    }
+    pub fn usar(&mut self,i:&mut Inventory,r:&ItemRegistry)->bool{
+        match self.preparar_compra(i,r){
+            Ok((k,inv))=>{*i=inv;self.usos[k]+=1;true}
+            Err(CompraEstado::Selecionar)=>{self.indice=(self.indice+1)%4;false}
+            Err(_)=>false,
         }
-        *i = inv;
-        self.usos[k] += 1;
-        true
     }
 }
 #[derive(Clone, Debug, PartialEq)]

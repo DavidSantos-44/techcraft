@@ -290,3 +290,19 @@ fn g39_typed_alz1_legacy_bytes_and_native_loot_dispatch(){
     assert_eq!(igloo.death_loot_with(Some(&catalog),&reg,true).0,vec![ItemStack::new(&reg,ITEM_APPLE,1)]);
     println!("G39_TYPED_ALZ1_OK exact_legacy=1 canonical_roundtrip=1 id_preserved=1 loot_dispatch=3 untagged_native_timer=1");
 }
+
+#[test]
+fn g41_trader_invalid_quote_fails_closed(){
+    let mut a=Estado::default();assert!(a.chegar(Vec3::new(8.5,101.,8.5),993));
+    let v=a.visita.as_mut().unwrap();let mut i=Inventory::new();let r=ItemRegistry::new();
+    v.indice=255;
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(v.indice,255);
+    i.slots[0]=Some(ItemStack::new(&r,ITEM_EMERALD,64));let before=i.clone();
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(i,before);assert_eq!(v.usos,[0;4]);
+    v.indice=0;v.invisivel=true;
+    assert_eq!(v.estado_compra(&i,&r),CompraEstado::Indisponivel);
+    assert!(!v.usar(&mut i,&r));assert_eq!(i,before);assert_eq!(v.usos,[0;4]);
+    println!("G41_TRADER_REFUSAL_OK invalid_index_empty=1 invalid_index_paid=1 invisible=1 unchanged=1");
+}
