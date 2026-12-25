@@ -531,6 +531,9 @@ pub struct ChunkSnapshot {
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
+#[cfg(test)]
+#[path="snapshot_phase_profile_qa.rs"]
+pub(crate) mod snapshot_phase_profile_qa;
 
 impl ChunkSnapshot {
     fn index(x: i32, y: i32, z: i32) -> usize {
@@ -610,6 +613,8 @@ impl ChunkSnapshot {
     /// Caminho do renderer: resolve oito vizinhos uma vez, depois lê
     /// bloco e ambos os canais no mesmo índice durante a cópia do halo.
     pub fn capture_world(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        #[cfg(test)]
+        let qa_begin=snapshot_phase_profile_qa::begin_capture();
         let neighbors: [Option<&Chunk>; 9] = std::array::from_fn(|i| {
             if i == 4 { return None; }
             world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
@@ -623,6 +628,8 @@ impl ChunkSnapshot {
             Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
         }, |_, _, _| (empty_sky, 0));
         snapshot.copy_lit_furnaces_from(world);
+        #[cfg(test)]
+        snapshot_phase_profile_qa::end_capture(qa_begin,neighbors.iter().filter(|n|n.is_some()).count()==8);
         snapshot
     }
 
@@ -653,6 +660,8 @@ impl ChunkSnapshot {
         sample: S,
         missing_light: M,
     ) -> Self {
+        #[cfg(test)]
+        let qa_alloc=snapshot_phase_profile_qa::begin_phase();
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
             pos: chunk.pos,
@@ -667,6 +676,10 @@ impl ChunkSnapshot {
             candle_colors: Vec::new(),
             cobre_estados: Vec::new(),
         };
+        #[cfg(test)]
+        snapshot_phase_profile_qa::end_phase(0,qa_alloc);
+        #[cfg(test)]
+        let qa_interior=snapshot_phase_profile_qa::begin_phase();
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
         let (src_blocks, src_sky, src_block) =
@@ -682,6 +695,10 @@ impl ChunkSnapshot {
                     .copy_from_slice(&src_block[src..src + row]);
             }
         }
+        #[cfg(test)]
+        snapshot_phase_profile_qa::end_phase(1,qa_interior);
+        #[cfg(test)]
+        let qa_halo=snapshot_phase_profile_qa::begin_phase();
         // Borda de 1 bloco: laterais x=-1/16 em toda linha z, e as
         // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
         let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
@@ -723,6 +740,8 @@ impl ChunkSnapshot {
                 border_cell(&mut snap, x, y, CHUNK_SIZE);
             }
         }
+        #[cfg(test)]
+        snapshot_phase_profile_qa::end_phase(2,qa_halo);
         snap
     }
 

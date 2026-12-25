@@ -1,0 +1,96 @@
+name: G44 QA real App capture halo materiality profile
+on:
+  push:
+    branches: ['dot/qa-g44-app-capture-profile']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+  APP_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu'
+jobs:
+  app-profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Audio build dependency (missing music fixture feature excluded)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update; if($LASTEXITCODE -ne 0){throw 'APT'}; sudo apt-get install -y libasound2-dev; if($LASTEXITCODE -ne 0){throw 'ALSA'}
+      - name: Three alternating real App process pairs; exact and fixed materiality
+        run: |
+          $ref=$null;$saveRef=$null;$a=@();$b=@();$shares=@();$residentShares=@()
+          foreach($pair in 0..2){
+            $modes=if($pair%2 -eq 0){@('0','1')}else{@('1','0')}
+            foreach($mode in $modes){
+              $env:TECHCRAFT_QA_CAPTURE_PROFILE=$mode
+              $out=@(cargo +stable test --locked --release --no-default-features --features $env:APP_FEATURES --lib snapshot_capture_app_profile_real -- --ignored --nocapture --test-threads=1)
+              $status=$LASTEXITCODE;$out|Write-Output
+              if($status -ne 0){throw "App mode $mode pair $pair"}
+              $identity=@($out|Where-Object {$_ -cmatch 'CAPTURE_APP_IDENTICAL initial='})
+              $save=@($out|Where-Object {$_ -cmatch 'CAPTURE_APP_SAVE mode='})
+              if($identity.Count -ne 1 -or $save.Count -ne 1 -or -not($out -cmatch ("CAPTURE_APP_CONFIG mode="+$mode+" preset=Bonito radius=6 shadows=1280 load_budget=8 insert_budget=4 gen_workers=1 mesh_workers=1")) -or -not($out -cmatch ("CAPTURE_APP_STREAM_OK mode="+$mode+" actual_workers=1 snapshots=11 cold=1 reopens=1 gpu=0"))){throw 'Exact App witnesses'}
+              $key=[regex]::Match($identity[0],'CAPTURE_APP_IDENTICAL .*$').Value
+              $m=[regex]::Match($save[0],'sha=([0-9a-f]{64}) cold_edit=1 reopened=1 untouched_on_load=1')
+              if(!$m.Success){throw 'Save witness'}
+              if($null -eq $ref){$ref=$key;$saveRef=$m.Groups[1].Value}
+              elseif($ref -cne $key -or $saveRef -cne $m.Groups[1].Value){throw 'Across-process world/mesh/save mismatch'}
+              $total=0.;$rTotal=0.;$rHalo=0.;$rCount=0;$mCount=0;$mTotal=0.;$mHalo=0.
+              foreach($stage in @('initial','edit','depart','return','reopen')){
+                $stream=@($out|Where-Object {$_ -cmatch ("CAPTURE_APP_STREAM stage="+$stage+" ")})
+                if($stream.Count -ne 1){throw "Missing stage $stage"}
+                $t=[regex]::Match($stream[0],'cpu_sum_ms=(\d+\.\d+) p95_stream_cpu_ms=(\d+\.\d+)')
+                if(!$t.Success){throw 'Stream metrics'}
+                if($stage -ne 'edit'){$total+=[double]::Parse($t.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)}
+                $prof=@($out|Where-Object {$_ -cmatch ("CAPTURE_APP_PROFILE stage="+$stage+" ")})
+                if($mode -eq '0'){if($prof.Count -ne 0){throw 'Profile active in mode0'}}
+                else{
+                  if($prof.Count -ne 1){throw "Missing profile $stage"}
+                  $p=[regex]::Match($prof[0],'captures=(\d+) resident=(\d+) missing=(\d+) resident_total_ns=(\d+) resident_halo_ns=(\d+) resident_alloc_ns=(\d+) resident_interior_ns=(\d+) missing_total_ns=(\d+) missing_halo_ns=(\d+) missing_alloc_ns=(\d+) missing_interior_ns=(\d+) halo_cells_per_capture=17408 exact=1')
+                  if(!$p.Success){throw 'Profile metrics'}
+                  if($stage -ne 'edit'){
+                    $rCount+=[int]$p.Groups[2].Value;$mCount+=[int]$p.Groups[3].Value
+                    $rTotal+=[double]$p.Groups[4].Value;$rHalo+=[double]$p.Groups[5].Value
+                    $mTotal+=[double]$p.Groups[8].Value;$mHalo+=[double]$p.Groups[9].Value
+                  }
+                }
+              }
+              if($mode -eq '0'){$a+=$total}
+              else{
+                if($rCount -le 0 -or $mCount -le 0 -or $rTotal -le 0 -or $mTotal -le 0){throw 'Missing resident/nonresident cohorts'}
+                $b+=$total;$share=100.*($rHalo/1e6)/$total;$residentShare=100.*$rHalo/$rTotal
+                $shares+=$share;$residentShares+=$residentShare
+                Write-Output ("CAPTURE_APP_PROFILE_PAIR pair="+$pair+" cpu_sum_ms="+$total+" resident="+$rCount+" missing="+$mCount+" resident_total_ms="+($rTotal/1e6)+" resident_halo_ms="+($rHalo/1e6)+" missing_total_ms="+($mTotal/1e6)+" missing_halo_ms="+($mHalo/1e6)+" stream_eligible_halo_pct="+$share+" resident_halo_pct="+$residentShare)
+              }
+            }
+          }
+          Remove-Item Env:TECHCRAFT_QA_CAPTURE_PROFILE -ErrorAction SilentlyContinue
+          Write-Output 'CAPTURE_APP_AB_EXACT_OK modes=2 pairs=3 stages=5 mesh_samples=11 save_bytes=1 gpu=0 cpu_proxy=1'
+          $a50=(@($a|Sort-Object))[1];$b50=(@($b|Sort-Object))[1]
+          $s50=(@($shares|Sort-Object))[1];$r50=(@($residentShares|Sort-Object))[1]
+          $over=100.*($b50-$a50)/$a50
+          $pass=($s50 -ge 15. -and $r50 -ge 40. -and $over -le 5.)
+          Write-Output ("CAPTURE_APP_MATERIALITY stream_eligible_halo_pct="+$s50+" resident_halo_pct="+$r50+" profile_cpu_overhead_pct="+$over+" pass="+[int]$pass)
+          if(!$pass){throw 'Fixed materiality/overhead veto, no candidate'}
