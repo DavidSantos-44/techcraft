@@ -1,0 +1,119 @@
+name: Geral 37 reconstruída R1
+on:
+  push:
+    branches: ['dot/previa-geral-37-reconstruida']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirmar base G37 sem alteração de código
+        run: |
+          $base='970504cd07c735490256c3d7e0761cc3da42a880'
+          if ((git rev-parse HEAD^).Trim() -cne $base) { throw 'Base diferente' }
+          if ((git diff --name-only $base HEAD | Where-Object {$_ -notlike 'jogo/qa/g37-rebuild/*' -and $_ -ne '.github/workflows/reconstruir-geral37.yml'})) {throw 'Mudança fora do estritamente necessário para reconstrução.'}
+          rustup toolchain install stable --profile minimal
+      - name: Compilar EXE e três preparadores descartáveis
+        working-directory: jogo
+        run: |
+          cargo +stable build --locked --release --features $env:FEATURES --bin jogo-voxel-david --example dot_qa_observador --example dot_qa_jukebox --example astra_fortaleza
+          if($LASTEXITCODE -ne 0){throw 'Build falhou'}
+      - name: Montar mundos e verificar reabertura
+        id: stage
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-geral37-r1'
+          New-Item -ItemType Directory $root,(Join-Path $root 'mundos') | Out-Null
+          Copy-Item jogo/target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-G37-R1.exe')
+          Copy-Item jogo/qa/g37-rebuild/* $root
+          'off'|Set-Content -Encoding ascii (Join-Path $root 'atualizador.txt')
+          foreach($name in @('dot_qa_observador','dot_qa_jukebox','astra_fortaleza')){
+            $scene=Join-Path $env:RUNNER_TEMP ("g37-"+$name)
+            & ("./jogo/target/release/examples/"+$name+".exe") $scene
+            if($LASTEXITCODE -ne 0){throw "Preparador falhou: $name"}
+            foreach($world in Get-ChildItem -LiteralPath (Join-Path $scene 'mundos') -Directory){
+              if(Test-Path -LiteralPath (Join-Path $root ('mundos/'+$world.Name))){throw 'Colisão de mundo'}
+              Copy-Item -LiteralPath $world.FullName -Destination (Join-Path $root 'mundos') -Recurse
+            }
+            if(Test-Path (Join-Path $scene 'ROTEIRO.txt')){Copy-Item (Join-Path $scene 'ROTEIRO.txt') (Join-Path $root ('ROTEIRO-'+$name+'.txt'))}
+          }
+          if(@(Get-ChildItem $root/mundos -Directory).Count -ne 3){throw 'Mundos incompletos'}
+          $hash=(Get-FileHash "$root/TechCraft-G37-R1.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-37-reconstruida-r1';fonte=(git rev-parse HEAD).Trim();base='970504cd07c735490256c3d7e0761cc3da42a880';sha256=$hash;features=$env:FEATURES;atualizador='off';mundos=3} | ConvertTo-Json | Set-Content -Encoding utf8 "$root/previa-manifesto.json"
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Prova de abertura sem nenhum material Minecraft
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $smoke=Join-Path $env:RUNNER_TEMP 'g37-no-assets-smoke'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $smoke -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $env:RUNNER_TEMP 'g37-empty-java'
+          $env:APPDATA=Join-Path $env:RUNNER_TEMP 'g37-empty-appdata'
+          $env:TECHCRAFT_JAVA_REF=$null
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA |Out-Null
+          $env:TECHCRAFT_G37_SMOKE='1'
+          Push-Location $smoke
+          try {
+            & cmd.exe /d /c Jogar-Geral.cmd --check
+            if($LASTEXITCODE -ne 0){throw 'Launcher/check falhou'}
+            $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $smoke -PassThru
+            $log=Join-Path $smoke 'jogo.log'
+            try {
+              $ok=$false
+              for($i=0;$i -lt 90;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path $log){
+                  $content=Get-Content -LiteralPath $log -Raw
+                  if($content.Contains('primeiro frame apresentado') -and $content.Contains('folhas procedurais')){$ok=$true;break}
+                }
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path $log){Get-Content -LiteralPath $log | Write-Output}
+              if(-not $ok){throw 'Smoke janela/fallback não confirmado no Windows'}
+              Write-Output 'G37_WINDOWS_FIRST_FRAME_OK procedural_wolf=1 assets=0'
+            } finally {
+              $proc.Refresh()
+              if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F | Out-Null}
+            }
+          } finally {Pop-Location}
+      - name: Compactar o pacote limpo
+        id: zip
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $archive=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-37-R1.zip'
+          $files=Get-ChildItem -LiteralPath $env:PACKAGE -Recurse -File
+          if($files|Where-Object {$_.Extension -notin @('.exe','.cmd','.txt','.json','.cfg','.dvxl')}){throw 'Arquivo não permitido'}
+          Compress-Archive -LiteralPath $env:PACKAGE -DestinationPath $archive -CompressionLevel Optimal
+          $sha=(Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  TechCraft-Geral-37-R1.zip"|Set-Content -Encoding ascii "$archive.sha256"
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+          Write-Output "G37_PACKAGE_OK bytes=$((Get-Item $archive).Length) sha256=$sha"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-37-R1
+          path: |
+            ${{ steps.zip.outputs.archive }}
+            ${{ steps.zip.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: g37-smoke-diagnostico
+          path: ${{ runner.temp }}/g37-no-assets-smoke/jogo.log
+          if-no-files-found: ignore

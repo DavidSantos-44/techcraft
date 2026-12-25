@@ -1,0 +1,18 @@
+TECHCRAFT — Geral 37 reconstruída R1
+Pacote separado da versão anterior; atualizador desligado.
+Extraia inteiro em pasta nova. Se quiser testar texturas originais, coloque
+seu textures.zip ao lado do EXE. Para o toca-discos, é necessária a instalação
+local completa do Minecraft com os arquivos de som já presentes. Não copiamos
+nenhum desses arquivos no pacote. Sem recursos locais o jogo deve abrir com
+o fallback; isso não valida fidelidade visual nem música.
+
+Abra Jogar-Geral.cmd. Use os mundos preparados, na seguinte ordem:
+1. QA toca-discos: insira disco, ouça, retire; confirme o som e a parada.
+2. QA observador: abra suporte de poções com garrafa; coloque e retire
+   a garrafa, confira a lâmpada no lado oposto do observador.
+3. Fortaleza das quatro alas: veja biblioteca, altar, prisão e sala do portal.
+   Arremesse o olho, complete o portal e examine a textura do bloco do portal.
+   O gerador de peixe-prata da sala ainda não faz parte da G37.
+4. Sem necessidade de repetir ovelhas/cores, pérola, élitro e phantom.
+Não copie saves pessoais para cima dos mundos de teste.
+Se houver falha de abertura, o jogo.log fica na mesma pasta do executável.
