@@ -101,7 +101,7 @@ fn end_city_region_cache_bounded_deterministic_replay(){
     let base=42;let terrain=Dimension::Final.seed_for(base);
     let placement=Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular};
     let catalog=Arc::new(super::region_native_qa::tests::synthetic_catalog());
-    let resolver=Arc::new(Resolver::new(base,terrain,placement,Arc::clone(&catalog),|_|Some(true),128).unwrap());
+    let resolver=Arc::new(Resolver::new(base,terrain,placement,Arc::clone(&catalog),|k|Some(k.java_include_air()),128).unwrap());
     let mut found=[None,None];
     'outer:for rz in -22..=22{for rx in -22..=22{
         let start=placement.start_from_world_seed(base,(rx,rz)).unwrap();
@@ -134,7 +134,7 @@ fn end_city_region_cache_bounded_deterministic_replay(){
         });}
     });
     assert_eq!(resolver.stats().0,before);
-    let cold=Arc::new(Resolver::new(base,terrain,placement,Arc::clone(&catalog),|_|Some(true),128).unwrap());
+    let cold=Arc::new(Resolver::new(base,terrain,placement,Arc::clone(&catalog),|k|Some(k.java_include_air()),128).unwrap());
     let barrier=Arc::new(std::sync::Barrier::new(4));
     std::thread::scope(|scope|{
         for _ in 0..4{let r=Arc::clone(&cold);let barrier=Arc::clone(&barrier);scope.spawn(move||{
@@ -146,7 +146,7 @@ fn end_city_region_cache_bounded_deterministic_replay(){
     assert!(cold.get(zero,start).unwrap().is_none());
     assert!(cold.get(zero,start).unwrap().is_none());assert_eq!(cold.stats().0,2);
     assert!(cold.get(zero,ChunkPos::new(i32::MAX,0)).is_err());
-    assert!(Resolver::new(base,terrain^1,placement,Arc::clone(&catalog),|_|Some(true),128).is_none());
+    assert!(Resolver::new(base,terrain^1,placement,Arc::clone(&catalog),|k|Some(k.java_include_air()),128).is_none());
     // Deliberately forged duplicate region ownership must fail closed.
     let p=cold.get(region,probe).unwrap().unwrap();
     let at=*p.writes.keys().next().unwrap();

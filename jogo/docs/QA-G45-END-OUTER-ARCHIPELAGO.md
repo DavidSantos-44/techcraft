@@ -116,3 +116,23 @@ descobertas novamente após evicção e inseridas no World nativo. Sobreposiçã
 de donos no mesmo chunk é recusada explicitamente, não resolvida por
 precedência inventada. Ainda não existe ligação desse cache ao save,
 GenerationPool normal ou menu; falta política Java e catálogo local real.
+
+## Auditoria direta Java 1.21.1 (supersede a aproximação independente)
+Servidor dedicado de referência, versão 1.21.1, obtido pelo manifesto
+oficial Mojang e verificado SHA-1 `59353fb40c36d304f2035d51e7d6e6baa98dc05c`.
+Executou somente classes de geração em Java local com peças vazias de
+dimensões sintéticas: nenhum servidor iniciado, nenhum recurso distribuído.
+O arquivo de referência não integra o produto. A aritmética da seed regional
+também foi confirmada no método oficial. Encontradas diferenças na referência
+independente: Java prende a ponte ao piso intermediário selecionado, e o
+final da ponte permanece no último segmento (não no pivô distante do navio).
+A política de incluir ar foi verificada diretamente: segundo/terceiro piso e
+telhado secundário não incluem ar; demais peças utilizadas incluem.
+Candidato Java corrigido coincide em 256 casos, 14.259 peças/caixas/rotações
+ordenadas e política de ar, 142 com navio e 114 sem. Apenas hashes de
+resultados numéricos em CI; a matriz anterior fica como regressão independente.
+Com o catálogo real local de 20 peças na mesma versão, foram preparados dois
+planos independentes, 18 chunks pelo worker, 8 baús e uma moldura apoiada.
+A união ultrapassava o limite agregado anterior, então mantivemos os limites.
+A prova do catálogo real é ignorada no CI sem o JAR autorizado.
+Ainda não é paridade de terreno End, save procedural normal ou aprovação visual.

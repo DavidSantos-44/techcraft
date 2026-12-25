@@ -1,9 +1,10 @@
 //! Candidate deterministic composition planner; no geometry stamping or
 //! default registration. Piece sizes are supplied by the local catalog.
 //! Cross-check reference: independent Cubiomes e61f90580 (MIT), End City
-//! placement and recursive composition. No C code or Minecraft material
-//! is compiled into this Rust module. Java 1.21.1 parity still needs local
-//! implementation/terrain and template audit.
+//! placement and recursive composition. Official dedicated Java 1.21.1
+//! code confirms two attachment differences and includeAir policy.
+//! No C code or Minecraft material is compiled into this Rust module.
+//! Terrain height and actual local template compatibility remain separate.
 use crate::{chunk::ChunkPos,math::IVec3,end_city_region_qa::Java48};
 
 const LIMIT:usize=512;
@@ -14,6 +15,11 @@ impl Kind{
     pub(crate) const ALL:[Self;19]=[Self::Base,Self::BaseRoof,Self::BridgeEnd,Self::Gentle,Self::Bridge,Self::Steep,
         Self::FatBase,Self::FatMiddle,Self::FatTop,Self::Second1,Self::Second2,Self::SecondRoof,Self::Ship,
         Self::Third1,Self::Third2,Self::ThirdRoof,Self::TowerBase,Self::TowerPiece,Self::TowerTop];
+    /// Audited from the official 1.21.1 EndCityPieces call sites and
+    /// observed placement processors, using synthetic-size templates.
+    pub(crate) fn java_include_air(self)->bool{
+        !matches!(self,Self::Second1|Self::Second2|Self::SecondRoof|Self::Third1|Self::Third2)
+    }
     pub(crate) fn name(self)->&'static str{match self{
         Self::Base=>"base_floor",Self::BaseRoof=>"base_roof",Self::BridgeEnd=>"bridge_end",
         Self::Gentle=>"bridge_gentle_stairs",Self::Bridge=>"bridge_piece",Self::Steep=>"bridge_steep_stairs",
@@ -38,7 +44,9 @@ impl Piece{
 }
 #[derive(Clone,Copy)]
 enum Branch{Tower,Bridge,House(i32),FatTower}
-struct Planner<F>{rng:Java48,size:F,ship_claimed:bool,issued:usize}
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Source{Java1211,IndependentReference}
+struct Planner<F>{rng:Java48,size:F,ship_claimed:bool,issued:usize,source:Source}
 impl<F:Fn(Kind)->Option<[i32;3]>> Planner<F>{
     fn pick(&mut self,b:u32)->u32{self.rng.bounded(b).expect("constant bounded draw")}
     fn coin(&mut self)->bool{self.rng.bits(1)!=0}
@@ -95,13 +103,17 @@ impl<F:Fn(Kind)->Option<[i32;3]>> Planner<F>{
         let dx=3+self.pick(2)as i32;let dz=3+self.pick(2)as i32;
         let bottom=self.add_same(list,parent,Kind::TowerBase,[dx,-3,dz])?;
         let mut tip=self.add_same(list,bottom,Kind::TowerPiece,[0,7,0])?;
-        let mut exits=self.pick(3)==0;
+        let mut bridge_floor=(self.pick(3)==0).then_some(tip);
         let n=1+self.pick(3);
         for step in 0..n{
             tip=self.add_same(list,tip,Kind::TowerPiece,[0,4,0])?;
-            if step+1<n&&self.coin(){exits=true;}
+            if step+1<n&&self.coin(){bridge_floor=Some(tip);}
         }
-        if exits{self.exits(list,tip,depth,false)?;}
+        if let Some(floor)=bridge_floor{
+            // Java attaches to the selected intermediate floor; the
+            // independent reference uses the tip. Keep both auditable.
+            self.exits(list,if self.source==Source::Java1211{floor}else{tip},depth,false)?;
+        }
         else if depth!=7{return self.propose(list,tip,depth+1,Branch::FatTower);}
         self.add_same(list,tip,Kind::TowerTop,[-1,4,-1])?;Some(true)
     }
@@ -116,7 +128,10 @@ impl<F:Fn(Kind)->Option<[i32;3]>> Planner<F>{
         }
         if !self.ship_claimed&&self.pick(10-depth)==0{
             let x=-8+self.pick(8)as i32;let z=-70+self.pick(10)as i32;
-            tip=self.add_same(list,tip,Kind::Ship,[x,rise,z])?;self.ship_claimed=true;
+            let ship=self.add_same(list,tip,Kind::Ship,[x,rise,z])?;
+            // Java does not move the bridge end to the ship's far pivot.
+            if self.source==Source::IndependentReference{tip=ship;}
+            self.ship_claimed=true;
         }else if !self.propose(list,tip,depth+1,Branch::House(rise+1))?{return Some(false);}
         self.add(list,tip,Kind::BridgeEnd,tip.turn+2,[4,rise,0])?;Some(true)
     }
@@ -143,12 +158,18 @@ impl<F:Fn(Kind)->Option<[i32;3]>> Planner<F>{
 /// Source-corroborated layout independent of terrain. The pivot and
 /// vertical zero are deliberately relative; ground validation is separate.
 pub(crate) fn compose(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>)->Option<Vec<Piece>>{
+    compose_with(world,start,size,Source::Java1211)
+}
+fn compose_reference(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>)->Option<Vec<Piece>>{
+    compose_with(world,start,size,Source::IndependentReference)
+}
+fn compose_with(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3]>,source:Source)->Option<Vec<Piece>>{
     let max=crate::dimension::WORLD_LIMIT/16;
     if !(-max..=max).contains(&start.x)||!(-max..=max).contains(&start.z){return None;}
     let mut seed=Java48::new(world);
     let a=seed.next_long();let b=seed.next_long();
     let mixed=a.wrapping_mul(i64::from(start.x)as u64)^b.wrapping_mul(i64::from(start.z)as u64)^world;
-    let mut p=Planner{rng:Java48::new(mixed),size,ship_claimed:false,issued:0};
+    let mut p=Planner{rng:Java48::new(mixed),size,ship_claimed:false,issued:0,source};
     let turn=p.pick(4)as u8;
     let root=p.piece(Kind::Base,turn,IVec3::new(start.x*16+8,0,start.z*16+8),0)?;
     let mut out=vec![root];
@@ -180,7 +201,7 @@ pub(crate) mod tests{
         for row in data.lines(){
             let v=row.split_whitespace().collect::<Vec<_>>();assert_eq!(v.len(),5);
             let seed=v[0].parse::<u64>().unwrap();let start=ChunkPos::new(v[1].parse().unwrap(),v[2].parse().unwrap());
-            let expected=v[3].parse::<usize>().unwrap();let plan=compose(seed,start,fixture).unwrap();
+            let expected=v[3].parse::<usize>().unwrap();let plan=compose_reference(seed,start,fixture).unwrap();
             assert_eq!(plan.len(),expected);let mut canonical=String::new();
             for p in &plan{writeln!(&mut canonical,"P {} {} {} {} {} {} {} {} {} {} {}",p.kind.name(),p.turn,
                 p.anchor.x,p.anchor.y,p.anchor.z,p.lo.x,p.lo.y,p.lo.z,p.hi.x,p.hi.y,p.hi.z).unwrap();}
@@ -189,10 +210,53 @@ pub(crate) mod tests{
             ships+=count;no_ship+=usize::from(count==0);cases+=1;pieces+=plan.len();
         }
         assert_eq!((cases,pieces,ships,no_ship),(64,3740,37,27));
-        assert!(compose(0,ChunkPos::new(0,0),|_|None).is_none());
-        assert!(compose(0,ChunkPos::new(i32::MAX,0),fixture).is_none());
-        assert!(compose(0,ChunkPos::new(0,0),|_|Some([0,3,3])).is_none());
+        assert!(compose_reference(0,ChunkPos::new(0,0),|_|None).is_none());
+        assert!(compose_reference(0,ChunkPos::new(i32::MAX,0),fixture).is_none());
+        assert!(compose_reference(0,ChunkPos::new(0,0),|_|Some([0,3,3])).is_none());
         println!("END_CITY_COMPOSITION_DIGEST_OK cases={cases} pieces={pieces} ships={ships} no_ship={no_ship} exact_boxes=1 missing_catalog_refused=1 bounds_refused=1 no_stamp=1");
+    }
+    #[test]
+    fn end_city_composition_java1211_digest_matrix(){
+        use std::fmt::Write as _;
+        let data=include_str!("../qa/end-region/java1211-layout-digests.txt");
+        let(mut cases,mut pieces,mut ships,mut no_ship,mut divergences)=(0,0,0,0,0);
+        for row in data.lines(){
+            let v=row.split_whitespace().collect::<Vec<_>>();assert_eq!(v.len(),5);
+            let seed=v[0].parse::<u64>().unwrap();let start=ChunkPos::new(v[1].parse().unwrap(),v[2].parse().unwrap());
+            let expected=v[3].parse::<usize>().unwrap();let plan=compose(seed,start,fixture).unwrap();
+            assert_eq!(plan.len(),expected);let mut canonical=String::new();
+            for p in &plan{writeln!(&mut canonical,"P {} {} {} {} {} {} {} {} {} {} {} {}",p.kind.name(),p.turn,
+                p.anchor.x,p.anchor.y,p.anchor.z,p.lo.x,p.lo.y,p.lo.z,p.hi.x,p.hi.y,p.hi.z,i32::from(p.kind.java_include_air())).unwrap();}
+            assert_eq!(crate::updater::sha256_hex(canonical.as_bytes()),v[4],"seed {seed} start {start:?}");
+            let count=plan.iter().filter(|p|p.kind==Kind::Ship).count();assert!(count<=1);
+            ships+=count;no_ship+=usize::from(count==0);cases+=1;pieces+=plan.len();
+            if compose_reference(seed,start,fixture).unwrap()!=plan{divergences+=1;}
+        }
+        assert_eq!((cases,pieces,ships,no_ship),(256,14259,142,114));
+        assert!(divergences>0);
+        println!("END_CITY_COMPOSITION_JAVA1211_DIGEST_OK cases={cases} pieces={pieces} ships={ships} no_ship={no_ship} direct_reference_corrected=1 exact_include_air=1 no_assets=1");
+    }
+    #[test]
+    #[ignore="requires fresh official dedicated Java 1.21.1 numeric oracle"]
+    fn end_city_composition_java1211_reference(){
+        let data=std::fs::read_to_string(std::env::var_os("TECHCRAFT_TEST_END_JAVA1211_ORACLE").unwrap()).unwrap();
+        let mut lines=data.lines();let(mut cases,mut pieces,mut ships,mut no_ship)=(0,0,0,0);
+        while let Some(line)=lines.next(){
+            let fields=line.split_whitespace().collect::<Vec<_>>();assert_eq!(fields[0],"S");
+            let seed=fields[1].parse::<u64>().unwrap();let start=ChunkPos::new(fields[2].parse().unwrap(),fields[3].parse().unwrap());
+            let n=fields[4].parse::<usize>().unwrap();let plan=compose(seed,start,fixture).unwrap();
+            assert_eq!(plan.len(),n,"seed={seed} start={start:?}");
+            for (i,p) in plan.iter().enumerate(){
+                let row=lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+                assert_eq!(p.kind.name(),row[1],"piece {i} seed {seed} start {start:?}");
+                let values=row[2..].iter().map(|v|v.parse::<i32>().unwrap()).collect::<Vec<_>>();
+                assert_eq!(values,[p.turn as i32,p.anchor.x,p.anchor.y,p.anchor.z,p.lo.x,p.lo.y,p.lo.z,p.hi.x,p.hi.y,p.hi.z,i32::from(p.kind.java_include_air())],"piece {i} seed {seed} start {start:?}");
+            }
+            let count=plan.iter().filter(|p|p.kind==Kind::Ship).count();assert!(count<=1);
+            ships+=count;no_ship+=usize::from(count==0);cases+=1;pieces+=n;
+        }
+        assert!(cases==64||cases==256);
+        println!("END_CITY_COMPOSITION_JAVA1211_OK cases={cases} pieces={pieces} ships={ships} no_ship={no_ship} exact_order=1 exact_boxes=1 exact_include_air=1 synthetic_sizes=1");
     }
     #[test]
     #[ignore="requires fresh independent reference layout rows"]
@@ -204,7 +268,7 @@ pub(crate) mod tests{
             let fields=line.split_whitespace().collect::<Vec<_>>();assert_eq!(fields[0],"S");
             let seed=fields[1].parse::<u64>().unwrap();let start=ChunkPos::new(fields[2].parse().unwrap(),fields[3].parse().unwrap());
             let n=fields[4].parse::<usize>().unwrap();
-            let plan=compose(seed,start,fixture).unwrap();
+            let plan=compose_reference(seed,start,fixture).unwrap();
             assert_eq!(plan.len(),n,"seed={seed} start={start:?}");
             for (i,p) in plan.iter().enumerate(){
                 let row=lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
@@ -214,7 +278,7 @@ pub(crate) mod tests{
             }
             let count=plan.iter().filter(|p|p.kind==Kind::Ship).count();assert!(count<=1);
             ships+=count;no_ship+=usize::from(count==0);cases+=1;pieces+=n;
-            assert_eq!(compose(seed,start,fixture),Some(plan));
+            assert_eq!(compose_reference(seed,start,fixture),Some(plan));
         }
         assert_eq!(cases,64);assert!(ships>0&&no_ship>0&&pieces>1000);
         println!("END_CITY_COMPOSITION_REFERENCE_OK cases={cases} pieces={pieces} ships={ships} no_ship={no_ship} exact_order=1 exact_boxes=1 no_catalog_assets=1");

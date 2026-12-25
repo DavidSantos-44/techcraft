@@ -90,13 +90,54 @@ pub(super) mod tests{
         }).collect()
     }
     #[test]
+    #[ignore="requires authorized local Java 1.21.1 JAR; no bundled material"]
+    fn end_city_region_native_real_catalog_qa(){
+        let jar=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_REAL_JAR").unwrap());
+        let catalog=crate::end_city::load_baked_catalog(&jar).unwrap();
+        let placement=crate::vanilla_data::end_city_region_catalog_from_local(&jar).unwrap();
+        let base=42;let terrain=Dimension::Final.seed_for(base);
+        assert_eq!(catalog.len(),20);
+        let mut found=[None,None];let mut accepted=0;let mut refused=0;
+        'outer:for rz in -22..=22{for rx in -22..=22{
+            let Some(p)=plan_from_region(base,terrain,placement,(rx,rz),&catalog,|k|Some(k.java_include_air()))else{refused+=1;continue;};
+            accepted+=1;let ship=usize::from(!p.frame_dependencies.is_empty());
+            if found[ship].is_none()&&((ship==0&&rx< -10)||(ship==1&&rx>10)){found[ship]=Some(p);}
+            if found.iter().all(Option::is_some){break 'outer;}
+        }}
+        let (a,b)=(found[0].take().expect("local no-ship city"),found[1].take().expect("local ship city"));
+        assert!(!a.treasure_markers.is_empty());assert!(!b.treasure_markers.is_empty());
+        // Each independently resolved real city fits the existing
+        // per-plan limits. Do not relax legacy aggregate caps just to
+        // force both into one bounded EAP archive.
+        let (mut chunk_count,mut chest_count,mut frame_count,mut archive_bytes)=(0,0,0,0);
+        for (index,candidate) in [a,b].into_iter().enumerate(){
+            let archive=candidate.to_archipelago_bytes().unwrap();archive_bytes+=archive.len();
+            let plan=Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&archive,terrain).unwrap());
+            let mut world=World::new_dimension(base,Dimension::Final);assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+            let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();
+            positions.sort_unstable();positions.dedup();let mut generation=crate::jobs::GenerationPool::with_end_city_preview(3,Arc::clone(&plan));
+            for p in positions.iter().rev(){generation.submit_dimension(Dimension::Final,terrain,*p);}
+            let timeout=Instant::now()+Duration::from_secs(20);
+            for _ in &positions{
+                let (dim,seed,c)=loop{if let Some(result)=generation.try_recv(){break result;}assert!(Instant::now()<timeout);std::thread::yield_now();};
+                assert_eq!((dim,seed),(Dimension::Final,terrain));assert!(world.insert_generated_chunk(c));
+            }
+            assert_eq!(world.item_frames().len(),index);
+            assert!(world.item_frames().iter().all(|f|f.is_supported(&world)));
+            assert!(!world.ship_treasures().is_empty());
+            chunk_count+=positions.len();chest_count+=world.ship_treasures().len();frame_count+=world.item_frames().len();
+        }
+        assert_eq!(frame_count,1);
+        println!("END_CITY_REGION_REAL_CATALOG_OK templates={} accepted={accepted} refused={refused} independent_plans=2 native_chunks={chunk_count} city_ship_chests={chest_count} native_frames={frame_count} archive_bytes={archive_bytes} workers=3 bytecode_carve=1 local_only=1",catalog.len());
+    }
+    #[test]
     fn end_city_region_native_fixed_pivot_and_optional_ship(){
         let base=42;let mut world=World::new_dimension(base,Dimension::Final);let terrain=world.seed;
         let catalog=synthetic_catalog();
         let placement=Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular};
         let mut found=[None,None];let mut accepted=0;let mut refused=0;
         for rz in -22..=22{for rx in -22..=22{
-            let Some(p)=plan_from_region(base,terrain,placement,(rx,rz),&catalog,|_|Some(true))else{refused+=1;continue;};
+            let Some(p)=plan_from_region(base,terrain,placement,(rx,rz),&catalog,|k|Some(k.java_include_air()))else{refused+=1;continue;};
             accepted+=1;
             let with_ship=usize::from(!p.frame_dependencies.is_empty());
             let start=placement.start_from_world_seed(base,(rx,rz)).unwrap();
@@ -110,11 +151,11 @@ pub(super) mod tests{
         assert!(a.frame_dependencies.is_empty());assert!(!b.frame_dependencies.is_empty());
         assert!(!a.treasure_markers.is_empty());assert!(b.treasure_markers.values().map(Vec::len).sum::<usize>()>=3);
         assert_ne!(start_a,start_b);
-        assert_eq!(a.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_a,&catalog,|_|Some(true)).unwrap().to_archipelago_bytes().unwrap());
-        assert_eq!(b.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_b,&catalog,|_|Some(true)).unwrap().to_archipelago_bytes().unwrap());
+        assert_eq!(a.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_a,&catalog,|k|Some(k.java_include_air())).unwrap().to_archipelago_bytes().unwrap());
+        assert_eq!(b.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_b,&catalog,|k|Some(k.java_include_air())).unwrap().to_archipelago_bytes().unwrap());
         assert!(plan_from_region(base,terrain,placement,reg_a,&catalog,|_|None).is_none());
         let mut incomplete=synthetic_catalog();incomplete.remove("ship");
-        assert!(plan_from_region(base,terrain,placement,reg_a,&incomplete,|_|Some(true)).is_none());
+        assert!(plan_from_region(base,terrain,placement,reg_a,&incomplete,|k|Some(k.java_include_air())).is_none());
         let city_chest=*a.treasure_markers.values().flatten().next().unwrap()+IVec3::new(0,-1,0);
         let plan=Arc::new(EndCityWorkerPlan::combine_archipelago_qa(terrain,vec![a,b]).unwrap());
         let bytes=plan.to_archipelago_bytes().unwrap();assert!(world.bind_end_city_plan(Arc::clone(&plan)));
