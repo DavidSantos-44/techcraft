@@ -32,6 +32,9 @@ pub(super) struct Session{root:std::path::PathBuf,path:std::path::PathBuf,sha:St
     #[cfg(feature="qa-breeze-native-burst")] pub(super) burst_motion:Option<super::breeze_native_burst::Motion>,
     #[cfg(feature="qa-breeze-owner-burst")] pub(super) owner_burst_enabled:bool,
     #[cfg(feature="qa-breeze-owner-burst")] pub(super) owner_burst:Option<super::breeze_owner_burst::Receipt>,
+    #[cfg(feature="qa-breeze-native-trigger")] pub(super) trigger_enabled:bool,
+    #[cfg(feature="qa-breeze-native-trigger")] pub(super) trigger_plan:Option<super::breeze_native_trigger::Plan>,
+    #[cfg(feature="qa-breeze-native-trigger")] pub(super) trigger:Option<super::breeze_native_trigger::Receipt>,
 }
 impl Session{
     #[cfg(feature="qa-breeze-native-burst")]
@@ -44,6 +47,11 @@ impl Session{
     pub(super) fn owner_burst_scope(&self)->bool{
         use super::breeze_owner_burst as owner;
         self.burst_scope()&&marker(&self.root.join(owner::MARK),owner::MARK_BYTES)
+    }
+    #[cfg(feature="qa-breeze-native-trigger")]
+    pub(super) fn trigger_scope(&self)->bool{
+        use super::breeze_native_trigger as trigger;
+        self.owner_burst_scope()&&marker(&self.root.join(trigger::MARK),trigger::MARK_BYTES)
     }
     pub(super) fn persist(&mut self,p:&Path,base:&[u8],mobs:&[Mob],#[cfg(feature="qa-breeze-native-burst")] motion:super::breeze_native_burst::Motion)->Result<(),String>{
         if p!=self.path||!scoped(&self.root,p){return Err("BRQ1 scope changed".into());}
@@ -78,6 +86,12 @@ impl Session{
             if !self.owner_burst_scope(){return Err("BWO1 scope changed".into());}
             let wrapped=owner::seal(&bytes,r)?;owner::open(&wrapped)?;wrapped
         }else{bytes};
+        #[cfg(feature="qa-breeze-native-trigger")]
+        let bytes=if let Some(r)=self.trigger{
+            use super::breeze_native_trigger as trigger;
+            if !self.trigger_scope(){return Err("BWT1 scope changed".into());}
+            let wrapped=trigger::seal(&bytes,r)?;trigger::open(&wrapped)?;wrapped
+        }else{bytes};
         let tmp=p.with_extension("breeze-body.tmp");
         let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|e|e.to_string())?;
         let result=f.write_all(&bytes).and_then(|_|f.sync_all());drop(f);
@@ -98,7 +112,34 @@ impl App{
             return Some(Err("BRQ1: modelo/Brain ainda não comprovados; somente prova nativa descartável".into()));
         }
         Some(read(p).and_then(|raw|{
-            #[cfg(feature="qa-breeze-owner-burst")]
+            #[cfg(feature="qa-breeze-native-trigger")]
+            let (g,m,wind,flight,burst,burst_motion,owner_burst,trigger)=if super::breeze_native_trigger::is_archive(&raw){
+                use super::breeze_native_trigger as trigger;
+                if !marker(&root.join(trigger::MARK),trigger::MARK_BYTES)
+                    ||!marker(&root.join(super::breeze_owner_burst::MARK),super::breeze_owner_burst::MARK_BYTES)
+                    ||!marker(&root.join(super::breeze_native_burst::MARK),super::breeze_native_burst::MARK_BYTES)
+                    ||!marker(&root.join(super::breeze_native_flight::MARK),super::breeze_native_flight::MARK_BYTES){return Err("BWT1 scope invalid".into());}
+                let((g,m,f,r,motion,o),t)=trigger::open(&raw)?;(g,m,None,Some(f),r,motion,o,Some(t))
+            }else if super::breeze_owner_burst::is_archive(&raw){
+                use super::breeze_owner_burst as owner;
+                if !marker(&root.join(owner::MARK),owner::MARK_BYTES)
+                    ||!marker(&root.join(super::breeze_native_burst::MARK),super::breeze_native_burst::MARK_BYTES)
+                    ||!marker(&root.join(super::breeze_native_flight::MARK),super::breeze_native_flight::MARK_BYTES){return Err("BWO1 scope invalid".into());}
+                let((g,m,f,r,motion),o)=owner::open(&raw)?;(g,m,None,Some(f),r,motion,Some(o),None)
+            }else if super::breeze_native_burst::is_archive(&raw){
+                use super::breeze_native_burst as burst;
+                if !marker(&root.join(burst::MARK),burst::MARK_BYTES)||!marker(&root.join(super::breeze_native_flight::MARK),super::breeze_native_flight::MARK_BYTES){return Err("BWB1 scope invalid".into());}
+                let(g,m,f,r,motion)=burst::open(&raw)?;(g,m,None,Some(f),Some(r),Some(motion),None,None)
+            }else if super::breeze_native_flight::is_archive(&raw){
+                use super::breeze_native_flight as flight;
+                if !marker(&root.join(flight::MARK),flight::MARK_BYTES){return Err("BWF1 scope invalid".into());}
+                let(g,m,f)=flight::open(&raw)?;(g,m,None,Some(f),None,None,None,None)
+            }else if super::breeze_wind_launch::is_archive(&raw){
+                use super::breeze_wind_launch as wind;
+                if !marker(&root.join(wind::MARK),wind::MARK_BYTES){return Err("BWL1 scope invalid".into());}
+                let(g,m,l)=wind::open(&raw)?;(g,m,Some(l),None,None,None,None,None)
+            }else{let(g,m)=breeze::open(&raw)?;(g,m,None,None,None,None,None,None)};
+            #[cfg(all(feature="qa-breeze-owner-burst",not(feature="qa-breeze-native-trigger")))]
             let (g,m,wind,flight,burst,burst_motion,owner_burst)=if super::breeze_owner_burst::is_archive(&raw){
                 use super::breeze_owner_burst as owner;
                 if !marker(&root.join(owner::MARK),owner::MARK_BYTES)
@@ -139,6 +180,8 @@ impl App{
             #[cfg(feature="qa-breeze-owner-burst")]
             let owner_burst_enabled=burst_enabled&&owner_burst.is_none()
                 &&marker(&root.join(super::breeze_owner_burst::MARK),super::breeze_owner_burst::MARK_BYTES);
+            #[cfg(feature="qa-breeze-native-trigger")]
+            let trigger_enabled=owner_burst_enabled&&trigger.is_none()&&marker(&root.join(super::breeze_native_trigger::MARK),super::breeze_native_trigger::MARK_BYTES);
             #[cfg(all(feature="qa-breeze-native-flight",not(feature="qa-breeze-native-burst")))]
             let (g,m,wind,flight)=if super::breeze_native_flight::is_archive(&raw){
                 use super::breeze_native_flight as flight;
@@ -167,6 +210,9 @@ impl App{
             #[cfg(feature="qa-breeze-native-burst")] burst_motion,
             #[cfg(feature="qa-breeze-owner-burst")] owner_burst_enabled,
             #[cfg(feature="qa-breeze-owner-burst")] owner_burst,
+            #[cfg(feature="qa-breeze-native-trigger")] trigger_enabled,
+            #[cfg(feature="qa-breeze-native-trigger")] trigger_plan:None,
+            #[cfg(feature="qa-breeze-native-trigger")] trigger,
         },m))}))
     }
     pub(super) fn breeze_body_can_save(&self,new_city:bool)->bool{
@@ -182,6 +228,8 @@ impl App{
         if s.burst.is_some()&&!s.burst_scope(){return false;}
         #[cfg(feature="qa-breeze-owner-burst")]
         if s.owner_burst.is_some()&&!s.owner_burst_scope(){return false;}
+        #[cfg(feature="qa-breeze-native-trigger")]
+        if s.trigger_plan.is_some()||s.trigger.is_some()&&!s.trigger_scope(){return false;}
         !new_city&&self.world.dimension==Dimension::Overworld&&self.base_seed==breeze::SEED&&self.world.seed==breeze::SEED
             &&self.current_world.as_ref().is_some_and(|e|e.save_path==s.path&&scoped(&s.root,&s.path))
             &&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Breeze))
@@ -206,6 +254,11 @@ pub fn breeze_body_process_probe()->Result<(),String>{
         a.eco=None;a.grabbed=true;Ok(())
     }
     open(&mut a,breeze::SLUG)?;assert!(a.breeze_body_session.is_some());
+    #[cfg(feature="qa-breeze-native-trigger")]
+    if marker(&root.join(super::breeze_native_trigger::MARK),super::breeze_native_trigger::MARK_BYTES){
+        let case=std::fs::read_to_string(root.join("qa-breeze-trigger-case.txt")).map_err(|e|e.to_string())?;
+        return super::breeze_native_trigger::verify(&mut a,case.trim());
+    }
     #[cfg(feature="qa-breeze-owner-burst")]
     if marker(&root.join(super::breeze_owner_burst::MARK),super::breeze_owner_burst::MARK_BYTES){
         let case=std::fs::read_to_string(root.join("qa-breeze-owner-burst-case.txt")).map_err(|e|e.to_string())?;
