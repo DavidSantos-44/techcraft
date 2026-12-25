@@ -1,0 +1,39 @@
+name: G45 on-demand End archipelago and native worker QA
+on:
+  push:
+    branches: ['dot/qa-g45-end-outer-archipelago']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Procedural coverage, native world and generation pool
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-outer-archipelago --lib end_outer_archipelago -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('END_OUTER_ARCHIPELAGO_QA_OK regions=379 highlands=211 small=168 empty=221 far=194 oracle_samples=5685','END_OUTER_ARCHIPELAGO_WORKER_OK native=4 workers=3 wrong_scope_legacy=2 edit_wins=1 no_fake_rewards=1 persistence_refused=1','END_OUTER_ARCHIPELAGO_GATEWAY_OK seeds=10 native_real_landings=20 return_pairs=10 gap1000=1 idempotent_build=1 no_fake_rewards=1','test result: ok. 3 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "End candidate $m"}}
+      - name: Legacy End geometry and existing ECP codecs remain unchanged
+        run: |
+          cargo test --locked --no-default-features --features qa-end-outer-archipelago --lib end_chunk_bounds_gate -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'legacy geometry'}
+          cargo test --locked --no-default-features --features qa-end-outer-archipelago --lib end_city_scene::persistence -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'legacy ECP'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'feature-off'}

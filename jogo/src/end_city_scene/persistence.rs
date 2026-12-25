@@ -52,6 +52,9 @@ impl EndCityWorkerPlan {
     /// Encode the resolved plan, not a recipe to re-run when the JAR or
     /// generator changes. Collected frames belong in the game save only.
     pub fn to_persisted_bytes(&self) -> Result<Vec<u8>> {
+        #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+        if self.archipelago_qa{return Err(CityPlanError::UnsupportedVersion);}
+
         if self.writes.len() > MAX_CHUNKS {
             return Err(CityPlanError::Size);
         }
@@ -286,6 +289,8 @@ impl EndCityWorkerPlan {
             }
         }
         let mut plan = Self {
+            #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+            archipelago_qa:false,
             seed,
             ship_rewards_only: version == ECP5,
             writes,
@@ -381,6 +386,8 @@ mod tests {
             (owner, vec![((200, 15, 0), AIR)].into_boxed_slice()),
         ]);
         EndCityWorkerPlan {
+            #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+            archipelago_qa:false,
             seed: 42,
             ship_rewards_only: false,
             writes,

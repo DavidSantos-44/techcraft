@@ -255,6 +255,8 @@ const MAX_PLAN_BANNERS: usize = 256;
 /// Plano possuído, sem referências ao catálogo ou à cena. Pode ser
 /// entregue por Arc a um worker de geração depois de preparado.
 pub struct EndCityWorkerPlan {
+    #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+    archipelago_qa:bool,
     seed: u64,
     ship_rewards_only: bool,
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
@@ -265,6 +267,13 @@ pub struct EndCityWorkerPlan {
 }
 
 impl EndCityWorkerPlan {
+    #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+    pub(crate) fn archipelago_qa(seed:u64)->Self{
+        Self{archipelago_qa:true,seed,ship_rewards_only:true,writes:BTreeMap::new(),
+            frame_dependencies:BTreeMap::new(),treasure_markers:BTreeMap::new(),
+            sentry_dependencies:BTreeMap::new(),banners:BTreeMap::new()}
+    }
+
     pub fn banners(&self) -> impl Iterator<Item = (IVec3, &BannerDescriptor)> + '_ {
         self.banners.iter().map(|(&(x,y,z),v)| (IVec3::new(x,y,z),v))
     }
@@ -358,6 +367,10 @@ impl EndCityWorkerPlan {
 
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
+        #[cfg(all(test,feature="qa-end-outer-archipelago"))]
+        if self.archipelago_qa {
+            return crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at));
+        }
         let mut chunk = base_chunk(self.seed, at, self.ship_rewards_only);
         let Some(writes) = self.writes.get(&at) else { return chunk; };
         let legacy = legacy_columns(self.seed, &chunk);
@@ -428,7 +441,7 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:false,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         for (&at, markers) in &self.treasure_markers {

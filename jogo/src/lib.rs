@@ -96,6 +96,8 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+#[cfg(feature="qa-end-outer-archipelago")]
+pub mod end_outer_archipelago_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;
