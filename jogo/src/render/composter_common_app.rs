@@ -47,7 +47,12 @@ impl App{
     #[cfg(feature="qa-common-hopper-runtime")]
     fn common_hopper_furnace_endpoint(&self,_id:crate::block::BlockId)->bool{
         #[cfg(feature="qa-common-hopper-furnace")]
-        {crate::furnace::FurnaceKind::from_block(_id).is_some()}
+        {
+            let furnace=crate::furnace::FurnaceKind::from_block(_id).is_some();
+            #[cfg(feature="qa-common-hopper-brewing")]
+            let furnace=furnace||_id==crate::block::BREWING_STAND;
+            furnace
+        }
         #[cfg(not(feature="qa-common-hopper-furnace"))]
         {false}
     }
@@ -164,6 +169,8 @@ impl App{
             let facing=crate::block::hopper_facing(self.world.get_block(p)).unwrap();
             #[cfg(feature="qa-common-hopper-oriented-app")]
             let below=p+facing.output_offset();
+            #[cfg(feature="qa-common-hopper-brewing")]
+            let brewing_masks=[above,below].map(|q|self.brewing_observer_mask(q));
             #[cfg(not(feature="qa-common-hopper-chain"))]
             let result={
                 let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
@@ -184,8 +191,12 @@ impl App{
                 let result=crate::common_hopper::tick_furnace_chain(&mut self.world,p,&mut node,&mut self.chests,&mut self.furnaces,&self.items,
                     ||((rng.next()>>11)as f64)*(1./9007199254740992.),
                     crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked});
-                #[cfg(feature="qa-common-hopper-oriented-app")]
+                #[cfg(all(feature="qa-common-hopper-oriented-app",not(feature="qa-common-hopper-brewing")))]
                 let result=crate::common_hopper::tick_facing_chain(&mut self.world,p,&mut node,&mut self.chests,&mut self.furnaces,&self.items,
+                    ||((rng.next()>>11)as f64)*(1./9007199254740992.),
+                    crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked},facing);
+                #[cfg(feature="qa-common-hopper-brewing")]
+                let result=crate::common_hopper::tick_brewing_chain(&mut self.world,p,&mut node,&mut self.chests,&mut self.furnaces,&mut self.brewing,&self.items,
                     ||((rng.next()>>11)as f64)*(1./9007199254740992.),
                     crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked},facing);
                 self.tech.kinetic.nodes.insert(p,node);ticked.insert(p);result
@@ -201,6 +212,11 @@ impl App{
             if result.pushed||result.pulled{self.redstone.notify_chest_inventory(&self.world,p);}
             if result.pushed{self.redstone.notify_chest_inventory(&self.world,below);}
             if result.pulled{self.redstone.notify_chest_inventory(&self.world,above);}
+            #[cfg(feature="qa-common-hopper-brewing")]
+            {
+                if result.pulled&&self.world.get_block(above)==crate::block::BREWING_STAND{self.notify_brewing_observer_mask(above,brewing_masks[0]);}
+                if result.pushed&&self.world.get_block(below)==crate::block::BREWING_STAND{self.notify_brewing_observer_mask(below,brewing_masks[1]);}
+            }
             if let Some(raised)=result.raised{
                 self.play_at_block(if raised{Sound::ComposterFillSuccess}else{Sound::ComposterFill},below);
                 if raised{self.redstone.notify_furnace_inventory(&self.world,below);self.queue_affected(below);}
@@ -528,4 +544,51 @@ fn common_hopper_drops_actual_app_fresh_down_partial_lock_and_reopen(){
     assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4],Some(ItemStack::new(&items,ITEM_SEEDS,6)));
     assert!(a.save_game());drop(a);let a=open();assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,6);assert!(a.drops.iter().any(|d|d.stack.item==ITEM_COAL&&d.stack.count==7));
     println!("COMMON_HOPPER_DROPS_APP_OK fresh_down_click=1 lock=1 delayed_stack=20 partial=4 remain=6 metadata_exact=1 neighbor_unchanged=1 two_reopens=2 no_duplicate=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-brewing"))]
+#[test]
+fn common_hopper_brewing_actual_app_awkward_observer_and_two_reopens(){
+    use crate::{block::{AIR,CHEST,HOPPER,BREWING_STAND,LEVER_ON,LEVER_OFF,oriented_hopper},common_hopper::HopperFacing,
+        alchemy::{PotionKind,PotionSpec,PotionVariant,potion_item},item::{ITEM_BLAZE_POWDER,ITEM_NETHER_WART},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-brew-native-hopper-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(8,151,8);let top=p+IVec3::new(0,1,0);let side=p+IVec3::new(-1,0,0);let bottom=p+IVec3::new(0,-1,0);
+    let top_src=top+IVec3::new(0,1,0);let side_src=side+IVec3::new(0,1,0);let sink=bottom+IVec3::new(0,-1,0);
+    let obs=p+IVec3::new(1,0,0);let cmp=p+IVec3::new(0,0,1);let lever=bottom+IVec3::new(0,0,1);
+    let mut w=World::new(73);for x in 2..=13{for z in 3..=13{for y in 147..=155{w.set_block_quiet(IVec3::new(x,y,z),if y==147{STONE}else{AIR});}}}
+    for (at,id) in [(p,BREWING_STAND),(top,HOPPER),(side,oriented_hopper(HopperFacing::East)),(bottom,HOPPER),
+        (top_src,CHEST),(side_src,CHEST),(sink,CHEST),(obs,crate::observer::block(3,false)),(cmp,crate::block::comparator_block(1,false,0)),(lever,LEVER_ON)]{w.set_block_quiet(at,id);}
+    let items=ItemRegistry::new();let chests=HashMap::from([(top_src,crate::storage::ChestState::new()),(side_src,crate::storage::ChestState::new()),(sink,crate::storage::ChestState::new())]);
+    let mut tech=TechState::new();for q in [top,bottom,side]{tech.ensure_kinetic(q);}
+    assert!(tech.kinetic.nodes.get_mut(&side).unwrap().claim_common_hopper(&items));
+    let spawn=Vec3::new(4.5,148.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let(f,t,e,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let ex=save::SaveExtras{furnaces:&f,chests:&chests,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&w,Some(&player),&ex,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let powered=|a:&App|crate::observer::state(a.world.get_block(obs)).unwrap().powered;
+    let signal=|a:&App|crate::block::comparator_state(a.world.get_block(cmp)).unwrap().output;
+    let water=potion_item(PotionSpec{kind:PotionKind::Water,variant:PotionVariant::Base,splash:false});
+    let awkward=potion_item(PotionSpec{kind:PotionKind::Awkward,variant:PotionVariant::Base,splash:false});
+    let mut a=open();for _ in 0..12{a.update(0.05);}assert!(!a.brewing.contains_key(&p));assert!(!powered(&a));assert_eq!(signal(&a),0);
+    a.chests.get_mut(&top_src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_NETHER_WART,1));
+    a.chests.get_mut(&side_src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_BLAZE_POWDER,1));
+    for _ in 0..25{a.update(0.05);assert!(!powered(&a),"fuel/reagent must not trigger observer");}
+    assert_eq!(a.brewing[&p].ingredient.unwrap().item,ITEM_NETHER_WART);assert_eq!(a.brewing[&p].fuel.unwrap().item,ITEM_BLAZE_POWDER);assert_eq!(signal(&a),1);
+    a.chests.get_mut(&side_src).unwrap().slots[0]=Some(ItemStack::new(&items,water,1));
+    let mut seen=false;for _ in 0..30{a.update(0.05);seen|=powered(&a);}assert!(seen,"bottle insertion pulse");
+    assert_eq!(a.brewing[&p].bottles[0].unwrap().item,water);assert!(a.brewing[&p].brew_remaining>0.);assert_eq!(signal(&a),3);
+    let before=a.brewing[&p];assert!(a.chests[&sink].is_empty());assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.brewing[&p],before);
+    for _ in 0..430{a.update(0.05);}assert_eq!(a.brewing[&p].bottles[0].unwrap().item,awkward);
+    assert!(a.brewing[&p].ingredient.is_none());assert_eq!(a.brewing[&p].fuel_charges,19);assert!(a.chests[&sink].is_empty());
+    assert!(!powered(&a));a.world.set_block_quiet(lever,LEVER_OFF);
+    let mut seen=false;for _ in 0..25{a.update(0.05);seen|=powered(&a);}assert!(seen,"bottle extraction pulse");
+    assert!(a.brewing[&p].bottles.iter().all(Option::is_none));assert_eq!(signal(&a),0);assert_eq!(a.chests[&sink].slots[0],Some(ItemStack::new(&items,awkward,1)));
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.brewing[&p].fuel_charges,19);assert_eq!(a.chests[&sink].slots[0].unwrap().item,awkward);
+    println!("COMMON_HOPPER_BREWING_APP_OK native_lazy=1 top_reagent=1 side_fuel=1 side_bottle=1 observer_no_fuel_pulse=1 observer_bottle_pulses=2 brew_reopen=1 output_reopen=1 exact_one=1 comparator=0_1_3_0");
 }

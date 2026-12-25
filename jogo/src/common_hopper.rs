@@ -203,27 +203,27 @@ pub(crate) fn tick_vertical(
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64
 )->Option<Transfer>{
-    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None,#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)
+    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None,#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down,#[cfg(feature="qa-common-hopper-brewing")] None)
 }
 #[cfg(feature="qa-common-hopper-chain")]
 pub(crate) fn tick_chain(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
-)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)}
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),#[cfg(feature="qa-common-hopper-furnace")] None,#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down,#[cfg(feature="qa-common-hopper-brewing")] None)}
 #[cfg(feature="qa-common-hopper-furnace")]
 pub(crate) fn tick_furnace_chain(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
-)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down)}
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),#[cfg(feature="qa-common-hopper-facing")] HopperFacing::Down,#[cfg(feature="qa-common-hopper-brewing")] None)}
 #[cfg(feature="qa-common-hopper-facing")]
 pub(crate) fn tick_facing_chain(w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>,facing:HopperFacing)->Option<Transfer>{
-    tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),facing)
+    tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),facing,#[cfg(feature="qa-common-hopper-brewing")] None)
 }
 #[cfg(feature="qa-common-hopper-furnace")]
 fn furnace_valid(f:&crate::furnace::FurnaceState,items:&ItemRegistry)->bool{
@@ -267,6 +267,52 @@ fn furnace_bottom_pull(f:&mut crate::furnace::FurnaceState,slots:&mut[Option<Ite
     }
     false
 }
+#[cfg(feature="qa-common-hopper-brewing")]
+pub(crate) fn tick_brewing_chain(w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
+    chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    furnaces:&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>,
+    brewing:&mut std::collections::HashMap<crate::math::IVec3,crate::alchemy::BrewingStandState>,
+    items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>,facing:HopperFacing)->Option<Transfer>{
+    tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers),Some(furnaces),facing,Some(brewing))
+}
+#[cfg(feature="qa-common-hopper-brewing")]
+fn brewing_valid(b:&crate::alchemy::BrewingStandState,r:&ItemRegistry)->bool{
+    b.ingredient.into_iter().chain(b.fuel).chain(b.bottles.into_iter().flatten()).all(|s|safe_stack(s,r))
+        &&b.bottles.iter().flatten().all(|s|s.count==1&&crate::alchemy::is_bottle(s.item))
+        &&b.fuel.is_none_or(|s|s.item==crate::item::ITEM_BLAZE_POWDER)
+        &&b.ingredient.is_none_or(|s|s.item==crate::item::ITEM_GLASS_BOTTLE||crate::alchemy::is_brewing_ingredient(s.item))
+}
+#[cfg(feature="qa-common-hopper-brewing")]
+fn brewing_insert(b:&mut crate::alchemy::BrewingStandState,slots:&mut[Option<ItemStack>;5],r:&ItemRegistry,from_top:bool)->bool{
+    if !brewing_valid(b,r){return false;}
+    for slot in slots{
+        let Some(s)=*slot else{continue;};
+        if !safe_stack(s,r){continue;}
+        if from_top{
+            if crate::alchemy::is_brewing_ingredient(s.item)&&insert_one(std::slice::from_mut(&mut b.ingredient),s,r){spend(slot);return true;}
+        }else if crate::alchemy::is_bottle(s.item){
+            if let Some(target)=b.bottles.iter_mut().find(|v|v.is_none()){
+                *target=Some(ItemStack{count:1,..s});spend(slot);return true;
+            }
+        }else if s.item==crate::item::ITEM_BLAZE_POWDER&&insert_one(std::slice::from_mut(&mut b.fuel),s,r){
+            spend(slot);return true;
+        }
+    }
+    false
+}
+#[cfg(feature="qa-common-hopper-brewing")]
+fn brewing_extract(b:&mut crate::alchemy::BrewingStandState,slots:&mut[Option<ItemStack>;5],r:&ItemRegistry)->bool{
+    if !brewing_valid(b,r){return false;}
+    // Bottom candidate: bottle slots first, followed by an empty
+    // bottle left in the ingredient slot. Fuel is not exposed.
+    for slot in &mut b.bottles{
+        if let Some(s)=*slot{if insert_one(slots,s,r){spend(slot);return true;}}
+    }
+    if let Some(s)=b.ingredient.filter(|s|s.item==crate::item::ITEM_GLASS_BOTTLE){
+        if insert_one(slots,s,r){spend(&mut b.ingredient);return true;}
+    }
+    false
+}
 fn tick_vertical_inner(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
@@ -274,6 +320,7 @@ fn tick_vertical_inner(
     #[cfg(feature="qa-common-hopper-chain")] mut peers:Option<ChainPeers<'_>>,
     #[cfg(feature="qa-common-hopper-furnace")] mut furnaces:Option<&mut std::collections::HashMap<crate::math::IVec3,crate::furnace::FurnaceState>>,
     #[cfg(feature="qa-common-hopper-facing")] facing:HopperFacing,
+    #[cfg(feature="qa-common-hopper-brewing")] mut brewing:Option<&mut std::collections::HashMap<crate::math::IVec3,crate::alchemy::BrewingStandState>>,
 )->Option<Transfer>{
     use crate::{block::{CHEST,COMPOSTER,HOPPER},math::IVec3,composter::Attempt,item::ITEM_BONE_MEAL};
     let above=pos+IVec3::new(0,1,0);
@@ -333,6 +380,13 @@ fn tick_vertical_inner(
                     }
                 }
             }
+            #[cfg(feature="qa-common-hopper-brewing")]
+            crate::block::BREWING_STAND=>{
+                if let Some(m)=brewing.as_mut(){
+                    if let Some(b)=m.get_mut(&below){r.pushed=brewing_insert(b,&mut slots,items,facing==HopperFacing::Down);}
+                    else{let mut b=crate::alchemy::BrewingStandState::new();r.pushed=brewing_insert(&mut b,&mut slots,items,facing==HopperFacing::Down);if r.pushed{m.insert(below,b);}}
+                }
+            }
             COMPOSTER if below.y<pos.y=>{
                 let mut roll=Some(roll);
                 for src in &mut slots{
@@ -380,6 +434,10 @@ fn tick_vertical_inner(
                 if let Some(f)=furnaces.as_mut().and_then(|m|m.get_mut(&above)){
                     r.pulled=furnace_bottom_pull(f,&mut slots,items);
                 }
+            }
+            #[cfg(feature="qa-common-hopper-brewing")]
+            crate::block::BREWING_STAND=>{
+                if let Some(b)=brewing.as_mut().and_then(|m|m.get_mut(&above)){r.pulled=brewing_extract(b,&mut slots,items);}
             }
             COMPOSTER=>{
                 if w.common_composter_state(above).is_some_and(|s|s.level()==8){
@@ -616,4 +674,27 @@ fn common_hopper_drops_index_dense_exact_order_against_scan(){
     let bound=8*drops.len();
     assert!(matches>100&&naive>=64*bound);
     println!("COMMON_HOPPER_DROPS_INDEX_DENSE_OK hoppers={} drops={} exact_matches={} exhaustive_checks={} spatial_probe_upper_bound={} candidate_order=1",active.len(),drops.len(),matches,naive,bound);
+}
+
+#[cfg(all(test,feature="qa-common-hopper-brewing"))]
+#[test]
+fn common_hopper_brewing_sided_slots_empty_bottle_and_fuel_guard(){
+    use crate::{alchemy::{BrewingStandState, PotionKind,PotionSpec,PotionVariant,potion_item},item::{ITEM_GLASS_BOTTLE,ITEM_BLAZE_POWDER,ITEM_NETHER_WART,ITEM_STONE}};
+    let r=ItemRegistry::new();let water=potion_item(PotionSpec{kind:PotionKind::Water,variant:PotionVariant::Base,splash:false});
+    let mut b=BrewingStandState::new();
+    let mut slots=[Some(ItemStack::new(&r,ITEM_STONE,1)),Some(ItemStack::new(&r,water,1)),Some(ItemStack::new(&r,ITEM_NETHER_WART,2)),Some(ItemStack::new(&r,ITEM_BLAZE_POWDER,4)),Some(ItemStack::new(&r,ITEM_GLASS_BOTTLE,3))];
+    assert!(brewing_insert(&mut b,&mut slots,&r,true));assert_eq!(b.ingredient.unwrap().item,ITEM_NETHER_WART);assert_eq!(b.ingredient.unwrap().count,1);assert!(b.bottles.iter().all(Option::is_none));
+    assert!(brewing_insert(&mut b,&mut slots,&r,false));assert_eq!(b.bottles[0].unwrap().item,water);
+    assert!(brewing_insert(&mut b,&mut slots,&r,false));assert_eq!(b.fuel.unwrap().item,ITEM_BLAZE_POWDER);
+    // Block fuel insertion, then send one empty bottle at a time.
+    b.fuel=Some(ItemStack::new(&r,ITEM_BLAZE_POWDER,64));
+    assert!(brewing_insert(&mut b,&mut slots,&r,false));assert_eq!(b.bottles[1].unwrap().count,1);assert_eq!(slots[4].unwrap().count,2);
+    assert!(brewing_insert(&mut b,&mut slots,&r,false));assert_eq!(b.bottles[2].unwrap().count,1);
+    let mut out=[None;5];assert!(brewing_extract(&mut b,&mut out,&r));assert_eq!(out[0].unwrap().item,water);
+    assert!(brewing_extract(&mut b,&mut out,&r));assert!(brewing_extract(&mut b,&mut out,&r));
+    assert!(!brewing_extract(&mut b,&mut out,&r));assert_eq!(b.ingredient.unwrap().item,ITEM_NETHER_WART);
+    b.ingredient=Some(ItemStack::new(&r,ITEM_GLASS_BOTTLE,1));assert!(brewing_extract(&mut b,&mut out,&r));
+    assert!(b.ingredient.is_none());assert_eq!(b.fuel.unwrap().count,64);
+    assert_eq!(out.iter().flatten().filter(|s|s.item==ITEM_GLASS_BOTTLE).map(|s|s.count as u32).sum::<u32>(),3);
+    println!("COMMON_HOPPER_BREWING_SIDES_OK top_ingredient=1 side_bottle=3 side_fuel=1 bottom_bottles=3 remainder=1 no_fuel_extraction=1");
 }

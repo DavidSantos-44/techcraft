@@ -1,0 +1,36 @@
+name: Native hopper brewing stand sided inventories
+on:
+  push:
+    branches: ['dot/qa-common-hopper-brewing']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  actual-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: common-hopper-brewing
+      - name: Brewing sided slots, real brew, observer pulse, comparator, save and prior App regressions
+        run: |
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/hpc-oriented.dvxl"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing --lib common_hopper -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing --lib tabela_de_cubo_totalmente_equivalente_para_todos_os_ids
+          cargo test --locked --features main-consolidada,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture

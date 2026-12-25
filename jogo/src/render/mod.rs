@@ -7382,7 +7382,9 @@ impl App {
                     let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
                         boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
                     });
-                    #[cfg(feature="qa-common-hopper-runtime")]
+                    #[cfg(feature="qa-common-hopper-brewing")]
+                    let cycled=self.redstone.cycle_comparator_with_common_brewing(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active,&self.brewing);
+                    #[cfg(all(feature="qa-common-hopper-runtime",not(feature="qa-common-hopper-brewing")))]
                     let cycled=self.redstone.cycle_comparator_with_common_hoppers(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active);
                     #[cfg(not(feature="qa-common-hopper-runtime"))]
                     let cycled=if scoped.is_some() {
@@ -12538,7 +12540,11 @@ impl App {
         let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
         for (pos,state) in self.brewing.iter_mut() {
             let before=Self::brewing_bottle_mask(state);
+            #[cfg(feature="qa-common-hopper-brewing")]
+            let before_inventory=(state.ingredient,state.fuel,state.bottles);
             if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
+            #[cfg(feature="qa-common-hopper-brewing")]
+            if before_inventory!=(state.ingredient,state.fuel,state.bottles){self.redstone.notify_furnace_inventory(&self.world,*pos);}
             let after=Self::brewing_bottle_mask(state);
             if before!=after{brewing_state_changes.push((*pos,before,after));}
         }
