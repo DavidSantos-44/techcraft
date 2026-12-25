@@ -66,3 +66,17 @@ descartável. A sessão retém apenas SHA-256/tamanho do arquivo anterior
 Sessões antigas, seed trocada e corrupção não sobrescrevem o destino.
 Duas reaberturas preservam edições e retirada dos dois élitros. Não é
 um save normal nem um perfil de streaming ilimitado.
+
+## Seed do mundo e consulta limitada de regiões
+A documentação [Yarn 1.21.1 ChunkRandom#setRegionSeed](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/util/math/random/ChunkRandom.html#setRegionSeed(long,int,int,int))
+estabelece coordenadas da região e uso dos 48 bits baixos. Os coeficientes
+da transformação são corroborados pelo código independente
+[Cubiomes finders.h](https://github.com/Cubitect/cubiomes/blob/master/finders.h)
+(`getLargeStructureChunkInRegion`). Implementação própria, sem importar
+o programa. Os parâmetros da estrutura continuam vindo só do catálogo local.
+A prova com JDK Random 21 compara 14.112 vetores sintéticos, coordenadas
+negativas, seeds de 64 bits e salts variados. Consulta limitada a 81
+regiões por chunk e alcance fornecido pelo futuro layout, conferida com
+enumeração mais ampla. A seed base do mundo é distinta da seed de terreno
+do TechCraft. Isso comprova a aritmética de posicionamento candidata,
+não a paridade da densidade, bioma, altura ou disposição de peças Java.

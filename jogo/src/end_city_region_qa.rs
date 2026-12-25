@@ -1,7 +1,8 @@
 //! Local End-city region placement catalog, separate from terrain and
 //! piece assembly. No defaults or embedded Minecraft metadata. The
-//! mathematical bounded spread and Java 48-bit PRNG accept an explicit
-//! region seed; Minecraft's region-seed mixer remains source-audit work.
+//! Mathematical bounded spread and Java 48-bit PRNG. The region mixer
+//! is independently corroborated by Cubiomes, and verified against
+//! java.util.Random with a synthetic catalog (not a real-game seed audit).
 use crate::{chunk::{ChunkPos,CHUNK_SIZE},math::IVec3,
     vanilla_data::{parse_json,Json},end_outer_archipelago_qa::{self as arch,IslandKind}};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -64,6 +65,38 @@ impl Placement{
     /// particular, no implicit world->region seed formula is invented.
     pub fn start_from_region_seed(self,region:(i32,i32),region_seed:u64)->Option<ChunkPos>{
         let mut random=Java48::new(region_seed);self.start_with_draws(region,|b|random.bounded(b))
+    }
+    /// Region coordinates are signed before wrapping in the 64-bit domain.
+    /// Supply the *base world* seed, not the derived TechCraft terrain seed.
+    /// The salt is read from the selected local structure-set catalog.
+    pub fn start_from_world_seed(self,world:u64,region:(i32,i32))->Option<ChunkPos>{
+        if self.salt<0{return None;}
+        let mixed=world
+            .wrapping_add((i64::from(region.0)as u64).wrapping_mul(341_873_128_712))
+            .wrapping_add((i64::from(region.1)as u64).wrapping_mul(132_897_987_541))
+            .wrapping_add(self.salt as u64);
+        self.start_from_region_seed(region,mixed)
+    }
+    /// Enumerate only regions which can contribute a start within the
+    /// specified Chebyshev distance. Reach must be bounded separately
+    /// by the resolved layout; this is a candidate query, not stamping.
+    pub fn nearby_starts(self,world:u64,center:ChunkPos,reach:i32)->Option<Vec<((i32,i32),ChunkPos)>>{
+        let max=crate::dimension::WORLD_LIMIT/CHUNK_SIZE;
+        if !(1..=4096).contains(&self.spacing)||!(0..=64).contains(&reach)
+            ||!(-max..=max).contains(&center.x)||!(-max..=max).contains(&center.z){return None;}
+        let (x0,x1)=((center.x-reach).max(-max),(center.x+reach).min(max));
+        let (z0,z1)=((center.z-reach).max(-max),(center.z+reach).min(max));
+        let (rx0,rz0)=self.region(ChunkPos::new(x0,z0));
+        let (rx1,rz1)=self.region(ChunkPos::new(x1,z1));
+        let count=(i64::from(rx1)-i64::from(rx0)+1)*(i64::from(rz1)-i64::from(rz0)+1);
+        if count>81{return None;}
+        let mut out=Vec::with_capacity(count as usize);
+        for rx in rx0..=rx1{for rz in rz0..=rz1{
+            if let Some(at)=self.start_from_world_seed(world,(rx,rz)){
+                if (x0..=x1).contains(&at.x)&&(z0..=z1).contains(&at.z){out.push(((rx,rz),at));}
+            }
+        }}
+        Some(out)
     }
 }
 struct Java48(u64);
@@ -139,6 +172,48 @@ mod tests{
             assert!(Placement::from_local(bad.as_bytes()).is_none());
         }
         println!("END_CITY_REGION_CATALOG_QA_OK negative_floor=1 triangular_draws=4 linear_draws=2 java48=3 bound_refused=1 malformed=8 upper_seed_ignored=1 no_default=1");
+    }
+    #[test]
+    #[ignore="requires fresh JDK math oracle"]
+    fn end_city_region_world_seed_compared_to_java_and_local_query(){
+        let path=std::env::var_os("TECHCRAFT_TEST_END_REGION_ORACLE").expect("fresh Java oracle required");
+        let data=std::fs::read_to_string(path).unwrap();
+        let mut rows=0;let mut rejected=0;
+        for line in data.lines(){
+            let v=line.split_whitespace().collect::<Vec<_>>();assert_eq!(v.len(),8);
+            let seed=v[0].parse::<i64>().unwrap()as u64;let rx=v[1].parse().unwrap();let rz=v[2].parse().unwrap();
+            let bound=v[3].parse::<i32>().unwrap();let salt=v[4].parse().unwrap();
+            let spread=if v[5]=="T"{Spread::Triangular}else{assert_eq!(v[5],"L");Spread::Linear};
+            let p=Placement{spacing:bound+11,separation:11,salt,spread};
+            let q=p.start_from_world_seed(seed,(rx,rz));
+            let expected=ChunkPos::new(v[6].parse().unwrap(),v[7].parse().unwrap());
+            let max=crate::dimension::WORLD_LIMIT/CHUNK_SIZE;
+            if expected.x.abs()>max||expected.z.abs()>max{assert!(q.is_none());rejected+=1;}else{assert_eq!(q,Some(expected));}
+            assert_eq!(q,p.start_from_world_seed(seed^(0x9821u64<<48),(rx,rz)));
+            rows+=1;
+        }
+        assert_eq!(rows,8*7*7*6*3*2);assert!(rejected>0&&rows-rejected>10000);
+        let p=Placement::from_local(&sample()).unwrap();
+        let mut queries=0;let mut starts=0;
+        for seed in [0,42,123456,u64::MAX]{
+            for center in [ChunkPos::new(0,0),ChunkPos::new(-1,-20),ChunkPos::new(20,19),ChunkPos::new(1200,-1000),ChunkPos::new(-900,800)]{
+                for reach in [0,1,10,32,64]{
+                    let received=p.nearby_starts(seed,center,reach).unwrap();
+                    // Independent wider enumeration; query can't omit any start.
+                    let (rx,rz)=p.region(center);
+                    let mut oracle=Vec::new();
+                    for x in rx-5..=rx+5{for z in rz-5..=rz+5{
+                        let s=p.start_from_world_seed(seed,(x,z)).unwrap();
+                        if (s.x-center.x).abs()<=reach&&(s.z-center.z).abs()<=reach{oracle.push(((x,z),s));}
+                    }}
+                    assert_eq!(received,oracle);starts+=received.len();queries+=1;
+                }
+            }
+        }
+        assert!(p.nearby_starts(42,ChunkPos::new(i32::MAX,0),64).is_none());
+        assert!(p.nearby_starts(42,ChunkPos::new(0,0),65).is_none());
+        assert!(Placement{spacing:1,separation:0,..p}.nearby_starts(42,ChunkPos::new(0,0),64).is_none());
+        println!("END_CITY_REGION_WORLD_SEED_QA_OK java_rows={rows} out_of_world={rejected} queries={queries} candidates={starts} upper_seed_ignored=1 negative_regions=1 local_salt=1 query_bound=81 no_stamp=1");
     }
     #[test]fn end_city_region_foundation_highland_only(){
         let p=Placement::from_local(&sample()).unwrap();let seed=42;let mut accepted=0;let mut refused=0;
