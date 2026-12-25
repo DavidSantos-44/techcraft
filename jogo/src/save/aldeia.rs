@@ -64,6 +64,10 @@ pub(super) fn gravar(
             write_slot(&mut b, Some(*s))
         }
     }
+    if a.lhamas.iter().any(|l|l.red_carpet_paid.is_some()){
+        b.extend_from_slice(b"CAR1");
+        for l in &a.lhamas{b.push(match l.red_carpet_paid{None=>0,Some(true)=>1,Some(false)=>2});}
+    }
     b.extend(((b.len() - inicio) as u32).to_le_bytes());
     b.extend_from_within(4..8);
     b[4..8].copy_from_slice(&VERSAO.to_le_bytes());
@@ -194,8 +198,42 @@ pub(super) fn ler(b: &[u8]) -> Result<SaveGame, SaveError> {
         }
         a.lider = Some(k as usize)
     }
+    if r.at!=r.data.len(){
+        if r.take(4)?!=b"CAR1"{return Err(ERRO);}
+        let mut any=false;
+        for l in &mut a.lhamas{
+            l.red_carpet_paid=match r.u8()?{0=>None,1=>Some(true),2=>Some(false),_=>return Err(ERRO)};
+            if l.red_carpet_paid.is_some(){
+                if !l.domada||l.cor!=Some(DyeColor::Red){return Err(ERRO);}
+                any=true;
+            }
+        }
+        if !any{return Err(ERRO);} // canonical: absent claims use legacy bytes
+    }
     if r.at != r.data.len() {
         return Err(ERRO);
     }
     Ok(jogo)
+}
+
+#[cfg(test)]
+#[test]
+fn g38_carpet_car1_rejects_invalid_claims(){
+    let mut world=World::new(993);
+    let mut llama=Lhama::nova(Vec3::new(8.5,150.,8.5),2);
+    llama.domada=true;llama.cor=Some(DyeColor::Red);llama.red_carpet_paid=Some(true);
+    world.aldeia.lhamas.push(llama);
+    let bytes=game_to_bytes(&world,None,&HashMap::new());
+    let mark=bytes.windows(4).position(|b|b==b"CAR1").unwrap();
+    assert_eq!(bytes[mark+4],1);
+    assert_eq!(game_from_bytes(&bytes).unwrap().world.aldeia,world.aldeia);
+    for invalid in [0,3,255]{
+        let mut bad=bytes.clone();bad[mark+4]=invalid;
+        let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(game_from_bytes(&bad).is_err());
+    }
+    world.aldeia.lhamas[0].cor=Some(DyeColor::Blue);
+    let invalid=game_to_bytes(&world,None,&HashMap::new());
+    assert!(game_from_bytes(&invalid).is_err());
+    println!("G38_CARPET_CODEC_OK paid_roundtrip=1 crc_valid_invalid=4");
 }

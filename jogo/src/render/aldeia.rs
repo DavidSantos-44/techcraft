@@ -82,6 +82,7 @@ impl App {
         if !click {
             return true;
         }
+        let creative=self.survival.mode.is_creative();
         let a = &mut self.world.aldeia;
         let i = &mut self.survival.inventory;
         match alvo {
@@ -94,7 +95,7 @@ impl App {
                 if l.domada && i.held().map(|s| s.item) == Some(ITEM_STRING) {
                     a.lider = if a.lider == Some(k) { None } else { Some(k) }
                 } else {
-                    l.usar(i, &self.items)
+                    l.usar_com_modo(i,&self.items,creative)
                 }
             }
         }
@@ -136,8 +137,12 @@ impl App {
             if l.bau {
                 l.carga.push(ItemStack::new(&self.items, ITEM_CHEST, 1))
             }
-            if let Some(c) = l.cor {
-                l.carga.push(ItemStack::new(&self.items, c.wool(), 1))
+            if let Some(c)=l.cor {
+                match l.red_carpet_paid {
+                    Some(true)=>l.carga.push(ItemStack::new(&self.items,ITEM_RED_CARPET,1)),
+                    Some(false)=>{}, // Creative did not debit a carpet.
+                    None=>l.carga.push(ItemStack::new(&self.items,c.wool(),1)), // unchanged legacy claim
+                }
             }
             for s in l.carga {
                 self.drops
@@ -231,7 +236,7 @@ impl App {
                     if !l.domada {
                         "Lhama  |  Ofereca trigo".into()
                     } else {
-                        format!("Lhama  |  Forca {}  |  Bau {}/{}  |  Linha para guiar  |  La para decorar",l.forca,l.carga.len(),l.capacidade())
+                        format!("Lhama  |  Forca {}  |  Bau {}/{}  |  Linha para guiar  |  Tapete vermelho para decorar",l.forca,l.carga.len(),l.capacidade())
                     }
                 }
             },
@@ -305,4 +310,76 @@ fn aldeia_app() {
     b.load_save_in_preview_scope(&path, None).unwrap();
     assert_eq!(b.world.aldeia, a.world.aldeia);
     std::fs::remove_dir_all(pasta).unwrap();
+}
+
+#[test]
+fn g38_llama_real_carpet_app_and_save(){
+    use crate::dye_palette::DyeColor;
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    let base=Vec3::new(6.5,150.,8.5);
+    a.spawn=base+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    for x in [0.,2.,4.]{
+        let mut l=Lhama::nova(base+Vec3::new(x,0.,0.),2);l.domada=true;
+        a.world.aldeia.lhamas.push(l);
+    }
+    // An old save had only a wool color, not a real carpet claim.
+    a.world.aldeia.lhamas[2].cor=Some(DyeColor::Blue);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WOOL,1));
+    a.use_right(true);
+    assert!(a.world.aldeia.lhamas[0].cor.is_none());
+    assert_eq!(a.survival.inventory.held().unwrap().item,ITEM_WOOL);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_RED_CARPET,2));
+    a.use_right(true);
+    assert_eq!(a.world.aldeia.lhamas[0].cor,Some(DyeColor::Red));
+    assert_eq!(a.world.aldeia.lhamas[0].red_carpet_paid,Some(true));
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    a.use_right(true);assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    a.survival.mode=GameMode::Creative;
+    a.survival.inventory.selected=1;
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_RED_CARPET,1));
+    a.player=Player::new(a.spawn+Vec3::new(2.,0.,0.));a.use_right(true);
+    assert_eq!(a.world.aldeia.lhamas[1].red_carpet_paid,Some(false));
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    a.survival.inventory.slots[1]=None; // discard the Creative fixture item
+    a.survival.mode=GameMode::Survival;
+    let temp=Temp(std::env::temp_dir().join(format!("tc-carpet-g38-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Tapete QA",993,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());
+    assert!(a.save_game(),"{}",a.error_message);
+    let saved=a.world.aldeia.clone();
+    let data=std::fs::read(&entry.save_path).unwrap();assert!(data.windows(4).any(|b|b==b"CAR1"));
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(b.world.aldeia,saved);
+    assert_eq!(b.survival.inventory.count_item(ITEM_RED_CARPET),1);
+    b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    b.survival.inventory.selected=2;b.screen=ShellScreen::Playing;
+    b.grabbed=true;b.mouse_left=true;b.ui_open=false;
+    for x in [0.,2.,4.]{
+        // Each real App melee hit kills one low-health fixture llama.
+        b.player=Player::new(a.spawn+Vec3::new(x,0.,0.));
+        b.world.aldeia.lhamas[0].vida=0.5;b.attack_cooldown=0.;
+        b.break_tick(0.05);
+    }
+    assert!(b.world.aldeia.lhamas.is_empty());
+    let drop_count=|app:&App,id:crate::item::ItemId|app.drops.iter().filter(|d|d.stack.item==id).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(drop_count(&b,ITEM_RED_CARPET),1); // paid carpet exactly once
+    assert_eq!(drop_count(&b,DyeColor::Blue.wool()),1); // old wool claim unchanged
+    assert_eq!(drop_count(&b,DyeColor::Red.wool()),0);
+    assert_eq!(drop_count(&b,ITEM_LEATHER),3);
+    assert_eq!(b.survival.inventory.count_item(ITEM_RED_CARPET),1);
+    b.mouse_left=false;assert!(b.save_game(),"{}",b.error_message);
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert!(b.world.aldeia.lhamas.is_empty());
+    assert_eq!(drop_count(&b,ITEM_RED_CARPET),1);
+    assert_eq!(drop_count(&b,DyeColor::Blue.wool()),1);
+    assert_eq!(drop_count(&b,DyeColor::Red.wool()),0);
+    assert_eq!(b.survival.inventory.count_item(ITEM_RED_CARPET),1);
+    println!("G38_LLAMA_CARPET_APP_OK wool_refused=1 paid=1 duplicate_refused=1 creative=1 carpet_drop=1 legacy_wool_drop=1 native_reopens=2 conserved=2");
 }

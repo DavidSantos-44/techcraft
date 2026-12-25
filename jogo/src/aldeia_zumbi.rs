@@ -45,6 +45,9 @@ pub struct Lhama {
     pub vida: f32,
     pub domada: bool,
     pub cor: Option<DyeColor>,
+    /// None = legacy wool decoration; Some(true) = actual paid red
+    /// carpet, Some(false) = Creative red carpet with no item debit.
+    pub red_carpet_paid: Option<bool>,
     pub bau: bool,
     pub carga: Vec<ItemStack>,
     pub yaw: f32,
@@ -57,6 +60,7 @@ impl Lhama {
             vida: 22.,
             domada: false,
             cor: None,
+            red_carpet_paid:None,
             bau: false,
             carga: vec![],
             yaw: 0.,
@@ -70,6 +74,9 @@ impl Lhama {
         }
     }
     pub fn usar(&mut self, i: &mut Inventory, r: &ItemRegistry) {
+        self.usar_com_modo(i,r,false)
+    }
+    pub fn usar_com_modo(&mut self,i:&mut Inventory,r:&ItemRegistry,creative:bool){
         let Some(s) = i.held() else {
             if let Some(&c) = self.carga.last() {
                 if i.room_for(&c, r) >= c.count {
@@ -89,9 +96,13 @@ impl Lhama {
             self.bau = i.consume_from(i.selected, 1);
             return;
         }
-        if let Some(c) = DyeColor::from_wool(s.item) {
-            if self.cor.is_none() && i.consume_from(i.selected, 1) {
-                self.cor = Some(c)
+        // G38 only registers red carpet (Item1804). A wool block is
+        // not a blanket item; it may still be put in cargo if a chest is
+        // installed. Keep every legacy decoration without converting it.
+        if s.item==ITEM_RED_CARPET {
+            if self.cor.is_none()&&(creative||i.consume_from(i.selected,1)){
+                self.cor=Some(DyeColor::Red);
+                self.red_carpet_paid=Some(!creative);
             }
             return;
         }

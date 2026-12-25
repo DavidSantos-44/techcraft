@@ -1,0 +1,39 @@
+name: QA G38 llama real carpet
+on:
+  push:
+    branches: [dot/qa-g38-llama-carpet]
+jobs:
+  carpet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          key: qa-g38-llama-carpet
+      - name: Native app and codec
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          git diff --check 39a2c3bc35f69cdeeed6e82da0011d1f4582a917 HEAD
+          cargo +stable test --locked --features render,audio,qa-aldeia --lib g38_llama_real_carpet_app_and_save -- --nocapture --test-threads=1 2>&1 | tee carpet-app.log
+          grep -F 'G38_LLAMA_CARPET_APP_OK wool_refused=1 paid=1 duplicate_refused=1 creative=1 carpet_drop=1 legacy_wool_drop=1 native_reopens=2 conserved=2' carpet-app.log
+          cargo +stable test --locked --features render,audio,qa-aldeia --lib g38_carpet_car1_rejects_invalid_claims -- --nocapture --test-threads=1 2>&1 | tee carpet-codec.log
+          grep -F 'G38_CARPET_CODEC_OK paid_roundtrip=1 crc_valid_invalid=4' carpet-codec.log
+          cargo +stable test --locked --features render,audio,qa-aldeia --test aldeia_zumbi -- --nocapture --test-threads=1 2>&1 | tee carpet-legacy.log
+          grep -F 'ALDEIA_CARPET_LEGACY_OK no_trailer=1 exact_roundtrip=1 wool_preserved=1' carpet-legacy.log
