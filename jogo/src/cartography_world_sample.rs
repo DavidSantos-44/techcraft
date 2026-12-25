@@ -2,7 +2,7 @@
 //! Original implementation from Java 1.21.1 observable map rules. This
 //! is QA-only: no chunk generation, map clock, broad palette, waterlogged
 //! block approximation, renderer, physical item registration or DVXL save.
-use crate::{block::{self,BlockId},cartography_core::{MapId,MapStore,Error as MapError},cartography_sampling_core::{self as numeric,MapShade},chunk::{Chunk,ChunkPos,CHUNK_SIZE,WORLD_HEIGHT},dimension::Dimension,world::World};
+use crate::{block::{self,BlockId},cartography_core::{MapId,MapStore,Error as MapError},cartography_sampling_core::{self as numeric,MapShade},chunk::{Chunk,ChunkPos,CHUNK_SIZE,WORLD_HEIGHT,SECTION_HEIGHT},dimension::Dimension,world::World};
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum SampleError { WrongDimension, UnsupportedScale, NonResident, UnknownBlock(BlockId), Bounds, OutsideRadius, Store(MapError) }
@@ -45,8 +45,11 @@ pub fn sample_column(world:&World,x:i32,z:i32)->Result<ColumnSample,SampleError>
     sample_resident_column(chunk,lx,lz)
 }
 fn sample_resident_column(chunk:&Chunk,lx:i32,lz:i32)->Result<ColumnSample,SampleError>{
+    let top=(0..WORLD_HEIGHT).rev().find(|&y|chunk.get(lx,y,lz)!=block::AIR);
+    sample_from_top(chunk,lx,lz,top)
+}
+fn sample_from_top(chunk:&Chunk,lx:i32,lz:i32,top:Option<i32>)->Result<ColumnSample,SampleError>{
     let get=|y|chunk.get(lx,y,lz);
-    let top=(0..WORLD_HEIGHT).rev().find(|&y|get(y)!=block::AIR);
     // Java samples bedrock if first available height is at most min+1.
     // Unknown states encountered as the highest block remain refused.
     if let Some(y)=top{color(get(y))?;}
@@ -82,9 +85,35 @@ pub fn sample_square(world:&World,x:i32,z:i32,scale:u8)->Result<PixelSample,Samp
     if x.rem_euclid(f)!=0||z.rem_euclid(f)!=0||x.checked_add(f-1).is_none()||z.checked_add(f-1).is_none(){return Err(SampleError::Bounds);}
     let chunk=world.chunk(ChunkPos::from_world(x,z)).ok_or(SampleError::NonResident)?;
     let lx=x.rem_euclid(CHUNK_SIZE);let lz=z.rem_euclid(CHUNK_SIZE);
+    sample_resident_square(chunk,lx,lz,f,true)
+}
+/// Group top discovery by contiguous X rows for scale 3–4 only. Empty
+/// sections use the exact non-air count, no speculative ID/solid mask.
+/// Color selection later remains the original X-major order.
+fn square_tops(chunk:&Chunk,lx:i32,lz:i32,f:i32)->[i16;256]{
+    let mut top=[-1i16;256];let mut remaining=f*f;let blocks=chunk.blocks();
+    'sections:for (section,summary) in chunk.section_summaries().iter().enumerate().rev(){
+        if summary.non_air==0{continue;}
+        let bottom=section as i32*SECTION_HEIGHT;
+        for y in (bottom..bottom+SECTION_HEIGHT).rev(){
+            for dz in 0..f{let offset=(lx+(lz+dz)*CHUNK_SIZE+y*CHUNK_SIZE*CHUNK_SIZE)as usize;
+                // X contiguous in the native voxel array; top index is
+                // row-major solely for staging, not color tie ordering.
+                for dx in 0..f{let i=(dz*f+dx)as usize;if top[i]<0&&blocks[offset+dx as usize]!=block::AIR{top[i]=y as i16;remaining-=1;}}
+            }
+            if remaining==0{break 'sections;}
+        }
+    }
+    top
+}
+fn sample_resident_square(chunk:&Chunk,lx:i32,lz:i32,f:i32,grouped:bool)->Result<PixelSample,SampleError>{
+    // Only use the grouped scan when the exact top section is all air.
+    // Otherwise preserve the original early-out top-plane lookup; this
+    // is the adverse dense-top case, not a tunable terrain heuristic.
+    let tops=(grouped&&f>=8&&chunk.section_summaries().last().is_some_and(|s|s.non_air==0)).then(||square_tops(chunk,lx,lz,f));
     let mut counts=[0u16;64];let mut first=[u16::MAX;64];let mut height=0i32;let mut depth=0u32;let mut order=0u16;
     for dx in 0..f {for dz in 0..f {
-        let sample=sample_resident_column(chunk,lx+dx,lz+dz)?;
+        let sample=if let Some(tops)=&tops{let y=tops[(dz*f+dx)as usize];sample_from_top(chunk,lx+dx,lz+dz,(y>=0).then_some(i32::from(y)))?}else{sample_resident_column(chunk,lx+dx,lz+dz)?};
         let color=usize::from(sample.base_color);if counts[color]==0{first[color]=order;}counts[color]+=1;
         height+=sample.height;depth+=sample.fluid_depth;order+=1;
     }}
@@ -227,6 +256,34 @@ mod tests{
             for lx in 0..16{for lz in 0..16{match sample_resident_column(&c,lx,lz){Ok(_)=>known+=1,Err(SampleError::UnknownBlock(b))=>*unknown.entry(b.0).or_insert(0usize)+=1,Err(e)=>panic!("{e:?}")}}}
         }
         assert_eq!(known+unknown.values().sum::<usize>(),3072);assert_eq!(known,3072);assert!(unknown.is_empty());println!("CARTOGRAPHY_TERRAIN_COVERAGE known={known} total=3072 unknown={unknown:?} no_guess=1");
+    }
+
+    #[test]
+    fn cartography_square_grouped_native_exact(){
+        let mut chunks=Vec::new();for (seed,x,z) in [(7,0,0),(7,9,-17),(91,-11,9),(721,-90,123),(7,-6,-17),(7,11,11),(303,90,-120),(7,-1,0),(7,4,4),(42,-60,24),(99,7,-9),(99,30,30)]{chunks.push(crate::generation::generate_chunk(seed,ChunkPos::new(x,z)));}
+        chunks.push(Chunk::new(ChunkPos::new(0,0)));let mut dense=Chunk::new(ChunkPos::new(1,1));for x in 0..16{for z in 0..16{put(&mut dense,x,255,z,block::STONE);}}chunks.push(dense);
+        let verify=|chunks:&[Chunk]|{let mut checks=0;for c in chunks{for f in [1i32,2,4,8,16]{for x in (0..16).step_by(f as usize){for z in (0..16).step_by(f as usize){assert_eq!(sample_resident_square(c,x,z,f,true),sample_resident_square(c,x,z,f,false));checks+=1;}}}}checks};
+        let a=verify(&chunks);assert_eq!(a,4774);
+        for c in &mut chunks{for x in 0..16{let z=(x*7)%16;put(c,x,255,z,if x%2==0{block::WATER}else{BlockId(65000)});put(c,x,254,z,block::GLASS);}}
+        assert_eq!(verify(&chunks),a);
+        for c in &mut chunks{for x in 0..16{let z=(x*7)%16;put(c,x,255,z,block::AIR);put(c,x,254,z,block::AIR);}}
+        assert_eq!(verify(&chunks),a);
+        println!("CARTOGRAPHY_GROUPED_EXACT_OK chunks=14 scales=5 phases=3 pixels={} unknown_and_water_edits=1 stable_order=1",a*3);
+    }
+    #[test]
+    fn cartography_square_grouped_native_bench_record(){
+        use std::{hint::black_box,time::Instant};
+        let mut gen=Vec::new();for (seed,x,z) in [(7,0,0),(7,9,-17),(91,-11,9),(721,-90,123),(7,-6,-17),(7,11,11)]{gen.push(crate::generation::generate_chunk(seed,ChunkPos::new(x,z)));}
+        gen.push(Chunk::new(ChunkPos::new(0,0)));
+        let mut dense=Chunk::new(ChunkPos::new(1,1));for x in 0..16{for z in 0..16{put(&mut dense,x,255,z,block::STONE);}}
+        fn trial(chunks:&[Chunk],f:i32,grouped:bool,reps:usize)->(f64,u64){let start=Instant::now();let mut acc=0u64;
+            for _ in 0..reps{for c in black_box(chunks){for x in (0..16).step_by(f as usize){for z in (0..16).step_by(f as usize){let v=sample_resident_square(black_box(c),x,z,f,grouped).unwrap();acc=acc.wrapping_add(v.average_height.to_bits()^u64::from(v.average_fluid_depth)^u64::from(v.base_color));}}}}
+            (start.elapsed().as_secs_f64()*1000.,black_box(acc))}
+        for (label,chunks,reps) in [("generated_sparse",gen.as_slice(),256usize),("top_dense",std::slice::from_ref(&dense),1024)]{for f in [8,16]{
+            assert_eq!(trial(chunks,f,false,2).1,trial(chunks,f,true,2).1);let mut old=Vec::new();let mut new=Vec::new();
+            for t in 0..7{let(a,b)=if t%2==0{(trial(chunks,f,false,reps),trial(chunks,f,true,reps))}else{let b=trial(chunks,f,true,reps);let a=trial(chunks,f,false,reps);(a,b)};assert_eq!(a.1,b.1);old.push(a.0);new.push(b.0);}
+            old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);println!("CARTOGRAPHY_GROUPED_BENCH mode={label} factor={f} p50_old_ms={:.6} p50_new_ms={:.6} max_old_ms={:.6} max_new_ms={:.6} checksum_exact=1",old[3],new[3],old[6],new[6]);
+        }}
     }
 
 }
