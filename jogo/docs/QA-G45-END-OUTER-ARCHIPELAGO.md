@@ -186,3 +186,15 @@ prova isolada; a conexão nova exige a âncora verdadeira (7,7,y).
 Comparação oficial 784 casos: 55 passaram altura, 40 bioma; rotações e
 âncoras (ou recusa) exatas. CI guarda somente hashes de números, sem
 recursos da referência. Nada de procurar outro solo ou preencher fundação.
+
+### Native Java-position city carrier (isolated)
+Candidate region, exact four-height/biome gate and ordered Java layout now
+feed the native chunk workers using the actual Java outer terrain profile.
+No synthetic foundation or relocation, legacy fixed islands/rewards or EAP1
+codec acceptance. Geometry is translated +96 vertically to preserve the old
+central arena. Accepted but unsupported layouts are explicit errors, not
+negative cache entries: remaining height/marker/template limits are real
+blockers, not evidence that all cities generate. Synthetic catalog and local
+authorized catalog checks independently exercise ship/no-ship pairs, native
+chests, supported frames, deterministic replay and out-of-order workers.
+No bundled Java material. No production streaming/save or gateway claim.

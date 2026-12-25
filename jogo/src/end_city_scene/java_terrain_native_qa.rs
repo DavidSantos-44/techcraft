@@ -8,6 +8,7 @@ pub(super) const Y_OFFSET:i32=crate::endgame::FINAL_ISLAND_TOP_Y-64;
 pub(super) struct JavaTerrain{base:u64,noise:EndTerrainDensity}
 impl JavaTerrain{
     pub(super) fn new(base:u64)->Self{Self{base,noise:EndTerrainDensity::new(base)}}
+    pub(super) fn density(&self)->&EndTerrainDensity{&self.noise}
     pub(super) fn derived_seed(&self)->u64{Dimension::Final.seed_for(self.base)}
     pub(super) fn generate(&self,at:ChunkPos)->Option<Chunk>{
         let max=crate::dimension::WORLD_LIMIT/CHUNK_SIZE;

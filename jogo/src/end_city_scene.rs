@@ -391,7 +391,7 @@ impl EndCityWorkerPlan {
             .filter(|&&placement|end.shulkers.register_planned(world,placement)).count()
     }
 
-    fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32);8]) -> bool {
+    fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32)]) -> bool {
         use crate::ship_treasure::ShipTreasure;
         let at=IVec3::new(marker.x,marker.y.saturating_sub(1),marker.z);
         if !(1..WORLD_HEIGHT).contains(&marker.y) || !(ShipTreasure { at,resolved:false }).valid()
@@ -443,14 +443,17 @@ impl EndCityWorkerPlan {
 }
 
 impl CityChunkIndex<'_> {
-    pub fn worker_plan(&self) -> EndCityWorkerPlan {self.worker_plan_inner(false)}
+    pub fn worker_plan(&self) -> EndCityWorkerPlan {self.worker_plan_inner(false,None)}
     #[cfg(all(test,feature="qa-end-city-region-catalog"))]
-    fn archipelago_worker_plan(&self)->EndCityWorkerPlan{self.worker_plan_inner(true)}
-    fn worker_plan_inner(&self,archipelago:bool)->EndCityWorkerPlan {
-        let _=archipelago;
+    fn archipelago_worker_plan(&self)->EndCityWorkerPlan{self.worker_plan_inner(true,None)}
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn java_worker_plan(&self,base:u64)->EndCityWorkerPlan{self.worker_plan_inner(true,Some(base))}
+    fn worker_plan_inner(&self,archipelago:bool,java_base:Option<u64>)->EndCityWorkerPlan {
+        let _=(archipelago,java_base);
+        let legacy_islands=outer_islands(self.seed);
+        let legacy:&[(i32,i32,i32,i32)]=if java_base.is_some(){&[]}else{&legacy_islands};
         let mut writes = BTreeMap::new();
         let mut banners = BTreeMap::new();
-        let legacy=outer_islands(self.seed);
         for (&at, work) in &self.work {
             let (ox,oz)=at.origin();
             let key=|p: IVec3| (p.y,p.z-oz,p.x-ox);
@@ -498,7 +501,7 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:None,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,#[cfg(all(test,feature="qa-end-city-region-catalog"))]java_terrain:java_base.map(|base|std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base))),seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         // The older ECP profile is ship-only. For archipelago QA,
@@ -513,7 +516,7 @@ impl CityChunkIndex<'_> {
         #[cfg(not(all(test,feature="qa-end-city-region-catalog")))]
         let treasure_source=&self.treasure_markers;
         for (&at, markers) in treasure_source {
-            let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
+            let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,legacy))
                 .collect::<Vec<_>>();
             valid.sort_unstable_by_key(|p|(p.x,p.y,p.z));
             valid.dedup();

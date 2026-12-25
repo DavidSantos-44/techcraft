@@ -198,3 +198,130 @@ pub(super) mod tests{
         println!("END_CITY_REGION_NATIVE_LAYOUT_OK accepted={accepted} refused={refused} independent_regions=2 fixed_pivots=2 ships=1 no_ship=1 native_frames=1 city_and_ship_chests={marker_count} no_fixtures=1 missing_catalog_refused=1 unknown_carve_refused=1 workers=3 loot_once=1 native_reopen=1 synthetic=1");
     }
 }
+
+// Exact Java position, with the compatibility Y translation of the
+// native outer terrain. This carrier is distinct from EAP1: no terrain
+// relocation, synthetic foundation or legacy outer rewards.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(super) enum JavaPlanError{InvalidScope,AcceptedButUnsupported}
+pub(super) fn plan_from_java_region(
+    base:u64,placement:Placement,region:(i32,i32),catalog:&Catalog,
+)->Result<Option<EndCityWorkerPlan>,JavaPlanError>{
+    use super::java_terrain_native_qa::JavaTerrain;
+    let profile=JavaTerrain::new(base);
+    let start=placement.start_from_world_seed(base,region).ok_or(JavaPlanError::InvalidScope)?;
+    let p=crate::end_city_java_position_qa::position(base,start,profile.density()).ok_or(JavaPlanError::InvalidScope)?;
+    if !p.accepted{return Ok(None);}
+    build_java_region(base,start,&profile,p,catalog).map(Some).ok_or(JavaPlanError::AcceptedButUnsupported)
+}
+fn build_java_region(
+    base:u64,start:ChunkPos,profile:&super::java_terrain_native_qa::JavaTerrain,p:crate::end_city_java_position_qa::Position,catalog:&Catalog,
+)->Option<EndCityWorkerPlan>{
+    use super::java_terrain_native_qa::Y_OFFSET;
+    for kind in Kind::ALL{
+        let variants=catalog.get(kind.name())?;
+        let [x,y,z]=variants[0].dimensions();
+        for (n,v) in variants.iter().enumerate(){
+            if v.dimensions()!=if n%2==0{[x,y,z]}else{[z,y,x]}{return None;}
+            if v.pending.iter().any(|(p,_)|!v.banners.iter().any(|(pos,_)|p==pos)){return None;}
+        }
+    }
+    let anchor=p.anchor?;
+    let pieces=layout::compose_at_java_anchor(base,start,anchor,|k|Some(catalog.get(k.name())?[0].dimensions()))?;
+    if pieces.first()?.turn!=p.turn{return None;}
+    let offset=IVec3::new(0,Y_OFFSET,0);
+    let mut scene=QaCity::new(profile.derived_seed(),Foundation{origin:anchor+offset,fills:vec![]});
+    scene.use_ship_rewards_only();
+    let max=crate::dimension::WORLD_LIMIT;
+    let central=|at:ChunkPos|(-5..=4).contains(&at.x)&&(-5..=4).contains(&at.z);
+    for part in &pieces{
+        let lo=part.lo+offset;let hi=part.hi+offset;
+        if lo.y<0||hi.y>=WORLD_HEIGHT||lo.x< -max||hi.x>max||lo.z< -max||hi.z>max{return None;}
+        let a=ChunkPos::from_world(lo.x,lo.z);let b=ChunkPos::from_world(hi.x,hi.z);
+        if (a.x..=b.x).any(|x|(a.z..=b.z).any(|z|central(ChunkPos::new(x,z)))){return None;}
+        if !scene.add(catalog,part.kind.name(),part.turn as usize,lo,part.kind.java_include_air()){return None;}
+    }
+    let plan=scene.chunk_index().java_worker_plan(base);
+    let mut chunks=BTreeMap::new();
+    let mut block=|p:IVec3|{
+        let at=ChunkPos::from_world(p.x,p.z);
+        chunks.entry(at).or_insert_with(||plan.new_chunk(at)).get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))
+    };
+    use crate::block::{is_chest,is_full_cube};
+    let mut frames=std::collections::BTreeSet::new();
+    for f in plan.frame_dependencies.values().flatten(){
+        if frames.insert((f.at.x,f.at.y,f.at.z,f.facing)){
+            if !block(f.at).is_air()||!is_full_cube(block(f.support())){return None;}
+        }
+    }
+    if frames.len()!=pieces.iter().filter(|p|p.kind==Kind::Ship).count(){return None;}
+    if plan.treasure_markers.values().flatten().any(|&p|!block(p).is_air()||!is_chest(block(p+IVec3::new(0,-1,0)))){return None;}
+    Some(plan)
+}
+
+#[cfg(test)]
+mod java_native_tests{
+    use super::*;
+    use crate::{dimension::Dimension,end_city_java_position_qa::position,world::World};
+    use std::sync::Arc;
+    fn verify(catalog:&Catalog,placement:Placement){
+        let base=42;let terrain=Dimension::Final.seed_for(base);
+        let profile=super::super::java_terrain_native_qa::JavaTerrain::new(base);
+        let mut found=[None,None];let(mut rejected,mut eligible,mut built,mut unsupported)=(0,0,0,0);
+        'search:for rz in -8..=8{for rx in -8..=8{
+            let start=placement.start_from_world_seed(base,(rx,rz)).unwrap();
+            let official=position(base,start,profile.density()).unwrap();
+            let plan=plan_from_java_region(base,placement,(rx,rz),catalog);
+            if !official.accepted{assert!(matches!(plan,Ok(None)));rejected+=1;continue;}
+            eligible+=1;
+            let plan=match plan{
+                Ok(Some(plan))=>plan,
+                Err(JavaPlanError::AcceptedButUnsupported)=>{unsupported+=1;continue;}
+                _=>panic!("accepted position must not be silently absent"),
+            };built+=1;
+            let ship=usize::from(!plan.frame_dependencies.is_empty());
+            if found[ship].is_none(){found[ship]=Some((plan,start,(rx,rz),official.anchor.unwrap()));}
+            if found.iter().all(Option::is_some){break 'search;}
+        }}
+        let (mut chunks,mut chests,mut frames)=(0,0,0);
+        for (index,result) in found.into_iter().enumerate(){
+            let (plan,start,region,anchor)=result.expect("distinct Java no-ship and ship cities");
+            assert!(plan.to_archipelago_bytes().is_err());assert!(plan.to_persisted_bytes().is_err());
+            let pieces=layout::compose_at_java_anchor(base,start,anchor,|k|Some(catalog.get(k.name())?[0].dimensions())).unwrap();
+            let p=pieces.first().unwrap();let lo=p.lo+IVec3::new(0,super::super::java_terrain_native_qa::Y_OFFSET,0);
+            let root=ChunkPos::from_world(lo.x,lo.z);
+            assert!(plan.writes.contains_key(&root));
+            let replay=plan_from_java_region(base,placement,region,catalog).unwrap().unwrap();
+            let mut incomplete=tests::synthetic_catalog();incomplete.remove("ship");
+            assert!(matches!(plan_from_java_region(base,placement,region,&incomplete),Err(JavaPlanError::AcceptedButUnsupported)));
+            assert_eq!(plan.writes,replay.writes);
+            let plan=Arc::new(plan);let mut world=World::new_dimension(base,Dimension::Final);
+            assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+            let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).chain(plan.sentry_chunks()).collect::<Vec<_>>();
+            positions.sort_unstable();positions.dedup();
+            let mut pool=crate::jobs::GenerationPool::with_end_city_preview(3,Arc::clone(&plan));
+            for &at in positions.iter().rev(){pool.submit_dimension(Dimension::Final,terrain,at);}
+            let deadline=std::time::Instant::now()+std::time::Duration::from_secs(40);
+            for _ in &positions{
+                let (dim,seed,chunk)=loop{if let Some(r)=pool.try_recv(){break r;}assert!(std::time::Instant::now()<deadline);std::thread::yield_now();};
+                assert_eq!((dim,seed),(Dimension::Final,terrain));assert_eq!(chunk.blocks(),plan.new_chunk(chunk.pos).blocks());assert!(world.insert_generated_chunk(chunk));
+            }
+            assert_eq!(world.item_frames().len(),index);assert!(world.item_frames().iter().all(|f|f.is_supported(&world)));
+            assert!(!world.ship_treasures().is_empty());
+            chunks+=positions.len();chests+=world.ship_treasures().len();frames+=world.item_frames().len();
+        }
+        println!("END_CITY_JAVA_NATIVE_REGION_OK eligible={eligible} built={built} denied={rejected} accepted_unsupported={unsupported} no_silent_absence=1 cities=2 chunks={chunks} chests={chests} frames={frames} y_translation=96 no_fill=1 legacy_codec_refused=2 workers=3 replay=1");
+    }
+    #[test]
+    fn end_city_java_native_region_synthetic(){
+        verify(&tests::synthetic_catalog(),Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular});
+    }
+    #[test]
+    #[ignore="requires locally authorized Java 1.21.1 data; no material bundled"]
+    fn end_city_java_native_region_local_catalog(){
+        let jar=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_REAL_JAR").unwrap());
+        let catalog=crate::end_city::load_baked_catalog(&jar).unwrap();
+        let placement=crate::vanilla_data::end_city_region_catalog_from_local(&jar).unwrap();
+        verify(&catalog,placement);
+    }
+}
