@@ -251,6 +251,8 @@ impl CaveFields {
     }
 }
 
+include!("generation_cave_column_qa.inc");
+
 /// É caverna nesta posição? Sistemas sobrepostos, como no subsolo
 /// real: túneis spaghetti (interseção de duas folhas), túneis noodle
 /// finos e longos, cavernas amplas cheese com pilares de pedra que
@@ -987,9 +989,40 @@ fn river_seams(
     out
 }
 
+// QA unit tests only: inherited flags cannot activate a regular executable.
+#[cfg(all(test,feature="qa-cave-column-cache"))]
+static CAVE_WORKER_DISPATCH:[std::sync::atomic::AtomicUsize;2]=[
+    std::sync::atomic::AtomicUsize::new(0),std::sync::atomic::AtomicUsize::new(0)
+];
+#[cfg(all(test,feature="qa-cave-column-cache"))]
+fn cave_cache_dispatch(cached:bool){
+    if std::thread::current().name().is_some_and(|n|n.starts_with("geracao-chunks-")){
+        CAVE_WORKER_DISPATCH[cached as usize].fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    }
+}
+#[cfg(all(test,feature="qa-cave-column-cache"))]
+pub(crate) fn cave_cache_test_worker_counts()->[usize;2]{
+    CAVE_WORKER_DISPATCH.each_ref().map(|n|n.load(std::sync::atomic::Ordering::Relaxed))
+}
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+    #[cfg(all(test,feature="qa-cave-column-cache"))]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        if *ENABLED.get_or_init(||std::env::var("TECHCRAFT_PERF_CAVE_COLUMN").as_deref()==Ok("1")){
+            cave_cache_dispatch(true);
+            return generate_chunk_river_cached::<true,true,true,false,true>(seed,pos,&mut Vec::new());
+        }
+        cave_cache_dispatch(false);
+    }
     generate_chunk_river::<true, true, true, false>(seed, pos, &mut Vec::new())
 }
+#[cfg(feature="qa-cave-column-cache")]
+#[doc(hidden)]
+pub fn generate_chunk_cave_cache(seed:u64,pos:ChunkPos,cached:bool)->Chunk{
+    if cached{generate_chunk_river_cached::<true,true,true,false,true>(seed,pos,&mut Vec::new())}
+    else{generate_chunk_river::<true,true,true,false>(seed,pos,&mut Vec::new())}
+}
+
 
 /// Proveniência do gerador experimental, consumida somente pela inserção QA.
 /// Nenhum estado ou grau de certeza é inferido de um ID em save/streaming comum.
@@ -1043,6 +1076,11 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
 fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const NATURAL_BEES: bool>(
+    seed: u64, pos: ChunkPos, nests: &mut Vec<(crate::math::IVec3, BlockId)>,
+) -> Chunk {
+    generate_chunk_river_cached::<CONTINUITY,NATURAL_COOL,CLEAN_FALL_MARGIN,NATURAL_BEES,false>(seed,pos,nests)
+}
+fn generate_chunk_river_cached<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool, const NATURAL_BEES: bool,const CACHE:bool>(
     seed: u64, pos: ChunkPos, nests: &mut Vec<(crate::math::IVec3, BlockId)>,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
@@ -1225,6 +1263,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     original + ((11 + a - original) as f32 * t_mar).round() as i32
                 }
             };
+            let mut cave_column=CaveColumn::new::<CACHE>(&caves,lx,lz);
             for y in 0..=h {
                 // Bedrock irregular nas 5 camadas do fundo (Y -64..-60).
                 if y == 0
@@ -1235,7 +1274,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     continue;
                 }
                 let cave = y <= h - 1
-                    && (is_cave(&caves, lx, y, lz, h)
+                    && ((if CACHE {is_cave_cached::<true>(&mut cave_column,y,h)} else {is_cave(&caves,lx,y,lz,h)})
                         || is_ravine(seed, wx, y, wz, h));
                 if cave && y < h {
                     if y <= DEEP_LAVA_CEILING {
@@ -1258,7 +1297,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     subsurface
                 } else if y == h - 4 && biome == Biome::Desert {
                     SANDSTONE
-                } else if caves.pockets.at(lx, y, lz) > 0.80 {
+                } else if (if CACHE {cave_column.at::<true>(6,y)} else {caves.pockets.at(lx,y,lz)}) > 0.80 {
                     // Bolsão sedimentar dentro da rocha.
                     if rand3(seed ^ 0x6A7E, wx, y, wz) < 0.6 {
                         GRAVEL
@@ -1271,7 +1310,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     ore
                 } else if deep {
                     DEEPSLATE
-                } else if caves.cheese.at(lx, y, lz) > 0.86
+                } else if (if CACHE {cave_column.at::<true>(4,y)} else {caves.cheese.at(lx,y,lz)}) > 0.86
                     && y < SEA_LEVEL - 20
                     && rand3(seed ^ 0x9055, wx, y, wz) < 0.25
                 {
@@ -3602,3 +3641,5 @@ fn natural_bees_qa_provenance_common_and_save() {
     assert!(world_from_bytes(&world_to_bytes(&invalid)).is_err());
     println!("NATURAL_BEES_QA_ISOLATION_OK seed={seed} pos={pos:?} normal_edited=0 batch_edited=0 qa_bees={} placed_bees=0 raw_rejected=1",qa.bees.bees.len());
 }
+
+include!("generation_cave_column_tests.inc");

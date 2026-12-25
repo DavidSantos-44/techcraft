@@ -1,0 +1,139 @@
+name: G43 QA historical exact cave column cache port
+on:
+  push:
+    branches: ['dot/qa-g43-cave-column-port']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '8'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+  APP_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu'
+jobs:
+  worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Legacy generation and water with feature off
+        run: |
+          cargo +stable check --locked --no-default-features --features $env:GEN_FEATURES --lib
+          if($LASTEXITCODE -ne 0){throw 'Feature-off build'}
+          cargo +stable test --locked --release --no-default-features --features $env:GEN_FEATURES --test agua_vanilla -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Legacy water'}
+      - name: Exact original field bits, generated voxels light channels river/aquifer and mesh
+        run: |
+          $f=$env:GEN_FEATURES+',qa-cave-column-cache'
+          foreach($mode in @('0','1')){
+            $env:TECHCRAFT_PERF_CAVE_COLUMN=$mode
+            $o=@(cargo +stable test --locked --release --no-default-features --features $f --lib cave_column_cache -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$o|Write-Output
+            if($status -ne 0 -or -not($o -cmatch 'CAVE_CACHE_FIELD_BITS_OK samples=2752512$') -or -not($o -cmatch 'CAVE_CACHE_CHUNKS_EXACT_OK chunks=32 voxels=2097152 wet=[1-9][0-9]* current=[1-9][0-9]* aquifer_border=[1-9][0-9]* vertices=[1-9][0-9]*$')){throw "Exact mode $mode"}
+          }
+          Remove-Item Env:TECHCRAFT_PERF_CAVE_COLUMN -ErrorAction SilentlyContinue
+      - name: Original fixed 24 pairs per scene, P50 10 percent and P95 5 percent veto
+        run: |
+          $f=$env:GEN_FEATURES+',qa-cave-column-cache'
+          $o=@(cargo +stable test --locked --release --no-default-features --features $f --test dot_cave_cache -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0){throw 'Worker A/B execution'}
+          $rows=@($o|Where-Object {$_ -cmatch 'CAVE_CACHE_AB scene='})
+          if($rows.Count -ne 3){throw 'A/B missing scenes'}
+          $ok=$true
+          foreach($scene in @('forest','other','wet-river')){
+            $row=@($rows|Where-Object {$_ -cmatch ("CAVE_CACHE_AB scene="+$scene+" pairs=24 chunks=8 ")})
+            if($row.Count -ne 1){throw "Missing $scene"}
+            $m=[regex]::Match($row[0],'gain50=(-?\d+\.\d+) gain95=(-?\d+\.\d+)$')
+            if(!$m.Success){throw 'Metrics format'}
+            $g50=[double]::Parse($m.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)
+            $g95=[double]::Parse($m.Groups[2].Value,[Globalization.CultureInfo]::InvariantCulture)
+            if($g50 -lt 10 -or $g95 -lt -5){$ok=$false}
+          }
+          if(!$ok){throw 'Original worker CPU veto'}
+          Write-Output 'CAVE_CACHE_GATE_OK worker_cpu_only=1 scenes=3 pairs=72'
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Audio build dependency (fixture not included)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update; if($LASTEXITCODE -ne 0){throw 'APT'}; sudo apt-get install -y libasound2-dev; if($LASTEXITCODE -ne 0){throw 'ALSA'}
+      - name: Three alternating process pairs, exact App streaming and save identity, strict stage medians
+        run: |
+          $f=$env:APP_FEATURES+',qa-cave-column-cache'
+          $reference=$null;$saveRef=$null;$rows=@{};$stages=@('initial','edit','depart','return','reopen')
+          foreach($stage in $stages){foreach($mode in @('0','1')){$rows["$stage/$mode/p95"]=@();$rows["$stage/$mode/settle"]=@()}}
+          foreach($pair in 0..2){
+            $modes=if($pair%2 -eq 0){@('0','1')}else{@('1','0')}
+            foreach($mode in $modes){
+              $env:TECHCRAFT_PERF_CAVE_COLUMN=$mode
+              $o=@(cargo +stable test --locked --release --no-default-features --features $f --lib cave_stream_real -- --ignored --nocapture --test-threads=1)
+              $status=$LASTEXITCODE;$o|Write-Output
+              if($status -ne 0){throw "App mode $mode pair $pair"}
+              $id=@($o|Where-Object {$_ -cmatch 'CAVE_APP_IDENTICAL initial='})
+              $save=@($o|Where-Object {$_ -cmatch 'CAVE_APP_SAVE mode='})
+              if($id.Count -ne 1 -or $save.Count -ne 1 -or -not($o -cmatch ("CAVE_APP_DISPATCH mode="+$mode+" async_calls=[1-9][0-9]* other=0 preset=Bonito radius=6 shadows=1280 load_budget=8 insert_budget=4 gen_workers=1 mesh_workers=1")) -or -not($o -cmatch ("CAVE_APP_STREAM_OK mode="+$mode+" actual_workers=1 snapshots=11 cold=1 reopens=1 gpu=0"))){throw 'App witnesses'}
+              $key=[regex]::Match($id[0],'CAVE_APP_IDENTICAL .*$').Value
+              $m=[regex]::Match($save[0],'sha=([0-9a-f]{64}) cold_edit=1 reopened=1 untouched_on_load=1')
+              if(!$m.Success){throw 'Save witness'}
+              if($null -eq $reference){$reference=$key;$saveRef=$m.Groups[1].Value}
+              elseif($reference -cne $key -or $saveRef -cne $m.Groups[1].Value){throw 'Across-process world/mesh/save identity mismatch'}
+              foreach($stage in $stages){
+                $row=@($o|Where-Object {$_ -cmatch ("CAVE_APP_STREAM stage="+$stage+" ")})
+                if($row.Count -ne 1){throw "Missing stage $stage"}
+                $t=[regex]::Match($row[0],'p95_stream_cpu_ms=(\d+\.\d+) settle_ms=(\d+\.\d+)')
+                if(!$t.Success){throw 'Invalid metrics'}
+                $rows["$stage/$mode/p95"]+= [double]::Parse($t.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture)
+                $rows["$stage/$mode/settle"]+= [double]::Parse($t.Groups[2].Value,[Globalization.CultureInfo]::InvariantCulture)
+              }
+            }
+          }
+          Remove-Item Env:TECHCRAFT_PERF_CAVE_COLUMN -ErrorAction SilentlyContinue
+          Write-Output 'CAVE_APP_AB_EXACT_OK modes=2 pairs=3 stages=5 mesh_samples=11 save_bytes=1 gpu=0 cpu_proxy=1'
+          $ok=$true
+          foreach($stage in $stages){
+            $a95=(@($rows["$stage/0/p95"]|Sort-Object))[1];$b95=(@($rows["$stage/1/p95"]|Sort-Object))[1]
+            $aSet=(@($rows["$stage/0/settle"]|Sort-Object))[1];$bSet=(@($rows["$stage/1/settle"]|Sort-Object))[1]
+            $pass=($b95 -le $a95 -and $bSet -le 1.05*$aSet)
+            if(!$pass){$ok=$false}
+            Write-Output ("CAVE_APP_STAGE_AB stage="+$stage+" a95="+$a95+" b95="+$b95+" a_settle="+$aSet+" b_settle="+$bSet+" pass="+[int]$pass)
+          }
+          if(!$ok){throw 'App stage P95 worsening or settle >5 percent veto'}
+          Write-Output 'CAVE_APP_STAGE_GATE_OK gpu=0'
