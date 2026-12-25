@@ -1,0 +1,65 @@
+name: Transport verified G41 package in bounded parts
+on:
+  push:
+    branches: ['dot/qa-g41-package-transport']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TechCraft-Geral-41
+          run-id: '51735748739'
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Split only the verified inner ZIP, retain hashes
+        id: split
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json,zipfile,os
+          package=Path('verified/TechCraft-Geral-41.zip');checksum=Path('verified/TechCraft-Geral-41.zip.sha256')
+          raw=package.read_bytes();digest=hashlib.sha256(raw).hexdigest();expected=checksum.read_text(encoding='ascii').split()[0]
+          assert digest==expected=='b3ec5cce701fa95fae2ab62aaa47a8faa0eac0e384025e224dfce050bb378045'
+          with zipfile.ZipFile(package) as z:
+              assert z.testzip() is None
+          chunk=20*1024*1024;out=Path('transport');out.mkdir();rows=[]
+          for index,start in enumerate(range(0,len(raw),chunk)):
+              part=raw[start:start+chunk];name=f'part-{index:02}.bin';(out/name).write_bytes(part);rows.append({'name':name,'size':len(part),'sha256':hashlib.sha256(part).hexdigest()})
+          assert 2<=len(rows)<=4, len(rows)
+          (out/'transport.json').write_text(json.dumps({'name':package.name,'source_run':51735748739,'sha256':digest,'size':len(raw),'parts':rows},indent=2))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'count={len(rows)}\n')
+          print(f'G41_TRANSPORT_OK bytes={len(raw)} parts={len(rows)} sha={digest}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G41-transport-00
+          path: |
+            transport/part-00.bin
+            transport/transport.json
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G41-transport-01
+          path: transport/part-01.bin
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.split.outputs.count >= 3
+        with:
+          name: G41-transport-02
+          path: transport/part-02.bin
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.split.outputs.count >= 4
+        with:
+          name: G41-transport-03
+          path: transport/part-03.bin
+          compression-level: 0
+          if-no-files-found: error
