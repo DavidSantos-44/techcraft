@@ -2571,6 +2571,7 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-breeze-native-body")] breeze_body_session:Option<breeze_body_app::Session>,
     #[cfg(feature="qa-golem-creation-app")] golem_creation_session:Option<golem_creation_qa::Session>,
     #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
@@ -2940,6 +2941,7 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
+            #[cfg(feature="qa-breeze-native-body")] breeze_body_session:None,
             #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
             #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
             #[cfg(feature="qa-omen-app")] omen_app:None,
@@ -3470,6 +3472,7 @@ impl App {
         // Gato preto ainda sem voz própria: silêncio, não voz de outro mob.
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
+            #[cfg(feature="qa-breeze-native-body")] MobKind::Breeze=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
@@ -10327,6 +10330,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-breeze-native-body")]
+        if self.breeze_body_session.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11204,6 +11209,8 @@ impl App {
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
+        #[cfg(feature="qa-breeze-native-body")]
+        if !self.breeze_body_can_save(new_city.is_some()){self.show_error("QA BRISA","Escopo nativo BRQ1 inválido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11526,7 +11533,14 @@ impl App {
         });
         #[cfg(not(feature="qa-player-snowball-runtime"))]
         let snowball_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        #[cfg(feature="qa-breeze-native-body")]
+        let breeze_body_result=self.breeze_body_session.as_mut().map(|session|{
+            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            session.persist(&save_path,&base,&self.mobs)
+        });
+        #[cfg(not(feature="qa-breeze-native-body"))] let breeze_body_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=breeze_body_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11736,7 +11750,15 @@ impl App {
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
-        let loaded=if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(feature="qa-breeze-native-body")] let mut loaded_breeze_body=None;
+        #[cfg(feature="qa-breeze-native-body")]
+        let breeze_body_loaded=self.breeze_body_open_if_room(path).map(|result|result.map(|(game,session,body)|{
+            loaded_breeze_body=Some((session,body));(None,None,game)
+        }));
+        #[cfg(not(feature="qa-breeze-native-body"))] let breeze_body_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(feature="qa-breeze-native-body")]
+        if breeze_body_loaded.is_some()&&(shelf_loaded.is_some()||golem_result.is_some()||private_stonecutter||feather_loaded.is_some()||snowball_marker){return Err("Bancadas BRQ1 incompatíveis".into());}
+        let loaded=if let Some(r)=breeze_body_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -11863,6 +11885,17 @@ impl App {
                     #[cfg(feature="qa-player-snowball-runtime")]
                     let mixed=mixed||loaded_snowball.is_some();
                     if mixed{return Err("GQA1 não compartilha outro proprietário QA".into());}
+                }
+                #[cfg(feature="qa-breeze-native-body")]
+                if loaded_breeze_body.is_some(){
+                    let mixed=profile.is_some()||shulker_session.is_some()||timing_session.is_some()
+                        ||advancement_session.is_some()||phantom_encounter.is_some()||phantom_clock_trial.is_some();
+                    #[cfg(feature="qa-cat-arena")] let mixed=mixed||cat_session.is_some();
+                    #[cfg(feature="qa-omen-app")] let mixed=mixed||omen_session.is_some();
+                    #[cfg(feature="qa-player-snowball-runtime")] let mixed=mixed||loaded_snowball.is_some();
+                    #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))] let mixed=mixed||loaded_pearl.is_some();
+                    #[cfg(feature="qa-regional-clock-prototype")] let mixed=mixed||regional_clock.is_some();
+                    if mixed{return Err("BRQ1 não compartilha outro proprietário QA".into());}
                 }
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
@@ -12072,6 +12105,8 @@ impl App {
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
+                #[cfg(feature="qa-breeze-native-body")]
+                {self.breeze_body_session=None;if let Some((session,body))=loaded_breeze_body.take(){self.breeze_body_session=Some(session);if let Some(m)=body{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -27053,6 +27088,8 @@ fn native_mansion_prepared_room_real_app_reopen(){
 }
 
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
+#[cfg(feature="qa-breeze-native-body")] mod breeze_body_app;
+#[cfg(feature="qa-breeze-native-body")] pub use breeze_body_app::breeze_body_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;

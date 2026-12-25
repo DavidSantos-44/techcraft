@@ -95,6 +95,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-trial-visual-probe"{
         if let Err(e)=jogo_voxel::render::trial_visual_process_probe(){eprintln!("TRIAL_VISUAL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-breeze-native-body")]
+    if args.len()==1&&args[0]=="--techcraft-qa-breeze-body-probe"{
+        if let Err(e)=jogo_voxel::render::breeze_body_process_probe(){eprintln!("BREEZE_BODY_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-golem-created-repair")]
     if args.len()==1&&args[0]=="--techcraft-qa-golem-creation-probe"{
         if let Err(e)=jogo_voxel::render::golem_creation_process_probe(){eprintln!("GOLEM_CREATION_PROCESS_REFUSED {e}");std::process::exit(1);}return;

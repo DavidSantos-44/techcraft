@@ -1407,6 +1407,7 @@ fn strider_parts(params:&MobModelParams)->Vec<MobPart>{
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        #[cfg(feature="qa-breeze-native-body")] Breeze=>Vec::new(), // no unverified model; graphical room is refused
         Allay=>{
             // Fadinha azul: corpo pequeno, cabeça grande, asas
             // translúcidas batendo e bracinhos.

@@ -149,6 +149,7 @@ pub enum MobKind {
     /// investida com empurrão forte e pisoteio de plantação
     /// (cerco.rs, porte PR #156).
     Ravager,
+    #[cfg(feature="qa-breeze-native-body")] Breeze,
 }
 
 impl MobKind {
@@ -254,6 +255,13 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="qa-breeze-native-body")]
+        MobKind::Breeze=>MobDef{kind,name:"brisa",max_health:crate::breeze_native_body::MAX_HEALTH,
+            speed:0., // 0.63 Java attribute is not a linear blocks/s speed; AI unimplemented
+            half_width:crate::breeze_native_body::WIDTH*0.5,height:crate::breeze_native_body::HEIGHT,
+            hostile:true,neutral:false,home:Dimension::Overworld,damage:crate::breeze_native_body::ATTACK_ATTRIBUTE,
+            attack_range:0.,attack_cooldown_secs:0.,aggro_range:crate::breeze_native_body::FOLLOW_RANGE,
+            burns_in_day:false,xp:(10,10),drop:(crate::item::ITEM_BREEZE_ROD,1,2),extra_drop:None},
         MobKind::Cat=>MobDef{kind,name:"gato preto",max_health:10.,speed:2.2,
             half_width:0.3,height:0.7,hostile:false,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
@@ -1805,6 +1813,12 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="qa-breeze-native-body")]
+    pub(crate) fn breeze_rng(&self)->Option<u64>{(self.kind==MobKind::Breeze).then_some(self.rng)}
+    #[cfg(feature="qa-breeze-native-body")]
+    pub(crate) fn set_breeze_rng(&mut self,rng:u64)->bool{
+        if self.kind!=MobKind::Breeze||rng==0{return false;} self.rng=rng;true
+    }
     fn next_rand(&mut self) -> u64 {
         // xorshift64*: barato, determinístico por mob.
         let mut x = self.rng;
@@ -3893,6 +3907,14 @@ impl Mob {
         killed_by_player:bool,
         cause:crate::vanilla_loot::LootDamageCause,
     )->(Vec<ItemStack>,u32){
+        #[cfg(feature="qa-breeze-native-body")]
+        if self.kind==MobKind::Breeze{
+            // Java base pool: exactly uniform1..2 and player kill only.
+            // Engine xorshift stream is preserved by BRQ1; no Java RNG claim.
+            if !killed_by_player{return (Vec::new(),0);}
+            let count=1+(self.next_rand()&1)as u8;
+            return (vec![ItemStack::new(registry,crate::item::ITEM_BREEZE_ROD,count)],10);
+        }
         if self.is_juvenile() {
             // Filhote não dropa loot/XP, mas o item da boca da
             // raposa volta ao chão (clássico).
@@ -4898,6 +4920,12 @@ fn update_mobs_full_impl(
             return false;
         }
 
+        #[cfg(feature="qa-breeze-native-body")]
+        if mob.kind==MobKind::Breeze{
+            // Verified resident body only. No spider melee, gravity jump,
+            // wind projectile, or approximation of Breeze Brain.
+            return true;
+        }
         if mob.pig_controlled&&matches!(mob.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){
             plate_contact(mob);return true; // motion/seat already serviced once by App
         }
@@ -7186,6 +7214,7 @@ impl Spawner {
                 continue;
             }
             match kind {
+                #[cfg(feature="qa-breeze-native-body")] MobKind::Breeze=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
                         continue;

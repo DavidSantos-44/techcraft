@@ -299,6 +299,7 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
 /// Id vanilla da loot table de entidade do nosso mob.
 pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
     match kind {
+        #[cfg(feature="qa-breeze-native-body")] MobKind::Breeze=>"breeze",
         MobKind::Pig => "pig",
         MobKind::Cow => "cow",
         MobKind::MooshroomRed|MobKind::MooshroomBrown=>"mooshroom",
