@@ -12666,6 +12666,29 @@ impl App {
         }
     }
 
+    // Shared native App stage, also exercised headlessly by the isolated
+    // test; same frame budget, notifications and queue order as update().
+    fn process_fluid_relight_frame(&mut self) -> Vec<ChunkPos> {
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+        let relit = if self.relight_legacy_mesh {
+            fluids.process_light_legacy_mesh(&mut self.world, Some(center))
+        } else {
+            fluids.process_light(&mut self.world, Some(center))
+        };
+        self.fluids = fluids;
+        if let Some(probe) = &mut self.snapshot_probe {
+            probe.records_relight(relit.len());
+        }
+        for &pos in &relit {
+            self.queue_chunk_and_neighbors(pos);
+        }
+        relit
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -13950,23 +13973,7 @@ impl App {
             // frame: chunk que terminou pede remesh com a luz nova.
             // Roda todo frame (não só com mudança) para o backlog
             // drenar entre um espalhamento e outro.
-            let center = ChunkPos::from_world(
-                self.player.pos.x.floor() as i32,
-                self.player.pos.z.floor() as i32,
-            );
-            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let relit = if self.relight_legacy_mesh {
-                fluids.process_light_legacy_mesh(&mut self.world, Some(center))
-            } else {
-                fluids.process_light(&mut self.world, Some(center))
-            };
-            self.fluids = fluids;
-            if let Some(probe) = &mut self.snapshot_probe {
-                probe.records_relight(relit.len());
-            }
-            for pos in relit {
-                self.queue_chunk_and_neighbors(pos);
-            }
+            self.process_fluid_relight_frame();
         }
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
@@ -27079,3 +27086,7 @@ pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
 
 #[cfg(feature="qa-aldeia")] mod aldeia;
 #[cfg(feature="qa-golem-created-repair")] pub use golem_creation_qa::golem_creation_process_probe;
+
+#[cfg(test)]
+#[path="light_hybrid_app_test.rs"]
+mod light_hybrid_app_test;
