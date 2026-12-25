@@ -1711,8 +1711,8 @@ fn geral42_light_hybrid_identity_scope(){
     #[cfg(feature="qa-light-hybrid-runtime")]
     let relative_save={
         crate::mesh_ab_scene::prepare_fresh(&a).unwrap();
-        let (_,entry)=crate::mesh_ab_scene::checked_root(&a).unwrap();
-        entry.save_path.strip_prefix(&a).unwrap().to_owned()
+        let (canonical_root,entry)=crate::mesh_ab_scene::checked_root(&a).unwrap();
+        entry.save_path.strip_prefix(&canonical_root).unwrap().to_owned()
     };
     #[cfg(not(feature="qa-light-hybrid-runtime"))]
     let relative_save={

@@ -68,8 +68,22 @@ jobs:
           foreach($marker in @('LIGHT_HYBRID_PLAN_OK edits=12 synchronous=6 budgeted=6 final_air=1','LIGHT_HYBRID_SCRIPT_APP_OK edits=12 synchronous=6 budgeted=6 final_air=1 hashes=13 notifications=1 no_gpu=1')){if($status -ne 0 -or -not($o -cmatch $marker)){throw "H source workload: $marker"}}
       - name: Exact complete ordinary build profile plus exclusive H runtime
         run: cargo +stable check --locked --no-default-features --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --lib --bins
+  windows-process:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
       - name: Windows H process, fresh paired saves and isolation before any writes
-        if: runner.os == 'Windows'
         run: |
           cargo +stable build --locked --no-default-features --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --bin jogo-voxel-david --example dot_qa_malha_ab
           if($LASTEXITCODE -ne 0){throw 'H binary proof build'}
