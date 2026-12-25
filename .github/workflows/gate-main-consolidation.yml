@@ -1,0 +1,101 @@
+name: Main consolidation validation
+on:
+  push:
+    branches: ['dot/qa-main-consolidation']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+jobs:
+  logic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-consolidation-logic
+      - name: Full normal cohort regressions
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1
+      - name: Core integrations and approved wolf functionality
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+      - name: Preserve build without desktop flags
+        run: cargo check --locked --no-default-features --lib
+      - name: Actual Umbra shader and approved mesh smoke (software adapter, no FPS claim)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_PORTRAIT: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features main-consolidada --lib umbra_offscreen -- --ignored --nocapture --test-threads=1
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-consolidation-windows
+      - name: Build ordinary game without approved QA rooms
+        working-directory: jogo
+        run: |
+          cargo build --locked --release --features main-consolidada --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Consolidated release build'}
+      - name: Smoke real Windows first frame with local asset fallback
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-main-smoke'
+          New-Item -ItemType Directory -Path $root,(Join-Path $root 'mundos') -Force|Out-Null
+          Copy-Item jogo/target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+          Copy-Item jogo/qa/g39-package/Jogar-Geral.cmd $root
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),'off')
+          $env:TECHCRAFT_G39_SMOKE='1';$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $env:RUNNER_TEMP 'main-empty-java';$env:APPDATA=Join-Path $env:RUNNER_TEMP 'main-empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $env:TECHCRAFT_JAVA_REF=$null
+          Push-Location $root
+          try{& cmd.exe /d /c Jogar-Geral.cmd --check;if($LASTEXITCODE -ne 0){throw 'Normal launch check'}}finally{Pop-Location}
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -RedirectStandardOutput (Join-Path $root 'out.log') -RedirectStandardError (Join-Path $root 'err.log') -PassThru
+          try{
+            $ok=$false;$log=Join-Path $root 'jogo.log'
+            for($i=0;$i -lt 120;$i++){
+              Start-Sleep -Seconds 1
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado')){
+                Start-Sleep -Seconds 2;$proc.Refresh();$s=Get-Content $log -Raw
+                if(-not $proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break}}
+              $proc.Refresh();if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(-not $ok){Get-Content (Join-Path $root 'out.log'),(Join-Path $root 'err.log') -ErrorAction SilentlyContinue|Write-Output;throw 'Normal first-frame failure'}
+            Write-Output 'MAIN_CONSOLIDADA_FIRST_FRAME_OK no_local_assets=1 normal=1'
+          }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}

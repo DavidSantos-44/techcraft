@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+#[cfg(feature="visual-wolf-astra")]
+mod wolf_visual;
+#[cfg(feature="visual-enderman-astra")]
+mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
@@ -825,6 +829,8 @@ struct Gfx {
     shadow_bind_layout: wgpu::BindGroupLayout,
     atlas_view: wgpu::TextureView,
     drop_layer_limit: u32,
+    #[cfg(feature="visual-wolf-astra")]
+    wolf_atlas_start:Option<u32>,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
     #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
@@ -847,6 +853,8 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    #[cfg(feature="visual-enderman-astra")]
+    umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
@@ -1251,6 +1259,17 @@ impl Gfx {
                 }
             }
             (total_layers+u32::from(tile.is_some()),tile)
+        };
+        // Append the approved original wolf skin after all pre-existing
+        // optional sheets; never displace user textures or drop sprites.
+        #[cfg(feature="visual-wolf-astra")]
+        let (total_layers,wolf_atlas_start)={
+            if total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(wolf_visual::PAGES)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                wolf_visual::append(&mut atlas_data);(total_layers+wolf_visual::PAGES,Some(total_layers))
+            }else{
+                crate::diag::warn("atlas do novo lobo sem margem: modelo anterior preservado, sem reduzir outros recursos");
+                (total_layers,None)
+            }
         };
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
@@ -1708,6 +1727,8 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(feature="visual-enderman-astra")]
+        let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("drops-vertices"),
             size: (ENTITY_CAPACITY * std::mem::size_of::<GpuVertex>()) as u64,
@@ -1750,6 +1771,8 @@ impl Gfx {
             shadow_bind_layout,
             atlas_view,
             drop_layer_limit,
+            #[cfg(feature="visual-wolf-astra")]
+            wolf_atlas_start,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
             #[cfg(feature="qa-bat-native")] bat_tile,
@@ -1768,6 +1791,8 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            #[cfg(feature="visual-enderman-astra")]
+            umbra,
             entity_buffer,
             frames_presented: 0,
         };
@@ -2054,6 +2079,8 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        #[cfg(feature="visual-enderman-astra")]
+        sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
         viewmodel_uniforms: &Uniforms,
@@ -2104,6 +2131,8 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        #[cfg(feature="visual-enderman-astra")]
+        {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
             self.queue.write_buffer(
                 &self.entity_buffer,
@@ -2278,6 +2307,12 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-enderman-astra")]
+            {
+                self.umbra.draw(&mut pass,&self.bind_group);
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0,&self.bind_group,&[]);
+            }
             // 1c) Céu depois dos opacos (LessEqual em z=1: só onde não
             // há mundo) e antes dos translúcidos, para a água/vidro
             // misturarem por cima do céu. O fbm das nuvens só roda nos
@@ -2731,6 +2766,10 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    #[cfg(feature="visual-enderman-astra")]
+    umbra:std::cell::RefCell<umbra::Frame>,
+    #[cfg(feature="visual-wolf-astra")]
+    wolf_motion: wolf_visual::Cache,
     start: Instant,
     // --- casca do jogo (título/mundos/pausa/configurações) ---
     screen: ShellScreen,
@@ -3110,6 +3149,10 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            #[cfg(feature="visual-enderman-astra")]
+            umbra:Default::default(),
+            #[cfg(feature="visual-wolf-astra")]
+            wolf_motion: Default::default(),
             start: Instant::now(),
             screen: ShellScreen::Title,
             settings: Settings::default(),
@@ -6096,7 +6139,18 @@ impl App {
                     (p.x, p.z),
                     0xc0f7_e5 ^ ciclo.abertos.len() as u64,
                 );
-                if let Some(loot) = ciclo.abrir_sorteado(1,h.id==cd::ECLIPSE,chave,sorteio) {
+                // Preserve the deterministic contract only in the authenticated
+                // Visual14 fixture; ordinary chambers retain weighted loot.
+                #[cfg(feature="qa-trial-vault-origin")]
+                let legacy_fixture=self.omen_app.as_ref().is_some_and(|q|q.is_visual14());
+                #[cfg(not(feature="qa-trial-vault-origin"))]
+                let legacy_fixture=false;
+                let loot=if legacy_fixture {
+                    ciclo.abrir(1,h.id==cd::ECLIPSE,chave).map(Vec::from)
+                }else{
+                    ciclo.abrir_sorteado(1,h.id==cd::ECLIPSE,chave,sorteio)
+                };
+                if let Some(loot) = loot {
                     self.survival.inventory.consume_from(slot,1);
                     for (id,n) in loot { self.drop_stack(ItemStack::new(&self.items,id,n),1.); }
                 }
@@ -15520,6 +15574,8 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            #[cfg(feature="visual-enderman-astra")]
+            self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
             Vec::new()
         } else {
@@ -15544,6 +15600,8 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        #[cfg(feature="visual-enderman-astra")]
+        self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
@@ -15645,6 +15703,13 @@ impl App {
                 && (mob.pos - self.player.pos).length() > 80.0
             {
                 continue;
+            }
+            #[cfg(feature="visual-enderman-astra")]
+            if mob.kind==MobKind::Enderman&&self.gfx.is_some(){
+                // Conservative visual bounds include the full approved
+                // silhouette and arms; never cull a partly visible rig.
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.75,0.),3.5)){continue;}
+                if self.umbra_instance(mob,time,&mut out){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -16350,6 +16415,11 @@ impl App {
         let animation_time=entity_face_array_test::clock().unwrap_or_else(||self.start.elapsed().as_secs_f32());
         #[cfg(not(all(test,feature="qa-entity-face-array")))]
         let animation_time=self.start.elapsed().as_secs_f32();
+        #[cfg(feature="visual-wolf-astra")]
+        if mob.kind==MobKind::Wolf&&mob.wolf_variant()==crate::wolf_variant::WolfVariant::Pale
+            &&self.gfx.as_ref().is_some_and(|g|g.wolf_atlas_start.is_some()){
+            return self.draw_wolf(out,mob,light,tint,animation_time);
+        }
         let pose=mob_pose_phase(
             animation_time,
             mob.walk_phase,
@@ -18446,6 +18516,8 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            #[cfg(feature="visual-enderman-astra")]
+                            &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,
                             &viewmodel_uniforms,
@@ -23652,7 +23724,10 @@ mod tests_phantom_rest_app {
     #[test]
     fn relogio_sobrevive_a_reabertura_com_membrana_e_arquivo_antigo_comeca_zerado() {
         use crate::save::{game_from_bytes,save_version_of,SAVE_VERSION_PHANTOM_REST};
-        let app=App::build(AudioEngine::silent_for_test);
+        let mut app=App::build(AudioEngine::silent_for_test);
+        // Codec witness independent of naturally indexed dungeon chunks in
+        // the title panorama; keep the original exact legacy version checks.
+        app.world=World::new(app.base_seed);
         let mut p=PlayerSave::new(app.player.pos,app.player.yaw,app.player.pitch,app.spawn,app.survival.clone());
         p.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_PHANTOM_MEMBRANE,2));
         let extras=SaveExtras {
@@ -27053,6 +27128,9 @@ fn beacon_overlap_app_real_pulse_potion_restoration(){
         let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(83);
         app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.eco=None;
         let pos=IVec3::new(8,190,8);
+        // Effect-only fixture, without unrelated natural dungeon claims.
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        app.spawn=Vec3::new(8.5,191.,8.5);
         for depth in 1..=4{for x in -depth..=depth{for z in -depth..=depth{
             app.world.set_block_quiet(pos+IVec3::new(x,-depth,z),IRON_BLOCK);
         }}}
@@ -27117,6 +27195,9 @@ fn hidden_effects_v92_app_drink_beacon_save_milk_death(){
         let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(83);app.base_seed=83;
         app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.eco=None;
         let pos=IVec3::new(8,190,8);
+        // Effect-only fixture, without unrelated natural dungeon claims.
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        app.spawn=Vec3::new(8.5,191.,8.5);
         for depth in 1..=4{for x in -depth..=depth{for z in -depth..=depth{app.world.set_block_quiet(pos+IVec3::new(x,-depth,z),IRON_BLOCK);}}}
         app.world.set_block_quiet(pos,BEACON);app.player=Player::new(Vec3::new(8.5,250.,8.5));
         app.survival.inventory.selected=0;app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,1));

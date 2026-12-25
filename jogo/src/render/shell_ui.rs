@@ -809,6 +809,10 @@ impl App {
                     entry.seed = Some(self.base_seed);
                     entry.mode = Some(self.survival.mode.name().to_string());
                     let _ = write_world_meta(&entry);
+                    #[cfg(feature="visual-wolf-astra")]
+                    self.wolf_motion.clear();
+                    #[cfg(feature="visual-enderman-astra")]
+                    super::umbra::scene(self,&entry);
                     // Lançador de QA opt-in, restrito ao mundo sintético.
                     // A cadência e a IA usam exatamente o caminho normal.
                     if entry.name == "QA esqueleto e parede"

@@ -8636,12 +8636,21 @@ mod cidade_escopo_comum_tests {
         let cp=ChunkPos::from_world(p.x,p.z);
         let mut w=World::new(7);
         let c=crate::generation::generate_chunk(7,cp);
+        #[cfg(not(feature="qa-cidade-ancestral"))]
         assert!(!c.blocks().iter().any(|b|(3100..=3104).contains(&b.0)));
+        #[cfg(feature="qa-cidade-ancestral")]
+        assert!(c.blocks().iter().any(|b|(3100..=3104).contains(&b.0)));
         let terrain:Vec<u8>=c.blocks().iter().flat_map(|b|b.0.to_le_bytes()).collect();
         w.insert_chunk(c);
         w.set_block(p,crate::block::DIRT);
         let bytes=world_to_bytes(&w);
+        #[cfg(not(feature="qa-cidade-ancestral"))]
         assert_ne!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"CTS1")));
+        #[cfg(feature="qa-cidade-ancestral")]
+        {
+            assert!(world_from_bytes(&bytes).unwrap().cidade_qa_em(p));
+            assert_eq!(world_from_bytes(&bytes).unwrap().get_block(p),crate::block::DIRT);
+        }
         assert_eq!(world_to_bytes(&world_from_bytes(&bytes).unwrap()),bytes);
         if let Some(path)=std::env::var_os("TECHCRAFT_QA_CIDADE_COMMON_OUT"){
             let mut data=terrain.clone();data.extend_from_slice(&bytes);std::fs::write(path,data).unwrap();

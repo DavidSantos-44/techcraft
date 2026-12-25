@@ -75,6 +75,24 @@ path = "examples/qa_shelf_multi_app_stage.rs"
 required-features = ["qa-chiseled-bookshelf-multi-app"]
 
 [features]
+# Perfil desktop consolidado: mesma configuração normal validada na G46,
+# mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
+main-consolidada = [
+    "render", "audio", "qa-end-native", "qa-cat-arena",
+    "experimental-end-new-world", "experimental-natural-springs", "experimental-mesh-sections-app", "qa-entity-face-array",
+    "qa-f3-region-cache", "qa-hud-scratch", "experimental-jukebox-audio", "experimental-jukebox-loot",
+    "qa-visible-index-queue", "experimental-hidden-effects", "qa-wolf-entity-atlas", "qa-frustum-positive-mask",
+    "qa-redstone-block", "qa-light-boundary-closure", "qa-eyeblossom-row", "qa-local-log-ends",
+    "qa-mesh-ordered-bitset", "qa-camaras", "qa-cidade-ancestral", "qa-masmorra",
+    "qa-tridente", "qa-aldeia", "qa-native-end-procedural", "qa-pearl-runtime",
+    "qa-loom-core", "qa-chiseled-bookshelf-core", "qa-grindstone-core", "qa-wolf-health-care",
+    "qa-wolf-armor-absorb", "qa-rod-treasure", "qa-trial-vault-origin", "qa-player-snowball-runtime",
+    "qa-golem-created-repair", "qa-grindstone-runtime", "qa-trader-native-menu", "qa-llama-player-lead",
+    "qa-bat-native", "qa-endermite-native", "visual-wolf-astra", "visual-enderman-astra",
+]
+
+visual-wolf-astra = ["render"]
+visual-enderman-astra = ["render"]
 qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]

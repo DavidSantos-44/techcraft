@@ -424,7 +424,11 @@ mod origem_tests {
         let got=world_from_bytes(&bytes).unwrap();assert!(got.cidade_qa_em(natural)&&got.gritador_natural(natural));
         assert_eq!(got.chunk(cp).unwrap().blocks(),w.chunk(cp).unwrap().blocks());
         // Cenário só é admitido por registro positivo, nunca coordenada.
-        let mut normal=World::new(7);normal.insert_chunk(crate::generation::generate_chunk(7,cp));
+        // The promoted generator actually owns this location now.
+        let mut generated=World::new(7);generated.insert_chunk(crate::generation::generate_chunk(7,cp));
+        assert!(generated.cidade_qa_em(natural)&&generated.gritador_natural(natural));
+        // Same coordinates but deliberately ungenerated chunk: no claim.
+        let mut normal=World::new(7);normal.insert_chunk(crate::chunk::Chunk::new(cp));
         assert!(!normal.cidade_qa_em(natural)&&!normal.gritador_natural(natural));
         normal.set_block(natural,GRITADOR);assert!(!normal.cidade_qa_em(natural));
         let placed=world_to_bytes(&normal);assert_eq!(save_version_of(&placed),Some(VERSAO));
@@ -432,7 +436,7 @@ mod origem_tests {
         assert!(!world_from_bytes(&placed).unwrap().gritador_natural(natural));
         // Um baú comum exatamente na coordenada da torre nunca recebe loot.
         let at=ca::ruinas::baus(ca::ruinas::centro(7,0,0))[0];let cp2=ChunkPos::from_world(at.x,at.z);
-        let mut control=World::new(7);control.insert_chunk(crate::generation::generate_chunk(7,cp2));
+        let mut control=World::new(7);control.insert_chunk(crate::chunk::Chunk::new(cp2));
         control.set_block(at,crate::block::CHEST);
         let items=ItemRegistry::new();let mut state=crate::structures::StructureState::default();let mut chests=HashMap::new();
         crate::structures::activate_structures(7,&control,&mut chests,&mut state,&items,at.x as f32,at.z as f32);

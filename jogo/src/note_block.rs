@@ -202,6 +202,15 @@ fn instrument_table()->&'static [Option<Instrument>]{
             for (id,name) in [(c::VEIA,"sculk_vein"),(c::SENSOR,"sculk_sensor"),(c::GRITADOR,"sculk_shrieker"),
                 (c::CATALISADOR,"sculk_catalyst"),(c::VELA,"candle")]{set(id,name);}
         }
+        #[cfg(feature="qa-masmorra")]
+        {
+            // Reuse audited stone/spawner instruments for their represented
+            // infested equivalents; the cage uses the spawner mapping.
+            set(crate::masmorra::GERADOR,"spawner");
+            for (i,name) in ["stone","cobblestone","stone_bricks","mossy_stone_bricks","cracked_stone_bricks","chiseled_stone_bricks"].into_iter().enumerate(){
+                set(crate::masmorra::infestada(i),name);
+            }
+        }
         // Porta de ferro da fortaleza (3630..=3633): Harp, como no
         // classico; musgoso/rachado ja tem instrumento pelo nome.
         for n in 3630..=3633 {table[n]=Some(Instrument::Harp);}

@@ -26,6 +26,25 @@ Texturas, sons e dados que o jogo lê em runtime vêm da cópia local do
 próprio jogador, colocada ao lado do executável; sem esses arquivos,
 o jogo usa texturas, sons e dados próprios e funciona igual.
 
+## Compilar o perfil desktop consolidado
+O perfil `main-consolidada` usa a configuração normal da Geral 46
+e acrescenta os renderizadores visuais aprovados de lobo e Enderman.
+As capacidades exclusivas de teste continuam exigindo sua sala/raiz;
+não são ativadas em mundos comuns por esta opção.
+
+```sh
+cd jogo
+cargo build --locked --release --no-default-features --features main-consolidada
+```
+
+Para uma execução local no Windows, mantenha `atualizador.txt` com
+`off` ao lado do executável. Nenhum pacote de teste, mídia do Minecraft
+ou mundo pessoal faz parte da consolidação. Os assets do jogador
+continuam sendo descobertos localmente, com fallback sem assets.
+
+A meta de 180 FPS no Acer exige medição no equipamento real. O teste
+de renderização por software e os testes de CI não são essa medição.
+
 ## Publicar uma versão nova (automático)
 
 1. Subir `CURRENT_VERSION` (inteiro crescente, nunca reusar) e

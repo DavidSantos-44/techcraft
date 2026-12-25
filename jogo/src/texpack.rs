@@ -5762,7 +5762,10 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    assert_eq!(before.len(),prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2)*n); // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2)*n; // +2 porta de ferro
+    assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
+    assert_eq!(before.len(),tex::atlas_layers() as usize*n);
+    assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);
     let mut fnv=0xcbf29ce484222325u64;
     for &byte in &before[..prefix] {fnv=(fnv^u64::from(byte)).wrapping_mul(0x100000001b3);}
     assert_eq!(blocks.get(LOG).face_tile(1),tex::TILE_LOG_TOP);
@@ -5781,6 +5784,7 @@ fn local_log_end_grain_scope_and_prefix() {
     }
     let pack=load_from_path(&root).unwrap();let mut after=before.clone();apply_pack_to_atlas(&pack,&mut after);
     assert_eq!(&before[..prefix],&after[..prefix]);
+    assert_eq!(&before[base_end..],&after[base_end..]);
     let mut procedural=before.clone();apply_pack_for_terrain_ab(&pack,&mut procedural,true);assert_eq!(procedural,before);
     if cfg!(feature="qa-local-log-ends") {
         assert_ne!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_ACACIA_LOG_TOP);
