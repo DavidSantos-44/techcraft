@@ -1,0 +1,59 @@
+name: Native conduit aura G41 RED GREEN
+on:
+  push:
+    branches: ['dot/qa-g41-condutor-aura-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  conduit-aura:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ab2b1a110a707331ec620408ccbeb4119b4461c3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: RED actual App radius and duration witness on exact G41
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if((git rev-parse HEAD).Trim() -ne 'ab2b1a110a707331ec620408ccbeb4119b4461c3' -or (git rev-parse 'HEAD^{tree}').Trim() -ne '0b211bfa9c9fc03d135b2ba77d38b82480b1a729'){throw 'RED identity'}
+          $line=Get-Content ../.github/workflows/gate-g41-core.yml|Where-Object {$_ -match '^      FEATURES: '}
+          $features=(($line -replace "^      FEATURES: '","" -replace "'$","") -split ','|Where-Object {$_ -cne 'audio'}) -join ','
+          cargo test --locked --features $features --lib condutor_aura_app_ -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath red.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw red.txt
+          if($code -eq 0 -or $log -notmatch '0 passed; 2 failed' -or $log -notmatch 'conduit range frame=21 radius=48' -or $log -notmatch 'conduit duration must be 260 ticks'){throw 'RED missing actual expected failures'}
+          Write-Output 'CONDUTOR_AURA_RED_CONFIRMED'
+          exit 0
+      - uses: actions/checkout@v4
+        with:
+          ref: f488a18554eb73b41726ee5d9060c19509fefd0d
+          persist-credentials: false
+          clean: false
+      - name: GREEN full registry plus all existing conduit tests
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if((git rev-parse HEAD).Trim() -ne 'f488a18554eb73b41726ee5d9060c19509fefd0d' -or (git rev-parse 'HEAD^{tree}').Trim() -ne '05ea7317e84d36b00826a9dba55ca8ae92545776'){throw 'GREEN identity'}
+          $line=Get-Content ../.github/workflows/gate-g41-core.yml|Where-Object {$_ -match '^      FEATURES: '}
+          $features=(($line -replace "^      FEATURES: '","" -replace "'$","") -split ','|Where-Object {$_ -cne 'audio'}) -join ','
+          cargo test --locked --features $features --lib condutor -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath green.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw green.txt
+          if($code -ne 0 -or $log -notmatch 'CONDUTOR_AURA_CORE_OK counts=256 strict=1 nonfinite=1 overflow_guard=1' -or $log -notmatch 'CONDUTOR_AURA_APP_RADIUS_OK counts=11 positions=71 strict=1 feet=1 negative=1 diagonal=1' -or $log -notmatch 'CONDUTOR_AURA_APP_DURATION_OK amplifier=0 ticks=260 dry_no_refresh=1 expiry=1' -or $log -notmatch 'CONDUTOR_SHELTER_APP_OK' -or $log -notmatch 'CONDUTOR_INDEX_EXACT_OK'){throw 'GREEN regressions'}
+          Write-Output 'CONDUTOR_AURA_GREEN_CONFIRMED'
