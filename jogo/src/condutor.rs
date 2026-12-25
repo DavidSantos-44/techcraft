@@ -159,16 +159,16 @@ pub fn cobre(nivel: u8, pos: IVec3, ponto: Vec3) -> bool {
     (ponto - centro).length() <= r
 }
 
-/// Céu livre acima do ponto (para "na chuva"): nenhum bloco
-/// opaco entre a cabeça e o topo do mundo.
+/// Chuva não atravessa uma cobertura sólida, inclusive vidro.
+/// Usa a superfície sólida já cacheada do chunk (invalidada ao editar),
+/// não opacidade do renderer nem uma varredura por jogador/mob.
+/// Água do corpo continua sendo testada separadamente; não é um
+/// heightmap Java completo para todos os fluidos/waterlogged.
 pub fn exposto_ao_ceu(world: &World, ponto: Vec3) -> bool {
     let x = ponto.x.floor() as i32;
     let z = ponto.z.floor() as i32;
-    let inicio = ponto.y.floor() as i32 + 1;
-    (inicio..WORLD_HEIGHT).all(|y| {
-        let id = world.get_block(IVec3::new(x, y, z));
-        id.is_air() || !world.registry.get(id).opaque
-    })
+    let y = ponto.y.floor() as i32;
+    world.surface_height(x, z) <= y
 }
 
 /// Molhado para a aura/ataque: dentro da água ou exposto à chuva.
