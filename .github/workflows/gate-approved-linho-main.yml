@@ -48,6 +48,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/linho-stage"
+          cargo run --locked --features render,visual-enderman-astra --example astra_linho -- "$ASTRA_STAGE"
           cargo test --locked --features render,visual-enderman-astra --lib linho_offscreen -- --ignored --nocapture --test-threads=1
           cargo test --locked --features render,visual-enderman-astra --lib umbra_offscreen -- --ignored --nocapture --test-threads=1
           cargo test --locked --features main-consolidada --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1
