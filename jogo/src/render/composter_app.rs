@@ -3,7 +3,7 @@
 use super::*;
 use crate::{composter::{PlayerUse,ManualExtract,ExtractRolls},composter_rack as qa};
 impl App{
-    fn composter_scope(&self)->bool{
+    pub(super) fn composter_scope(&self)->bool{
         self.current_world.as_ref().is_some_and(|e|self.composter_test_root.as_ref().is_some_and(|r|{
             #[cfg(all(test,feature="qa-composter-hopper-app"))]
             if self.composter_hopper_active{return save::composter_hopper_profile::matches(r,&e.save_path);}
@@ -16,6 +16,12 @@ impl App{
     pub(super) fn composter_use(&mut self,initial:bool){
         if !initial||!self.composter_scope()||self.survival.is_dead()||sneak_pressed(self.mod_keys()){return;}
         let Some(hit)=raycast(&self.world,self.player.eye(),self.player.look_dir(),4.5)else{return;};
+        #[cfg(all(test,feature="qa-composter-hopper-ui"))]
+        if self.composter_hopper_active{
+            use save::composter_hopper_profile as profile;
+            if hit.id==crate::block::HOPPER&&profile::HOPPERS.contains(&hit.block){self.open_hopper_qa(hit.block);return;}
+            if hit.id==crate::block::CHEST&&profile::CHESTS.contains(&hit.block){self.open_chest(hit.block);return;}
+        }
         if hit.id!=crate::block::COMPOSTER{
             #[cfg(feature="qa-composter-lifecycle")]
             self.composter_place_hit(hit);
@@ -324,8 +330,12 @@ impl App{
     let source=profile::CHESTS[1];let sink=profile::CHESTS[0];
     tech.kinetic.nodes.get_mut(&in_h).unwrap().store_hopper_slots_qa([None,None,Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7)),None,Some(ItemStack::new(&items,ITEM_STONE,5))]);
     chests.get_mut(&source).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,2));
-    let lever=in_h+IVec3::new(1,0,0);world.set_block_quiet(lever,LEVER_ON);
-    let sv=SurvivalState::new();let spawn=Vec3::new(3.5,148.,3.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    let lever=in_h+IVec3::new(0,0,1);world.set_block_quiet(lever,LEVER_ON);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    let comparator=in_h+IVec3::new(1,0,0);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    world.set_block_quiet(comparator,crate::block::comparator_block(2,false,0));
+    let mut sv=SurvivalState::new();sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_STONE,64));let spawn=Vec3::new(3.5,148.,3.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
     let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
     let native=save::game_to_bytes_dimensions(qa::SEED,&world,Some(&player),&extras,&[]);
     profile::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default(),&tech,&items).unwrap();
@@ -333,6 +343,34 @@ impl App{
     let open=||{let mut a=App::build(AudioEngine::silent_for_test);a.composter_test_root=Some(root.clone());a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
     let level=|a:&App|a.world.qa_composter.as_ref().unwrap().analog(&a.world,profile::COMPOST).unwrap();
     let mut a=open();assert!(a.composter_hopper_active);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[2].unwrap().count,7);
+    #[cfg(feature="qa-composter-hopper-ui")]
+    {
+        let original=a.player.pos;
+        // Real view/click into the upper hopper. From the north side,
+        // the chest above and composter below cannot intercept this ray.
+        a.player.pos=Vec3::new(5.5,150.,2.5);
+        let d=Vec3::new(5.5,151.5,5.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,in_h);
+        a.use_right(true);assert_eq!(a.hopper_qa_open,Some(in_h));
+        let layout=a.hopper_qa_layout();assert_eq!(layout.chest_len,5);assert!(!a.hopper_qa_vertices().is_empty());
+        let aim=|(x0,y0,x1,y1):(f32,f32,f32,f32)|((x0+x1)/2.,(y0+y1)/2.);
+        let settle=|a:&mut App|{for _ in 0..5{a.tick_scoped_redstone(0.1);}crate::block::comparator_state(a.world.get_block(comparator)).unwrap().output};
+        assert_eq!(settle(&mut a),1);
+        a.mouse_ndc=aim(layout.inventory[0]);a.ui_click(false);
+        assert_eq!(a.cursor_stack.unwrap().count,64);
+        a.mouse_ndc=aim(layout.chest[3]);a.ui_click(false);assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].unwrap().count,64);assert_eq!(settle(&mut a),4);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open();
+        assert_eq!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].unwrap().count,64);assert_eq!(settle(&mut a),4);
+        a.player.pos=Vec3::new(5.5,150.,2.5);let d=Vec3::new(5.5,151.5,5.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);assert_eq!(a.hopper_qa_open,Some(in_h));a.mouse_ndc=aim(a.hopper_qa_layout().chest[3]);
+        a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.remove(&KeyCode::ShiftLeft);
+        assert!(a.tech.kinetic.nodes[&in_h].hopper_slots_qa()[3].is_none());assert_eq!(a.survival.inventory.count_item(ITEM_STONE),64);assert_eq!(settle(&mut a),1);
+        a.close_ui();a.player.pos=Vec3::new(5.5,151.,2.5);
+        let d=Vec3::new(5.5,152.5,5.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,source);
+        a.use_right(true);assert_eq!(a.chest_open,Some(source));assert_eq!(a.chests[&source].slots[0].unwrap().count,2);
+        a.close_ui();a.player.pos=original;a.grabbed=true;
+        println!("COMPOSTER_CPS3_HOPPER_UI_OK real_raycast=2 five_slots=1 hud_vertices=1 move64=1 shift_return64=1 comparator_1_4_1=1 ui_reopen=1 chest_open=1 native_tail_unchanged=1");
+    }
     a.update(0.05);assert_eq!(level(&a),0);assert_eq!(a.chests[&source].slots[0].unwrap().count,2);
     a.world.set_block_quiet(lever,AIR);
     let unrelated:HashMap<_,_>=a.chests.iter().filter(|(p,_)|!profile::CHESTS.contains(p)).map(|(p,c)|(*p,c.clone())).collect();

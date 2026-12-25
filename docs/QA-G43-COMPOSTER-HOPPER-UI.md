@@ -1,0 +1,4 @@
+# Interface e comparador CPS3 (teste App)
+A interação nativa da sala assinada usa raycast real para o funil superior ou o baú de entrada. Cinco posições, geometria de HUD existente, pilhas comuns persistíveis; transferência de 64 pedras para a posição 4, sinal analógico 1→4, gravação, reabertura com a pilha e sinal 4, retorno Shift para inventário e sinal 1. O baú abre por raycast e as sementes permanecem intocadas. O ciclo automático anterior continua e os baús independentes não são privados.
+ 
+O comparador utiliza a estrutura existente de cinco posições, com registro de shulkers vazio, somente no escopo CPS3 válido. Teste de regressão da UI shulker original passa. Não há confirmação visual de janela, novo modelo, runtime normal, pacote ou abertura pública. O código App e UI está condicionado a teste e feature privada.
