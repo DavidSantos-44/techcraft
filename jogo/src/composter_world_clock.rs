@@ -64,6 +64,42 @@ impl WorldClock{
         Some(ticks)
     }
 }
+#[cfg(feature="qa-composter-world-actions")]
+impl WorldClock {
+    /// Copies the tiny draw cursor, never the world/rack/inventory. Commit
+    /// only after the underlying native transaction has actually accepted.
+    /// No draw on first item, client prediction, level 7, invalid item or
+    /// rejected transfer. This remains the TechCraft scoped QA RNG.
+    pub fn player_use(&mut self,racks:&mut WorldRacks,w:&mut World,p:crate::math::IVec3,slot:&mut Option<crate::item::ItemStack>,items:&crate::item::ItemRegistry,client:bool,creative:bool)->crate::composter::PlayerUse {
+        use crate::composter::PlayerUse;
+        if !self.admits(w)||racks.base_seed()!=self.base_seed{return PlayerUse::Refused;}
+        let dim=w.dimension;let i=dim.id() as usize;let mut candidate=self.phases[i];
+        let result=racks.player_use(w,p,slot,items,client,creative,||candidate.next(self.base_seed,dim).unwrap_or(f64::NAN));
+        if matches!(result,PlayerUse::Success{..})&&!client{self.phases[i]=candidate;}
+        result
+    }
+    pub fn hopper_in(&mut self,racks:&mut WorldRacks,w:&mut World,p:crate::math::IVec3,face:crate::math::IVec3,view:&mut crate::composter::HopperInput,slot:&mut Option<crate::item::ItemStack>,items:&crate::item::ItemRegistry)->crate::composter::Attempt {
+        use crate::composter::Attempt;
+        if !self.admits(w)||racks.base_seed()!=self.base_seed{return Attempt::Refused;}
+        let dim=w.dimension;let i=dim.id() as usize;let mut candidate=self.phases[i];
+        let result=racks.hopper_input(w,p,face,view,slot,items,||candidate.next(self.base_seed,dim).unwrap_or(f64::NAN));
+        if matches!(result,Attempt::Accepted{..}){self.phases[i]=candidate;}
+        result
+    }
+    pub fn extract(&mut self,racks:&mut WorldRacks,w:&World,p:crate::math::IVec3,items:&crate::item::ItemRegistry,drops:&mut Vec<crate::drops::DroppedItem>,client:bool)->crate::composter::ManualExtract {
+        use crate::composter::{ExtractRolls,ManualExtract};
+        if !self.admits(w)||racks.base_seed()!=self.base_seed{return ManualExtract::Refused;}
+        let Some(rack)=racks.rack_mut(w)else{return ManualExtract::Refused;};
+        let dim=w.dimension;let i=dim.id() as usize;let mut candidate=self.phases[i];
+        let result=rack.extract(w,p,items,drops,client,||{
+            let offset=std::array::from_fn(|_|candidate.next(self.base_seed,dim).map_or(f32::NAN,|d|((d*16777216.).floor() as f32)/16777216.));
+            let motion=std::array::from_fn(|_|candidate.next(self.base_seed,dim).unwrap_or(f64::NAN));
+            ExtractRolls{offset,motion}
+        });
+        if matches!(result,ManualExtract::Success{spawned:true,..})&&!client{self.phases[i]=candidate;}
+        result
+    }
+}
 pub fn seal(native:&[u8],racks:&WorldRacks,clock:&WorldClock)->Option<Vec<u8>> {
     if racks.base_seed()!=clock.base_seed{return None;}
     let inner=cps4::seal(native,racks)?;
@@ -164,4 +200,57 @@ mod tests{
         assert!(exhausted.next(seed,Dimension::Final).is_none());assert_eq!(exhausted,old);
         println!("COMPOSTER_WORLD_CPS5_OK dimensions=3 native_exact=1 cps4_exact=1 phase_independent=1 paused_frozen=1 rng_replay=1 wrong_seed_refused=1 ordinary_refused=1 invalid_phase_refused=1");
     }
+    #[cfg(feature="qa-composter-world-actions")]
+    #[test]
+    fn composter_world_actions_native_draw_transactions(){
+        use crate::{composter::{Attempt,PlayerUse,ManualExtract,HopperInput},item::{ITEM_STONE,ITEM_BONE_MEAL}};
+        let seed=0x6743_12;let p=IVec3::new(4,150,4);let items=ItemRegistry::new();
+        let mut worlds=Dimension::ALL.map(|d|World::new_dimension(seed,d));
+        for w in &mut worlds{w.set_block_quiet(p,COMPOSTER);}
+        let mut racks=WorldRacks::new(seed);let mut clock=WorldClock::new(seed);
+        let mut pie=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,8));
+        let mut stone=Some(ItemStack::new(&items,ITEM_STONE,1));
+        let w=&mut worlds[0];
+        assert_eq!(clock.player_use(&mut racks,w,p,&mut stone,&items,false,false),PlayerUse::PassToDefault);
+        assert!(matches!(clock.player_use(&mut racks,w,p,&mut pie,&items,true,false),PlayerUse::Success{raised:None,..}));
+        assert_eq!(pie.unwrap().count,8);assert_eq!(clock.phase(w.dimension).1,0);
+        assert!(matches!(clock.player_use(&mut racks,w,p,&mut pie,&items,false,false),PlayerUse::Success{raised:Some(true),..}));
+        assert_eq!(pie.unwrap().count,7);assert_eq!(clock.phase(w.dimension).1,0);
+        let mut view=HopperInput::default();
+        assert_eq!(clock.hopper_in(&mut racks,w,p,IVec3::new(1,0,0),&mut view,&mut pie,&items),Attempt::Refused);
+        assert_eq!(clock.phase(w.dimension).1,0);
+        assert_eq!(clock.hopper_in(&mut racks,w,p,IVec3::new(0,1,0),&mut view,&mut pie,&items),Attempt::Accepted{raised:true});
+        assert_eq!(clock.phase(w.dimension).1,1);assert_eq!(pie.unwrap().count,6);
+        assert_eq!(clock.hopper_in(&mut racks,w,p,IVec3::new(0,1,0),&mut view,&mut pie,&items),Attempt::Refused);
+        assert_eq!(clock.phase(w.dimension).1,1);
+        for _ in 0..5 {assert!(matches!(clock.player_use(&mut racks,w,p,&mut pie,&items,false,false),PlayerUse::Success{raised:Some(true),..}));}
+        assert_eq!(pie.unwrap().count,1);assert_eq!(clock.phase(w.dimension).1,6);
+        assert!(matches!(clock.player_use(&mut racks,w,p,&mut pie,&items,false,false),PlayerUse::Success{raised:None,..}));
+        assert_eq!(clock.phase(w.dimension).1,6);
+        let mut stream=ChunkStreamer::new(StreamConfig{radius:0,unload_margin:0,load_budget:1});
+        stream.plan(w,ChunkPos::new(0,0),1);
+        for _ in 0..10{clock.advance(&mut racks,w,&stream,0.1,false).unwrap();}
+        assert_eq!(racks.rack(w).unwrap().analog(w,p),Some(8));
+        assert_eq!(clock.phase(Dimension::Infernal).1,0);
+        let data=native(seed,&worlds);let b=seal(&data,&racks,&clock).unwrap();
+        let (_,g,mut r2,mut c2)=open_bytes(&b).unwrap();
+        let mut left=Vec::new();let mut right=Vec::new();
+        assert!(matches!(clock.extract(&mut racks,&worlds[0],p,&items,&mut left,true),ManualExtract::Success{spawned:false,..}));
+        assert!(left.is_empty());assert_eq!(clock.phase(Dimension::Overworld).1,6);
+        assert!(matches!(clock.extract(&mut racks,&worlds[0],p,&items,&mut left,false),ManualExtract::Success{spawned:true,..}));
+        assert!(matches!(c2.extract(&mut r2,&g.world,p,&items,&mut right,false),ManualExtract::Success{spawned:true,..}));
+        assert_eq!(left.len(),1);assert_eq!(right.len(),1);
+        assert_eq!(left[0].stack.item,ITEM_BONE_MEAL);assert_eq!(left[0].pos,right[0].pos);assert_eq!(left[0].vel,right[0].vel);
+        assert_eq!(clock,c2);assert_eq!(clock.phase(Dimension::Overworld).1,11);
+        assert_eq!(c2.extract(&mut r2,&g.world,p,&items,&mut right,false),ManualExtract::Pass);
+        assert_eq!(right.len(),1);assert_eq!(c2.phase(Dimension::Overworld).1,11);
+        let w=&mut worlds[1];let mut pie=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,2));
+        assert!(matches!(clock.player_use(&mut racks,w,p,&mut pie,&items,false,false),PlayerUse::Success{raised:Some(true),..}));
+        clock.phases[1].draws=u64::MAX-8;
+        let old=racks.clone();let old_clock=clock.clone();
+        assert_eq!(clock.player_use(&mut racks,w,p,&mut pie,&items,false,false),PlayerUse::Refused);
+        assert_eq!(racks,old);assert_eq!(clock,old_clock);assert_eq!(pie.unwrap().count,1);
+        println!("COMPOSTER_WORLD_ACTIONS_OK zero_draw_first=1 client_no_draw=1 invalid_no_draw=1 accepted_draws=6 extraction_draws=5 exact_reopen_drop=1 duplicate_refused=1 exhausted_atomic=1 native_dimensions=3");
+    }
+
 }

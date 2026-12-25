@@ -1,0 +1,38 @@
+name: G44 composter native transaction draw QA
+on:
+  push:
+    branches: ['dot/qa-g44-composter-world-actions']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: CPS5 real dimensions and legacy CPS4
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-world-actions --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_WORLD_CPS5_OK dimensions=3 native_exact=1 cps4_exact=1 phase_independent=1 paused_frozen=1 rng_replay=1 wrong_seed_refused=1 ordinary_refused=1 invalid_phase_refused=1','COMPOSTER_WORLD_RACK_CPS4_OK','COMPOSTER_WORLD_STREAM_OK','COMPOSTER_WORLD_ACTIONS_OK','test result: ok. 18 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "world clock $m"}}
+      - name: Compose with prior signed composter QA
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-dual-runtime,qa-composter-world-actions --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_WORLD_CPS5_OK','COMPOSTER_WORLD_RACK_CPS4_OK','COMPOSTER_WORLD_STREAM_OK','COMPOSTER_CPS3_APP_OK','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_CPS3_HOPPER_UI_OK','COMPOSTER_FEEDBACK_APP_OK','COMPOSTER_WORLD_ACTIONS_OK','test result: ok. 35 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "prior composter $m"}}
+      - name: Normal feature off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
