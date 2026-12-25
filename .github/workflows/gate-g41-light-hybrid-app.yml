@@ -98,7 +98,7 @@ jobs:
             $status=$LASTEXITCODE;$off|Write-Output
             $r=@($off -cmatch 'LIGHT_HYBRID_APP_EXACT_OK feature=0.*witness=[0-9a-f]{16}.*insertion_order=1 queue_order=1 save_exact=1 backlog=0 bonito=1 radius=6 shadow=1280 headless=1')
             if($status -ne 0 -or $r.Count -ne 1 -or -not($off -cmatch "LIGHT_HYBRID_APP_MODES closure=$mode direct_sky=$mode") -or ($w[0] -creplace 'feature=1','feature=0') -cne $r[0]){throw "Feature-off native App witness mode $mode"}
-            if(-not($on -cmatch 'LIGHT_HYBRID_APP_TIMING .*veto=0')){Write-Warning "App timing veto in mode $mode: candidate remains isolated"}
+            if(-not($on -cmatch 'LIGHT_HYBRID_APP_TIMING .*veto=0')){Write-Warning "App timing veto in mode ${mode}: candidate remains isolated"}
           }
       - name: Compile exact package feature profile with experimental hybrid selected (no package)
         run: |
