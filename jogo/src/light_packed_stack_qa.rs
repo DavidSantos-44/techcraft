@@ -175,3 +175,106 @@ fn light_hybrid_native_timing(){
     }
     println!("LIGHT_HYBRID_NATIVE_GATE_OK veto={}",u8::from(veto));assert!(!veto,"predeclared hybrid relight gain/regression veto");
 }
+
+// Candidate is test-only, scope-local: no runtime dispatch, TLS, H, closure,
+// cache, production changes or persistence. The only difference is reusing
+// the two tuple Vec allocations during a batch. Same real kernels and LIFO.
+type QueueScratch = (TupleStack,TupleStack);
+fn reuse_queues<F:Fn(IVec3)->(BlockId,u8,u8)>(
+    f:&Fixture,t:&mut Channels,border:F,reset:bool,queues:&mut QueueScratch,
+) {
+    let mut chunk=LightTarget{blocks:f.chunk.blocks(),sky:&mut t.0,block:&mut t.1};
+    let summaries=f.chunk.section_summaries();
+    let (ox,oz)=f.chunk.pos.origin();
+    assert!(queues.0.is_empty()&&queues.1.is_empty());
+    if reset{chunk.sky_light_mut().fill(0);chunk.block_light_mut().fill(0);}
+    let (sky,block)=(&mut queues.0,&mut queues.1);
+    if let Some(ambient)=f.ambient{seed_ambient(&mut chunk,summaries,ambient);}
+    else{
+        #[cfg(feature="qa-light-boundary-closure")]
+        if direct_sky_enabled(){seed_sky_impl::<true>(&mut chunk,summaries,sky);}
+        else{seed_sky(&mut chunk,summaries,sky);}
+        #[cfg(not(feature="qa-light-boundary-closure"))]
+        seed_sky(&mut chunk,summaries,sky);
+    }
+    seed_emissives(&mut chunk,summaries,block);
+    seed_border(&mut chunk,summaries,ox,oz,&border,sky,block);
+    sky.relax(&mut chunk,true);
+    block.relax(&mut chunk,false);
+    assert!(sky.is_empty()&&block.is_empty());
+}
+fn capacity_bytes(q:&QueueScratch)->usize{
+    (q.0.capacity()+q.1.capacity())*std::mem::size_of::<(i32,i32,i32)>()
+}
+#[test]
+fn light_queue_scratch_exact(){
+    let(heavy,low,simple)=fixtures();
+    let(mut old_hash,mut new_hash)=(Digest::new(),Digest::new());
+    let(mut callbacks,mut bytes,mut count)=(0usize,0usize,0usize);
+    let mut global=(0,0,0,0);let mut capacity_veto=false;
+    for (label,cases) in [("heavy",&heavy),("low",&low),("simple",&simple)] {
+        let(mut peak_old,mut peak_new,mut grow_old,mut grow_new)=(0usize,0usize,0usize,0usize);
+        let mut reuse=QueueScratch::default();
+        for round in 0..4 {
+            for f in cases {
+                let(mut a,mut b,mut c)=(channels(0),channels(0),channels(0));
+                let (oa,ob)=(RefCell::new(Vec::new()),RefCell::new(Vec::new()));
+                // Warm nonzero target as well, exercising complete reset.
+                let reset=round!=0;if reset{a.0.fill(0xab);a.1.fill(0xcd);b.0.fill(0xab);b.1.fill(0xcd);c.0.fill(0xab);c.1.fill(0xcd);}
+                kernel::<TupleStack,_>(f,&mut a,|p|{oa.borrow_mut().push(p);sample(p,f.boundary)},reset);
+                let mut fresh=QueueScratch::default();
+                reuse_queues(f,&mut c,|p|sample(p,f.boundary),reset,&mut fresh);
+                grow_old+=usize::from(fresh.0.capacity()>0)+usize::from(fresh.1.capacity()>0);
+                peak_old=peak_old.max(capacity_bytes(&fresh));
+                let before=(reuse.0.capacity(),reuse.1.capacity());
+                reuse_queues(f,&mut b,|p|{ob.borrow_mut().push(p);sample(p,f.boundary)},reset,&mut reuse);
+                grow_new+=usize::from(reuse.0.capacity()>before.0)+usize::from(reuse.1.capacity()>before.1);
+                peak_new=peak_new.max(capacity_bytes(&reuse));
+                assert_eq!(a,c);assert_eq!(a,b);
+                let(oa,ob)=(oa.into_inner(),ob.into_inner());assert_eq!(oa,ob);callbacks+=oa.len();
+                for p in oa{old_hash.point(p);}for p in ob{new_hash.point(p);}
+                old_hash.bytes(&a.0);old_hash.bytes(&a.1);new_hash.bytes(&b.0);new_hash.bytes(&b.1);
+                bytes+=2*CELLS;count+=1;
+            }
+        }
+        assert!(reuse.0.is_empty()&&reuse.1.is_empty());
+        let before_drop=capacity_bytes(&reuse);drop(reuse);
+        println!("QUEUE_SCRATCH_PROFILE cohort={label} units={} fresh_peak_bytes={peak_old} reuse_peak_bytes={peak_new} fresh_growth_calls={grow_old} reuse_growth_calls={grow_new} before_drop={before_drop} after_scope_retained=0 capacity_pass={} exact=1",4*cases.len(),u8::from(peak_new<=peak_old));
+        capacity_veto|=peak_new>peak_old;global.0+=grow_old;global.1+=grow_new;global.2=global.2.max(peak_old);global.3=global.3.max(peak_new);
+    }
+    assert_eq!(old_hash.0,new_hash.0);assert!(callbacks>0);
+    println!("QUEUE_SCRATCH_EXACT_OK units={count} bytes={bytes} callbacks={callbacks} hash={:016x} fresh_growth_calls={} reused_growth_calls={} max_fresh={} max_reuse={} after_scope_retained=0",old_hash.0,global.0,global.1,global.2,global.3);
+    println!("QUEUE_SCRATCH_CAPACITY_GATE veto={}",u8::from(capacity_veto));
+    assert!(!capacity_veto,"fixed capacity veto: reuse peak exceeded fresh");
+}
+fn scratch_batch(cases:&[Fixture],targets:&mut[Channels],repeat:usize)->u128{
+    let start=Instant::now();
+    let mut scratch=QueueScratch::default();
+    for _ in 0..repeat{for(f,t)in cases.iter().zip(&mut *targets){
+        reuse_queues(f,t,|p|sample(p,f.boundary),true,&mut scratch);black_box(&*t);
+    }}
+    drop(scratch);
+    start.elapsed().as_nanos()
+}
+#[test]
+#[ignore="Scope-local allocation diagnostic: CPU only; strict budget veto"]
+fn light_queue_scratch_timing(){
+    let(heavy,low,simple)=fixtures();let mut veto=false;
+    for(label,cases,repeat)in[("heavy",heavy,4),("low",low,32),("simple",simple,4)]{
+        let mut a=(0..cases.len()).map(|_|channels(0)).collect::<Vec<_>>();
+        let mut b=(0..cases.len()).map(|_|channels(0)).collect::<Vec<_>>();
+        batch::<TupleStack>(&cases,&mut a,repeat);scratch_batch(&cases,&mut b,repeat);assert_eq!(a,b);
+        let(mut old,mut new)=(Vec::new(),Vec::new());
+        for i in 0..32{
+            let(ta,tb)=if i%2==0{(batch::<TupleStack>(&cases,&mut a,repeat),scratch_batch(&cases,&mut b,repeat))}
+                    else{let tb=scratch_batch(&cases,&mut b,repeat);(batch::<TupleStack>(&cases,&mut a,repeat),tb)};
+            assert_eq!(a,b);old.push(ta);new.push(tb);
+        }
+        let(a50,a95,b50,b95)=(pct(&mut old,50),pct(&mut old,95),pct(&mut new,50),pct(&mut new,95));
+        let(g50,g95)=(100.0*(a50-b50)/a50,100.0*(a95-b95)/a95);
+        let pass=if label=="heavy"{g50>=8.0&&g95>=-5.0}else{g50>=-5.0&&g95>=-5.0};
+        veto|=!pass;
+        println!("QUEUE_SCRATCH_TIMING cohort={label} fixtures={} pairs=32 per_batch={repeat} old_p50_ms={a50:.5} old_p95_ms={a95:.5} new_p50_ms={b50:.5} new_p95_ms={b95:.5} p50_gain={g50:.2}% p95_gain={g95:.2}% pass={} exact=1",cases.len(),u8::from(pass));
+    }
+    println!("QUEUE_SCRATCH_TIMING_GATE veto={}",u8::from(veto));assert!(!veto,"fixed scratch CPU veto");
+}

@@ -1,0 +1,52 @@
+name: G43 QA scope-local relight queue allocation diagnostic
+on:
+  push:
+    branches: ['dot/qa-g43-light-queue-scratch']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+jobs:
+  exact-and-scratch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Original native engine regression
+        run: |
+          cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib light_packed_native_exact -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Legacy native exact regression'}
+      - name: Exact bytes, callback order, and peak vector capacity gate
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib light_queue_scratch_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'QUEUE_SCRATCH_EXACT_OK .*after_scope_retained=0') -or -not($o -cmatch 'QUEUE_SCRATCH_CAPACITY_GATE veto=0')){throw 'Predeclared exact/capacity veto'}
+      - name: Fixed CPU gate independently reported even if capacity veto
+        if: always()
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib light_queue_scratch_timing -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'QUEUE_SCRATCH_TIMING_GATE veto=0')){throw 'Predeclared CPU veto'}
