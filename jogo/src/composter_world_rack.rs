@@ -16,6 +16,8 @@ const ROOM:&[u8]=b"TECHCRAFT CPS4 QA WORLD ROOM\n";
 pub struct WorldRacks{base_seed:u64,racks:[Rack;3]}
 impl WorldRacks{
     pub fn new(base_seed:u64)->Self{Self{base_seed,racks:Dimension::ALL.map(|d|Rack::for_dimension(base_seed,d))}}
+    #[cfg(feature="qa-composter-world-clock")]
+    pub(crate) fn base_seed(&self)->u64{self.base_seed}
     pub fn rack(&self,w:&World)->Option<&Rack>{let r=&self.racks[w.dimension.id()as usize];r.admitted_world(w).then_some(r)}
     pub(crate) fn rack_mut(&mut self,w:&World)->Option<&mut Rack>{let r=&mut self.racks[w.dimension.id()as usize];r.admitted_world(w).then_some(r)}
     /// Generic native player admission. Only an admitted nonzero server
