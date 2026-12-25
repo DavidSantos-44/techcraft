@@ -204,7 +204,10 @@ fn main() {
             let stc_layers=if jogo_voxel::stonecutter_station_qa::runtime_active(){4}else{0};
             #[cfg(not(feature="qa-stonecutter-runtime"))]
             let stc_layers=0;
-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers,(836+offset) as usize,(837+offset) as u16));
+            // G37: fixed trailing reservations, independent of the Golem adapter.
+            // Masmorra occupies +4..+7; Tridente occupies +8.
+            let reserved_extra=if cfg!(feature="qa-tridente"){9}else if cfg!(feature="qa-masmorra"){8}else{0};
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+stc_layers.max(reserved_extra),(836+offset) as usize,(837+offset) as u16));
             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
             let (prefix,rest)=atlas.split_at(reserved*stride);
             let (tile,suffix)=rest.split_at(stride);
