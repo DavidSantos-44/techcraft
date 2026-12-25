@@ -1762,6 +1762,23 @@ impl Mob {
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
         m.wander_dir=Vec3::new(a[14],0.,a[15]);m.shoot_cooldown=shoot;m
     }
+    #[cfg(feature="qa-hut-cat-native")]
+    pub(crate) fn hut_cat_record(&self)->Option<crate::hut_cat_native::Record>{
+        (self.kind==MobKind::Cat&&self.health>0.).then_some(crate::hut_cat_native::Record{
+            id:self.id,rng:self.rng,home:self.home_center,state:self.state,effects:self.effects,
+            floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
+                self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.aggro_timer,
+                self.wander_dir.x,self.wander_dir.y,self.wander_dir.z],
+        })
+    }
+    #[cfg(feature="qa-hut-cat-native")]
+    pub(crate) fn from_hut_cat_record(r:crate::hut_cat_native::Record)->Self{
+        let a=r.floats;let mut m=Self::new(MobKind::Cat,Vec3::new(a[0],a[1],a[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.home_center=r.home;m.state=r.state;m.effects=r.effects;
+        m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];m.hurt_timer=a[8];m.burn_timer=a[9];
+        m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];m.aggro_timer=a[14];
+        m.wander_dir=Vec3::new(a[15],a[16],a[17]);m
+    }
     pub(crate) fn witch_record(&self)->Option<crate::witch::Record>{
         (self.kind==MobKind::Witch&&self.health>0.).then_some(crate::witch::Record{
             id:self.id,rng:self.rng,runtime:self.witch,effects:self.effects,

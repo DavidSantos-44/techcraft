@@ -1,0 +1,42 @@
+name: Native resident cat lifecycle and mixed save
+on:
+  push:
+    branches: ['dot/qa-hut-cat-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native'
+jobs:
+  cat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: hut-cat-native
+      - name: Actual hut activation, exact body, active and inactive reopens, native old reader
+        run: |
+          export TECHCRAFT_HUT_CAT_WITNESS="$RUNNER_TEMP/hut-cat.dvxl"
+          cargo test --locked --features "$FEATURES" --lib hut_cat_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/hut-cat.log"
+          grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/hut-cat.log"
+          grep -q HCT1_NATIVE_PROFILE_OK "$RUNNER_TEMP/hut-cat.log"
+          grep -q HCT1_HPC1_NATIVE_MIXED_OK "$RUNNER_TEMP/hut-cat.log"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-hut-native --lib hut_cat_old_reader_refuses_actual_native_witness -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib ativacao_nasce_saqueadores_bruxa_e_gato_uma_vez -- --nocapture

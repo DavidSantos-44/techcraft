@@ -11792,6 +11792,12 @@ impl App {
         for dim in &mut self.inactive {
             dim.world.cerco.snapshot(&dim.mobs);
         }
+        #[cfg(feature="qa-hut-cat-native")]
+        if !self.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar gatos residentes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar bruxas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
@@ -12568,6 +12574,8 @@ impl App {
                         state.world.masmorra.restaurar(&mut state.mobs);
                         let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
                         let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
+                        #[cfg(feature="qa-hut-cat-native")]
+                        if !crate::hut_cat_native::restore(&mut state.mobs,&state.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
                         Self::restore_leashes(&mut state.mobs,&mut state.world);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
@@ -12580,9 +12588,9 @@ impl App {
                             state.redstone.revalidate_detector_chunk(&state.world, chunk.pos);
                         }
                         state.redstone.revalidate_loaded_powered_rails(&state.world);
-                        state
+                        Ok::<_,String>(state)
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>,String>>()?;
                 for dimension in Dimension::ALL {
                     if dimension != loaded.dimension
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
@@ -12652,6 +12660,8 @@ impl App {
                 self.world.masmorra.restaurar(&mut self.mobs);
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
+                #[cfg(feature="qa-hut-cat-native")]
+                if !crate::hut_cat_native::restore(&mut self.mobs,&self.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -28018,4 +28028,49 @@ fn lily_pad_boat_actual_hull_contact_breaks_once_and_wall_still_blocks(){
     let p=a.boats.boats()[0].record.pos;assert!(p.z<7.5&&p.z>=5.0+crate::boat::HALF_WIDTH-0.001,"wall collision {p:?}");
     for _ in 0..20{a.update_boats(0.05);}assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
     println!("LILY_PAD_BOAT_APP_OK real_steer=1 pad_contact=1 drop_once=1 remote_pad_unchanged=1 wall_blocks=1");
+}
+
+#[cfg(all(test,feature="qa-hut-cat-native"))]
+#[test]
+fn hut_cat_native_actual_hut_activation_death_and_dimension_reopen(){
+    use crate::{estruturas_menores::{MinorKind,minor_plan},save::PlayerSave};
+    let seed=191u64;
+    let plan=(-5..=5).flat_map(|z|(-5..=5).map(move|x|(x,z)))
+        .find_map(|r|minor_plan(seed,r,MinorKind::WitchHut)).expect("real native swamp hut");
+    let cat_at=plan.mobs.iter().find(|(k,_)|*k==MobKind::Cat).unwrap().1;
+    let root=std::env::temp_dir().join(format!("tc-hut-cat-native-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let mut world=World::new(seed);
+    let center=ChunkPos::from_world(plan.center.x,plan.center.z);
+    world.generate_area(center,2);
+    let feet=Vec3::new(plan.center.x as f32+0.5,plan.center.y as f32+4.,plan.center.z as f32+0.5);
+    let mut survival=crate::survival::SurvivalState::new();survival.mode=GameMode::Creative;
+    let saved=PlayerSave::new(feet,0.,0.,feet,survival);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&saved),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();a.world.generate_area(center,2);a.village_timer=0.;a.update(0.05);
+    let cat=a.mobs.iter_mut().find(|m|m.kind==MobKind::Cat&&m.home_center==Some(plan.center)).expect("actual App activated resident cat");
+    cat.health=7.;let id=cat.id;let expected=cat.hut_cat_record().unwrap();
+    assert!(a.structures.delivered.contains(&cat_at));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();
+    assert_eq!(a.mobs.iter().find(|m|m.id==id).and_then(|m|m.hut_cat_record()),Some(expected));
+    assert!(a.structures.delivered.contains(&cat_at));
+    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    assert!(a.inactive.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap().mobs.iter().any(|m|m.id==id));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.world.dimension,Dimension::Infernal);
+    let inactive=a.inactive.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap();
+    assert_eq!(inactive.mobs.iter().find(|m|m.id==id).and_then(|m|m.hut_cat_record()),Some(expected));
+    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.world.dimension,Dimension::Overworld);
+    assert_eq!(a.mobs.iter().filter(|m|m.id==id).count(),1);
+    let cat=a.mobs.iter_mut().find(|m|m.id==id).unwrap();cat.health=0.;
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();a.world.generate_area(center,2);a.player.pos=feet;a.village_timer=0.;a.update(0.05);
+    assert!(!a.mobs.iter().any(|m|m.id==id));assert!(a.structures.delivered.contains(&cat_at));
+    // This tests the original resident marker. Java's independent cat
+    // population scheduler is not implemented by this archive.
+    println!("HUT_CAT_NATIVE_APP_OK natural_hut=1 actual_activation=1 stable_body=1 active_reopen=1 inactive_reopen=1 death_not_resurrected=1");
 }

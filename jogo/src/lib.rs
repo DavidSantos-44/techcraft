@@ -374,3 +374,6 @@ pub mod lily_pad;
 
 #[cfg(feature="qa-swamp-native")]
 pub mod swamp_native;
+
+#[cfg(feature="qa-hut-cat-native")]
+pub(crate) mod hut_cat_native;
