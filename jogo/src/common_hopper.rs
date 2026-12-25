@@ -123,6 +123,75 @@ fn chest_view_pull(view:crate::storage::ChestView,states:&mut std::collections::
     }
     false
 }
+/// Open top collection candidate. The local project drop body is
+/// 0.25 wide, with its bottom 0.15 below the stored center. No claim
+/// about Java's inner suction shape or blocked special blocks here.
+#[cfg(feature="qa-common-hopper-drops")]
+pub(crate) struct GroundIndex{
+    candidates:std::collections::HashMap<crate::math::IVec3,Vec<usize>>,
+    consumed:Vec<bool>,
+}
+#[cfg(feature="qa-common-hopper-drops")]
+impl GroundIndex{
+    pub(crate) fn new(drops:&[crate::drops::DroppedItem],active:&std::collections::HashSet<crate::math::IVec3>)->Self{
+        use crate::math::IVec3;
+        let mut candidates=std::collections::HashMap::<IVec3,Vec<usize>>::new();
+        for (i,d) in drops.iter().enumerate(){
+            if !crate::drops::ground_state_valid(d.pos,d.vel,d.age,d.pickup_delay){continue;}
+            let min=[d.pos.x-0.125,d.pos.y-0.15,d.pos.z-0.125];
+            let max=[d.pos.x+0.125,d.pos.y+0.10,d.pos.z+0.125];
+            for y in min[1].floor() as i32-1..=max[1].floor() as i32-1{
+                for z in min[2].floor() as i32..=max[2].floor() as i32{
+                    for x in min[0].floor() as i32..=max[0].floor() as i32{
+                        let p=IVec3::new(x,y,z);
+                        if active.contains(&p)&&min[0]<(x+1)as f32&&max[0]>x as f32&&min[1]<(y+2)as f32&&max[1]>(y+1)as f32&&min[2]<(z+1)as f32&&max[2]>z as f32{
+                            candidates.entry(p).or_default().push(i);
+                        }
+                    }
+                }
+            }
+        }
+        Self{candidates,consumed:vec![false;drops.len()]}
+    }
+    /// Called after a normal unlocked, non-cooling tick. A full entity
+    /// can be removed; partial acceptance preserves its identity and
+    /// all movement/age fields. No player pickup delay is consulted.
+    pub(crate) fn collect(&mut self,p:crate::math::IVec3,world:&crate::world::World,
+        node:&mut KineticNodeState,drops:&mut[crate::drops::DroppedItem],items:&ItemRegistry)->u32{
+        use crate::math::IVec3;
+        let above=p+IVec3::new(0,1,0);let id=world.get_block(above);
+        if !world.is_resident(p)||!world.is_resident(above)||!crate::block::is_hopper_block(world.get_block(p))
+            ||(!id.is_air()&&!crate::block::is_water(id))||crate::redstone::power_at(world,p)>0||!node.common_hopper_valid(items){return 0;}
+        let Some(list)=self.candidates.get(&p)else{return 0;};
+        let mut slots=node.common_hopper_slots().unwrap();let mut moved=0;
+        for &i in list{
+            if self.consumed[i]{continue;}
+            let d=&mut drops[i];let mut remaining=d.stack;
+            if !safe_stack(remaining,items){continue;}
+            // Scan each slot once. Merge only into a compatible slot;
+            // the first vacant slot accepts the remaining stack.
+            for slot in &mut slots{
+                if remaining.count==0{break;}
+                match *slot{
+                    None=>{moved+=u32::from(remaining.count);*slot=Some(remaining);remaining.count=0;}
+                    Some(s) if s.can_merge(&remaining,items)=>{
+                        let n=remaining.count.min(items.max_stack(s.item).saturating_sub(s.count));
+                        if n>0{*slot=Some(ItemStack{count:s.count+n,..s});remaining.count-=n;moved+=u32::from(n);}
+                    }
+                    _=>{}
+                }
+            }
+            if remaining.count==0{self.consumed[i]=true;node.hopper_cooldown=8;break;}
+            // Partial movement does not fabricate another ground entity.
+            d.stack=remaining;
+        }
+        if moved>0{assert!(node.replace_common_hopper_slots(slots,items));}
+        moved
+    }
+    pub(crate) fn finish(self,drops:&mut Vec<crate::drops::DroppedItem>){
+        let mut i=0;drops.retain(|_|{let retain=!self.consumed[i];i+=1;retain});
+    }
+}
 #[cfg(feature="qa-common-hopper-chain")]
 pub(crate) struct ChainPeers<'a>{
     pub nodes:&'a mut std::collections::HashMap<crate::math::IVec3,KineticNodeState>,
@@ -495,4 +564,56 @@ fn common_hopper_chest_view_refuses_unloaded_malformed_and_invalid_pair_without_
     states.remove(&r);let chunk=w.remove_chunk(ChunkPos::from_world(r.x,r.z)).unwrap();assert!(chest_view(&w,l,&states,&items).is_none());w.insert_chunk(chunk);
     assert!(chest_view(&w,l,&states,&items).is_some());assert!(!states.contains_key(&r));
     println!("COMMON_HOPPER_CHEST_GUARDS_OK unavailable=2 malformed=1 invalid_other_half=2 no_debit=1 no_lazy_state=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-drops"))]
+#[test]
+fn common_hopper_drops_index_overlap_single_owner_and_blocked_input(){
+    use crate::{block::{AIR,HOPPER,STONE},world::World,math::{IVec3,Vec3},drops::DroppedItem,item::ITEM_SEEDS};
+    use std::collections::HashSet;
+    let a=IVec3::new(5,150,8);let b=a+IVec3::new(1,0,0);let mut w=World::new(73);let items=ItemRegistry::new();
+    for p in [a,b]{w.set_block_quiet(p,HOPPER);w.set_block_quiet(p+IVec3::new(0,1,0),AIR);}
+    let stack=ItemStack::new(&items,ITEM_SEEDS,12);
+    let overlap=DroppedItem::new(stack,Vec3::new(6.,151.15,8.5),Vec3::ZERO);
+    let distant=DroppedItem::new(stack,Vec3::new(9.,151.15,8.5),Vec3::ZERO);
+    let mut drops=vec![overlap,distant];let mut one=KineticNodeState::default();let mut two=KineticNodeState::default();
+    assert!(one.claim_common_hopper(&items)&&two.claim_common_hopper(&items));
+    let mut index=GroundIndex::new(&drops,&HashSet::from([a,b]));assert_eq!(index.candidates[&a],vec![0]);assert_eq!(index.candidates[&b],vec![0]);
+    assert_eq!(index.collect(a,&w,&mut one,&mut drops,&items),12);assert_eq!(index.collect(b,&w,&mut two,&mut drops,&items),0);index.finish(&mut drops);
+    assert_eq!(drops,vec![distant]);assert_eq!(one.common_hopper_slots().unwrap()[0],Some(stack));assert_eq!(two.common_hopper_slots().unwrap(),[None;5]);
+    drops.push(overlap);w.set_block_quiet(b+IVec3::new(0,1,0),STONE);
+    let mut index=GroundIndex::new(&drops,&HashSet::from([b]));assert!(!index.candidates.contains_key(&a));
+    assert_eq!(index.collect(b,&w,&mut two,&mut drops,&items),0);index.finish(&mut drops);assert_eq!(drops,vec![distant,overlap]);
+    println!("COMMON_HOPPER_DROPS_INDEX_OK shared_boundary=1 no_duplicate=1 blocked_top=1 inactive_excluded=1 stable_order=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-drops"))]
+#[test]
+fn common_hopper_drops_index_dense_exact_order_against_scan(){
+    use crate::{math::{IVec3,Vec3},drops::DroppedItem,item::ITEM_SEEDS};
+    use std::collections::HashSet;
+    let items=ItemRegistry::new();let stack=ItemStack::new(&items,ITEM_SEEDS,1);
+    let mut active=HashSet::new();
+    for z in 0..32{for x in 0..16{active.insert(IVec3::new(x,150,z));}}
+    let mut drops=Vec::new();
+    for i in 0..4096{
+        let x=((i*37)%40) as f32-12.;let z=((i*13)%44) as f32-5.;
+        let fx=[0.0,0.125,0.5,0.875][i%4];let fz=[0.125,0.0,0.875,0.5][(i/4)%4];
+        let y=[150.9,151.15,151.9,152.15][(i/16)%4];
+        drops.push(DroppedItem::new(stack,Vec3::new(x+fx,y,z+fz),Vec3::ZERO));
+    }
+    let ground=GroundIndex::new(&drops,&active);
+    let mut matches=0usize;
+    for p in &active{
+        let expected=drops.iter().enumerate().filter_map(|(i,d)|{
+            let x=p.x as f32;let y=p.y as f32;let z=p.z as f32;
+            (d.pos.x-0.125<x+1.&&d.pos.x+0.125>x&&d.pos.y-0.15<y+2.&&d.pos.y+0.10>y+1.&&d.pos.z-0.125<z+1.&&d.pos.z+0.125>z).then_some(i)
+        }).collect::<Vec<_>>();
+        let found=ground.candidates.get(p).map(Vec::as_slice).unwrap_or(&[]);
+        assert_eq!(found,expected.as_slice());matches+=found.len();
+    }
+    let naive=active.len()*drops.len();
+    let bound=8*drops.len();
+    assert!(matches>100&&naive>=64*bound);
+    println!("COMMON_HOPPER_DROPS_INDEX_DENSE_OK hoppers={} drops={} exact_matches={} exhaustive_checks={} spatial_probe_upper_bound={} candidate_order=1",active.len(),drops.len(),matches,naive,bound);
 }

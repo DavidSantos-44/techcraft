@@ -80,6 +80,20 @@ impl App{
         #[cfg(not(feature="qa-common-hopper-chest"))]
         {false}
     }
+    #[cfg(feature="qa-common-hopper-drops")]
+    pub(super) fn common_hopper_new_down_eligible(&self,p:IVec3)->bool{
+        // This is only for a newly placed block. Never convert an old
+        // isolated one-slot node simply because a drop passes over it.
+        if self.shulker_session.is_some(){return false;}
+        #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
+        if self.world.qa_composter.is_some(){return false;}
+        [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].into_iter().all(|q|{
+            if !self.world.is_resident(q){return false;}
+            let id=self.world.get_block(q);
+            (!crate::block::is_kinetic_block(id)||crate::block::is_hopper_block(id))&&!crate::block::is_machine(id)
+                &&!crate::block::is_digital_device(id)&&crate::block::conduit_tier(id).is_none()
+        })
+    }
     #[cfg(feature="qa-common-hopper-runtime")]
     fn tick_common_composter_hoppers(&mut self){
         use crate::block::{is_hopper_block,COMPOSTER};
@@ -140,6 +154,8 @@ impl App{
             (active,HashSet::new())
         };
         positions.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        #[cfg(feature="qa-common-hopper-drops")]
+        let mut ground=(!self.drops.is_empty()&&!active.is_empty()).then(||crate::common_hopper::GroundIndex::new(&self.drops,&active));
         for p in positions{
             let above=p+IVec3::new(0,1,0);
             #[cfg(not(feature="qa-common-hopper-oriented-app"))]
@@ -175,6 +191,13 @@ impl App{
                 self.tech.kinetic.nodes.insert(p,node);ticked.insert(p);result
             };
             let Some(result)=result else{continue;};
+            #[cfg(feature="qa-common-hopper-drops")]
+            if !result.powered&&!result.cooling&&!result.pulled{
+                if let Some(ground)=ground.as_mut(){
+                    let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+                    if ground.collect(p,&self.world,node,&mut self.drops,&self.items)>0{self.redstone.notify_chest_inventory(&self.world,p);}
+                }
+            }
             if result.pushed||result.pulled{self.redstone.notify_chest_inventory(&self.world,p);}
             if result.pushed{self.redstone.notify_chest_inventory(&self.world,below);}
             if result.pulled{self.redstone.notify_chest_inventory(&self.world,above);}
@@ -184,6 +207,8 @@ impl App{
             }
             if result.reset_composter{self.redstone.notify_furnace_inventory(&self.world,above);self.queue_affected(above);}
         }
+        #[cfg(feature="qa-common-hopper-drops")]
+        if let Some(ground)=ground{ground.finish(&mut self.drops);}
     }
 }
 
@@ -458,4 +483,49 @@ fn common_hopper_chest_actual_app_real_double_order_and_lazy_single(){
     assert_eq!(a.chests[&l(149)].slots[..26].iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),26*64);
     assert!(a.save_game());drop(a);let a=open();assert_eq!(a.chests[&r(149)].slots[1].unwrap().count,6);assert_eq!(a.chests[&bottom].slots[0].unwrap().count,2);
     println!("COMMON_HOPPER_CHEST_ACTUAL_OK cross_chunk_double=2 canonical_order=1 earlier_empty=1 closed_lid_ignored=1 lazy_single=1 native_auto_claim=2 two_reopens=2 total_preserved=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-drops"))]
+#[test]
+fn common_hopper_drops_actual_app_fresh_down_partial_lock_and_reopen(){
+    use crate::{block::{AIR,HOPPER,LEVER_ON,LEVER_OFF},item::{ITEM_HOPPER,ITEM_SEEDS,ITEM_COAL,ITEM_STONE},math::Vec3,save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-native-hopper-ground-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(5,150,8);let mut w=World::new(73);
+    for x in 1..=13{for z in 2..=13{for y in 149..=154{w.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    let items=ItemRegistry::new();let mut sv=crate::survival::SurvivalState::new();sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_HOPPER,1));
+    let spawn=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    std::fs::write(&path,save::game_to_bytes(&w,Some(&player),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
+    let mut a=open();let d=Vec3::new(5.5,149.9,8.5)-a.player.eye();
+    a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    let hit=raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap();assert_eq!(hit.place_pos(),p);
+    a.use_right(true);assert_eq!(a.world.get_block(p),HOPPER);assert!(a.tech.kinetic.nodes[&p].common_hopper_valid(&items));assert_eq!(a.survival.inventory.count_item(ITEM_HOPPER),0);
+    let at=Vec3::new(5.5,151.15,8.5);
+    let mut first_drop=DroppedItem::new(ItemStack::new(&items,ITEM_SEEDS,20),at,Vec3::ZERO);first_drop.pickup_delay=1.4;
+    a.drops.push(first_drop);a.drops.push(DroppedItem::new(ItemStack::new(&items,ITEM_COAL,7),Vec3::new(7.5,150.15,8.5),Vec3::ZERO));
+    let lever=p+IVec3::new(1,0,0);a.world.set_block_quiet(lever,LEVER_ON);
+    a.player.pos=Vec3::new(10.5,150.,5.5);
+    for _ in 0..4{a.update(0.05);}
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_SEEDS).count(),1);assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap(),[None;5]);
+    a.world.set_block_quiet(lever,LEVER_OFF);a.update(0.05);
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[0],Some(ItemStack::new(&items,ITEM_SEEDS,20)));assert!(!a.drops.iter().any(|d|d.stack.item==ITEM_SEEDS));
+    assert!(a.drops.iter().any(|d|d.stack.item==ITEM_COAL&&d.stack.count==7));assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,8);
+    // Partial stack fit: existing metadata and entity state are retained.
+    let mut slots=[Some(ItemStack::new(&items,ITEM_STONE,64));5];slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,60));
+    let node=a.tech.kinetic.nodes.get_mut(&p).unwrap();assert!(node.replace_common_hopper_slots(slots,&items));node.hopper_cooldown=0;
+    let mut partial=DroppedItem::new(ItemStack::new(&items,ITEM_SEEDS,10),at,Vec3::new(0.1,0.2,0.3));partial.age=40.;partial.pickup_delay=0.8;a.drops.push(partial);
+    a.tick_common_composter_hoppers();let expected=DroppedItem{stack:ItemStack{count:6,..partial.stack},..partial};
+    assert_eq!(a.drops.iter().find(|d|d.stack.item==ITEM_SEEDS),Some(&expected));
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[0].unwrap().count,64);
+    assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,0);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();
+    assert_eq!(a.drops.iter().find(|d|d.stack.item==ITEM_SEEDS),Some(&expected));
+    let node=a.tech.kinetic.nodes.get_mut(&p).unwrap();let mut slots=node.common_hopper_slots().unwrap();slots[4]=None;assert!(node.replace_common_hopper_slots(slots,&items));
+    a.tick_common_composter_hoppers();assert!(!a.drops.iter().any(|d|d.stack.item==ITEM_SEEDS));
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4],Some(ItemStack::new(&items,ITEM_SEEDS,6)));
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[4].unwrap().count,6);assert!(a.drops.iter().any(|d|d.stack.item==ITEM_COAL&&d.stack.count==7));
+    println!("COMMON_HOPPER_DROPS_APP_OK fresh_down_click=1 lock=1 delayed_stack=20 partial=4 remain=6 metadata_exact=1 neighbor_unchanged=1 two_reopens=2 no_duplicate=1");
 }

@@ -7885,8 +7885,11 @@ impl App {
                     block
                 };
                 #[cfg(feature="qa-common-hopper-oriented-app")]
-                if crate::block::is_hopper_block(placed)&&placed!=crate::block::HOPPER
-                    &&(self.tech.kinetic.nodes.contains_key(&pos)||!self.world.is_resident(pos)){return;}
+                let native_hopper_placement=crate::block::is_hopper_block(placed)&&placed!=crate::block::HOPPER;
+                #[cfg(feature="qa-common-hopper-drops")]
+                let native_hopper_placement=native_hopper_placement||(placed==crate::block::HOPPER&&self.common_hopper_new_down_eligible(pos));
+                #[cfg(feature="qa-common-hopper-oriented-app")]
+                if native_hopper_placement&&(self.tech.kinetic.nodes.contains_key(&pos)||!self.world.is_resident(pos)){return;}
                 if solid_at(self, pos, placed) {
                     return;
                 }
@@ -8071,7 +8074,7 @@ impl App {
                     if is_kinetic_block(placed) {
                         self.tech.ensure_kinetic(pos);
                         #[cfg(feature="qa-common-hopper-oriented-app")]
-                        if crate::block::is_hopper_block(placed)&&placed!=crate::block::HOPPER{
+                        if native_hopper_placement{
                             assert!(self.tech.kinetic.nodes.get_mut(&pos).unwrap().claim_common_hopper(&self.items));
                         }
                     }
