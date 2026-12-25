@@ -208,6 +208,14 @@ pub fn stronghold_placements(base_seed: u64, center: IVec3) -> Vec<(IVec3, Block
     for (x, z) in [(-6, -6), (6, -6), (-6, 6), (6, 6)] {
         put(x, 4, z, GLOWSTONE);
     }
+    #[cfg(feature="qa-masmorra")]
+    {
+        let (gerador,infestadas)=fortaleza::pontos_peixe_prata(center);
+        put(gerador.x-center.x,gerador.y-center.y,gerador.z-center.z,crate::masmorra::GERADOR);
+        for p in infestadas{
+            put(p.x-center.x,p.y-center.y,p.z-center.z,crate::masmorra::infestada(2));
+        }
+    }
     out
 }
 

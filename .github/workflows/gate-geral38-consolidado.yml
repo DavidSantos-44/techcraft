@@ -1,0 +1,54 @@
+name: Geral 38 consolidação — observador e fortaleza
+on:
+  push:
+    branches: ['dot/previa-geral-38-consolidacao']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Testes combinados (perfil de render; fixture de música ausente não faz parte destes testes)
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'Perfil G37 R1 ausente'}
+          $features=($line -replace '^  FEATURES: ','') -split ','
+          if($features -cnotcontains 'experimental-jukebox-audio'){throw 'Perfil de origem incorreto'}
+          $testFeatures=($features|Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          $cases=@('observer_','masmorra','stronghold','sheep_color_app_dye_shear_regrow_reopen_death','perola_e_retorno_no_mundo_normal_sem_qa','elytra_equips_empty_chest_slot_not_inventory_and_preserves_wear_in_save','phantom_natural_salva_bando_ferido_e_saque_apos_trocar_dimensao')
+          foreach($case in $cases){
+            $rows=@(cargo test --locked --lib --features $testFeatures $case -- --nocapture 2>&1)
+            $code=$LASTEXITCODE
+            $rows|Write-Output
+            if($code -ne 0 -or -not(($rows -join "`n") -match 'test result: ok\. [1-9][0-9]* passed; 0 failed')){throw "Falhou: $case"}
+          }
+          Write-Output 'G38_COMBINED_GATE_OK observer=1 masmorra=1 stronghold=1 approvals=4'
+      - name: Sem feature masmorra — footprint e avanço legados
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $cases=@('stronghold_piece_membership_exact_generated_footprint','advancement_stronghold_location_real_generated_app_and_reopen')
+          foreach($case in $cases){
+            $rows=@(cargo test --locked --lib --features render $case -- --nocapture 2>&1)
+            $code=$LASTEXITCODE
+            $rows|Write-Output
+            if($code -ne 0 -or -not(($rows -join "`n") -match 'test result: ok\. [1-9][0-9]* passed; 0 failed')){throw "Falhou sem a feature: $case"}
+          }

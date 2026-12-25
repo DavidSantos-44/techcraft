@@ -187,7 +187,7 @@ pub fn gerar(seed: u64, ch: &mut Chunk) -> Option<Sala> {
             (-s.raio..=s.raio).any(|a| {
                 (-s.raio..=s.raio).any(|b| {
                     let id = ch.get(8 + a, h, 8 + b);
-                    is_chest(id) || is_fluid(id) || id == BEDROCK
+                    is_chest(id) || is_fluid(id) || id == BEDROCK || id == GERADOR || infestacao(id).is_some()
                 })
             })
         }) {
@@ -200,22 +200,28 @@ pub fn gerar(seed: u64, ch: &mut Chunk) -> Option<Sala> {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gerador {
-    pub tipo: MobKind,
+    pub tipo: TipoGerador,
     pub espera: u16,
     pub onda: u32,
 }
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum TipoGerador{Mob(MobKind),PeixePrata}
 impl Gerador {
     pub fn novo(tipo: MobKind) -> Self {
         Self {
-            tipo,
+            tipo:TipoGerador::Mob(tipo),
             espera: 8,
             onda: 0,
         }
     }
-    pub fn ativo(w: &World, p: P, jogador: Vec3) -> bool {
+    fn prata()->Self{
+        Self{tipo:TipoGerador::PeixePrata,espera:8,onda:0}
+    }
+    pub fn ativo(&self,w: &World, p: P, jogador: Vec3) -> bool {
         if (centro(p) - jogador).length() > 16. || w.get_block(p) != GERADOR {
             return false;
         }
+        if self.tipo==TipoGerador::PeixePrata{return true;}
         let (a, b) = w.get_light(p);
         a.max(b) < 8
     }
@@ -227,7 +233,8 @@ impl Gerador {
         mobs: &mut Vec<Mob>,
         orcamento: usize,
     ) -> usize {
-        if orcamento == 0 || !Self::ativo(w, p, jogador) {
+        let TipoGerador::Mob(tipo)=self.tipo else{return 0;};
+        if orcamento == 0 || !self.ativo(w, p, jogador) {
             return 0;
         }
         if self.espera > 0 {
@@ -272,7 +279,7 @@ impl Gerador {
             if a.max(b) >= 8 {
                 continue;
             }
-            let m = Mob::new(self.tipo, pos, h.wrapping_add(2 * j as u64) | 1);
+            let m = Mob::new(tipo, pos, h.wrapping_add(2 * j as u64) | 1);
             let bb = m.aabb();
             let lo = bb.min.block_pos();
             let hi = bb.max.block_pos();
@@ -293,24 +300,76 @@ impl Gerador {
         }
         criados
     }
+    // Reuse the same native spawner scheduler and the existing Peixe carrier.
+    // Ordinary dungeon path stays byte-for-byte unchanged (MSR1 types 0..3).
+    fn passo_prata(&mut self,w:&World,p:P,jogador:Vec3,peixes:&mut Vec<Peixe>,mobs:&[Mob],orcamento:usize)->usize{
+        if orcamento==0||!self.ativo(w,p,jogador){return 0;}
+        if self.espera>0{self.espera-=1;return 0;}
+        self.espera=8;
+        let c=centro(p);
+        let perto=peixes.iter().filter(|g|g.vida>0.&&(g.pos.x-c.x).abs()<=4.5&&(g.pos.y-c.y).abs()<=4.5&&(g.pos.z-c.z).abs()<=4.5).count().min(6);
+        let limite=(6-perto).min(orcamento).min(4).min(MAX_PEIXES.saturating_sub(peixes.len()));
+        if limite==0{return 0;}
+        let h=hash_region(w.seed,(p.x,p.z),((p.y as u64)<<32)|self.onda as u64);
+        let pontos=[(-2,0),(2,0),(0,2),(0,-2),(-1,2),(1,-2),(2,1),(-2,-1)];
+        let mut criados=0;
+        for j in 0..4{
+            if criados==limite{break;}
+            let (x,z)=pontos[((h as usize&7)+j)&7];
+            let q=p+P::new(x,0,z);
+            let pos=centro(q);
+            if !w.is_resident(q)||(pos-jogador).length()<1.5||w.get_block(q)!=AIR{continue;}
+            let apoio=w.get_block(q+P::new(0,-1,0));
+            if !w.is_solid(q+P::new(0,-1,0)){continue;}
+            let (a,b)=w.get_light(q);
+            // Native stone floor of this portal is not disabled by its own
+            // glowstone/lava. Other floors keep the light eligibility check.
+            let pedra=matches!(apoio,STONE|COBBLESTONE|STONE_BRICKS)||infestacao(apoio).is_some()
+                ||apoio==crate::endgame::fortaleza::MUSGOSO||apoio==crate::endgame::fortaleza::RACHADO;
+            if !pedra&&a.max(b)>11{continue;}
+            let g=Peixe{pos,vida:8.,pausa:0,ocioso:0};
+            if peixes.iter().any(|v|g.caixa().intersects(v.caixa()))||mobs.iter().any(|v|g.caixa().intersects(v.aabb())){continue;}
+            peixes.push(g);criados+=1;
+        }
+        if criados>0{self.onda=self.onda.wrapping_add(1);self.espera=40+(h%81)as u16;}
+        criados
+    }
 }
 #[derive(Default)]
 pub struct Estado {
     pub(crate) perfil: bool,
     pub geradores: BTreeMap<(i32, i32, i32), Gerador>,
     salas: HashMap<ChunkPos, P>,
+    // Indexed only on chunk insertion. Naturally generated portal spawners
+    // carry the same block ID, never borrow the dungeon loot table.
+    portais: HashMap<ChunkPos,P>,
     pub peixes: Vec<Peixe>,
     pub tempo: f32,
     pub(crate) registros: Vec<(u8, crate::cave_spider::Record, f32)>,
+}
+/// A type-4 MSR1 record is meaningful only at the original stronghold
+/// portal's declared spawner position, including when its chunk is unloaded.
+pub(crate) fn portal_pos(seed:u64,p:P)->bool{
+    let (x,z)=cp(p).origin();
+    crate::endgame::fortaleza::proximos(seed,x,z).any(|c|crate::endgame::fortaleza::pontos_peixe_prata(c).0==p)
 }
 fn k(p: P) -> (i32, i32, i32) {
     (p.x, p.z, p.y)
 }
 impl Estado {
-    pub fn indexar(&mut self, ch: &Chunk) {
+    pub fn indexar(&mut self, seed:u64,ch: &Chunk) {
         let (x, z) = ch.pos.origin();
+        self.portais.remove(&ch.pos);
+        self.salas.remove(&ch.pos);
+        for c in crate::endgame::fortaleza::proximos(seed,x,z){
+            let (p,_)=crate::endgame::fortaleza::pontos_peixe_prata(c);
+            if cp(p)==ch.pos&&ch.get(p.x-x,p.y,p.z-z)==GERADOR{
+                self.perfil=true;
+                self.portais.insert(ch.pos,p);
+            }
+        }
         for y in 24..110 {
-            if ch.get(8, y, 8) == GERADOR {
+            if ch.get(8, y, 8) == GERADOR&&self.portais.get(&ch.pos)!=Some(&P::new(x+8,y,z+8)) {
                 self.perfil = true;
                 self.salas.insert(ch.pos, P::new(x + 8, y, z + 8));
                 break;
@@ -357,6 +416,11 @@ impl Estado {
         let c = cp(jogador.block_pos());
         for a in -1..=1 {
             for b in -1..=1 {
+                if let Some(&p)=self.portais.get(&c.offset(a,b)){
+                    if w.is_resident(p)&&(centro(p)-jogador).length()<=24.&&w.get_block(p)==GERADOR{
+                        self.geradores.entry(k(p)).or_insert_with(Gerador::prata);
+                    }
+                }
                 let Some(&p) = self.salas.get(&c.offset(a, b)) else {
                     continue;
                 };
@@ -405,7 +469,10 @@ impl Estado {
                 .range_mut((x, q.z - 16, i32::MIN)..=(x, q.z + 16, i32::MAX))
             {
                 if (q.y - y).abs() <= 16 {
-                    n += g.passo(w, P::new(x, y, z), jogador, mobs, 4 - n);
+                    let p=P::new(x,y,z);
+                    n+=if g.tipo==TipoGerador::PeixePrata{
+                        g.passo_prata(w,p,jogador,&mut self.peixes,mobs,4-n)
+                    }else{g.passo(w,p,jogador,mobs,4-n)};
                 }
                 if n == 4 {
                     return n;
@@ -576,4 +643,21 @@ impl Estado {
         }
         (dano, edits)
     }
+}
+
+#[test]
+fn stronghold_silverfish_codec_reject_bad_position(){
+    let mut w=World::new(7);
+    w.masmorra.geradores.insert((8,8,56),Gerador::prata());
+    let bytes=crate::save::game_to_bytes(&w,None,&HashMap::new());
+    assert!(crate::save::game_from_bytes(&bytes).is_err(),"type 4 cannot claim arbitrary spawner");
+    w.masmorra.geradores.clear();
+    for (i,tipo) in TIPOS.into_iter().enumerate(){
+        w.masmorra.geradores.insert((8+i as i32,8,56),Gerador::novo(tipo));
+    }
+    let bytes=crate::save::game_to_bytes(&w,None,&HashMap::new());
+    let loaded=crate::save::game_from_bytes(&bytes).unwrap();
+    assert_eq!(loaded.world.masmorra.geradores,w.masmorra.geradores);
+    assert_eq!(crate::save::game_to_bytes(&loaded.world,None,&HashMap::new()),bytes);
+    println!("STRONGHOLD_PRATA_CODEC_OK invalid_type4_position=1 legacy_types=4 legacy_roundtrip_exact=1");
 }

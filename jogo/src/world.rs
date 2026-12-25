@@ -1540,7 +1540,7 @@ impl World {
     }
 
     fn replace_observer_chunk(&mut self,chunk:&Chunk){
-        #[cfg(feature="qa-masmorra")] self.masmorra.indexar(chunk);
+        #[cfg(feature="qa-masmorra")] if self.dimension==Dimension::Overworld{self.masmorra.indexar(self.seed,chunk);}
         self.condutores.indexar_chunk(chunk,self.chunks.get(&chunk.pos));
         if let Some(old)=self.chunks.get(&chunk.pos){
             if !self.observers.is_empty(){
