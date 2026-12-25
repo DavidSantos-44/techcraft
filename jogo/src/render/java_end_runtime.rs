@@ -162,6 +162,46 @@ impl App{
             Err(e)=>{self.java_end_error(e);None}
         }
     }
+    #[cfg(feature="qa-end-panorama")]
+    pub(super) fn java_city_panorama(&mut self){
+        if crate::launch_root::authenticated_java_end_scope().is_none()||!self.survival.mode.is_creative(){return;}
+        let Some(session)=self.java_session()else{return;};
+        let center=ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
+        let result=(||->Result<(Vec3,Vec3,usize),String>{
+            let (_,plan)=session.resolver().locate_city(center,true).map_err(|e|format!("{e:?}"))?;
+            let (lo,hi,count)=plan.java_scenic_bounds().ok_or("Cidade sem geometria")?;
+            let target=Vec3::new((lo.x+hi.x+1)as f32*0.5,(lo.y+hi.y+1)as f32*0.5,(lo.z+hi.z+1)as f32*0.5);
+            let span=Vec3::new((hi.x-lo.x+1)as f32,(hi.y-lo.y+1)as f32,(hi.z-lo.z+1)as f32);
+            let far=self.effective_stream_radius()as f32*16.;
+            let distance=(span.x.hypot(span.z)*0.85+span.y*0.35).clamp(36.,far*0.72);
+            let ship=plan.java_frame_probe().ok_or("Navio ausente")?.at;
+            let side=Vec3::new(ship.x as f32-target.x,0.,ship.z as f32-target.z);
+            let side=if side.length()>0.01{side.normalized()}else{Vec3::new(1.,0.,0.)};
+            let angle=std::f32::consts::FRAC_PI_4;
+            for i in 0..8{
+                let a=angle*i as f32;let(c,s)=(a.cos(),a.sin());
+                let d=Vec3::new(side.x*c-side.z*s,0.,side.x*s+side.z*c);
+                let eye=target+d*distance+Vec3::new(0.,(span.y*0.35+6.).clamp(12.,45.),0.);
+                let feet=eye-Vec3::new(0.,1.62,0.);
+                let cell=IVec3::new(feet.x.floor()as i32,feet.y.floor()as i32,feet.z.floor()as i32);
+                if !(1..crate::chunk::WORLD_HEIGHT-2).contains(&cell.y){continue;}
+                let at=ChunkPos::from_world(cell.x,cell.z);
+                session.ensure(&mut self.world,&mut self.endgame,at).map_err(|e|format!("{e:?}"))?;
+                if self.world.get_block(cell).is_air()&&self.world.get_block(cell+IVec3::new(0,1,0)).is_air(){return Ok((feet,target,count));}
+            }
+            Err("Nenhum ponto panorâmico desobstruído".into())
+        })();
+        match result{
+            Ok((feet,target,count))=>{
+                self.detach_vehicle();self.swim_audio.reset();self.player.pos=feet;self.player.flying=true;self.player.vel=Vec3::ZERO;
+                self.player.knockback=Vec3::ZERO;self.player.gliding=false;self.player.rocket_timer=0.;self.fall_peak_y=feet.y;
+                let d=target-self.player.eye();self.player.yaw=(-d.x).atan2(-d.z);self.player.pitch=d.y.atan2(d.x.hypot(d.z));
+                self.reset_streaming_around_player();self.java_gateway_cleanup(ChunkPos::from_world(feet.x.floor()as i32,feet.z.floor()as i32));
+                println!("END_CITY_PANORAMA native_structure_cells={count} creative_only=1");
+            }
+            Err(e)=>crate::diag::warn(&format!("Panorama do End: {e}")),
+        }
+    }
     pub(super) fn java_gateway_arrival(&mut self,at:IVec3)->Option<Vec3>{
         let session=self.java_session()?;
         match session.travel_gateway(&mut self.world,&mut self.endgame,at){

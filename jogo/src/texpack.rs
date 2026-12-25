@@ -4483,8 +4483,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 
-/// Pacote global, descoberto e carregado na primeira chamada
-/// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
+/// Explicit local environment sheet only; no network or synthesized
+/// Mojang resource. The renderer will keep its previous clear color if
+/// the source is absent, malformed or exceeds the bounded texture cap.
+#[cfg(feature="qa-end-local-sky")]
+pub(crate) fn local_end_sky(path:&Path)->Option<Image>{
+    let source=Source::open(path).ok()?;
+    let raw=source.read_exact_capped(&texture_rel("environment/end_sky"),2*1024*1024)?;
+    let im=decode_png_capped(&raw,512,2*1024*1024).ok()?;
+    (im.width==im.height&&(16..=512).contains(&im.width)&&im.rgba.len()==(im.width*im.height*4)as usize).then_some(im)
+}
+
+/// Pacote global, descoberto e carregado na primeira chamada, com resumo único.
 pub fn global() -> Option<&'static TexturePack> {
     #[cfg(feature="qa-composter-runtime")]
     if let Some(pack)=crate::composter_runtime::pack(){return Some(pack);}
@@ -5432,6 +5442,21 @@ pub(crate) mod end_portal_starfield_tests {
         chunk(&mut out, b"IDAT", &idat);
         chunk(&mut out, b"IEND", &[]);
         out
+    }
+
+    #[cfg(feature="qa-end-local-sky")]
+    #[test]
+    fn end_sky_local_sheet_native_only_missing_or_invalid_refused(){
+        let dir=std::env::temp_dir().join(format!("tc-end-sky-local-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(dir.clone());
+        let path=dir.join(texture_rel("environment/end_sky"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(local_end_sky(&dir).is_none());
+        let image=Image{width:16,height:16,rgba:[101,23,89,255].repeat(256)};
+        let raw=png_bytes(&image);std::fs::write(&path,&raw).unwrap();assert_eq!(local_end_sky(&dir),Some(image));
+        assert_eq!(std::fs::read(&path).unwrap(),raw);
+        std::fs::write(&path,png_bytes(&Image{width:16,height:8,rgba:[0,0,0,255].repeat(128)})).unwrap();assert!(local_end_sky(&dir).is_none());
+        std::fs::write(&path,b"invalid PNG").unwrap();assert!(local_end_sky(&dir).is_none());
+        println!("END_SKY_LOCAL_SHEET_OK exact_texels=256 no_write=1 missing_refused=1 nonsquare_refused=1 invalid_refused=1");
     }
 
     // Synthetic opaque colors and independently specified boxes exercise

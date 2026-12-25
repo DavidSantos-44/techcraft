@@ -189,6 +189,8 @@ pub use shell_ui::{recovery_room_prepare,recovery_process_proof,recovery_echo_ro
 mod qa_end_native;
 #[cfg(feature="qa-end-java-runtime")]
 mod java_end_runtime;
+#[cfg(feature="qa-end-local-sky")]
+mod end_sky;
 mod shulker_box_ui;
 mod dispenser_ui;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -806,6 +808,8 @@ struct Gfx {
     sky_pipeline: wgpu::RenderPipeline,
     sky_uniform_buffer: wgpu::Buffer,
     sky_bind_group: wgpu::BindGroup,
+    #[cfg(feature="qa-end-local-sky")]
+    end_sky:Option<end_sky::EndSky>,
     /// Mão/item em primeira pessoa (viewmodel), refeito por frame.
     viewmodel_buffer: wgpu::Buffer,
     uniform_buffer: wgpu::Buffer,
@@ -1083,6 +1087,8 @@ impl Gfx {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(feature="qa-end-local-sky")]
+        let end_sky=end_sky::EndSky::from_local(&device,&queue,format,&sky_uniform_buffer);
         let sky_bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ceu-layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -1741,6 +1747,8 @@ impl Gfx {
             sky_pipeline,
             sky_uniform_buffer,
             sky_bind_group,
+            #[cfg(feature="qa-end-local-sky")]
+            end_sky,
             viewmodel_buffer,
             uniform_buffer,
             shadow_uniform_buffer,
@@ -2284,11 +2292,19 @@ impl Gfx {
             // há mundo) e antes dos translúcidos, para a água/vidro
             // misturarem por cima do céu. O fbm das nuvens só roda nos
             // pixels de céu visível, não na tela inteira.
-            if sky_uniforms.is_some() {
-                pass.set_pipeline(&self.sky_pipeline);
-                pass.set_bind_group(0, &self.sky_bind_group, &[]);
-                pass.draw(0..3, 0..1);
-                pass.set_bind_group(0, &self.bind_group, &[]);
+            if let Some(sky)=sky_uniforms {
+                #[cfg(feature="qa-end-local-sky")]
+                if sky.sun_dir[3]<0. {
+                    if let Some(end)=&self.end_sky{end.draw(&mut pass);pass.set_bind_group(0,&self.bind_group,&[]);}
+                }else{
+                    pass.set_pipeline(&self.sky_pipeline);pass.set_bind_group(0,&self.sky_bind_group,&[]);
+                    pass.draw(0..3,0..1);pass.set_bind_group(0,&self.bind_group,&[]);
+                }
+                #[cfg(not(feature="qa-end-local-sky"))]
+                {
+                    let _=sky;pass.set_pipeline(&self.sky_pipeline);pass.set_bind_group(0,&self.sky_bind_group,&[]);
+                    pass.draw(0..3,0..1);pass.set_bind_group(0,&self.bind_group,&[]);
+                }
             }
 
             // 2) Translúcidos por seção, do mais longe para o mais perto
@@ -17407,6 +17423,8 @@ impl ApplicationHandler for App {
                                 KeyCode::F7 if !event.repeat => self.qa_end_native_key(),
                                 #[cfg(feature="qa-end-small-islands")]
                                 KeyCode::F8 if !event.repeat && self.java_end_active()=>{self.java_locate_small_island();},
+                                #[cfg(feature="qa-end-panorama")]
+                                KeyCode::F10 if !event.repeat&&self.java_end_active()=>self.java_city_panorama(),
                                 KeyCode::F9 => self.load_save(),
                                 KeyCode::Digit1 => self.select_hotbar(0),
                                 KeyCode::Digit2 => self.select_hotbar(1),
@@ -18519,6 +18537,13 @@ impl ApplicationHandler for App {
                     } else {
                         None
                     };
+                    #[cfg(feature="qa-end-local-sky")]
+                    let sky_uniforms=if self.java_end_active()&&!underwater&&self.gfx.as_ref().is_some_and(|g|g.end_sky.is_some()){
+                        let forward=look_dir.normalized();let right=forward.cross(Vec3::new(0.,1.,0.)).normalized();let up=right.cross(forward);
+                        let mut u=SkyUniforms::zeroed();u.cam_right=[right.x,right.y,right.z,aspect];
+                        u.cam_up=[up.x,up.y,up.z,(self.settings.fov_deg.to_radians()/2.).tan()];u.cam_forward=[forward.x,forward.y,forward.z,0.];
+                        u.sun_dir[3]=-2.;Some(u)
+                    }else{sky_uniforms};
                     // Mão/item em primeira pessoa (só jogando, sem UI).
                     let (viewmodel_verts, viewmodel_uniforms) =
                         if self.screen == ShellScreen::Playing && !self.ui_open {

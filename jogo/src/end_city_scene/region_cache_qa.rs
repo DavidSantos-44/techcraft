@@ -318,3 +318,25 @@ fn end_city_java_region_cache_local_catalog(){
     verify_java_cache(Arc::new(crate::end_city::load_baked_catalog(&jar).unwrap()),
         crate::vanilla_data::end_city_region_catalog_from_local(&jar).unwrap());
 }
+
+#[cfg(all(test,feature="qa-end-panorama"))]
+#[test]
+fn end_city_panorama_bounds_real_plan_without_terrain_fill(){
+    use crate::end_city_region_qa::Spread;
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let r=Resolver::new_java(base,placement,Arc::new(super::region_native_qa::tests::synthetic_catalog()),128).unwrap();
+    let (at,plan)=r.locate_city(ChunkPos::new(-88,-90),true).unwrap();
+    let (lo,hi,count)=plan.java_scenic_bounds().unwrap();assert!(lo.x<hi.x&&lo.y<hi.y&&lo.z<hi.z&&count>0);
+    let mut actual=0;
+    for (&cp,rows) in &plan.writes{
+        let (ox,oz)=cp.origin();let chunk=r.base_chunk(cp).unwrap().0;
+        for &((y,z,x),id)in rows.iter(){if id.is_air()||id==VOID_STONE{continue;}
+            let p=IVec3::new(ox+x,y,oz+z);
+            assert!((lo.x..=hi.x).contains(&p.x)&&(lo.y..=hi.y).contains(&p.y)&&(lo.z..=hi.z).contains(&p.z));
+            assert_eq!(chunk.get(x,y,z),id);actual+=1;
+        }
+    }
+    assert_eq!(actual,count);
+    let frame=plan.java_frame_probe().unwrap();assert!(frame.at.x>=lo.x-1&&frame.at.x<=hi.x+1);
+    println!("END_CITY_SCENIC_BOUNDS_OK city={},{} native_structure_cells={count} bounds={lo:?}..={hi:?} no_fake_fill=1 ship=1",at.x,at.z);
+}

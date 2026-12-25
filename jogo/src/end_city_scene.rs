@@ -358,6 +358,23 @@ impl EndCityWorkerPlan {
         }
     }
 
+    #[cfg(feature="qa-end-panorama")]
+    pub(crate) fn java_scenic_bounds(&self)->Option<(IVec3,IVec3,usize)>{
+        let mut lo=IVec3::new(i32::MAX,i32::MAX,i32::MAX);let mut hi=IVec3::new(i32::MIN,i32::MIN,i32::MIN);let mut count=0;
+        for (&cp,rows) in &self.writes{
+            let(ox,oz)=cp.origin();
+            for &((y,z,x),id) in rows.iter(){
+                // Ignore air/carving and natural terrain fill; measure
+                // actual structure cells only, including ship and bridge.
+                if id.is_air()||id==VOID_STONE{continue;}
+                let p=IVec3::new(ox+x,y,oz+z);
+                lo=IVec3::new(lo.x.min(p.x),lo.y.min(p.y),lo.z.min(p.z));
+                hi=IVec3::new(hi.x.max(p.x),hi.y.max(p.y),hi.z.max(p.z));count+=1;
+            }
+        }
+        (count>0).then_some((lo,hi,count))
+    }
+
     #[cfg(feature="qa-end-java-runtime")]
     pub(crate) fn java_frame_probe(&self)->Option<crate::item_frame::ItemFrame>{self.frame_dependencies.values().flatten().next().copied()}
     pub(crate) fn marker_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
