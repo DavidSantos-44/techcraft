@@ -827,6 +827,7 @@ struct Gfx {
     drop_layer_limit: u32,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
+    #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1166,8 +1167,10 @@ impl Gfx {
         let want_phantom = !recovery_room&&std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
             && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
         let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
+        #[cfg(feature="qa-bat-native")] let want_bat=crate::launch_root::authenticated_bat_root().is_some();
+        #[cfg(not(feature="qa-bat-native"))] let want_bat=false;
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
-        let reserved = available.min(u32::from(want_phantom)
+        let reserved = available.min(u32::from(want_phantom)+u32::from(want_bat)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
@@ -1206,7 +1209,7 @@ impl Gfx {
             });
             let source = std::env::var_os("TECHCRAFT_JAVA_REF");
             let atlas = match crate::cat_qa::visual::atlas::CatAtlas::append(
-                &mut atlas_data, max_layers, banner_layers, opted_in, source.as_deref().map(Path::new),
+                &mut atlas_data, max_layers, banner_layers+u32::from(want_bat), opted_in, source.as_deref().map(Path::new),
             ) {
                 Ok(atlas) => atlas,
                 Err(error) => {
@@ -1215,6 +1218,19 @@ impl Gfx {
                 }
             };
             (total_layers + u32::from(atlas.is_some()), atlas)
+        };
+        #[cfg(feature="qa-bat-native")]
+        let (total_layers,bat_tile)={
+            let mut tile=None;
+            if want_bat&&total_layers+banner_layers<max_layers&&total_layers<u16::MAX.into(){
+                if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
+                    match crate::texpack::load_local_bat_sheet(Path::new(&path)){
+                        Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
+                        Err(e)=>crate::diag::warn(&format!("Morcego QA sem folha: {e}")),
+                    }
+                }
+            }
+            (total_layers+u32::from(tile.is_some()),tile)
         };
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
@@ -1716,6 +1732,7 @@ impl Gfx {
             drop_layer_limit,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
+            #[cfg(feature="qa-bat-native")] bat_tile,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -2597,6 +2614,7 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-bat-native")] bat_session:Option<bat_native_app::Session>,
     #[cfg(feature="qa-golem-creation-app")] golem_creation_session:Option<golem_creation_qa::Session>,
     #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
@@ -2989,6 +3007,7 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
+            #[cfg(feature="qa-bat-native")] bat_session:None,
             #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
             #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
             #[cfg(feature="qa-omen-app")] omen_app:None,
@@ -3521,6 +3540,7 @@ impl App {
         // Gato preto ainda sem voz própria: silêncio, não voz de outro mob.
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
+            #[cfg(feature="qa-bat-native")] MobKind::Bat=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
@@ -3759,6 +3779,8 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="qa-bat-native")]
+        if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
         #[cfg(feature="qa-camaras")]
         if let Some(m) = &mob {
             for (id,n) in self.world.camaras.morte(m.id) {
@@ -10405,6 +10427,8 @@ impl App {
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-composter-runtime")]
         if crate::composter_runtime::active()&&target!=Dimension::Overworld{return;}
+        #[cfg(feature="qa-bat-native")]
+        if self.bat_session.is_some(){return;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){return;} // private Overworld room
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -11304,6 +11328,8 @@ impl App {
         if !self.world.aldeia.valid_cargo(&self.items)||self.inactive.iter().any(|d|!d.world.aldeia.valid_cargo(&self.items)){
             self.show_error("NÃO DEU PARA SALVAR","Carga da lhama inválida para ALZ1. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
         }
+        #[cfg(feature="qa-bat-native")]
+        if !self.bat_can_save(new_city.is_some()){self.show_error("QA MORCEGO","Escopo nativo BTQ1 inválido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some(){
             let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
@@ -11650,7 +11676,14 @@ impl App {
         });
         #[cfg(not(feature="qa-player-snowball-runtime"))]
         let snowball_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        #[cfg(feature="qa-bat-native")]
+        let bat_result=self.bat_session.as_mut().map(|session|{
+            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            session.persist(&save_path,&base,&self.mobs)
+        });
+        #[cfg(not(feature="qa-bat-native"))] let bat_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=bat_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11886,7 +11919,15 @@ impl App {
         #[cfg(not(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime")))]
         let compost_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         if (compost_loaded.is_some()||compost_clock_loaded.is_some())&&(shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("mixed CPS1 scope".into());}
-        let loaded=if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(feature="qa-bat-native")] let mut loaded_bat=None;
+        #[cfg(feature="qa-bat-native")]
+        let bat_loaded=self.bat_open_if_room(path).map(|result|result.map(|(game,session,bat)|{
+            loaded_bat=Some((session,bat));(None,None,game)
+        }));
+        #[cfg(not(feature="qa-bat-native"))] let bat_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(feature="qa-bat-native")]
+        if bat_loaded.is_some()&&(golem_result.is_some()||private_stonecutter||feather_loaded.is_some()||snowball_marker||shelf_loaded.is_some()||compost_loaded.is_some()||compost_clock_loaded.is_some()){return Err("Bancadas BTQ1 incompatíveis".into());}
+        let loaded=if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -12020,6 +12061,17 @@ impl App {
                     #[cfg(feature="qa-player-snowball-runtime")]
                     let mixed=mixed||loaded_snowball.is_some();
                     if mixed{return Err("GQA1 não compartilha outro proprietário QA".into());}
+                }
+                #[cfg(feature="qa-bat-native")]
+                if loaded_bat.is_some(){
+                    let mixed=profile.is_some()||shulker_session.is_some()||timing_session.is_some()
+                        ||advancement_session.is_some()||phantom_encounter.is_some()||phantom_clock_trial.is_some();
+                    #[cfg(feature="qa-cat-arena")] let mixed=mixed||cat_session.is_some();
+                    #[cfg(feature="qa-omen-app")] let mixed=mixed||omen_session.is_some();
+                    #[cfg(feature="qa-player-snowball-runtime")] let mixed=mixed||loaded_snowball.is_some();
+                    #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))] let mixed=mixed||loaded_pearl.is_some();
+                    #[cfg(feature="qa-regional-clock-prototype")] let mixed=mixed||regional_clock.is_some();
+                    if mixed{return Err("BTQ1 não compartilha outro proprietário QA".into());}
                 }
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
@@ -12235,6 +12287,8 @@ impl App {
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
+                #[cfg(feature="qa-bat-native")]
+                {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -16163,6 +16217,22 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
+        #[cfg(feature="qa-bat-native")]
+        if mob.kind==MobKind::Bat{
+            let Some(tile)=self.gfx.as_ref().and_then(|g|g.bat_tile)else{return;};
+            let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
+            let light=self.light_at(mob.pos);
+            for part in crate::mob_model::bat_local_parts(mob.bat_roosting,mob.age){
+                for face in crate::mob_model::part_faces(&part){
+                    let n=rot(face.normal);
+                    for &i in &[0usize,1,2,0,2,3]{
+                        let p=mob.pos+rot(face.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
+                    }
+                }
+            }
+            return;
+        }
         let mut light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
         if mob.kind==MobKind::GlowSquid{
             light[1]=light[1].max((1.-mob.aggro_timer/5.).clamp(0.,1.));
@@ -27362,6 +27432,8 @@ fn native_mansion_prepared_room_real_app_reopen(){
 }
 
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
+#[cfg(feature="qa-bat-native")] mod bat_native_app;
+#[cfg(feature="qa-bat-native")] pub use bat_native_app::bat_native_process_probe;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;

@@ -149,6 +149,7 @@ pub enum MobKind {
     /// investida com empurrão forte e pisoteio de plantação
     /// (cerco.rs, porte PR #156).
     Ravager,
+    #[cfg(feature="qa-bat-native")] Bat,
 }
 
 impl MobKind {
@@ -254,6 +255,8 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="qa-bat-native")]
+        MobKind::Bat=>MobDef{kind,name:"morcego",max_health:6.,speed:1.7,half_width:0.25,height:0.9,hostile:false,neutral:false,home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,xp:(0,0),drop:(crate::item::ITEM_STRING,0,0),extra_drop:None},
         MobKind::Cat=>MobDef{kind,name:"gato preto",max_health:10.,speed:2.2,
             half_width:0.3,height:0.7,hostile:false,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
@@ -848,6 +851,7 @@ pub struct Mob {
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
     pub kind: MobKind,
+    #[cfg(feature="qa-bat-native")] pub(crate) bat_roosting:bool,
     /// Posição dos pés (centro da base), igual ao jogador.
     pub pos: Vec3,
     pub vel: Vec3,
@@ -1017,6 +1021,7 @@ impl Mob {
             golem_live_origin:None,
             id: (seed & !(1 << 63)) | 1,
             kind,
+            #[cfg(feature="qa-bat-native")] bat_roosting:false,
             pos,
             vel: Vec3::ZERO,
             yaw: 0.0,
@@ -4898,6 +4903,11 @@ fn update_mobs_full_impl(
             return false;
         }
 
+        #[cfg(feature="qa-bat-native")]
+        if mob.kind==MobKind::Bat{
+            crate::bat_native::step(mob,world,player_pos,player_targetable,dt);
+            return true; // ambient: no gravity, pressure plates or food AI
+        }
         if mob.pig_controlled&&matches!(mob.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){
             plate_contact(mob);return true; // motion/seat already serviced once by App
         }
@@ -7186,6 +7196,7 @@ impl Spawner {
                 continue;
             }
             match kind {
+                #[cfg(feature="qa-bat-native")] MobKind::Bat=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
                         continue;
