@@ -262,6 +262,37 @@ pub struct BakedPiece {
 impl BakedPiece {
     pub fn dimensions(&self) -> [i32; 3] { self.size }
 
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn update_qa_identity(&self,sha:&mut crate::updater::Sha256){
+        use crate::updater::Sha256;
+        use crate::vanilla_structure::{BannerLayer,BannerLayers};
+        fn len(s:&mut Sha256,n:usize){s.update(&(n as u64).to_le_bytes());}
+        fn text(s:&mut Sha256,t:&str){len(s,t.len());s.update(t.as_bytes());}
+        fn pos(s:&mut Sha256,p:IVec3){for v in [p.x,p.y,p.z]{s.update(&v.to_le_bytes());}}
+        for d in self.size{sha.update(&d.to_le_bytes());}
+        len(sha,self.columns.len());
+        for column in &self.columns{
+            len(sha,column.len());for (y,id) in column{sha.update(&y.to_le_bytes());sha.update(&id.0.to_le_bytes());}
+        }
+        len(sha,self.markers.len());for (p,name) in &self.markers{pos(sha,*p);text(sha,name);}
+        len(sha,self.pending.len());for (p,state) in &self.pending{
+            pos(sha,*p);text(sha,&state.name);len(sha,state.properties.len());
+            for (k,v) in &state.properties{text(sha,k);text(sha,v);}
+        }
+        len(sha,self.banners.len());for (p,banner) in &self.banners{
+            pos(sha,*p);text(sha,&banner.block);
+            sha.update(&match banner.orientation{BannerOrientation::Standing(n)=>[0,n],BannerOrientation::North=>[1,0],BannerOrientation::East=>[2,0],BannerOrientation::South=>[3,0],BannerOrientation::West=>[4,0]});
+            match &banner.layers{
+                BannerLayers::Missing=>sha.update(&[0]),BannerLayers::Unsupported=>sha.update(&[1]),
+                BannerLayers::Layers(layers)=>{sha.update(&[2]);len(sha,layers.len());for layer in layers.iter(){match layer{
+                    BannerLayer::Modern{pattern,color}=>{sha.update(&[0]);text(sha,pattern);text(sha,color);}
+                    BannerLayer::Legacy{pattern_code,color_id}=>{sha.update(&[1]);text(sha,pattern_code);sha.update(&[*color_id]);}
+                }}}
+            }
+        }
+    }
+
+
     pub fn compile(template: &Template) -> Result<Self, String> {
         let [sx, sy, sz] = template.size;
         if ![sx, sy, sz].into_iter().all(|d| (1..=64).contains(&d)) {

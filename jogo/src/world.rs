@@ -108,6 +108,14 @@ pub struct World {
     open_barrel: Option<IVec3>,
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    end_java_sync:Option<Arc<crate::end_city_scene::region_cache_qa::Resolver>>,
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    end_java_sync_pending:HashMap<ChunkPos,Arc<EndCityWorkerPlan>>,
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    end_java_sync_error:Option<(ChunkPos,String)>,
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    end_java_scratch:Option<Box<Chunk>>,
     chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
@@ -201,6 +209,14 @@ impl World {
             open_barrel: None,
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            end_java_sync:None,
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            end_java_sync_pending:HashMap::new(),
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            end_java_sync_error:None,
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            end_java_scratch:None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
             pig_saddle_ids:Vec::new(),
@@ -273,6 +289,47 @@ impl World {
             plan.install_markers_on_arrival(pos, self);
         }
         self.end_city_plan = Some(plan);
+        true
+    }
+
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn matches_end_city_plan(&self,plan:&Arc<EndCityWorkerPlan>)->bool{
+        self.end_city_plan.as_ref().is_some_and(|p|Arc::ptr_eq(p,plan))
+    }
+
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn bind_java_sync(&mut self,resolver:Arc<crate::end_city_scene::region_cache_qa::Resolver>,profile:&Arc<EndCityWorkerPlan>)->bool{
+        if self.dimension!=Dimension::Final||!self.matches_end_city_plan(profile)||!resolver.matches_java_seed(self.seed){return false;}
+        if let Some(current)=&self.end_java_sync{return Arc::ptr_eq(current,&resolver);}
+        self.end_java_sync=Some(resolver);true
+    }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn matches_java_sync(&self,resolver:&Arc<crate::end_city_scene::region_cache_qa::Resolver>)->bool{
+        self.end_java_sync.as_ref().is_some_and(|p|Arc::ptr_eq(p,resolver))
+    }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn java_sync_pending_count(&self)->usize{self.end_java_sync_pending.len()}
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        pub(crate) fn java_sync_error(&self)->Option<&(ChunkPos,String)>{self.end_java_sync_error.as_ref()}
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn fail_java_sync(&mut self,pos:ChunkPos,err:String){if self.end_java_sync_error.is_none(){self.end_java_sync_error=Some((pos,err));}}
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn java_sync_pending(&mut self)->Vec<(ChunkPos,Arc<EndCityWorkerPlan>)>{
+        let mut pending=std::mem::take(&mut self.end_java_sync_pending).into_iter().collect::<Vec<_>>();pending.sort_unstable_by_key(|(p,_)|*p);pending
+    }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    fn try_java_sync_chunk(&mut self,pos:ChunkPos)->bool{
+        if self.end_java_sync_error.is_some(){return false;}
+        if self.contains_chunk(pos){return true;}
+        let Some(resolver)=self.end_java_sync.as_ref().cloned()else{return false;};
+        let (chunk,plan)=match resolver.chunk(pos){Ok(r)=>r,Err(err)=>{self.fail_java_sync(pos,format!("{err:?}"));return false;}};
+        if plan.as_ref().is_some_and(|p|!p.java_legacy_markers_fit(self)){
+            self.fail_java_sync(pos,"Limite legado de molduras ou baús".into());return false;
+        }
+        if let Some(owner)=&plan{
+            if self.end_java_sync_pending.len()>=256{self.fail_java_sync(pos,"Fila síncrona de marcadores cheia".into());return false;}
+            self.insert_chunk(chunk);owner.install_markers_on_arrival(pos,self);self.end_java_sync_pending.insert(pos,Arc::clone(owner));
+        }else{self.insert_chunk(chunk);}
         true
     }
 
@@ -1350,6 +1407,8 @@ impl World {
 
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
         let removido = self.chunks.remove(&pos);
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        self.end_java_sync_pending.remove(&pos);
         if removido.is_some() {
             if self.open_barrel.is_some_and(|p| ChunkPos::from_world(p.x,p.z)==pos){self.open_barrel=None;}
             self.next_light_revision += 1;
@@ -1393,6 +1452,17 @@ impl World {
     /// Garante que o chunk existe, gerando o terreno se for novo.
     pub fn ensure_chunk(&mut self, pos: ChunkPos) -> &mut Chunk {
         if !self.chunks.contains_key(&pos) {
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            if self.end_java_sync.is_some(){
+                if !self.try_java_sync_chunk(pos){
+                    // Legacy API is infallible. Keep the scratch outside
+                    // the resident world and save; the App checks the
+                    // recorded failure before progressing or saving.
+                    self.end_java_scratch=Some(Box::new(Chunk::new(pos)));
+                    return self.end_java_scratch.as_mut().unwrap();
+                }
+                return self.chunks.get_mut(&pos).expect("native Java sync success");
+            }
             let chunk = EndCityWorkerPlan::generate_for(self.end_city_plan.as_deref(), self.dimension, self.seed, pos);
             self.insert_chunk(chunk);
         }
@@ -1568,6 +1638,8 @@ impl World {
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
         }
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        if self.end_java_sync.is_some()&&!self.try_java_sync_chunk(ChunkPos::from_world(p.x,p.z)){return self.get_block(p);}
         let old = self.get_block(p);
         if old == id {
             return old;
@@ -1627,6 +1699,8 @@ impl World {
         if !(0..WORLD_HEIGHT).contains(&p.y) {
             return AIR;
         }
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        if self.end_java_sync.is_some()&&!self.try_java_sync_chunk(ChunkPos::from_world(p.x,p.z)){return self.get_block(p);}
         let old = self.get_block(p);
         if old == id {
             return old;

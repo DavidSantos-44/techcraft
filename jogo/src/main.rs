@@ -67,6 +67,15 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(all(feature="qa-end-java-runtime",feature="render"))]
+    if args.len()==1&&args[0]=="--techcraft-end-java-process-proof"{
+        if let Err(reason)=jogo_voxel::render::java_end_runtime_process_proof(){eprintln!("END_JAVA_PROCESS_REFUSED {reason}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-end-java-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-end-java-prepare"{
+        if let Err(reason)=jogo_voxel::end_city_scene::prepare_authenticated_java_end_room(){eprintln!("END_JAVA_PREPARE_REFUSED {reason}");std::process::exit(1);}
+        return;
+    }
     #[cfg(feature="qa-composter-runtime")]
     if let Err(reason)=jogo_voxel::composter_runtime::initialize_runtime(){eprintln!("COMPOSTER_RUNTIME_REFUSED {reason}");std::process::exit(1);}
     #[cfg(feature="qa-composter-dual-runtime")]

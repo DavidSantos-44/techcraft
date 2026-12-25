@@ -2942,6 +2942,22 @@ pub(crate) fn recovery_echo_catalog_from_local(path:&Path)->Result<crate::recove
     if crate::texpack::crc32(&bytes)!=entry.crc{return Err("Ancient City loot CRC mismatch".into());}
     crate::recovery_echo_catalog::Catalog::from_bytes(&bytes)
 }
+/// Read only the explicit locally authorized End city structure-set
+/// metadata. No assets, templates, code or audio are extracted here.
+#[cfg(feature="qa-end-city-region-catalog")]
+pub fn end_city_region_catalog_from_local(path:&Path)->Result<crate::end_city_region_qa::Placement,String>{
+    const NAME:&str="data/minecraft/worldgen/structure_set/end_cities.json";
+    const CAP:u64=64*1024;
+    if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("explicit local Java JAR required".into());}
+    let (mut f,index)=zip_index(path)?;
+    let mut entries=index.iter().filter(|(name,_)|name==NAME);
+    let (_,e)=entries.next().ok_or("local end_cities structure set absent")?;
+    if entries.next().is_some()||e.compressed_size>CAP||e.uncompressed_size>CAP{return Err("duplicate/oversize local End city metadata".into());}
+    let bytes=extract_zip_entry(&mut f,e,CAP)?;
+    if crate::texpack::crc32(&bytes)!=e.crc{return Err("local End city metadata CRC mismatch".into());}
+    crate::end_city_region_qa::Placement::from_local(&bytes).ok_or("unsupported End city placement metadata".into())
+}
+
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
 /// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB
 /// transitórios na abertura, descartados depois do bake).

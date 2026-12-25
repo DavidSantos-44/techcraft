@@ -181,6 +181,9 @@ impl App {
 
     fn refresh_worlds_at(&mut self, worlds: &Path, trail_deferred: Option<&Path>, ship_deferred: Option<&Path>) {
         self.worlds = list_worlds(worlds);
+        #[cfg(feature="qa-end-java-runtime")]
+        if crate::launch_root::authenticated_java_end_scope().is_some(){self.worlds.retain(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path));}
+
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active(){self.worlds.retain(|entry|crate::recovery_qa::matches(&entry.save_path));}
         else{self.worlds.retain(|entry|!entry.dir.join("qa-recovery-world.txt").exists());}
@@ -760,6 +763,8 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         qa_root: Option<&Path>, local_jar: Option<&Path>, experimental_new_world: bool,
     ) -> Result<bool, String> {
+        #[cfg(feature="qa-end-java-runtime")]
+        if crate::launch_root::authenticated_java_end_scope().is_some(){return Err("Use somente a sala End procedural preparada pelo lançador.".into());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active(){return Err("A bancada Estante QA não cria outros mundos".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -773,6 +778,8 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         proof: Option<VerifiedShipPlan>,
     ) -> Result<bool, String> {
+        #[cfg(feature="qa-end-java-runtime")]
+        if crate::launch_root::authenticated_java_end_scope().is_some(){return Err("Use somente a sala End procedural preparada pelo lançador.".into());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active(){return Err("A bancada Estante QA não cria outros mundos".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -793,6 +800,11 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(feature="qa-end-java-runtime")]
+        if crate::launch_root::authenticated_java_end_scope().is_some()&&!crate::end_city_scene::session_java_qa::scope::matches(&entry.save_path){
+            self.show_error("MUNDO NÃO AUTORIZADO","Use apenas a sala End procedural deste pacote.".into(),ShellScreen::Worlds);return;
+        }
+
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,&entry.save_path)){self.show_error("MUNDO NÃO AUTORIZADO","Use somente Estante QA neste processo.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -947,6 +959,8 @@ impl App {
         self.cod = crate::cod::CodFleet::default();
         self.base_seed = seed;
         self.replace_city_profile(None);
+        #[cfg(feature="qa-end-java-runtime")]
+        {self.java_end_runtime=None;}
         self.shulker_session=None;
         self.shulker_box_open=None;
         self.hopper_qa_open=None;

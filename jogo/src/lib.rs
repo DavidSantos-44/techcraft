@@ -96,6 +96,20 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+#[cfg(feature="qa-end-outer-archipelago")]
+pub mod end_outer_archipelago_qa;
+#[cfg(feature="qa-end-city-region-catalog")]
+pub mod end_city_region_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod end_city_layout_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod end_island_java_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod end_blended_java_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod end_city_java_position_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod end_gateway_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;

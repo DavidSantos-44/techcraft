@@ -12,11 +12,19 @@ use crate::math::IVec3;
 use crate::shulker::SentryPlacement;
 
 mod persistence;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+pub(crate) mod region_native_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+pub(crate) mod region_cache_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+pub(crate) mod session_java_qa;
+#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+mod java_terrain_native_qa;
 mod walk;
 pub mod ship_progression;
 pub use persistence::CityPlanError;
 
-type Catalog = BTreeMap<String, [BakedPiece; 4]>;
+pub(crate) type Catalog = BTreeMap<String, [BakedPiece; 4]>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Foundation {
@@ -255,6 +263,10 @@ const MAX_PLAN_BANNERS: usize = 256;
 /// Plano possuído, sem referências ao catálogo ou à cena. Pode ser
 /// entregue por Arc a um worker de geração depois de preparado.
 pub struct EndCityWorkerPlan {
+    #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+    archipelago_qa:bool,
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    java_terrain:Option<std::sync::Arc<java_terrain_native_qa::JavaTerrain>>,
     seed: u64,
     ship_rewards_only: bool,
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
@@ -265,6 +277,45 @@ pub struct EndCityWorkerPlan {
 }
 
 impl EndCityWorkerPlan {
+    #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+    pub(crate) fn archipelago_qa(seed:u64)->Self{
+        Self{archipelago_qa:true,#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]java_terrain:None,seed,ship_rewards_only:true,writes:BTreeMap::new(),
+            frame_dependencies:BTreeMap::new(),treasure_markers:BTreeMap::new(),
+            sentry_dependencies:BTreeMap::new(),banners:BTreeMap::new()}
+    }
+
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn java_terrain_qa(base:u64)->Self{
+        let profile=std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base));
+        let mut plan=Self::archipelago_qa(profile.derived_seed());
+        plan.java_terrain=Some(profile);plan
+    }
+
+    /// Bounded immutable multi-region proof. Distinct plans cannot
+    /// overwrite each other's chunks/markers. Old ECP codecs refuse
+    /// this QA carrier; no normal runtime or save changes.
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn combine_archipelago_qa(seed:u64,plans:Vec<Self>)->Option<Self>{
+        if plans.is_empty()||plans.len()>8{return None;}
+        let mut out=Self::archipelago_qa(seed);
+        for p in plans{
+            if !p.archipelago_qa||p.seed!=seed||!p.ship_rewards_only||p.java_terrain.is_some(){return None;}
+            macro_rules! append_unique {
+                ($field:ident)=>{for (k,v) in p.$field{if out.$field.insert(k,v).is_some(){return None;}}};
+            }
+            append_unique!(writes);
+            append_unique!(frame_dependencies);
+            append_unique!(treasure_markers);
+            append_unique!(sentry_dependencies);
+            append_unique!(banners);
+        }
+        if out.writes.len()>256||out.banners.len()>MAX_PLAN_BANNERS||
+            out.frame_dependencies.values().map(Vec::len).sum::<usize>()>crate::item_frame::MAX_LEGACY_FRAMES||
+            out.treasure_markers.values().map(Vec::len).sum::<usize>()>crate::ship_treasure::MAX_SHIP_TREASURES||
+            out.sentry_dependencies.values().map(Vec::len).sum::<usize>()>crate::shulker::CAP{return None;}
+        Some(out)
+    }
+
     pub fn banners(&self) -> impl Iterator<Item = (IVec3, &BannerDescriptor)> + '_ {
         self.banners.iter().map(|(&(x,y,z),v)| (IVec3::new(x,y,z),v))
     }
@@ -290,6 +341,15 @@ impl EndCityWorkerPlan {
     }
 
     pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    pub(crate) fn java_legacy_markers_fit(&self,world:&crate::world::World)->bool{
+        let mut frames=world.item_frames().iter().map(|f|(f.at.x,f.at.y,f.at.z)).collect::<std::collections::BTreeSet<_>>();
+        frames.extend(self.frame_dependencies.values().flatten().map(|f|(f.at.x,f.at.y,f.at.z)));
+        let mut treasures=world.ship_treasures().iter().map(|r|(r.at.x,r.at.y,r.at.z)).collect::<std::collections::BTreeSet<_>>();
+        treasures.extend(self.treasure_markers.values().flatten().map(|p|(p.x,p.y-1,p.z)));
+        frames.len()<=crate::item_frame::MAX_LEGACY_FRAMES&&treasures.len()<=crate::ship_treasure::MAX_SHIP_TREASURES
+    }
+
 
     pub(crate) fn generate_for(profile: Option<&Self>, dimension: crate::dimension::Dimension, seed: u64, at: ChunkPos) -> Chunk {
         match profile {
@@ -298,6 +358,8 @@ impl EndCityWorkerPlan {
         }
     }
 
+    #[cfg(feature="qa-end-java-runtime")]
+    pub(crate) fn java_frame_probe(&self)->Option<crate::item_frame::ItemFrame>{self.frame_dependencies.values().flatten().next().copied()}
     pub(crate) fn marker_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
         self.frame_dependencies.keys().chain(self.treasure_markers.keys()).copied()
     }
@@ -342,7 +404,7 @@ impl EndCityWorkerPlan {
             .filter(|&&placement|end.shulkers.register_planned(world,placement)).count()
     }
 
-    fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32);8]) -> bool {
+    fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32)]) -> bool {
         use crate::ship_treasure::ShipTreasure;
         let at=IVec3::new(marker.x,marker.y.saturating_sub(1),marker.z);
         if !(1..WORLD_HEIGHT).contains(&marker.y) || !(ShipTreasure { at,resolved:false }).valid()
@@ -358,6 +420,26 @@ impl EndCityWorkerPlan {
 
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
+        #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+        if self.archipelago_qa {
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            let java=self.java_terrain.as_ref().and_then(|profile|profile.generate(at));
+            #[cfg(not(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime")))]
+            let java:Option<Chunk>=None;
+            let mut chunk=java.unwrap_or_else(||{
+                // Java profile never substitutes the old approximate archipelago.
+                #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+                if self.java_terrain.is_some(){return Chunk::new(at);}
+                #[cfg(test)]
+                {crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at))}
+                #[cfg(not(test))]
+                {Chunk::new(at)} // only Java runtime profiles can reach this branch
+            });
+            if let Some(writes)=self.writes.get(&at){
+                for &((y,z,x),id) in writes.iter(){chunk.set(x,y,z,id);}
+            }
+            return chunk;
+        }
         let mut chunk = base_chunk(self.seed, at, self.ship_rewards_only);
         let Some(writes) = self.writes.get(&at) else { return chunk; };
         let legacy = legacy_columns(self.seed, &chunk);
@@ -377,10 +459,17 @@ impl EndCityWorkerPlan {
 }
 
 impl CityChunkIndex<'_> {
-    pub fn worker_plan(&self) -> EndCityWorkerPlan {
+    pub fn worker_plan(&self) -> EndCityWorkerPlan {self.worker_plan_inner(false,None)}
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn archipelago_worker_plan(&self)->EndCityWorkerPlan{self.worker_plan_inner(true,None)}
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+    fn java_worker_plan(&self,base:u64)->EndCityWorkerPlan{self.worker_plan_inner(true,Some(base))}
+    fn worker_plan_inner(&self,archipelago:bool,java_base:Option<u64>)->EndCityWorkerPlan {
+        let _=(archipelago,java_base);
+        let legacy_islands=outer_islands(self.seed);
+        let legacy:&[(i32,i32,i32,i32)]=if java_base.is_some(){&[]}else{&legacy_islands};
         let mut writes = BTreeMap::new();
         let mut banners = BTreeMap::new();
-        let legacy=outer_islands(self.seed);
         for (&at, work) in &self.work {
             let (ox,oz)=at.origin();
             let key=|p: IVec3| (p.y,p.z-oz,p.x-ox);
@@ -428,11 +517,22 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))] archipelago_qa:archipelago,#[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]java_terrain:java_base.map(|base|std::sync::Arc::new(java_terrain_native_qa::JavaTerrain::new(base))),seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
-        for (&at, markers) in &self.treasure_markers {
-            let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
+        // The older ECP profile is ship-only. For archipelago QA,
+        // native city towers also have real chest markers.
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        let all_treasures=if archipelago{Some(self.work.iter().filter_map(|(&at,w)|{
+            let markers=w.markers.iter().filter_map(|&(p,name)|(name=="Chest").then_some(p)).collect::<Vec<_>>();
+            (!markers.is_empty()).then_some((at,markers))
+        }).collect::<BTreeMap<_,_>>())}else{None};
+        #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        let treasure_source=all_treasures.as_ref().unwrap_or(&self.treasure_markers);
+        #[cfg(not(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime")))]
+        let treasure_source=&self.treasure_markers;
+        for (&at, markers) in treasure_source {
+            let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,legacy))
                 .collect::<Vec<_>>();
             valid.sort_unstable_by_key(|p|(p.x,p.y,p.z));
             valid.dedup();
@@ -448,7 +548,7 @@ impl CityChunkIndex<'_> {
             let mut chunks=BTreeMap::new();
             let mut used=BTreeMap::new();
             for (x,y,z) in markers {
-                if used.len()>=crate::shulker::CAP { break; }
+                if java_base.is_none()&&used.len()>=crate::shulker::CAP { break; }
                 let marker=IVec3::new(x,y,z);
                 let chosen=SentryPlacement::resolve(marker,&registry,|p| {
                     let at=ChunkPos::from_world(p.x,p.z);
@@ -1605,4 +1705,166 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod archipelago_city_cohort_qa{
+    use super::*;
+    use crate::{block::{PURPUR_BLOCK,CHEST},dimension::Dimension,item_frame::ItemFrame,
+        vanilla_structure::{Template,TemplateCell,TemplateState},world::World, jobs::GenerationPool};
+    use std::{sync::Arc,time::{Instant,Duration}};
+    #[test]
+    fn end_city_archipelago_multi_region_native_owners(){
+        let base=42;let mut world=World::new_dimension(base,Dimension::Final);let seed=world.seed;
+        let locate=|origin:(i32,i32)| {
+            (origin.0..origin.0+8).flat_map(|x|(origin.1..origin.1+8).map(move|z|(x,z)))
+                .filter_map(|(x,z)|crate::end_outer_archipelago_qa::island(seed,x,z))
+                .find_map(|i|crate::end_city_region_qa::foundation(seed,ChunkPos::from_world(i.x,i.z),[10,10])).unwrap()
+        };
+        let footprints=[locate((20,20)),locate((-60,-60))];
+        let markers=||BakedPiece::compile(&Template{
+            size:[3,1,1],palette:vec![TemplateState{name:"minecraft:structure_block".into(),properties:[("mode".into(),"data".into())].into()}],
+            cells:[(0,"Elytra"),(1,"Chest"),(2,"Chest")].into_iter().map(|(x,n)|TemplateCell{pos:[x,0,0],state:0,marker:Some(n.into())}).collect(),
+            banners:BTreeMap::new(),entities:vec![]
+        }).unwrap();
+        let floor=||BakedPiece::compile(&Template{
+            size:[10,1,10],palette:vec![TemplateState{name:"minecraft:purpur_block".into(),properties:Default::default()}],
+            cells:(0..10).flat_map(|z|(0..10).map(move|x|TemplateCell{pos:[x,0,z],state:0,marker:None})).collect(),
+            banners:BTreeMap::new(),entities:vec![]
+        }).unwrap();
+        let catalog=BTreeMap::from([("ship".to_owned(),std::array::from_fn(|_|markers())),("base_floor".to_owned(),std::array::from_fn(|_|floor()))]);
+        let build=|f:&crate::end_city_region_qa::Footprint|{
+            let mut scene=QaCity::new(seed,Foundation{origin:f.at,fills:f.fills.clone()});scene.use_ship_rewards_only();
+            assert!(scene.add(&catalog,"base_floor",0,f.at,true));
+            let marker=f.at+IVec3::new(4,3,4);
+            assert!(scene.add(&catalog,"ship",0,marker,true));
+            let frame=ItemFrame::from_ship_marker(marker,0);
+            scene.add_fixture_block(frame.support(),PURPUR_BLOCK);
+            for x in [1,2]{scene.add_fixture_block(marker+IVec3::new(x,-1,0),CHEST);}
+            (scene.chunk_index().archipelago_worker_plan(),frame)
+        };
+        let (a,fa)=build(&footprints[0]);let (b,fb)=build(&footprints[1]);
+        assert_ne!(fa.at,fb.at);
+        assert!(EndCityWorkerPlan::combine_archipelago_qa(seed,vec![build(&footprints[0]).0,build(&footprints[0]).0]).is_none());
+        let original=EndCityWorkerPlan::combine_archipelago_qa(seed,vec![a,b]).unwrap();
+        assert!(original.to_persisted_bytes().is_err());
+        let bytes=original.to_archipelago_bytes().unwrap();
+        assert_eq!(&bytes[..4],b"EAP1");
+        // A CRC-correct archive cannot substitute air for the supporting block.
+        let support=fa.support();
+        let owner=ChunkPos::from_world(support.x,support.z);
+        let idx=((support.y*CHUNK_SIZE+support.z.rem_euclid(CHUNK_SIZE))*CHUNK_SIZE+support.x.rem_euclid(CHUNK_SIZE))as u16;
+        let mut broken=bytes.clone();let mut cursor=16;let mut patched=false;
+        for _ in 0..u16::from_le_bytes(bytes[12..14].try_into().unwrap()){
+            let x=i32::from_le_bytes(bytes[cursor..cursor+4].try_into().unwrap());
+            let z=i32::from_le_bytes(bytes[cursor+4..cursor+8].try_into().unwrap());
+            let n=u32::from_le_bytes(bytes[cursor+8..cursor+12].try_into().unwrap())as usize;
+            cursor+=12;
+            for _ in 0..n{
+                if (x,z)==(owner.x,owner.z)&&u16::from_le_bytes(bytes[cursor..cursor+2].try_into().unwrap())==idx{
+                    broken[cursor+2..cursor+4].copy_from_slice(&crate::block::AIR.0.to_le_bytes());patched=true;
+                }
+                cursor+=4;
+            }
+        }
+        assert!(patched);
+        let n=broken.len()-4;let crc=crate::texpack::crc32(&broken[..n]);broken[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&broken,seed).is_err());
+        assert!(EndCityWorkerPlan::from_persisted_bytes(&bytes,seed).is_err());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed.wrapping_add(1)).is_err());
+        let mut corrupted=bytes.clone();corrupted[20]^=1;
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&corrupted,seed).is_err());
+        let plan=Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed).unwrap());
+        assert_eq!(plan.to_archipelago_bytes().unwrap(),bytes);
+        let reordered=EndCityWorkerPlan::combine_archipelago_qa(seed,vec![build(&footprints[1]).0,build(&footprints[0]).0]).unwrap();
+        assert_eq!(reordered.to_archipelago_bytes().unwrap(),bytes);
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&reordered.to_archipelago_bytes().unwrap()[..bytes.len()-1],seed).is_err());
+        let empty=EndCityWorkerPlan::archipelago_qa(seed);
+        let mut forged=empty.to_archipelago_bytes().unwrap();
+        // Change the type tag and recompute the CRC: the dedicated decoder must still reject it.
+        forged[..4].copy_from_slice(b"ECP5");let n=forged.len()-4;
+        let crc=crate::texpack::crc32(&forged[..n]);forged[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(EndCityWorkerPlan::from_archipelago_bytes(&forged,seed).is_err());
+        assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+        let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();
+        positions.sort_unstable();positions.dedup();
+        let mut pool=GenerationPool::with_end_city_preview(3,Arc::clone(&plan));
+        for p in positions.iter().rev(){pool.submit_dimension(Dimension::Final,seed,*p);}
+        let until=Instant::now()+Duration::from_secs(15);
+        for _ in &positions{
+            let (dim,s,c)=loop{if let Some(v)=pool.try_recv(){break v;}assert!(Instant::now()<until);std::thread::yield_now();};
+            assert_eq!((dim,s),(Dimension::Final,seed));
+            assert_eq!(c.blocks(),plan.new_chunk(c.pos).blocks());
+            assert!(world.insert_generated_chunk(c));
+        }
+        assert_eq!(world.item_frames().len(),2);assert_eq!(world.ship_treasures().len(),4);
+        for (f,foot) in [(fa,&footprints[0]),(fb,&footprints[1])]{
+            assert!(f.is_supported(&world));assert_eq!(world.get_block(foot.at),PURPUR_BLOCK);
+            assert!(world.take_frame_elytra(f.at));assert!(!world.take_frame_elytra(f.at));
+            let q=ChunkPos::from_world(f.at.x,f.at.z);assert!(!world.insert_generated_chunk(plan.new_chunk(q)));
+        }
+        assert!(world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
+        println!("END_CITY_ARCHIPELAGO_MULTI_OK regions=2 native_frames=2 treasures=4 floor_support=2 duplicate_owner_refused=1 take_once=2 worker_order=1 old_codec_refused=1 synthetic=1");
+        // The immutable QA profile and native gameplay archive are deliberately separate.
+        // This exercises explicit rebind, not a normal-world file format or menu.
+        use crate::save::{game_to_bytes_dimensions,game_from_bytes,SaveExtras};
+        use std::collections::HashMap;
+        let edit=footprints[0].at+IVec3::new(1,1,1);
+        world.set_block(edit,crate::block::STONE);
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let saved=game_to_bytes_dimensions(base,&world,None,&extras,&[]);
+        let mut reopened=game_from_bytes(&saved).unwrap();
+        let restored=Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&bytes,seed).unwrap());
+        assert!(reopened.world.bind_end_city_plan(restored));
+        for p in &positions{reopened.world.ensure_chunk(*p);}
+        assert_eq!(reopened.world.get_block(edit),crate::block::STONE);
+        assert_eq!(reopened.world.item_frames().len(),2);
+        assert_eq!(reopened.world.ship_treasures().len(),4);
+        for at in [fa.at,fb.at]{assert!(!reopened.world.take_frame_elytra(at));}
+        assert!(reopened.world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
+        println!("END_CITY_ARCHIPELAGO_EAP1_OK regions=2 canonical_order=1 old_reader_refused=1 wrong_seed=1 crc=1 truncated=1 retag_refused=1 unsupported_frame_refused=1 native_reopen=1 edit_preserved=1 collected_preserved=2 bytes={}",bytes.len());
+        use crate::save::end_city_profile::archipelago_qa::Session;
+        let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("techcraft-eaw-{}-{stamp}",std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&root).unwrap();let _cleanup=Cleanup(root.clone());
+        let dir=root.join("disposable");
+        let mut session=Session::create(&dir,&saved,&plan).unwrap();
+        let path=session.path();let first=std::fs::read(&path).unwrap();
+        assert!(game_from_bytes(&first).is_err());
+        assert!(Session::create(&dir,&saved,&plan).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),first);
+        let (mut stale,mut opened)=Session::open(&dir).unwrap();
+        assert_eq!(stale.plan().to_archipelago_bytes().unwrap(),bytes);
+        for p in &positions{opened.world.ensure_chunk(*p);}
+        let edit2=footprints[1].at+IVec3::new(1,1,1);
+        opened.world.set_block(edit2,crate::block::STONE);
+        let updated=game_to_bytes_dimensions(base,&opened.world,None,&extras,&[]);
+        session.save(&updated).unwrap();
+        let second=std::fs::read(&path).unwrap();assert_ne!(first,second);
+        assert!(stale.save(&saved).is_err());assert_eq!(std::fs::read(&path).unwrap(),second);
+        let wrong=World::new_dimension(base+1,Dimension::Final);
+        let wrong_save=game_to_bytes_dimensions(base+1,&wrong,None,&extras,&[]);
+        assert!(session.save(&wrong_save).is_err());assert_eq!(std::fs::read(&path).unwrap(),second);
+        let (_,mut final_game)=Session::open(&dir).unwrap();
+        for p in &positions{final_game.world.ensure_chunk(*p);}
+        for at in [fa.at,fb.at]{assert!(!final_game.world.take_frame_elytra(at));}
+        assert_eq!(final_game.world.get_block(edit),crate::block::STONE);
+        assert_eq!(final_game.world.get_block(edit2),crate::block::STONE);
+        let mut broken=second.clone();broken[17]^=1;std::fs::write(&path,&broken).unwrap();
+        assert!(Session::open(&dir).is_err());assert!(session.save(&updated).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),broken);
+        assert!(!dir.join("archipelago.eaw.tmp").exists());
+        println!("END_CITY_ARCHIPELAGO_EAW1_OK file=1 two_reopens=1 native_old_refused=1 existing_refused=1 stale_refused=1 wrong_seed_refused=1 corrupt_refused=1 prior_preserved=1 collected_preserved=2 edits_preserved=2 no_tmp=1");
+
+    }
+}
+
+#[cfg(feature="qa-end-java-runtime")]
+#[doc(hidden)]
+pub fn prepare_authenticated_java_end_room()->Result<(),String>{
+    session_java_qa::scope::prepare()
 }

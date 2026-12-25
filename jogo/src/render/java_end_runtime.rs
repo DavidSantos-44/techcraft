@@ -1,0 +1,329 @@
+//! Opt-in procedural End runtime bridge. It owns its own typed generation
+//! queue and never consumes old static city results for the same seed.
+//! UI activation and profile persistence are separate explicit steps.
+use super::*;
+use crate::end_city_scene::session_java_qa::{Session,Pool,archive::Archive};
+
+pub(super) struct Runtime{
+    pub session:std::sync::Arc<Session>,
+    pub pool:Pool,
+    pub archive:Option<Archive>,
+}
+pub(super) struct Projection{
+    pub end:EndgameState,
+    pub ledger:Vec<u8>,
+    pub gateways:Vec<u8>,
+}
+impl Runtime{
+    pub fn new(session:std::sync::Arc<Session>,archive:Option<Archive>)->Self{
+        let pool=Pool::new(std::sync::Arc::clone(&session),3);Self{session,pool,archive}
+    }
+    pub fn open_authenticated(path:&Path)->Option<Result<(Self,save::SaveGame),String>>{
+        crate::launch_root::authenticated_java_end_scope().map(|_|{
+            crate::end_city_scene::session_java_qa::scope::open(path).map(|(session,archive,game)|(Self::new(session,Some(archive)),game))
+        })
+    }
+    pub fn reload(&self,path:&Path)->Option<Result<(Self,save::SaveGame),String>>{
+        let archive=self.archive.as_ref().filter(|a|a.matches_path(path))?;
+        Some((||{
+            if !archive.matches_session(&self.session){return Err("Sessão Java não pertence ao arquivo".into());}
+            let fresh=std::sync::Arc::new(self.session.fresh().ok_or("Catálogo do End mudou")?);
+            let (archive,game)=Archive::open(path.parent().ok_or("Pasta do perfil ausente")?,std::sync::Arc::clone(&fresh)).map_err(|e|format!("{e:?}"))?;
+            Ok((Self::new(fresh,Some(archive)),game))
+        })())
+    }
+    pub fn project(&self,path:&Path,world:&mut World,end:&mut EndgameState)->Result<Projection,String>{
+        let archive=self.archive.as_ref().filter(|a|a.matches_path(path)&&a.matches_session(&self.session)).ok_or("O perfil Java só salva no mundo de origem")?;
+        let _=archive;
+        let ledger=self.session.snapshot_ledger(world,end).map_err(|e|format!("{e:?}"))?;
+        let gateways=self.session.snapshot_gateways();
+        let mut native=end.clone();native.shulkers.guards.clear();
+        Ok(Projection{end:native,ledger,gateways})
+    }
+    pub fn persist(&mut self,path:&Path,inner:&[u8],projection:&Projection)->Result<(),String>{
+        let archive=self.archive.as_mut().filter(|a|a.matches_path(path)&&a.matches_session(&self.session)).ok_or("O perfil Java só salva no mundo de origem")?;
+        archive.save(inner,&projection.ledger,&projection.gateways).map_err(|e|format!("{e:?}"))
+    }
+}
+impl App{
+    pub(super) fn java_projection(&mut self,path:&Path)->Result<Option<Projection>,String>{
+        let Some(runtime)=self.java_end_runtime.as_ref()else{return Ok(None);};
+        if runtime.session.base_seed()!=self.base_seed{return Err("Seed do perfil Java mudou".into());}
+        if self.world.dimension==Dimension::Final{return runtime.project(path,&mut self.world,&mut self.endgame).map(Some);}
+        let state=self.inactive.iter_mut().find(|d|d.dimension==Dimension::Final).ok_or("End inativo ausente")?;
+        runtime.project(path,&mut state.world,&mut state.endgame).map(Some)
+    }
+    pub(super) fn java_end_active(&self)->bool{self.world.dimension==Dimension::Final&&self.java_end_runtime.is_some()}
+    fn java_session(&self)->Option<std::sync::Arc<Session>>{
+        self.java_end_active().then(||std::sync::Arc::clone(&self.java_end_runtime.as_ref().unwrap().session))
+    }
+    fn java_end_error(&mut self,reason:impl std::fmt::Debug){
+        self.show_error("END PROCEDURAL",format!("O perfil do End interrompeu a operação sem substituir o mundo: {reason:?}."),ShellScreen::Paused);
+    }
+    pub(super) fn java_reset_streaming(&mut self)->bool{
+        if let Some(runtime)=&mut self.java_end_runtime{runtime.pool=Pool::new(std::sync::Arc::clone(&runtime.session),3);}
+        if let Some(session)=self.java_session(){
+            if let Err(e)=session.bind(&mut self.world,&mut self.endgame){self.java_end_error(e);return false;}
+        }
+        true
+    }
+    pub(super) fn java_in_flight(&self)->Option<usize>{self.java_end_active().then(||self.java_end_runtime.as_ref().unwrap().pool.in_flight())}
+    pub(super) fn java_submit(&mut self,pos:ChunkPos)->bool{
+        if !self.java_end_active(){return false;}
+        let result=self.java_end_runtime.as_mut().unwrap().pool.submit(pos);
+        if let Err(e)=result{self.java_end_error(e);}
+        true
+    }
+    pub(super) fn java_flush(&mut self)->bool{
+        let Some(session)=self.java_session()else{return true;};
+        if let Err(e)=session.flush_sync(&mut self.world,&mut self.endgame){
+            let details=self.world.java_sync_error().cloned();self.java_end_error((e,details));return false;
+        }
+        let active=self.streamer.active_positions();
+        if let Err(e)=session.retain_active(&self.world,&mut self.endgame,|p|active.contains(&p)){self.java_end_error(e);return false;}
+        true
+    }
+    pub(super) fn java_activate_resident(&mut self,at:ChunkPos)->bool{
+        let Some(session)=self.java_session()else{return true;};
+        if let Err(e)=session.activate_resident(&mut self.world,&mut self.endgame,at){self.java_end_error(e);return false;}
+        true
+    }
+    pub(super) fn java_insert_ready(&mut self,budget:&mut FrameBudget)->usize{
+        let Some(session)=self.java_session()else{return 0;};
+        let(mut inserted,mut discarded)=(0,0);
+        while inserted<self.config.insert_budget&&budget.allow(StreamQueue::Insert){
+            let Some((pos,result))=self.java_end_runtime.as_mut().unwrap().pool.recv()else{break;};
+            if !self.streamer.complete_load(pos){discarded+=1;if discarded>8{break;}continue;}
+            let t=Instant::now();
+            let p=match result{Ok(p)=>p,Err(e)=>{self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}};
+            if let Err(e)=session.install(&mut self.world,&mut self.endgame,p){self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}
+            self.check_block_support_on_arrival(pos);
+            self.falling.loaded(&self.world,pos);
+            if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world,pos);}
+            self.campfire_view.load(&self.world,pos);
+            if !self.snowball_scope_active(){self.cod.spawn_chunk(&self.world,pos);}
+            self.fluids.notify_chunk_border(&self.world,pos);
+            self.carts.refresh_detector_chunk(&self.world,pos);self.flush_cart_detectors();
+            self.redstone.revalidate_detector_chunk(&self.world,pos);
+            self.redstone.revalidate_powered_rails(&self.world,pos);
+            budget.spend(StreamQueue::Insert,t.elapsed().as_secs_f32()*1000.0);
+            self.queue_chunk_and_neighbors(pos);inserted+=1;
+        }
+        if inserted>0{self.java_flush();}
+        inserted
+    }
+    pub(super) fn java_issue_inner_gateway(&mut self,first_only:bool)->bool{
+        let Some(session)=self.java_session()else{return false;};
+        match session.issue_gateway(&mut self.world,&mut self.endgame,first_only){
+            Ok(Some(at))=>{let changed=crate::end_gateway_java_qa::gateway_cells(at).into_iter().map(|(p,_)|p).collect::<Vec<_>>();self.queue_affected_many(&changed);}
+            Ok(None)=>{}
+            Err(e)=>self.java_end_error(e),
+        }
+        true
+    }
+    pub(super) fn java_gateway_cleanup(&mut self,center:ChunkPos)->bool{
+        let Some(session)=self.java_session()else{return true;};
+        if let Err(e)=session.cleanup_untracked(&mut self.world,&mut self.endgame,center,self.config.radius+1){self.java_end_error(e);return false;}
+        self.java_flush()
+    }
+    pub(super) fn java_locate_city(&mut self,want_ship:bool){
+        if crate::launch_root::authenticated_java_end_scope().is_none()||!self.survival.mode.is_creative(){return;}
+        let Some(session)=self.java_session()else{return;};
+        let center=ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
+        match session.locate_city(&mut self.world,&mut self.endgame,center,want_ship){
+            Ok((p,start))=>{
+                self.detach_vehicle();self.swim_audio.reset();
+                self.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+                self.player.vel=Vec3::ZERO;self.player.knockback=Vec3::ZERO;self.player.gliding=false;self.player.rocket_timer=0.;self.fall_peak_y=p.y as f32;
+                self.reset_streaming_around_player();
+                let center=ChunkPos::from_world(p.x,p.z);self.java_gateway_cleanup(center);
+                println!("END_JAVA_LOCATED city_chunk={},{} ship={want_ship}",start.x,start.z);
+            }
+            Err(e)=>self.java_end_error(e),
+        }
+    }
+    pub(super) fn java_gateway_arrival(&mut self,at:IVec3)->Option<Vec3>{
+        let session=self.java_session()?;
+        match session.travel_gateway(&mut self.world,&mut self.endgame,at){
+            Ok((p,changed))=>{self.queue_affected_many(&changed);Some(Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5))}
+            Err(e)=>{self.java_end_error(e);None}
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn end_java_runtime_actual_app_gateway_stream_and_items(){
+    use crate::{end_city_region_qa::{Placement,Spread},item::ITEM_ELYTRA,block::END_GATEWAY};
+    let base=42;
+    let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let catalog=std::sync::Arc::new(crate::end_city_scene::region_native_qa::tests::synthetic_catalog());
+    let session=std::sync::Arc::new(Session::new(base,placement,catalog).unwrap());
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.base_seed=base;app.world=World::new_dimension(base,Dimension::Final);app.endgame=EndgameState::default();
+    app.inactive.clear();
+    app.java_end_runtime=Some(Runtime::new(std::sync::Arc::clone(&session),None));
+    app.screen=ShellScreen::Playing;app.config.radius=3;app.config.load_budget=16;app.config.insert_budget=8;
+    app.player.pos=Vec3::new(0.5,166.,0.5);
+    app.reset_streaming_around_player();assert_eq!(app.screen,ShellScreen::Playing);
+    app.on_dragon_death(app.player.pos);
+    let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).unwrap()+IVec3::new(0,96,0);
+    assert_eq!(app.world.get_block(inner),END_GATEWAY);
+    app.try_end_gateway(inner);
+    assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+    assert!(app.player.pos.x*app.player.pos.x+app.player.pos.z*app.player.pos.z>700.0*700.0);
+    let links=session.gateway_links();assert_eq!(links.len(),1);assert_eq!(links[0].0,inner);
+    app.endgame.gateway_cooldown=0.;app.try_end_gateway(links[0].1);
+    assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+    assert!(app.player.pos.x*app.player.pos.x+app.player.pos.z*app.player.pos.z<150.0*150.0);
+    let mut frame=None;
+    'search:for rz in -8..=8{for rx in -8..=8{
+        let pos=placement.start_from_world_seed(base,(rx,rz)).unwrap();
+        if let Some(plan)=session.resolver().plan_for_chunk(pos).unwrap(){if let Some(f)=plan.java_frame_probe(){frame=Some(f);break 'search;}}
+    }}
+    let frame=frame.unwrap();
+    app.player.pos=frame.center()+frame.normal()*2.0;
+    app.reset_streaming_around_player();assert_eq!(app.screen,ShellScreen::Playing);
+    let initial=app.streamer.active_positions().len();
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(30);
+    let mut inserted=0;
+    while app.streamer.active_positions().len()<=initial||inserted==0{
+        app.plan_streaming();
+        inserted+=app.insert_ready(&mut FrameBudget::new([true,false,false],crate::streaming::STREAM_EST_FLOOR_MS));
+        assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+        assert!(std::time::Instant::now()<deadline);std::thread::yield_now();
+    }
+    let origin=frame.center()+frame.normal()*2.0;let direction=frame.normal()*-1.0;
+    let hit=app.frame_hit(origin,direction,3.).expect("procedural native frame ray");
+    assert_eq!(hit.at,frame.at);assert!(app.attack_ship_frame(origin,direction));
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    let chest=app.world.ship_treasures().iter().min_by_key(|r|{
+        let x=i64::from(r.at.x-frame.at.x);let z=i64::from(r.at.z-frame.at.z);x*x+z*z
+    }).expect("procedural chest").at;
+    app.world.ensure_chunk(ChunkPos::from_world(chest.x,chest.z));
+    app.open_chest_with_loot(chest,|_,r|Some(vec![ItemStack::new(r,crate::item::ITEM_DIAMOND,1)]));
+    assert!(app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved));
+    app.close_ui();
+    assert!(!app.save_game()); // never write a legacy inner save from an unattached runtime
+    println!("END_JAVA_ACTUAL_APP_OK dragon_death=1 outer_travel=1 return=1 typed_stream=1 inserted={inserted} frame_ray=1 elytra=1 chest_ui=1 ordinary_save_refused=1");
+}
+
+#[cfg(test)]
+#[test]
+fn end_java_runtime_actual_app_atomic_save_reload(){
+    use crate::{end_city_region_qa::{Placement,Spread},item::ITEM_ELYTRA,block::END_GATEWAY,shell::WorldEntry};
+    use std::{fs,path::PathBuf,collections::HashMap,sync::Arc};
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let session=Arc::new(Session::new(base,placement,Arc::new(crate::end_city_scene::region_native_qa::tests::synthetic_catalog())).unwrap());
+    let mut app=App::build(AudioEngine::silent_for_test);app.eco=None;app.base_seed=base;
+    app.world=World::new_dimension(base,Dimension::Final);app.endgame=EndgameState::default();app.inactive.clear();
+    session.bind(&mut app.world,&mut app.endgame).unwrap();
+    let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=save::SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+        tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let initial=save::game_to_bytes_dimensions(base,&app.world,None,&extras,&[]);
+    let ledger=session.snapshot_ledger(&mut app.world,&mut app.endgame).unwrap();let gateways=session.snapshot_gateways();
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-java-end-app-{}-{stamp}",std::process::id()));
+    struct Cleanup(PathBuf,PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::env::set_current_dir(&self.1);let _=fs::remove_dir_all(&self.0);}}
+    let previous=std::env::current_dir().unwrap();fs::create_dir(&root).unwrap();let _cleanup=Cleanup(root.clone(),previous);
+    fs::create_dir(root.join("mundos")).unwrap();let dir=root.join("mundos/qa-end-java");
+    let archive=Archive::create(&dir,Arc::clone(&session),&initial,&ledger,&gateways).unwrap();
+    let entry=WorldEntry{name:"End procedural (descartável)".into(),slug:"qa-end-java".into(),dir:dir.clone(),
+        save_path:dir.join(crate::shell::WORLD_SAVE_FILE),seed:Some(base),mode:Some("Survival".into()),size_bytes:0,modified_unix:None};
+    crate::shell::write_world_meta(&entry).unwrap();
+    std::env::set_current_dir(&root).unwrap();
+    app.current_world=Some(entry.clone());app.java_end_runtime=Some(Runtime::new(Arc::clone(&session),Some(archive)));
+    app.screen=ShellScreen::Playing;app.config.radius=2;app.player.pos=Vec3::new(0.5,166.0,0.5);
+    app.reset_streaming_around_player();
+    app.on_dragon_death(app.player.pos);
+    let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).unwrap()+IVec3::new(0,96,0);
+    app.try_end_gateway(inner);assert_eq!(app.screen,ShellScreen::Playing);
+    let link=session.gateway_links()[0];assert_eq!(link.0,inner);
+    let mut frame=None;
+    'search:for rz in -8..=8{for rx in -8..=8{
+        let at=placement.start_from_world_seed(base,(rx,rz)).unwrap();
+        if let Some(plan)=session.resolver().plan_for_chunk(at).unwrap(){if let Some(f)=plan.java_frame_probe(){frame=Some(f);break 'search;}}
+    }}
+    let frame=frame.unwrap();let origin=frame.center()+frame.normal()*2.;let dir=frame.normal()*-1.;
+    app.player.pos=origin;app.reset_streaming_around_player();assert_eq!(app.screen,ShellScreen::Playing);
+    assert!(app.attack_ship_frame(origin,dir));
+    let chest=app.world.ship_treasures().iter().min_by_key(|r|{
+        let x=i64::from(r.at.x-frame.at.x);let z=i64::from(r.at.z-frame.at.z);x*x+z*z
+    }).unwrap().at;
+    app.world.ensure_chunk(ChunkPos::from_world(chest.x,chest.z));app.open_chest_with_loot(chest,|_,r|Some(vec![ItemStack::new(r,crate::item::ITEM_DIAMOND,1)]));app.close_ui();
+    assert!(app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved));
+    assert!(app.save_game(),"{}",app.error_message);
+    let first=fs::read(&entry.save_path).unwrap();assert_eq!(&first[..4],b"EJW2");assert!(save::game_from_bytes(&first).is_err());
+    app.load_save_from(&entry.save_path).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    assert_eq!(app.world.dimension,Dimension::Final);
+    let new=Arc::clone(&app.java_end_runtime.as_ref().unwrap().session);
+    assert!(!Arc::ptr_eq(&new,&session));assert_eq!(new.gateway_links(),[link]);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    let mut reroll=0;app.world.ensure_chunk(ChunkPos::from_world(chest.x,chest.z));
+    app.open_chest_with_loot(chest,|_,_|{reroll+=1;None});app.close_ui();assert_eq!(reroll,0);
+    app.travel_through_final_portal();assert_eq!(app.world.dimension,Dimension::Overworld);
+    assert!(app.save_game(),"{}",app.error_message);
+    let second=fs::read(&entry.save_path).unwrap();assert_ne!(second,first);
+    app.load_save_from(&entry.save_path).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    assert_eq!(app.world.dimension,Dimension::Overworld);
+    app.travel_through_final_portal();assert_eq!(app.world.dimension,Dimension::Final);
+    assert_eq!(app.world.get_block(inner),END_GATEWAY);
+    let new=Arc::clone(&app.java_end_runtime.as_ref().unwrap().session);assert_eq!(new.gateway_links(),[link]);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert!(app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved));
+    // A different world path must not receive the EJW2 profile or its
+    // ledger; same-directory save is the only authorized projection.
+    let other=root.join("mundos/ordinary");fs::create_dir(&other).unwrap();
+    let copied=other.join(crate::shell::WORLD_SAVE_FILE);fs::copy(&entry.save_path,&copied).unwrap();
+    assert!(app.load_save_from(&copied).is_err());
+    assert_eq!(fs::read(&entry.save_path).unwrap(),second);
+    assert!(!entry.dir.join("mundo.dvxl.ejw.tmp").exists());
+    println!("END_JAVA_ACTUAL_APP_ARCHIVE_OK native_saves=2 native_reloads=2 inactive_end=1 portal_return=1 fresh_session=1 inner_ejw2=1 frame_once=1 chest_once=1 copied_path_refused=1 previous_preserved=1");
+}
+
+/// Actual executable proof in an independently marked disposable copy.
+pub(super) fn process_proof()->Result<(),String>{
+    use crate::{block::END_GATEWAY,item::ITEM_ELYTRA};
+    let (root,_)=crate::launch_root::authenticated_java_end_scope().ok_or("Escopo E ausente")?;
+    let marker=root.join("qa-end-java-process-proof.txt");
+    let expected=b"TECHCRAFT END JAVA DISPOSABLE PROCESS PROOF 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)
+        ||std::fs::read(&marker).ok().as_deref()!=Some(expected){return Err("Prova exige cópia descartável".into());}
+    let room=crate::end_city_scene::session_java_qa::scope::room_path().ok_or("Sala E inválida")?;
+    let path=room.join(crate::shell::WORLD_SAVE_FILE);
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.save_path==path).ok_or("Mundo E ausente")?;
+    let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("java-proof-audio.cfg"))));
+    app.eco=None;app.current_world=Some(entry.clone());app.load_save_from(&path)?;app.screen=ShellScreen::Playing;
+    let session=app.java_session().ok_or("App não ligou perfil E")?;
+    let base=session.base_seed();let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).ok_or("Ring")?+IVec3::new(0,96,0);
+    if app.world.get_block(inner)!=END_GATEWAY{return Err("Portal inicial ausente".into());}
+    app.try_end_gateway(inner);
+    let pair=session.gateway_links().into_iter().find(|(a,_)|*a==inner).ok_or("Link E ausente")?;
+    if !app.java_end_active()||app.screen!=ShellScreen::Playing{return Err(app.error_message.clone());}
+    let center=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
+    let (no_ship,no_ship_plan)=session.resolver().locate_city(center,false).map_err(|e|format!("{e:?}"))?;
+    if no_ship_plan.java_frame_probe().is_some(){return Err("Localizador sem navio incorreto".into());}
+    app.java_locate_city(false);if app.screen!=ShellScreen::Playing{return Err(app.error_message.clone());}
+    let no_ship_landing=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
+    if (no_ship_landing.x-no_ship.x).abs()>2||(no_ship_landing.z-no_ship.z).abs()>2{return Err("Pouso longe da cidade sem navio".into());}
+    let (_,plan)=session.resolver().locate_city(no_ship_landing,true).map_err(|e|format!("{e:?}"))?;
+    let frame=plan.java_frame_probe().ok_or("Cidade procedimental sem navio")?;
+    app.java_locate_city(true);if app.screen!=ShellScreen::Playing{return Err(app.error_message.clone());}
+    if (app.player.pos.x-frame.at.x as f32).abs()>17.||(app.player.pos.z-frame.at.z as f32).abs()>17.{return Err("Pouso longe do navio".into());}
+    app.survival.mode=GameMode::Survival; // CI exercises the real elytra drop, not creative deletion.
+    let origin=frame.center()+frame.normal()*2.;let direction=frame.normal()*-1.;
+    app.player.pos=origin;app.reset_streaming_around_player();
+    let hit=app.frame_hit(origin,direction,3.).ok_or("Moldura não atingida por raio real")?;
+    if hit.at!=frame.at||!app.attack_ship_frame(origin,direction){return Err("Retirada de élitros".into());}
+    let chest=app.world.ship_treasures().iter().min_by_key(|r|{
+        let dx=i64::from(r.at.x-frame.at.x);let dz=i64::from(r.at.z-frame.at.z);dx*dx+dz*dz
+    }).ok_or("Baú nativo ausente")?.at;
+    app.open_chest_with_loot(chest,|_,r|Some(vec![ItemStack::new(r,crate::item::ITEM_DIAMOND,1)]));app.close_ui();
+    if !app.save_game(){return Err(app.error_message.clone());}
+    app.load_save_from(&path)?;
+    if app.java_session().is_none_or(|s|s.gateway_links()!=[pair])||!app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved)
+        ||app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>()!=1{return Err("Estado E não reabriu".into());}
+    println!("G47_END_SIGNED_APP_PROCESS_OK bootstrap=1 gateway=1 native_city=1 ship_locator=1 no_ship_locator=1 frame=1 chest=1 native_save=1 reopen=1 source_bound=1");
+    Ok(())
+}
