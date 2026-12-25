@@ -149,6 +149,7 @@ pub enum MobKind {
     /// investida com empurrão forte e pisoteio de plantação
     /// (cerco.rs, porte PR #156).
     Ravager,
+    #[cfg(feature="qa-endermite-native")] Endermite,
 }
 
 impl MobKind {
@@ -254,6 +255,8 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="qa-endermite-native")]
+        MobKind::Endermite=>MobDef{kind,name:"endermite",max_health:8.,speed:1.8,half_width:0.2,height:0.3,hostile:true,neutral:false,home:Dimension::Overworld,damage:2.,attack_range:1.2,attack_cooldown_secs:1.,aggro_range:16.,burns_in_day:false,xp:(3,3),drop:(crate::item::ITEM_STRING,0,0),extra_drop:None},
         MobKind::Cat=>MobDef{kind,name:"gato preto",max_health:10.,speed:2.2,
             half_width:0.3,height:0.7,hostile:false,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
@@ -848,6 +851,7 @@ pub struct Mob {
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
     pub kind: MobKind,
+    #[cfg(feature="qa-endermite-native")] pub(crate) endermite_lifetime:crate::endermite_native::Life,
     /// Posição dos pés (centro da base), igual ao jogador.
     pub pos: Vec3,
     pub vel: Vec3,
@@ -1017,6 +1021,7 @@ impl Mob {
             golem_live_origin:None,
             id: (seed & !(1 << 63)) | 1,
             kind,
+            #[cfg(feature="qa-endermite-native")] endermite_lifetime:Default::default(),
             pos,
             vel: Vec3::ZERO,
             yaw: 0.0,
@@ -4645,6 +4650,8 @@ fn update_mobs_full_impl(
     mut plate_contact:impl FnMut(&Mob),
 )->MobOutcome{
     let dt = dt.min(0.05);
+    #[cfg(feature="qa-endermite-native")]
+    let resident_mite=mobs.iter().find(|m|m.kind==MobKind::Endermite&&m.health>0.&&world.is_resident(m.pos.block_pos())).map(|m|(m.id,m.pos));
     let held_food = held_food.filter(|&item| {
         crate::breeding::is_livestock_food(item)
             && player_pos.x.is_finite() && player_pos.y.is_finite() && player_pos.z.is_finite()
@@ -4782,6 +4789,11 @@ fn update_mobs_full_impl(
     #[cfg(feature="qa-barter-escrow")]
     let mut barter_refunds=Vec::new();
     mobs.retain_mut(|mob| {
+        #[cfg(feature="qa-endermite-native")]
+        if mob.kind==MobKind::Endermite && mob.health>0.{
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            if mob.endermite_lifetime.advance(dt){return false;} // expiry without a death/loot event
+        }
         #[cfg(feature="qa-barter-escrow")]
         if let Some(escrow)=mob.infernal.escrow {
             if !barter_scope.is_some_and(|scope|scope.owns(world)&&scope.accepts(escrow)){
@@ -4897,6 +4909,12 @@ fn update_mobs_full_impl(
         }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        #[cfg(feature="qa-endermite-native")]
+        let endermite_target=if mob.kind==MobKind::Enderman&&mob.aggro_timer<=0.{
+            resident_mite.map(|(id,p)|(id,p,(p-mob.pos).length())).filter(|(_,p,d)|*d<=32.
+                &&voxel_los(world,mob.pos+Vec3::new(0.,1.5,0.),*p+Vec3::new(0.,0.15,0.)))
+        }else{None};
+        #[cfg(not(feature="qa-endermite-native"))] let endermite_target:Option<(u64,Vec3,f32)>=None;
         if mob.kind==MobKind::Witch && world.is_resident(mob.pos.block_pos()){
             let target=witch_target.filter(|_|player_targetable && dist_player<=def.aggro_range);
             mob.tick_witch(world,dt,target,&mut outcome);
@@ -5704,7 +5722,7 @@ fn update_mobs_full_impl(
                 && player_targetable
                 && dist_player <= def.aggro_range
                 && (to_player.y).abs() < height_window;
-            if let Some((id, pos, dist)) = villager_target {
+            if let Some((id, pos, dist)) = endermite_target.or(villager_target) {
                 mob.state = MobState::Chase;
                 let (dir, _) = toward(mob.pos, pos);
                 if mob.kind == MobKind::Pillager {
@@ -6051,7 +6069,7 @@ fn update_mobs_full_impl(
         });
         #[cfg(not(feature="qa-golem-created-live"))]
         let player_origin_excluded=false;
-        if !player_origin_excluded && (def.hostile || mob.aggro_timer > 0.0)
+        if endermite_target.is_none() && !player_origin_excluded && (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
             && !matches!(mob.kind, MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Creeper | MobKind::Wolf | MobKind::Witch | MobKind::Pillager | MobKind::Evoker | MobKind::Vex)
             && if mob.kind.is_slime(){
@@ -6062,7 +6080,14 @@ fn update_mobs_full_impl(
                 // no arbitrary radius-based melee before touching.
                 def.damage>0.&&mob.aabb().intersects(player)
                     &&crate::raycast::raycast_collision(world,eye,sight,sight.length()).is_none()
-            }else{dist_player<=def.attack_range}
+            }else{
+                #[cfg(feature="qa-endermite-native")]
+                if mob.kind==MobKind::Endermite{
+                    let eye=mob.pos+Vec3::new(0.,0.18,0.);let delta=player_pos+Vec3::new(0.,0.4,0.)-eye;
+                    dist_player<=def.attack_range&&crate::raycast::raycast_collision(world,eye,delta,delta.length()).is_none()
+                }else{dist_player<=def.attack_range}
+                #[cfg(not(feature="qa-endermite-native"))] {dist_player<=def.attack_range}
+            }
             && mob.attack_cooldown <= 0.0
         {
             mob.attack_cooldown = def.attack_cooldown_secs;
@@ -7180,6 +7205,7 @@ impl Spawner {
                 continue;
             }
             match kind {
+                #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
                         continue;

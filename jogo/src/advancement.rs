@@ -155,6 +155,7 @@ fn stronghold_location(c:&Json)->Option<Criterion>{
 pub fn mob_entity_key(kind:crate::mobs::MobKind)->&'static str{
     use crate::mobs::MobKind::*;
     match kind{
+        #[cfg(feature="qa-endermite-native")] Endermite=>"minecraft:endermite",
         Pig=>"minecraft:pig",Sheep=>"minecraft:sheep",Zombie=>"minecraft:zombie",
         PigZombie=>"minecraft:zombified_piglin",Villager=>"minecraft:villager",Golem=>"minecraft:iron_golem",
         Enderman=>"minecraft:enderman",Blaze=>"minecraft:blaze",Spider=>"minecraft:spider",

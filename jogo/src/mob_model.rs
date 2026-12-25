@@ -77,6 +77,7 @@ pub enum EntitySheet {
     Piglin,PiglinBrute,
     /// Evocador, vindicador e vex da mansão (folhas 64×64 no fim).
     Evoker,Vindicator,Vex,
+    #[cfg(feature="qa-endermite-native")] EndermiteLocal,
 }
 
 pub const ENTITY_SHEET_COUNT: u32 = 61;
@@ -119,6 +120,7 @@ impl EntitySheet {
     pub fn size(self) -> (f32, f32) {
         use EntitySheet::*;
         match self {
+            #[cfg(feature="qa-endermite-native")] EndermiteLocal=>(64.,32.),
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
             | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | HangingSignOak | MooshroomRed | MooshroomBrown | WolfWild | WolfTame | WolfAngry | Slime | MagmaCube | CaveSpider | StrayBody | StrayClothing => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
@@ -134,6 +136,7 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
+        #[cfg(feature="qa-endermite-native")] if self==Self::EndermiteLocal{return 0;} // dedicated per-session optional layer; never general atlas
         if self==Self::Slime {tex::TILE_SLIME_SHEET}
         else if self==Self::MagmaCube{tex::TILE_MAGMA_CUBE_SHEET}
         else if self==Self::Husk{tex::TILE_HUSK_SHEET}
@@ -1404,9 +1407,24 @@ fn strider_parts(params:&MobModelParams)->Vec<MobPart>{
 }
 
 /// O modelo completo de um mob, em coordenadas locais.
+// QA original geometric adaptation. Local texture only; exact Java
+// modern animation/UV remains a visual gate, not an asserted parity.
+#[cfg(feature="qa-endermite-native")]
+pub fn endermite_local_parts(age:f32)->Vec<MobPart>{
+    let sheet=EntitySheet::EndermiteLocal;
+    // Original small segmented QA geometry. Local sheet only. Exact UV
+    // mapping and crawling animation must be validated against Java.
+    (0..4).map(|i|{
+        let w=if i==1||i==2{4.}else{3.};
+        let wave=(age*7.+i as f32*0.7).sin()*0.6;
+        MobPart::bx(wave,0.,(i as f32-1.5)*2.,w,3.,2.,0,0)
+            .sheet(sheet,[0.,(i*5)as f32],[w,3.,2.],false,[255;3],Feature::None)
+    }).collect()
+}
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        #[cfg(feature="qa-endermite-native")] Endermite=>Vec::new(), // local verified model exclusively via QA renderer
         Allay=>{
             // Fadinha azul: corpo pequeno, cabeça grande, asas
             // translúcidas batendo e bracinhos.

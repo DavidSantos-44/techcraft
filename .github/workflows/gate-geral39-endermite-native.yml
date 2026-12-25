@@ -1,0 +1,46 @@
+name: G39 Endermite native signed room
+on:
+  push:
+    branches: ['dot/qa-geral39-endermite-native-room']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual G39 executable and four native preparers
+        run: |
+          $line=Get-Content ../.github/workflows/previa-geral39.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'G39 profile missing'}
+          $features=($line -replace '^  FEATURES: ','')+',qa-endermite-native'
+          cargo +stable build --locked --features $features --bin jogo-voxel-david --example qa_endermite_native_stage --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          if($LASTEXITCODE -ne 0){throw 'Actual G39 build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          python ../qa-trabalho/integracao/endermite_native_g39_process.py --exe "target/debug/jogo-voxel-david$ext" --examples target/debug/examples --source $env:GITHUB_SHA
+          if($LASTEXITCODE -ne 0){throw 'Actual native Endermite process'}
+      - name: Ordinary G39 profile preserved
+        run: |
+          $line=Get-Content ../.github/workflows/previa-geral39.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo +stable check --locked --features $features --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'Ordinary G39 compile'}
