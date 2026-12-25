@@ -182,6 +182,7 @@ qa-masmorra = ["experimental-jukebox"]
 qa-tridente = []
 qa-aldeia = []
 qa-resident-cure-clock = ["qa-aldeia","render"]
+qa-generic-cure-native = ["qa-resident-cure-clock"]
 qa-trader-native-menu = ["qa-aldeia","render"]
 qa-llama-player-lead = ["qa-trader-native-menu"]
 # Bancada de jukebox. Ativação somente no executável de prova.

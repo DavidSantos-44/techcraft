@@ -41,6 +41,20 @@ pub(crate) fn begin(m:&mut Mob,inventory:&mut Inventory,creative:bool,boost:bool
     if boost{m.effects.apply(EffectKind::Strength,0,f32::from(left)/20.);}
     true
 }
+/// Enrol the ordinary Overworld zombie villager (including igloo
+/// residents) in the native ALZ1 carrier only when a legitimate cure
+/// starts. Before admission it remains the original actor and does not
+/// gain invented professional data. Existing home anchor is preserved.
+#[cfg(feature="qa-generic-cure-native")]
+pub(crate) fn begin_generic(m:&mut Mob,inventory:&mut Inventory,creative:bool,boost:bool,next:impl FnMut()->u64)->bool{
+    if m.kind!=MobKind::ZombieVillager||m.villager.is_some()||m.health<=0.||m.cure_timer>0.{return false;}
+    let mut pending=*m;let at=pending.pos.block_pos();let home=pending.home_center.unwrap_or(at);
+    pending.villager=Some(crate::village::VillagerData::new(None,at,home,at,home));
+    pending.home_center=Some(home);
+    if !begin(&mut pending,inventory,creative,boost,next){return false;}
+    *m=pending;true
+}
+
 pub(crate) fn speed(pos:Vec3,mut special:impl FnMut(IVec3)->bool,mut next_float:impl FnMut()->f32)->u16{
     let mut speed=1;
     if next_float()>=0.01_f32{return speed;}

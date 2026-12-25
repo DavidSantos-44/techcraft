@@ -6765,6 +6765,14 @@ impl App {
                 // Cura do zumbi aldeão (clássico): fraqueza ativa +
                 // maçã dourada na mão, botão direito nele.
                 if !block_closer && self.mobs[index].kind == MobKind::ZombieVillager {
+                    #[cfg(feature="qa-generic-cure-native")]
+                    if self.world.dimension==Dimension::Overworld&&!crate::aldeia_zumbi::infectado(&self.mobs[index]){
+                        let listener=self.player.eye();let right=self.right_vec();let rng=&mut self.farm_rng;
+                        if crate::resident_cure::begin_generic(&mut self.mobs[index],&mut self.survival.inventory,self.survival.mode.is_creative(),self.settings.difficulty!=crate::shell::Difficulty::Peaceful,||rng.next()){
+                            self.audio.play_at(Sound::ZombieVillagerCure,listener,right,self.mobs[index].pos);
+                        }
+                        return;
+                    }
                     if let Some(stack) = self.held_stack() {
                         if self.mobs[index].try_start_cure(stack.item) {
                             if self.survival.mode == GameMode::Survival {

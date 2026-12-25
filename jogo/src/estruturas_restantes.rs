@@ -1127,6 +1127,46 @@ mod tests {
         assert_eq!(again, Activation::default(), "segunda ativação duplicou");
     }
 
+    #[cfg(feature="qa-generic-cure-native")]
+    #[test]
+    fn generic_cure_native_generated_igloo_activation_save_and_no_duplicate(){
+        use crate::{alchemy::EffectKind,item::{Inventory,ITEM_GOLDEN_APPLE},save::{SaveExtras,VillageSave}};
+        let (_,plan)=first_basement(42);
+        let reg=ItemRegistry::new();let mut world=World::new(42);
+        let generate=|w:&mut World|{for dz in -2..=2{for dx in -2..=2{
+            let cp=ChunkPos::from_world(plan.center.x+dx*CHUNK_SIZE,plan.center.z+dz*CHUNK_SIZE);
+            if w.chunk(cp).is_none(){w.insert_chunk(crate::generation::generate_chunk(42,cp));}
+        }}};
+        generate(&mut world);
+        let mut chests=HashMap::new();let mut mobs=Vec::new();let mut state=StructureState::default();
+        let player=Vec3::new(plan.center.x as f32,(plan.center.y-10)as f32,plan.center.z as f32);
+        assert_eq!(activate_restantes(42,&mut world,&mut chests,&mut mobs,&mut state,&reg,player,|_|{}).mobs,2);
+        let i=mobs.iter().position(|m|m.kind==MobKind::ZombieVillager).unwrap();
+        let id=mobs[i].id;assert_eq!(mobs[i].home_center,Some(plan.center));assert!(mobs[i].villager.is_none());
+        let slot=chests.get_mut(&plan.chests[0]).unwrap().slots.iter_mut().find(|s|s.is_some_and(|v|v.item==ITEM_GOLDEN_APPLE)).unwrap();
+        let original=slot.take().unwrap();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack{count:1,..original});
+        if original.count>1{*slot=Some(ItemStack{count:original.count-1,..original});}
+        mobs[i].effects.apply(EffectKind::Weakness,0,30.);
+        let mut rng=0x12345u64;
+        assert!(crate::resident_cure::begin_generic(&mut mobs[i],&mut inv,false,true,||{rng=rng.wrapping_mul(6364136223846793005).wrapping_add(1);rng}));
+        assert!(inv.held().is_none());
+        let (fu,bu,en,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+        let village=crate::village::VillageState::default();
+        let save=|w:&World,ch:&HashMap<_,_>,m:&[Mob],st:&StructureState|crate::save::game_to_bytes_extras(w,None,&SaveExtras{furnaces:&fu,chests:ch,button_timers:&bu,enchanting:&en,anvils:&an,tech:None,village:Some(VillageSave{state:&village,mobs:m}),endgame:None,structures:Some(st),brewing:None,wither:None,beacons:None});
+        let bytes=save(&world,&chests,&mobs,&state);let mut g=crate::save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(g.village_mobs.len(),2);assert_eq!(g.structures.delivered,state.delivered);
+        generate(&mut g.world);
+        assert_eq!(activate_restantes(42,&mut g.world,&mut g.chests,&mut g.village_mobs,&mut g.structures,&reg,player,|_|{}),Activation::default());
+        let m=g.village_mobs.iter_mut().find(|m|m.id==id).unwrap();let until=m.resident_cure.unwrap().ticks();
+        for _ in 0..until{crate::resident_cure::tick(m,&g.world);}
+        assert_eq!(m.kind,MobKind::Villager);assert_eq!(m.home_center,Some(plan.center));assert!(m.resident_cure.is_none());
+        let bytes=save(&g.world,&g.chests,&g.village_mobs,&g.structures);let mut g=crate::save::game_from_bytes(&bytes).unwrap();
+        generate(&mut g.world);
+        assert_eq!(activate_restantes(42,&mut g.world,&mut g.chests,&mut g.village_mobs,&mut g.structures,&reg,player,|_|{}),Activation::default());
+        assert_eq!(g.village_mobs.iter().filter(|m|m.id==id&&m.kind==MobKind::Villager).count(),1);
+        println!("GENERIC_CURE_NATIVE_GENERATED_IGLOO_OK actual_plan=1 kit_apple=1 two_reopens=2 no_duplicate=1");
+    }
+
     #[test]
     fn ativacao_ruinas_nasce_afogados_uma_vez() {
         let (_, plan) = first(42, RestanteKind::OceanRuin);
