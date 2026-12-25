@@ -376,7 +376,11 @@ mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 #[cfg(feature="qa-extended-enchant-player-save")]
 mod extended_enchant_player;
+#[cfg(feature="qa-extended-enchant-container-save")]
+mod extended_enchant_container;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-extended-enchant-container-save")]
+    if version==extended_enchant_container::VERSION{return true;}
     #[cfg(feature="qa-extended-enchant-player-save")]
     if version==extended_enchant_player::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
@@ -1191,6 +1195,15 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
+    #[cfg(feature="qa-extended-enchant-container-save")]
+    if extended_enchant_container::has_claims(extras,others){
+        let Ok(projection)=extended_enchant_container::project(world,extras,others)else{return Vec::new();};
+        let active=projection.dim(world.dimension).extras(extras);
+        let inactive:Vec<_>=others.iter().map(|(w,e)|projection.dim(w.dimension).extras(e)).collect();
+        let refs:Vec<_>=others.iter().zip(&inactive).map(|((w,_),e)|(*w,e)).collect();
+        let inner=game_to_bytes_dimensions_weather_ecossistema(base_seed,world,player,&active,&refs,weather,ecossistema);
+        return extended_enchant_container::wrap(inner,&projection.rows).unwrap_or_default();
+    }
     #[cfg(feature="qa-extended-enchant-player-save")]
     if let Some(p)=player.filter(|p|extended_enchant_player::has_player_claims(p)){
         let Ok((projected,rows))=extended_enchant_player::project(p)else{return Vec::new();};
@@ -1390,6 +1403,15 @@ pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-extended-enchant-container-save")]
+    if extended_enchant_container::has_claims(extras,others){
+        let projection=extended_enchant_container::project(world,extras,others)?;
+        let active=projection.dim(world.dimension).extras(extras);
+        let inactive:Vec<_>=others.iter().map(|(w,e)|projection.dim(w.dimension).extras(e)).collect();
+        let refs:Vec<_>=others.iter().zip(&inactive).map(|((w,_),e)|(*w,e)).collect();
+        let inner=game_to_bytes_with_discoveries(base_seed,world,player,&active,&refs,weather,ecossistema,progress)?;
+        return extended_enchant_container::wrap(inner,&projection.rows);
+    }
     #[cfg(feature="qa-extended-enchant-player-save")]
     if extended_enchant_player::has_player_claims(player){
         let (projected,rows)=extended_enchant_player::project(player)?;
@@ -3739,6 +3761,8 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-extended-enchant-container-save")]
+    if save_version_of(data)==Some(extended_enchant_container::VERSION){return extended_enchant_container::open(data);}
     #[cfg(feature="qa-extended-enchant-player-save")]
     if save_version_of(data)==Some(extended_enchant_player::VERSION){return extended_enchant_player::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
@@ -9015,5 +9039,14 @@ fn extended_enchant_player_save_feature_off_refuses(){
         let b=std::fs::read(path).unwrap();
         assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"XEN1")));assert!(game_from_bytes(&b).is_err());
         println!("EXTENDED_ENCHANT_PLAYER_SAVE_FEATURE_OFF_REFUSED=1");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-extended-enchant-container-save")))]
+#[test]
+fn extended_enchant_container_save_feature_off_refused(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN2")));
+        assert!(game_from_bytes(&bytes).is_err());println!("EXTENDED_ENCHANT_CONTAINER_SAVE_FEATURE_OFF_REFUSED=1");
     }
 }

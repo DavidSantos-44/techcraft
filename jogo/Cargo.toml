@@ -191,6 +191,7 @@ qa-extended-enchant-carrier = []
 qa-mending-kernel = ["qa-extended-enchant-carrier"]
 qa-mending-app = ["qa-mending-kernel","render"]
 qa-extended-enchant-player-save = ["qa-mending-app"]
+qa-extended-enchant-container-save = ["qa-extended-enchant-player-save"]
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []

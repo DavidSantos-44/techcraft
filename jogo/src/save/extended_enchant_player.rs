@@ -28,10 +28,10 @@ fn slot_mut(s:&mut crate::survival::SurvivalState,key:u8)->Option<&mut Option<It
         _=>None
     }
 }
-fn digest(b:&[u8])->[u8;64]{crate::updater::sha256_hex(b).as_bytes().try_into().unwrap()}
-fn core_of(s:ItemStack)->ItemStack{ItemStack{enchants:s.enchants.projected_legacy(),..s}}
-fn core_digest(s:ItemStack)->[u8;64]{let mut bytes=Vec::with_capacity(40);write_slot(&mut bytes,Some(s));digest(&bytes)}
-fn valid(s:ItemStack,r:&ItemRegistry)->bool{
+pub(super) fn digest(b:&[u8])->[u8;64]{crate::updater::sha256_hex(b).as_bytes().try_into().unwrap()}
+pub(super) fn core_of(s:ItemStack)->ItemStack{ItemStack{enchants:s.enchants.projected_legacy(),..s}}
+pub(super) fn core_digest(s:ItemStack)->[u8;64]{let mut bytes=Vec::with_capacity(40);write_slot(&mut bytes,Some(s));digest(&bytes)}
+pub(super) fn valid(s:ItemStack,r:&ItemRegistry)->bool{
     let extra=s.enchants.extended();
     if extra.get(ExtendedKind::Mending)!=1||extra.levels().count()!=1||s.count!=1{return false;}
     let core=core_of(s);
@@ -127,7 +127,10 @@ fn extended_enchant_player_save_native_slots_strict_and_world_refusal(){
     let mut c=ChestState::new();c.slots[0]=Some(book);let ch=HashMap::from([(at,c)]);
     let(f,b,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let x=SaveExtras{furnaces:&f,chests:&ch,button_timers:&b,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    #[cfg(not(feature="qa-extended-enchant-container-save"))]
     assert!(game_to_bytes_extras(&world,Some(&player),&x).is_empty());
+    #[cfg(feature="qa-extended-enchant-container-save")]
+    {assert!(!game_to_bytes_extras(&world,Some(&player),&x).is_empty());}
     if let Some(path)=std::env::var_os("TECHCRAFT_XEN1_WITNESS"){std::fs::write(path,&bytes).unwrap();}
     println!("EXTENDED_ENCHANT_PLAYER_SAVE_OK slots=4 inner_exact=1 roundtrip=1 crc_valid_forgeries=6 world_claim_refused=1");
 }

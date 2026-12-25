@@ -27932,3 +27932,26 @@ fn extended_enchant_player_save_actual_app_mending_after_reopen(){
     assert_eq!(a.survival.inventory.slots[0],final_stack);assert_eq!(a.survival.experience.total,3);
     println!("EXTENDED_ENCHANT_PLAYER_SAVE_APP_OK native_reopens=2 mending_after_reopen=1 xp_remaining=3");
 }
+
+#[cfg(all(test,feature="qa-extended-enchant-container-save"))]
+#[test]
+fn extended_enchant_container_save_actual_app_chest_anvil_reopen(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::{ITEM_ENCHANTED_BOOK,ITEM_DIAMOND_PICKAXE},enchant::AnvilState};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-xen2-container-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Normal Mending container",19,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(19);a.base_seed=19;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    a.survival=SurvivalState::new();a.screen=ShellScreen::Playing;
+    let at=IVec3::new(4,150,8);let av=IVec3::new(5,150,8);
+    a.world.set_block_quiet(at,crate::block::CHEST);a.world.set_block_quiet(av,crate::block::ANVIL);
+    let mut pick=ItemStack::new(&a.items,ITEM_DIAMOND_PICKAXE,1);let mut book=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);
+    let mut extra=ExtendedEnchantments::EMPTY;extra.set(ExtendedKind::Mending,1);
+    pick.enchants.set_extended_fixture(extra);pick.durability=Some(701);book.enchants.set_extended_fixture(extra);
+    a.chests.entry(at).or_default().slots[5]=Some(pick);a.anvils.insert(av,AnvilState{left:None,right:Some(book),rename:String::new()});
+    assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&entry.save_path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN2")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.chests[&at].slots[5],Some(pick));assert_eq!(a.anvils[&av].right,Some(book));
+    assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.chests[&at].slots[5],Some(pick));assert_eq!(a.anvils[&av].right,Some(book));
+    println!("EXTENDED_ENCHANT_CONTAINER_SAVE_ACTUAL_APP_OK chest_exact=1 anvil_exact=1 native_reopens=2");
+}
