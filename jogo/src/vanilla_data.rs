@@ -1703,6 +1703,18 @@ impl IdResolver {
         crate::vanilla_loot::mob_for_vanilla_id(id)
     }
 
+    // Treasure-map ID 1809 is a static legacy shipwreck/treasure
+    // carrier, not the Java empty/filled MapItem. Keep item() and the
+    // language aliases for existing treasure loot, but never substitute
+    // the treasure item into an imported crafting/smelting ingredient or
+    // result. Until physical map registry + MapStore are scoped, refuse.
+    fn recipe_item(&self,id:&str)->Option<ItemId>{
+        self.item(id).filter(|id|*id!=crate::item::ITEM_TREASURE_MAP)
+    }
+    fn recipe_tag(&self,tag:&str)->Option<ItemId>{
+        self.tag(tag).filter(|id|*id!=crate::item::ITEM_TREASURE_MAP)
+    }
+
     /// Ingrediente nos formatos 1.13–1.21+: string, {"item":..},
     /// {"id":..}, {"tag":..}, lista de alternativas (primeira que
     /// resolver) e {"items":[..]}.
@@ -1710,21 +1722,21 @@ impl IdResolver {
         match json {
             Json::Str(id) => {
                 if let Some(tag) = id.strip_prefix('#') {
-                    self.tag(tag)
+                    self.recipe_tag(tag)
                 } else {
-                    self.item(id)
+                    self.recipe_item(id)
                 }
             }
             Json::Arr(alternatives) => alternatives.iter().find_map(|alt| self.ingredient(alt)),
             Json::Obj(_) => {
                 if let Some(id) = json.get("item").and_then(Json::as_str) {
-                    return self.item(id);
+                    return self.recipe_item(id);
                 }
                 if let Some(id) = json.get("id").and_then(Json::as_str) {
-                    return self.item(id);
+                    return self.recipe_item(id);
                 }
                 if let Some(tag) = json.get("tag").and_then(Json::as_str) {
-                    return self.tag(tag);
+                    return self.recipe_tag(tag);
                 }
                 if let Some(items) = json.get("items").and_then(Json::as_arr) {
                     return items.iter().find_map(|alt| self.ingredient(alt));
@@ -1739,13 +1751,13 @@ impl IdResolver {
     /// ou string solta.
     fn result(&self, json: &Json) -> Option<(ItemId, u8)> {
         match json {
-            Json::Str(id) => self.item(id).map(|item| (item, 1)),
+            Json::Str(id) => self.recipe_item(id).map(|item| (item, 1)),
             Json::Obj(_) => {
                 let id = json
                     .get("id")
                     .and_then(Json::as_str)
                     .or_else(|| json.get("item").and_then(Json::as_str))?;
-                let item = self.item(id)?;
+                let item = self.recipe_item(id)?;
                 let count = json
                     .get("count")
                     .and_then(Json::as_f64)
@@ -4269,4 +4281,38 @@ fn stonecutter_core_real_local_directory_only_recipe(){
     assert_eq!(std::fs::read(&path).unwrap(),fixture);
     std::fs::remove_file(&path).unwrap();assert!(load_from_path(&root).is_err());
     println!("STONECUTTER_DIRECTORY_OK only_recipe=1 preview=2 named_refused=1 close_named_exact=1 missing_refused=1 source_unchanged=1 synthetic=1");
+}
+
+#[cfg(test)]
+mod cartography_import_guard_tests{
+    use super::*;
+    use crate::item::{ITEM_TREASURE_MAP,ITEM_COMPASS,ITEM_PAPER,ITEM_SUGAR_CANE};
+    #[test]
+    fn cartography_import_map_recipe_not_treasure(){
+        let r=IdResolver::new();
+        assert_eq!(r.item("minecraft:map"),Some(ITEM_TREASURE_MAP));
+        assert_eq!(r.item("minecraft:filled_map"),Some(ITEM_TREASURE_MAP));
+        assert_eq!(ItemRegistry::new().get(ITEM_TREASURE_MAP).unwrap().max_stack,1);
+        let mut cases=Vec::new();
+        for name in ["minecraft:map","minecraft:filled_map","map","filled_map"]{
+            for result in [format!(r#"{{"id":"{name}","count":1}}"#),format!(r#"{{"item":"{name}"}}"#),format!("\"{name}\"")]{
+                cases.push(format!(r#"{{"type":"minecraft:crafting_shaped","pattern":["PPP","PCP","PPP"],"key":{{"P":{{"item":"minecraft:paper"}},"C":{{"item":"minecraft:compass"}}}},"result":{result}}}"#));
+            }
+            for ingredient in [format!(r#"{{"item":"{name}"}}"#),format!(r#"{{"id":"{name}"}}"#),format!("\"{name}\"")]{
+                cases.push(format!(r#"{{"type":"minecraft:crafting_shapeless","ingredients":[{ingredient}],"result":{{"id":"minecraft:paper","count":1}}}}"#));
+            }
+        }
+        for (i,raw) in cases.iter().enumerate(){assert!(convert_recipe(&r,&parse_json(raw.as_bytes()).unwrap()).is_none(),"wrong map substitute {i}");}
+        let paper=br#"{"type":"minecraft:crafting_shaped","category":"misc","pattern":["SSS"],"key":{"S":{"item":"minecraft:sugar_cane"}},"result":{"id":"minecraft:paper","count":3}}"#;
+        let Some(Converted::Crafting(control))=convert_recipe(&r,&parse_json(paper).unwrap())else{panic!("unrelated recipe")};
+        assert_eq!(control.output,ITEM_PAPER);assert_eq!(control.output_count,3);assert_eq!(control.pattern,vec![Some(ITEM_SUGAR_CANE);3]);assert_eq!((control.width,control.height),(3,1));
+        let mut files=vec![("paper".into(),paper.to_vec())];files.extend(cases.iter().enumerate().map(|(i,r)|(format!("qa_map_bad_{i}"),r.as_bytes().to_vec())));
+        let mut baked=VanillaData::default();bake_recipes(&mut baked,&files,&r);assert_eq!(baked.recipes_seen,25);assert_eq!(baked.recipes_skipped,24);assert_eq!(baked.recipes,vec![control.clone()]);
+        assert_eq!(baked.local_recipe_keys(&control),&["minecraft:paper".to_owned()]);
+        let controls=crate::crafting::recipes();assert!(controls.iter().all(|r|r.output!=ITEM_TREASURE_MAP));
+        // Existing treasure item and loot mapping remain available; no
+        // changed registry ID, UI or treasure fallback.
+        assert_eq!(r.item("minecraft:compass"),Some(ITEM_COMPASS));
+        println!("CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12 unrelated_recipe=1 treasure_alias_preserved=2 ordinary_registry=1");
+    }
 }

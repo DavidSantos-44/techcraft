@@ -1,0 +1,40 @@
+name: G42 ordinary import — do not craft legacy treasure maps
+on:
+  push:
+    branches: ['dot/qa-g42-map-import-guard']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact raw recipe refusals, legitimate shipwreck treasure, unrelated legacy
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $rows=@(cargo test --locked --no-default-features --lib cartography_import_map_recipe_not_treasure -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12 unrelated_recipe=1 treasure_alias_preserved=2 ordinary_registry=1')){throw 'Map recipe guard'}
+          $rows=@(cargo test --locked --no-default-features --lib tem_tres_baus_com_papeis_e_saque_proprio -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not(($rows -join "`n") -cmatch 'test result: ok\. 1 passed; 0 failed')){throw 'Treasure shipwreck source'}
+          $rows=@(cargo test --locked --no-default-features --lib cartography_native_legacy_mcq1_refusal -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_NATIVE_LEGACY_OK sha=05645d9922ed5c779d60f6f4761e9845d6d95483cc4bf0c6b7ac593cbf6a04aa bytes=797')){throw 'Native DVXL regression'}
