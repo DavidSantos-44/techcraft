@@ -1,10 +1,11 @@
 //! Native worker bridge for the bit-exact Java End terrain candidate.
-//! Compatibility translation preserves the already-tested central arena.
+//! Preserve the already-tested central arena while using unshifted
+//! Java world Y in every outer chunk. The void separates the profiles.
 //! Only the outer base terrain is replaced in this isolated profile.
 //! No old EAP1 save can contain this new terrain identity.
 use crate::{block::{AIR,VOID_STONE,BlockRegistry},chunk::{Chunk,ChunkPos,CHUNK_SIZE},
     dimension::Dimension,end_blended_java_qa::EndTerrainDensity,light};
-pub(super) const Y_OFFSET:i32=crate::endgame::FINAL_ISLAND_TOP_Y-64;
+pub(super) const Y_OFFSET:i32=0;
 pub(super) struct JavaTerrain{base:u64,noise:EndTerrainDensity}
 impl JavaTerrain{
     pub(super) fn new(base:u64)->Self{Self{base,noise:EndTerrainDensity::new(base)}}

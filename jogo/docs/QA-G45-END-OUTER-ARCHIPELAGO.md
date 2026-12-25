@@ -198,3 +198,14 @@ blockers, not evidence that all cities generate. Synthetic catalog and local
 authorized catalog checks independently exercise ship/no-ship pairs, native
 chests, supported frames, deterministic replay and out-of-order workers.
 No bundled Java material. No production streaming/save or gateway claim.
+
+### Remove the vertical compatibility translation (supersedes +96)
+The former isolated profile rejected otherwise legal tall cities because
+translating outer islands and layouts by +96 crossed the 256-block ceiling.
+The central arena is separated by the void and does not need the outer
+islands at its Y. Use original Java Y for procedural outer terrain and
+cities, while retaining the exact central chunk bytes. This restores the
+formerly clipped candidate layouts without raising the engine's height
+or moving a city. Explicit typed errors still distinguish unsupported
+catalog, geometry, bounds, protected center and markers from true absence.
+Gateway destination selection must use the actual outer terrain Y.
