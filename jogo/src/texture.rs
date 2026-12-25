@@ -575,7 +575,11 @@ pub const TILE_STRAY_BODY:u16=TILE_TIPPED_ARROW_FIRST+12;
 pub const TILE_STRAY_CLOTHING:u16=TILE_STRAY_BODY+1;
 pub const TILE_LINGERING_FIRST:u16=TILE_STRAY_CLOTHING+1;
 pub const TILE_LINGERING_PARTICLE_FIRST:u16=TILE_LINGERING_FIRST+12;
-pub const TILE_REDSTONE_BLOCK:u16=TILE_LINGERING_PARTICLE_FIRST+8;
+pub const TILE_MUSGOSO:u16=TILE_LINGERING_PARTICLE_FIRST+8;
+pub const TILE_RACHADO:u16=TILE_MUSGOSO+1;
+pub const TILE_PORTA_FERRO:u16=TILE_MUSGOSO+2;
+pub const TILE_PORTA_FERRO_TOPO:u16=TILE_MUSGOSO+3;
+pub const TILE_REDSTONE_BLOCK:u16=TILE_MUSGOSO+4;
 /// Legacy static prefix. QA's optional extra layer is obtained at runtime.
 pub const ATLAS_LAYERS:u32=TILE_REDSTONE_BLOCK as u32;
 pub fn atlas_layers()->u32{ATLAS_LAYERS+crate::block::qa_redstone_block_enabled() as u32}
@@ -4883,6 +4887,8 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+2*tile_bytes,0);
     out.resize(out.len()+12*tile_bytes,0);
     out.resize(out.len()+8*tile_bytes,0);
+    // Deriva a alvenaria da textura procedural local antes da substituição pelo pacote.
+    crate::endgame::fortaleza::texturas(&mut out);
     // Own neutral placeholder, local Java texture replaces it once.
     if crate::block::qa_redstone_block_enabled(){
         for _ in 0..(TILE_SIZE*TILE_SIZE){out.extend_from_slice(&[171,22,26,255]);}

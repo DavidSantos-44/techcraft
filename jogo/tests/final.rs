@@ -434,7 +434,7 @@ fn projeteis_olho_perola_e_fogo() {
     let far = eye_throw_velocity(Vec3::new(0.0, 65.0, 0.0), IVec3::new(100, 26, 0));
     assert!(far.x > 10.0 && far.y > 6.0, "olho voa para a fortaleza: {far:?}");
     let near = eye_throw_velocity(Vec3::new(0.0, 65.0, 0.0), IVec3::new(2, 26, 0));
-    assert!(near.y >= 8.0 && near.x.abs() < 1.0, "perto, sobe quase reto");
+    assert!(near.y < 0.0 && near.x.abs() < 1.0, "perto, aponta para baixo se o portal está abaixo");
 
     let mut world = World::new(SEED);
     world.set_block_quiet(IVec3::new(2, 65, 0), STONE);

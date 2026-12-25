@@ -6697,7 +6697,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_STRAY_CLOTHING,crate::texture::TILE_STRAY_BODY+1);
     assert_eq!(crate::texture::TILE_LINGERING_FIRST,crate::texture::TILE_STRAY_CLOTHING+1);
     assert_eq!(crate::texture::TILE_LINGERING_PARTICLE_FIRST,crate::texture::TILE_LINGERING_FIRST+12);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+crate::block::qa_redstone_block_enabled() as u32);
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+4+crate::block::qa_redstone_block_enabled() as u32);
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",

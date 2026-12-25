@@ -553,9 +553,16 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         // Não liberalizar a faixa inteira.
         let appended_slime = spec.tile == tex::TILE_SLIME_BALL
             && spec.paths == ["item/slime_ball"];
+        let fortaleza=match spec.tile {
+            tex::TILE_MUSGOSO=>spec.paths==["block/mossy_stone_bricks"],
+            tex::TILE_RACHADO=>spec.paths==["block/cracked_stone_bricks"],
+            tex::TILE_PORTA_FERRO=>spec.paths==["block/iron_door_bottom"],
+            tex::TILE_PORTA_FERRO_TOPO=>spec.paths==["block/iron_door_top"],
+            _=>false,
+        };
         let reserved_redstone=spec.tile==tex::TILE_REDSTONE_BLOCK
             && spec.paths==["block/redstone_block"];
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || fortaleza || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());

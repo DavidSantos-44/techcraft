@@ -538,6 +538,7 @@ pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
 }
 
 pub fn door_powered(id: BlockId) -> bool {
+    if matches!(id.0,951..=952){return true;}
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
 }
 
@@ -1208,6 +1209,7 @@ pub fn bed_block(head: bool, facing: u8) -> BlockId {
 
 /// Porta: (metade de cima?, aberta?, direção).
 pub fn door_info(id: BlockId) -> Option<(bool, bool, u8)> {
+    if crate::endgame::fortaleza::ferro(id){return Some((id.0%2==0,id.0>=951,0));}
     let id = if door_powered(id) {
         BlockId(DOOR_LOWER_CLOSED.0 + id.0 - POWERED_DOOR_FIRST.0)
     } else { id };
@@ -1751,7 +1753,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
 const fn is_full_cube_reference(id: BlockId) -> bool {
     !matches!(
         id.0,
-        21          // tocha
+        949..=952   // porta de ferro
+        | 21          // tocha
         | 26        // terra arada (15/16)
         | 27..=32   // trigo, muda, baú
         | 34..=59   // cama, porta, laje de madeira (baixo/cima)
@@ -3189,6 +3192,14 @@ impl BlockRegistry {
             r.defs.push(convert(base("bloco de redstone",[0.68,0.06,0.08],tex::TILE_REDSTONE_BLOCK)
                 .hardness(5.0).tool(ToolKind::Pickaxe,1).drop(it::ITEM_REDSTONE_BLOCK,1,1)));
         }
+        r.defs.resize(947,r.defs[0]);
+        let tijolo=r.defs[STONE_BRICKS.0 as usize];
+        r.defs.push(BlockDef{name:"tijolos musgosos",tiles:[tex::TILE_MUSGOSO;3],..tijolo});
+        r.defs.push(BlockDef{name:"tijolos rachados",tiles:[tex::TILE_RACHADO;3],..tijolo});
+        for aberta in [false,true] { for superior in [false,true] {
+            let base=r.defs[door_block(superior,aberta,0).0 as usize];
+            r.defs.push(BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base});
+        }}
         r
     }
 

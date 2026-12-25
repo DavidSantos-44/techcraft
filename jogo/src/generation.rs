@@ -1553,14 +1553,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
     // carimbo em coordenadas de mundo, só nos chunks que ela cruza.
     // Chunk já editado nunca regenera, então fortaleza não aparece em
     // área já explorada/editada de save antigo (documentado).
-    for center in crate::endgame::stronghold_centers(seed) {
+    for center in crate::endgame::fortaleza::proximos(seed,ox,oz) {
         if crate::endgame::stronghold_intersects_chunk(center, (ox, oz)) {
-            for (pos, id) in crate::endgame::stronghold_placements(seed, center) {
-                let (lx, lz) = (pos.x - ox, pos.z - oz);
-                if Chunk::in_bounds(lx, pos.y, lz) {
-                    chunk.set(lx, pos.y, lz, id);
-                }
-            }
+            crate::endgame::fortaleza::carimbar(seed,center,&mut chunk);
         }
     }
 
