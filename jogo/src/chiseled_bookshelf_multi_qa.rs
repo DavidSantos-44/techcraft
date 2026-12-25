@@ -6,6 +6,8 @@
 use super::*;
 use crate::{block::{AIR,STONE},chunk::WORLD_HEIGHT,math::Vec3};
 use std::collections::BTreeMap;
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+use crate::{chiseled_bookshelf_runtime as runtime,drops::DroppedItem,enchant::Enchantment,item::persistable_stack,survival::SurvivalState};
 const CAP:usize=64; // diagnostic bound, NOT a Java limit
 const INNER_CAP:usize=64*1024*1024;
 type Key=(i32,i32,i32);
@@ -49,6 +51,43 @@ impl Multi{
         let s=self.rows.get(&key(p))?;
         (w.seed==SEED&&w.dimension==Dimension::Overworld&&w.get_block(p)==s.id()).then(||s.shelf.comparator_after_interaction())
     }
+}
+// Source-derived Java 1.21.1 nominal local progress: hardness 1.5,
+// correct-tool divisor 30, hand speed 1 and iron axe speed 6.
+// START counts one increment. This offline clock does not emulate packets.
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+#[derive(Default)]
+pub(crate) struct MiningClock{identity:Option<(IVec3,BlockId,usize,Option<ItemStack>)>,ticks:u32,acc:f64}
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+impl MiningClock{
+    pub(crate) fn reset(&mut self){*self=Self::default();}
+    pub(crate) fn advance(&mut self,p:IVec3,id:BlockId,slot:usize,tool:Option<ItemStack>,speed:f32,dt:f32)->f32{
+        let identity=(p,id,slot,tool);
+        if self.identity!=Some(identity){self.identity=Some(identity);self.ticks=1;self.acc=0.;}
+        else{self.acc+=dt as f64;while self.acc+1e-8>=0.05{self.acc-=0.05;self.ticks+=1;}}
+        ((speed/1.5f32)/30.0f32)*self.ticks as f32
+    }
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+pub(crate) fn mining_speed(tool:Option<ItemStack>,items:&ItemRegistry)->Option<f32>{
+    let Some(t)=tool else{return Some(1.);};
+    let mut canonical=ItemStack::new(items,crate::item::ITEM_IRON_AXE,1);
+    if canonical.durability!=Some(250)||!persistable_stack(t,items)||!t.durability.is_some_and(|d|(1..=250).contains(&d)){return None;}
+    canonical.durability=t.durability;canonical.name=t.name;
+    if t.enchants.level(Enchantment::SilkTouch)==1{canonical.enchants.set(Enchantment::SilkTouch,1);}
+    (t==canonical).then_some(6.)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+pub(crate) fn break_app_admitted(m:&mut Multi,w:&mut World,p:IVec3,surv:&mut SurvivalState,drops:&mut Vec<DroppedItem>,items:&ItemRegistry)->Option<bool>{
+    if !runtime::multi_app_active()||!runtime::craft_enabled()||surv.mode!=GameMode::Survival||!APP_PLACE_POINTS.contains(&p)||!m.valid(w,items){return None;}
+    let s=m.rows.get(&key(p))?;let tool=surv.inventory.slots.get(surv.inventory.selected).copied()?;mining_speed(tool,items)?;
+    let books:Vec<_>=s.shelf.slots().iter().copied().flatten().collect();
+    let mut next=drops.clone();next.extend(books.iter().copied().map(|b|DroppedItem::from_block(b,p)));
+    if tool.is_some_and(|t|t.enchants.level(Enchantment::SilkTouch)==1){next.push(DroppedItem::from_block(ItemStack::new(items,runtime::ITEM,1),p));}
+    crate::drops::validate_archive(&next,items).ok()?;
+    let mut staged=surv.clone();
+    if let Some(t)=tool{crate::survival::damage_held_tool(&mut staged,items);let expected=match t.durability?{1=>None,d=>Some(ItemStack{durability:Some(d-1),..t})};if staged.inventory.held()!=expected{return None;}}
+    w.set_block_quiet(p,AIR);m.rows.remove(&key(p));*surv=staged;*drops=next;Some(!books.is_empty())
 }
 fn encode_row(out:&mut Vec<u8>,k:Key,s:&State,items:&ItemRegistry)->Option<()> {
     if !valid_pos(pos(k))||!valid_state(s,items){return None;}
@@ -428,6 +467,8 @@ pub(crate) fn stage_multi_scene(root:&Path)->Result<std::path::PathBuf,String>{
     surv.inventory.slots[0]=Some(ItemStack{name:ItemName::new("livro QA multi"),..ItemStack::new(&items,ITEM_BOOK,20)});
     let mut ench=EnchantSet::new();ench.set(crate::enchant::Enchantment::Sharpness,3);
     for i in 1..=4{surv.inventory.slots[i]=Some(ItemStack{name:ItemName::new("encanto QA multi"),enchants:ench,..ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1)});}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+    {let axe=ItemStack::new(&items,crate::item::ITEM_IRON_AXE,1);let mut silk=axe;silk.enchants.set(Enchantment::SilkTouch,1);surv.inventory.slots[7]=Some(axe);surv.inventory.slots[8]=Some(silk);}
     let spawn=Vec3::new(9.5,150.,9.5);let p=PlayerSave::new(spawn,0.,0.,spawn,surv);
     let inner=save::game_to_bytes(&w,Some(&p),&Default::default());let path=dir.join("mundo.dvxl");persist_multi_signed(&root,&path,&inner,&m,&items)?;
     let entry=WorldEntry{name:"QA Estantes 4 faces".into(),slug:"qa-estante".into(),dir:dir.clone(),save_path:path.clone(),seed:Some(SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};

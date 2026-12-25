@@ -2355,6 +2355,8 @@ pub use chiseled_bookshelf_app::shelf_multi_app_process_probe;
 struct App {
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+    shelf_mining:crate::chiseled_bookshelf_app_carrier::multi_qa::MiningClock,
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
     /// forma amigavel em vez de a janela fechar calada.
@@ -2750,6 +2752,8 @@ impl App {
                 #[cfg(not(feature="qa-chiseled-bookshelf-runtime"))]
                 {None}
             },
+            #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+            shelf_mining:Default::default(),
             gfx: None,
             startup_error: None,
             config,
@@ -5118,7 +5122,11 @@ impl App {
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
-        if self.world.qa_shelves_multi.is_some(){return;}
+        if self.world.qa_shelves_multi.is_some(){
+            #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+            self.shelf_multi_break_tick(dt);
+            return;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);

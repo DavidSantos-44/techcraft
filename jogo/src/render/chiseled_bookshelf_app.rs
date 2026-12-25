@@ -260,6 +260,37 @@ impl App{
     }
 }
 
+#[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+impl App{
+    fn shelf_mining_reset(&mut self){self.breaking.reset();self.shelf_mining.reset();}
+    pub(super) fn shelf_multi_break_tick(&mut self,dt:f32){
+        use crate::chiseled_bookshelf_app_carrier::multi_qa as multi;
+        if !self.mouse_left||!self.grabbed||self.ui_open||!dt.is_finite()||!(0.0..=0.25).contains(&dt)||self.survival.mode!=GameMode::Survival
+            ||!self.player.on_ground||self.player.in_water||self.player.head_in_water||self.player.in_lava||self.player.flying||self.player.gliding
+            ||!self.survival.effects.is_empty()||!crate::chiseled_bookshelf_runtime::multi_app_active()
+            ||!self.current_world.as_ref().is_some_and(|e|self.shelf_test_root.as_ref().is_some_and(|r|multi::multi_app_matches(r,&e.save_path))){
+            self.shelf_mining_reset();return;
+        }
+        let Some(hit)=raycast(&self.world,self.player.eye(),self.player.look_dir(),4.5)else{self.shelf_mining_reset();return;};
+        let p=hit.block;
+        if !multi::APP_PLACE_POINTS.contains(&p)||!self.world.qa_shelves_multi.as_ref().and_then(|m|m.get(p)).is_some_and(|s|s.id()==hit.id){self.shelf_mining_reset();return;}
+        let tool=self.held_stack();
+        let Some(speed)=multi::mining_speed(tool,&self.items)else{self.shelf_mining_reset();return;};
+        if self.breaking.target!=Some(p)||self.breaking.block!=hit.id{self.shelf_mining.reset();}
+        let prog=self.shelf_mining.advance(p,hit.id,self.survival.inventory.selected,tool,speed,dt);
+        self.breaking.target=Some(p);self.breaking.block=hit.id;self.breaking.progress=prog.min(1.);
+        if prog<1.{return;}
+        let mut m=self.world.qa_shelves_multi.take().expect("multi map");
+        let result=multi::break_app_admitted(&mut m,&mut self.world,p,&mut self.survival,&mut self.drops,&self.items);
+        self.world.qa_shelves_multi=Some(m);self.shelf_mining_reset();
+        if let Some(content)=result{
+            self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);
+            if content{self.redstone.notify_furnace_inventory(&self.world,p);}
+            self.fluids.notify(p);
+        }
+    }
+}
+
 /// Actual App ray/use + signed CSQ2 world loader/writer. Only executed by
 /// explicit disposable proof marker in authenticated multi L package copy.
 #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
@@ -352,6 +383,39 @@ pub fn shelf_multi_app_process_probe()->Result<(),String>{
     for (i,p) in multi::APP_PLACE_POINTS.into_iter().enumerate(){let f=((i+2)%4)as u8;aim_at(&mut a,p,f,i);a.use_right(true);settle_at(&mut a,multi::comparator_behind(p,f).0,i as u8+1);}
     assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),20);let placed_empty=a.world.qa_shelves_multi.clone();assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelves_multi,placed_empty);assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
     println!("SHELF_MULTI_ACTUAL_PLACEMENT_OK craft_batches=4 exact_inputs=36 real_floor_rays=4 opposite_facings=4 java_yaw_boundary_cases=8 techcraft_cardinal_cases=4 collision_refused=1 item_debits=4 placed_clicks=8 placed_comparator=4 new_positions=4 total_positions=8 placement_reopens=2 books_preserved=1 no_duplicate=1 mining_enabled=0 designated_cells_only=1");
+    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+    {
+        use crate::item::ITEM_IRON_AXE;
+        let pts=multi::APP_PLACE_POINTS;
+        let bookslot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==ITEM_BOOK)).unwrap();
+        let magic_slot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|*s==Some(magic)).unwrap();
+        let hand=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(Option::is_none).unwrap();
+        for i in 0..3{let f=((i+2)%4)as u8;a.survival.inventory.set_selected(bookslot);aim_at(&mut a,pts[i],f,5);a.use_right(true);settle_at(&mut a,multi::comparator_behind(pts[i],f).0,6);}
+        a.survival.inventory.set_selected(magic_slot);aim_at(&mut a,pts[1],3,0);a.use_right(true);settle_at(&mut a,multi::comparator_behind(pts[1],3).0,1);
+        let filled=a.world.qa_shelves_multi.clone();let before_tools=a.survival.inventory.clone();
+        let axe=a.survival.inventory.slots[7].unwrap();let silk=a.survival.inventory.slots[8].unwrap();assert_eq!(axe.item,ITEM_IRON_AXE);assert_eq!(axe.durability,Some(250));assert_eq!(silk.enchants.level(Enchantment::SilkTouch),1);
+        a.grabbed=true;a.ui_open=false;a.player.on_ground=true;a.player.in_water=false;a.player.head_in_water=false;a.player.in_lava=false;a.player.flying=false;a.player.gliding=false;a.mouse_left=true;
+        let start=|a:&mut App,i:usize,slot:usize|{a.survival.inventory.set_selected(slot);aim_at(a,pts[i],((i+2)%4)as u8,5);};
+        let tick=|a:&mut App,n:usize|{for _ in 0..n{a.break_tick(0.05);}};
+        start(&mut a,0,hand);tick(&mut a,10);assert!(a.breaking.progress>0.2);a.mouse_left=false;tick(&mut a,1);assert!(a.breaking.target.is_none());a.mouse_left=true;
+        tick(&mut a,10);start(&mut a,1,hand);tick(&mut a,1);assert!(a.breaking.progress<0.03);
+        start(&mut a,1,8);tick(&mut a,1);assert!(a.breaking.progress>0.13&&a.breaking.progress<0.14);
+        tick(&mut a,3);a.player.on_ground=false;tick(&mut a,1);assert!(a.breaking.target.is_none());a.player.on_ground=true;
+        a.player.in_water=true;tick(&mut a,8);assert!(a.breaking.target.is_none());a.player.in_water=false;
+        a.survival.effects.apply(crate::alchemy::EffectKind::Haste,0,10.);tick(&mut a,8);assert!(a.breaking.target.is_none());a.survival.effects=Default::default();
+        aim(&mut a,0,0);tick(&mut a,8);assert!(a.breaking.target.is_none());assert_eq!(a.world.qa_shelves_multi,filled);assert_eq!(a.survival.inventory.slots,before_tools.slots);assert!(a.drops.is_empty());
+        start(&mut a,0,hand);tick(&mut a,44);assert!(a.world.qa_shelves_multi.as_ref().unwrap().get(pts[0]).is_some());tick(&mut a,1);assert_eq!(a.world.get_block(pts[0]),crate::block::AIR);assert_eq!(a.drops.len(),1);settle_at(&mut a,multi::comparator_behind(pts[0],2).0,0);
+        start(&mut a,1,8);let overflow=crate::drops::DroppedItem::from_block(ItemStack::new(&a.items,crate::item::ITEM_STONE,1),pts[1]);let original_drops=a.drops.clone();a.drops.resize(crate::drops::DROP_ARCHIVE_LIMIT,overflow);
+        let before=a.world.qa_shelves_multi.clone();tick(&mut a,8);assert_eq!(a.world.qa_shelves_multi,before);assert_eq!(a.survival.inventory.slots[8],Some(silk));assert_eq!(a.drops.len(),crate::drops::DROP_ARCHIVE_LIMIT);a.drops=original_drops;
+        tick(&mut a,7);assert!(a.world.qa_shelves_multi.as_ref().unwrap().get(pts[1]).is_some());tick(&mut a,1);assert_eq!(a.world.get_block(pts[1]),crate::block::AIR);assert_eq!(a.survival.inventory.slots[8].unwrap().durability,Some(249));assert_eq!(a.drops.len(),4);assert_eq!(a.drops[1].stack,magic);assert_eq!(a.drops[3].stack,ItemStack::new(&a.items,runtime::ITEM,1));settle_at(&mut a,multi::comparator_behind(pts[1],3).0,0);
+        start(&mut a,2,7);tick(&mut a,7);assert!(a.world.qa_shelves_multi.as_ref().unwrap().get(pts[2]).is_some());tick(&mut a,1);assert_eq!(a.world.get_block(pts[2]),crate::block::AIR);assert_eq!(a.survival.inventory.slots[7].unwrap().durability,Some(249));assert_eq!(a.drops.len(),5);settle_at(&mut a,multi::comparator_behind(pts[2],0).0,0);
+        start(&mut a,3,8);tick(&mut a,8);assert_eq!(a.world.get_block(pts[3]),crate::block::AIR);assert_eq!(a.survival.inventory.slots[8].unwrap().durability,Some(248));assert_eq!(a.drops.len(),6);assert_eq!(a.drops[5].stack,ItemStack::new(&a.items,runtime::ITEM,1));
+        a.mouse_left=false;tick(&mut a,1);let expected=a.drops.clone();let inventory=a.survival.inventory.clone();assert_eq!(a.world.qa_shelves_multi.as_ref().unwrap().len(),4);assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert_eq!(a.drops,expected);assert_eq!(a.survival.inventory.slots,inventory.slots);
+        for p in pts{for _ in 0..30{crate::drops::update_drops(&mut a.drops,&a.world,Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),&mut a.survival.inventory,&a.items,0.05);}}
+        assert!(a.drops.is_empty());assert_eq!(a.survival.inventory.count_item(runtime::ITEM),2);assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),20);assert_eq!(a.survival.inventory.count_item(ITEM_ENCHANTED_BOOK),4);
+        assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert!(a.drops.is_empty());assert_eq!(a.survival.inventory.count_item(runtime::ITEM),2);
+        println!("SHELF_MULTI_ACTUAL_MINING_OK hand_increments=45 axe_increments=8 release_cancel=1 target_cancel=1 tool_cancel=1 airborne_refused=1 water_refused=1 effects_refused=1 fixture_refused=1 overflow_atomic=1 books=4 silk_blocks=2 tool_wear=3 comparator_clear=3 reopens=2 pickup=6 java_packet_timing=0");
+    }
     assert!(a.load_save_from(&root.join("mundos/not-signed/mundo.dvxl")).is_err());
     let before=std::fs::read(&path).unwrap();let extra=root.join("mundos/qa-estante/qa-shelf-multi-app-world.txt");std::fs::remove_file(&extra).unwrap();
     assert!(a.load_save_from(&path).is_err());assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),before);

@@ -133,7 +133,9 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
         std::fs::write(&partial,b"TECHCRAFT SHELF MULTI APP ROOM 1\n").unwrap();
         std::fs::write(room.join("qa-shelf-multi-app-proof.txt"),b"TECHCRAFT SHELF MULTI APP DISPOSABLE PROOF 1\n").unwrap();
         let result=run(&exe2,&room,&jar,true,"L",arg);let out=String::from_utf8_lossy(&result.stdout);let err=String::from_utf8_lossy(&result.stderr);
-        assert!(result.status.success(),"multi App proof failed: {out}\n{err}");assert!(out.contains("SHELF_MULTI_ACTUAL_APP_OK"));assert!(out.contains("SHELF_MULTI_ACTUAL_PLACEMENT_OK"));assert_ne!(std::fs::read(&multi_path).unwrap(),initial);assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        assert!(result.status.success(),"multi App proof failed: {out}\n{err}");assert!(out.contains("SHELF_MULTI_ACTUAL_APP_OK"));assert!(out.contains("SHELF_MULTI_ACTUAL_PLACEMENT_OK"));
+        #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+        assert!(out.contains("SHELF_MULTI_ACTUAL_MINING_OK"));assert_ne!(std::fs::read(&multi_path).unwrap(),initial);assert_eq!(std::fs::read(&path).unwrap(),legacy);
         let after=std::fs::read(&multi_path).unwrap();let refused=run(&exe2,&room,&jar,true,"L",arg);assert!(!refused.status.success());assert_eq!(std::fs::read(&multi_path).unwrap(),after);
         println!("{out}SHELF_MULTI_APP_SCOPE_OK separate_package=1 missing_proof_refused=1 partial_marker_refused=1 source_csq1_exact=1 replay_refused=1");
     }

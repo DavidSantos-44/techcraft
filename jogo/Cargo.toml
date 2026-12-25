@@ -90,6 +90,7 @@ qa-chiseled-bookshelf-catalog = ["qa-chiseled-bookshelf-core"]
 qa-chiseled-bookshelf-runtime = ["qa-chiseled-bookshelf-app","qa-chiseled-bookshelf-catalog"]
 qa-chiseled-bookshelf-multi-lifecycle = ["qa-chiseled-bookshelf-runtime"]
 qa-chiseled-bookshelf-multi-app = ["qa-chiseled-bookshelf-multi-lifecycle"]
+qa-chiseled-bookshelf-multi-mining = ["qa-chiseled-bookshelf-multi-app"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
