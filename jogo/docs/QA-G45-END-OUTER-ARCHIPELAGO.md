@@ -250,3 +250,16 @@ collected elytra and 180 synthetic or 63 authorized local catalog
 sentries; a writer cannot silently remove ledger history or resurrect
 a dead guard. This profile still requires explicit fallible session
 binding: the ordinary App and menu do not yet open it.
+
+### Exact gateway numeric contract (not yet App routing)
+A direct reference oracle invokes official Java 1.21.1 gateway methods
+with synthetic chunk and level objects (no server startup). Rust matches
+475 rows: 7 shuffled twenty-gateway orders, 20 ring positions, 120 ray
+queries with exact double bits and queried chunk order, 210 tallest-block
+cases, 105 spawn scans, 12 fallback island shapes and all 45 ordered
+gateway writes (32 air, 12 bedrock, one gateway). Source-confirmed mutable
+spawn cursor behavior matters: the Java scan retains its reused
+BlockPos cursor, so a successful scan returns the maximum corner, then
+the following tallest-block search resolves the actual surface. The
+numeric test preserves that behavior rather than substituting a guessed
+nearest immutable point. No reference classes or external assets included.
