@@ -49,6 +49,9 @@ impl App {
             return;
         }
         self.world.cidade.alvo_ultimo=Some(self.player.pos);
+        #[cfg(feature="qa-swift-sneak-native")]
+        let nivel=0; // Swift Sneak changes movement, not vibration radius.
+        #[cfg(not(feature="qa-swift-sneak-native"))]
         let nivel = self.survival.armor[3].map_or(0, |b| {
             b.enchants.level(crate::enchant::Enchantment::PassoVelado)
         });

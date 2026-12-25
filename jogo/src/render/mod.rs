@@ -13144,6 +13144,8 @@ impl App {
         let sneak_key = !self.ui_open && sneak_pressed(self.mod_keys());
         let down = sneak_key;
         self.player.sneaking = sneak_key;
+        #[cfg(feature="qa-swift-sneak-native")]
+        {self.player.sneak_enchantment_level=crate::enchant::swift_sneak_equipped(self.survival.armor[2],&self.items);}
         self.player.sprinting = !self.ui_open
             && !using_held
             && !sneak_key
@@ -27651,3 +27653,40 @@ mod trader_menu_qa;
 #[cfg(test)]
 #[path="light_hybrid_app_test.rs"]
 mod light_hybrid_app_test;
+
+#[cfg(all(test,feature="qa-swift-sneak-native"))]
+#[test]
+fn swift_sneak_native_actual_app_anvil_level_debit_movement_reopen(){
+    use crate::{enchant::{Enchantment,AnvilState},item::{ITEM_IRON_LEGGINGS,ITEM_ENCHANTED_BOOK,ITEM_IRON_BOOTS}};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-swift-native-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Swift ordinary",73,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(73);a.base_seed=73;a.inactive.clear();a.current_world=Some(entry.clone());
+    let spawn=Vec3::new(8.5,150.,8.5);a.spawn=spawn;a.world_spawn=spawn;a.player=Player::new(spawn);a.eco=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;a.survival.experience.add(1395);
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..13{for z in 4..13{for y in 149..154{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let anvil=IVec3::new(12,150,12);a.world.set_block_quiet(anvil,crate::block::ANVIL);
+    let legs=ItemStack::new(&a.items,ITEM_IRON_LEGGINGS,1);let mut book=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);book.enchants.set(Enchantment::PassoVelado,3);
+    a.anvils.insert(anvil,AnvilState{left:Some(legs),right:Some(book),rename:String::new()});
+    let layout=crate::hud::anvil_layout(a.aspect());let out=layout.output;
+    a.mouse_ndc=((out.0+out.2)*0.5,(out.1+out.3)*0.5);
+    let before=a.survival.experience.level;assert!(before>=12);
+    a.anvil_click_at(anvil,&layout,false);
+    let enchanted=a.cursor_stack.take().unwrap();assert_eq!(enchanted.enchants.level(Enchantment::PassoVelado),3);
+    assert_eq!(a.survival.experience.level,before-12);
+    assert!(a.anvils.get(&anvil).is_none_or(|x|x.left.is_none()&&x.right.is_none()));
+    a.survival.armor[2]=Some(enchanted);a.player.on_ground=true;
+    a.keys.insert(KeyCode::ControlLeft);a.keys.insert(KeyCode::KeyW);
+    a.update(0.05);assert_eq!(a.player.sneak_enchantment_level,3);
+    assert!((a.player.vel.z+crate::physics::WALK_SPEED*0.75).abs()<1e-4);
+    a.keys.clear();assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.survival.armor[2],Some(enchanted));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    a.player=Player::new(spawn);a.player.on_ground=true;
+    a.survival.armor[2]=None;let mut boots=ItemStack::new(&a.items,ITEM_IRON_BOOTS,1);boots.enchants.set(Enchantment::PassoVelado,3);a.survival.armor[3]=Some(boots);
+    a.keys.insert(KeyCode::ControlLeft);a.keys.insert(KeyCode::KeyW);
+    a.update(0.05);assert_eq!(a.player.sneak_enchantment_level,0);
+    assert!((a.player.vel.z+crate::physics::WALK_SPEED*0.30).abs()<1e-4);
+    println!("SWIFT_SNEAK_NATIVE_ACTUAL_APP_OK real_anvil=1 xp_levels=12 book_debit=1 movement_input=1 reopen=1 legacy_boots_inert=1");
+}

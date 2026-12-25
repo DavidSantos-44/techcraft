@@ -1,0 +1,39 @@
+name: Native swift sneak isolated gate
+on:
+  push:
+    branches: ['dot/qa-swift-sneak-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sneak:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: swift-sneak-native
+      - name: Native anvil, movement, save and vibrations
+        run: |
+          cargo test --locked --features main-consolidada,qa-swift-sneak-native --lib swift_sneak_native -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-swift-sneak-native --lib cidade -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-swift-sneak-native --lib enchant:: -- --test-threads=1
+          cargo test --locked --features main-consolidada --lib cidade -- --test-threads=1
+          cargo test --locked --features main-consolidada --lib enchant:: -- --test-threads=1

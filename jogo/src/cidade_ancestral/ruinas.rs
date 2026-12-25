@@ -205,6 +205,9 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
 /// registrada, não falsificada com outro item).
 pub fn saque(seed: u64, pos: IVec3, items: &ItemRegistry) -> Vec<ItemStack> {
     let h = hash_region(seed, (pos.x, pos.z), 0xf871);
+    #[cfg(feature="qa-swift-sneak-native")]
+    let mut botas=ItemStack::new(items,ITEM_ENCHANTED_BOOK,1);
+    #[cfg(not(feature="qa-swift-sneak-native"))]
     let mut botas = ItemStack::new(items, ITEM_IRON_BOOTS, 1);
     botas
         .enchants

@@ -120,7 +120,7 @@ impl Enchantment {
             #[cfg(feature="qa-camaras")]
             Self::Ventania=>"techcraft.maca.ventania",
             #[cfg(feature="qa-cidade-ancestral")]
-            Self::PassoVelado=>"techcraft.passo_velado",
+            Self::PassoVelado=>if cfg!(feature="qa-swift-sneak-native"){"enchantment.minecraft.swift_sneak"}else{"techcraft.passo_velado"},
             #[cfg(feature="qa-tridente")]
             Self::Lealdade=>"techcraft.tridente.lealdade",
             #[cfg(feature="qa-tridente")]
@@ -291,6 +291,21 @@ impl EnchantSet {
         }
         changed
     }
+}
+
+/// Source-backed Java 1.21.1 enchants the legs only and adds 0.15
+/// per level to the ordinary 0.30 sneaking-speed attribute.
+/// Server SHA1 59353fb40c36d304f2035d51e7d6e6baa98dc05c, verified data
+/// minecraft:swift_sneak; no original data file retained.
+#[cfg(feature="qa-swift-sneak-native")]
+pub(crate) fn swift_sneak_fraction(level:u8)->f32{0.30+0.15*f32::from(level.min(3))}
+#[cfg(feature="qa-swift-sneak-native")]
+fn swift_sneak_leggings(stack:ItemStack,registry:&ItemRegistry)->bool{
+    stack.count==1&&registry.get(stack.item).and_then(|d|d.armor).is_some_and(|armor|armor.slot==ArmorSlot::Leggings)
+}
+#[cfg(feature="qa-swift-sneak-native")]
+pub(crate) fn swift_sneak_equipped(stack:Option<ItemStack>,registry:&ItemRegistry)->u8{
+    stack.filter(|&s|swift_sneak_leggings(s,registry)).map_or(0,|s|s.enchants.level(Enchantment::PassoVelado))
 }
 
 /// O item pode receber este encantamento na mesa/bigorna?
@@ -690,6 +705,8 @@ fn merge_enchanted_book(
     let mut changed = false;
     for (enchant, level) in book.enchants.iter() {
         let applicable = output.item == ITEM_ENCHANTED_BOOK || match enchant {
+            #[cfg(feature="qa-swift-sneak-native")]
+            Enchantment::PassoVelado=>swift_sneak_leggings(output,registry),
             Enchantment::Unbreaking => registry.get(output.item)
                 .and_then(|def| def.max_durability()).is_some(),
             Enchantment::Protection => registry.get(output.item)
@@ -715,6 +732,8 @@ fn merge_enchanted_book(
         let per_level = match enchant {
             Enchantment::Fortune => 2,
             Enchantment::SilkTouch => 4,
+            #[cfg(feature="qa-swift-sneak-native")]
+            Enchantment::PassoVelado=>4, // Java base anvil cost 8; enchanted book halves it.
             _ => 1,
         };
         cost += u32::from(combined) * per_level;
@@ -1100,4 +1119,26 @@ mod table_requirements_tests {
         assert!(!can_enchant(tri, Enchantment::Sharpness, &registry));
         assert!(!can_enchant(espada, Enchantment::Lealdade, &registry));
     }
+}
+
+
+#[cfg(all(test,feature="qa-swift-sneak-native"))]
+#[test]
+fn swift_sneak_native_leggings_book_cost_and_legacy_boots_inert(){
+    use crate::item::{ITEM_IRON_BOOTS,ITEM_IRON_LEGGINGS};
+    let reg=ItemRegistry::new();
+    let legs=ItemStack::new(&reg,ITEM_IRON_LEGGINGS,1);let mut boots=ItemStack::new(&reg,ITEM_IRON_BOOTS,1);
+    for level in 1..=3{
+        let mut book=ItemStack::new(&reg,ITEM_ENCHANTED_BOOK,1);book.enchants.set(Enchantment::PassoVelado,level);
+        assert!(!can_enchant(legs,Enchantment::PassoVelado,&reg)); // unavailable from table
+        assert!(anvil_preview(boots,Some(book),"",&reg).is_none());
+        let p=anvil_preview(legs,Some(book),"",&reg).unwrap();
+        assert_eq!((p.output.item,p.output.enchants.level(Enchantment::PassoVelado),p.right_consumed,p.level_cost),(ITEM_IRON_LEGGINGS,level,1,4*u32::from(level)));
+        assert_eq!(swift_sneak_equipped(Some(p.output),&reg),level);
+        boots.enchants.set(Enchantment::PassoVelado,level);
+        assert_eq!(swift_sneak_equipped(Some(boots),&reg),0); // legacy stored data retained, effect inert
+        assert_eq!(p.output.enchants,EnchantSet::unpack(p.output.enchants.pack()));
+    }
+    assert_eq!(swift_sneak_equipped(None,&reg),0);
+    println!("SWIFT_SNEAK_NATIVE_BOOK_OK legs_only=1 anvil_book_costs=4,8,12 original_pack=1 table_excluded=1 boots_inert=1");
 }

@@ -177,6 +177,7 @@ qa-trial-vault-origin = ["qa-trial-shared-clock"]
 # Cidade Ancestral (PR #154) promovida ao jogo normal, igual as
 # Camaras: geracao comum deterministica + cena QA/T.
 qa-cidade-ancestral = []
+qa-swift-sneak-native = ["qa-cidade-ancestral","render"]
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []
