@@ -20,6 +20,15 @@ impl Renderer {
         format: TextureFormat,
         scene: &BindGroupLayout,
     ) -> Self {
+        #[cfg(all(test,feature="qa-prisma-palette"))]
+        let palette=std::env::var_os("ASTRA_PRISMA_ORIGINAL_PALETTE").is_none();
+        #[cfg(all(not(test),feature="qa-prisma-palette"))]
+        let palette=true;
+        #[cfg(not(feature="qa-prisma-palette"))]
+        let palette=false;
+        Self::new_palette(device,queue,format,scene,palette)
+    }
+    pub(super) fn new_palette(device:&Device,queue:&Queue,format:TextureFormat,scene:&BindGroupLayout,palette:bool)->Self{
         let tex = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
@@ -80,9 +89,15 @@ impl Renderer {
                 spans: mesh.spans,
             }
         });
+        let original=include_str!("skin.wgsl");
+        #[cfg(feature="qa-prisma-palette")]
+        let source=if palette{std::borrow::Cow::Owned(palette_shader(original).unwrap_or_else(||original.to_owned()))}
+            else{std::borrow::Cow::Borrowed(original)};
+        #[cfg(not(feature="qa-prisma-palette"))]
+        let source={let _=palette;std::borrow::Cow::Borrowed(original)};
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Prisma"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl(source),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Prisma instances"),layout:Some(layout),
@@ -148,4 +163,40 @@ fn scales() -> Vec<u8> {
             }
         })
         .collect()
+}
+
+#[cfg(feature="qa-prisma-palette")]
+fn palette_shader(original:&str)->Option<String>{
+    // Preserve each original palette value and every dynamic material,
+    // glow and grain decision. WGSL const-folding uses the same numerical
+    // expression (not a hand-tuned RGB approximation); pixel equivalence
+    // across all approved poses is required before any adoption.
+    const COLORS:[&str;12]=["232329","9aa0a8","7e858e","8a8f96","c026ff","8e24aa","241a30","7b1fa2","eee3db","100d17","68284b","63288a"];
+    if !original.contains("var c=0x232329u;")||!original.contains("var rgb=dye(c)*"){return None;}
+    let mut out=original.to_owned();
+    let mut decl=String::new();
+    for c in COLORS{
+        let value=u32::from_str_radix(c,16).ok()?;
+        let key=format!("0x{c}u");
+        if out.matches(&key).count()!=1{return None;}
+        let name=format!("DYE_{c}");
+        let r=(value>>16)&255;let g=(value>>8)&255;let b=value&255;
+        decl+=&format!("const {name}:vec3f=pow(vec3f({r}.,{g}.,{b}.)/255.,vec3f(2.2));\n");
+        out=out.replace(&key,&name);
+    }
+    out=out.replace("var rgb=dye(c)*","var rgb=c*");
+    Some(decl+&out)
+}
+#[cfg(all(test,feature="qa-prisma-palette"))]
+#[test]
+fn prisma_palette_exact_dynamic_shape(){
+    let original=include_str!("skin.wgsl");let changed=palette_shader(original).unwrap();
+    assert_eq!(changed.matches("const DYE_").count(),12);assert_eq!(changed.matches("pow(").count(),13);
+    assert!(changed.contains("default:{if h%113u==0u{c=DYE_63288a;}}"));
+    assert!(changed.contains("var rgb=c*(light*(grain+relief)+glow*grain);"));
+    assert!(!changed.contains("var rgb=dye(c)*"));
+    assert!(palette_shader(&original.replace("0x232329u","0x123456u")).is_none());
+    let m=wgpu::naga::front::wgsl::parse_str(&changed).expect("WGSL palette constants parse");
+    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&m).expect("WGSL palette constants validate");
+    println!("PRISMA_PALETTE_EXACT_STRUCTURE colors=12 dynamic_hash_glow=preserved fallback=1 wgsl_valid=1 gpu_pixels_pending=1");
 }

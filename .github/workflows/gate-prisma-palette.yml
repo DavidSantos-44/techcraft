@@ -1,0 +1,53 @@
+name: Prisma constant palette exact pixels and paired timing
+on:
+  push:
+    branches: ['dot/qa-prisma-palette']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  palette:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: prisma-palette
+      - name: Exact palette expressions, shader validation and original model
+        run: |
+          cargo test --locked --features render,visual-enderman-astra,qa-prisma-palette --lib prisma_palette_exact_dynamic_shape -- --nocapture
+          cargo test --locked --features main-consolidada --lib render::prisma::tests -- --nocapture
+      - name: Four approved poses pixel equivalent then same rig interleaved comparison
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/prisma-palette-stage"
+          cargo run --locked --features render,visual-enderman-astra,qa-prisma-palette --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
+          for pose in side flight perch-front perch; do
+            ASTRA_PORTRAIT=1 ASTRA_RGBA="$RUNNER_TEMP/constant-$pose.rgba" cargo test --locked --features render,visual-enderman-astra,qa-prisma-palette --lib prisma_offscreen -- --ignored --nocapture --test-threads=1
+            ASTRA_PRISMA_ORIGINAL_PALETTE=1 ASTRA_PORTRAIT=1 ASTRA_RGBA="$RUNNER_TEMP/original-$pose.rgba" cargo test --locked --features render,visual-enderman-astra,qa-prisma-palette --lib prisma_offscreen -- --ignored --nocapture --test-threads=1
+            cmp "$RUNNER_TEMP/constant-$pose.rgba" "$RUNNER_TEMP/original-$pose.rgba"
+            sha256sum "$RUNNER_TEMP/constant-$pose.rgba"
+          done
+          ASTRA_PRISMA_COMPARE_PALETTE=1 cargo test --locked --features render,visual-enderman-astra,qa-prisma-palette --lib prisma_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/prisma-palette-ab.log"
+          grep 'PRISMA_PALETTE_AB' "$RUNNER_TEMP/prisma-palette-ab.log"
