@@ -319,6 +319,8 @@ fn chiseled_bookshelf_normal_raw_refused(){
 
 #[cfg(feature="qa-composter-core")]
 pub mod composter;
+#[cfg(feature="qa-composter-common-native")]
+pub mod composter_common;
 
 #[cfg(feature="qa-composter-local-catalog")]
 pub mod composter_local_catalog;

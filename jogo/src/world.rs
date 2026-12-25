@@ -73,6 +73,8 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-composter-common-native")]
+    pub(crate) common_composters:crate::composter_common::Book,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     pub(crate) qa_composter:Option<crate::composter_rack::Rack>,
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
@@ -180,6 +182,8 @@ impl World {
         Self {
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             qa_composter:None,
+            #[cfg(feature="qa-composter-common-native")]
+            common_composters:Default::default(),
             #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
             qa_shelf:None,
             #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
@@ -942,6 +946,13 @@ impl World {
             && self.chunks.contains_key(&ChunkPos::from_world(p.x, p.z))
     }
 
+    #[cfg(feature="qa-composter-common-native")]
+    pub(crate) fn composter_level_changed(&mut self,p:IVec3)->bool{
+        if self.get_block(p)!=crate::block::COMPOSTER{return false;}
+        let Some(chunk)=self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z))else{return false;};
+        chunk.edited=true;chunk.dirty=true;
+        self.observer_sensor_edit(p);self.registrar(MudancaMundo::Edicao(p));true
+    }
     pub fn chunks(&self) -> impl Iterator<Item = &Chunk> {
         self.chunks.values()
     }
@@ -1600,6 +1611,8 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        #[cfg(feature="qa-composter-common-native")]
+        if old==crate::block::COMPOSTER&&id!=old{self.common_composters.remove(p);}
         self.condutores.editar(p,old,id);
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
@@ -1659,6 +1672,8 @@ impl World {
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
+        #[cfg(feature="qa-composter-common-native")]
+        if old==crate::block::COMPOSTER&&id!=old{self.common_composters.remove(p);}
         self.condutores.editar(p,old,id);
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
