@@ -9993,6 +9993,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.as_ref().is_some_and(|s|!s.matches(self)){return;}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]

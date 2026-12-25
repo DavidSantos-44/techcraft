@@ -150,7 +150,7 @@ impl IdPreflight{
 impl Catalog{
     /// Translation ONLY to the existing test registry; never a proposed
     /// production mapping. Empty map remains untyped until user interaction.
-    fn fixture_recipe(&self,ids:MapItemIds,reg:&ItemRegistry)->Result<Recipe,String>{
+    pub(crate) fn fixture_recipe(&self,ids:MapItemIds,reg:&ItemRegistry)->Result<Recipe,String>{
         if !IdPreflight::inspect(ids).fixture_admitted()||reg.get(ids.empty).is_none_or(|d|d.name!="TEST empty map")
             ||reg.get(ids.filled).is_none_or(|d|d.name!="TEST filled map")||reg.get(ids.glass_pane).is_none_or(|d|d.name!="TEST pane"){return Err("fixture registry only".into());}
         let mut pattern=vec![Some(ITEM_PAPER);9];pattern[4]=Some(ITEM_COMPASS);

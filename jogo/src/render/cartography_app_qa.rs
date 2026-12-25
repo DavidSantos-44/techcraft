@@ -7,6 +7,7 @@ use crate::{cartography_core::{MapId,MapStore},cartography_item_carrier::{self a
 use std::{fs,path::{Path,PathBuf}};
 
 const SEED:u64=434301;
+const APP_CRAFT_TABLE:IVec3=IVec3::new(6,150,6);
 const SLUG:&str="qa-map-app";
 const ROOT_MARK:&[u8]=b"TECHCRAFT MAP APP TEST ROOT 1\n";
 const WORLD_MARK:&[u8]=b"TECHCRAFT MAP APP TEST WORLD 1\nseed=434301\n";
@@ -55,7 +56,7 @@ impl Session{
     fn expected_path(&self)->Option<PathBuf>{
         if self.persistence{carrier::app_room_path(&self.root)}else{Self::paths(&self.root)}
     }
-    fn matches(&self,a:&App)->bool{
+    pub(super) fn matches(&self,a:&App)->bool{
         profile_ok()&&self.source_valid()&&a.gfx.is_none()&&a.base_seed==(if self.persistence{carrier::APP_SEED}else{SEED})&&self.world_scope(&a.world)
             &&a.current_world.as_ref().is_some_and(|e|e.save_path==self.path)
             &&self.expected_path().as_ref()==Some(&self.path)
@@ -114,9 +115,14 @@ impl Session{
         let catalog=crate::vanilla_data::cartography_catalog_from_local(jar)?;
         let(reg,ids)=ItemRegistry::cartography_test_registry();
         if a.items.get(ids.empty).is_some()||a.items.get(ids.filled).is_some(){return Err("Fixture collision".into());}
+        // The parsed local recipe is admitted only to this isolated App.
+        // Refuse if ordinary recipes already claim its output or pattern.
+        let recipe=catalog.fixture_recipe(ids,&reg)?;
+        if a.recipes.iter().any(|r|r.output==ids.empty||r.output==ids.filled)
+            ||crate::crafting::find_recipe(&a.recipes,&recipe.pattern,3,3).is_some(){return Err("Map recipe collision".into());}
         // Validate the exact existing file before changing App identity.
         carrier::app_open(root,&path,&old_sha,&reg,ids).map_err(|e|format!("{e:?}"))?;
-        a.items=reg;
+        a.items=reg;a.recipes.push(recipe);
         a.cartography_test=Some(Self{root:root.to_path_buf(),path,old_sha,ids,catalog,maps:MapStore::default(),rgba:vec![],last:None,uses:0,persistence:true,source:Some((jar.to_path_buf(),jar_sha))});
         Ok(())
     }
@@ -129,8 +135,12 @@ impl App{
         if !initial_click||self.ui_open||self.screen!=ShellScreen::Playing{return;}
         if !self.cartography_test.as_ref().is_some_and(|s|s.matches(self)){return;}
         if let Some(h)=raycast(&self.world,self.player.eye(),self.player.look_dir(),6.){
-            if self.cartography_test.as_ref().is_some_and(|s|s.persistence)&&h.block==carrier::APP_CHEST&&crate::block::is_chest(h.id){
-                self.open_chest(h.block);
+            if self.cartography_test.as_ref().is_some_and(|s|s.persistence){
+                if h.block==carrier::APP_CHEST&&crate::block::is_chest(h.id){
+                    self.open_chest(h.block);
+                }else if h.block==APP_CRAFT_TABLE&&h.id==crate::block::CRAFTING_TABLE{
+                    self.open_ui(3,3);
+                }
             }
             return;
         }
@@ -364,4 +374,68 @@ fn cartography_app_mcq1_native_save_and_reopen_real(){
         let mut f=fs::OpenOptions::new().create_new(true).write(true).open(out).unwrap();f.write_all(&fs::read(&path).unwrap()).unwrap();
     }
     println!("CARTOGRAPHY_APP_MCQ1_PERSIST_OK headless=1 inventory=2 offhand=1 chest_move=1 drop_map=1 ordinary_drop=1 unique_claims=4 maps=5 native_reopens=2 native_pipeline=1 stale_refused=1 marker_refused=1 raw_filled_refused=1 typed_armor_refused=1 temp_refused=1 ordinary_refused=1 source_mismatch_refused=2 source_unchanged=1 physical_bits_exact=1 production_registry=0 renderer=0");
+}
+
+#[test]
+fn cartography_app_mcq1_local_recipe_actual_crafting_clicks(){
+    use crate::item::{ITEM_PAPER,ITEM_COMPASS,ITEM_STONE};
+    let root=std::env::temp_dir().join(format!("tc-map-craft-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _guard=Clean(root.clone());
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),carrier::APP_SLUG,carrier::APP_SEED,GameMode::Survival.name()).unwrap();
+    let path=entry.save_path.clone();let mut world=World::new(carrier::APP_SEED);world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 0..16{for z in 0..16{world.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);}}
+    for &(p,b)in &carrier::APP_MARK{world.set_block_quiet(p,b);}
+    world.set_block_quiet(APP_CRAFT_TABLE,crate::block::CRAFTING_TABLE);
+    let normal=ItemRegistry::new();let position=Vec3::new(3.5,150.,3.5);
+    let mut state=SurvivalState::new();state.inventory.slots[0]=Some(ItemStack::new(&normal,ITEM_PAPER,16));state.inventory.slots[1]=Some(ItemStack::new(&normal,ITEM_COMPASS,2));state.inventory.slots[2]=Some(ItemStack::new(&normal,ITEM_STONE,1));
+    let plain=save::game_to_bytes(&world,Some(&save::PlayerSave::new(position,0.,0.,position,state)),&HashMap::new());
+    fs::write(&path,&plain).unwrap();fs::write(root.join("qa-map-persist-root.txt"),carrier::APP_ROOT_MARK).unwrap();
+    let roommark=entry.dir.join("qa-map-persist-world.txt");fs::write(&roommark,carrier::APP_WORLD_MARK).unwrap();
+    let jar=root.join("synthetic-map-craft.jar");let source=crate::cartography_local_catalog_qa::synthetic_archive();fs::write(&jar,&source).unwrap();
+    let source_mark=root.join("qa-map-persist-source.txt");let source_bytes=Session::source_marker(&sha256_hex(&source));fs::write(&source_mark,source_bytes.as_bytes()).unwrap();
+    let make=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("mcq1-craft-audio.cfg"))));
+    let reopen=|a:&mut App|{
+        a.start_loading("Abrir MCQ1 crafting QA",super::shell_ui::PendingAction::Open(entry.clone()));for _ in 0..5{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+    };
+    let mut a=make();let ordinary_recipes=a.recipes.len();let paper_compass=[Some(ITEM_PAPER),Some(ITEM_PAPER),Some(ITEM_PAPER),Some(ITEM_PAPER),Some(ITEM_COMPASS),Some(ITEM_PAPER),Some(ITEM_PAPER),Some(ITEM_PAPER),Some(ITEM_PAPER)];
+    assert!(crate::crafting::find_recipe(&a.recipes,&paper_compass,3,3).is_none());
+    fs::write(&source_mark,b"misbound").unwrap();assert!(Session::authorize_persist(&root,&jar,&mut a).is_err());assert_eq!(a.recipes.len(),ordinary_recipes);
+    fs::write(&source_mark,source_bytes.as_bytes()).unwrap();
+    Session::authorize_persist(&root,&jar,&mut a).unwrap();let ids=a.cartography_test.as_ref().unwrap().ids;assert_eq!(a.recipes.len(),ordinary_recipes+1);
+    assert_eq!(crate::crafting::find_recipe(&a.recipes,&paper_compass,3,3).unwrap().output,ids.empty);assert!(Session::authorize_persist(&root,&jar,&mut a).is_err());
+    reopen(&mut a);
+    // Real raycast and App use path, not direct grid opening.
+    let p=APP_CRAFT_TABLE;let delta=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5)-a.player.eye();
+    a.player.yaw=(-delta.x).atan2(-delta.z);a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));a.grabbed=true;a.use_right(true);
+    assert!(a.ui_open&&a.craft_grid.width==3&&a.craft_grid.height==3);
+    let layout=a.personal_inventory_layout();let click=|a:&mut App,r:crate::hud::Rect,right|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(right);};
+    click(&mut a,layout.inventory[0],false);
+    for i in 0..9{if i!=4{click(&mut a,layout.craft[i],true);click(&mut a,layout.craft[i],true);}}
+    assert!(a.cursor_stack.is_none());assert!(a.craft_grid.preview(&a.recipes,&a.items).is_none());
+    click(&mut a,layout.inventory[1],false);click(&mut a,layout.craft[4],false);assert!(a.cursor_stack.is_none());
+    let full=a.craft_grid.clone();let preview=a.craft_grid.preview(&a.recipes,&a.items).unwrap();assert_eq!(preview,ItemStack::new(&a.items,ids.empty,1));
+    // No debit just for preview; occupied cursor and stale local marker
+    // both refuse without changing the grid or producing a private stack.
+    assert_eq!(a.craft_grid,full);assert!(a.cartography_test.as_ref().unwrap().maps.is_empty());
+    click(&mut a,layout.inventory[2],false);click(&mut a,layout.output,false);assert_eq!(a.craft_grid,full);assert_eq!(a.cursor_stack.unwrap().item,ITEM_STONE);
+    click(&mut a,layout.inventory[2],false);fs::write(&roommark,b"wrong room").unwrap();
+    click(&mut a,layout.output,false);assert_eq!(a.craft_grid,full);assert!(a.cursor_stack.is_none());fs::write(&roommark,carrier::APP_WORLD_MARK).unwrap();
+    click(&mut a,layout.output,false);assert_eq!(a.cursor_stack,Some(preview));assert!(a.craft_grid.cells.iter().flatten().all(|s|s.count==1));
+    click(&mut a,layout.output,false);let two=ItemStack::new(&a.items,ids.empty,2);assert_eq!(a.cursor_stack,Some(two));assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    click(&mut a,layout.output,false);assert_eq!(a.cursor_stack,Some(two));click(&mut a,layout.inventory[3],false);assert!(a.cursor_stack.is_none());a.close_ui();
+    assert_eq!(a.survival.inventory.slots[3],Some(two));assert_eq!(a.survival.inventory.count_item(ITEM_PAPER),0);assert_eq!(a.survival.inventory.count_item(ITEM_COMPASS),0);assert!(a.drops.is_empty());
+    assert!(a.cartography_test.as_ref().unwrap().maps.is_empty());a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);drop(a);
+    let mut b=make();assert_eq!(b.recipes.len(),ordinary_recipes);Session::authorize_persist(&root,&jar,&mut b).unwrap();reopen(&mut b);
+    assert_eq!(b.survival.inventory.slots[3],Some(two));b.survival.inventory.selected=3;b.player.pitch=1.5;b.grabbed=true;b.use_right(true);
+    let one=ItemStack::new(&b.items,ids.empty,1);assert_eq!(b.survival.inventory.slots[3],Some(one));assert_eq!(b.cartography_test.as_ref().unwrap().maps.len(),1);
+    let map=b.survival.inventory.slots.iter().flatten().find(|s|s.item==ids.filled).copied().unwrap();assert!(map.components.map_payload().is_some());b.save_and_title();assert_eq!(b.screen,ShellScreen::Title,"{}",b.error_message);drop(b);
+    let mut c=make();Session::authorize_persist(&root,&jar,&mut c).unwrap();reopen(&mut c);
+    assert_eq!(c.survival.inventory.slots[3],Some(one));assert!(c.survival.inventory.slots.contains(&Some(map)));assert_eq!(c.cartography_test.as_ref().unwrap().maps.len(),1);
+    c.survival.inventory.selected=3;c.player.pitch=1.5;c.grabbed=true;c.use_right(true);
+    assert_eq!(c.cartography_test.as_ref().unwrap().maps.len(),2);assert_eq!(c.survival.inventory.count_item(ids.empty),0);
+    let claims:Vec<_>=c.survival.inventory.slots.iter().flatten().filter_map(|s|s.components.map_payload()).collect();
+    assert_eq!(claims.len(),2);assert_ne!(claims[0],claims[1]);assert!(c.save_game());
+    assert!(save::load_game(&path).is_err());assert_eq!(fs::read(&jar).unwrap(),source);
+    println!("CARTOGRAPHY_APP_LOCAL_CRAFT_OK raycast_table=1 real_ui=1 paper_debit=16 compass_debit=2 preview_no_debit=1 cursor_refused=1 marker_refused=1 repeated_output_noop=1 source_refused=1 crafted_blank=2 native_reopens=2 maps_created=2 unique=2 ordinary_recipe_unchanged=1 production_registry=0");
 }
