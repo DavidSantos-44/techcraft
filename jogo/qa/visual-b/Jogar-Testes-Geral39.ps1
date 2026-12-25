@@ -11,7 +11,7 @@ $package=Geral-Real $PSScriptRoot $true
 $exe=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $root=Geral-Real (Join-Path $package 'qa-end-nativo') $true
 $m=Geral-Manifest $package $exe 'T'
-if($m.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44') -or $m.qa_golem_creation -ne $true -or $m.qa_grindstone_room -ne $true){throw 'Este pacote não declarou as salas Geral39.'}
+if($m.tipo -cnotin @('previa-geral-39','previa-geral-40','previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44','previa-geral-45') -or $m.qa_golem_creation -ne $true -or $m.qa_grindstone_room -ne $true){throw 'Este pacote não declarou as salas Geral39.'}
 $java=Resolve-Geral39Java $package -CheckOnly:$CheckOnly
 if(-not $java){throw 'Java local não encontrado; os testes T precisam do JAR da sua instalação. O jogo normal continua disponível.'}
 # Remove ambient QA/profile flags instead of accidentally inheriting another room.

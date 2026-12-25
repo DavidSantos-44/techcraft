@@ -215,7 +215,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let perf_exe=match json.get("sha256_perf"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
-            if !matches!(version,38|39|40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
+            if !matches!(version,38|39|40|41|42|43|44|45)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let golem_repair=match json.get("qa_golem_repair") {
@@ -250,14 +250,14 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let mesh_bitset_ab=match json.get("qa_mesh_bitset_ab"){
         None if json.get("malha_bitset_helper_sha256").is_none()=>false,
-        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41|42|43|44)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
+        Some(value) if ((matches!(version,31|32)&&qa_exe.is_some())||(matches!(version,38|39|40|41|42|43|44|45)&&perf_exe.is_some()))&&value.as_bool()==Some(true)
             &&json.get("malha_bitset_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
         _=>return Err(Error::Manifest),
     };
     let connectivity_map_ab=match json.get("qa_connectivity_map_ab"){
         None if json.get("malha_map_helper_sha256").is_none()=>false,
-        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41|42|43|44)&&perf_exe.is_some()))
+        Some(value) if ((version==31&&qa_exe.is_some())||(version==37&&qa_exe.is_none()&&!mesh_bitset_ab)||(matches!(version,38|39|40|41|42|43|44|45)&&perf_exe.is_some()))
             &&value.as_bool()==Some(true)
             &&json.get("malha_map_helper_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))
             &&json.get("malha_preparador_sha256").and_then(|x|x.as_str()).is_some_and(|x|hex(x,64))=>true,
@@ -281,20 +281,21 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     };
     let golem_creation_sha=match (json.get("qa_golem_creation"),json.get("golem_creation_manifest_sha256")){
         (None,None)=>None,
-        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41|42|43|44)&&qa_exe.is_none()&&value.as_bool()==Some(true)
+        (Some(value),Some(hash)) if matches!(version,37|38|39|40|41|42|43|44|45)&&qa_exe.is_none()&&value.as_bool()==Some(true)
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
     let bat_room=match json.get("qa_bat_native"){None=>false,Some(v) if version>=39&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_bat_native").count()==1)=>true,_=>return Err(Error::Manifest)};
     let endermite_room=match json.get("qa_endermite_native"){None=>false,Some(v) if version>=39&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_endermite_native").count()==1)=>true,_=>return Err(Error::Manifest)};
+    if version==45&&!(bat_room&&endermite_room){return Err(Error::Manifest);}
     let grindstone_room=match json.get("qa_grindstone_room"){
-        None=>false,Some(v)if matches!(version,38|39|40|41|42|43|44)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+        None=>false,Some(v)if matches!(version,38|39|40|41|42|43|44|45)&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
     };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             let legacy=matches!(version,29|30|31|32)&&qa_exe.is_some();
-            let dedicated=matches!(version,39|40|41|42|43|44);
+            let dedicated=matches!(version,39|40|41|42|43|44|45);
             if !(legacy||dedicated)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)
                 ||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw))
                 ||perf_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
@@ -309,7 +310,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_recovery").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_recovery"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42|43|44|45)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     // Shelf L must have a separate digest; the old T-wide opt-in is not
@@ -321,7 +322,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_shelf").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_shelf"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,40|41|42|43|44)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
+            if !matches!(version,40|41|42|43|44|45)||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
     let light_hybrid_exe=match (json.get("sha256_light_hybrid"),json.get("light_hybrid_helper_sha256"),json.get("light_hybrid_preparador_sha256")){
@@ -331,7 +332,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_light_hybrid").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_light_hybrid"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,42|43|44)||!hex(raw,64)||collision||!helper.as_str().is_some_and(|h|hex(h,64))||!prep.as_str().is_some_and(|h|hex(h,64)){return Err(Error::Manifest);}
+            if !matches!(version,42|43|44|45)||!hex(raw,64)||collision||!helper.as_str().is_some_and(|h|hex(h,64))||!prep.as_str().is_some_and(|h|hex(h,64)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())
         },_=>return Err(Error::Manifest)
     };
@@ -341,16 +342,16 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             let collision=json.as_obj().is_none_or(|o|o.iter().filter(|(k,_)|k=="sha256_composter").count()!=1
                 ||o.iter().any(|(k,v)|(k=="sha256"||k.starts_with("sha256_"))&&k!="sha256_composter"
                     &&v.as_str().is_some_and(|h|h.eq_ignore_ascii_case(raw))));
-            if !matches!(version,43|44)||!hex(raw,64)||collision{return Err(Error::Manifest);}
+            if !matches!(version,43|44|45)||!hex(raw,64)||collision{return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    if matches!(version,43|44)&&composter_exe.is_none(){return Err(Error::Manifest);}
+    if matches!(version,43|44|45)&&composter_exe.is_none(){return Err(Error::Manifest);}
     let composter_dual=match json.get("qa_composter_dual"){
         None=>false,
-        Some(v) if matches!(version,43|44)&&composter_exe.is_some()&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_composter_dual").count()==1)=>true,
+        Some(v) if matches!(version,43|44|45)&&composter_exe.is_some()&&v.as_bool()==Some(true)&&json.as_obj().is_some_and(|o|o.iter().filter(|(k,_)|k=="qa_composter_dual").count()==1)=>true,
         _=>return Err(Error::Manifest),
     };
-    if version==44&&!composter_dual{return Err(Error::Manifest);}
+    if matches!(version,44|45)&&!composter_dual{return Err(Error::Manifest);}
     Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,perf_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,connectivity_map_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,golem_creation_sha,stonecutter_exe,grindstone_room,recovery_exe,shelf_exe,light_hybrid_exe,composter_exe,composter_dual,bat_room,endermite_room})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
@@ -710,10 +711,10 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let m=manifest(package)?;
     let composter=mode=="P";
     if cfg!(feature="qa-composter-runtime")!=composter||composter_requested&&!composter{return Err(Error::Flags);}
-    if composter&&(!matches!(m.version,43|44)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
+    if composter&&(!matches!(m.version,43|44|45)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
     let light_mode=matches!(mode,"H-A"|"H-B");
     if cfg!(feature="qa-light-hybrid-runtime")!=light_mode||light_requested&&!light_mode{return Err(Error::Flags);}
-    if light_mode&&(!matches!(m.version,42|43|44)||m.light_hybrid_exe.is_none()||!ASTRA_BOTH||stonecutter
+    if light_mode&&(!matches!(m.version,42|43|44|45)||m.light_hybrid_exe.is_none()||!ASTRA_BOTH||stonecutter
         ||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-chiseled-bookshelf-runtime")
         ||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")){return Err(Error::Flags);}
     let recovery=mode=="R";
@@ -736,7 +737,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         // Legacy G29-32 used mode T with a different root/capability.
         // G39/40 requires explicit C; it cannot impersonate promoted T/N or K.
         let old=matches!(m.version,29|30|31|32)&&mode=="T";
-        let modern=matches!(m.version,39|40|41|42|43|44)&&mode=="C";
+        let modern=matches!(m.version,39|40|41|42|43|44|45)&&mode=="C";
         if !cfg!(feature="qa-stonecutter-runtime")||ASTRA_ANY||!(old||modern)||m.stonecutter_exe.is_none(){return Err(Error::Flags);}
     }
     // G37 comparator has its own non-Astra executable + manifest. Never let
@@ -746,8 +747,8 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     // The companion is unusable outside S/M and cannot impersonate legacy,
     // standalone, N/T, or an Astra-feature executable.
     let perf_mode=matches!(mode,"S"|"M-A"|"M-B");
-    let wants_perf=matches!(m.version,38|39|40|41|42|43|44)&&perf_mode&&m.perf_exe.is_some();
-    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41|42|43|44)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
+    let wants_perf=matches!(m.version,38|39|40|41|42|43|44|45)&&perf_mode&&m.perf_exe.is_some();
+    if cfg!(feature="qa-g38-perf-companion")!=wants_perf || (matches!(m.version,38|39|40|41|42|43|44|45)&&perf_mode&&!wants_perf) || (wants_perf&&ASTRA_ANY){return Err(Error::Flags);}
     let promoted=m.version>=33;
     let wants_astra=if promoted{mode=="T"&&!stonecutter}else{mode=="T"&&m.qa_exe.is_some()&&!stonecutter};
     // S/M-A/M-B são identidades próprias sem as features Astra:
@@ -1957,6 +1958,12 @@ fn g44_composter_dual_manifest_identity_all_profiles(){
     let n=sha256_hex(b"g44 normal");let pd=sha256_hex(b"g44 P dual");let k="2".repeat(64);let c="3".repeat(64);let r="4".repeat(64);let l="5".repeat(64);let h="6".repeat(64);let helper="7".repeat(64);let prep="8".repeat(64);let source="a".repeat(40);
     let write=|version:u16,dual:&str|fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{n}","sha256_perf":"{k}","sha256_stonecutter":"{c}","sha256_recovery":"{r}","sha256_shelf":"{l}","sha256_light_hybrid":"{h}","light_hybrid_helper_sha256":"{helper}","light_hybrid_preparador_sha256":"{prep}","sha256_composter":"{pd}"{dual}}}"#)).unwrap();
     write(44,"");assert!(manifest(&package).is_err());write(45,",\"qa_composter_dual\":true");assert!(manifest(&package).is_err());
+    write(45,",\"qa_composter_dual\":true,\"qa_bat_native\":true");assert!(manifest(&package).is_err());
+    write(45,",\"qa_composter_dual\":true,\"qa_bat_native\":true,\"qa_endermite_native\":true");let g45=manifest(&package).unwrap();
+    assert!(g45.bat_room&&g45.endermite_room&&g45.composter_dual);
+    for (mode,hash) in [("N",&n),("T",&n),("S",&k),("M-B",&k),("R",&r),("L",&l),("H-A",&h),("H-B",&h),("P",&pd)]{assert_eq!(g45.hash_for_mode(mode),hash);}
+    write(46,",\"qa_composter_dual\":true,\"qa_bat_native\":true,\"qa_endermite_native\":true");assert!(manifest(&package).is_err());
+    println!("G45_FAUNA_MANIFEST_OK identities=7 both_explicit=1 missing_refused=1 future_refused=1");
     write(44,",\"qa_composter_dual\":true");let m=manifest(&package).unwrap();assert!(m.composter_dual);
     for (mode,hash) in [("N",&n),("T",&n),("S",&k),("M-B",&k),("R",&r),("L",&l),("H-A",&h),("H-B",&h),("P",&pd)]{assert_eq!(m.hash_for_mode(mode),hash);}assert_eq!(m.hash_for_scope("C",true),c);
     fs::write(root.join(ROOT_MARKER),marker(&m,"P","qa-compoteira")).unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();

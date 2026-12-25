@@ -1,4 +1,4 @@
-TECHCRAFT — Geral 44
+TECHCRAFT — Geral 45
 Uma pasta, um ZIP. Atualizador desligado. Extraia inteiro em pasta nova e
 coloque seu textures.zip ao lado do TechCraft.exe. Nenhum recurso original
 Java foi incluído. O jogo normal abre mesmo sem o JAR local.
@@ -21,6 +21,12 @@ NOVIDADES OPCIONAIS (se ainda não aprovou):
    duas picaretas, desencante livro, verifique XP e reabertura. Comerciante
    menu: selecione a oferta, teste os slots de pagamento e retirada/estoque.
    QA lhama trela: três trelas, fixe e solte, salve/reabra, confira consumo.
+   QA morcego nativo: observe o morcego pousado, aproxime-se, confira voo
+   e colisão, salve/reabra; sem saque/XP ao morrer.
+   QA endermite nativo: veja a criatura, nomeie com etiqueta, salve e
+   reabra. Endermite sem nome expira após 2 minutos; nomeada permanece.
+   As duas salas usam o JAR local, mas não ativam geração natural.
+   Se não achar a instalação do CurseForge, opção 0 guarda o JAR local.
 3. Cortador: faça com 1 ferro + 3 pedras, corte pedra em tijolos e salve.
 4. Bússola de recuperação: fabrique com bússola + 8 fragmentos. Antes
    de morrer, guarde uma bússola reserva no baú perto do respawn (ou

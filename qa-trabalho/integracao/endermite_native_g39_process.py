@@ -5,7 +5,7 @@ from pathlib import Path
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("--exe",type=Path,required=True);ap.add_argument("--examples",type=Path,required=True);ap.add_argument("--source",required=True);ap.add_argument("--profile",choices=("39","44"),default="39")
+    ap.add_argument("--exe",type=Path,required=True);ap.add_argument("--examples",type=Path,required=True);ap.add_argument("--source",required=True);ap.add_argument("--profile",choices=("39","44","45"),default="39")
     a=ap.parse_args();assert len(a.source)==40
     ext=".exe" if os.name=="nt" else ""
     with tempfile.TemporaryDirectory(prefix="tc-endermite-native-") as tmp:
@@ -27,7 +27,7 @@ def main():
         (r/"qa-astra-root.txt").write_bytes(b"TECHCRAFT QA ASTRA ROOT 1\n")
         (r/"atualizador.txt").write_bytes(b"off\n")
         base={"tipo":"previa-geral-"+a.profile,"fonte":a.source,"sha256":sha(exe)}
-        if a.profile=="44":
+        if a.profile in ("44","45"):
             base.update(sha256_composter="9"*64,qa_composter_dual=True)
             assert base["sha256"]!=base["sha256_composter"]
         manifest=p/"previa-manifesto.json"
@@ -51,7 +51,7 @@ def main():
         probe="--techcraft-qa-endermite-native-probe";check="--techcraft-launch-root-check"
         run(p,off,probe,False,"EMQ1 requires signed T capability")
         run(n,normal,probe,False,"EMQ1 requires signed T capability")
-        mf({"qa_bat_native":True});run(r,t,probe,False,"EMQ1 requires signed T capability")
+        mf({"qa_bat_native":True});run(r,t,probe,False,"TECHCRAFT_LAUNCH_ROOT_REFUSED Manifest" if a.profile=="45" else "EMQ1 requires signed T capability")
         mf({"qa_endermite_native":True,"qa_bat_native":True})
         original=manifest.read_text()
         manifest.write_text(original[:-1]+',"qa_endermite_native":true}')

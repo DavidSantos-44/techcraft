@@ -12,8 +12,9 @@ with tempfile.TemporaryDirectory(prefix="tc-dual-p-") as tmp:
     tmp=pathlib.Path(tmp);package=tmp/"package";package.mkdir();root=package/"qa-compoteira";root.mkdir()
     binary=package/exe.name;shutil.copyfile(exe,binary);binary.chmod(0o755)
     jar=tmp/"synthetic-local.jar";run([sys.executable,fixture,jar,"1.21.1"]);pin=root/"qa-compoteira-java.sha256";pin.write_text(sha(jar))
-    digest=sha(binary);source="b"*40;version=int(sys.argv[3]) if len(sys.argv)>3 else 44;assert version in (43,44);mf=package/"previa-manifesto.json"
+    digest=sha(binary);source="b"*40;version=int(sys.argv[3]) if len(sys.argv)>3 else 44;assert version in (43,44,45);mf=package/"previa-manifesto.json"
     data={"tipo":f"previa-geral-{version}","fonte":source,"sha256":"a"*64,"sha256_composter":digest,"qa_composter_dual":True}
+    if version==45:data.update(qa_bat_native=True,qa_endermite_native=True)
     mf.write_text(json.dumps(data));(root/"atualizador.txt").write_bytes(b"off\n")
     (root/"techcraft-geral-root.txt").write_text(f"TECHCRAFT GERAL ROOT 1\nmode=P\ntipo=previa-geral-{version}\nsource={source}\nexe_sha256={digest}\nrelative=qa-compoteira",encoding="utf-8",newline="\n")
     assert "COMPOSTER_DUAL_STAGE_OK" in run([stage,root])

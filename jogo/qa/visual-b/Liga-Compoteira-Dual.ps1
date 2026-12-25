@@ -7,7 +7,7 @@ function Set-GeralComposterDualLaunchRoot([string]$package,[string]$normal,[stri
     $package=Geral-Real $package $true
     $normal=Geral-Real $normal $false
     $m=Geral-Manifest $package $normal 'N'
-    if($m.tipo -cnotin @('previa-geral-43','previa-geral-44') -or $null -eq $m.PSObject.Properties['sha256_composter'] -or $m.qa_composter_dual -isnot [bool] -or -not $m.qa_composter_dual){throw 'Compoteira dupla exige a capability P explícita.'}
+    if($m.tipo -cnotin @('previa-geral-43','previa-geral-44','previa-geral-45') -or $null -eq $m.PSObject.Properties['sha256_composter'] -or $m.qa_composter_dual -isnot [bool] -or -not $m.qa_composter_dual){throw 'Compoteira dupla exige a capability P explícita.'}
     $name=if([IO.Path]::GetExtension($normal) -ieq '.exe'){'TechCraft-Composter.exe'}else{'TechCraft-Composter'}
     $selected=Geral-Real (Join-Path $package $name) $false
     $null=Geral-Manifest $package $selected 'P'

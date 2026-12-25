@@ -7,7 +7,7 @@ Clear-GeralLaunchRoot
 $package=Geral-Real $PSScriptRoot $true
 $exe=Geral-Real (Join-Path $package 'TechCraft.exe') $false
 $m=Geral-Manifest $package $exe 'N'
-if($m.tipo -cnotin @('previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44')){throw 'Identidade N de mundo novo não declarada.'}
+if($m.tipo -cnotin @('previa-geral-41','previa-geral-42','previa-geral-43','previa-geral-44','previa-geral-45')){throw 'Identidade N de mundo novo não declarada.'}
 if($ProvarProcesso){Assert-GeralProcessProof $package}
 # Explicit local reference is authoritative, even if the catalogue is absent.
 $explicit=$env:TECHCRAFT_JAVA_REF
