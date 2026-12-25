@@ -5444,6 +5444,13 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            if (3710..=3779).contains(&id.0){
+                #[cfg(feature="qa-end-chorus-runtime")]
+                let allowed=crate::end_chorus_java_qa::state_id::private_read()&&world.dimension==Dimension::Final;
+                #[cfg(not(feature="qa-end-chorus-runtime"))]
+                let allowed=false;
+                if !allowed{return Err(SaveError::CorruptChunk);}
+            }
             if (3800..=4055).contains(&id.0){
                 #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
                 let allowed=crate::chiseled_bookshelf_app_carrier::private_read();

@@ -187,7 +187,7 @@ mod tests{
         u.mvp=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];u.light_mvp=u.mvp;
         u.camera_pos=[0.,0.,2.,100.];u.fog_color=[0.15,0.2,0.3,200.];u.light_color=[1.,1.,1.,1.];
         u.sun_dir=[0.,1.,0.,0.];u.anim_params=[0.,1.,0.,0.];u.water_sprite_layers=water_sprite_layers(0);
-        let ub=device.create_buffer_init(&BufferInitDescriptor{label:None,contents:bytemuck::bytes_of(&u),usage:BufferUsages::UNIFORM});
+        let ub=device.create_buffer_init(&BufferInitDescriptor{label:None,contents:bytemuck::bytes_of(&u),usage:BufferUsages::UNIFORM|BufferUsages::COPY_DST});
         let format=TextureFormat::Rgba8UnormSrgb;
         let separate=EntityAtlasPipeline::new(&device,&queue,format,&images,&ub,&wv,&sampler,&shadow,&shadow_sampler).unwrap();
         let original_layout=device.create_bind_group_layout(&BindGroupLayoutDescriptor{label:None,entries:&[
@@ -265,6 +265,29 @@ mod tests{
         for i in 0..11{for split in if i%2==0{[false,true]}else{[true,false]}{
             let (px,ns)=draw(split);assert_eq!(px,a);if i>0{if split{new.push(ns)}else{old.push(ns)}}
         }}
+        #[cfg(feature="qa-end-small-islands")]
+        {
+            // Same vertices/pipeline/eye: the old spherical fog nearly
+            // obscures terrain at this elevated vantage; the actual End
+            // shader should exactly equal a no-fog render inside radius 6.
+            let (start,end)=crate::perf::end_clear_fog(6);
+            let mut fog=u;
+            fog.camera_pos=[60.,50.,0.,100.];
+            fog.fog_color[3]=200.;
+            queue.write_buffer(&ub,0,bytemuck::bytes_of(&fog));
+            let (clear,_)=draw(false);
+            fog.camera_pos[3]=96.*0.72*0.45;fog.fog_color[3]=96.*0.99*0.82;
+            queue.write_buffer(&ub,0,bytemuck::bytes_of(&fog));
+            let (legacy,_)=draw(false);
+            fog.camera_pos[3]=start;fog.fog_color[3]=end;fog.anim_params[2]=-1.;
+            queue.write_buffer(&ub,0,bytemuck::bytes_of(&fog));
+            let (end_view,_)=draw(false);let (end_split,_)=draw(true);
+            assert_eq!(clear,end_view,"clear End matches the actual unoccluded shader pixels");
+            assert_eq!(end_view,end_split,"world and separate entity pipelines agree");
+            let changed=legacy.chunks_exact(4).zip(end_view.chunks_exact(4)).filter(|(a,b)|a!=b).count();
+            assert!(changed>1000,"visible scene must significantly change {changed}");
+            println!("END_CLEAR_FOG_GPU_OK pixels={} old_fog_changed={changed} clear_exact=1 split_exact=1 same_geometry=1",SIDE*SIDE);
+        }
         old.sort_unstable();new.sort_unstable();
         let ms=|v:u128|v as f64/1_000_000.;
         println!("ENTITY_ATLAS_RENDER_OK pixels={} colors={} wolves=9 entity_vertices={} draws_each=3 terrain_same=1 transparent_same=1 bytes_exact=1 device={:?} mono_p50_ms={:.3} split_p50_ms={:.3} mono_p95_ms={:.3} split_p95_ms={:.3}",

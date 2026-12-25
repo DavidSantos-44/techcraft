@@ -123,7 +123,8 @@ impl App{
     }
     pub(super) fn java_gateway_cleanup(&mut self,center:ChunkPos)->bool{
         let Some(session)=self.java_session()else{return true;};
-        if let Err(e)=session.cleanup_untracked(&mut self.world,&mut self.endgame,center,self.config.radius+1){self.java_end_error(e);return false;}
+        let margin=self.effective_stream_radius()+1;
+        if let Err(e)=session.cleanup_untracked(&mut self.world,&mut self.endgame,center,margin){self.java_end_error(e);return false;}
         self.java_flush()
     }
     pub(super) fn java_locate_city(&mut self,want_ship:bool){
@@ -342,6 +343,33 @@ pub(super) fn process_proof()->Result<(),String>{
     let frame=plan.java_frame_probe().ok_or("Cidade procedimental sem navio")?;
     app.java_locate_city(true);if app.screen!=ShellScreen::Playing{return Err(app.error_message.clone());}
     if (app.player.pos.x-frame.at.x as f32).abs()>17.||(app.player.pos.z-frame.at.z as f32).abs()>17.{return Err("Pouso longe do navio".into());}
+    #[cfg(feature="qa-end-chorus-runtime")]
+    let chorus_edit={
+        use crate::end_chorus_java_qa::state_id as c;
+        let center=ChunkPos::from_world(frame.at.x,frame.at.z);
+        let mut target=None;
+        'field:for radius in 0i32..=6{for dz in -radius..=radius{for dx in -radius..=radius{
+            if dx.abs().max(dz.abs())!=radius{continue;}
+            let at=center.offset(dx,dz);session.ensure(&mut app.world,&mut app.endgame,at).map_err(|e|format!("{e:?}"))?;
+            let chunk=app.world.chunk(at).ok_or("Coro: chunk ausente")?;
+            let counts=chunk.blocks().iter().filter(|&&b|c::registered(b)).count();
+            if counts<3{continue;}
+            if let Some(i)=chunk.blocks().iter().position(|&b|c::is_flower(b)){
+                let (x,z)=at.origin();let p=IVec3::new(x+(i%16)as i32,(i/256)as i32,z+((i/16)%16)as i32);
+                let mesh=crate::meshing::mesh_chunk(chunk,&app.world.registry,|p|app.world.get_block(p),|p|app.world.get_light(p));
+                let stem=mesh.vertices.iter().chain(mesh.transparent_vertices.iter()).filter(|v|v.tile==u32::from(crate::texture::TILE_CHORUS_STEM)).count();
+                let flowers=mesh.vertices.iter().chain(mesh.transparent_vertices.iter()).filter(|v|v.tile==u32::from(crate::texture::TILE_CHORUS_MATURE)).count();
+                if stem==0||flowers==0{continue;}
+                let witness=chunk.blocks().iter().position(|&b|c::is_stem(b)).map(|i|IVec3::new(x+(i%16)as i32,(i/256)as i32,z+((i/16)%16)as i32)).ok_or("Coro: caule ausente")?;
+                let id=app.world.get_block(witness);
+                app.world.set_block(p,crate::block::AIR);
+                target=Some((p,witness,id,stem,flowers));break 'field;
+            }
+        }}}
+        let target=target.ok_or("Campo natural de coro não apareceu")?;
+        if app.effective_stream_radius()!=crate::perf::end_view_radius(app.config.radius)||app.streamer.config().radius!=app.effective_stream_radius(){return Err("Raio do End não corresponde à configuração ativa".into());}
+        target
+    };
     app.survival.mode=GameMode::Survival; // CI exercises the real elytra drop, not creative deletion.
     let origin=frame.center()+frame.normal()*2.;let direction=frame.normal()*-1.;
     app.player.pos=origin;app.reset_streaming_around_player();
@@ -363,6 +391,14 @@ pub(super) fn process_proof()->Result<(),String>{
         }
         if !app.world.get_block(small_edit.0).is_air()||app.world.get_block(small_edit.1)!=crate::block::VOID_STONE{return Err("Edição da ilha pequena não reabriu".into());}
         println!("G48_SMALL_ISLAND_ACTUAL_PROCESS_OK natural_locator=1 floor=1 adjacent=1 edit_preserved=1");
+    }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    {
+        let restored=app.java_session().ok_or("Sessão de coro não reabriu")?;
+        let (p,witness,id,stem,flowers)=chorus_edit;
+        restored.ensure(&mut app.world,&mut app.endgame,ChunkPos::from_world(p.x,p.z)).map_err(|e|format!("{e:?}"))?;
+        if !app.world.get_block(p).is_air()||app.world.get_block(witness)!=id{return Err("Coro editado não reabriu".into());}
+        println!("G49_CHORUS_ACTUAL_PROCESS_OK native_field=1 mesh_stem_vertices={stem} mesh_mature_vertices={flowers} edit_preserved=1 horizon_radius={} normal_setting={}",app.effective_stream_radius(),app.config.radius);
     }
     println!("G47_END_SIGNED_APP_PROCESS_OK bootstrap=1 gateway=1 native_city=1 ship_locator=1 no_ship_locator=1 frame=1 chest=1 native_save=1 reopen=1 source_bound=1");
     Ok(())

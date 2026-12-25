@@ -1,0 +1,57 @@
+name: G49 native chorus and extended End horizon
+on:
+  push:
+    branches: ['dot/qa-g49-chorus-runtime']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu,qa-llama-player-lead,qa-bat-native,qa-endermite-native,qa-end-java-runtime,qa-end-small-islands,qa-end-chorus-runtime
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g49-end-chorus-signed
+      - name: End arithmetic, native streaming, gateway and serialized state
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib end_clear_fog_java_radius_and_cylinder -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_chorus -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_long_view_scope_budget -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_small_islands -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_city_scene:: -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_gateway_java_qa:: -- --nocapture --test-threads=1
+      - name: Actual App and isolated manifest
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib end_java_runtime_actual_app -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib launch_root::g47_end_java_only_signed_focus_scope -- --nocapture --test-threads=1
+          cargo test --locked --no-default-features --lib launch_root:: -- --nocapture --test-threads=1
+          cargo check --locked --no-default-features --lib
+      - name: Actual GPU fog comparison and unchanged original pipelines
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features "$FEATURES" --lib entity_atlas_actual_world_pipeline_pixel_exact -- --ignored --nocapture --test-threads=1

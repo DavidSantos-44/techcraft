@@ -995,8 +995,11 @@ pub const TILE_PORTA_FERRO_TOPO:u16=TILE_PORTA_FERRO+1;
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
 /// 1300 no perfil padrão (+2 porta de ferro); jukebox +21, atlas separado de lobos -16.
-pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32;
-const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1);
+pub const END_CHORUS_EXTRA:u32=if cfg!(feature="qa-end-chorus-runtime"){1}else{0};
+#[cfg(feature="qa-end-chorus-runtime")]
+pub const TILE_CHORUS_MATURE:u16=TILE_PORTA_FERRO_TOPO+1;
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7476,6 +7479,18 @@ pub fn generate_atlas() -> Vec<u8> {
     // Porta de ferro: fallback procedural (2 camadas no fim do
     // atlas normal; o pacote local substitui pelos tiles reais).
     crate::endgame::fortaleza::texturas(&mut out);
+    #[cfg(feature="qa-end-chorus-runtime")]
+    {
+        // Original fallback art, local chorus_flower_dead replaces it
+        // if present. Append only; all previous atlas layers are intact.
+        let n=(TILE_SIZE*TILE_SIZE*4)as usize;
+        assert_eq!(out.len(),usize::from(TILE_CHORUS_MATURE)*n);
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let k=((x/4).wrapping_mul(47)^(y/4).wrapping_mul(61)) as u8%27;
+            let edge=x<8||y<8||x>=TILE_SIZE-8||y>=TILE_SIZE-8;
+            out.extend_from_slice(&if edge{[56+k,37+k,70+k,255]}else{[92+k,67+k,104+k,255]});
+        }}
+    }
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);

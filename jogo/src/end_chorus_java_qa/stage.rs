@@ -94,6 +94,14 @@ impl Book{
         if self.total.checked_add(additional).is_none_or(|v|v>CELL_LIMIT){return Err(Error::Capacity);}
         Ok(next)
     }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(super) fn projected_chunk(&self,p:&Prepared)->Result<Vec<(u16,Cell)>,Error>{
+        if !Arc::ptr_eq(&self.epoch,&p.epoch)||p.revision!=self.revision{return Err(Error::Stale);}
+        if !neighbors(p.target).ok_or(Error::Bounds)?.iter().all(|x|self.owners.contains(x)||p.owners.contains(x)){return Err(Error::Invalid);}
+        let mut out=self.cells.get(&p.target).cloned().unwrap_or_default();
+        if let Some(next)=p.cells.get(&p.target){out.extend(next.iter().map(|(&i,&c)|(i,c)));}
+        Ok(out.into_iter().collect())
+    }
     pub(super) fn commit(&mut self,p:Prepared)->Result<usize,Error>{
         if !Arc::ptr_eq(&self.epoch,&p.epoch){return Err(Error::Foreign);}
         if p.revision!=self.revision{return Err(Error::Stale);}
@@ -107,11 +115,18 @@ impl Book{
         }
         assert!(self.ready(p.target));Ok(n)
     }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(super) fn preserves_history(&self,old:&Self)->bool{
+        self.seed==old.seed&&self.source==old.source&&old.owners.is_subset(&self.owners)
+            &&old.owners.iter().filter(|&&p|old.ready(p)).all(|p|old.cells.get(p)==self.cells.get(p))
+    }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(super) fn empty(&self)->bool{self.owners.is_empty()&&self.total==0}
     pub(super) fn export_chunk(&self,c:ChunkPos)->Result<Vec<(u16,Cell)>,Error>{
         if !self.ready(c){return Err(Error::Invalid);}
         Ok(self.cells.get(&c).map_or_else(Vec::new,|rows|rows.iter().map(|(&i,&v)|(i,v)).collect()))
     }
-    fn encode(&self)->Vec<u8>{
+    pub(super) fn encode(&self)->Vec<u8>{
         let mut bytes=Vec::with_capacity(HEADER+self.owners.len()*8+self.cells.len()*12+self.total*3+4);
         bytes.extend(b"CHQ1");bytes.extend(self.seed.to_le_bytes());bytes.extend(self.source);
         for count in [self.owners.len(),self.cells.len(),self.total]{bytes.extend((count as u32).to_le_bytes());}
@@ -123,7 +138,7 @@ impl Book{
         }
         bytes.extend(crc32(&bytes).to_le_bytes());bytes
     }
-    fn decode(seed:u64,source:[u8;32],bytes:&[u8])->Result<Self,Error>{
+    pub(super) fn decode(seed:u64,source:[u8;32],bytes:&[u8])->Result<Self,Error>{
         if bytes.len()<HEADER+4||bytes[..4]!=*b"CHQ1"||bytes[4..12]!=seed.to_le_bytes()||bytes[12..44]!=source{return Err(Error::WrongSource);}
         let mut r=Reader{bytes,at:44};
         let owners=r.u32()? as usize;let chunks=r.u32()? as usize;let cells=r.u32()? as usize;

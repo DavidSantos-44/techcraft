@@ -4,9 +4,9 @@
 use crate::{end_city_region_qa::Java48,math::IVec3};
 use std::collections::HashMap;
 mod stage;
-mod state_id;
+pub(crate) mod state_id;
 #[cfg(feature="qa-end-small-islands")]
-mod native_view;
+pub(crate) mod native_view;
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 enum Cell { Air, EndStone, Other, Stem(u8), Flower(u8) }

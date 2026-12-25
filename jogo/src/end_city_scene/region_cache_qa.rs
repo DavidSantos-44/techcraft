@@ -11,7 +11,7 @@ const BUDGET:usize=24*1024*1024;
 const MAX_ENTRIES:usize=128;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported)}
+pub(crate) enum Error{InvalidScope,OverlappingPlans,ReachExceeded,UnsupportedJava(Unsupported),#[cfg(feature="qa-end-chorus-runtime")] Chorus}
 type Resolved=Result<Option<Arc<EndCityWorkerPlan>>,Error>;
 type Region=(i32,i32);
 type Slot=Arc<OnceLock<Resolved>>;
@@ -21,6 +21,8 @@ pub(crate) struct Resolver{
     base:u64,terrain:u64,placement:Placement,catalog:Arc<Catalog>,
     carve:BTreeMap<&'static str,bool>,java:Option<Arc<JavaTerrain>>,
     cache:Mutex<Cache>,builds:AtomicUsize,entries:usize,
+    #[cfg(feature="qa-end-chorus-runtime")]
+    chorus:Mutex<Option<([u8;32],crate::end_chorus_java_qa::native_view::NativeBook)>>,
 }
 impl Resolver{
     fn new(base:u64,terrain:u64,placement:Placement,catalog:Arc<Catalog>,
@@ -36,7 +38,9 @@ impl Resolver{
             policy.insert(kind.name(),carve(kind)?);
         }
         Some(Self{base,terrain,placement,catalog,carve:policy,java:None,entries,builds:AtomicUsize::new(0),
-            cache:Mutex::new(Cache{entries:BTreeMap::new(),clock:0,weight:0})})
+            cache:Mutex::new(Cache{entries:BTreeMap::new(),clock:0,weight:0}),
+            #[cfg(feature="qa-end-chorus-runtime")]
+            chorus:Mutex::new(None)})
     }
     pub(crate) fn source_parts(&self)->(Placement,Arc<Catalog>){(self.placement,Arc::clone(&self.catalog))}
     pub(crate) fn matches_java_seed(&self,seed:u64)->bool{self.java.is_some()&&self.terrain==seed}
@@ -126,6 +130,29 @@ impl Resolver{
         Ok(selected)
     }
     pub(crate) fn chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
+        let (chunk,owner)=self.base_chunk(at)?;
+        #[cfg(feature="qa-end-chorus-runtime")]
+        let chunk={
+            let mut c=self.chorus.lock().unwrap();
+            if let Some((source,book))=c.as_mut(){book.project(self.base,*source,self,chunk).ok_or(Error::Chorus)?}else{chunk}
+        };
+        Ok((chunk,owner))
+    }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(crate) fn enable_chorus(&self,source:[u8;32])->bool{
+        let mut c=self.chorus.lock().unwrap();if c.is_some()||self.java.is_none(){return false;}
+        *c=Some((source,crate::end_chorus_java_qa::native_view::NativeBook::new(self.base,source)));true
+    }
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(crate) fn chorus_archive(&self)->Option<Vec<u8>>{self.chorus.lock().unwrap().as_ref().map(|(_,b)|b.archive())}
+    #[cfg(feature="qa-end-chorus-runtime")]
+    pub(crate) fn restore_chorus(&self,bytes:&[u8])->bool{
+        let mut c=self.chorus.lock().unwrap();let Some((source,book))=c.as_mut()else{return false;};
+        if !book.empty(){return false;}
+        let Some(next)=crate::end_chorus_java_qa::native_view::NativeBook::from_archive(self.base,*source,bytes)else{return false;};
+        *book=next;true
+    }
+    pub(crate) fn base_chunk(&self,at:ChunkPos)->Result<(Chunk,Option<Arc<EndCityWorkerPlan>>),Error>{
         let plan=self.plan_for_chunk(at)?;
         let chunk=if let Some(p)=&plan{p.new_chunk(at)}
             else if let Some(profile)=&self.java{profile.generate(at).ok_or(Error::InvalidScope)?}

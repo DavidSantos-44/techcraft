@@ -163,6 +163,34 @@ impl GraphicsSettings {
     }
 }
 
+/// Clear End terrestrial fog, audited against Java 1.21.1. Only the
+/// signed procedural End opts into this; ordinary visuals remain unchanged.
+#[cfg(any(test,feature="qa-end-small-islands"))]
+pub(crate) fn end_clear_fog(radius:i32)->(f32,f32){
+    let end=16.*radius.max(1) as f32;
+    (end-(end/10.).clamp(4.,64.),end)
+}
+#[cfg(test)]
+fn end_clear_fog_factor(radius:i32,dx:f32,dy:f32,dz:f32)->f32{
+    let (start,end)=end_clear_fog(radius);
+    let d=dx.hypot(dz).max(dy.abs());
+    let t=((d-start)/(end-start)).clamp(0.,1.);
+    t*t*(3.-2.*t)
+}
+#[cfg(test)]
+#[test]
+fn end_clear_fog_java_radius_and_cylinder(){
+    for (r,start,end) in [(2,28.,32.),(6,86.4,96.),(10,144.,160.),(16,230.4,256.),(48,704.,768.)]{
+        assert_eq!(end_clear_fog(r),(start,end));
+    }
+    assert_eq!(end_clear_fog_factor(6,80.,60.,0.),0.);
+    assert!((end_clear_fog_factor(6,91.2,0.,0.)-0.5).abs()<1.0e-5);
+    assert_eq!(end_clear_fog_factor(6,0.,97.,0.),1.);
+    assert_eq!(end_clear_fog_factor(6,0.,0.,96.),1.);
+    assert_eq!(end_clear_fog_factor(6,80.,80.,0.),0.);
+    println!("END_CLEAR_FOG_RADIUS6_OK start=86.4 end=96 cylinder=1 unchanged_radius=1");
+}
+
 impl GraphicsPreset {
     pub fn name(self) -> &'static str {
         match self {
@@ -772,4 +800,18 @@ impl DebugInfo {
         }
         lines
     }
+}
+
+/// Procedural End only: six additional chunks, without raising the
+/// stored Overworld setting. Bounded to the existing 2..10 input range.
+#[cfg(feature="qa-end-long-view")]
+pub fn end_view_radius(base:i32)->i32{base.clamp(2,10)+6}
+#[cfg(all(test,feature="qa-end-long-view"))]
+#[test]
+fn end_long_view_scope_budget(){
+    for base in 2..=10{let r=end_view_radius(base);assert_eq!(r,base+6);let(start,end)=end_clear_fog(r);assert_eq!(end,r as f32*16.);assert!(start<end);}
+    let old=(2*6+1_i32).pow(2);let wide=(2*end_view_radius(6)+1).pow(2);
+    assert_eq!((old,wide),(169,625));
+    let(far_start,far_end)=end_clear_fog(12);assert_eq!((far_start,far_end),(172.8,192.));
+    println!("END_LONG_VIEW_BUDGET_OK bonito=6->12 prior_chunks={old} wide_chunks={wide} fog_start={far_start} fog_end={far_end} quality_unchanged=1 acer_fps_unknown=1");
 }

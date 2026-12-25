@@ -214,7 +214,7 @@ impl App {
         self.settings = self.settings.clone().clamped();
         self.config.preset = self.settings.preset;
         self.config.radius = self.settings.radius;
-        self.streamer.set_radius(self.settings.radius);
+        self.streamer.set_radius(self.effective_stream_radius());
         if let Some(gfx) = &mut self.gfx {
             gfx.apply_graphics_settings(self.config.settings());
         }

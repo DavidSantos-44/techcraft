@@ -3658,11 +3658,19 @@ impl App {
         }
     }
 
+    /// The extra End horizon is confined to the isolated procedural
+    /// session. The user's stored setting and other dimensions stay intact.
+    fn effective_stream_radius(&self)->i32 {
+        #[cfg(feature="qa-end-long-view")]
+        if self.java_end_active(){return crate::perf::end_view_radius(self.config.radius);}
+        self.config.radius
+    }
+
     fn cycle_preset(&mut self) {
         self.config.preset = self.config.preset.next();
         let settings = self.config.settings();
         self.config.radius = settings.radius;
-        self.streamer.set_radius(settings.radius);
+        self.streamer.set_radius(self.effective_stream_radius());
         if let Some(gfx) = &mut self.gfx {
             gfx.apply_graphics_settings(settings);
         }
@@ -10390,7 +10398,7 @@ impl App {
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
         self.streamer = ChunkStreamer::new(StreamConfig {
-            radius: self.config.radius,
+            radius: self.effective_stream_radius(),
             unload_margin: 1,
             load_budget: self.config.load_budget,
         });
@@ -14668,7 +14676,7 @@ impl App {
             biome,
             seed: self.base_seed,
             preset: self.config.preset,
-            radius: self.config.radius,
+            radius: self.effective_stream_radius(),
             shadow_resolution: self.config.settings().shadow_resolution,
             time_of_day: self.day.time_of_day,
             shadow_sections: self.last_draw.shadow_sections,
@@ -17344,15 +17352,15 @@ impl ApplicationHandler for App {
                                 }
                                 KeyCode::Equal => {
                                     self.config.radius = (self.config.radius + 1).min(10);
-                                    self.streamer.set_radius(self.config.radius);
+                                    self.streamer.set_radius(self.effective_stream_radius());
                                     self.sync_settings_from_game();
-                                    println!("Raio de chunks: {}", self.config.radius);
+                                    println!("Raio de chunks: {}", self.effective_stream_radius());
                                 }
                                 KeyCode::Minus => {
                                     self.config.radius = (self.config.radius - 1).max(2);
-                                    self.streamer.set_radius(self.config.radius);
+                                    self.streamer.set_radius(self.effective_stream_radius());
                                     self.sync_settings_from_game();
-                                    println!("Raio de chunks: {}", self.config.radius);
+                                    println!("Raio de chunks: {}", self.effective_stream_radius());
                                 }
                                 KeyCode::KeyP => self.cycle_preset(),
                                 KeyCode::KeyM => {
@@ -17669,14 +17677,22 @@ impl ApplicationHandler for App {
                         } else {
                             (settings.fog_start_frac, settings.fog_end_frac)
                         };
-                    let mut fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
+                    let mut fog_end = self.effective_stream_radius() as f32 * 16.0 * fog_end_frac * weather_fog;
                     let mut fog_start =
-                        self.config.radius as f32 * 16.0 * fog_start_frac * weather_fog;
-                    let camera_far = fog_end + 160.0;
+                        self.effective_stream_radius() as f32 * 16.0 * fog_start_frac * weather_fog;
                     let underwater = self.screen == ShellScreen::Playing
                         && crate::meshing::camera_underwater(
                             |[x,y,z]| self.world.get_block(IVec3::new(x,y,z)), eye,
                         );
+                    #[cfg(feature="qa-end-small-islands")]
+                    let end_clear_fog=self.java_end_active()&&!underwater;
+                    #[cfg(not(feature="qa-end-small-islands"))]
+                    let end_clear_fog=false;
+                    #[cfg(feature="qa-end-small-islands")]
+                    if end_clear_fog {
+                        (fog_start,fog_end)=crate::perf::end_clear_fog(self.effective_stream_radius());
+                    }
+                    let camera_far=fog_end+160.;
                     if underwater {
                         let at = IVec3::new(eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32);
                         let (sky_light, block_light) = self.world.get_light(at);
@@ -17747,7 +17763,7 @@ impl ApplicationHandler for App {
                             settings.shadow_strength,
                             0.0008,
                         ],
-                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, if underwater { 0.0 } else { self.amb_env.neblina }, crate::ambience::NEBLINA_Y_MEIO],
+                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, if end_clear_fog {-1.0} else if underwater { 0.0 } else { self.amb_env.neblina }, crate::ambience::NEBLINA_Y_MEIO],
                         water_sprite_layers: water_sprite_layers((self.start.elapsed().as_secs_f64() * 20.0) as u32),
                     };
                     // Occlusion culling conservador por seção (preset pode
@@ -17758,7 +17774,7 @@ impl ApplicationHandler for App {
                     let visible = if settings.occlusion_culling {
                         let version = self.gfx.as_ref().map(|g| g.chunk_version).unwrap_or(0);
                         let active_count = self.streamer.active_count();
-                        let radius = self.config.radius;
+                        let radius = self.effective_stream_radius();
                         let gfx_ref = &self.gfx;
                         let streamer_ref = &self.streamer;
                         #[cfg(feature="qa-connectivity-map-retention")]

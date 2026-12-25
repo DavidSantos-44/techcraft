@@ -1,7 +1,7 @@
-name: Geral 48 focada End procedural
+name: Geral 48 R2 focada End procedural
 on:
   push:
-    branches: ['dot/qa-previa-geral-48-focus-build']
+    branches: ['dot/qa-previa-geral-48-focus-build','dot/qa-previa-geral-48-r2-build']
   workflow_dispatch:
 permissions:
   contents: read
@@ -106,7 +106,7 @@ jobs:
           if(@($files|Where-Object Name -eq 'meta.cfg').Count -ne 1 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'mundo.dvxl|compoteira|estante|golem|cortador|desempenho|malha|reluz|trader|fortaleza|morcego|endermite|lhama|bussola|jogo.log|\.jar$|textures\.zip$|java-local\.json$|process-copy|process-proof'}).Count){throw 'Approved or temporary files in focused package'}
           if(@(Get-ChildItem (Join-Path $root 'mundos') -Force).Count -ne 0){throw 'Normal gameplay must start with no previous worlds'}
           if((Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash -ine $m.sha256){throw 'Digest mismatch'}
-          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-48-Focada.zip'
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-48-R2-Focada.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
           $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
@@ -114,7 +114,7 @@ jobs:
           "file=$zip" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: TechCraft-Geral-48-Focada
+          name: TechCraft-Geral-48-R2-Focada
           path: ${{ steps.zip.outputs.file }}
           if-no-files-found: error
           retention-days: 14

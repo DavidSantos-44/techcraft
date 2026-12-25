@@ -98,3 +98,79 @@ fn end_java_terrain_native_workers_and_legacy_arena(){
     assert_eq!(wrong.blocks(),crate::generation::generate_final_chunk(seed^1,positions[0]).blocks());
     println!("END_JAVA_TERRAIN_NATIVE_OK central_exact=3 fixed_ring_disabled=1 outer_chunks={} solid={solid} empty={empty} y_offset={Y_OFFSET} workers=3 accepted={count} late_edit_preserved=1 old_codec_refused=2 other_seed_legacy=1 no_fake_rewards=1",positions.len());
 }
+
+/// Regional census before any camera/render transform. The two radii and
+/// two fog curves are evaluated against the *same* native columns.
+#[cfg(all(test,feature="qa-end-small-islands"))]
+#[test]
+fn end_distribution_visibility_regional_census(){
+    use crate::math::IVec3;
+    use std::collections::HashSet;
+    let base=42;
+    let java=JavaTerrain::new(base);
+    let zoom=crate::end_decoration_random_qa::zoom_seed(base);
+    let cameras=[IVec3::new(-1094,80,19),IVec3::new(-1400,85,700),
+        IVec3::new(-1700,90,-1600),IVec3::new(2000,85,2000)];
+    let mut total=(0usize,0usize,0usize,0usize,0usize);
+    let mut reference=String::new();
+    // 32 x 32 chunks around each of four independently situated cameras,
+    // 4096 chunks and 1,048,576 columns; the full native mask and the
+    // small-island writes both participate.
+    for eye in cameras{
+        let center=ChunkPos::from_world(eye.x,eye.z);
+        let mut covered=HashSet::new();
+        let(mut columns,mut near_old,mut near_new,mut far_new)=(0usize,0usize,0usize,0usize);
+        let old_start=96.*0.72*0.45;
+        let old_end=96.*0.99*0.82;
+        let (new_start,new_end)=crate::perf::end_clear_fog(6);
+        let (far_start,_)=crate::perf::end_clear_fog(12);
+        for dz in -16..16{for dx in -16..16{
+            let at=center.offset(dx,dz);
+            let(ox,oz)=at.origin();
+            let mask=java.noise.chunk_mask(at).unwrap();
+            // Actual chunk mask center column, compared to the independent
+            // Java base-column oracle before small-island decoration.
+            let bits=(0..128).map(|y|if mask.solid(8,y,8){'1'}else{'0'}).collect::<String>();
+            let count=bits.bytes().filter(|b|*b==b'1').count();
+            let bottom=bits.find('1').map_or(-999,|i|i as i32);
+            let highest=bits.rfind('1').map_or(-999,|i|i as i32);
+            use std::fmt::Write as _;
+            writeln!(&mut reference,"{base} {} {} 0 128 {bottom} {highest} {count} {bits}",ox+8,oz+8).unwrap();
+            let mut top=[-1i32;256];
+            for y in (0..128).rev(){for z in 0..16{for x in 0..16{
+                if top[z*16+x]<0&&mask.solid(x,y,z){top[z*16+x]=y as i32;}
+            }}}
+            for p in crate::end_small_islands_java_qa::for_chunk(base,zoom,at,
+                |q|Some(java.noise.biome(q.x*4,q.z*4))).unwrap(){
+                let i=p.z.rem_euclid(16)as usize*16+p.x.rem_euclid(16)as usize;
+                top[i]=top[i].max(p.y);
+            }
+            for (i,&y) in top.iter().enumerate(){
+                if y<0{continue;}
+                let x=ox+(i%16)as i32;let z=oz+(i/16)as i32;
+                covered.insert(at);columns+=1;
+                let (a,b,c)=((x-eye.x)as f32,(y-eye.y)as f32,(z-eye.z)as f32);
+                let old=(a*a+b*b+c*c).sqrt();
+                let new=a.hypot(c).max(b.abs());
+                // Strict clear visibility (fog fraction = 0) and total
+                // reach boundaries, not a claim about FPS or a user screen.
+                if old<=old_start{near_old+=1;}
+                if new<=new_start{near_new+=1;}
+                if new<=far_start{far_new+=1;}
+                assert!(old_start<old_end&&new_start<new_end);
+            }
+        }}
+        assert!(covered.len()>0&&covered.len()<1024);
+        assert!(near_new>=near_old&&far_new>=near_new);
+        total.0+=covered.len();total.1+=columns;total.2+=near_old;total.3+=near_new;total.4+=far_new;
+        println!("END_REGION_CENSUS camera={},{},{} nonempty_chunks={} columns={columns} clear_old_r6={near_old} clear_new_r6={near_new} clear_new_r12={far_new}",eye.x,eye.y,eye.z,covered.len());
+    }
+    assert!(total.3>total.2&&total.4>total.3);
+    let digest=crate::updater::sha256_hex(reference.as_bytes());
+    assert_eq!(digest,"03d51ee16448bf0370e358dfc489bfa1e5e0edcec361da44bf5215e665f86bf8","independent Java seed42 regional base-column digest");
+    if let Some(path)=std::env::var_os("TECHCRAFT_END_WIDE_ORACLE"){
+        let java=std::fs::read(path).unwrap();assert_eq!(java,reference.as_bytes(),"regional mask must agree with actual Java base columns");
+    }
+    println!("END_REGIONAL_BASE_COLUMN_DIGEST {digest}");
+    println!("END_REGIONAL_CENSUS_OK chunks=4096 columns=1048576 nonempty_chunks={} occupied_columns={} old_clear_r6={} new_clear_r6={} new_clear_r12={} terrain_unchanged=1",total.0,total.1,total.2,total.3,total.4);
+}

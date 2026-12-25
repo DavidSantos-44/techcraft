@@ -30,7 +30,10 @@ pub(crate) struct Prepared{
 impl Session{
     pub(crate) fn new(base:u64,placement:Placement,catalog:Arc<Catalog>)->Option<Self>{
         let source=archive::catalog_identity(placement,&catalog);
-        Some(Self{resolver:Arc::new(Resolver::new_java(base,placement,catalog,128)?),
+        let resolver=Arc::new(Resolver::new_java(base,placement,catalog,128)?);
+        #[cfg(feature="qa-end-chorus-runtime")]
+        if !resolver.enable_chorus(source){return None;}
+        Some(Self{resolver,
             profile:Arc::new(EndCityWorkerPlan::java_terrain_qa(base)),
             identity:Arc::new(()),seed:Dimension::Final.seed_for(base),base,source,ledger:Mutex::new(Ledger::default()),gateways:Mutex::new(gateway::Book::default())})
     }

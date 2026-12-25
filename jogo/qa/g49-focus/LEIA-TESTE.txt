@@ -1,0 +1,19 @@
+TECHCRAFT — Geral 49: campos naturais de coro e horizonte do End
+Extraia o ZIP inteiro numa pasta nova, coloque seu textures.zip ao lado
+de TechCraft.exe e abra Abrir-Testes.cmd. Atualizador desligado.
+
+Teste somente a opção 2 (End procedural).
+1. Atravesse o portal, voe entre as ilhas e confira o relevo, a vegetação
+   ramificada do coro e a distribuição de ilhas no horizonte.
+2. F6 leva a uma cidade com navio e F7 a uma cidade sem navio.
+   Confira a altura das torres, pontes e a escala do conjunto.
+3. F3: no preset Bonito o raio é 12 chunks (192 blocos); em terra normal
+   continua 6. F8 encontra uma ilha menor realmente gerada.
+   Observe se a distância e os FPS no seu Acer ficaram adequados.
+
+Coro natural e aparência são o foco; o ciclo de crescimento e suporte
+após quebra ainda precisam de integração. Não repita os testes aprovados.
+Mundo novo descartável; não copie saves de versões anteriores.
+A sala utiliza somente o JAR Java local original. Se necessário use a
+opção 0 para indicá-lo. Nenhum recurso original distribuído.
+Opção 1: jogo normal; não é necessária para a rodada.

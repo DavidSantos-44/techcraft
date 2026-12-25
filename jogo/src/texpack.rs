@@ -1929,6 +1929,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // Materiais importados em resolução nativa, acessíveis tanto no
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    #[cfg(feature="qa-end-chorus-runtime")]
+    (tex::TILE_CHORUS_MATURE,"block/chorus_flower_dead"),
     #[cfg(feature="qa-local-log-ends")]
     (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
     #[cfg(feature="qa-local-log-ends")]
@@ -5658,7 +5660,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
