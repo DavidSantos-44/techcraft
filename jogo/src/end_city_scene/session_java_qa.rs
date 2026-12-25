@@ -108,6 +108,13 @@ impl Session{
         if let Some(owner)=p.owner{owner.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;}
         Ok(true)
     }
+    pub(crate) fn issue_gateway(&self,world:&mut World,end:&mut EndgameState,first_only:bool)->Result<Option<IVec3>,gateway::GateError>{
+        self.gateways.lock().unwrap().issue_if(self,world,end,first_only)
+    }
+    pub(crate) fn travel_gateway(&self,world:&mut World,end:&mut EndgameState,from:IVec3)->Result<(IVec3,Vec<IVec3>),gateway::GateError>{
+        self.gateways.lock().unwrap().transit(self,world,end,from)
+    }
+    pub(crate) fn gateway_links(&self)->Vec<(IVec3,IVec3)>{self.gateways.lock().unwrap().links()}
     pub(crate) fn snapshot_gateways(&self)->Vec<u8>{self.gateways.lock().unwrap().encode(self.base)}
     pub(crate) fn restore_gateways(&self,bytes:&[u8])->Result<(),Error>{
         let decoded=gateway::Book::decode(self.base,bytes).ok_or(Error::ForeignSession)?;
@@ -122,6 +129,12 @@ impl Session{
         loaded.verify_owners(&self.resolver)?;
         let mut old=self.ledger.lock().unwrap();if old.len()!=0{return Err(Error::ForeignSession);}
         *old=loaded;Ok(())
+    }
+    pub(crate) fn cleanup_untracked(&self,world:&mut World,end:&mut EndgameState,center:ChunkPos,margin:i32)->Result<usize,Error>{
+        self.validate(world)?;
+        let leaving=world.chunk_positions().into_iter().filter(|&at|at.chebyshev(center)>margin&&world.chunk(at).is_some_and(|c|!c.edited)).collect::<Vec<_>>();
+        let count=leaving.len();for at in leaving{world.remove_chunk(at);}
+        self.ledger.lock().unwrap().capture(world,end)?;Ok(count)
     }
     pub(crate) fn unload(&self,world:&mut World,end:&mut EndgameState,at:ChunkPos)->Result<bool,Error>{
         self.validate(world)?;

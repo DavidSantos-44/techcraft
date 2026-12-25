@@ -293,3 +293,16 @@ remains separate. Edited chunks kept resident outside the active radius
 no longer keep shulkers active: all 180 synthetic records become dormant
 and restore exact health/position state on reactivation. The feature has
 no normal menu/root activation yet.
+
+### Real headless App runtime bridge
+Under the explicit new feature, the actual App owns a typed region
+queue separate from ordinary/static generation, flushes native sync
+owners and deactivates retained-but-inactive shulkers. Actual dragon
+death issues the next gateway; the real travel path links and returns,
+keeps the 40-tick cooldown, and cleans untracked unedited ray chunks.
+The actual App primes and streams from the Java profile, hits a native
+ship frame through the normal ray, drops elytra and opens a native
+chest through its UI. Three ordinary gateway App regressions remain
+green with the feature compiled but inactive. Ordinary save explicitly
+refuses while this injected owner has no attached profile archive.
+Signed menu/launcher and App archive save/load are the next step.

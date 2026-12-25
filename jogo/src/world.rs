@@ -308,7 +308,9 @@ impl World {
         self.end_java_sync.as_ref().is_some_and(|p|Arc::ptr_eq(p,resolver))
     }
     #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
-    pub(crate) fn java_sync_error(&self)->Option<&(ChunkPos,String)>{self.end_java_sync_error.as_ref()}
+    pub(crate) fn java_sync_pending_count(&self)->usize{self.end_java_sync_pending.len()}
+    #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+        pub(crate) fn java_sync_error(&self)->Option<&(ChunkPos,String)>{self.end_java_sync_error.as_ref()}
     #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn fail_java_sync(&mut self,pos:ChunkPos,err:String){if self.end_java_sync_error.is_none(){self.end_java_sync_error=Some((pos,err));}}
     #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]

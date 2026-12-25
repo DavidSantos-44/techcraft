@@ -13,7 +13,7 @@ use crate::shulker::SentryPlacement;
 
 mod persistence;
 #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
-mod region_native_qa;
+pub(crate) mod region_native_qa;
 #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
 pub(crate) mod region_cache_qa;
 #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
@@ -358,6 +358,8 @@ impl EndCityWorkerPlan {
         }
     }
 
+    #[cfg(all(test,feature="qa-end-java-runtime"))]
+    pub(crate) fn java_frame_probe(&self)->Option<crate::item_frame::ItemFrame>{self.frame_dependencies.values().flatten().next().copied()}
     pub(crate) fn marker_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
         self.frame_dependencies.keys().chain(self.treasure_markers.keys()).copied()
     }

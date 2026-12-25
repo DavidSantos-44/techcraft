@@ -62,7 +62,7 @@ pub(super) fn plan_from_region(
 }
 
 #[cfg(test)]
-pub(super) mod tests{
+pub(crate) mod tests{
     use std::{sync::Arc,time::{Instant,Duration},collections::HashMap};
     use super::*;
     use crate::{block::{PURPUR_BLOCK,CHEST},dimension::Dimension,math::IVec3,

@@ -1,0 +1,47 @@
+name: G47 End native actual App runtime, gateway and streaming
+on:
+  push:
+    branches: ['dot/qa-g47-end-app-java-runtime']
+permissions:
+  contents: read
+jobs:
+  native-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g47-end-app-runtime
+      - name: Actual App dragon death, paired route, asynchronous city and gameplay
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features render,qa-end-java-runtime --lib end_java_runtime_actual_app_gateway_stream_and_items -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_JAVA_ACTUAL_APP_OK dragon_death=1 outer_travel=1 return=1 typed_stream=1 inserted=[1-9][0-9]* frame_ray=1 elytra=1 chest_ui=1 ordinary_save_refused=1')){throw 'actual app'}
+      - name: Prior gateway App regressions with feature enabled but no owner
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features render,qa-end-java-runtime --lib tests_gateway_jogavel:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'test result: ok. 3 passed; 0 failed')){throw 'legacy gateway'}
+      - name: Live renderer compile, feature-on and feature-off
+        run: |
+          cargo check --locked --no-default-features --features render,qa-end-java-runtime --lib
+          if($LASTEXITCODE -ne 0){throw 'runtime compile'}
+          cargo check --locked --no-default-features --features render --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary renderer'}

@@ -943,6 +943,8 @@ impl App {
         self.cod = crate::cod::CodFleet::default();
         self.base_seed = seed;
         self.replace_city_profile(None);
+        #[cfg(feature="qa-end-java-runtime")]
+        {self.java_end_runtime=None;}
         self.shulker_session=None;
         self.shulker_box_open=None;
         self.hopper_qa_open=None;

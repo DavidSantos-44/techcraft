@@ -6,7 +6,7 @@ use super::*;
 use crate::{block::{AIR,BEDROCK,END_GATEWAY,VOID_STONE,is_full_cube},
     end_gateway_java_qa::{self as java,Cell}};
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
-enum GateError{Session(Error),Scope,BlockedTerrain,Stale,OutOfOrder}
+pub(crate) enum GateError{Session(Error),Scope,BlockedTerrain,Stale,OutOfOrder}
 impl From<Error> for GateError{fn from(e:Error)->Self{Self::Session(e)}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct Route{index:u8,inner:IVec3,outer:IVec3,landing:IVec3,fallback:bool}
@@ -71,6 +71,22 @@ struct Slot{index:u8,inner:IVec3,route:Option<Route>}
 #[derive(Default)]
 pub(super) struct Book{slots:Vec<Slot>}
 impl Book{
+    pub(super) fn issued_count(&self)->usize{self.slots.len()}
+    pub(super) fn links(&self)->Vec<(IVec3,IVec3)>{self.slots.iter().filter_map(|s|s.route.map(|r|(r.inner,r.outer))).collect()}
+    pub(super) fn issue_if(&mut self,s:&Session,w:&mut World,e:&mut EndgameState,first_only:bool)->Result<Option<IVec3>,GateError>{
+        if (first_only&&!self.slots.is_empty())||self.next(s.base).is_none(){return Ok(None);}
+        self.issue(s,w,e).map(Some)
+    }
+    pub(super) fn transit(&mut self,s:&Session,w:&mut World,e:&mut EndgameState,from:IVec3)->Result<(IVec3,Vec<IVec3>),GateError>{
+        let mut changed=Vec::new();
+        if let Some(slot)=self.slots.iter().find(|slot|slot.inner==from&&slot.route.is_none()).copied(){
+            let plan=prepare(s,w,e,slot.index)?;
+            changed.extend(plan.writes.iter().filter(|(_,v)|v.0!=v.1).map(|(&at,_)|p(at)));
+            self.apply(s,w,plan)?;
+        }
+        let destination=self.destination(s,w,e,from)?;
+        Ok((destination,changed))
+    }
     fn next(&self,base:u64)->Option<u8>{java::order(base).get(self.slots.len()).copied()}
     fn issue(&mut self,s:&Session,w:&mut World,e:&mut EndgameState)->Result<IVec3,GateError>{
         s.validate(w)?;

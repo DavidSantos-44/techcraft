@@ -187,6 +187,8 @@ pub use shell_ui::{recovery_room_prepare,recovery_process_proof,recovery_echo_ro
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
+#[cfg(feature="qa-end-java-runtime")]
+mod java_end_runtime;
 mod shulker_box_ui;
 mod dispenser_ui;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -2655,6 +2657,8 @@ struct App {
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
+    #[cfg(feature="qa-end-java-runtime")]
+    java_end_runtime:Option<java_end_runtime::Runtime>,
     city_banners: city_banner::BannerScene,
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
@@ -3039,6 +3043,8 @@ impl App {
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
             city_profile: None,
+            #[cfg(feature="qa-end-java-runtime")]
+            java_end_runtime:None,
             city_banners: city_banner::BannerScene::default(),
             shulker_session: None,
             shulker_box_open: None,
@@ -3170,8 +3176,15 @@ impl App {
         ));
         // Pede geração às threads até o teto de trabalhos em voo; a
         // thread principal nunca gera chunk (só o prime do spawn/save).
-        let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
+        let in_flight=self.generation.in_flight();
+        #[cfg(feature="qa-end-java-runtime")]
+        let in_flight=self.java_in_flight().unwrap_or(in_flight);
+        let room=self.config.load_budget.saturating_sub(in_flight);
+        #[cfg(feature="qa-end-java-runtime")]
+        let room=if self.java_end_active(){room.min(16usize.saturating_sub(in_flight))}else{room};
         let plan = self.streamer.plan(&mut self.world, center, room);
+        #[cfg(feature="qa-end-java-runtime")]
+        let java_changed=!plan.unloaded.is_empty()||!plan.loaded.is_empty();
         if !plan.unloaded.is_empty() {
             let changes = self.stone_plates.release_where(&mut self.world,&mut self.redstone,
                 |p,_| !self.streamer.is_active(ChunkPos::from_world(p.x,p.z)));
@@ -3201,9 +3214,13 @@ impl App {
             self.mesh_queue.retain(|pos| self.mesh_queued.contains(pos));
         }
         for pos in plan.load_requests {
+            #[cfg(feature="qa-end-java-runtime")]
+            if self.java_submit(pos){if self.screen!=ShellScreen::Playing{return;}continue;}
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
+            #[cfg(feature="qa-end-java-runtime")]
+            if !self.java_activate_resident(pos){return;}
             self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             if self.shulker_session.is_some() {
@@ -3216,6 +3233,8 @@ impl App {
             }
             self.queue_chunk_and_neighbors(pos);
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_end_active()&&(java_changed||self.world.java_sync_pending_count()>0||self.world.java_sync_error().is_some()){self.java_flush();}
     }
 
     /// Insere chunks prontos: primeira unidade garantida se a fila é
@@ -3223,6 +3242,8 @@ impl App {
     /// reserva de upload/snapshot. Custo real de cada inserção
     /// (relight indivisível) é medido e reportado ao orçamento.
     fn insert_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_end_active(){return self.java_insert_ready(budget);}
         let mut inserted = 0;
         let mut discarded = 0;
         while inserted < self.config.insert_budget && budget.allow(StreamQueue::Insert) {
@@ -3939,6 +3960,9 @@ impl App {
                 self.queue_affected(cell);
             }
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if !self.java_issue_inner_gateway(false){self.ensure_inner_gateway();}
+        #[cfg(not(feature="qa-end-java-runtime"))]
         self.ensure_inner_gateway();
         println!("O dragao do vazio caiu! Chuva de XP, ovo no centro da ilha e portal de saida aberto.");
     }
@@ -3948,6 +3972,8 @@ impl App {
         if self.world.dimension != Dimension::Final || !self.endgame.boss_defeated {
             return;
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_issue_inner_gateway(true){return;}
         let at = crate::endgame::EndGatewayPair::for_seed(self.world.seed).inner;
         if let Some(changed) = crate::endgame::build_gateway(&mut self.world, at) {
             self.queue_affected_many(&changed);
@@ -3955,23 +3981,17 @@ impl App {
     }
 
     fn try_end_gateway(&mut self, at: IVec3) {
-        use crate::endgame::{build_gateway, gateway_landing, EndGatewayPair};
         if self.world.dimension != Dimension::Final || !self.endgame.boss_defeated
             || self.endgame.gateway_cooldown > 0.0
             || self.world.get_block(at) != crate::block::END_GATEWAY
         {
             return;
         }
-        let Some((exit, landing)) = EndGatewayPair::for_seed(self.world.seed).route(at) else {
-            return;
-        };
-        let Some(arrival) = gateway_landing(&mut self.world, landing) else {
-            return; // Sem piso/cabeça livre: não teleporta para morte/sufocamento.
-        };
-        let Some(changed) = build_gateway(&mut self.world, exit) else {
-            return;
-        };
-        self.queue_affected_many(&changed);
+        #[cfg(feature="qa-end-java-runtime")]
+        let arrival=if self.java_end_active(){self.java_gateway_arrival(at)}else{self.legacy_gateway_arrival(at)};
+        #[cfg(not(feature="qa-end-java-runtime"))]
+        let arrival=self.legacy_gateway_arrival(at);
+        let Some(arrival)=arrival else{return;};
         self.detach_vehicle();
         self.swim_audio.reset();
         self.player.pos = arrival;
@@ -3992,7 +4012,17 @@ impl App {
             self.cod.spawn_chunk(&self.world, pos);
             self.queue_chunk_and_neighbors(pos);
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_end_active()&&!self.java_gateway_cleanup(center){return;}
         self.audio.play(Sound::Portal, 0.8);
+    }
+
+    fn legacy_gateway_arrival(&mut self,at:IVec3)->Option<Vec3>{
+        use crate::endgame::{build_gateway,gateway_landing,EndGatewayPair};
+        let (exit,landing)=EndGatewayPair::for_seed(self.world.seed).route(at)?;
+        let arrival=gateway_landing(&mut self.world,landing)?;
+        let changed=build_gateway(&mut self.world,exit)?;
+        self.queue_affected_many(&changed);Some(arrival)
     }
 
     fn wither_ray_hit(&self) -> Option<f32> {
@@ -10325,6 +10355,8 @@ impl App {
                 debug_assert!(bound.is_ok());
             }
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if !self.java_reset_streaming(){return;}
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.check_block_support_on_arrival(pos);
@@ -10339,6 +10371,8 @@ impl App {
         if let Some(profile)=&self.city_profile {
             profile.accept_resident_sentries(&self.world,&mut self.endgame);
         }
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_end_active()&&!self.java_flush(){return;}
         #[cfg(feature="experimental-jukebox")]
         self.resume_jukebox_dimension_audio();
     }
@@ -11250,6 +11284,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-end-java-runtime")]
+        if self.java_end_runtime.is_some(){
+            self.show_error("END PROCEDURAL","O perfil Java exige o arquivo nativo vinculado; nenhum save comum foi alterado.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-llama-player-lead")]
         if self.inactive.iter().any(|dim|dim.world.aldeia.has_paid_leads())
             ||((self.world.aldeia.has_paid_leads()||self.llama_lead_requested())
@@ -12054,6 +12092,8 @@ impl App {
                 self.world_spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
                 self.compass_frame.set(None);
                 self.compass_time = 0.0;
+                #[cfg(feature="qa-end-java-runtime")]
+                {self.java_end_runtime=None;}
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
