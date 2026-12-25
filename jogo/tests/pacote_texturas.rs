@@ -651,7 +651,11 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let reserved_redstone=spec.tile==tex::TILE_REDSTONE_BLOCK
             && spec.paths==["block/redstone_block"];
         let appended_muse=muse_appended.iter().any(|&(tile,path)| spec.tile==tile&&spec.paths==[path]);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_muse || fortaleza || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
+        #[cfg(feature="qa-vine-native")]
+        let appended_vine=spec.tile==tex::TILE_VINE&&spec.paths==["block/vine"]&&spec.tint==Some([0x77,0xab,0x2f])&&spec.overlay.is_none();
+        #[cfg(not(feature="qa-vine-native"))]
+        let appended_vine=false;
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_vine || appended_muse || fortaleza || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());

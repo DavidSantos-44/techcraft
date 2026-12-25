@@ -1,7 +1,7 @@
 name: General 53 native hut, vines and persistent world clock
 on:
   push:
-    branches: ['dot/qa-general53-native']
+    branches: ['dot/qa-general53-native','dot/qa-general53-native-r2']
   workflow_dispatch:
 permissions:
   contents: read
