@@ -274,6 +274,31 @@ impl EndCityWorkerPlan {
             sentry_dependencies:BTreeMap::new(),banners:BTreeMap::new()}
     }
 
+    /// Bounded immutable multi-region proof. Distinct plans cannot
+    /// overwrite each other's chunks/markers. Old ECP codecs refuse
+    /// this QA carrier; no normal runtime or save changes.
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn combine_archipelago_qa(seed:u64,plans:Vec<Self>)->Option<Self>{
+        if plans.is_empty()||plans.len()>8{return None;}
+        let mut out=Self::archipelago_qa(seed);
+        for p in plans{
+            if !p.archipelago_qa||p.seed!=seed||!p.ship_rewards_only{return None;}
+            macro_rules! append_unique {
+                ($field:ident)=>{for (k,v) in p.$field{if out.$field.insert(k,v).is_some(){return None;}}};
+            }
+            append_unique!(writes);
+            append_unique!(frame_dependencies);
+            append_unique!(treasure_markers);
+            append_unique!(sentry_dependencies);
+            append_unique!(banners);
+        }
+        if out.writes.len()>256||out.banners.len()>MAX_PLAN_BANNERS||
+            out.frame_dependencies.values().map(Vec::len).sum::<usize>()>crate::item_frame::MAX_LEGACY_FRAMES||
+            out.treasure_markers.values().map(Vec::len).sum::<usize>()>crate::ship_treasure::MAX_SHIP_TREASURES||
+            out.sentry_dependencies.values().map(Vec::len).sum::<usize>()>crate::shulker::CAP{return None;}
+        Some(out)
+    }
+
     pub fn banners(&self) -> impl Iterator<Item = (IVec3, &BannerDescriptor)> + '_ {
         self.banners.iter().map(|(&(x,y,z),v)| (IVec3::new(x,y,z),v))
     }
@@ -369,7 +394,11 @@ impl EndCityWorkerPlan {
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
         #[cfg(all(test,feature="qa-end-outer-archipelago"))]
         if self.archipelago_qa {
-            return crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at));
+            let mut chunk=crate::end_outer_archipelago_qa::generate(self.seed,at).unwrap_or_else(||Chunk::new(at));
+            if let Some(writes)=self.writes.get(&at){
+                for &((y,z,x),id) in writes.iter(){chunk.set(x,y,z,id);}
+            }
+            return chunk;
         }
         let mut chunk = base_chunk(self.seed, at, self.ship_rewards_only);
         let Some(writes) = self.writes.get(&at) else { return chunk; };
@@ -390,7 +419,11 @@ impl EndCityWorkerPlan {
 }
 
 impl CityChunkIndex<'_> {
-    pub fn worker_plan(&self) -> EndCityWorkerPlan {
+    pub fn worker_plan(&self) -> EndCityWorkerPlan {self.worker_plan_inner(false)}
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn archipelago_worker_plan(&self)->EndCityWorkerPlan{self.worker_plan_inner(true)}
+    fn worker_plan_inner(&self,archipelago:bool)->EndCityWorkerPlan {
+        let _=archipelago;
         let mut writes = BTreeMap::new();
         let mut banners = BTreeMap::new();
         let legacy=outer_islands(self.seed);
@@ -441,7 +474,7 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:false,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         for (&at, markers) in &self.treasure_markers {
@@ -1617,5 +1650,69 @@ mod tests {
                 crate::block::AIR
             );
         }
+    }
+}
+
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod archipelago_city_cohort_qa{
+    use super::*;
+    use crate::{block::{PURPUR_BLOCK,CHEST},dimension::Dimension,item_frame::ItemFrame,
+        vanilla_structure::{Template,TemplateCell,TemplateState},world::World, jobs::GenerationPool};
+    use std::{sync::Arc,time::{Instant,Duration}};
+    #[test]
+    fn end_city_archipelago_multi_region_native_owners(){
+        let base=42;let mut world=World::new_dimension(base,Dimension::Final);let seed=world.seed;
+        let locate=|origin:(i32,i32)| {
+            (origin.0..origin.0+8).flat_map(|x|(origin.1..origin.1+8).map(move|z|(x,z)))
+                .filter_map(|(x,z)|crate::end_outer_archipelago_qa::island(seed,x,z))
+                .find_map(|i|crate::end_city_region_qa::foundation(seed,ChunkPos::from_world(i.x,i.z),[10,10])).unwrap()
+        };
+        let footprints=[locate((20,20)),locate((-60,-60))];
+        let markers=||BakedPiece::compile(&Template{
+            size:[3,1,1],palette:vec![TemplateState{name:"minecraft:structure_block".into(),properties:[("mode".into(),"data".into())].into()}],
+            cells:[(0,"Elytra"),(1,"Chest"),(2,"Chest")].into_iter().map(|(x,n)|TemplateCell{pos:[x,0,0],state:0,marker:Some(n.into())}).collect(),
+            banners:BTreeMap::new(),entities:vec![]
+        }).unwrap();
+        let floor=||BakedPiece::compile(&Template{
+            size:[10,1,10],palette:vec![TemplateState{name:"minecraft:purpur_block".into(),properties:Default::default()}],
+            cells:(0..10).flat_map(|z|(0..10).map(move|x|TemplateCell{pos:[x,0,z],state:0,marker:None})).collect(),
+            banners:BTreeMap::new(),entities:vec![]
+        }).unwrap();
+        let catalog=BTreeMap::from([("ship".to_owned(),std::array::from_fn(|_|markers())),("base_floor".to_owned(),std::array::from_fn(|_|floor()))]);
+        let build=|f:&crate::end_city_region_qa::Footprint|{
+            let mut scene=QaCity::new(seed,Foundation{origin:f.at,fills:f.fills.clone()});scene.use_ship_rewards_only();
+            assert!(scene.add(&catalog,"base_floor",0,f.at,true));
+            let marker=f.at+IVec3::new(4,3,4);
+            assert!(scene.add(&catalog,"ship",0,marker,true));
+            let frame=ItemFrame::from_ship_marker(marker,0);
+            scene.add_fixture_block(frame.support(),PURPUR_BLOCK);
+            for x in [1,2]{scene.add_fixture_block(marker+IVec3::new(x,-1,0),CHEST);}
+            (scene.chunk_index().archipelago_worker_plan(),frame)
+        };
+        let (a,fa)=build(&footprints[0]);let (b,fb)=build(&footprints[1]);
+        assert_ne!(fa.at,fb.at);
+        assert!(EndCityWorkerPlan::combine_archipelago_qa(seed,vec![build(&footprints[0]).0,build(&footprints[0]).0]).is_none());
+        let plan=Arc::new(EndCityWorkerPlan::combine_archipelago_qa(seed,vec![a,b]).unwrap());
+        assert!(plan.to_persisted_bytes().is_err());
+        assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+        let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();
+        positions.sort_unstable();positions.dedup();
+        let mut pool=GenerationPool::with_end_city_preview(3,Arc::clone(&plan));
+        for p in positions.iter().rev(){pool.submit_dimension(Dimension::Final,seed,*p);}
+        let until=Instant::now()+Duration::from_secs(15);
+        for _ in &positions{
+            let (dim,s,c)=loop{if let Some(v)=pool.try_recv(){break v;}assert!(Instant::now()<until);std::thread::yield_now();};
+            assert_eq!((dim,s),(Dimension::Final,seed));
+            assert_eq!(c.blocks(),plan.new_chunk(c.pos).blocks());
+            assert!(world.insert_generated_chunk(c));
+        }
+        assert_eq!(world.item_frames().len(),2);assert_eq!(world.ship_treasures().len(),4);
+        for (f,foot) in [(fa,&footprints[0]),(fb,&footprints[1])]{
+            assert!(f.is_supported(&world));assert_eq!(world.get_block(foot.at),PURPUR_BLOCK);
+            assert!(world.take_frame_elytra(f.at));assert!(!world.take_frame_elytra(f.at));
+            let q=ChunkPos::from_world(f.at.x,f.at.z);assert!(!world.insert_generated_chunk(plan.new_chunk(q)));
+        }
+        assert!(world.item_frames().iter().all(|f|f.state==crate::item_frame::FrameState::Empty));
+        println!("END_CITY_ARCHIPELAGO_MULTI_OK regions=2 native_frames=2 treasures=4 floor_support=2 duplicate_owner_refused=1 take_once=2 worker_order=1 old_codec_refused=1 synthetic=1");
     }
 }

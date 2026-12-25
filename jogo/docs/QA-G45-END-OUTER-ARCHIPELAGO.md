@@ -38,3 +38,12 @@ Referências: [RandomSpreadStructurePlacement 1.21.1](https://maven.fabricmc.net
 As fundações no chunk candidato exigem todas as colunas em highland,
 variação vertical <=2 e excluem gateway. 84/529 candidatos sintéticos
 aceitos no teste local, 445 recusados; sem cidade já estampada.
+
+## Índice de cidades independentes (QA nativo)
+Dois planos resolvidos de peças sintéticas explicitamente separadas por
+região foram carimbados no fornecimento real de chunks. Fundamentos
+verificados, dois frames com retirada única e quatro tesouros nativos;
+ordem dos workers não duplica o item. O plano combinado limita número de
+regiões e marcadores, recusa compartilhamento de chunk entre cidades e
+o codec ECP antigo. Ainda não contém o algoritmo Java de composição,
+geração preguiçosa de infinitas cidades, nem persistência normal.

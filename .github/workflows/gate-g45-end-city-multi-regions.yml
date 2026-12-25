@@ -1,0 +1,37 @@
+name: G45 End city multi-region native worker QA
+on:
+  push:
+    branches: ['dot/qa-g45-end-city-multi-regions']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Two independently resolved region owners in native worker
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_scene:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_ARCHIPELAGO_MULTI_OK regions=2 native_frames=2 treasures=4 floor_support=2 duplicate_owner_refused=1 take_once=2 worker_order=1 old_codec_refused=1 synthetic=1')){throw 'multi city native owners'}
+      - name: Previous procedural geometry and worker
+        run: |
+          cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_outer_archipelago -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'previous archipelago'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature off'}
