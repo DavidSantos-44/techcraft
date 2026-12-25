@@ -100,6 +100,7 @@ pub struct World {
     pub registry: BlockRegistry,
     /// Ativado só pela bancada que grava VRC2; mundo legado fica None.
     pub restock_clock: Option<crate::village_restock::DayStamp>,
+    #[cfg(feature="qa-native-world-clock")] pub(crate) native_clock:Option<crate::native_world_clock::Clock>,
     /// Inventário privado e lavoura somente no mundo QA marcado.
     pub villager_farm:Option<crate::villager_farm::FarmState>,
     /// Reprodução de aldeão QA exclusivamente em mundo V84 marcado.
@@ -208,6 +209,7 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,
+            #[cfg(feature="qa-native-world-clock")] native_clock:None,
             villager_farm:None,
             villager_breed:None,
             chunks: HashMap::new(),

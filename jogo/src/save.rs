@@ -375,6 +375,7 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
@@ -1267,6 +1268,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
     #[cfg(feature="qa-composter-common-native")] let out=composter_common_profile::wrap(out,world,others);
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3721,6 +3723,8 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
 mod composter_common_profile;
 #[cfg(feature="qa-common-hopper-native")]
 mod common_hopper_profile;
+#[cfg(feature="qa-native-world-clock")]
+mod native_clock_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -3728,6 +3732,8 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-native-world-clock")]
+    if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
     #[cfg(feature="qa-common-hopper-native")]
     if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]
@@ -6080,6 +6086,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
@@ -9006,4 +9013,12 @@ fn lily_pad_old_reader_refuses_actual_native_witness(){
         let bytes=std::fs::read(path).unwrap();assert!(game_from_bytes(&bytes).is_err());
         println!("LILY_PAD_OLD_READER_OK raw=1 actual_save=1");
     }
+}
+
+#[cfg(all(test,not(feature="qa-native-world-clock")))]
+#[test]
+fn native_world_clock_old_reader_refuses_actual_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_CLOCK_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"NWC1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("NWC1_OLD_READER_REFUSES_NATIVE_WITNESS");
 }

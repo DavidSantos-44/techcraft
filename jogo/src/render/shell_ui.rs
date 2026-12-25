@@ -1051,6 +1051,7 @@ impl App {
         self.structures = StructureState::default();
         self.weather = Weather::new(seed);
         self.lightning_pos = None;
+        #[cfg(feature="qa-native-world-clock")] {self.native_clock=None;}
         self.day = DayCycle {
             day_length_secs: self.config.day_length_secs,
             ..DayCycle::default()

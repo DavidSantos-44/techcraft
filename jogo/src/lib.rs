@@ -374,3 +374,6 @@ pub mod lily_pad;
 
 #[cfg(feature="qa-swamp-native")]
 pub mod swamp_native;
+
+#[cfg(feature="qa-native-world-clock")]
+pub mod native_world_clock;

@@ -2781,6 +2781,7 @@ struct App {
     fall_peak_y: f32,
     was_on_ground: bool,
     day: DayCycle,
+    #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3183,6 +3184,7 @@ impl App {
             fall_peak_y: spawn_y,
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
+            #[cfg(feature="qa-native-world-clock")] native_clock:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -8366,6 +8368,23 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-native-world-clock")]
+    fn advance_native_world_clock(&mut self,dt:f32){
+        if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
+        if let Some(clock)=self.native_clock.as_mut(){
+            clock.set_daylight(!self.day.paused);
+            if clock.advance_completed_frame(dt.min(0.1)).is_ok(){clock.project(&mut self.day);}
+        }
+    }
+    #[cfg(feature="qa-native-world-clock")]
+    fn archive_native_world_clock(&mut self)->bool{
+        let Some(clock)=self.native_clock.as_mut()else{return true;};
+        clock.set_daylight(!self.day.paused);clock.project(&mut self.day);
+        if self.world.dimension==Dimension::Overworld{self.world.native_clock=Some(*clock);true}
+        else if let Some(overworld)=self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld){
+            overworld.world.native_clock=Some(*clock);true
+        }else{false}
+    }
     /// Cópia persistível do relógio solar para a IA opt-in de comércio.
     fn sync_villager_restock_day(&mut self){
         if self.world.restock_clock.is_some()&&self.world.dimension==Dimension::Overworld{
@@ -8415,6 +8434,8 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                #[cfg(feature="qa-native-world-clock")]
+                if let Some(clock)=self.native_clock.as_mut(){let _=clock.accepted_sleep();clock.project(&mut self.day);}
                 #[cfg(feature="qa-regional-clock-prototype")]
                 if self.regional_clock_frame_ready(){if let Some(clock)=self.regional_clock_session.as_mut(){clock.accepted_sleep();}}
                 self.sync_villager_restock_day();
@@ -11659,6 +11680,10 @@ impl App {
             self.beacons.retain(|p,_|!self.world.is_resident(*p)||self.world.get_block(*p)==crate::block::BEACON);
             for d in &mut self.inactive {d.beacons.retain(|p,_|!d.world.is_resident(*p)||d.world.get_block(*p)==crate::block::BEACON);}
         }
+        #[cfg(feature="qa-native-world-clock")]
+        if !self.archive_native_world_clock(){
+            self.show_error("NÃO DEU PARA SALVAR","Relógio do mundo principal ausente. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         self.sync_villager_restock_day();
         if let Some(state)=self.world.villager_farm.as_mut(){state.cleanup(&self.mobs);}
         if let Some(state)=self.world.villager_breed.as_mut(){state.cleanup(&self.mobs);}
@@ -12716,6 +12741,12 @@ impl App {
                     self.day.time_of_day=clock.phase;
                     self.eco_hora_anterior=clock.phase;
                 }
+                #[cfg(feature="qa-native-world-clock")]
+                {
+                    self.native_clock=self.world.native_clock.or_else(||self.inactive.iter().find(|d|d.dimension==Dimension::Overworld).and_then(|d|d.world.native_clock));
+                    if let Some(clock)=self.native_clock{clock.project(&mut self.day);self.eco_hora_anterior=self.day.time_of_day;}
+                }
+
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();
@@ -14611,8 +14642,14 @@ impl App {
             self.queue_affected_many(&egg_changed);
         }
         self.tick_dripleaf_tilt(dt);
+        #[cfg(feature="qa-native-world-clock")]
+        let native_clock_active=self.native_clock.is_some();
+        #[cfg(not(feature="qa-native-world-clock"))]
+        let native_clock_active=false;
+        #[cfg(feature="qa-native-world-clock")]
+        if native_clock_active{self.advance_native_world_clock(dt);}
         if self.world.dimension == Dimension::Overworld {
-            self.day.advance(dt.min(0.1));
+            if !native_clock_active{self.day.advance(dt.min(0.1));}
             self.sync_villager_restock_day();
             self.eco_tick(dt);
         }
@@ -28018,4 +28055,51 @@ fn lily_pad_boat_actual_hull_contact_breaks_once_and_wall_still_blocks(){
     let p=a.boats.boats()[0].record.pos;assert!(p.z<7.5&&p.z>=5.0+crate::boat::HALF_WIDTH-0.001,"wall collision {p:?}");
     for _ in 0..20{a.update_boats(0.05);}assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
     println!("LILY_PAD_BOAT_APP_OK real_steer=1 pad_contact=1 drop_once=1 remote_pad_unchanged=1 wall_blocks=1");
+}
+
+#[cfg(all(test,feature="qa-native-world-clock"))]
+#[test]
+fn native_world_clock_actual_app_pause_sleep_and_dimension_reopen(){
+    use crate::block::AIR;
+    use crate::native_world_clock::{Clock,DAY_TICKS};
+    use crate::save::PlayerSave;
+    let seed=73u64;
+    let root=std::env::temp_dir().join(format!("tc-native-world-clock-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let mut world=World::new(seed);
+    for x in 4..=13{for z in 4..=13{for y in 149..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    let bed=IVec3::new(8,150,8);assert!(place_bed(&mut world,bed,0));
+    let initial=Clock::from_parts(4*DAY_TICKS+6000,123,0,true).unwrap();world.native_clock=Some(initial);
+    let feet=Vec3::new(7.5,150.,8.5);
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
+    let player=PlayerSave::new(feet,0.,0.,feet,survival);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&player),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();assert_eq!(a.native_clock,Some(initial));assert_eq!(a.day.day_length_secs,1200.);assert_eq!(a.day.day_index,4);
+    for _ in 0..20{a.update(0.05);}
+    let c=a.native_clock.unwrap();assert_eq!(c.day_ticks(),initial.day_ticks()+20);assert_eq!(c.simulated_ticks(),143);
+    a.advance_native_world_clock(f32::NAN);a.advance_native_world_clock(-0.01);assert_eq!(a.native_clock,Some(c));
+    a.screen=ShellScreen::Paused;a.update(0.1);assert_eq!(a.native_clock,Some(c));
+    a.screen=ShellScreen::Playing;a.day.paused=true;
+    for _ in 0..3{a.update(1./60.);}
+    let stopped=a.native_clock.unwrap();assert_eq!(stopped.day_ticks(),c.day_ticks());assert_eq!(stopped.simulated_ticks(),c.simulated_ticks()+1);
+    a.day.paused=false;a.update(0.025);let expected=a.native_clock.unwrap();assert!(expected.remainder()>0);assert!(expected.daylight());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();assert_eq!(a.native_clock,Some(expected));
+    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    a.update(0.025);let after=a.native_clock.unwrap();assert_eq!(after.day_ticks(),expected.day_ticks()+1);assert_eq!(after.simulated_ticks(),expected.simulated_ticks()+1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();assert_eq!(a.native_clock,Some(after));assert_eq!(a.world.dimension,Dimension::Infernal);
+    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.world.dimension,Dimension::Overworld);
+    a.player.pos=feet;a.mobs.clear();
+    // Set explicit test night, then exercise the real accepted/refused bed path.
+    let night=Clock::from_parts(4*DAY_TICKS+18_000,after.simulated_ticks(),after.remainder(),true).unwrap();
+    a.native_clock=Some(night);night.project(&mut a.day);
+    a.mobs.push(crate::mobs::Mob::new(MobKind::Zombie,a.player.pos,191));
+    a.try_sleep_in_bed(bed);assert_eq!(a.native_clock,Some(night));
+    a.mobs.clear();a.try_sleep_in_bed(bed);
+    let slept=a.native_clock.unwrap();assert_eq!(slept.day_ticks(),5*DAY_TICKS);assert_eq!(slept.simulated_ticks(),night.simulated_ticks());assert_eq!(slept.remainder(),night.remainder());
+    assert_eq!(a.day.time_of_day,0.);assert_eq!(a.day.day_index,5);
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.native_clock,Some(slept));assert_eq!(a.day.day_index,5);
+    println!("NATIVE_WORLD_CLOCK_APP_OK ticks20=1 pause_no_ticks=1 daylight_freeze=1 fractional_reopen=1 nether_time=1 inactive_overworld_reopen=1 hostile_sleep_refused=1 accepted_morning=1");
 }
