@@ -729,6 +729,8 @@ impl PotionSpec {
             (EffectKind::Healing | EffectKind::Harming, PotionVariant::Strong) => (1, 0.0),
             (EffectKind::Healing | EffectKind::Harming, _) => (0, 0.0),
             (EffectKind::Regeneration | EffectKind::Poison, PotionVariant::Extended) => (0, 90.0),
+            #[cfg(feature="qa-typed-loot-potion")]
+            (EffectKind::Regeneration, PotionVariant::Strong) if !self.splash => (1, 22.5),
             (EffectKind::Regeneration | EffectKind::Poison, PotionVariant::Strong) => (1, 22.0),
             (EffectKind::Regeneration | EffectKind::Poison, _) => (0, 45.0),
             (EffectKind::Strength | EffectKind::Speed | EffectKind::Leaping, PotionVariant::Extended) => {

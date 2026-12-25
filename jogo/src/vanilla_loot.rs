@@ -1726,14 +1726,33 @@ impl Converter<'_> {
         // Unknown/custom/conditional tipped arrows remain unsupported rather
         // than silently becoming a regular arrow or losing their metadata.
         let tipped=kind_id=="item"&&json.get("name").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="tipped_arrow");
+        #[cfg(feature="qa-typed-loot-potion")]
+        let ordinary_potion=kind_id=="item"&&json.get("name").and_then(Json::as_str)==Some("minecraft:potion");
+        #[cfg(not(feature="qa-typed-loot-potion"))]
+        let ordinary_potion=false;
         let mut tipped_functions=None;
-        let tipped_item=if tipped{
+        let tipped_item=if tipped||ordinary_potion{
+            #[cfg(feature="qa-typed-loot-potion")]
+            if ordinary_potion{strict_damage_fields(json,&["type","name","weight","quality","conditions","functions"])?;}
             let Some(Json::Arr(functions))=json.get("functions")else{return Err("tipped_arrow sem set_potion".into());};
             let mut potion=None;let mut other=Vec::new();
             for f in functions{
                 if f.get("function").and_then(Json::as_str).is_some_and(|id|strip_namespace(id)=="set_potion"){
                     if potion.is_some()||f.get("conditions").is_some(){return Err("set_potion dinamica/duplicada".into());}
-                    potion=f.get("id").and_then(Json::as_str).and_then(crate::tipped_arrow::item_for_key);
+                    #[cfg(feature="qa-typed-loot-potion")]
+                    if ordinary_potion{
+                        strict_damage_fields(f,&["function","id"])?;
+                        if f.get("function").and_then(Json::as_str)!=Some("minecraft:set_potion"){return Err("unsupported potion namespace".into());}
+                        // Only the exact drinkable content required by the
+                        // Ancient City table is admitted here. Other potion
+                        // IDs must have their own verified native duration.
+                        potion=match f.get("id").and_then(Json::as_str){
+                            Some("minecraft:strong_regeneration")=>Some(crate::alchemy::PotionSpec{kind:crate::alchemy::PotionKind::Effect(crate::alchemy::EffectKind::Regeneration),variant:crate::alchemy::PotionVariant::Strong,splash:false}.item_id()),
+                            _=>None
+                        };
+                    }else{potion=f.get("id").and_then(Json::as_str).and_then(crate::tipped_arrow::item_for_key);}
+                    #[cfg(not(feature="qa-typed-loot-potion"))]
+                    {potion=f.get("id").and_then(Json::as_str).and_then(crate::tipped_arrow::item_for_key);}
                     if potion.is_none(){return Err("pocao tipped desconhecida".into());}
                 }else{other.push(f.clone());}
             }
@@ -2229,4 +2248,24 @@ fn typed_loot_damage_real_roll_native_chest_and_refusals(){
     let loaded=crate::save::game_from_bytes(&bytes).unwrap();
     assert_eq!(loaded.chests[&p].slots.iter().flatten().copied().collect::<Vec<_>>(),a);
     println!("TYPED_LOOT_DAMAGE_OK seeds=65536 max={max} min={min} distinct_wear={} native_chest_reopen=1 strict_refusals=9",values.len());
+}
+
+
+#[cfg(all(test,feature="qa-typed-loot-potion"))]
+#[test]
+fn typed_loot_potion_strong_regeneration_native_content(){
+    use crate::alchemy::{EffectKind,PotionKind,PotionVariant,PotionSpec};
+    let spec=PotionSpec{kind:PotionKind::Effect(EffectKind::Regeneration),variant:PotionVariant::Strong,splash:false};
+    let r=ItemRegistry::new();let resolver=IdResolver::new();
+    let fixture=r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potion","functions":[{"function":"minecraft:set_count","count":3},{"function":"minecraft:set_potion","id":"minecraft:strong_regeneration"}]}]}]}"#;
+    let convert=|s:&str|convert_table(&parse_json(s.as_bytes()).unwrap(),&resolver,&HashMap::new());
+    let table=convert(fixture).unwrap();
+    for seed in 0..64{
+        let out=table.roll(&LootContext::new(seed),&r,&|_|None);
+        assert_eq!(out,vec![ItemStack::new(&r,spec.item_id(),1);3]);
+        for s in out{assert_eq!(crate::alchemy::potion_spec(s.item),Some(spec));assert!(crate::item::persistable_stack(s,&r));}
+    }
+    assert_eq!(spec.effect(),Some((EffectKind::Regeneration,1,22.5)));
+    for bad in [fixture.replace("minecraft:strong_regeneration","minecraft:healing"),fixture.replace("minecraft:strong_regeneration","custom:strong_regeneration"),fixture.replace("minecraft:set_potion","custom:set_potion"),fixture.replace(r#""id":"minecraft:strong_regeneration""#,r#""id":"minecraft:strong_regeneration","id":"minecraft:strong_regeneration""#),fixture.replace(r#""id":"minecraft:strong_regeneration""#,r#""id":"minecraft:strong_regeneration","conditions":[]"#),fixture.replace(r#""id":"minecraft:strong_regeneration"}"#,r#""id":"minecraft:strong_regeneration"},{"function":"minecraft:set_potion","id":"minecraft:strong_regeneration"}"#)]{assert!(convert(&bad).is_err());}
+    println!("TYPED_LOOT_POTION_OK seeds=64 drinkable=1 ticks=450 level=2 quantity=3 strict_refusals=6");
 }

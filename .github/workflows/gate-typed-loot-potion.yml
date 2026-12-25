@@ -1,0 +1,37 @@
+name: Typed loot potion isolated gate
+on:
+  push:
+    branches: ['dot/qa-typed-loot-potion']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  potion:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: typed-loot-potion
+      - name: Actual loot and App drink route; preserved damage and legacy witness
+        run: |
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-potion --lib typed_loot -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-potion --test loot_tags_receitas -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-recovery-common-items,qa-typed-loot-damage --lib typed_loot -- --nocapture --test-threads=1

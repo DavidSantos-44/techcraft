@@ -27668,3 +27668,25 @@ mod trader_menu_qa;
 #[cfg(test)]
 #[path="light_hybrid_app_test.rs"]
 mod light_hybrid_app_test;
+
+#[cfg(all(test,feature="qa-typed-loot-potion"))]
+#[test]
+fn typed_loot_potion_actual_app_drink_native_effect_and_container(){
+    use crate::alchemy::{EffectKind,PotionKind,PotionVariant,PotionSpec};
+    let spec=PotionSpec{kind:PotionKind::Effect(EffectKind::Regeneration),variant:PotionVariant::Strong,splash:false};
+    let fixture=br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potion","functions":[{"function":"minecraft:set_potion","id":"minecraft:strong_regeneration"}]}]}]}"#;
+    let t=crate::vanilla_loot::convert_table(&crate::vanilla_data::parse_json(fixture).unwrap(),&crate::vanilla_data::IdResolver::new(),&std::collections::HashMap::new()).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.eco=None;app.screen=ShellScreen::Playing;
+    app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;app.grabbed=true;app.ui_open=false;app.mouse_right=true;
+    let rolled=t.roll(&crate::vanilla_loot::LootContext::new(73),&app.items,&|_|None);
+    assert_eq!(rolled,vec![ItemStack::new(&app.items,spec.item_id(),1)]);
+    app.survival.inventory.slots[0]=Some(rolled[0]);assert!(app.use_potion());
+    for _ in 0..31{app.drink_tick(0.05);}
+    assert!(app.drink.is_some());assert!(!app.survival.effects.has(EffectKind::Regeneration));
+    app.drink_tick(0.05);assert!(app.drink.is_none());
+    let effect=app.survival.effects.get(EffectKind::Regeneration).unwrap();assert_eq!((effect.amplifier,effect.remaining),(1,22.5));
+    assert_eq!(app.survival.inventory.count_item(spec.item_id()),0);
+    assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_GLASS_BOTTLE),1);
+    app.drink_tick(0.05);assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_GLASS_BOTTLE),1);
+    println!("TYPED_LOOT_POTION_APP_OK drink_ticks=32 effect_ticks=450 container_once=1");
+}
