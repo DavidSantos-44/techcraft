@@ -290,7 +290,7 @@ fn later_sound_events()->Vec<(Sound,&'static str)>{
     ];
     #[cfg(feature="qa-aldeia")]
     extra.extend([(Sound::WanderingTraderYes,"entity.wandering_trader.yes"),(Sound::LlamaSpit,"entity.llama.spit")]);
-    #[cfg(feature="qa-composter-feedback")]
+    #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
     extra.extend([(Sound::ComposterFill,"block.composter.fill"),(Sound::ComposterFillSuccess,"block.composter.fill_success"),(Sound::ComposterReady,"block.composter.ready"),(Sound::ComposterEmpty,"block.composter.empty")]);
     extra
 }
