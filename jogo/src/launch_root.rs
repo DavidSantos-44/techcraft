@@ -30,6 +30,11 @@ const RECOVERY_FLAG:&str="TECHCRAFT_QA_RECOVERY_COMPASS";
 const RECOVERY_ROOT:&str="TECHCRAFT_QA_RECOVERY_ROOT";
 const JAVA_END_FLAG:&str="TECHCRAFT_QA_END_JAVA";
 const JAVA_END_ROOT:&str="TECHCRAFT_QA_END_JAVA_ROOT";
+const END_JAVA_PREVIEW_VERSION:u16=if cfg!(feature="qa-end-small-islands"){48}else{47};
+pub(crate) const END_JAVA_ROOT_MARKER:&[u8]=if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOT 2\n"}else{b"TECHCRAFT END JAVA ROOT 1\n"};
+pub(crate) const END_JAVA_ROOM_MARKER:&[u8]=if cfg!(feature="qa-end-small-islands"){b"TECHCRAFT END JAVA ROOM 2\nseed=42\n"}else{b"TECHCRAFT END JAVA ROOM 1\nseed=42\n"};
+pub(crate) const END_JAVA_SAVE_MAGIC:[u8;4]=if cfg!(feature="qa-end-small-islands"){*b"EJW3"}else{*b"EJW2"};
+
 const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_SKY"];
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
@@ -213,7 +218,7 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
     let field=|n|json.get(n).and_then(|x|x.as_str()).map(str::to_owned).ok_or(Error::Manifest);
     let kind=field("tipo")?;let source=field("fonte")?;let exe=field("sha256")?;
     let version=kind.strip_prefix("previa-geral-").and_then(|v|v.parse::<u16>().ok()).ok_or(Error::Manifest)?;
-    if !(23..=47).contains(&version)||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
+    if !(23..=48).contains(&version)||!hex(&source,40)||!hex(&exe,64){return Err(Error::Manifest);}
     // Focused user packages are a separate explicit version; old full
     // G43–45 manifests continue requiring all their previous identities.
     let focus_llama=if version==46{
@@ -225,17 +230,20 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
         let llama=json.get("qa_focus_llama").and_then(|v|v.as_bool()).ok_or(Error::Manifest)?;
         if json.get("mundos").and_then(|v|v.as_f64())!=Some(if llama{4.}else{3.}){return Err(Error::Manifest);}
         llama
-    }else if version==47{
+    }else if matches!(version,47|48){
         const FIELDS:[&str;7]=["tipo","fonte","sha256","qa_focus_only","qa_end_java","atualizador","mundos"];
         let entries=json.as_obj().ok_or(Error::Manifest)?;
-        if entries.len()!=FIELDS.len()||!FIELDS.iter().all(|name|entries.iter().filter(|(key,_)|key==name).count()==1)
+        let small=version==48;
+        if entries.len()!=FIELDS.len()+usize::from(small)||!FIELDS.iter().all(|name|entries.iter().filter(|(key,_)|key==name).count()==1)
+            ||small&&(json.get("qa_end_small_islands").and_then(|v|v.as_bool())!=Some(true)||entries.iter().filter(|(k,_)|k=="qa_end_small_islands").count()!=1)
+            ||!small&&json.get("qa_end_small_islands").is_some()
             ||json.get("qa_focus_only").and_then(|v|v.as_bool())!=Some(true)
             ||json.get("qa_end_java").and_then(|v|v.as_bool())!=Some(true)
             ||json.get("atualizador").and_then(|v|v.as_str())!=Some("off")
             ||json.get("mundos").and_then(|v|v.as_f64())!=Some(1.){return Err(Error::Manifest);}
         false
     }else{
-        if json.get("qa_focus_only").is_some()||json.get("qa_focus_llama").is_some()||json.get("qa_end_java").is_some(){return Err(Error::Manifest);}
+        if json.get("qa_focus_only").is_some()||json.get("qa_focus_llama").is_some()||json.get("qa_end_java").is_some()||json.get("qa_end_small_islands").is_some(){return Err(Error::Manifest);}
         false
     };
     let qa_exe=match json.get("sha256_qa"){
@@ -663,12 +671,9 @@ fn java_end_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
         ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
         ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
         ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,JAVA_END_FLAG|JAVA_END_ROOT)){return Err(Error::Flags);}
-    if read(&root.join("qa-end-java-root.txt"),128)?!=b"TECHCRAFT END JAVA ROOT 1
-"{return Err(Error::Marker);}
+    if read(&root.join("qa-end-java-root.txt"),128)?!=END_JAVA_ROOT_MARKER{return Err(Error::Marker);}
     let room=root.join("mundos/qa-end-java");real(&room,true)?;
-    if read(&room.join("qa-end-java-world.txt"),128)?!=b"TECHCRAFT END JAVA ROOM 1
-seed=42
-"{return Err(Error::Marker);}
+    if read(&room.join("qa-end-java-world.txt"),128)?!=END_JAVA_ROOM_MARKER{return Err(Error::Marker);}
     real(&room.join("meta.cfg"),false)?;
     // The package may contain only metadata, not another user's save.
     // Once initialized, only the explicit EJW2 envelope is accepted.
@@ -676,7 +681,7 @@ seed=42
     match save.symlink_metadata(){
         Ok(_)=>{real(&save,false)?;let mut f=fs::File::open(&save).map_err(|_|Error::Io)?;
             use std::io::Read;let mut header=[0u8;16];f.read_exact(&mut header).map_err(|_|Error::Marker)?;
-            if header[..4]!=*b"EJW2"||header[8..16]!=42u64.to_le_bytes(){return Err(Error::Marker);}}
+            if header[..4]!=END_JAVA_SAVE_MAGIC||header[8..16]!=42u64.to_le_bytes(){return Err(Error::Marker);}}
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
         Err(_)=>return Err(Error::Path),
     }
@@ -792,7 +797,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let m=manifest(package)?;
     if m.version==46&&(!matches!(mode,"T"|"R")||stonecutter||env.present(RSB_FLAG)||env.present(RSB_ROOT)){return Err(Error::Flags);}
     let java_end=mode=="E";
-    if java_end!=(m.version==47)||java_end_requested&&!java_end||java_end&&stonecutter{return Err(Error::Flags);}
+    if java_end!=matches!(m.version,47|48)||java_end&&m.version!=END_JAVA_PREVIEW_VERSION||java_end_requested&&!java_end||java_end&&stonecutter{return Err(Error::Flags);}
     let composter=mode=="P";
     if cfg!(feature="qa-composter-runtime")!=composter||composter_requested&&!composter{return Err(Error::Flags);}
     if composter&&(!matches!(m.version,43|44|45)||m.composter_exe.is_none()||ASTRA_ANY||stonecutter||cfg!(feature="qa-g38-perf-companion")||cfg!(feature="qa-stonecutter-runtime")||cfg!(feature="qa-recovery-compass-runtime")||cfg!(feature="qa-chiseled-bookshelf-runtime")||cfg!(feature="qa-light-hybrid-runtime")){return Err(Error::Flags);}
@@ -2106,21 +2111,23 @@ fn g47_end_java_only_signed_focus_scope(){
     fs::create_dir(&tmp).unwrap();struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
     let package=canonical(&tmp).unwrap();let exe=package.join("TechCraft.exe");fs::write(&exe,b"fixture executable").unwrap();
     let digest=sha256_hex(b"fixture executable");
-    let core=format!("{{\"tipo\":\"previa-geral-47\",\"fonte\":\"{}\",\"sha256\":\"{digest}\",\"qa_focus_only\":true,\"qa_end_java\":true,\"atualizador\":\"off\",\"mundos\":1}}","1".repeat(40));
+    let version=END_JAVA_PREVIEW_VERSION;
+    let extra=if version==48{",\"qa_end_small_islands\":true"}else{""};
+    let core=format!("{{\"tipo\":\"previa-geral-{version}\",\"fonte\":\"{}\",\"sha256\":\"{digest}\",\"qa_focus_only\":true,\"qa_end_java\":true,\"atualizador\":\"off\",\"mundos\":1{extra}}}","1".repeat(40));
     let manifest_path=package.join("previa-manifesto.json");fs::write(&manifest_path,&core).unwrap();
-    let m=manifest(&package).unwrap();assert_eq!(m.version,47);assert!(!m.bat_room&&!m.endermite_room&&!m.focus_llama&&m.recovery_exe.is_none());
+    let m=manifest(&package).unwrap();assert_eq!(m.version,version);assert!(!m.bat_room&&!m.endermite_room&&!m.focus_llama&&m.recovery_exe.is_none());
     for bad in [
         core.replace("\"qa_end_java\":true","\"qa_end_java\":false"),
         core.replace("\"mundos\":1","\"mundos\":4"),
         core.replace("\"mundos\":1","\"mundos\":1,\"qa_bat_native\":true"),
         core.replace("\"mundos\":1","\"mundos\":1,\"qa_end_java\":true"),
-        core.replace("previa-geral-47","previa-geral-46")
+        core.replace(&format!("previa-geral-{version}"),"previa-geral-46")
     ]{fs::write(&manifest_path,bad).unwrap();assert!(manifest(&package).is_err());}
     fs::write(&manifest_path,&core).unwrap();
     let root=package.join("qa-end-procedural");let room=root.join("mundos/qa-end-java");fs::create_dir_all(&room).unwrap();
     fs::write(root.join("atualizador.txt"),b"off").unwrap();fs::write(root.join(ROOT_MARKER),marker(&m,"E","qa-end-procedural")).unwrap();
-    fs::write(root.join("qa-end-java-root.txt"),b"TECHCRAFT END JAVA ROOT 1\n").unwrap();
-    fs::write(room.join("qa-end-java-world.txt"),b"TECHCRAFT END JAVA ROOM 1\nseed=42\n").unwrap();
+    fs::write(root.join("qa-end-java-root.txt"),END_JAVA_ROOT_MARKER).unwrap();
+    fs::write(room.join("qa-end-java-world.txt"),END_JAVA_ROOM_MARKER).unwrap();
     fs::write(room.join("meta.cfg"),b"fixture").unwrap();
     let jar=package.join("synthetic.jar");fs::write(&jar,b"fixture only").unwrap();
     let make=||Env([
@@ -2135,10 +2142,18 @@ fn g47_end_java_only_signed_focus_scope(){
     fs::create_dir(root.join("mundos/qa-morcego-nativo")).unwrap();assert!(select(&exe,&root,&make()).is_err());fs::remove_dir(root.join("mundos/qa-morcego-nativo")).unwrap();
     fs::write(room.join("mundo.dvxl"),b"DVXL ordinary fixture").unwrap();assert!(select(&exe,&root,&make()).is_err());
     fs::remove_file(room.join("mundo.dvxl")).unwrap();assert!(select(&exe,&root,&make()).is_ok());
-    let mut header=b"EJW2".to_vec();header.extend([1,0,0,0]);header.extend(43u64.to_le_bytes());
+    let mut header=END_JAVA_SAVE_MAGIC.to_vec();header.extend([1,0,0,0]);header.extend(43u64.to_le_bytes());
     fs::write(room.join("mundo.dvxl"),&header).unwrap();assert!(select(&exe,&root,&make()).is_err());
     header[8..16].copy_from_slice(&42u64.to_le_bytes());fs::write(room.join("mundo.dvxl"),&header).unwrap();
     assert!(select(&exe,&root,&make()).is_ok()); // full CRC/source check happens in archive open
+    let old_magic=if version==48{b"EJW2"}else{b"EJW3"};header[..4].copy_from_slice(old_magic);
+    fs::write(room.join("mundo.dvxl"),&header).unwrap();assert!(select(&exe,&root,&make()).is_err());
+    fs::remove_file(room.join("mundo.dvxl")).unwrap();
+    if version==48{
+        let old_manifest=core.replace(",\"qa_end_small_islands\":true","").replace("previa-geral-48","previa-geral-47");
+        fs::write(&manifest_path,old_manifest).unwrap();assert!(manifest(&package).is_ok());assert!(select(&exe,&root,&make()).is_err());fs::write(&manifest_path,&core).unwrap();
+        let missing=core.replace(",\"qa_end_small_islands\":true","");fs::write(&manifest_path,missing).unwrap();assert!(manifest(&package).is_err());fs::write(&manifest_path,&core).unwrap();
+    }
     assert!(select(&exe,&package,&make()).is_err());
-    println!("G47_END_FOCUSED_SCOPE_OK identities=1 rooms=1 fresh_or_ejw2=1 approved_room_refused=1 legacy_save_refused=1 wrong_seed_refused=1 mixed_flags_refused=1 normal_off=1 invalid_manifests=5");
+    println!("END_JAVA_FOCUSED_SCOPE_OK version={version} identities=1 rooms=1 fresh_or_signed_archive=1 approved_room_refused=1 legacy_save_refused=1 wrong_seed_refused=1 mixed_flags_refused=1 normal_off=1 invalid_manifests=5");
 }

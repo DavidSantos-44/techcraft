@@ -1,0 +1,120 @@
+name: Geral 48 focada End procedural
+on:
+  push:
+    branches: ['dot/qa-previa-geral-48-focus-build']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu,qa-llama-player-lead,qa-bat-native,qa-endermite-native,qa-end-java-runtime,qa-end-small-islands
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g48-focused-windows
+          cache-on-failure: true
+      - name: Build exact source and stage newly focused room
+        id: stage
+        run: |
+          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Source mismatch'}
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-geral48-focada'
+          $e=Join-Path $root 'qa-end-procedural'
+          $room=Join-Path $e 'mundos/qa-end-java'
+          New-Item -ItemType Directory -Path $root,(Join-Path $root 'mundos'),$room -Force|Out-Null
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Normal/End build'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+          }finally{Pop-Location}
+          foreach($file in @('Jogar-Geral.cmd','Configurar-Java-Local.cmd','Configurar-Java-Local.ps1')){Copy-Item (Join-Path 'jogo/qa/g39-package' $file) $root}
+          foreach($file in @('Abrir-Testes.cmd','LEIA-TESTE.txt','Jogar-End-Procedural.cmd','Jogar-End-Procedural.ps1')){Copy-Item (Join-Path 'jogo/qa/g48-focus' $file) $root}
+          foreach($file in @('Liga-Raiz-Geral.ps1','Resolve-Java-Geral39.ps1')){Copy-Item (Join-Path 'jogo/qa/visual-b' $file) $root}
+          foreach($file in Get-ChildItem $root -Filter '*.ps1'){
+            $tok=$null;$err=$null;$null=[System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tok,[ref]$err)
+            if($err.Count){throw "Parser $($file.Name): $err"}
+          }
+          $normal=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          $utf=[Text.UTF8Encoding]::new($false)
+          foreach($off in @($root,$e)){[IO.File]::WriteAllText((Join-Path $off 'atualizador.txt'),"off",$utf)}
+          [IO.File]::WriteAllText((Join-Path $e 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=E`ntipo=previa-geral-48`nsource=$env:GITHUB_SHA`nexe_sha256=$normal`nrelative=qa-end-procedural",$utf)
+          [IO.File]::WriteAllText((Join-Path $e 'qa-end-java-root.txt'),"TECHCRAFT END JAVA ROOT 2`n",$utf)
+          [IO.File]::WriteAllText((Join-Path $room 'qa-end-java-world.txt'),"TECHCRAFT END JAVA ROOM 2`nseed=42`n",$utf)
+          [IO.File]::WriteAllText((Join-Path $room 'meta.cfg'),"# Mundo do jogo voxel do David`nname=End procedural QA`nseed=42`nmode=survival`n",$utf)
+          [ordered]@{tipo='previa-geral-48';fonte=$env:GITHUB_SHA;sha256=$normal;qa_focus_only=$true;qa_end_java=$true;qa_end_small_islands=$true;atualizador='off';mundos=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'previa-manifesto.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Actual binary native gate, cities and reopens
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $rows=@(python qa-trabalho/integracao/java_end_g48_process.py $env:PACKAGE);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G48_FOCUS_ACTUAL_PROCESS_OK normal=1 gateway=1 city_types=2 small_island=1 edit_preserved=1 old_archive_refused=1 original_unchanged=1')){throw 'Real process'}
+      - name: First frame on Windows, fallback and signed End
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $jar=Join-Path $env:RUNNER_TEMP 'g48-authored.jar'
+          python qa-trabalho/integracao/java_end_g47_fixture.py $jar
+          if($LASTEXITCODE -ne 0){throw 'Synthetic fixture'}
+          foreach($spec in @(@('Jogar-Geral.cmd','jogo.log','N'),@('Jogar-End-Procedural.cmd','qa-end-procedural/jogo.log','E'))){
+            $copy=Join-Path $env:RUNNER_TEMP ('g48-smoke-'+$spec[2]);Copy-Item -LiteralPath $env:PACKAGE -Destination $copy -Recurse
+            $env:TECHCRAFT_G39_SMOKE='1'
+            $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+            $env:MINECRAFT_HOME=Join-Path $env:RUNNER_TEMP 'g48-empty-java';$env:APPDATA=Join-Path $env:RUNNER_TEMP 'g48-empty-appdata'
+            New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+            $env:TECHCRAFT_JAVA_REF=if($spec[2] -ceq 'N'){$null}else{$jar}
+            Push-Location $copy
+            try{& cmd.exe /d /c $spec[0] --check;if($LASTEXITCODE -ne 0){throw "Focused launcher check $($spec[2])"}}finally{Pop-Location}
+            $stdout=Join-Path $env:RUNNER_TEMP ('g47-'+$spec[2]+'-out.log');$stderr=Join-Path $env:RUNNER_TEMP ('g47-'+$spec[2]+'-err.log')
+            $proc=Start-Process cmd.exe -ArgumentList ('/d /c '+$spec[0]) -WorkingDirectory $copy -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            $log=Join-Path $copy $spec[1]
+            try{
+              $ok=$false
+              for($i=0;$i -lt 120;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado')){
+                  Start-Sleep -Seconds 2;$proc.Refresh();$s=Get-Content $log -Raw
+                  if(-not $proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break}}
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path $log){Get-Content $log|Write-Output}
+              if(-not $ok){Get-Content $stdout,$stderr -ErrorAction SilentlyContinue|Write-Output;throw "Focused first frame $($spec[2])"}
+              Write-Output "G48_FOCUS_FIRST_FRAME_OK mode=$($spec[2])"
+            }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+          }
+      - name: Compact only normal game and new End room
+        id: zip
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $m=Get-Content (Join-Path $root 'previa-manifesto.json') -Raw|ConvertFrom-Json
+          $files=Get-ChildItem $root -Recurse -File
+          if(@($files|Where-Object Name -eq 'meta.cfg').Count -ne 1 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'mundo.dvxl|compoteira|estante|golem|cortador|desempenho|malha|reluz|trader|fortaleza|morcego|endermite|lhama|bussola|jogo.log|\.jar$|textures\.zip$|java-local\.json$|process-copy|process-proof'}).Count){throw 'Approved or temporary files in focused package'}
+          if(@(Get-ChildItem (Join-Path $root 'mundos') -Force).Count -ne 0){throw 'Normal gameplay must start with no previous worlds'}
+          if((Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash -ine $m.sha256){throw 'Digest mismatch'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-48-Focada.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "G48_FOCUS_PACKAGE_OK worlds=1 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha approved_files=0"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-48-Focada
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

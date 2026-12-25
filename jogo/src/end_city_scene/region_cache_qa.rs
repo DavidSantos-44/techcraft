@@ -111,6 +111,10 @@ impl Resolver{
         }
         Err(Error::ReachExceeded)
     }
+    #[cfg(feature="qa-end-small-islands")]
+    pub(crate) fn small_centers(&self,center:ChunkPos)->Result<Vec<IVec3>,Error>{
+        self.java.as_ref().and_then(|v|v.small_centers(center)).ok_or(Error::InvalidScope)
+    }
     pub(crate) fn plan_for_chunk(&self,at:ChunkPos)->Resolved{
         let mut selected=None;
         for (region,start) in self.placement.nearby_starts(self.base,at,REACH).ok_or(Error::InvalidScope)?{

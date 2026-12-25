@@ -17397,6 +17397,8 @@ impl ApplicationHandler for App {
                                 KeyCode::F7 if !event.repeat && self.java_end_active()=>self.java_locate_city(false),
                                 #[cfg(feature = "qa-end-native")]
                                 KeyCode::F7 if !event.repeat => self.qa_end_native_key(),
+                                #[cfg(feature="qa-end-small-islands")]
+                                KeyCode::F8 if !event.repeat && self.java_end_active()=>{self.java_locate_small_island();},
                                 KeyCode::F9 => self.load_save(),
                                 KeyCode::Digit1 => self.select_hotbar(0),
                                 KeyCode::Digit2 => self.select_hotbar(1),

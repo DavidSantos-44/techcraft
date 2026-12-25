@@ -5,7 +5,7 @@
 use super::*;
 use crate::{save::{SaveGame,game_from_bytes},texpack::crc32,updater::Sha256};
 use std::{fs,io::{Write,Read},path::{Path,PathBuf}};
-const MAGIC:[u8;4]=*b"EJW2";
+const MAGIC:[u8;4]=crate::launch_root::END_JAVA_SAVE_MAGIC;
 const HEADER:usize=72;
 const MAX_GATEWAYS:usize=20+20*27;
 const MAX_LEDGER:usize=12+65536*24;
@@ -21,7 +21,7 @@ fn put_text(s:&mut Sha256,t:&str){put_len(s,t.len());s.update(t.as_bytes());}
 /// Names, ordered cells, markers, pending states and banner descriptors
 /// are hashed locally. The digest cannot reconstruct template material.
 pub(super) fn catalog_identity(placement:Placement,catalog:&Catalog)->[u8;32]{
-    let mut s=Sha256::new();s.update(b"TechCraft End Java 1.21.1 unshifted profile schema 1\0");
+    let mut s=Sha256::new();s.update(if cfg!(feature="qa-end-small-islands"){b"TechCraft End Java 1.21.1 unshifted profile schema 2 small islands\0".as_slice()}else{b"TechCraft End Java 1.21.1 unshifted profile schema 1\0".as_slice()});
     for n in [placement.spacing,placement.separation,placement.salt]{s.update(&n.to_le_bytes());}
     s.update(&[match placement.spread{crate::end_city_region_qa::Spread::Linear=>0,crate::end_city_region_qa::Spread::Triangular=>1}]);
     put_len(&mut s,catalog.len());

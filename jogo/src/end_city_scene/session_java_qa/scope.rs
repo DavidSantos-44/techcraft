@@ -12,8 +12,8 @@ pub(crate) fn room_path()->Option<PathBuf>{
     let (root,_)=crate::launch_root::authenticated_java_end_scope()?;
     let room=root.join("mundos").join(SLUG);
     if room.canonicalize().ok().as_ref()!=Some(&room)||!room.symlink_metadata().ok()?.file_type().is_dir(){return None;}
-    if fs::read(root.join("qa-end-java-root.txt")).ok()?.as_slice()!=b"TECHCRAFT END JAVA ROOT 1\n"
-        ||fs::read(room.join("qa-end-java-world.txt")).ok()?.as_slice()!=b"TECHCRAFT END JAVA ROOM 1\nseed=42\n"{return None;}
+    if fs::read(root.join("qa-end-java-root.txt")).ok()?.as_slice()!=crate::launch_root::END_JAVA_ROOT_MARKER
+        ||fs::read(room.join("qa-end-java-world.txt")).ok()?.as_slice()!=crate::launch_root::END_JAVA_ROOM_MARKER{return None;}
     let meta=room.join("meta.cfg");if !meta.symlink_metadata().ok()?.file_type().is_file(){return None;}
     Some(room)
 }

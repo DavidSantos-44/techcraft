@@ -250,22 +250,61 @@ fn end_gateway_find_native_fallback_seed(){
     panic!("no fallback fixture in scope");
 }
 
+#[cfg(all(test,feature="qa-end-small-islands"))]
+#[test]
+#[ignore="diagnostic native fallback search after natural small island generation"]
+fn end_gateway_find_decorated_fallback_seed(){
+    use crate::end_city_region_qa::Spread;
+    let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let catalog=Arc::new(super::super::region_native_qa::tests::synthetic_catalog());
+    for base in 0..512u64{
+        let s=Session::new(base,placement,Arc::clone(&catalog)).unwrap();
+        let mut w=World::new_dimension(base,Dimension::Final);let mut e=EndgameState::default();s.bind(&mut w,&mut e).unwrap();
+        let mut book=Book::default();let index=book.next(base).unwrap();book.issue(&s,&mut w,&mut e).unwrap();
+        let tentative=java::tentative(java::ring(index).unwrap(),|at|{
+            s.ensure(&mut w,&mut e,at).ok()?;
+            Some(w.chunk(at)?.blocks().iter().all(|&v|v==AIR))
+        }).unwrap();
+        if let Ok(plan)=prepare(&s,&mut w,&mut e,index){
+            if plan.route.fallback{println!("END_GATEWAY_DECORATED_FALLBACK_FIXTURE base={base} index={index} center={:?}",tentative.fallback_center());return;}
+        }
+    }
+    panic!("no decorated fallback fixture");
+}
 #[test]
 fn end_gateway_java_native_fallback_fixture(){
     use crate::end_city_region_qa::Spread;
-    let base=0;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let (base,expected_index,center)=if cfg!(feature="qa-end-small-islands"){(79,16,IVec3::new(289,75,-916))}else{(0,0,IVec3::new(1280,75,0))};
+    let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
     let catalog=Arc::new(super::super::region_native_qa::tests::synthetic_catalog());let s=Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
     let mut w=World::new_dimension(base,Dimension::Final);let mut e=EndgameState::default();s.bind(&mut w,&mut e).unwrap();
-    let mut book=Book::default();let index=book.next(base).unwrap();assert_eq!(index,0);book.issue(&s,&mut w,&mut e).unwrap();
+    let mut book=Book::default();let index=book.next(base).unwrap();assert_eq!(index,expected_index);book.issue(&s,&mut w,&mut e).unwrap();
     let plan=prepare(&s,&mut w,&mut e,index).unwrap();assert!(plan.route.fallback);
-    let center=IVec3::new(1280,75,0);let island=java::fallback_island(center);assert!(island.iter().all(|p|plan.writes.get(&k(*p)).is_some_and(|(_,id)|*id==VOID_STONE)));
+    let island=java::fallback_island(center);assert!(island.iter().all(|p|plan.writes.get(&k(*p)).is_some_and(|(_,id)|*id==VOID_STONE)));
     let route=book.apply(&s,&mut w,plan).unwrap();
     assert!(island.iter().all(|&p|w.get_block(p)==VOID_STONE));
     assert_eq!(w.get_block(route.outer),END_GATEWAY);
     assert_eq!(book.destination(&s,&mut w,&mut e,route.inner).unwrap(),route.landing);
     *s.gateways.lock().unwrap()=book;
     assert_eq!(persist_route_book(Arc::clone(&s),&mut w,&mut e,catalog,placement),1);
-    println!("END_GATEWAY_JAVA_NATIVE_FALLBACK_OK base=0 index=0 island_cells={} full_support=1 cavity=45 route_reopens=1",island.len());
+    println!("END_GATEWAY_JAVA_NATIVE_FALLBACK_OK base={base} index={index} island_cells={} full_support=1 cavity=45 route_reopens=1",island.len());
+}
+
+#[cfg(all(test,feature="qa-end-small-islands"))]
+#[test]
+fn end_gateway_natural_small_island_replaces_old_fallback(){
+    use crate::end_city_region_qa::Spread;
+    let base=0;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let catalog=Arc::new(super::super::region_native_qa::tests::synthetic_catalog());
+    let s=Session::new(base,placement,catalog).unwrap();
+    let mut w=World::new_dimension(base,Dimension::Final);let mut e=EndgameState::default();s.bind(&mut w,&mut e).unwrap();
+    let mut book=Book::default();let index=book.next(base).unwrap();assert_eq!(index,0);
+    let inner=book.issue(&s,&mut w,&mut e).unwrap();
+    let plan=prepare(&s,&mut w,&mut e,index).unwrap();
+    assert!(!plan.route.fallback);assert_eq!(plan.writes.len(),45);
+    let route=book.apply(&s,&mut w,plan).unwrap();
+    assert_eq!(book.destination(&s,&mut w,&mut e,inner).unwrap(),route.landing);
+    println!("END_GATEWAY_NATURAL_SMALL_ISLAND_OK base=0 fallback_replaced=1 gateway_only_writes=45");
 }
 
 #[cfg(test)]

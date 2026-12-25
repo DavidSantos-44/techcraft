@@ -125,6 +125,19 @@ impl Session{
     pub(crate) fn locate_city(&self,world:&mut World,end:&mut EndgameState,center:ChunkPos,want_ship:bool)->Result<(IVec3,ChunkPos),gateway::GateError>{
         gateway::city_landing(self,world,end,center,want_ship)
     }
+    #[cfg(feature="qa-end-small-islands")]
+    pub(crate) fn locate_small_island(&self,world:&mut World,end:&mut EndgameState,center:ChunkPos)->Result<Option<IVec3>,Error>{
+        self.validate(world)?;
+        let candidates=self.resolver.small_centers(center).map_err(Error::Resolve)?;
+        for floor in candidates{
+            self.ensure(world,end,ChunkPos::from_world(floor.x,floor.z))?;
+            if world.get_block(floor)==VOID_STONE&&world.get_block(floor+IVec3::new(0,1,0)).is_air()
+                &&world.get_block(floor+IVec3::new(0,2,0)).is_air(){
+                return Ok(Some(floor+IVec3::new(0,1,0)));
+            }
+        }
+        Ok(None)
+    }
     pub(crate) fn gateway_links(&self)->Vec<(IVec3,IVec3)>{self.gateways.lock().unwrap().links()}
     pub(crate) fn snapshot_gateways(&self)->Vec<u8>{self.gateways.lock().unwrap().encode(self.base)}
     pub(crate) fn restore_gateways(&self,bytes:&[u8])->Result<(),Error>{

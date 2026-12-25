@@ -142,6 +142,25 @@ impl App{
             Err(e)=>self.java_end_error(e),
         }
     }
+    #[cfg(feature="qa-end-small-islands")]
+    pub(super) fn java_locate_small_island(&mut self)->Option<IVec3>{
+        if crate::launch_root::authenticated_java_end_scope().is_none()||!self.survival.mode.is_creative(){return None;}
+        let session=self.java_session()?;
+        let center=ChunkPos::from_world(self.player.pos.x.floor()as i32,self.player.pos.z.floor()as i32);
+        match session.locate_small_island(&mut self.world,&mut self.endgame,center){
+            Ok(Some(p))=>{
+                self.detach_vehicle();self.swim_audio.reset();
+                self.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5);
+                self.player.vel=Vec3::ZERO;self.player.knockback=Vec3::ZERO;self.player.gliding=false;self.player.rocket_timer=0.;self.fall_peak_y=p.y as f32;
+                self.reset_streaming_around_player();
+                if !self.java_gateway_cleanup(ChunkPos::from_world(p.x,p.z)){return None;}
+                println!("END_JAVA_SMALL_ISLAND_LOCATED x={} y={} z={} native=1",p.x,p.y-1,p.z);
+                Some(p)
+            }
+            Ok(None)=>{println!("Nenhuma ilha pequena encontrada no raio local; explore mais longe.");None}
+            Err(e)=>{self.java_end_error(e);None}
+        }
+    }
     pub(super) fn java_gateway_arrival(&mut self,at:IVec3)->Option<Vec3>{
         let session=self.java_session()?;
         match session.travel_gateway(&mut self.world,&mut self.endgame,at){
@@ -254,7 +273,7 @@ fn end_java_runtime_actual_app_atomic_save_reload(){
     app.world.ensure_chunk(ChunkPos::from_world(chest.x,chest.z));app.open_chest_with_loot(chest,|_,r|Some(vec![ItemStack::new(r,crate::item::ITEM_DIAMOND,1)]));app.close_ui();
     assert!(app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved));
     assert!(app.save_game(),"{}",app.error_message);
-    let first=fs::read(&entry.save_path).unwrap();assert_eq!(&first[..4],b"EJW2");assert!(save::game_from_bytes(&first).is_err());
+    let first=fs::read(&entry.save_path).unwrap();assert_eq!(first[..4],crate::launch_root::END_JAVA_SAVE_MAGIC);assert!(save::game_from_bytes(&first).is_err());
     app.load_save_from(&entry.save_path).unwrap();app.current_world=Some(entry.clone());app.eco=None;
     assert_eq!(app.world.dimension,Dimension::Final);
     let new=Arc::clone(&app.java_end_runtime.as_ref().unwrap().session);
@@ -301,6 +320,18 @@ pub(super) fn process_proof()->Result<(),String>{
     app.try_end_gateway(inner);
     let pair=session.gateway_links().into_iter().find(|(a,_)|*a==inner).ok_or("Link E ausente")?;
     if !app.java_end_active()||app.screen!=ShellScreen::Playing{return Err(app.error_message.clone());}
+    #[cfg(feature="qa-end-small-islands")]
+    let small_edit={
+        let p=app.java_locate_small_island().ok_or("Localizador de ilha pequena")?;
+        let floor=p+IVec3::new(0,-1,0);
+        if app.world.get_block(floor)!=crate::block::VOID_STONE{return Err("Ilha pequena sem piso nativo".into());}
+        let adj=floor+IVec3::new(1,0,0);
+        session.ensure(&mut app.world,&mut app.endgame,ChunkPos::from_world(adj.x,adj.z)).map_err(|e|format!("{e:?}"))?;
+        if app.world.get_block(adj)!=crate::block::VOID_STONE{return Err("Ilha pequena sem superfície lateral".into());}
+        app.world.set_block(floor,crate::block::AIR);
+        if !app.world.get_block(floor).is_air(){return Err("Edição da ilha recusada".into());}
+        (floor,adj)
+    };
     let center=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
     let (no_ship,no_ship_plan)=session.resolver().locate_city(center,false).map_err(|e|format!("{e:?}"))?;
     if no_ship_plan.java_frame_probe().is_some(){return Err("Localizador sem navio incorreto".into());}
@@ -324,6 +355,15 @@ pub(super) fn process_proof()->Result<(),String>{
     app.load_save_from(&path)?;
     if app.java_session().is_none_or(|s|s.gateway_links()!=[pair])||!app.world.ship_treasures().iter().any(|r|r.at==chest&&r.resolved)
         ||app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>()!=1{return Err("Estado E não reabriu".into());}
+    #[cfg(feature="qa-end-small-islands")]
+    {
+        let restored=app.java_session().ok_or("Sessão E não reabriu")?;
+        for p in [small_edit.0,small_edit.1]{
+            restored.ensure(&mut app.world,&mut app.endgame,ChunkPos::from_world(p.x,p.z)).map_err(|e|format!("{e:?}"))?;
+        }
+        if !app.world.get_block(small_edit.0).is_air()||app.world.get_block(small_edit.1)!=crate::block::VOID_STONE{return Err("Edição da ilha pequena não reabriu".into());}
+        println!("G48_SMALL_ISLAND_ACTUAL_PROCESS_OK natural_locator=1 floor=1 adjacent=1 edit_preserved=1");
+    }
     println!("G47_END_SIGNED_APP_PROCESS_OK bootstrap=1 gateway=1 native_city=1 ship_locator=1 no_ship_locator=1 frame=1 chest=1 native_save=1 reopen=1 source_bound=1");
     Ok(())
 }
