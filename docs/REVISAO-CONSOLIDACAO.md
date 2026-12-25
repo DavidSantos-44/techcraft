@@ -88,3 +88,11 @@ pacotes.
 que ainda não têm integração normal, equivalência funcional completa
 ou aprovação visual. A lista evita declarar como pronto aquilo que
 funcionou apenas numa bancada. Não é uma porcentagem medida.
+
+A fixture de fortaleza legada ausente foi recuperada sem inventar um
+save moderno: executou-se um preparador mínimo na revisão histórica
+`c7060e03e8890ba90afc14c85c8cdd3e08bd93db`, usando o escritor original,
+seed 7, nove chunks, um olho e um bloco de ferro colocado. Prova
+[51818071550](https://github.com/DavidSantos-44/techcraft/actions/runs/51818071550);
+SHA-256 2d9576a2b738ce60bcde66302c00fb004053fb79f762eeb77bf62f6b21a90cbd.
+É uma fixture descartável, não um mundo pessoal.
