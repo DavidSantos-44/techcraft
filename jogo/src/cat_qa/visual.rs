@@ -171,7 +171,7 @@ pub fn mesh(cat: &Cat, yaw: f32, resident: bool) -> CatMesh {
     mesh_pose(sitting, cat.pos(), yaw)
 }
 
-fn mesh_pose(sitting: bool, origin: Vec3, yaw: f32) -> CatMesh {
+pub(crate) fn mesh_pose(sitting: bool, origin: Vec3, yaw: f32) -> CatMesh {
     let mut out = CatMesh {
         vertices: Vec::with_capacity(FACE_COUNT * 4),
         indices: Vec::with_capacity(FACE_COUNT * 6),

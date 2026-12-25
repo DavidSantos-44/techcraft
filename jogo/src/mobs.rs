@@ -1192,6 +1192,7 @@ pub struct PlayerStrike {
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
 #[derive(Clone, Debug, Default)]
 pub struct MobOutcome {
+    pub golpes_endermite: Vec<(usize,f32)>,
     /// Dano total ao jogador neste passo.
     pub player_damage: f32,
     pub player_strikes: Vec<PlayerStrike>,
@@ -1726,11 +1727,13 @@ pub fn update_mobs_weather_with_witch_target(
             }
             return true;
         }
+        let felino=if mob.kind==MobKind::Creeper {world.fauna.felino(mob.pos,false)}else{None};
+        let isca=if mob.kind==MobKind::Enderman {world.fauna.isca(mob.pos)}else{None};
         if mob.kind == MobKind::Creeper {
             let primed = mob.creeper_fuse_secs > 0.0;
             let reach = if primed { CREEPER_KEEP_RANGE } else { CREEPER_START_RANGE };
             let center = mob.pos + Vec3::new(0.0, 0.85, 0.0);
-            let visible = player_targetable && dist_player <= reach
+            let visible = felino.is_none() && player_targetable && dist_player <= reach
                 && voxel_los(world, center, player_pos + Vec3::new(0.0, 0.9, 0.0));
             if !visible {
                 mob.creeper_fuse_secs = 0.0;
@@ -1792,7 +1795,16 @@ pub fn update_mobs_weather_with_witch_target(
         let mut strike: Option<(u64, Vec3)> = None;
         let mut graze_probe = false;
 
-        if mob.armadillo_rolled(){mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
+        if let Some(p)=felino{
+            mob.state=MobState::Wander;
+            wish=toward(p,mob.pos).0;speed_scale=1.4;
+        }else if let Some((k,p))=isca{
+            mob.state=MobState::Chase;
+            wish=toward(mob.pos,p).0;
+            if (mob.pos-p).length()<1.8&&mob.attack_cooldown<=0.&&voxel_los(world,mob.pos+Vec3::new(0.,1.,0.),p+Vec3::new(0.,0.2,0.)){
+                outcome.golpes_endermite.push((k,def.damage));mob.attack_cooldown=def.attack_cooldown_secs;
+            }
+        }else if mob.armadillo_rolled(){mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
         else if mob.wolf_tamed() {
             if mob.wolf_sitting(){
                 mob.state=MobState::Idle;
@@ -2311,6 +2323,9 @@ pub fn update_mobs_weather_with_witch_target(
                 mob.vel.y = 8.5; // pula o degrau (sem pathfinding)
             }
         }
+        if let Some((id,_,p))=world.fauna.cavaleiro {
+            if mob.id==id&&mob.kind==MobKind::Skeleton{mob.pos=p;mob.vel=Vec3::ZERO;}
+        }
         let moved = mob.pos - before;
         mob.walk_phase += (moved.x * moved.x + moved.z * moved.z).sqrt() * 2.2;
         // Coelho se move pulando: no chão e querendo andar, salta.
@@ -2319,7 +2334,7 @@ pub fn update_mobs_weather_with_witch_target(
         }
 
         // Golpe no jogador com cooldown.
-        if (def.hostile || mob.aggro_timer > 0.0)
+        if isca.is_none() && (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
             && !matches!(mob.kind, MobKind::Skeleton | MobKind::Stray | MobKind::Creeper | MobKind::Wolf | MobKind::Witch)
             && if mob.kind.is_slime(){

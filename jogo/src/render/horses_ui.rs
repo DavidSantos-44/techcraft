@@ -91,8 +91,9 @@ impl App {
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
         let sneaking = sneak_pressed(self.mod_keys());
-        if !sneaking && held.is_some() && !saddle && armor.is_none() { return false; }
+
         let Some(id) = self.horses.target(&self.world, eye, dir, 4.0) else { return false; };
+        if self.usar_carga(id,sneaking){return true;}
         if sneaking && self.open_horse_equipment(id) { return true; }
         if held.is_some() && !saddle && armor.is_none() { return false; }
         if let (Some(armor), Some(stack)) = (armor, held) {
@@ -128,6 +129,7 @@ impl App {
             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus()).max(0.)
         };
         let death = self.horses.hurt(id, damage, creative);
+        if let Some(d)=death.as_ref(){self.soltar_carga(id,d.pos);}
         self.break_cooldown = 0.25;
         self.breaking.reset();
         if self.survival.mode == GameMode::Survival {
@@ -201,7 +203,7 @@ impl App {
                 pos: horse.pos, yaw: horse.yaw, stride, stride_amount,
                 coat: (horse.id%7) as u8, markings: ((horse.id>>12)%5) as u8, saddled: horse.saddled, armor: horse.armor,
             };
-            draw_horse(out,pose,self.light_at(horse.pos+Vec3::new(0.0,1.1,0.0)));
+            self.desenhar_montaria(out,horse.id,pose);
         }
     }
 }
