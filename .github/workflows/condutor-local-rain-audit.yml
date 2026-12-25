@@ -1,0 +1,59 @@
+name: Native conduit rain per biome G41 RED GREEN
+on:
+  push:
+    branches: ['dot/qa-g41-condutor-local-rain-v2-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  conduit-rain:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 42311efc04a050afc29bad56066f83129cb74480
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: RED actual App in real rain snow biome boundary
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if((git rev-parse HEAD).Trim() -ne '42311efc04a050afc29bad56066f83129cb74480' -or (git rev-parse 'HEAD^{tree}').Trim() -ne 'dd30ce46b05cf0be94d8414a41ff754d3e63b6e4'){throw 'RED identity'}
+          $line=Get-Content ../.github/workflows/gate-g41-core.yml|Where-Object {$_ -match '^      FEATURES: '}
+          $features=(($line -replace "^      FEATURES: '","" -replace "'$","") -split ','|Where-Object {$_ -cne 'audio'}) -join ','
+          cargo test --locked --features $features --lib condutor_local_rain_app_ -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath red.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw red.txt
+          if($code -eq 0 -or $log -notmatch '0 passed; 3 failed' -or $log -notmatch 'rain mob must use its own biome' -or $log -notmatch 'snow mob must stay dry unless submerged'){throw 'RED missing expected failures'}
+          Write-Output 'CONDUTOR_LOCAL_RAIN_RED_CONFIRMED'
+          exit 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 801fe5547fcbbbc860bb5ce554fe3df6f2e0bf37
+          persist-credentials: false
+          clean: false
+      - name: GREEN native App and preserve all conduit regression
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if((git rev-parse HEAD).Trim() -ne '801fe5547fcbbbc860bb5ce554fe3df6f2e0bf37' -or (git rev-parse 'HEAD^{tree}').Trim() -ne 'dd49df50404464dfc27c6346ceea2112b48dc000'){throw 'GREEN identity'}
+          $line=Get-Content ../.github/workflows/gate-g41-core.yml|Where-Object {$_ -match '^      FEATURES: '}
+          $features=(($line -replace "^      FEATURES: '","" -replace "'$","") -split ','|Where-Object {$_ -cne 'audio'}) -join ','
+          cargo test --locked --features $features --lib condutor -- --nocapture --test-threads=1 2>&1 | Tee-Object -FilePath green.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw green.txt
+          foreach($witness in @('CONDUTOR_LOCAL_RAIN_CORE_OK queried=2 clear_skip=1 covered_skip=1 submerged_skip=1','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=1 snow_swimming=0 frame=42 roof=0 rain_hit=1','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=0 frame=42 roof=0 rain_hit=1','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=1 frame=42 roof=1 rain_hit=1','CONDUTOR_SHELTER_APP_OK','CONDUTOR_INDEX_EXACT_OK','CONDUTOR_AURA_APP_RADIUS_OK','CONDUTOR_AURA_APP_DURATION_OK')){if($code -ne 0 -or $log -notmatch $witness){throw "GREEN missing $witness"}}
+          Write-Output 'CONDUTOR_LOCAL_RAIN_GREEN_CONFIRMED'
