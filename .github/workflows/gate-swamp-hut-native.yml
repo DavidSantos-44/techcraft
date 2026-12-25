@@ -1,0 +1,39 @@
+name: Native swamp hut habitat and actual generation
+on:
+  push:
+    branches: ['dot/qa-swamp-hut-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-hut-native'
+jobs:
+  habitat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: swamp-hut-native
+      - name: Habitat, post supports, all historical minor structure tests
+        run: |
+          cargo test --locked --features "$FEATURES" --lib swamp_hut_native_ -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib estruturas_menores::tests -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib swamp_native_generated_landscape_census -- --nocapture
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native --lib cabana_tem_bruxa_gato_preto_e_caldeirao -- --nocapture
