@@ -74,6 +74,15 @@ impl Rack{
         }
         Some(out)
     }
+    #[cfg(all(test,feature="qa-composter-mesh"))]
+    pub(crate) fn mesh_cells(&self,w:&World,c:crate::chunk::ChunkPos)->Vec<([i32;3],u8)>{
+        let (x,z)=c.origin();
+        let lo=(x,i32::MIN,i32::MIN);let hi=(x+crate::chunk::CHUNK_SIZE,i32::MIN,i32::MIN);
+        self.rows.range(lo..hi).filter_map(|(&k,s)|{
+            let p=pos(k);
+            (p.z>=z&&p.z<z+crate::chunk::CHUNK_SIZE&&resident(w,p)).then_some(([p.x-x,p.y,p.z-z],s.level()))
+        }).collect()
+    }
     fn valid(&self,w:&World)->bool{
         scope(w)&&self.rows.len()<=LIMIT&&self.rows.iter().all(|(&k,s)|s.level()!=0&&resident(w,pos(k)))
             &&self.pending.iter().copied().eq(self.rows.iter().filter_map(|(&k,s)|(s.level()==7).then_some(k)))

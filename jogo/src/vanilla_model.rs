@@ -127,6 +127,8 @@ impl RailShapes {
 pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
+    #[cfg(all(test,feature="qa-composter-mesh"))]
+    composter_levels:Option<Vec<Vec<BakedQuad>>>,
     barrel_open: [Option<Vec<BakedQuad>>;6],
     // Geometria sem vizinhos dos itens, independente do blockstate.
     connector_drops: [Vec<BakedQuad>; 2],
@@ -154,6 +156,17 @@ pub struct ModelBake {
 }
 
 impl ModelBake {
+    #[cfg(all(test,feature="qa-composter-mesh"))]
+    pub(crate) fn install_composter_catalog(&mut self,catalog:&crate::composter_local_catalog::Catalog)->bool{
+        if self.composter_levels.is_some(){return false;}
+        let rows:Option<Vec<_>>=(0..=8).map(|i|catalog.quads(i).filter(|q|!q.is_empty()).map(<[_]>::to_vec)).collect();
+        let Some(rows)=rows else{return false;};
+        self.composter_levels=Some(rows);true
+    }
+    #[cfg(all(test,feature="qa-composter-mesh"))]
+    pub(crate) fn composter_level(&self,level:u8)->Option<&[BakedQuad]>{
+        self.composter_levels.as_ref()?.get(level as usize).map(Vec::as_slice)
+    }
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     pub(crate) fn install_shelf_catalog(&mut self,catalog:&crate::chiseled_bookshelf_catalog_qa::Catalog)->bool{
         use crate::chiseled_bookshelf_catalog_qa::{FIRST,LAST};

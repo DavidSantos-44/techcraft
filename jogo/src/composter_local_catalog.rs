@@ -45,12 +45,12 @@ pub(crate) fn bake_from_local(base_layers:u32,cap:u32,mut read:impl FnMut(&str)-
     Ok(Catalog{geometries,textures,base_layers})
 }
 #[cfg(test)]
-mod tests{
+pub(crate) mod tests{
     use super::*;
     fn png(r:u8)->Vec<u8>{let mut raw=Vec::new();for _ in 0..16{raw.push(0);for _ in 0..16{raw.extend_from_slice(&[r,19,53,255]);}}
         let n=raw.len()as u16;let mut z=vec![0x78,0x01,0x01];z.extend_from_slice(&n.to_le_bytes());z.extend_from_slice(&(!n).to_le_bytes());z.extend_from_slice(&raw);let(mut a,mut b)=(1u32,0u32);for v in raw{a=(a+v as u32)%65521;b=(b+a)%65521;}z.extend_from_slice(&((b<<16)|a).to_be_bytes());
         let mut out=b"\x89PNG\r\n\x1a\n".to_vec();let mut chunk=|k:&[u8;4],p:&[u8]|{out.extend_from_slice(&(p.len()as u32).to_be_bytes());let at=out.len();out.extend_from_slice(k);out.extend_from_slice(p);let c=crate::texpack::crc32(&out[at..]);out.extend_from_slice(&c.to_be_bytes());};let mut h=Vec::new();h.extend_from_slice(&16u32.to_be_bytes());h.extend_from_slice(&16u32.to_be_bytes());h.extend_from_slice(&[8,6,0,0,0]);chunk(b"IHDR",&h);chunk(b"IDAT",&z);chunk(b"IEND",&[]);out}
-    fn fixture()->HashMap<String,Vec<u8>>{
+    pub(crate) fn fixture()->HashMap<String,Vec<u8>>{
         let mut rows=HashMap::new();rows.insert("version.json".into(),br#"{"id":"1.21.1"}"#.to_vec());
         let mut parts=vec![r#"{"apply":{"model":"minecraft:block/qa_base"}}"#.to_owned()];
         rows.insert("assets/minecraft/models/block/qa_base.json".into(),br##"{"textures":{"side":"minecraft:block/qa_side"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"},"down":{"texture":"#side"}}}]}"##.to_vec());

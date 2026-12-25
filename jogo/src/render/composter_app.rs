@@ -25,13 +25,13 @@ impl App{
             });
         }
         let after=rack.analog(&self.world,hit.block);self.world.qa_composter=Some(rack);
-        if before!=after{self.redstone.notify_furnace_inventory(&self.world,hit.block);}
+        if before!=after{self.redstone.notify_furnace_inventory(&self.world,hit.block);#[cfg(feature="qa-composter-mesh")] self.queue_affected(hit.block);}
     }
     pub(super) fn composter_tick(&mut self){
         if !self.composter_scope(){return;}
         let Some(mut rack)=self.world.qa_composter.take()else{return;};
         let changes=rack.tick(&self.world);self.world.qa_composter=Some(rack);
-        if let Some(t)=changes{for p in t.ready{self.redstone.notify_furnace_inventory(&self.world,p);}}
+        if let Some(t)=changes{for p in t.ready{self.redstone.notify_furnace_inventory(&self.world,p);#[cfg(feature="qa-composter-mesh")] self.queue_affected(p);}}
     }
 }
 #[test]fn composter_actual_app_two_cells_real_ray_compare_and_save(){
