@@ -1,7 +1,7 @@
 //! Detached Java 1.21.1 catalog; never queried by ordinary startup.
 //! Exact local assets only: no procedural stand-in, no global atlas mutation.
 use std::collections::HashMap;
-use crate::{vanilla_data::{Json,parse_json},vanilla_model::{BakedQuad,inventory_block_geometry,inventory_block_references},
+use crate::{vanilla_data::{Json,parse_json},vanilla_model::{BakedQuad,inventory_block_geometry,inventory_block_references,inventory_geometry},
     block::BlockId,texture::{TILE_SIZE,atlas_layers},texpack::Image};
 pub const FIRST:u16=3800;
 pub const LAST:u16=4055;
@@ -13,10 +13,12 @@ pub fn state(id:BlockId)->Option<[(&'static str,&'static str);7]>{
     let n=id.0.checked_sub(FIRST)?;if n>=256{return None;}
     Some(std::array::from_fn(|i|if i==0{("facing",FACINGS[(n/64) as usize])}else{(SLOTS[i-1],if n&(1<<(i-1))!=0{"true"}else{"false"})}))
 }
-pub struct Catalog{geometries:Vec<Vec<BakedQuad>>,textures:Vec<(String,Image)>,base_layers:u32}
+pub struct Catalog{geometries:Vec<Vec<BakedQuad>>,textures:Vec<(String,Image)>,base_layers:u32,item:Option<Vec<BakedQuad>>,recipe_category:Option<crate::vanilla_data::RecipeBookCategory>}
 impl Catalog{
     pub fn quads(&self,id:BlockId)->Option<&[BakedQuad]>{self.geometries.get(id.0.checked_sub(FIRST)? as usize).map(Vec::as_slice)}
     pub fn texture_count(&self)->usize{self.textures.len()}
+    pub(crate) fn item_quads(&self)->Option<&[BakedQuad]>{self.item.as_deref()}
+    pub(crate) fn recipe_category(&self)->Option<crate::vanilla_data::RecipeBookCategory>{self.recipe_category}
     pub(crate) fn base_layers(&self)->u32{self.base_layers}
     pub(crate) fn append_into(&self,base:&mut Vec<u8>)->Option<()>{
         let stride=(TILE_SIZE*TILE_SIZE*4) as usize;
@@ -54,7 +56,7 @@ fn recipe(j:&Json)->bool{
 }
 fn key(r:&str)->Option<&str>{
     let p=match r.split_once(':'){Some(("minecraft",v))=>v,Some(_)=>return None,None=>r};
-    (p.starts_with("block/")&&p.len()<=160&&p.split('/').all(|v|!v.is_empty()&&v!="."&&v!="..")
+    ((p.starts_with("block/")||p.starts_with("item/"))&&p.len()<=160&&p.split('/').all(|v|!v.is_empty()&&v!="."&&v!="..")
         &&p.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'/'))).then_some(p)
 }
 fn acquire(read:&mut impl FnMut(&str)->Option<Vec<u8>>,models:&mut HashMap<String,Json>,r:&str)->Result<(),String>{
@@ -69,8 +71,12 @@ fn acquire(read:&mut impl FnMut(&str)->Option<Vec<u8>>,models:&mut HashMap<Strin
     Err("model depth".into())
 }
 pub(crate) fn bake_from_local(mut read:impl FnMut(&str)->Option<Vec<u8>>)->Result<Catalog,String>{
-    if !matches!(json(&mut read,"version.json")?.get("id").and_then(Json::as_str),Some("1.21.1"|"1.21.8")){return Err("local Java 1.21.1 or 1.21.8 required".into());}
-    if !recipe(&json(&mut read,RECIPE)?){return Err("recipe mismatch".into());}
+    let v=json(&mut read,"version.json")?;
+    let version=v.get("id").and_then(Json::as_str).ok_or("missing local version")?;
+    if !matches!(version,"1.21.1"|"1.21.8"){return Err("local Java 1.21.1 or 1.21.8 required".into());}
+    let recipe_json=json(&mut read,RECIPE)?;
+    if !recipe(&recipe_json){return Err("recipe mismatch".into());}
+    let recipe_category=crate::vanilla_data::RecipeBookCategory::from_json(&recipe_json);
     let blockstate=json(&mut read,BLOCKSTATE)?;
     let mut models=HashMap::new();let mut geometries=Vec::<Vec<BakedQuad>>::new();
     let mut textures=Vec::<(String,Image)>::new();let mut indices=HashMap::<String,u16>::new();let base_layers=atlas_layers();
@@ -91,7 +97,23 @@ pub(crate) fn bake_from_local(mut read:impl FnMut(&str)->Option<Vec<u8>>)->Resul
         geometries.push(q);
     }
     if geometries.len()!=256||textures.is_empty(){return Err("incomplete local catalog".into());}
-    Ok(Catalog{geometries,textures,base_layers})
+    // Item geometry is an independent local proof. On failure the old
+    // pre-placed shelf remains available; no additional atlas allocation.
+    // Accept only the exact item model and materials already in the shelf
+    // world catalog, never substitute a generic cube or infer item artwork.
+    let item=(||{
+        let model=if version=="1.21.8"{
+            let j=json(&mut read,"assets/minecraft/items/chiseled_bookshelf.json").ok()?;
+            let m=j.get("model")?;
+            if m.get("type").and_then(Json::as_str)!=Some("minecraft:model")||m.as_obj()?.iter().any(|(k,_)|k!="type"&&k!="model"){return None;}
+            key(m.get("model")?.as_str()?)?.to_owned()
+        }else{"item/chiseled_bookshelf".to_owned()};
+        acquire(&mut read,&mut models,&model).ok()?;
+        let (q,_)=inventory_geometry(&models,&model,|raw|indices.get(key(raw)?).copied())?;
+        if q.is_empty()||q.len()>64||q.iter().any(|q|q.tinted||q.corners.iter().flatten().chain(q.uv.iter().flatten()).any(|v|!v.is_finite()||!(-0.001..=1.001).contains(v))){return None;}
+        Some(q)
+    })();
+    Ok(Catalog{geometries,textures,base_layers,item,recipe_category})
 }
 #[cfg(test)]
 mod tests{

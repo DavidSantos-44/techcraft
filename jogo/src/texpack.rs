@@ -3268,6 +3268,14 @@ impl TexturePack {
     }
 
     /// Projeção dos cubos somente no inventário pessoal; não altera a barra.
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    pub(crate) fn install_shelf_item_icon(&mut self,jar:&Path)->bool{
+        // Scope-only: do not repack any normal menu atlas or synthesize art.
+        let Ok(source)=Source::open(jar)else{return false;};
+        let Some(mut sprite)=inventory_models::bake_shelf_item(&source)else{return false;};
+        sprite.atlas_image=None;sprite.atlas_uv=None;sprite.dense_grid=None;
+        self.inventory_models.insert(crate::chiseled_bookshelf_runtime::ITEM_NAME,sprite);true
+    }
     pub fn inventory_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
         self.inventory_models.get(name).map(|m| &m.inventory)
     }

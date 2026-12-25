@@ -1,0 +1,48 @@
+name: G41 echo source — local catalogue and isolated R chest
+on:
+  push:
+    branches: ['dot/qa-g41-echo-city-source']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Marginal exact weights, isolated R, native carrier
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='render,qa-recovery-compass-runtime,qa-local-log-ends'
+          cargo test --locked --lib --features $f recovery -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'R tests'}
+          cargo build --locked --features $f --bin jogo-voxel-david --example qa_recovery_scene
+          if($LASTEXITCODE -ne 0){throw 'R build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          Push-Location ..
+          try {
+            $rows=@(python qa-trabalho/integracao/recovery_echo_g41_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_recovery_scene$ext")
+            $status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_ECHO_G41_GATE_OK')){throw 'Echo R real chest'}
+            $rows=@(python qa-trabalho/integracao/recovery_g40_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_recovery_scene$ext")
+            $status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK')){throw 'Legacy R regression'}
+          }finally{Pop-Location}

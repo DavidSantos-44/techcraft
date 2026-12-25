@@ -10,6 +10,28 @@ pub const WORLD_MARKER:&str="TECHCRAFT RECOVERY COMPASS QA ROOM 1\n";
 pub const SLUG:&str="qa-bussola-recuperacao";
 pub const SEED:u64=94041;
 pub const TABLE:crate::math::IVec3=crate::math::IVec3::new(3,150,8);
+pub const ECHO_CHEST:crate::math::IVec3=crate::math::IVec3::new(6,150,11);
+pub(crate) const ECHO_MARKER:&str="qa-recovery-echo-stage.txt";
+pub(crate) fn echo_seed()->u64{crate::structures::hash_region(SEED,(ECHO_CHEST.x,ECHO_CHEST.z),0x4543484f)}
+pub(crate) fn echo_marker(c:&crate::recovery_echo_catalog::Catalog)->String{
+    format!("TECHCRAFT R ECHO MARGINAL 1\nsha256={}\nseed={}\ncount={}\n",c.digest(),echo_seed(),c.count(echo_seed()))
+}
+pub(crate) fn echo_catalog_for_stage(root:&Path,local:&Path)->Result<Option<crate::recovery_echo_catalog::Catalog>,String>{
+    let marker=root.join(ECHO_MARKER);
+    let meta=match marker.symlink_metadata(){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(e.to_string())};
+    if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>256{return Err("Invalid R echo marker".into());}
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("Redirected R echo marker".into());}}
+    let cat=crate::vanilla_data::recovery_echo_catalog_from_local(local)?;
+    if std::fs::read(marker).map_err(|e|e.to_string())?!=echo_marker(&cat).as_bytes(){return Err("R echo source/catalog digest mismatch".into());}
+    Ok(Some(cat))
+}
+pub(crate) fn with_echo_stage_binding<T>(root:&Path,local:&Path,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    let _binding=TempBinding::push(&root)?;
+    let _pack=load_assets(local)?;
+    f()
+}
+
 const ROOT_FILE:&str="qa-recovery-root.txt";
 const WORLD_FILE:&str="qa-recovery-world.txt";
 thread_local!{
@@ -83,6 +105,7 @@ fn load_assets(source:&Path)->Result<TexturePack,String>{
 pub fn initialize_runtime()->Result<bool,String>{
     let Some((root,local))=crate::launch_root::authenticated_recovery_scope()else{return Ok(false);};
     let root=root.to_path_buf();
+    let _echo=echo_catalog_for_stage(&root,local)?;
     let binding=TempBinding::push(&root)?;
     let pack=load_assets(local)?;
     drop(binding);

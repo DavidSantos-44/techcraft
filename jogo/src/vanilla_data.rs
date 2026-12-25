@@ -1242,7 +1242,7 @@ const MAX_TAG_VALUES: usize = 65_536;
 pub enum RecipeBookCategory { Building, Equipment, Redstone, Misc }
 
 impl RecipeBookCategory {
-    fn from_json(json:&Json)->Option<Self> {
+    pub(crate) fn from_json(json:&Json)->Option<Self> {
         match json.get("category").and_then(Json::as_str) {
             Some("building")=>Some(Self::Building),
             Some("equipment")=>Some(Self::Equipment),
@@ -1333,6 +1333,15 @@ impl VanillaData {
     pub fn advancement_visual(&self,key:&str)->Option<&crate::texpack::HudSpriteMesh>{self.advancement_visuals.get(key)}
     /// Liga a chave de descoberta ao molde com saída e quantidade
     /// iguais; não confunde receita homônima ou conflito da mescla.
+    #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+    pub(crate) fn install_shelf_recipe_identity(&mut self,recipe:&Recipe,category:Option<RecipeBookCategory>){
+        // The local shelf catalog has already validated this precise file,
+        // recipe pattern, tags and output. Only attach its actual key and
+        // category; discovery grants still come from parsed local rules.
+        let signature=recipe_signature(recipe);
+        self.recipe_keys_by_signature.insert(signature.clone(),vec!["minecraft:chiseled_bookshelf".into()]);
+        self.recipe_categories.insert(signature,category);
+    }
     pub fn local_recipe_keys(&self, recipe: &Recipe) -> &[String] {
         self.recipe_keys_by_signature.get(&recipe_signature(recipe))
             .map(Vec::as_slice).unwrap_or(&[])
@@ -2881,12 +2890,26 @@ pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled
         for (n,e) in entries{
             if n=="version.json"||n=="data/minecraft/recipe/chiseled_bookshelf.json"
                 ||n=="assets/minecraft/blockstates/chiseled_bookshelf.json"
+                ||n=="assets/minecraft/items/chiseled_bookshelf.json"||n.starts_with("assets/minecraft/models/item/")
                 ||n.starts_with("assets/minecraft/models/block/")||n.starts_with("assets/minecraft/textures/block/"){
                 if map.insert(n,e).is_some(){return Err("duplicate bookshelf catalog entry".into());}
             }
         }
         crate::chiseled_bookshelf_catalog_qa::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut f,e,CAP).ok()))
     }
+}
+/// Dedicated R diagnostic: exactly one local Ancient City chest loot entry.
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub(crate) fn recovery_echo_catalog_from_local(path:&Path)->Result<crate::recovery_echo_catalog::Catalog,String>{
+    const CAP:u64=256*1024;
+    if path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("R echo requires a local JAR".into());}
+    let (mut file,index)=zip_index(path)?;
+    let mut matched=index.iter().filter(|(name,_)|name==crate::recovery_echo_catalog::LOCAL_PATH);
+    let (_,entry)=matched.next().ok_or("local Ancient City loot entry absent")?;
+    if matched.next().is_some()||entry.compressed_size>CAP||entry.uncompressed_size>CAP{return Err("duplicate or oversized Ancient City loot entry".into());}
+    let bytes=extract_zip_entry(&mut file,entry,CAP)?;
+    if crate::texpack::crc32(&bytes)!=entry.crc{return Err("Ancient City loot CRC mismatch".into());}
+    crate::recovery_echo_catalog::Catalog::from_bytes(&bytes)
 }
 /// Índice do zip: nome + referência de cada entrada (sem extrair).
 /// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB

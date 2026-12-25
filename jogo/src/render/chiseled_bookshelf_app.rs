@@ -13,6 +13,8 @@ impl App{
         if state.facing!=0||!state.valid_cell(&self.world){return;}
         let eye=self.player.eye();let dir=self.player.look_dir();
         let Some(hit)=raycast(&self.world,eye,dir,4.5)else{return;};
+        #[cfg(feature="qa-chiseled-bookshelf-runtime")]
+        if crate::chiseled_bookshelf_runtime::craft_enabled()&&hit.block==crate::chiseled_bookshelf_runtime::TABLE&&hit.id==crate::block::CRAFTING_TABLE{self.open_ui(3,3);return;}
         if hit.block!=qa::POS||hit.id!=state.id()||hit.normal!=IVec3::new(0,0,-1){return;}
         let p=eye+dir*hit.distance;
         let x=1.0-(p.x-qa::POS.x as f32);let y=p.y-qa::POS.y as f32;
@@ -129,6 +131,65 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
         a.eco=None;a.grabbed=true;Ok(())
     };
     reopen(&mut a)?;
+    // Actual signed room, table right-click and inventory clicks; no direct
+    // generation of the shelf item or mutation of the crafting grid.
+    use crate::item::{ITEM_PLANKS,ITEM_WOOD_SLAB,ITEM_STONE_SLAB};
+    assert!(runtime::craft_enabled());
+    let recipe=a.recipes.iter().find(|r|r.output==runtime::ITEM).expect("native shelf recipe");
+    let data=vanilla_data::global().unwrap();
+    assert_eq!(data.local_recipe_keys(recipe),["minecraft:chiseled_bookshelf"]);
+    assert_eq!(data.local_recipe_category(recipe),Some(crate::vanilla_data::RecipeBookCategory::Redstone));
+    // Unlock is granted by fixture's actual local advancement upon observing
+    // the staging inventory. No hand-minted unlock or category fallback.
+    assert!(a.recipe_discovery.archived().known.contains("minecraft:chiseled_bookshelf"));
+    assert!(runtime::ingredient(Some(ITEM_PLANKS),Some(ITEM_PLANKS)));
+    assert!(!runtime::ingredient(Some(ITEM_WOOD_SLAB),Some(ITEM_STONE_SLAB)));
+    a.player.pos=Vec3::new(8.5,150.,5.5);
+    let d=Vec3::new(6.5,150.5,6.5)-a.player.eye();
+    a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    assert_eq!((a.craft_grid.width,a.craft_grid.height),(3,3));
+    let layout=inventory_layout(16./9.,3,3);
+    let press=|a:&mut App,rect:(f32,f32,f32,f32),right:bool|{a.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);a.ui_click(right);};
+    press(&mut a,layout.inventory[2],false);
+    for i in [0,1,2,6,7,8]{press(&mut a,layout.craft[i],true);}
+    assert!(a.cursor_stack.is_none());
+    press(&mut a,layout.inventory[3],false);
+    for i in [3,4,5]{press(&mut a,layout.craft[i],true);}
+    assert!(a.cursor_stack.is_none());
+    assert_eq!(a.craft_grid.preview(&a.recipes,&a.items).map(|s|(s.item,s.count)),Some((runtime::ITEM,1)));
+    assert_eq!(a.craft_grid.cells.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),9);
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    press(&mut a,layout.output,false);
+    assert!(a.craft_grid.cells.iter().all(Option::is_none));
+    assert_eq!(a.cursor_stack.map(|s|(s.item,s.count)),Some((runtime::ITEM,1)));
+    press(&mut a,layout.inventory[4],false);a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert_eq!(a.survival.inventory.count_item(ITEM_PLANKS),0);
+    assert_eq!(a.survival.inventory.count_item(ITEM_WOOD_SLAB),0);
+    let def=a.items.get(runtime::ITEM).unwrap();let item=runtime::item_quads().expect("exact local item model");
+    assert_eq!(item.len(),11);let mut drop_art=Vec::new();
+    push_dropped_item_bounded(&mut drop_art,Some(def),&a.world.registry,Some(models),Vec3::new(0.,0.,0.),0.,[1.,1.],texture::atlas_layers());
+    let tile_witness:Vec<_>=item.iter().flat_map(|q|[u32::from(q.tile);6]).collect();
+    assert_eq!(drop_art.iter().map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    let mut reject_art=Vec::new();push_dropped_item_bounded(&mut reject_art,Some(def),&a.world.registry,Some(models),Vec3::new(0.,0.,0.),0.,[1.,1.],base);assert!(reject_art.is_empty());
+    let stack=a.survival.inventory.slots[4].unwrap();let mut off=Vec::new();a.push_secondary_viewmodel(&mut off,stack,[1.,1.]);
+    assert_eq!(off.iter().map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    a.survival.inventory.set_selected(4);let (main,_)=a.viewmodel_vertices(16./9.,0.);
+    assert_eq!(main.iter().filter(|v|(base..base+n).contains(&v.tile)).map(|v|v.tile).collect::<Vec<_>>(),tile_witness);
+    assert!(crate::hud::shelf_exact_hud_probe(a.slot_view(Some(stack))));
+    println!("SHELF_EXACT_LOCAL_ITEM_RENDER_OK quads=11 drop=66 main=66 off=66 hotbar=1 inventory=1 creative_icon=1 additional_atlas_layers=0 synthetic_only=1");
+    // Scope explicitly remains incapable of general placement; an attempt
+    // at a free floor cell must not consume the crafted item or add a state.
+    let old=a.world.qa_shelf.clone();a.survival.inventory.set_selected(4);
+    let p=Vec3::new(9.5,150.,6.5);let d=p-a.player.eye();
+    a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    assert_eq!(a.world.qa_shelf,old);assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(a.recipe_discovery.archived().known.contains("minecraft:chiseled_bookshelf"));
+    println!("SHELF_LOCAL_RECIPE_DISCOVERY_OK local_key=1 local_category=1 local_advancement=1 native_reopen=1 synthetic_only=1");
+    a.survival.inventory.set_selected(0);
+    println!("SHELF_CRAFT_NATIVE_APP_OK table_use=1 local_tags=1 wrong_slab_refused=1 preview_no_debit=1 ingredients=9 output=1 native_reopen=1 placement_refused=1");
     let cmp=qa::POS+IVec3::new(1,0,0);
     let click=|a:&mut App,i:usize|{
         a.player.pos=Vec3::new(8.5,150.,5.5);
@@ -146,6 +207,27 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
     assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),5);assert_eq!(a.survival.inventory.count_item(ITEM_ENCHANTED_BOOK),1);
     assert!(a.save_game(), "{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelf,empty);
     assert_eq!(comparator_state(a.world.get_block(cmp)).unwrap().output,6);
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    // Loose item carrier, independent of breaking a placed shelf. Actual Q,
+    // native save while item is on floor, gameplay pickup, second reopen.
+    let slot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==runtime::ITEM)).ok_or("crafted hotbar item missing")?;
+    a.survival.inventory.set_selected(slot);a.drop_key();
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==runtime::ITEM).count(),1);
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==runtime::ITEM&&d.stack.count==1).count(),1);
+    for _ in 0..80{
+        let Some(d)=a.drops.iter().find(|d|d.stack.item==runtime::ITEM)else{break;};
+        a.player.pos=d.pos-Vec3::new(0.,0.9,0.);
+        crate::drops::update_drops(&mut a.drops,&a.world,a.player.pos,&mut a.survival.inventory,&a.items,0.05);
+    }
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(!a.drops.iter().any(|d|d.stack.item==runtime::ITEM));
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),1);
+    assert!(!a.drops.iter().any(|d|d.stack.item==runtime::ITEM));
+    println!("SHELF_LOOSE_ITEM_NATIVE_OK q=1 drop_reopen=1 pickup=1 inventory_reopen=1 duplicate=0");
     let ordinary=root.join("mundos/qa-camara-da-patina/mundo.dvxl");assert!(a.load_save_from(&ordinary).is_err());
     println!("SHELF_RUNTIME_PROCESS_OK models=256 reserved_registry=256 actual_local_layers={n} base_layers={base} minimum_with_shelf={minimum} tail_preserved=1 inserts=6 removes=6 reopens=2 comparator=6 ordinary_world_refused=1 gpu_screen=0");
     Ok(())

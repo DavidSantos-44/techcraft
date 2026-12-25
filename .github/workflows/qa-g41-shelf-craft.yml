@@ -1,0 +1,50 @@
+name: G41 dedicated shelf L native craft QA
+on:
+  push:
+    branches: ['dot/qa-g41-shelf-craft']
+permissions:
+  contents: read
+jobs:
+  shelf-craft:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Ordinary reader raw registry refusal and unchanged old bytes
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $lines=@(cargo test --locked --no-default-features --lib chiseled_bookshelf_normal_raw_refused -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          if($code -ne 0 -or -not($lines -cmatch 'CHISELED_SHELF_NORMAL_RESERVED_OK')){throw 'ordinary item or block refusal missing'}
+      - name: L exact local tags and real native table UI craft plus saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,qa-chiseled-bookshelf-runtime,qa-local-log-ends'
+          $lines=@(cargo test --locked --no-default-features --features $features --test shelf_runtime_process -- --nocapture 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          foreach($marker in @('SHELF_CRAFT_LOCAL_POLICY enabled=1','SHELF_CRAFT_NATIVE_APP_OK','SHELF_RUNTIME_PROCESS_OK','SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK')){if($code -ne 0 -or -not($lines -cmatch $marker)){throw "missing $marker"}}
+      - name: Existing L signed state and scope tests
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $features='render,qa-chiseled-bookshelf-runtime,qa-local-log-ends'
+          $lines=@(cargo test --locked --no-default-features --features $features --lib chiseled_bookshelf -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$lines|Write-Output
+          if($code -ne 0 -or -not($lines -cmatch 'CHISELED_SHELF_SIGNED_APP_OK') -or -not($lines -cmatch 'SHELF_RUNTIME_BUDGET_OK')){throw 'previous L carrier gates missing'}

@@ -11,7 +11,10 @@ fn png(r:u8)->Vec<u8>{
 fn fixture(version:&str)->HashMap<String,Vec<u8>>{
     let mut f=HashMap::new();f.insert("version.json".into(),format!(r#"{{"id":"{version}"}}"#).into_bytes());
     f.insert("assets/minecraft/lang/pt_br.json".into(),br#"{"block.minecraft.stone":"Pedra"}"#.to_vec());
-    f.insert("data/minecraft/recipe/chiseled_bookshelf.json".into(),br##"{"type":"minecraft:crafting_shaped","pattern":["PPP","SSS","PPP"],"key":{"P":"#minecraft:planks","S":"#minecraft:wooden_slabs"},"result":{"id":"minecraft:chiseled_bookshelf","count":1}}"##.to_vec());
+    f.insert("data/minecraft/tags/item/planks.json".into(),br#"{"values":["minecraft:oak_planks","minecraft:spruce_planks"]}"#.to_vec());
+    f.insert("data/minecraft/tags/item/wooden_slabs.json".into(),br#"{"values":["minecraft:oak_slab"]}"#.to_vec());
+    f.insert("data/minecraft/advancement/recipes/redstone/chiseled_bookshelf.json".into(),br##"{"criteria":{"has_planks":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"#minecraft:planks"}]}},"has_the_recipe":{"trigger":"minecraft:recipe_unlocked","conditions":{"recipe":"minecraft:chiseled_bookshelf"}}},"requirements":[["has_planks","has_the_recipe"]],"rewards":{"recipes":["minecraft:chiseled_bookshelf"]}}"##.to_vec());
+    f.insert("data/minecraft/recipe/chiseled_bookshelf.json".into(),br##"{"type":"minecraft:crafting_shaped","category":"redstone","pattern":["PPP","SSS","PPP"],"key":{"P":"#minecraft:planks","S":"#minecraft:wooden_slabs"},"result":{"id":"minecraft:chiseled_bookshelf","count":1}}"##.to_vec());
     let mut parts=vec![];
     for (facing,angle) in [("north",0),("east",90),("south",180),("west",270)]{for slot in 0..6{for occupied in [false,true]{
         let name=format!("qa_{slot}_{}",occupied as u8);parts.push(format!(r#"{{"when":{{"facing":"{facing}","slot_{slot}_occupied":"{occupied}"}},"apply":{{"model":"minecraft:block/{name}","y":{angle}}}}}"#));
@@ -19,6 +22,12 @@ fn fixture(version:&str)->HashMap<String,Vec<u8>>{
         f.insert(format!("assets/minecraft/models/block/{name}.json"),format!(r##"{{"textures":{{"face":"minecraft:block/{tex}"}},"elements":[{{"from":[{x},{y},0],"to":[{}, {},1],"faces":{{"north":{{"texture":"#face"}}}}}}]}}"##,x+5,y+8).into_bytes());
     }}}
     f.insert("assets/minecraft/blockstates/chiseled_bookshelf.json".into(),format!(r#"{{"multipart":[{}]}}"#,parts.join(",")).into_bytes());
+    // Synthetic item model deliberately has eleven quads (> generic drop limit six).
+    // Uses the already-proved local shelf tile, no extra atlas or artwork.
+    f.insert("assets/minecraft/items/chiseled_bookshelf.json".into(),br#"{"model":{"type":"minecraft:model","model":"minecraft:item/chiseled_bookshelf"}}"#.to_vec());
+    let mut elements=vec![r##"{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#face"},"down":{"texture":"#face"},"west":{"texture":"#face"},"east":{"texture":"#face"},"south":{"texture":"#face"}}}"##.to_owned()];
+    for slot in 0..6{let(x,y)=(slot%3*5,slot/3*8);elements.push(format!(r##"{{"from":[{x},{y},0],"to":[{},{},1],"faces":{{"north":{{"texture":"#face"}}}}}}"##,x+5,y+8));}
+    f.insert("assets/minecraft/models/item/chiseled_bookshelf.json".into(),format!(r#"{{"textures":{{"face":"minecraft:block/qa_empty"}},"display":{{"gui":{{"rotation":[30,225,0],"scale":[0.625,0.625,0.625]}}}},"elements":[{}]}}"#,elements.join(",")).into_bytes());
     for (i,name) in ["qa_full","qa_empty","stone","dirt","grass_block_top","grass_block_side","grass_block_side_overlay","sand","gravel","oak_log","oak_leaves","water_still"].iter().enumerate(){f.insert(format!("assets/minecraft/textures/block/{name}.png"),png(11+i as u8));}
     f
 }
@@ -57,15 +66,30 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     std::fs::write(root.join("qa-shelf-process-proof.txt"),b"TECHCRAFT SHELF DISPOSABLE PROCESS PROOF 1\n").unwrap();
     let before=std::fs::read(&path).unwrap();
     let jar=package.join("SYNTHETIC-1.21.8-TEST-ONLY.jar");let rows=fixture("1.21.8");std::fs::write(&jar,archive(&rows)).unwrap();
+    let no_item=package.join("SYNTHETIC-NO-ITEM-MODEL.jar");let mut missing_item=rows.clone();
+    missing_item.remove("assets/minecraft/models/item/chiseled_bookshelf.json");std::fs::write(&no_item,archive(&missing_item)).unwrap();
+    let checked=run(&exe,&root,&no_item,true,"L","--techcraft-launch-root-check");assert!(checked.status.success(),"base shelf must still start: {:?}",checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_CRAFT_LOCAL_POLICY enabled=0"));
+    let foreign=package.join("SYNTHETIC-ITEM-OUTSIDE-SHELF-ATLAS.jar");let mut foreign_rows=rows.clone();
+    let item_key="assets/minecraft/models/item/chiseled_bookshelf.json";
+    let art=String::from_utf8(foreign_rows[item_key].clone()).unwrap().replace("minecraft:block/qa_empty","minecraft:block/stone");foreign_rows.insert(item_key.into(),art.into_bytes());std::fs::write(&foreign,archive(&foreign_rows)).unwrap();
+    let checked=run(&exe,&root,&foreign,true,"L","--techcraft-launch-root-check");assert!(checked.status.success(),"base shelf must still start: {:?}",checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_CRAFT_LOCAL_POLICY enabled=0"));
+    let no_tags=package.join("SYNTHETIC-NO-TAGS.jar");let mut missing_tags=rows.clone();
+    missing_tags.remove("data/minecraft/tags/item/wooden_slabs.json");std::fs::write(&no_tags,archive(&missing_tags)).unwrap();
+    let checked=run(&exe,&root,&no_tags,true,"L","--techcraft-launch-root-check");assert!(checked.status.success(),"base shelf must still start: {:?}",checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_CRAFT_LOCAL_POLICY enabled=0"));
     let bad=package.join("SYNTHETIC-INCOMPLETE.jar");let mut incomplete=rows;incomplete.remove("assets/minecraft/textures/block/qa_full.png");std::fs::write(&bad,archive(&incomplete)).unwrap();
     let arg="--techcraft-qa-shelf-probe";
     let jar1211=package.join("SYNTHETIC-1.21.1-TEST-ONLY.jar");
     let mut old_rows=fixture("1.21.1");
-    old_rows.insert("data/minecraft/recipe/chiseled_bookshelf.json".into(),br#"{"type":"minecraft:crafting_shaped","pattern":["PPP","SSS","PPP"],"key":{"P":{"tag":"minecraft:planks"},"S":{"tag":"minecraft:wooden_slabs"}},"result":{"id":"minecraft:chiseled_bookshelf","count":1}}"#.to_vec());
+    old_rows.remove("assets/minecraft/items/chiseled_bookshelf.json");
+    old_rows.insert("data/minecraft/recipe/chiseled_bookshelf.json".into(),br#"{"type":"minecraft:crafting_shaped","category":"redstone","pattern":["PPP","SSS","PPP"],"key":{"P":{"tag":"minecraft:planks"},"S":{"tag":"minecraft:wooden_slabs"}},"result":{"id":"minecraft:chiseled_bookshelf","count":1}}"#.to_vec());
     std::fs::write(&jar1211,archive(&old_rows)).unwrap();
     let checked=run(&exe,&root,&jar1211,true,"L","--techcraft-launch-root-check");
     assert!(checked.status.success(),"1.21.1 check failed: {:?}",checked);
     assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_RUNTIME_ROOT_OK"));
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("SHELF_CRAFT_LOCAL_POLICY enabled=1"));
     assert!(String::from_utf8_lossy(&checked.stdout).contains("TECHCRAFT_LAUNCH_ROOT_OK mode=L"));
     assert_eq!(std::fs::read(&path).unwrap(),before);
     let refusal=run(&exe,&root,&bad,true,"L",arg);assert!(!refusal.status.success());assert!(String::from_utf8_lossy(&refusal.stderr).contains("SHELF_RUNTIME_REFUSED"),"{:?}",refusal);
@@ -80,7 +104,7 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     assert_eq!(std::fs::read(&path).unwrap(),before);
     let ok=run(&exe,&root,&jar,true,"L",arg);
     let stdout=String::from_utf8_lossy(&ok.stdout);let stderr=String::from_utf8_lossy(&ok.stderr);
-    assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");
+    assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");assert!(stdout.contains("SHELF_CRAFT_NATIVE_APP_OK"),"{stdout}");assert!(stdout.contains("SHELF_EXACT_LOCAL_ITEM_RENDER_OK"),"{stdout}");assert!(stdout.contains("SHELF_LOOSE_ITEM_NATIVE_OK"),"{stdout}");assert!(stdout.contains("SHELF_LOCAL_RECIPE_DISCOVERY_OK"),"{stdout}");
     assert_ne!(std::fs::read(&path).unwrap(),before);
     println!("{stdout}");
     println!("SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK real_exe=1 local_file=1 synthetic_1_21_1_check=1 synthetic_1_21_8=1 refused_missing_asset=1 absent_flag=1 absent_manifest=1 other_modes_refused=6 standalone_refused=1 untouched_before=1 actual_java_assets=0");
