@@ -186,10 +186,11 @@ impl App{
             let ship=plan.java_frame_probe().ok_or("Navio ausente")?.at;
             let side=Vec3::new(ship.x as f32-target.x,0.,ship.z as f32-target.z);
             let side=if side.length()>0.01{side.normalized()}else{Vec3::new(1.,0.,0.)};
-            let angle=std::f32::consts::FRAC_PI_4;
-            for i in 0..8{
-                let a=angle*i as f32;let(c,s)=(a.cos(),a.sin());
-                let d=Vec3::new(side.x*c-side.z*s,0.,side.x*s+side.z*c);
+            let target_chunk=ChunkPos::from_world(target.x.floor()as i32,target.z.floor()as i32);
+            let land=session.resolver().scenic_land_samples(target_chunk,self.effective_stream_radius()).map_err(|e|format!("{e:?}"))?;
+            let directions=scenic_angle_order(target,side,distance,far,&land);
+            let initial=directions.iter().find(|(i,_,_)|*i==0).map_or(0,|(_,_,score)|*score);
+            for (i,d,score) in directions{
                 let eye=target+d*distance+Vec3::new(0.,(span.y*0.35+6.).clamp(12.,45.),0.);
                 let feet=eye-Vec3::new(0.,1.62,0.);
                 let cell=IVec3::new(feet.x.floor()as i32,feet.y.floor()as i32,feet.z.floor()as i32);
@@ -200,7 +201,10 @@ impl App{
                 for z in a.z..=b.z{for x in a.x..=b.x{
                     session.ensure(&mut self.world,&mut self.endgame,ChunkPos::new(x,z)).map_err(|e|format!("{e:?}"))?;
                 }}
-                if crate::armor_stand::clear_box(&self.world,body){return Ok((feet,target,count,chunks));}
+                if crate::armor_stand::clear_box(&self.world,body){
+                    println!("G50_NATIVE_LANDSCAPE_ANGLE angle={i} score={score} ship_side_score={initial} native_land_samples={} no_fill=1",land.len());
+                    return Ok((feet,target,count,chunks));
+                }
             }
             Err("Nenhum ponto panorâmico desobstruído".into())
         })();
@@ -541,4 +545,44 @@ fn end_city_panorama_actual_app_camera_and_mode(){
     assert!(app.streamer.active_count()<=25+96);
     assert_eq!(app.config.radius,2);assert_eq!(app.effective_stream_radius(),8);
     println!("G50_PANORAMA_CAMERA_APP_OK native_structure_cells={count} body_clear=1 look_target=1 min_radius=8 survival_unchanged=1 unsigned_refused=1");
+}
+
+#[cfg(feature="qa-end-panorama")]
+fn scenic_angle_order(target:Vec3,side:Vec3,distance:f32,far:f32,land:&[[f32;2]])->Vec<(u8,Vec3,u32)>{
+    let mut directions=Vec::with_capacity(8);
+    for i in 0..8u8{
+        let a=std::f32::consts::FRAC_PI_4*f32::from(i);let(co,si)=(a.cos(),a.sin());
+        let d=Vec3::new(side.x*co-side.z*si,0.,side.x*si+side.z*co);
+        let eye=target+d*distance;let mut score=0u32;
+        for &[x,z] in land{
+            let v=Vec3::new(x-eye.x,0.,z-eye.z);let forward=-v.dot(d);let lateral=v.x*d.z-v.z*d.x;
+            if forward>0.&&lateral.abs()<forward&&v.length()<far{
+                score+=if forward>distance{3}else{1};
+            }
+        }
+        directions.push((i,d,score));
+    }
+    // Native terrain farther behind the city is weighted more; ties keep
+    // the ship-side preference. Camera only, never alters generation.
+    directions.sort_unstable_by_key(|&(i,_,score)|(std::cmp::Reverse(score),i));
+    directions
+}
+#[cfg(all(test,feature="qa-end-panorama"))]
+#[test]
+fn g50_native_scenic_angles_prioritize_terrain_without_edits(){
+    use crate::end_city_region_qa::{Placement,Spread};
+    let s=Session::new(42,Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular},
+        std::sync::Arc::new(crate::end_city_scene::region_native_qa::tests::synthetic_catalog())).unwrap();
+    let(_,p)=s.resolver().locate_city(ChunkPos::new(0,0),true).unwrap();
+    let(lo,hi,_)=p.java_scenic_bounds().unwrap();let target=Vec3::new((lo.x+hi.x+1)as f32/2.,(lo.y+hi.y+1)as f32/2.,(lo.z+hi.z+1)as f32/2.);
+    let ship=p.java_frame_probe().unwrap().at;let side=Vec3::new(ship.x as f32-target.x,0.,ship.z as f32-target.z).normalized();
+    let c=ChunkPos::from_world(target.x.floor()as i32,target.z.floor()as i32);
+    let land=s.resolver().scenic_land_samples(c,12).unwrap();
+    let width=((hi.x-lo.x+1)as f32).hypot((hi.z-lo.z+1)as f32);
+    let distance=(width*0.68+(hi.y-lo.y+1)as f32*0.20).clamp(36.,(192.-width*0.5-8.).max(36.).min(192.*0.72));
+    let angles=scenic_angle_order(target,side,distance,192.,&land);
+    let old=angles.iter().find(|(i,_,_)|*i==0).unwrap().2;let new=angles[0].2;
+    assert!(new*100>=old*120,"native terrain framing gain {old}->{new}");
+    assert!(angles.windows(2).all(|w|w[0].2>=w[1].2));assert_eq!(s.resolver().scenic_land_samples(c,12).unwrap(),land);
+    println!("G50_NATIVE_SCENIC_ANGLE_OK best={} old={old} new={new} native_land_samples={} no_fill=1",angles[0].0,land.len());
 }

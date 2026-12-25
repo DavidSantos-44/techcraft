@@ -115,6 +115,26 @@ impl Resolver{
         }
         Err(Error::ReachExceeded)
     }
+    #[cfg(feature="qa-end-panorama")]
+    pub(crate) fn scenic_land_samples(&self,center:ChunkPos,radius:i32)->Result<Vec<[f32;2]>,Error>{
+        if !self.matches_java_seed(self.terrain){return Err(Error::InvalidScope);}
+        let r=radius.clamp(2,12);
+        let terrain=self.java.as_ref().ok_or(Error::InvalidScope)?;
+        let mut out=Vec::new();
+        // Read ordinary native terrain (including small islands), without
+        // installing any chunk, creating structures, or touching player edits.
+        for dz in -r..=r{for dx in -r..=r{
+            let cp=center.offset(dx,dz);
+            let chunk=terrain.generate(cp).ok_or(Error::InvalidScope)?;
+            let(ox,oz)=cp.origin();
+            for z in [2,6,10,14]{for x in [2,6,10,14]{
+                if (0..crate::chunk::WORLD_HEIGHT).rev().any(|y|chunk.get(x,y,z)==crate::block::VOID_STONE){
+                    out.push([(ox+x)as f32,(oz+z)as f32]);
+                }
+            }}
+        }}
+        Ok(out)
+    }
     #[cfg(feature="qa-end-small-islands")]
     pub(crate) fn small_centers(&self,center:ChunkPos)->Result<Vec<IVec3>,Error>{
         self.java.as_ref().and_then(|v|v.small_centers(center)).ok_or(Error::InvalidScope)
@@ -339,4 +359,68 @@ fn end_city_panorama_bounds_real_plan_without_terrain_fill(){
     assert_eq!(actual,count);
     let frame=plan.java_frame_probe().unwrap();assert!(frame.at.x>=lo.x-1&&frame.at.x<=hi.x+1);
     println!("END_CITY_SCENIC_BOUNDS_OK city={},{} native_structure_cells={count} bounds={lo:?}..={hi:?} no_fake_fill=1 ship=1",at.x,at.z);
+}
+
+#[cfg(all(test,feature="qa-end-panorama"))]
+#[test]
+#[ignore="native diagnostic; no terrain changes"]
+fn g50_outer_scenic_native_density_profile(){
+    use crate::{end_city_region_qa::Spread,end_city_scene::session_java_qa::Session,end_chorus_java_qa::state_id as c};
+    let base=42;let placement=Placement{spacing:20,separation:11,salt:17,spread:Spread::Triangular};
+    let session=Session::new(base,placement,Arc::new(super::region_native_qa::tests::synthetic_catalog())).unwrap();
+    let r=session.resolver();
+    let(at,plan)=r.locate_city(ChunkPos::new(0,0),true).unwrap();
+    let(lo,hi,_)=plan.java_scenic_bounds().unwrap();
+    let center=ChunkPos::from_world((lo.x+hi.x)/2,(lo.z+hi.z)/2);
+    let rad=12;let side=(2*rad+1)as usize*4;let mut map=vec![(-1i32,false);side*side];
+    let mut solid=0usize;let mut stems=0usize;let mut flowers=0usize;let mut planted_chunks=0;
+    let mut depth=[0usize;8];let mut max_height=0;
+    for dz in -rad..=rad{for dx in -rad..=rad{
+        let cp=center.offset(dx,dz);
+        let (chunk,_)=r.chunk(cp).unwrap();
+        let mut local=0;
+        for &b in chunk.blocks(){if c::is_stem(b){stems+=1;local+=1;}else if c::is_flower(b){flowers+=1;}}
+        if local>0{planted_chunks+=1;}
+        for z in 0..4{for x in 0..4{
+            let px=x*4+2;let pz=z*4+2;
+            let h=(0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|chunk.get(px,y,pz)==crate::block::VOID_STONE).unwrap_or(-1);
+            let plant=(0..crate::chunk::WORLD_HEIGHT).any(|y|c::registered(chunk.get(px,y,pz)));
+            let mx=(dx+rad)as usize*4+x as usize;let mz=(dz+rad)as usize*4+z as usize;map[mz*side+mx]=(h,plant);
+            if h>=0{solid+=1;max_height=max_height.max(h);depth[(h/24).min(7)as usize]+=1;}
+        }}
+    }}
+    let target=crate::math::Vec3::new((lo.x+hi.x+1)as f32/2.,(lo.y+hi.y+1)as f32/2.,(lo.z+hi.z+1)as f32/2.);
+    let ship=plan.java_frame_probe().unwrap().at;
+    let side_vec=crate::math::Vec3::new(ship.x as f32-target.x,0.,ship.z as f32-target.z).normalized();
+    let width=((hi.x-lo.x+1)as f32).hypot((hi.z-lo.z+1)as f32);
+    let height=(hi.y-lo.y+1)as f32;let far=192.;
+    let distance=(width*0.68+height*0.20).clamp(36.,(far-width*0.5-8.).max(36.).min(far*0.72));
+    let (ox,oz)=center.origin();
+    let mut scores=Vec::new();
+    for i in 0..8{
+        let a=std::f32::consts::FRAC_PI_4*i as f32;let(co,si)=(a.cos(),a.sin());
+        let d=crate::math::Vec3::new(side_vec.x*co-side_vec.z*si,0.,side_vec.x*si+side_vec.z*co);
+        let eye=target+d*distance;
+        let mut land=0;let mut planted=0;let mut distant=0;
+        for z in 0..side{for x in 0..side{
+            let (h,plant)=map[z*side+x];if h<0{continue;}
+            let px=ox-rad*16+x as i32*4+2;let pz=oz-rad*16+z as i32*4+2;
+            let v=crate::math::Vec3::new(px as f32-eye.x,0.,pz as f32-eye.z);
+            let forward=-v.dot(d);let lateral=v.x*d.z-v.z*d.x;
+            if forward>0.&&lateral.abs()<forward&&v.length()<far{land+=1;planted+=usize::from(plant);if forward>distance{distant+=1;}}
+        }}
+        scores.push((i,land,planted,distant));
+    }
+    println!("G50_CAMERA_TERRAIN_ANGLES target={target:?} ship={ship:?} distance={distance:.2} scores={scores:?}");
+    let mut unseen=map.iter().map(|(h,_)|*h>=0).collect::<Vec<_>>();let mut components=Vec::new();
+    for i in 0..unseen.len(){if !unseen[i]{continue;}unseen[i]=false;let mut stack=vec![i];let mut n=0;
+        while let Some(v)=stack.pop(){n+=1;let x=v%side;let z=v/side;for (nx,nz)in [(x as i32-1,z as i32),(x as i32+1,z as i32),(x as i32,z as i32-1),(x as i32,z as i32+1)]{if nx<0||nz<0||nx>=side as i32||nz>=side as i32{continue;}let j=nz as usize*side+nx as usize;if unseen[j]{unseen[j]=false;stack.push(j);}}}
+        components.push(n);
+    }
+    components.sort_unstable_by(|a,b|b.cmp(a));
+    let mut ppm=format!("P6\n{} {}\n255\n",side,side).into_bytes();
+    for &(h,plant) in &map{ppm.extend(if h<0{[9,7,14]}else if plant{[120,75,120]}else{let v=(h*2).clamp(50,190)as u8;[v,v.saturating_add(10),v/2]});}
+    if let Some(path)=std::env::var_os("TECHCRAFT_G50_DENSITY_MAP"){std::fs::write(path,ppm).unwrap();}
+    println!("G50_NATIVE_DENSITY_DIAGNOSTIC city={},{} land={solid}/{} components={} largest={:?} stems={stems} flowers={flowers} planted_chunks={planted_chunks} max_height={max_height} heights={depth:?}",at.x,at.z,side*side,components.len(),&components[..components.len().min(10)]);
+    assert!(solid>0&&solid<side*side&&stems>0&&flowers>0);
 }
