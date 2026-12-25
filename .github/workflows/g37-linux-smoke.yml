@@ -29,7 +29,8 @@ jobs:
           test "$(git diff --name-only 970504cd07c735490256c3d7e0761cc3da42a880 HEAD -- jogo/examples)" = 'jogo/examples/astra_fortaleza.rs'
           test "$(git rev-parse HEAD:jogo/examples/astra_fortaleza.rs)" = '5166e456404b366ceb8aa39459108dc78c8c7264'
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri libasound2-dev
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri libasound2-dev libxkbcommon-x11-dev
+          ldconfig -p | grep -F 'libxkbcommon-x11.so'
       - uses: dtolnay/rust-toolchain@stable
       - name: Compile exact full feature profile and native preparers
         working-directory: jogo
