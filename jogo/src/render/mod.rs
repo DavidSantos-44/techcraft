@@ -16071,12 +16071,14 @@ fn push_dropped_item_bounded(
         static GATE: OnceLock<Mesh> = OnceLock::new();
         static FENCE: OnceLock<Mesh> = OnceLock::new();
         static WALL: OnceLock<Mesh> = OnceLock::new();
+        static END_FRAME: OnceLock<Mesh> = OnceLock::new();
         let fallback = match placed {
             WOOD_STAIRS => Some(&WOOD),
             STONE_STAIRS => Some(&STONE),
             FENCE_GATE_CLOSED => Some(&GATE),
             OAK_FENCE => Some(&FENCE),
             COBBLESTONE_WALL => Some(&WALL),
+            crate::block::FINAL_FRAME => Some(&END_FRAME),
             _ => None,
         };
         if let Some(cache) = fallback {

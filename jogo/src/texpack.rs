@@ -1568,7 +1568,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_END_ROD, "block/end_rod"),
     t!(tex::TILE_MAGENTA_GLASS, "block/magenta_stained_glass"),
     t!(tex::TILE_FINAL_FRAME, "block/end_portal_frame_side"),
-    t2!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye", "block/end_portal_frame_top"),
+    // A textura do encaixe e a do olho são materiais distintos. Um
+    // alias aqui faria o resolvedor JSON escolher a camada do olho
+    // também no topo das molduras vazias.
+    t!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye"),
     t2!(tex::TILE_FINAL_PORTAL, "entity/end_portal", "block/end_portal"),
     t!(tex::TILE_CRYSTAL, "item/end_crystal"),
     t!(tex::TILE_CHORUS_STEM, "block/chorus_plant"),
