@@ -583,6 +583,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("baú do Ender", &["block.minecraft.ender_chest"]),
     ("cabeça de dragão", &["block.minecraft.dragon_head", "block.minecraft.dragon_wall_head"]),
     ("cana-de-acucar", &["block.minecraft.sugar_cane"]),
+    #[cfg(feature="qa-lily-pad")]
+    ("nenufar",&["block.minecraft.lily_pad"]),
     ("bloco de ferro", &["block.minecraft.iron_block"]),
     ("minerio de carvao", &["block.minecraft.coal_ore"]),
     ("minerio de cobre", &["block.minecraft.copper_ore"]),
@@ -3746,6 +3748,8 @@ pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("tronco de acacia", "Tronco de acácia"),
     ("folhas de acacia", "Folhas de acácia"),
     ("cana-de-acucar", "Cana-de-açúcar"),
+    #[cfg(feature="qa-lily-pad")]
+    ("nenufar","Nenúfar"),
 ];
 
 /// Nome próprio de exibição, se tabelado.

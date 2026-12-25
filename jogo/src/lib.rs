@@ -368,3 +368,6 @@ pub mod composter_lifecycle;
 
 #[cfg(feature="qa-composter-hopper-core")]
 pub mod composter_hopper;
+
+#[cfg(feature="qa-lily-pad")]
+pub mod lily_pad;

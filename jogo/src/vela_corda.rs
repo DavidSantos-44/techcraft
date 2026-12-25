@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(crate::texture::TILE_FLOWER_FIRST, (1160+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_CAKE_CANDLE, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
     }
 
     #[test]

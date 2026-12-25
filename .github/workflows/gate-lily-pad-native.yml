@@ -1,0 +1,42 @@
+name: Native lily pad placement, fishing, boat and local art
+on:
+  push:
+    branches: ['dot/qa-lily-pad-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  lily:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: lily-pad-native
+      - name: Actual placement, support, boat, local icon and fishing tests
+        run: |
+          export TECHCRAFT_LILY_PAD_WITNESS="$RUNNER_TEMP/lily-pad-native.dvxl"
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops,qa-lily-pad --lib lily_pad -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops,qa-lily-pad --lib boat -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops,qa-lily-pad --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/lily-atlas.log"
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/lily-base-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/lily-atlas.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/lily-base-atlas.log")
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops --lib lily_pad_old_reader_refuses_actual_native_witness -- --nocapture
+          cargo test --locked --features main-consolidada,qa-common-hopper-drops,qa-lily-pad --lib tabela_de_cubo_totalmente_equivalente_para_todos_os_ids

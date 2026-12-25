@@ -244,6 +244,8 @@ pub const MIXER: BlockId = BlockId(173);
 pub const SAW: BlockId = BlockId(174);
 pub const BELT: BlockId = BlockId(175); // 175..179 direção
 pub const HOPPER: BlockId = BlockId(179);
+#[cfg(feature="qa-lily-pad")]
+pub const LILY_PAD:BlockId=BlockId(3690);
 // Isolated oriented hopper IDs: free in the current main and QA trees.
 // Original 179 remains the exact down-facing legacy block.
 #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -1451,6 +1453,8 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(feature="qa-lily-pad")]
+    if id==LILY_PAD{return vec![(crate::lily_pad::MIN,crate::lily_pad::MAX)];}
     #[cfg(feature="qa-end-chorus-runtime")]
     if let Some(b)=crate::end_chorus_java_qa::state_id::boxes(id){return b;}
 
@@ -2012,6 +2016,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    #[cfg(feature="qa-lily-pad")]
+    if id.0==LILY_PAD.0{return false;}
     #[cfg(feature="qa-end-chorus-runtime")]
     if crate::end_chorus_java_qa::state_id::registered(id){return id.0>=3710+64;}
 
@@ -4219,6 +4225,14 @@ impl BlockRegistry {
             let base=r.defs[door_block(superior,aberta,0).0 as usize];
             r.defs[3630+superior as usize+2*aberta as usize]=BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base};
         }}
+        #[cfg(feature="qa-lily-pad")]
+        {
+            if r.defs.len()<=LILY_PAD.0 as usize{r.defs.resize(LILY_PAD.0 as usize+1,reserved);}
+            assert_eq!(r.defs[LILY_PAD.0 as usize],reserved,"reserved lily pad id collision");
+            r.defs[LILY_PAD.0 as usize]=BlockDef{name:"nenufar",solid:true,opaque:false,breakable:true,
+                colors:[[0.28,0.53,0.16];3],alpha:1.,light_attenuation:1,tiles:[tex::TILE_LILY_PAD;3],
+                hardness:0.,drop:Some((crate::item::ITEM_LILY_PAD,1,1)),..reserved};
+        }
         #[cfg(feature="qa-end-chorus-runtime")]
         {
             use crate::end_chorus_java_qa::state_id as c;

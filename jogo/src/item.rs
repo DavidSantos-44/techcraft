@@ -40,6 +40,8 @@ impl ItemId {
 }
 
 // Itens de bloco (mesmo número do bloco).
+#[cfg(feature="qa-lily-pad")]
+pub const ITEM_LILY_PAD:ItemId=ItemId(crate::block::LILY_PAD.0);
 pub const ITEM_GRASS: ItemId = ItemId(GRASS.0);
 pub const ITEM_DIRT: ItemId = ItemId(DIRT.0);
 pub const ITEM_STONE: ItemId = ItemId(STONE.0);
@@ -773,6 +775,8 @@ impl ItemRegistry {
         ] {
             add(ItemDef { places: Some(places), ..block_item(id, name, color, tile) });
         }
+        #[cfg(feature="qa-lily-pad")]
+        add(block_item(ITEM_LILY_PAD,"nenufar",[0.28,0.53,0.16],tex::TILE_LILY_PAD));
         add(block_item(ITEM_GRASS, "bloco de grama", [0.36, 0.72, 0.25], tex::TILE_GRASS_SIDE));
         add(block_item(ITEM_DIRT, "terra", [0.55, 0.38, 0.22], tex::TILE_DIRT));
         add(block_item(ITEM_STONE, "pedra", [0.52, 0.52, 0.55], tex::TILE_STONE));
