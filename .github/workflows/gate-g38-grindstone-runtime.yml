@@ -1,0 +1,41 @@
+name: G38 authenticated grindstone runtime
+on:
+  push:
+    branches: ['dot/qa-g38-grindstone-runtime']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      FEATURES: render,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-grindstone-runtime
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install stable --profile minimal
+      - name: Core and actual App tests
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --features "$FEATURES" grindstone -- --nocapture
+      - name: Build non-test executable and disposable stage
+        working-directory: jogo
+        run: cargo +stable build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_grindstone_scene
+      - name: Actual process isolation and native save
+        run: |
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          python qa-trabalho/integracao/grindstone_g38_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_grindstone_scene$ext"

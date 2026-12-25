@@ -21,7 +21,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,mesh_bitset:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,mesh_bitset:bool,grindstone_room:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -133,7 +133,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>,grindstone_room:bool}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -206,13 +206,16 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             &&hash.as_str().is_some_and(|v|hex(v,64))=>Some(hash.as_str().unwrap().to_ascii_lowercase()),
         _=>return Err(Error::Manifest),
     };
+    let grindstone_room=match json.get("qa_grindstone_room"){
+        None=>false,Some(v)if version>=38&&v.as_bool()==Some(true)=>true,_=>return Err(Error::Manifest),
+    };
     let stonecutter_exe=match json.get("sha256_stonecutter"){
         None=>None,
         Some(v)=>{let raw=v.as_str().ok_or(Error::Manifest)?;
             if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe})
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe,grindstone_room})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -342,6 +345,27 @@ fn trial_visual_scene_scope(root:&Path,manifest_sha:&str)->Result<(),Error>{
     // static assembly manifest is pinned here; native owner checks the world.
     Ok(())
 }
+fn grindstone_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-grindstone-root.txt",b"TECHCRAFT QA GRINDSTONE ROOT 1\n".as_slice()),
+        ("mundos/qa-rebolo/qa-grindstone-world.txt",b"TECHCRAFT QA GRINDSTONE ROOM 1\nseed=93031\n".as_slice())]{
+        if read(&root.join(name),128)?!=expected{return Err(Error::Marker);}
+    }
+    let scene=root.join("mundos/qa-rebolo");real(&scene,true)?;
+    for f in ["meta.cfg","mundo.dvxl","LEIA-TESTE.txt"]{real(&scene.join(f),false)?;}
+    Ok(())
+}
+#[cfg(feature="qa-grindstone-runtime")]
+pub(crate) fn authenticated_grindstone_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.grindstone_room&&b.stonecutter_jar.is_none()).map(Binding::root)
+}
+#[cfg(feature="qa-grindstone-runtime")]
+pub(crate) fn grindstone_room_matches(path:&Path)->bool{
+    let Some(root)=authenticated_grindstone_root()else{return false;};
+    grindstone_scene_scope(root).is_ok()&&real(path,false).is_ok()
+        &&path.file_name().and_then(|n|n.to_str())==Some("mundo.dvxl")
+        &&path.parent().and_then(|p|canonical(p).ok()).as_ref()==Some(&root.join("mundos/qa-rebolo"))
+}
 fn stonecutter_scope(env:&Env,root:&Path)->bool{
     if !cfg!(feature="qa-stonecutter-runtime")||!env.value(STC_FLAG,"1")||!same_path(env,STC_ROOT,root){return false;}
     for (name,expected) in [("qa-stonecutter-root.txt","TECHCRAFT STONECUTTER QA RUNTIME 1\n"),
@@ -434,7 +458,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,mesh_bitset:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,mesh_bitset:false,grindstone_room:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -507,6 +531,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             if m.omen_app {omen_scene_scope(&root)?;}
         }
     }
+    let grindstone_room=mode=="T"&&!stonecutter&&m.grindstone_room;
+    if grindstone_room{
+        if !cfg!(feature="qa-grindstone-runtime"){return Err(Error::Flags);}
+        grindstone_scene_scope(&root)?;
+    }
     if stonecutter{stonecutter_flags(env,&root)?;}else{flags(env,mode,&root)?;}
     if matches!(mode,"M-A"|"M-B"){mesh_identity(&root,m.hash_for_mode(mode),env)?;}
     let mesh_bitset=mode=="M-B"&&mesh_bitset_scope(env,&root);
@@ -519,7 +548,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let rod_room=wants_astra&&m.rod_room&&cfg!(feature="qa-rod-runtime-room");
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
     let trial_visual14=wants_astra&&m.trial_visual_sha.is_some()&&cfg!(feature="qa-trial-vault-origin");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,mesh_bitset})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,mesh_bitset,grindstone_room})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -674,7 +703,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None,grindstone_room:false};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1040,4 +1069,19 @@ fn geral33_promovido_mesmo_exe_n_e_t(){
     e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
     assert!(select(&exe,&nr,&Env(e)).is_err());
     println!("GERAL33_PROMOVIDO_OK N=1 T=1 standalone=1 legado32_recusa_N=1");
+}
+
+#[test]
+fn grindstone_g38_optional_capability(){
+    let tmp=std::env::temp_dir().join(format!("tc-grindstone-g38-cap-{}",std::process::id()));
+    fs::create_dir(&tmp).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(tmp.clone());let root=tmp.canonicalize().unwrap();
+    let n="a".repeat(64);let src="b".repeat(40);
+    let write=|v:u16,extra:&str|fs::write(root.join("previa-manifesto.json"),format!(r#"{{"tipo":"previa-geral-{v}","fonte":"{src}","sha256":"{n}"{extra}}}"#)).unwrap();
+    for(v,extra)in [(37,",\"qa_grindstone_room\":true"),(38,",\"qa_grindstone_room\":false"),(38,",\"qa_grindstone_room\":\"true\"")]{write(v,extra);assert!(manifest(&root).is_err());}
+    write(38,"");assert!(!manifest(&root).unwrap().grindstone_room);
+    write(38,",\"qa_grindstone_room\":true");assert!(manifest(&root).unwrap().grindstone_room);
+    assert!(grindstone_scene_scope(&root).is_err());
+    println!("GRINDSTONE_G38_CAP_OK invalid_manifest=3 optional_off=1 valid=1 missing_room=1");
 }

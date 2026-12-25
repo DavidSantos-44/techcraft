@@ -98,6 +98,10 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-grindstone-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-qa-grindstone-probe"{
+        if let Err(e)=jogo_voxel::render::grindstone_process_probe(){eprintln!("GRINDSTONE_RUNTIME_REFUSED {e}");std::process::exit(1);}return;
+    }
     if check{
         let cwd=std::env::current_dir().expect("cwd verificado");
         if cwd.canonicalize().ok()!=binding.root().canonicalize().ok(){

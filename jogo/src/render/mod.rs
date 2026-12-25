@@ -2491,11 +2491,11 @@ struct App {
     stonecutter_qa:Option<stonecutter_qa_ui::Session>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
-    #[cfg(all(test,feature="qa-grindstone-app"))]
+    #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
     grindstone_qa:Option<grindstone_qa::Session>,
     #[cfg(all(test,feature="qa-grindstone-app"))]
     grindstone_trial:bool,
-    #[cfg(all(test,feature="qa-grindstone-app"))]
+    #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
     grindstone_rng:crate::grindstone::MenuRng,
     /// Mesa de ferraria aberta + entradas da sessão (transitórias:
     /// fechar devolve ao inventário, como no clássico).
@@ -2855,11 +2855,11 @@ impl App {
             stonecutter_qa:None,
             enchant_open: None,
             anvil_open: None,
-            #[cfg(all(test,feature="qa-grindstone-app"))]
+            #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
             grindstone_qa:None,
             #[cfg(all(test,feature="qa-grindstone-app"))]
             grindstone_trial:false,
-            #[cfg(all(test,feature="qa-grindstone-app"))]
+            #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
             grindstone_rng:crate::grindstone::MenuRng::new(SEED^0x4752494e44),
             smithing_open: None,
             smithing: Default::default(),
@@ -5266,7 +5266,7 @@ impl App {
                 self.close_ui();
             }
         }
-        #[cfg(all(test,feature="qa-grindstone-app"))]
+        #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if hit.id==crate::block::GRINDSTONE&&self.grindstone_qa.as_ref().is_some_and(|s|s.at==hit.block){self.close_ui();}
         // Mesa de encantamento/bigorna quebradas dropam o conteúdo.
         if hit.id == ENCHANTING_TABLE {
@@ -7048,8 +7048,8 @@ impl App {
                     self.open_enchant(hit.block);
                     return;
                 }
-                #[cfg(all(test,feature="qa-grindstone-app"))]
-                if hit.id==crate::block::GRINDSTONE&&self.grindstone_trial{self.open_grindstone_qa(hit.block);return;}
+                #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
+                if hit.id==crate::block::GRINDSTONE&&self.grindstone_scope(hit.block){self.open_grindstone_qa(hit.block);return;}
                 if is_anvil(hit.id) {
                     self.open_anvil(hit.block);
                     return;
@@ -8781,7 +8781,7 @@ impl App {
             return;
         }
         self.ui_open = false;
-        #[cfg(all(test,feature="qa-grindstone-app"))]
+        #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if let Some(mut session)=self.grindstone_qa.take(){
             for stack in session.station.take_inputs().into_iter().flatten(){
                 if let Some(left)=self.survival.inventory.add(stack,&self.items){self.drop_stack(left,0.);}
@@ -9003,7 +9003,7 @@ impl App {
     }
 
     fn drop_key(&mut self) {
-        #[cfg(all(test,feature="qa-grindstone-app"))]
+        #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
@@ -9899,7 +9899,7 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
-        #[cfg(all(test,feature="qa-grindstone-app"))]
+        #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
         if self.stonecutter_qa.is_some(){self.stonecutter_qa_click(right_button);return;}
@@ -10097,6 +10097,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(feature="qa-grindstone-runtime")]
+        if self.grindstone_qa_open(){self.close_ui();}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active(){return;}
         if self.shulker_session.is_some() { return; }
@@ -12535,6 +12537,8 @@ impl App {
             self.tick_phantom_qa(dt);
         }
         if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
+        #[cfg(feature="qa-grindstone-runtime")]
+        if self.grindstone_qa.as_ref().is_some_and(|s|!self.grindstone_station_reachable(s.at)){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -26628,6 +26632,8 @@ pub use rod_runtime_room_app::rod_room_process_probe;
 
 #[cfg(feature="qa-trial-vault-origin")] pub use omen_app_qa::trial_visual_process_probe;
 mod grindstone_qa;
+#[cfg(feature="qa-grindstone-runtime")]
+pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
 
 #[cfg(feature="qa-masmorra")] mod masmorra;
 #[cfg(feature="qa-tridente")] mod tridente;

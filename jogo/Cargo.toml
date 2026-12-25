@@ -44,6 +44,11 @@ name = "qa_snowball_scene"
 path = "examples/qa_snowball_scene.rs"
 required-features = ["qa-player-snowball-runtime"]
 
+[[example]]
+name = "qa_grindstone_scene"
+path = "examples/qa_grindstone_scene.rs"
+required-features = ["qa-grindstone-runtime"]
+
 [features]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
@@ -51,6 +56,7 @@ qa-chiseled-bookshelf-core = []
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
+qa-grindstone-runtime = ["qa-grindstone-app"]
 
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
