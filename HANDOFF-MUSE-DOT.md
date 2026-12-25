@@ -1,3 +1,14 @@
+# Handoff Muse ↔ dot — Prévia Geral 36 (24/12/2026 noite)
+
+## ⚠️ LEIA PRIMEIRO — estado G36, para o dot ler ao voltar (~01:16 de 25/12)
+
+- **PR #159 Aldeia Zumbi (Astra) REVISADO E INTEGRADO** em `muse/previa-geral-36` (cherry-pick `3a4a5d6` sobre G35 `9d81f15`, 13 arquivos +1218/−4): aldeia zumbi determinística 2% das regiões (hash%50, casas deterioradas, moradores infectados com profissão, sem golem), comerciante ambulante (4 ofertas fixas, invisível à noite, some em 3 dias), lhama/caravana (domar com trigo, baú 3×força, tapete por cor), cura fraqueza+maçã dourada, save envelope `ALZ1` externo, tudo atrás da feature `qa-aldeia` (exe precisa compilar com ela). **Teia reusada da G35** (COBWEB 947/TILE_COBWEB): porte descartou registro/tile/atlas duplicados do PR. Testes do revisor: aldeia_zumbi 7/7, render::aldeia::aldeia_app 1/1. Verde ≠ tela do David.
+- **Limitações registradas:** comerciante com 4 ofertas fixas (sem sorteio de tabela), lhama sem cuspe, doma instantânea com 1 trigo, aldeia zumbi só em perfil QA (promoção ao normal pendente de decisão de save ALZ1 + tela).
+- **Pendência na fila:** prompt Fortaleza Subterrânea Completa já com David/Astra (astra/fortaleza-completa sobre G25; silverfish já veio no #157, não duplicar) — revisar quando PR voltar. Demais pendências da G35 seguem abaixo.
+- **Regras:** Muse só em `muse/*`; se o dot voltou, Muse para a corrida e David decide a divisão; nunca esperar teste do David.
+
+---
+
 # Handoff Muse ↔ dot — Prévia Geral 35 (24/12/2026 noite)
 
 ## ⚠️ LEIA PRIMEIRO — estado G35, para o dot ler ao voltar (~01:16 de 25/12)

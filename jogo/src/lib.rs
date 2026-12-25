@@ -279,3 +279,5 @@ pub mod chiseled_bookshelf;
 pub mod grindstone;
 #[cfg(feature="qa-masmorra")] pub mod masmorra;
 #[cfg(feature="qa-tridente")] pub mod tridente;
+#[cfg(feature="qa-aldeia")]
+pub mod aldeia_zumbi;

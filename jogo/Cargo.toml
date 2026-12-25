@@ -94,6 +94,7 @@ qa-cidade-ancestral = []
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []
+qa-aldeia = []
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
@@ -240,3 +241,7 @@ required-features = ["qa-stonecutter-runtime"]
 [[example]]
 name = "astra_masmorra"
 required-features = ["qa-masmorra"]
+
+[[example]]
+name = "astra_aldeia"
+required-features = ["qa-aldeia"]

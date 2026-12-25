@@ -1,0 +1,289 @@
+//! Visitas e caravanas da prévia. A lista local é limitada, inclusive no disco.
+use crate::{
+    block::{BlockId, AIR},
+    dye_palette::DyeColor,
+    item::*,
+    math::{IVec3, Vec3},
+    mobs::{Mob, MobKind},
+    village::{offer, TradeOffer},
+    world::World,
+};
+/// Teia da mina abandonada ja existe na G35 (COBWEB=947,
+/// TILE_COBWEB, texpack block/cobweb): o porte reusa, sem camada
+/// extra de atlas nem registro duplicado (decisao Geral 36).
+pub const TEIA: BlockId = crate::block::COBWEB;
+pub fn tile() -> u16 {
+    crate::texture::TILE_COBWEB
+}
+pub fn infectar(m: &mut Mob) {
+    m.kind = MobKind::Zombie;
+}
+pub fn curar(m: &mut Mob, i: &mut Inventory) -> bool {
+    if m.kind != MobKind::Zombie
+        || m.villager.is_none()
+        || m.health <= 0.
+        || m.effects
+            .amplifier(crate::alchemy::EffectKind::Weakness)
+            .is_none()
+        || i.held().map(|s| s.item) != Some(ITEM_GOLDEN_APPLE)
+        || !i.consume_from(i.selected, 1)
+    {
+        return false;
+    }
+    let mut novo = Mob::new(MobKind::Villager, m.pos, m.id);
+    novo.id = m.id;
+    novo.villager = m.villager;
+    novo.home_center = m.home_center;
+    *m = novo;
+    true
+}
+pub const MAX: usize = 12;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lhama {
+    pub pos: Vec3,
+    pub forca: u8,
+    pub vida: f32,
+    pub domada: bool,
+    pub cor: Option<DyeColor>,
+    pub bau: bool,
+    pub carga: Vec<ItemStack>,
+    pub yaw: f32,
+}
+impl Lhama {
+    pub fn nova(pos: Vec3, forca: u8) -> Self {
+        Self {
+            pos,
+            forca: forca.clamp(1, 5),
+            vida: 22.,
+            domada: false,
+            cor: None,
+            bau: false,
+            carga: vec![],
+            yaw: 0.,
+        }
+    }
+    pub fn capacidade(&self) -> usize {
+        if self.bau {
+            3 * self.forca as usize
+        } else {
+            0
+        }
+    }
+    pub fn usar(&mut self, i: &mut Inventory, r: &ItemRegistry) {
+        let Some(s) = i.held() else {
+            if let Some(&c) = self.carga.last() {
+                if i.room_for(&c, r) >= c.count {
+                    i.add(c, r);
+                    self.carga.pop();
+                }
+            }
+            return;
+        };
+        if !self.domada {
+            if s.item == ITEM_WHEAT && i.consume_from(i.selected, 1) {
+                self.domada = true
+            }
+            return;
+        }
+        if !self.bau && s.item == ITEM_CHEST {
+            self.bau = i.consume_from(i.selected, 1);
+            return;
+        }
+        if let Some(c) = DyeColor::from_wool(s.item) {
+            if self.cor.is_none() && i.consume_from(i.selected, 1) {
+                self.cor = Some(c)
+            }
+            return;
+        }
+        if self.carga.len() < self.capacidade()
+            && s.hive_payload.is_none()
+            && s.shulker_box.is_none()
+            && s.fish_bucket_health.is_none()
+        {
+            self.carga.push(s);
+            i.slots[i.selected] = None;
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comerciante {
+    pub pos: Vec3,
+    pub restante: f32,
+    pub invisivel: bool,
+    pub usos: [u8; 4],
+    pub indice: u8,
+    pub gole: f32,
+    pub cor: DyeColor,
+}
+impl Comerciante {
+    pub fn ofertas(&self) -> [TradeOffer; 4] {
+        [
+            offer(1, ITEM_EMERALD, 3, ITEM_SAPLING, 1, 5, 0),
+            offer(1, ITEM_EMERALD, 1, self.cor.dye(), 3, 8, 0),
+            offer(1, ITEM_EMERALD, 2, ITEM_CACTUS, 1, 4, 0),
+            offer(1, ITEM_EMERALD, 2, ITEM_ICE, 2, 3, 0),
+        ]
+    }
+    pub fn usar(&mut self, i: &mut Inventory, r: &ItemRegistry) -> bool {
+        if self.invisivel {
+            return false;
+        }
+        if i.held().is_none() {
+            self.indice = (self.indice + 1) % 4;
+            return false;
+        }
+        let k = self.indice as usize;
+        let o = self.ofertas()[k];
+        if i.held().unwrap().item != ITEM_EMERALD || self.usos[k] >= o.max_uses {
+            return false;
+        }
+        let mut inv = i.clone();
+        if !inv.remove_plain_item(o.cost_item, o.cost_count.into())
+            || inv
+                .add(ItemStack::new(r, o.result_item, o.result_count), r)
+                .is_some()
+        {
+            return false;
+        }
+        *i = inv;
+        self.usos[k] += 1;
+        true
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Estado {
+    pub espera: f32,
+    pub visita: Option<Comerciante>,
+    pub lhamas: Vec<Lhama>,
+    pub lider: Option<usize>,
+    pub rodada: u32,
+}
+impl Default for Estado {
+    fn default() -> Self {
+        Self {
+            espera: 0.5,
+            visita: None,
+            lhamas: vec![],
+            lider: None,
+            rodada: 0,
+        }
+    }
+}
+fn apoio(w: &World, x: i32, z: i32, y: i32) -> Option<Vec3> {
+    for h in [y, y + 1, y - 1] {
+        let p = IVec3::new(x, h, z);
+        if w.is_resident(p)
+            && w.is_solid(IVec3::new(x, h - 1, z))
+            && w.get_block(p) == AIR
+            && w.get_block(IVec3::new(x, h + 1, z)) == AIR
+        {
+            return Some(Vec3::new(x as f32 + 0.5, h as f32, z as f32 + 0.5));
+        }
+    }
+    None
+}
+impl Estado {
+    pub fn chegar(&mut self, pos: Vec3, seed: u64) -> bool {
+        if self.visita.is_some() || self.lhamas.len() + 2 > MAX {
+            return false;
+        }
+        let h = seed
+            .wrapping_add(self.rodada as u64)
+            .wrapping_mul(0x9e3779b97f4a7c15);
+        self.rodada = self.rodada.wrapping_add(1);
+        self.visita = Some(Comerciante {
+            pos,
+            restante: 3.,
+            invisivel: false,
+            usos: [0; 4],
+            indice: 0,
+            gole: 0.,
+            cor: DyeColor::ALL[(h >> 60) as usize],
+        });
+        for (k, x) in [-2., 2.].into_iter().enumerate() {
+            self.lhamas.push(Lhama::nova(
+                pos + Vec3::new(x, 0., 0.),
+                1 + ((h >> (8 * k)) % 5) as u8,
+            ))
+        }
+        true
+    }
+    pub fn ciclo(&mut self, w: &World, p: Vec3, dias: f32, noite: bool) -> Option<Bebida> {
+        if let Some(v) = &mut self.visita {
+            v.restante -= dias;
+            v.gole = (v.gole - dias * 600.).max(0.);
+            if v.restante <= 0. {
+                self.visita = None;
+                self.lhamas.retain(|l| l.domada);
+                self.lider = None;
+                self.espera = 1.;
+            } else if v.invisivel != noite {
+                v.invisivel = noite;
+                v.gole = 1.2;
+                return Some(if noite {
+                    Bebida::Invisibilidade
+                } else {
+                    Bebida::Leite
+                });
+            }
+        } else {
+            self.espera -= dias;
+            if self.espera <= 0. {
+                self.espera = 0.025;
+                let b = p.block_pos();
+                for (dx, dz) in [(12, 0), (-12, 0), (0, 12), (0, -12)] {
+                    let (x, z) = (b.x + dx, b.z + dz);
+                    let y = w.surface_height(x, z) + 1;
+                    if (y - b.y).abs() > 5
+                        || ![-2, 2]
+                            .iter()
+                            .all(|d| apoio(w, x + d, z, y).is_some_and(|q| q.y == y as f32))
+                    {
+                        continue;
+                    }
+                    if let Some(q) = apoio(w, x, z, y) {
+                        if self.chegar(q, w.seed) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+    pub fn caravana(&mut self, w: &World, p: Vec3, dt: f32) {
+        let Some(k) = self.lider else { return };
+        let mut alvo = p;
+        for j in 0..self.lhamas.len() {
+            let n = (k + j) % self.lhamas.len();
+            let l = &mut self.lhamas[n];
+            if !l.domada {
+                continue;
+            }
+            let mut d = alvo - l.pos;
+            d.y = 0.;
+            let dist = d.length();
+            if dist > 16. {
+                if j == 0 {
+                    self.lider = None;
+                    return;
+                }
+                continue;
+            }
+            if dist > 1.9 {
+                let q = l.pos + d.normalized() * (dt * 4.).min(dist - 1.9);
+                let b = q.block_pos();
+                if let Some(s) = apoio(w, b.x, b.z, b.y) {
+                    l.pos = Vec3::new(q.x, s.y, q.z);
+                    l.yaw = d.x.atan2(d.z);
+                }
+            }
+            alvo = l.pos;
+        }
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum Bebida {
+    Invisibilidade,
+    Leite,
+}

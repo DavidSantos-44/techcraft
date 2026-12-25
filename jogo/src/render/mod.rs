@@ -5060,6 +5060,7 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature="qa-masmorra")]
         if self.golpe_prata(eye,dir){return;}
+        #[cfg(feature="qa-aldeia")] if self.golpe_aldeia(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -5950,6 +5951,7 @@ impl App {
         }
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        #[cfg(feature="qa-aldeia")] if self.usar_aldeia(eye,dir,initial_click){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         // Chifre de cabra: toca o chamado (recarga de 7 s).
@@ -13111,6 +13113,7 @@ impl App {
         self.tick_masmorra(dt,targetable);
         #[cfg(feature="qa-tridente")]
         self.tick_tridente(dt);
+        #[cfg(feature="qa-aldeia")] self.tick_aldeia(dt);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -15091,7 +15094,7 @@ impl App {
         }
         for mob in &self.mobs {
             // Aldeão/golem longe congela e não desenha (orçamento).
-            if mob.kind.is_village_mob()
+            if (mob.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && mob.villager.is_some()))
                 && (mob.pos - self.player.pos).length() > 80.0
             {
                 continue;
@@ -15286,6 +15289,7 @@ impl App {
         self.modelo_masmorra(&mut out,time);
         #[cfg(feature="qa-tridente")]
         self.modelo_tridente(&mut out,time);
+        #[cfg(feature="qa-aldeia")] self.desenhar_aldeia(&mut out);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {
@@ -17636,6 +17640,7 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
+                    #[cfg(feature="qa-aldeia")] if self.screen==ShellScreen::Playing&&!self.ui_open{if let Some(t)=self.dica_aldeia(){crate::hud::push_text_centered_fitted(&mut hud,&t,0.,0.92,0.017,1.8,aspect,[1.;4]);}}
                     // Efeitos ativos no HUD (detalhes no inventário Java) e
                     // barra do gole em andamento.
                     if self.screen == ShellScreen::Playing && !self.ui_open {
@@ -26560,3 +26565,5 @@ mod grindstone_qa;
 
 #[cfg(feature="qa-masmorra")] mod masmorra;
 #[cfg(feature="qa-tridente")] mod tridente;
+
+#[cfg(feature="qa-aldeia")] mod aldeia;

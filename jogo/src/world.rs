@@ -84,6 +84,7 @@ pub struct World {
     pub cidade: crate::cidade_ancestral::Estado,
     #[cfg(feature="qa-masmorra")] pub masmorra:crate::masmorra::Estado,
     #[cfg(feature="qa-tridente")] pub tridente:crate::tridente::Estado,
+    #[cfg(feature="qa-aldeia")] pub aldeia:crate::aldeia_zumbi::Estado,
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
     /// Qual dimensão este mundo é (principal ou infernal).
@@ -178,6 +179,7 @@ impl World {
             seed: dimension.seed_for(base_seed),
             cerco: Default::default(),
             condutores: Default::default(),
+            #[cfg(feature="qa-aldeia")] aldeia:Default::default(),
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,

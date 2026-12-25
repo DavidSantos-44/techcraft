@@ -371,7 +371,9 @@ mod cidade;
 mod masmorra;
 #[cfg(feature="qa-tridente")]
 mod tridente;
+#[cfg(feature="qa-aldeia")] mod aldeia;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
     if version == camaras::VERSION { return true; }
@@ -1243,6 +1245,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-masmorra")] let out=masmorra::gravar(out,world,others);
     // Tridente QA (TRI1) por fora da masmorra (porte PR #158).
     #[cfg(feature="qa-tridente")] let out=tridente::gravar(out,world,player,extras,others);
+    // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
+    // a leitura desembrulha primeiro e recorre na cadeia G35.
+    #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3192,7 +3197,7 @@ for (pos, conduit) in conduit_list {
     }
     let mut mobs: Vec<&Mob> = village_mobs
         .iter()
-        .filter(|m| m.kind.is_village_mob() && m.health > 0.0)
+        .filter(|m| (m.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && m.kind==MobKind::Zombie && m.villager.is_some())) && m.health > 0.0)
         .collect();
     mobs.sort_by_key(|m| m.id);
     out.extend_from_slice(&(mobs.len() as u32).to_le_bytes());
@@ -3216,7 +3221,7 @@ for (pos, conduit) in conduit_list {
             }
             None => out.push(0),
         }
-        if mob.kind == MobKind::Villager {
+        if mob.kind != MobKind::Golem {
             let data = mob.villager.unwrap_or(VillagerData::new(
                 None,
                 IVec3::new(0, 0, 0),
@@ -3661,6 +3666,11 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
+    // PR #159); ler() desembrulha e recorre em game_from_bytes,
+    // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
+    #[cfg(feature="qa-aldeia")]
+    if save_version_of(data)==Some(aldeia::VERSAO){return aldeia::ler(data);}
     // Tridente QA (TRI1) e o envelope mais externo; sem a
     // feature a versao cai na cadeia comum e e recusada.
     #[cfg(feature="qa-tridente")]
@@ -5947,6 +5957,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
     if crate::block::qa_redstone_block_enabled()&&save_version_of(bytes)==Some(redstone_block_profile::VERSION){validate_save_bytes(bytes)?;}

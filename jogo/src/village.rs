@@ -444,7 +444,7 @@ pub struct TradeOffer {
     pub xp: u32,
 }
 
-const fn offer(
+pub(crate) const fn offer(
     level: u8,
     cost_item: ItemId,
     cost_count: u8,
@@ -974,6 +974,10 @@ fn fenced_area(
     gate
 }
 
+#[cfg(feature="qa-aldeia")] pub fn aldeia_zumbi(seed:u64,region:(i32,i32))->bool{
+    hash_region(seed,region,0xa15e_77da)%50==0
+}
+
 fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> VillagePlan {
     let mut b = PlanBuilder { seed, placements: Vec::new() };
     let style = VillageStyle::from_biome(biome_at(seed, cx, cz));
@@ -1238,6 +1242,19 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
         }
     }
     placements.reverse();
+    #[cfg(feature="qa-aldeia")]
+    if aldeia_zumbi(seed,region){
+        for (p,id) in &mut placements {
+            let h=hash_region(seed,(p.x,p.z),p.y as u64);
+            *id=match *id {
+                GLASS if h%3==0=>crate::aldeia_zumbi::TEIA,
+                GLASS|TORCH|LANTERN|LANTERN_HANGING=>crate::block::AIR,
+                b if crate::block::door_info(b).is_some()=>crate::block::AIR,
+                crate::block::COBBLESTONE if h%2==0=>crate::block::MOSSY_COBBLESTONE,
+                b=>b,
+            };
+        }
+    }
 
     VillagePlan {
         region,
@@ -1667,9 +1684,12 @@ pub fn activate_villages_with_chest_events(
                     plan.center,
                 ));
                 mob.home_center = Some(plan.center);
+                #[cfg(feature="qa-aldeia")]
+                if aldeia_zumbi(seed,region){crate::aldeia_zumbi::infectar(&mut mob);}
                 mobs.push(mob);
                 report.villagers_spawned += 1;
             }
+            #[cfg(feature="qa-aldeia")] if aldeia_zumbi(seed,region){continue;}
             // Vila de arenito (deserto) tem um camelo na praça,
             // como no clássico; ele persiste pelo curral (FAR5).
             if plan.style == VillageStyle::Arenito {

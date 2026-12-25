@@ -1,0 +1,232 @@
+#![cfg(feature = "qa-aldeia")]
+use jogo_voxel::{
+    alchemy::EffectKind, aldeia_zumbi::*, block::*, chunk::*, item::*, math::Vec3, mobs::MobKind,
+    save::*, village::*, world::World,
+};
+use std::collections::HashMap;
+fn vila() -> (u64, VillagePlan) {
+    (1..100000)
+        .filter(|&s| aldeia_zumbi(s, (0, 0)))
+        .find_map(|s| village_plan(s, (0, 0)).map(|v| (s, v)))
+        .unwrap()
+}
+fn piso() -> World {
+    let mut w = World::new(1);
+    let mut ch = Chunk::new(ChunkPos::new(0, 0));
+    for x in 0..16 {
+        for z in 0..16 {
+            ch.set(x, 100, z, STONE)
+        }
+    }
+    w.insert_chunk(ch);
+    w
+}
+#[test]
+fn determinismo() {
+    let (s, v) = vila();
+    println!("seed={s}");
+    assert_eq!(v.placements, village_plan(s, (0, 0)).unwrap().placements);
+    assert!(v.placements.iter().any(|p| p.1 == TEIA));
+    assert!(v.placements.iter().all(
+        |p| !matches!(p.1, GLASS | TORCH | LANTERN | LANTERN_HANGING) && door_info(p.1).is_none()
+    ));
+    let n = (0..10000).filter(|&s| aldeia_zumbi(s, (0, 0))).count();
+    assert!((120..280).contains(&n));
+}
+#[test]
+fn moradores_e_cura() {
+    let (s, v) = vila();
+    let mut w = World::new(s);
+    for h in &v.houses {
+        w.insert_chunk(Chunk::new(ChunkPos::from_world(h.center.x, h.center.z)))
+    }
+    w.insert_chunk(Chunk::new(ChunkPos::from_world(v.center.x, v.center.z)));
+    let mut state = VillageState::default();
+    let mut mobs = vec![];
+    let mut chests = HashMap::new();
+    let r = ItemRegistry::new();
+    for _ in 0..2 {
+        activate_villages(
+            s,
+            &w,
+            &mut state,
+            &mut mobs,
+            &mut chests,
+            v.houses[0].spawn,
+            &r,
+        );
+    }
+    assert_eq!(mobs.len(), v.houses.len());
+    assert!(mobs
+        .iter()
+        .all(|m| m.kind == MobKind::Zombie && m.villager.unwrap().profession.is_some()));
+    let m = &mut mobs[0];
+    let id = m.id;
+    let oficio = m.villager.unwrap().profession;
+    let mut i = Inventory::new();
+    i.slots[0] = Some(ItemStack::new(&r, ITEM_GOLDEN_APPLE, 1));
+    assert!(!curar(m, &mut i));
+    m.effects.apply(EffectKind::Weakness, 0, 30.);
+    assert!(curar(m, &mut i));
+    assert!(i.held().is_none());
+    assert_eq!(m.id, id);
+    let b = game_to_bytes_extras(
+        &w,
+        None,
+        &SaveExtras {
+            furnaces: &HashMap::new(),
+            chests: &chests,
+            button_timers: &HashMap::new(),
+            enchanting: &HashMap::new(),
+            anvils: &HashMap::new(),
+            tech: None,
+            village: Some(VillageSave {
+                state: &state,
+                mobs: &mobs,
+            }),
+            endgame: None,
+            structures: None,
+            brewing: None,
+            wither: None,
+            beacons: None,
+        },
+    );
+    let j = game_from_bytes(&b).unwrap();
+    assert_eq!(j.village_state, state);
+    assert_eq!(j.village_mobs.len(), mobs.len());
+    for m in j.village_mobs {
+        if m.id == id {
+            assert_eq!(m.kind, MobKind::Villager);
+            assert_eq!(m.villager.unwrap().profession, oficio)
+        } else {
+            assert_eq!(m.kind, MobKind::Zombie)
+        }
+    }
+}
+#[test]
+fn ambulante() {
+    let mut a = Estado::default();
+    let w = piso();
+    let p = Vec3::new(1.5, 101., 5.5);
+    a.ciclo(&w, p, 0.51, false);
+    assert_eq!(a.lhamas.len(), 2);
+    assert_eq!(a.ciclo(&w, p, 0.1, true), Some(Bebida::Invisibilidade));
+    assert!(a.visita.as_ref().unwrap().invisivel);
+    assert_eq!(a.ciclo(&w, p, 0.1, false), Some(Bebida::Leite));
+    let mut i = Inventory::new();
+    let r = ItemRegistry::new();
+    i.slots[0] = Some(ItemStack::new(&r, ITEM_EMERALD, 30));
+    let v = a.visita.as_mut().unwrap();
+    for _ in 0..5 {
+        assert!(v.usar(&mut i, &r))
+    }
+    assert!(!v.usar(&mut i, &r));
+    assert_eq!(i.count_plain_item(ITEM_EMERALD), 15);
+    a.lhamas[0].domada = true;
+    a.ciclo(&w, p, 3., false);
+    assert!(a.visita.is_none());
+    assert_eq!(a.lhamas.len(), 1)
+}
+#[test]
+fn caravana_e_arquivo() {
+    let mut w = piso();
+    let mut a = Estado::default();
+    let p = Vec3::new(6.5, 101., 6.5);
+    a.chegar(p, 1);
+    let mut i = Inventory::new();
+    let r = ItemRegistry::new();
+    for l in &mut a.lhamas {
+        for id in [ITEM_WHEAT, ITEM_CHEST, ITEM_WOOL, ITEM_ICE] {
+            i.slots[0] = Some(ItemStack::new(&r, id, 1));
+            l.usar(&mut i, &r);
+        }
+        assert!(l.domada && l.cor.is_some());
+        assert_eq!(l.capacidade(), 3 * l.forca as usize);
+        assert_eq!(l.carga.len(), 1);
+    }
+    a.lider = Some(1);
+    let antes = a.lhamas[0].pos;
+    a.caravana(&w, Vec3::new(13., 101., 6.5), 0.1);
+    assert!(a.lhamas[0].pos.x > antes.x && a.lhamas[1].pos.x > 8.5);
+    a.visita.as_mut().unwrap().usos[2] = 2;
+    w.aldeia = a;
+    let mut b = game_to_bytes(&w, None, &HashMap::new());
+    assert_eq!(game_from_bytes(&b).unwrap().world.aldeia, w.aldeia);
+    b[13] ^= 1;
+    assert!(game_from_bytes(&b).is_err());
+}
+#[test]
+fn custo() {
+    use std::{hint::black_box, time::Instant};
+    let (s, _) = vila();
+    let w = piso();
+    let mut a = Estado::default();
+    let p = Vec3::new(6.5, 101., 6.5);
+    a.chegar(p, 1);
+    for l in &mut a.lhamas {
+        l.domada = true
+    }
+    a.lider = Some(0);
+    let mut amostras = vec![];
+    for _ in 0..9 {
+        let t = Instant::now();
+        for _ in 0..100000 {
+            black_box(a.ciclo(&w, p, 0., false));
+            a.caravana(&w, black_box(p), 0.016);
+        }
+        amostras.push(t.elapsed().as_nanos() / 100000);
+    }
+    amostras.sort();
+    println!("ciclo + duas lhamas paradas {} ns", amostras[4]);
+    let t = Instant::now();
+    for _ in 0..100 {
+        black_box(village_plan(s, (0, 0)));
+    }
+    println!("plano quente {} us", t.elapsed().as_micros() / 100);
+}
+
+#[test]
+fn estoque_atomico_e_limites() {
+    let r = ItemRegistry::new();
+    let mut i = Inventory::new();
+    i.slots.fill(Some(ItemStack::new(&r, ITEM_WHEAT, 64)));
+    i.slots[0] = Some(ItemStack::new(&r, ITEM_EMERALD, 32));
+    let mut a = Estado::default();
+    let p = Vec3::new(0., 101., 0.);
+    assert!(a.chegar(p, 0));
+    let v = a.visita.as_mut().unwrap();
+    let antes = i.clone();
+    assert!(!v.usar(&mut i, &r));
+    assert_eq!(antes, i);
+    assert_eq!(v.usos, [0; 4]);
+    i.slots[0] = None;
+    v.usar(&mut i, &r);
+    assert_eq!(v.indice, 1);
+    let l = &mut a.lhamas[0];
+    l.domada = true;
+    l.bau = true;
+    for _ in 0..l.capacidade() {
+        i.slots[0] = Some(ItemStack::new(&r, ITEM_WHEAT, 64));
+        l.usar(&mut i, &r);
+        assert!(i.held().is_none());
+    }
+    i.slots[0] = Some(ItemStack::new(&r, ITEM_ICE, 1));
+    l.usar(&mut i, &r);
+    assert_eq!(i.held().unwrap().item, ITEM_ICE);
+    i.slots[0] = None;
+    l.usar(&mut i, &r);
+    assert_eq!(i.held().unwrap().count, 64);
+    assert_eq!(l.carga.len() + 1, l.capacidade());
+}
+#[test]
+fn teia_no_atlas() {
+    use jogo_voxel::texture::*;
+    assert!(atlas_layers() + 256 <= 2048);
+    let b = generate_atlas();
+    let n = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let t = &b[tile() as usize * n..(tile() as usize + 1) * n];
+    assert!(t.chunks_exact(4).any(|p| p[3] == 0));
+    assert!(t.chunks_exact(4).any(|p| p[3] > 0));
+    assert!(jogo_voxel::note_block::below(TEIA).is_some());
+    println!("{} camadas", atlas_layers());
+}

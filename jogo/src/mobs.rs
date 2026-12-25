@@ -4924,6 +4924,9 @@ fn update_mobs_full_impl(
                 mob.vel.z = 0.0;
             }
         }
+        #[cfg(feature="qa-aldeia")]
+        if mob.kind==MobKind::Zombie && mob.villager.is_some()
+            && (dist_player>80. || !world.is_resident(mob.pos.block_pos())) { return true; }
         if (mob.leash.is_some()||mob.farm_kept||mob.kind.is_squid()||mob.kind.is_guardian()||mob.kind.is_illager()||matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo|MobKind::Drowned|MobKind::ZombieVillager|MobKind::Camel|MobKind::Sniffer|MobKind::Creaking|MobKind::Allay|MobKind::Axolotl|MobKind::Turtle)) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }

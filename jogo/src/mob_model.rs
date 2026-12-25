@@ -937,6 +937,14 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
         // Cogumelos tosquiados somem das costas.
         parts.retain(|part| !matches!(part.tex, PartTex::Tile{side,..} if side==tex::TILE_PALE_MOSS));
     }
+    #[cfg(feature="qa-aldeia")]
+    if mob.kind==MobKind::Zombie {
+        if let Some(oficio)=mob.villager.and_then(|v|v.profession) {
+            let t=crate::dye_palette::DyeColor::ALL[oficio.id() as usize%16].tile();
+            parts.push(MobPart::bx(0.,13.,0.,8.5,3.,4.5,t,t));
+            parts.push(MobPart::bx(0.,25.,4.,2.,3.,2.,crate::texture::TILE_PLANKS,crate::texture::TILE_PLANKS));
+        }
+    }
     if mob.is_sheared() {
         parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
     }
@@ -3518,4 +3526,18 @@ pub(crate) fn peixe_prata(t:f32)->[MobPart;5]{
         let x=(t*15.+z).sin()*0.6;
         MobPart::bx(x,0.,z*1.45,w,w,1.5,crate::texture::TILE_IRON_BLOCK,crate::texture::TILE_STONE)
     })
+}
+#[cfg(feature="qa-aldeia")]
+pub(crate) fn lhama(l:&crate::aldeia_zumbi::Lhama)->Vec<MobPart>{
+    use crate::texture::{TILE_WOOL as w,TILE_PLANKS as p,TILE_CHEST_SIDE as c};
+    let mut partes=vec![MobPart::bx(0.,9.,0.,10.,9.,16.,w,w),
+        MobPart::bx(0.,15.,6.,6.,12.,6.,w,w),MobPart::bx(0.,23.,10.,5.,4.,4.,p,p)];
+    for x in [-3.,3.]{
+        for z in [-5.,5.]{partes.push(MobPart::bx(x,0.,z,3.,10.,3.,w,w));}
+        partes.push(MobPart::bx(x*0.7,27.,6.,2.,3.,2.,p,p));
+        partes.push(MobPart::bx(x,25.,7.,1.,1.,1.,p,p));
+        if l.bau{partes.push(MobPart::bx(x*2.,9.,-2.,3.,7.,9.,c,c));}
+    }
+    if let Some(cor)=l.cor{let t=cor.tile();partes.push(MobPart::bx(0.,17.,-2.,11.,2.,10.,t,t));}
+    partes
 }
