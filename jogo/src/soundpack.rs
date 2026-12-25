@@ -331,6 +331,8 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
             "random/door_close",
         ],
         Sound::Chest => &["block/chest/open", "random/chestopen"],
+        #[cfg(feature="qa-composter-feedback")]
+        Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty=>&[],
         Sound::BarrelOpen=>&["block/barrel/open"],
         Sound::BarrelClose=>&["block/barrel/close"],
         Sound::BerryPick=>&["item/sweet_berries/pick_from_bush"],
@@ -484,6 +486,10 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::Chest => &["block.chest.open", "block.chest.close"],
         // Yarn Java 1.21.1 SoundEvents: BLOCK_BARREL_OPEN/CLOSE.
         // https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/sound/SoundEvents.html
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterFill=>&["block.composter.fill"],
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterFillSuccess=>&["block.composter.fill_success"],
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterReady=>&["block.composter.ready"],
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterEmpty=>&["block.composter.empty"],
         Sound::BarrelOpen=>&["block.barrel.open"],
         Sound::BarrelClose=>&["block.barrel.close"],
         Sound::BerryPick=>&["block.sweet_berry_bush.pick_berries"],
@@ -640,6 +646,10 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::UiClick => "clique UI".into(),
         Sound::Door => "porta".into(),
         Sound::Chest => "bau".into(),
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterFill=>"compoteira preenchimento".into(),
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterFillSuccess=>"compoteira nível elevado".into(),
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterReady=>"compoteira pronta".into(),
+        #[cfg(feature="qa-composter-feedback")] Sound::ComposterEmpty=>"compoteira vazia".into(),
         Sound::BarrelOpen=>"barril abrindo".into(),
         Sound::BerryPick=>"colher bagas doces".into(),
         Sound::BerryHurt=>"dano bagas doces".into(),
@@ -728,6 +738,8 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::ShieldBreak,
         Sound::Boss,
     ]);
+    #[cfg(feature="qa-composter-feedback")]
+    sounds.extend([Sound::ComposterFill,Sound::ComposterFillSuccess,Sound::ComposterReady,Sound::ComposterEmpty]);
     sounds.extend(crate::note_block::Instrument::ALL.into_iter().map(|i|Sound::NoteBlock(i,12)));
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));
     sounds
@@ -1189,6 +1201,8 @@ impl SoundPack {
                 continue;
             }
             let label = sound_label(sound);
+            #[cfg(feature="qa-composter-feedback")]
+            if matches!(sound,Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty){silencio_sem_recurso.push(label);continue;}
             if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::MobAmbient(MobVoice::Witch|MobVoice::Husk|MobVoice::Stray)|Sound::NoteBlock(..)){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);

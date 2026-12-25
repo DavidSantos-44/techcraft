@@ -2356,12 +2356,14 @@ pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
 mod composter_app;
 #[cfg(feature="qa-composter-runtime")]
 pub use composter_app::composter_runtime_process_probe;
+#[cfg(feature="qa-composter-hopper-runtime")]
+pub use composter_app::composter_hopper_runtime_process_probe;
 struct App {
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     composter_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
     composter_clock_state:Option<crate::composter_clock::State>,
-    #[cfg(all(test,feature="qa-composter-hopper-app"))]
+    #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
     composter_hopper_active:bool,
     #[cfg(feature="qa-composter-lifecycle")]
     composter_mining:crate::composter_lifecycle::Mining,
@@ -2770,7 +2772,7 @@ impl App {
             },
             #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
             composter_clock_state:None,
-            #[cfg(all(test,feature="qa-composter-hopper-app"))]
+            #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
             composter_hopper_active:false,
             #[cfg(feature="qa-composter-lifecycle")]
             composter_mining:Default::default(),
@@ -11552,7 +11554,7 @@ impl App {
                 let root=self.composter_test_root.as_ref().ok_or("missing CPS1 root")?;
                 if new_city.is_some(){return Err("mixed CPS1 session".into());}
                 let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
-                #[cfg(all(test,feature="qa-composter-hopper-app"))]
+                #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
                 if self.composter_hopper_active{let state=self.composter_clock_state.ok_or("missing CPS3 clock")?;return save::composter_hopper_profile::persist(root,&save_path,&bytes,rack,state,&self.tech,&self.items);}
                 #[cfg(feature="qa-composter-clock")]
                 if let Some(state)=self.composter_clock_state{return crate::composter_clock::persist(root,&save_path,&bytes,rack,state);}
@@ -11747,7 +11749,7 @@ impl App {
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&!self.shelf_test_root.as_ref().is_some_and(|r|crate::chiseled_bookshelf_app_carrier::matches(r,path)){return Err("mundo fora da Estante QA".into());}
         #[cfg(feature="qa-composter-runtime")]
-        if crate::composter_runtime::active()&&!self.composter_test_root.as_ref().is_some_and(|r|crate::composter_clock::matches(r,path)){return Err("mundo fora da Compoteira QA".into());}
+        if crate::composter_runtime::active()&&!self.composter_test_root.as_ref().is_some_and(|r|crate::composter_runtime::world_matches(r,path)){return Err("mundo fora da Compoteira QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -11816,11 +11818,11 @@ impl App {
         if shelf_loaded.is_some()&&(golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("bancadas Estante QA incompatíveis".into());}
         #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         let mut loaded_composter_clock=None;
-        #[cfg(all(test,feature="qa-composter-hopper-app"))]
+        #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
         let mut loaded_composter_hopper=false;
         #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         let compost_clock_loaded=self.composter_test_root.as_ref().and_then(|root|{
-            #[cfg(all(test,feature="qa-composter-hopper-app"))]
+            #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
             if save::composter_hopper_profile::matches(root,path){
                 return Some(save::composter_hopper_profile::open(root,path,&self.items).map(|(_,mut g,r,s)|{g.world.qa_composter=Some(r);loaded_composter_clock=Some(s);loaded_composter_hopper=true;(None,None,g)}));
             }
@@ -11978,7 +11980,7 @@ impl App {
                 self.farm_acc = 0.0;
                 #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
                 {self.composter_clock_state=loaded_composter_clock;}
-                #[cfg(all(test,feature="qa-composter-hopper-app"))]
+                #[cfg(any(all(test,feature="qa-composter-hopper-app"),feature="qa-composter-hopper-runtime"))]
                 {self.composter_hopper_active=loaded_composter_hopper;}
                 #[cfg(feature="qa-composter-lifecycle")]
                 {self.composter_mining.reset();}

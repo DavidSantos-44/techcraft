@@ -578,10 +578,14 @@ fn composter_flags(env:&Env,root:&Path)->Result<PathBuf,Error>{
         ||!env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION")
         ||env.present("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS")||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_NASCENTES_NOVO_MUNDO")
         ||PERF_FLAGS.iter().any(|k|env.present(k))||!env.qa_keys().all(|k|matches!(k,COMPOSTER_FLAG|COMPOSTER_ROOT)){return Err(Error::Flags);}
-    for (name,marker) in [("qa-compoteira-tempo-root.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice()),("mundos/qa-compoteira-tempo/qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOM\n".as_slice())]{
-        if read(&root.join(name),128)?!=marker{return Err(Error::Marker);}
-    }
-    let room=root.join("mundos/qa-compoteira-tempo");real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;
+    // The two P binaries are mutually exclusive: the CPS3 build cannot
+    // attach to the earlier CPS2 room, and the CPS2 binary cannot attach
+    // to CPS3. No dual profile or implicit migration.
+    let (slug,markers)=if cfg!(feature="qa-composter-hopper-runtime"){
+        ("mundos/qa-compoteira-funis",[("qa-compoteira-funis-root.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice()),("mundos/qa-compoteira-funis/qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOM\n".as_slice())])
+    }else{("mundos/qa-compoteira-tempo",[("qa-compoteira-tempo-root.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice()),("mundos/qa-compoteira-tempo/qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOM\n".as_slice())])};
+    for (name,marker) in markers{if read(&root.join(name),128)?!=marker{return Err(Error::Marker);}}
+    let room=root.join(slug);real(&room,true)?;real(&room.join("meta.cfg"),false)?;real(&room.join("mundo.dvxl"),false)?;
     let dirs=fs::read_dir(root.join("mundos")).map_err(|_|Error::Io)?.collect::<Result<Vec<_>,_>>().map_err(|_|Error::Io)?;
     if dirs.len()!=1||dirs[0].path()!=room{return Err(Error::Root);}
     let jar=env.path("TECHCRAFT_JAVA_REF").filter(|p|p.is_absolute()).ok_or(Error::Flags)?;
@@ -1853,7 +1857,8 @@ fn g43_seven_manifest_composter_scope(){
     use std::time::{SystemTime,UNIX_EPOCH};
     let package=std::env::temp_dir().join(format!("tc-g43-seven-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&package).unwrap();
     struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _g=Guard(package.clone());
-    let root=package.join("qa-compoteira");let world=root.join("mundos/qa-compoteira-tempo");fs::create_dir_all(&world).unwrap();
+    let root=package.join("qa-compoteira");
+    let (slug,root_name,room_name,root_bytes,room_bytes,fake)=if cfg!(feature="qa-composter-hopper-runtime"){("qa-compoteira-funis","qa-compoteira-funis-root.txt","qa-compoteira-funis-world.txt",b"TECHCRAFT CPS3 QA ROOT\n".as_slice(),b"TECHCRAFT CPS3 QA ROOM\n".as_slice(),b"CPS3 fake".as_slice())}else{("qa-compoteira-tempo","qa-compoteira-tempo-root.txt","qa-compoteira-tempo-world.txt",b"TECHCRAFT CPS2 QA ROOT\n".as_slice(),b"TECHCRAFT CPS2 QA ROOM\n".as_slice(),b"CPS2 fake".as_slice())};let world=root.join("mundos").join(slug);fs::create_dir_all(&world).unwrap();
     let pexe=package.join("p.exe");let normal=package.join("n.exe");fs::write(&pexe,b"dedicated P fake executable").unwrap();fs::write(&normal,b"N fake executable").unwrap();
     let p=sha256_hex(&fs::read(&pexe).unwrap());let n=sha256_hex(&fs::read(&normal).unwrap());let k="2".repeat(64);let c="3".repeat(64);let r="4".repeat(64);let l="5".repeat(64);let h="6".repeat(64);let helper="7".repeat(64);let prep="8".repeat(64);let source="a".repeat(40);
     let content=|version:u16,composter:&str|format!(r#"{{"tipo":"previa-geral-{version}","fonte":"{source}","sha256":"{n}","sha256_perf":"{k}","sha256_stonecutter":"{c}","sha256_recovery":"{r}","sha256_shelf":"{l}","sha256_light_hybrid":"{h}","light_hybrid_helper_sha256":"{helper}","light_hybrid_preparador_sha256":"{prep}","sha256_composter":"{composter}"}}"#);
@@ -1862,7 +1867,7 @@ fn g43_seven_manifest_composter_scope(){
     for other in [&n,&k,&c,&r,&l,&h]{fs::write(&mf,content(43,other)).unwrap();assert!(manifest(&package).is_err());}
     fs::write(&mf,content(42,&p)).unwrap();assert!(manifest(&package).is_err());fs::write(&mf,content(44,&p)).unwrap();assert!(manifest(&package).is_err());fs::write(&mf,content(43,&p)).unwrap();
     fs::write(root.join(ROOT_MARKER),marker(&m,"P","qa-compoteira")).unwrap();fs::write(root.join("atualizador.txt"),b"off").unwrap();
-    fs::write(root.join("qa-compoteira-tempo-root.txt"),b"TECHCRAFT CPS2 QA ROOT\n").unwrap();fs::write(world.join("qa-compoteira-tempo-world.txt"),b"TECHCRAFT CPS2 QA ROOM\n").unwrap();fs::write(world.join("meta.cfg"),b"meta").unwrap();fs::write(world.join("mundo.dvxl"),b"CPS2 fake").unwrap();
+    fs::write(root.join(root_name),root_bytes).unwrap();fs::write(world.join(room_name),room_bytes).unwrap();fs::write(world.join("meta.cfg"),b"meta").unwrap();fs::write(world.join("mundo.dvxl"),fake).unwrap();
     let jar=package.join("local.jar");fs::write(&jar,b"synthetic no assets").unwrap();
     let values=[(MODE_ENV,"P".into()),(ROOT_ENV,root.as_os_str().to_os_string()),(COMPOSTER_ROOT,root.as_os_str().to_os_string()),(COMPOSTER_FLAG,"1".into()),("TECHCRAFT_JAVA_REF",jar.as_os_str().to_os_string()),("TECHCRAFT_UPDATE_URL","off".into())];
     let mut env=Env(values.into_iter().map(|(k,v)|(k.into(),v)).collect());
@@ -1871,8 +1876,8 @@ fn g43_seven_manifest_composter_scope(){
     if let Ok(b)=binding{assert_eq!(b.mode(),"P");assert!(b.composter_jar.is_some());assert!(b.shelf_jar.is_none());}
     assert!(select(&normal,&root,&env).is_err());for key in [SHELF_FLAG,RECOVERY_FLAG,STC_FLAG,MAP_CACHE_FLAG,LIGHT_HYBRID_ROOT,PERF_FLAGS[0]]{env.0.insert(key.into(),"1".into());assert!(select(&pexe,&root,&env).is_err());env.0.remove(std::ffi::OsStr::new(key));}
     env.0.remove(std::ffi::OsStr::new(COMPOSTER_FLAG));assert!(select(&pexe,&root,&env).is_err());env.0.insert(COMPOSTER_FLAG.into(),"1".into());
-    fs::write(root.join("qa-compoteira-tempo-root.txt"),b"wrong").unwrap();assert!(select(&pexe,&root,&env).is_err());fs::write(root.join("qa-compoteira-tempo-root.txt"),b"TECHCRAFT CPS2 QA ROOT\n").unwrap();
+    fs::write(root.join(root_name),b"wrong").unwrap();assert!(select(&pexe,&root,&env).is_err());fs::write(root.join(root_name),root_bytes).unwrap();
     fs::create_dir(root.join("mundos/extra")).unwrap();assert!(select(&pexe,&root,&env).is_err());
-    assert_eq!(fs::read(world.join("mundo.dvxl")).unwrap(),b"CPS2 fake");
+    assert_eq!(fs::read(world.join("mundo.dvxl")).unwrap(),fake);
     println!("G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P={} bytes_unchanged=1",u8::from(allowed));
 }

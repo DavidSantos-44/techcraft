@@ -11,6 +11,10 @@ const MAX:usize=128*1024*1024+4096*14+1024;
 pub const COMPOST:IVec3=IVec3::new(5,150,5);
 pub const HOPPERS:[IVec3;2]=[IVec3::new(5,149,5),IVec3::new(5,151,5)];
 pub const CHESTS:[IVec3;2]=[IVec3::new(5,148,5),IVec3::new(5,152,5)];
+pub const LEVER:IVec3=IVec3::new(5,151,6);
+pub const LOWER_LEVER:IVec3=IVec3::new(5,149,4);
+pub const COMPOST_COMPARATOR:IVec3=IVec3::new(4,150,5);
+pub const INPUT_COMPARATOR:IVec3=IVec3::new(6,151,5);
 pub(crate) fn live_allowed(w:&crate::world::World,tech:&TechState,chests:&std::collections::HashMap<IVec3,crate::storage::ChestState>,items:&ItemRegistry)->bool{
     w.seed==crate::composter_rack::SEED&&w.dimension==crate::dimension::Dimension::Overworld
     &&w.is_resident(COMPOST)&&w.get_block(COMPOST)==COMPOSTER

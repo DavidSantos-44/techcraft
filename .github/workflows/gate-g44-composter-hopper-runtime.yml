@@ -1,0 +1,60 @@
+name: G44 dedicated P CPS3 composter native process and real Windows launcher
+on:
+  push:
+    branches: ['dot/qa-g44-composter-hopper-runtime']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 29 actual composter tests and previous private worlds
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $f='qa-composter-hopper-runtime'
+          $rows=@(cargo test --locked --no-default-features --features $f --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('G43_SEVEN_MANIFEST_OK','COMPOSTER_CPS3_STAGE_NATIVE_OK create_once=1 cps2_refused=1 two_levers=1 sealed_bytes=1','COMPOSTER_CPS3_HOPPER_UI_OK real_raycast=2 five_slots=1 hud_vertices=1 move64=1 shift_return64=1 comparator_1_4_1=1 ui_reopen=1 chest_open=1 native_tail_unchanged=1','COMPOSTER_CPS3_APP_OK powered_hold=1 exact8=1 double_tick_refused=1','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_FEEDBACK_APP_OK','COMPOSTER_OBSERVER_FEEDBACK_OK','COMPOSTER_ACTUAL_MESH_OK','COMPOSTER_ACTUAL_RAY_SHAPE_OK','test result: ok. 29 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "missing CPS3 proof $m"}}
+          cargo test --locked --no-default-features --features $f --lib funil_abre_cinco_slots -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'legacy shulker UI'}
+          $rows=@(cargo test --locked --no-default-features --features $f --test composter_local_effects -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_LOCAL_AUDIO_OK events=4 decoded=4 mixer_voices=4 no_pack_silent=4 missing_corrupt_refused=4 synthetic_only=1')){throw 'local-only sound'}
+      - name: Feature-off and old dedicated CPS2 unchanged
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo test --locked --no-default-features --lib g43_seven_manifest_composter_scope -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'P leaks to normal'}
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-feedback --lib g43_seven_manifest_composter_scope -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'exclusive_P=1 bytes_unchanged=1')){throw 'CPS2 P identity'}
+      - name: Actual separate P executable and synthetic local stage
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          cargo build --locked --no-default-features --features qa-composter-hopper-runtime --bin jogo-voxel-david --example qa_composter_stage
+          if($LASTEXITCODE -ne 0){throw 'CPS3 build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python ../qa-trabalho/integracao/composter_cps3_process.py "target/debug/jogo-voxel-david$ext" "target/debug/examples/qa_composter_stage$ext" 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_CPS3_ACTUAL_PROCESS_OK signed=1 real_rays=5 five_slots=1 ui_reopen=1 chest_ui=1 power_controls=2 local_model_transitions=2 composter_cmp8=1 half_tick=1 transit_reopen=1 delivered_once=1 final_reopen=1 no_drop=1') -or -not($rows -cmatch 'COMPOSTER_CPS3_REAL_PROCESS_GATE_OK checks=1 invalid_refused=9 stage_replay_refused=1 proof_replay_refused=1 native_cps3=1 synthetic_only=1 no_assets_packaged=1')){throw 'CPS3 actual process'}
+      - name: Actual Windows 5.1 dedicated CPS3 launcher and first frame
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe=(Resolve-Path jogo/target/debug/jogo-voxel-david.exe).Path;$stage=(Resolve-Path jogo/target/debug/examples/qa_composter_stage.exe).Path
+          $rows=@(& ./qa-trabalho/integracao/composter_cps3_windows_launcher.ps1 -Exe $exe -Stage $stage -Workspace $pwd.Path 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_CPS3_WINDOWS_LAUNCHER_OK mode=P powershell51=1 local_pin=1 check_world_exact=1 first_frame=1 synthetic_only=1')){throw 'CPS3 actual window'}

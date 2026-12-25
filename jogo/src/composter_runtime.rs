@@ -37,6 +37,12 @@ fn pinned(root:&Path,jar:&Path)->Result<String,String>{
     if !actual.eq_ignore_ascii_case(expected){return Err("local JAR differs from the test room marker".into());}
     Ok(actual)
 }
+pub(crate) fn world_matches(root:&Path,path:&Path)->bool{
+    #[cfg(feature="qa-composter-hopper-runtime")]
+    {crate::save::composter_hopper_profile::matches(root,path)}
+    #[cfg(not(feature="qa-composter-hopper-runtime"))]
+    {clock::matches(root,path)}
+}
 pub fn initialize_runtime()->Result<bool,String>{
     let Some((root,jar))=crate::launch_root::authenticated_composter_scope()else{return Ok(false);};
     if active(){return Err("nested composter runtime".into());}
@@ -51,8 +57,10 @@ pub fn initialize_runtime()->Result<bool,String>{
     let mut data=crate::vanilla_data::load_from_path(jar)?;
     if !data.models.install_composter_catalog(&catalog)||!(0..=8).all(|i|data.models.composter_level(i).is_some_and(|q|!q.is_empty())){return Err("incomplete local composter models".into());}
     if pinned(root,jar)?!=expected{return Err("local JAR changed during bake".into());}
-    let path=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");
-    clock::open(root,&path)?;
+    #[cfg(feature="qa-composter-hopper-runtime")]
+    {crate::save::composter_hopper_profile::open(root,&root.join("mundos/qa-compoteira-funis/mundo.dvxl"),&crate::item::ItemRegistry::new())?;}
+    #[cfg(not(feature="qa-composter-hopper-runtime"))]
+    {let path=root.join("mundos/qa-compoteira-tempo/mundo.dvxl");clock::open(root,&path)?;}
     RUNTIME.set(Runtime{root:root.to_path_buf(),catalog,pack,data,base}).map_err(|_|"composter runtime already installed".to_owned())?;
     crate::diag::info(&format!("COMPOTEIRA QA: nove modelos, {extra} camadas, mínimo={} limite={LIMIT}; somente sala P",minimum+extra));
     Ok(true)
@@ -62,7 +70,10 @@ pub fn check_runtime()->Result<(),String>{
     let extra=extra_layers();let min=crate::viewmodel::required_atlas_layers();
     if crate::texture::atlas_layers()!=r.base+extra||!budget(min.checked_sub(extra).ok_or("invalid atlas base")?,extra){return Err("composter atlas budget changed".into());}
     if crate::item::ItemRegistry::new().get(crate::item::ITEM_COMPOSTER).is_none_or(|i|i.places!=Some(crate::block::COMPOSTER)){return Err("composter registry mismatch".into());}
-    println!("COMPOSTER_RUNTIME_ROOT_OK states=9 existing_block=180 existing_item=424 extra={extra} base={} required={min} cap={LIMIT}",r.base);Ok(())
+    println!("COMPOSTER_RUNTIME_ROOT_OK states=9 existing_block=180 existing_item=424 extra={extra} base={} required={min} cap={LIMIT}",r.base);
+    #[cfg(feature="qa-composter-hopper-runtime")]
+    println!("COMPOSTER_CPS3_RUNTIME_ROOT_OK exclusive_room=1 two_native_hoppers=1 local_models=9");
+    Ok(())
 }
 /// One new sealed disposable room, no overwrite and no asset copy.
 /// Caller prepares root/launcher marker and updater off.
@@ -114,4 +125,56 @@ pub fn stage_scene(root:&Path)->Result<PathBuf,String>{
     let path=stage_scene(&root).unwrap();let old=std::fs::read(&path).unwrap();assert!(stage_scene(&root).is_err());assert_eq!(std::fs::read(&path).unwrap(),old);
     assert!(crate::save::game_from_bytes(&old).is_err());assert!(clock::open(&root,&path).is_ok());assert!(root.join("mundos/qa-compoteira-tempo/meta.cfg").is_file());
     println!("COMPOSTER_RUNTIME_STAGE_OK create_once=1 two_cells=1 ordinary_refused=1 budget_reject3=1 inactive_normal=1");
+}
+
+/// Separate P binary with one different signed CPS3 room. Never migrates
+/// or adds another scene into the original CPS2 test package.
+#[cfg(feature="qa-composter-hopper-runtime")]
+pub fn stage_hopper_scene(root:&Path)->Result<PathBuf,String>{
+    use crate::{math::{IVec3,Vec3},block::{AIR,STONE,GLOWSTONE,COMPOSTER,HOPPER,CHEST,LEVER_ON,comparator_block},world::World,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_STONE},tech::TechState,storage::ChestState,save::{self,SaveExtras,PlayerSave,composter_hopper_profile as profile},survival::{GameMode,SurvivalState},shell::{WorldEntry,write_world_meta}};
+    use std::collections::HashMap;
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if root.file_name().and_then(|s|s.to_str())!=Some("qa-compoteira")||!std::fs::read(root.join("atualizador.txt")).ok().is_some_and(|v|v==b"off"||v==b"off\n")
+        ||!std::fs::read(root.join("techcraft-geral-root.txt")).ok().is_some_and(|v|v.windows(6).any(|s|s==b"mode=P")){return Err("invalid CPS3 stage root".into());}
+    let worlds=root.join("mundos");std::fs::create_dir_all(&worlds).map_err(|e|e.to_string())?;
+    let marker=root.join("qa-compoteira-funis-root.txt");
+    if std::fs::read_dir(&worlds).map_err(|e|e.to_string())?.next().is_some()||marker.exists()||root.join("qa-compoteira-tempo-root.txt").exists(){return Err("CPS3 stage already exists or CPS2 marker present".into());}
+    let dir=worlds.join("qa-compoteira-funis");std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    struct Cleanup{dir:PathBuf,marker:PathBuf,armed:bool}impl Drop for Cleanup{fn drop(&mut self){if self.armed{let _=std::fs::remove_dir_all(&self.dir);let _=std::fs::remove_file(&self.marker);}}}
+    let mut clean=Cleanup{dir:dir.clone(),marker:marker.clone(),armed:true};
+    let write_new=|p:&Path,b:&[u8]|std::fs::OpenOptions::new().write(true).create_new(true).open(p).and_then(|mut f|f.write_all(b)).map_err(|e|e.to_string());
+    write_new(&marker,profile::ROOT)?;write_new(&dir.join("qa-compoteira-funis-world.txt"),profile::ROOM)?;
+    let mut w=World::new(qa::SEED);
+    for x in 2..=10{for z in 2..=10{for y in 147..=155{
+        let id=if y==147{STONE}else if y==154&&(x==2||x==10)&&(z==2||z==10){GLOWSTONE}else{AIR};w.set_block_quiet(IVec3::new(x,y,z),id);
+    }}}
+    // All auxiliary fixtures stand on blocks; no unsupported lever or comparator.
+    for p in [profile::LEVER,profile::LOWER_LEVER,profile::INPUT_COMPARATOR,profile::COMPOST_COMPARATOR]{w.set_block_quiet(p+IVec3::new(0,-1,0),STONE);}
+    for p in [profile::LEVER,profile::LOWER_LEVER]{w.set_block_quiet(p,LEVER_ON);}
+    w.set_block_quiet(profile::COMPOST_COMPARATOR,comparator_block(3,false,0));w.set_block_quiet(profile::INPUT_COMPARATOR,comparator_block(2,false,0));
+    w.set_block_quiet(profile::COMPOST,COMPOSTER);let items=ItemRegistry::new();let mut tech=TechState::new();let mut chests=HashMap::new();
+    for p in profile::HOPPERS{w.set_block_quiet(p,HOPPER);tech.ensure_kinetic(p);}
+    for p in profile::CHESTS{w.set_block_quiet(p,CHEST);chests.insert(p,ChestState::new());}
+    chests.get_mut(&profile::CHESTS[1]).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7));
+    let mut sv=SurvivalState::new();sv.mode=GameMode::Survival;sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_STONE,64));
+    let spawn=Vec3::new(5.5,148.,9.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);
+    let extras=SaveExtras{furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let native=save::game_to_bytes_dimensions(qa::SEED,&w,Some(&player),&extras,&[]);let path=dir.join("mundo.dvxl");
+    profile::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default(),&tech,&items)?;
+    let entry=WorldEntry{name:"QA Compoteira com funis".into(),slug:"qa-compoteira-funis".into(),dir:dir.clone(),save_path:path.clone(),seed:Some(qa::SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};
+    write_world_meta(&entry).map_err(|e|e.to_string())?;
+    write_new(&dir.join("LEIA-TESTE.txt"),b"7 tortas no bau superior. Duas alavancas ligadas inicialmente. Desligue a superior para alimentar a compoteira; aguarde nivel 8 e sinal do comparador. Desligue a inferior para extrair farinha. Abra o bau de baixo, confirme uma farinha, salve/reabra. Funil de cinco posicoes com inventario. Sala fixa; mineracao e colocacao indisponiveis.\n")?;
+    clean.armed=false;Ok(path)
+}
+#[cfg(all(test,feature="qa-composter-hopper-runtime"))]
+#[test]fn composter_hopper_runtime_stage_native(){
+    let base=std::env::temp_dir().join(format!("tc-cps3-stage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(base.clone());
+    let root=base.join("qa-compoteira");std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join("atualizador.txt"),b"off").unwrap();std::fs::write(root.join("techcraft-geral-root.txt"),b"mode=P\n").unwrap();
+    let path=stage_hopper_scene(&root).unwrap();let initial=std::fs::read(&path).unwrap();assert!(stage_hopper_scene(&root).is_err());assert!(stage_scene(&root).is_err());assert_eq!(std::fs::read(&path).unwrap(),initial);
+    assert!(world_matches(&root,&path));assert!(clock::open(&root,&path).is_err());assert!(crate::save::game_from_bytes(&initial).is_err());
+    let (_,g,_,_)=crate::save::composter_hopper_profile::open(&root,&path,&crate::item::ItemRegistry::new()).unwrap();
+    assert!(crate::redstone::power_at(&g.world,crate::save::composter_hopper_profile::HOPPERS[0])>0);
+    assert!(crate::redstone::power_at(&g.world,crate::save::composter_hopper_profile::HOPPERS[1])>0);
+    println!("COMPOSTER_CPS3_STAGE_NATIVE_OK create_once=1 cps2_refused=1 two_levers=1 sealed_bytes=1");
 }
