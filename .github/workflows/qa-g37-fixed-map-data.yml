@@ -1,0 +1,33 @@
+name: QA G37 fixed map data
+on:
+  push:
+    branches: [dot/qa-g37-fixed-map-data]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  map:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check 970504cd07c735490256c3d7e0761cc3da42a880 HEAD
+          cd jogo
+          cargo +stable test --locked --no-default-features --features qa-fixed-map-record --lib g37_fixed_map_identity_and_archive -- --nocapture | tr -d '\r' | tee Map.log
+          grep -Eq '^(test .* \.\.\. )?FIXED_MAP_QA_OK maps=2 pixels=16384 archive_bytes=32830 alias=1 locked_refused=1 fixed_marker=1 next_id=2 corrupt=8$' Map.log

@@ -281,3 +281,6 @@ pub mod grindstone;
 #[cfg(feature="qa-tridente")] pub mod tridente;
 #[cfg(feature="qa-aldeia")]
 pub mod aldeia_zumbi;
+
+#[cfg(all(test,feature="qa-fixed-map-record"))]
+mod fixed_map_qa;
