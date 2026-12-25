@@ -34,6 +34,6 @@ jobs:
         run: |
           cargo test --locked --features main-consolidada,qa-extended-enchant-carrier --lib extended_enchant_carrier -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/extended-on.log"
           cargo test --locked --features main-consolidada --lib extended_enchant_carrier_legacy_save_witness -- --nocapture | tee "$RUNNER_TEMP/extended-off.log"
-          diff <(grep 'EXTENDED_ENCHANT_LEGACY_WITNESS ' "$RUNNER_TEMP/extended-on.log") <(grep 'EXTENDED_ENCHANT_LEGACY_WITNESS ' "$RUNNER_TEMP/extended-off.log")
+          diff <(grep -o 'EXTENDED_ENCHANT_LEGACY_WITNESS bytes=[0-9]* sha=[0-9a-f]*' "$RUNNER_TEMP/extended-on.log") <(grep -o 'EXTENDED_ENCHANT_LEGACY_WITNESS bytes=[0-9]* sha=[0-9a-f]*' "$RUNNER_TEMP/extended-off.log")
           cargo test --locked --no-default-features --features qa-extended-enchant-carrier --lib extended_enchant_carrier -- --nocapture --test-threads=1
           cargo check --locked --features main-consolidada,qa-item-components-live,qa-extended-enchant-carrier --lib

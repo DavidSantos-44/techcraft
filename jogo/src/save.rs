@@ -8939,7 +8939,8 @@ fn extended_enchant_carrier_legacy_save_witness(){
     let pos=Vec3::new(5.5,150.,8.5);let p=PlayerSave::new(pos,0.,0.,pos,sv);
     let bytes=game_to_bytes(&w,Some(&p),&HashMap::new());
     let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.player.unwrap().survival.inventory.slots[0],Some(stack));
-    println!("EXTENDED_ENCHANT_LEGACY_WITNESS bytes={} sha={}",bytes.len(),crate::updater::sha256_hex(&bytes));
+    let hash=crate::updater::sha256_hex(&bytes);assert_eq!(bytes.len(),767);assert_eq!(hash,"300de236dd306cb4ef857f16b09c0bcfe43130dd071897f71a4bf757006a94a0");
+    println!("EXTENDED_ENCHANT_LEGACY_WITNESS bytes={} sha={hash}",bytes.len());
 }
 
 #[cfg(all(test,feature="qa-extended-enchant-carrier"))]
