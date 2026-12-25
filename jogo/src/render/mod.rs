@@ -19196,6 +19196,74 @@ fn condutor_aura_app_duration_260_ticks(){
 }
 
 #[cfg(test)]
+fn condutor_local_rain_biome_fixture(player_in_rain:bool,swimming_snow:bool){
+    use crate::{block::{AIR,STONE,WATER,GLASS},condutor,alchemy::EffectKind};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let center=IVec3::new(-84,240,-267);
+    let rain=Vec3::new(-87.5,240.01,-271.5);
+    let snow=Vec3::new(-79.5,240.01,-271.5);
+    // Actual deterministic biome transition, not a mock weather map.
+    for (p,expected) in [(rain,Precipitation::Rain),(snow,Precipitation::Snow)]{
+        let cell=p.block_pos();
+        assert_eq!(precipitation_at(crate::weather::WeatherKind::Rain,
+            crate::biome::biome_at(7,cell.x,cell.z)),expected);
+    }
+    condutor_aura_fixture(&mut app,center,42);
+    app.weather.kind=crate::weather::WeatherKind::Rain;app.weather.intensity=1.;
+    for p in [rain,snow]{
+        let cell=p.block_pos();
+        app.world.set_block_quiet(cell+IVec3::new(0,-1,0),STONE);
+        for y in cell.y..crate::chunk::WORLD_HEIGHT{
+            app.world.set_block_quiet(IVec3::new(cell.x,y,cell.z),AIR);
+        }
+        assert!(condutor::exposto_ao_ceu(&app.world,p+Vec3::new(0.,1.,0.)));
+        assert!(!crate::fluid::water_contains_point(&app.world,p+Vec3::new(0.,0.9,0.)));
+    }
+    if swimming_snow{
+        let p=snow.block_pos();
+        app.world.set_block_quiet(p,WATER);
+        app.world.set_block_quiet(p+IVec3::new(0,1,0),WATER);
+        app.world.set_block_quiet(p+IVec3::new(0,4,0),GLASS);
+        assert!(crate::fluid::water_contains_point(&app.world,snow+Vec3::new(0.,0.9,0.)));
+        assert!(!condutor::exposto_ao_ceu(&app.world,snow+Vec3::new(0.,0.9,0.)));
+    }
+    // Wet/dry state must depend on the entity's own column, even with
+    // a player in the other biome. Multiple-target behavior is NOT
+    // validated as Java here; keep it unchanged in this scoped test.
+    app.player=Player::new(if player_in_rain{rain}else{snow});
+    app.mobs=vec![
+        crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,rain,101),
+        crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,snow,103)
+    ];
+    let rain_hp=app.mobs[0].health;let snow_hp=app.mobs[1].health;
+    app.condutor_tick(1.);
+    assert_eq!(app.survival.effects.has(EffectKind::ConduitPower),player_in_rain||swimming_snow);
+    assert_eq!(app.mobs[0].health,rain_hp-condutor::ATAQUE_DANO,"rain mob must use its own biome");
+    assert_eq!(app.mobs[1].health,snow_hp-if swimming_snow{condutor::ATAQUE_DANO}else{0.},
+        "snow mob must stay dry unless submerged");
+    println!("CONDUTOR_LOCAL_RAIN_APP_OK player_rain={} snow_swimming={} frame=42 roof={} rain_hit=1",
+        u8::from(player_in_rain),u8::from(swimming_snow),u8::from(swimming_snow));
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_local_rain_app_rain_player_snow_mob(){
+    condutor_local_rain_biome_fixture(true,false);
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_local_rain_app_snow_player_rain_mob(){
+    condutor_local_rain_biome_fixture(false,false);
+}
+
+#[cfg(test)]
+#[test]
+fn condutor_local_rain_app_submerged_under_roof(){
+    condutor_local_rain_biome_fixture(false,true);
+}
+
+#[cfg(test)]
 mod tests_entrada_end_real {
     use super::*;
     use crate::block::{FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, OBSIDIAN, VOID_STONE};
