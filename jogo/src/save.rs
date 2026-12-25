@@ -381,7 +381,13 @@ mod extended_enchant_container;
 #[cfg(feature="qa-extended-enchant-drop-save")]
 pub(crate) fn extended_mending_ground_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_container::valid_ground_stack(s,r)}
 #[cfg(feature="qa-mending-native-anvil")]
-pub(crate) fn native_mending_stack_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_container::valid_ground_stack(s,r)}
+pub(crate) fn native_mending_stack_valid(s:ItemStack,r:&ItemRegistry)->bool{
+    // Anvil/grindstone and older equipment UI were certified for Mending
+    // alone, not a compound rod. Keep their admission unchanged.
+    s.enchants.extended().levels().count()==1&&extended_enchant_container::valid_ground_stack(s,r)
+}
+#[cfg(feature="qa-mending-native-rod-save")]
+pub(crate) fn native_mending_rod_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_player::native_rod_valid(s,r)}
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-extended-enchant-container-save")]
     if version==extended_enchant_container::VERSION{return true;}

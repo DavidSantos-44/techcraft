@@ -1,0 +1,40 @@
+name: Native fishing rod Mending combination save and pickup
+on:
+  push:
+    branches: ['dot/qa-mending-native-rod-save']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: mending-native-rod-save
+      - name: Exact combined carrier, native pickup and old reader refusal
+        run: |
+          export TECHCRAFT_XEN_ROD_WITNESS="$RUNNER_TEMP/xen-rod.dvxl"
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-save --lib mending_native_rod_save -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-save --lib extended_enchant -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-save --lib mending_grindstone -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-rod-save --lib mending_native_anvil -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-mending-native-grindstone --lib mending_native_rod_save_old_reader_refuses_mixed -- --nocapture

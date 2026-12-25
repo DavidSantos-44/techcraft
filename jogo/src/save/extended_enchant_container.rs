@@ -269,3 +269,23 @@ fn extended_enchant_drop_save_native_active_inactive_ground_state_exact_and_refu
     if let Some(path)=std::env::var_os("TECHCRAFT_XEN2_DROP_WITNESS"){std::fs::write(path,&data).unwrap();}
     println!("EXTENDED_ENCHANT_DROP_SAVE_OK active=1 inactive=2 identical_core_different_ground=1 exact_inner=1 crc_valid_forgeries=5");
 }
+
+#[cfg(all(test,feature="qa-mending-native-rod-save"))]
+#[test]
+fn mending_native_rod_save_world_chest_and_ground_exact(){
+    use crate::{item::ITEM_FISHING_ROD,enchant::Enchantment,extended_enchant::ExtendedKind,drops::DroppedItem};
+    let r=ItemRegistry::new();let mut s=fixture(&r,ITEM_FISHING_ROD);let mut ext=s.enchants.extended();ext.set(ExtendedKind::LuckOfTheSea,3);ext.set(ExtendedKind::Lure,2);s.enchants.set_extended_fixture(ext);s.enchants.set(Enchantment::Unbreaking,3);s.durability=Some(5);
+    let mut w=World::new(73);let at=IVec3::new(4,150,8);w.set_block_quiet(at,crate::block::CHEST);
+    let mut c=ChestState::new();c.slots[4]=Some(s);let ch=HashMap::from([(at,c)]);
+    let mut ground=DroppedItem::new(s,Vec3::new(7.25,150.75,-3.5),Vec3::new(0.25,0.5,-0.5));ground.age=27.25;ground.pickup_delay=0.75;
+    w.set_drop_records(&[ground],&r).unwrap();
+    let(f,bt,e,av)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&bt,enchanting:&e,anvils:&av,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let mut p=crate::survival::SurvivalState::new();p.inventory.slots[4]=Some(s);let pos=Vec3::new(7.5,150.,8.5);let p=PlayerSave::new(pos,0.,0.,pos,p);
+    let data=game_to_bytes_dimensions(73,&w,Some(&p),&extras,&[]);assert_eq!(save_version_of(&data),Some(VERSION));
+    let game=game_from_bytes(&data).unwrap();assert_eq!(game.world.drop_records(),&[ground]);assert_eq!(game.chests[&at].slots[4],Some(s));assert_eq!(game.player.unwrap(),p);
+    // Exact mixed metadata survives native pickup and repairing the selected
+    // rod. Only the durability changes; the enchantment set is unchanged.
+    let mut slots=[Some(s),None,None,None,None,None];let out=crate::mending::repair_orb(3,&mut slots,&r,||0).unwrap();assert_eq!(out.xp_remaining,0);assert_eq!(slots[0].unwrap().durability,Some(11));assert_eq!(slots[0].unwrap().enchants,s.enchants);
+    println!("MENDING_NATIVE_ROD_SAVE_WORLD_EXACT chest=1 ground=1 player=1 repair=6 all_metadata=1");
+}

@@ -6135,6 +6135,12 @@ impl App {
     }
 
     fn use_fishing_rod(&mut self, eye: Vec3, dir: Vec3) {
+        // The save carrier does not certify the new rod's fishing behavior.
+        // Do not silently route a mixed enchanted rod to the old plain loot.
+        #[cfg(feature="qa-mending-native-rod-save")]
+        if self.held_stack().is_some_and(|s|save::native_mending_rod_valid(s,&self.items)){
+            self.fishing.cancel();self.fishing_use_elapsed=None;return;
+        }
         #[cfg(feature="qa-rod-runtime-room")]
         if self.fishing.typed_qa_active()||self.held_stack().is_some_and(|s|!s.components.is_empty()){
             self.use_typed_rod_qa(eye,dir);return;
@@ -28062,4 +28068,32 @@ fn mending_native_anvil_actual_app_apply_offhand_repair_chest_reopen(){
     let before=a.survival.experience.total;a.orbs=vec![XpOrb::new(3,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);
     assert_eq!(a.survival.armor[slot].unwrap().durability,Some(helmet_max));assert_eq!(a.survival.experience.total,before+1);
     println!("MENDING_NATIVE_ANVIL_ACTUAL_APP_OK insufficient_refused=1 book_debit=1 xp_cost=2 offhand=1 repaired_after_reopen=1 chest_reopen=1 ender_reopen=1 armor_repair=1 unsupported_refused=1");
+}
+
+#[cfg(all(test,feature="qa-mending-native-rod-save"))]
+#[test]
+fn mending_native_rod_save_actual_app_pickup_and_repair(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::ITEM_FISHING_ROD,enchant::Enchantment};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-xen-native-rod-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Native rod save",20,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(20);a.base_seed=20;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    let p=Vec3::new(7.5,150.,7.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.player.on_ground=true;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.survival=SurvivalState::new();
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..11{for z in 4..11{for y in 149..153{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let mut rod=ItemStack::new(&a.items,ITEM_FISHING_ROD,1);rod.durability=Some(5);rod.enchants.set(Enchantment::Unbreaking,3);
+    let mut ext=ExtendedEnchantments::EMPTY;ext.set(ExtendedKind::Mending,1);ext.set(ExtendedKind::LuckOfTheSea,3);ext.set(ExtendedKind::Lure,2);rod.enchants.set_extended_fixture(ext);
+    assert!(save::native_mending_rod_valid(rod,&a.items));
+    let mut drop=DroppedItem::new(rod,p+Vec3::new(0.,0.9,0.),Vec3::ZERO);drop.age=2.5;drop.pickup_delay=0.5;a.drops=vec![drop];
+    assert!(a.save_game(),"{}",a.error_message);assert_eq!(save::save_version_of(&std::fs::read(&entry.save_path).unwrap()),Some(u32::from_le_bytes(*b"XEN2")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.drops,vec![drop]);a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;a.drops[0].pickup_delay=0.;
+    a.update(0.05);assert!(a.drops.is_empty());let idx=a.survival.inventory.slots.iter().position(|s|*s==Some(rod)).unwrap();assert_eq!(a.survival.inventory.slots.iter().flatten().filter(|s|s.item==ITEM_FISHING_ROD).count(),1);
+    a.survival.inventory.selected=idx;a.orbs=vec![XpOrb::new(3,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);let repaired=a.survival.inventory.slots[idx].unwrap();
+    assert_eq!(repaired.durability,Some(11));assert_eq!(repaired.enchants,rod.enchants);assert_eq!(a.survival.experience.total,0);
+    assert!(a.save_game(),"{}",a.error_message);assert_eq!(save::save_version_of(&std::fs::read(&entry.save_path).unwrap()),Some(u32::from_le_bytes(*b"XEN1")));
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(a.drops.is_empty());assert_eq!(a.survival.inventory.slots[idx],Some(repaired));
+    a.survival.inventory.selected=idx;
+    a.use_fishing_rod(a.player.pos+Vec3::new(0.,1.6,0.),Vec3::new(1.,0.,0.));
+    assert!(a.fishing.bobber().is_none());assert_eq!(a.survival.inventory.slots[idx],Some(repaired));
+    println!("MENDING_NATIVE_ROD_SAVE_ACTUAL_APP_OK pickup=1 repair=6 all_metadata=1 native_reopens=2 no_duplicate=1 unported_cast_refused=1");
 }

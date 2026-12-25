@@ -354,3 +354,20 @@ fn rod_fixture(items:&ItemRegistry)->Result<(World,PlayerSave,Rows),String>{
     let p=Vec3::new(2.5,161.,8.5);
     Ok((w,PlayerSave::new(p,-std::f32::consts::FRAC_PI_2,-0.35,p,state),rows))
 }
+
+#[cfg(all(test,feature="qa-mending-native-rod-save",feature="qa-rod-runtime-room"))]
+#[test]
+fn mending_native_rod_save_nested_signed_legacy_rows(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},enchant::Enchantment};
+    let items=ItemRegistry::new();let (w,mut p,rows)=rod_fixture(&items).unwrap();
+    let mut rod=ItemStack::new(&items,crate::item::ITEM_FISHING_ROD,1);rod.durability=Some(7);rod.enchants.set(Enchantment::Unbreaking,3);
+    let mut e=ExtendedEnchantments::EMPTY;e.set(ExtendedKind::Mending,1);e.set(ExtendedKind::LuckOfTheSea,3);e.set(ExtendedKind::Lure,2);rod.enchants.set_extended_fixture(e);
+    assert!(p.survival.inventory.slots[10].is_none());p.survival.inventory.slots[10]=Some(rod);
+    let native=game_to_bytes(&w,Some(&p),&std::collections::HashMap::new());assert_eq!(save_version_of(&native),Some(u32::from_le_bytes(*b"XEN1")));
+    let sealed=encode(&native,&rows,&items,Room::Rod).unwrap();assert!(game_from_bytes(&sealed).is_err());assert!(decode(&sealed,&items).is_err());
+    let (inner,g)=decode_room(&sealed,&items,Room::Rod).unwrap();assert_eq!(inner,native);let restored=g.player.unwrap();
+    assert_eq!(restored.survival.inventory.slots[10],Some(rod));
+    for (&key,&stack) in &rows{let Key::Inventory(i)=key else{panic!("unexpected fixture row")};assert_eq!(restored.survival.inventory.slots[i as usize],Some(stack));}
+    assert_eq!(encode(&inner,&rows,&items,Room::Rod).unwrap(),sealed);
+    println!("MENDING_NATIVE_ROD_SAVE_NESTED_ICM1_OK legacy_rows={} native_rod=1 exact_inner=1 wrong_room_refused=1",rows.len());
+}
