@@ -511,6 +511,20 @@ pub fn activate_structures_with_chest_events(
 ) -> usize {
     let (rx, rz) = region_of(player_x as i32, player_z as i32);
     let mut delivered_now = 0;
+    if world.dimension==crate::dimension::Dimension::Overworld {
+        use crate::endgame::fortaleza;
+        for c in fortaleza::proximos(seed,player_x as i32,player_z as i32){
+            if (player_x-c.x as f32).abs()>96. || (player_z-c.z as f32).abs()>96.{continue;}
+            for (p,t) in fortaleza::baus(c){
+                if (p.x as f32-player_x).hypot(p.z as f32-player_z)>64. || !world.is_resident(p) || !state.delivered.insert(p){continue;}
+                if crate::block::is_chest(world.get_block(p))&&!chests.contains_key(&p){
+                    let mut chest=ChestState::new();
+                    for stack in fortaleza::saque(seed,p,t,registry){let _=chest.add(stack,registry);}
+                    chests.insert(p,chest);chest_changed(p);delivered_now+=1;
+                }
+            }
+        }
+    }
     for dz in -1..=1 {
         for dx in -1..=1 {
             for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {

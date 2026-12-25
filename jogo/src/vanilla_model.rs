@@ -295,7 +295,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Porta: metade/aberta/direção nossos; dobradiça esquerda (a
     // nossa colisão simplificada não distingue dobradiça).
-    for id in (42..58u16).chain(crate::block::POWERED_DOOR_FIRST.0..=crate::block::POWERED_DOOR_LAST.0) {
+    for id in (42..58u16).chain(crate::block::POWERED_DOOR_FIRST.0..=crate::block::POWERED_DOOR_LAST.0).chain(949..=952) {
         let block = BlockId(id);
         let (upper, open, facing) = door_info(block).expect("porta");
         // Nossa direção é a borda onde o painel fechado encosta
@@ -303,7 +303,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
         // abre e o painel fica na borda oposta — daí o inverso.
         push(
             block,
-            "oak_door",
+            if crate::endgame::fortaleza::ferro(block){"iron_door"}else{"oak_door"},
             vec![
                 ("facing", facing_name(facing ^ 1)),
                 ("half", if upper { "upper" } else { "lower" }),

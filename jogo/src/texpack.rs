@@ -1614,6 +1614,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_DIAMOND_BLOCK, "block/diamond_block"),
     t!(tex::TILE_EMERALD_BLOCK, "block/emerald_block"),
     #[cfg(feature="qa-redstone-block")]
+    t!(tex::TILE_MUSGOSO, "block/mossy_stone_bricks"),
+    t!(tex::TILE_RACHADO, "block/cracked_stone_bricks"),
+    t!(tex::TILE_PORTA_FERRO, "block/iron_door_bottom"),
+    t!(tex::TILE_PORTA_FERRO_TOPO, "block/iron_door_top"),
     t!(tex::TILE_REDSTONE_BLOCK, "block/redstone_block"),
     tc!(tex::TILE_WITHER_SKELETON, "entity/skeleton/wither_skeleton", WITHER_ARM),
     tc!(tex::TILE_WITHER_SKELETON_FACE, "entity/skeleton/wither_skeleton", FACE_64X32),

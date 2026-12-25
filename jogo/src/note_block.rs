@@ -106,6 +106,8 @@ fn instrument_table()->&'static [Option<Instrument>]{
             let state=crate::cave_vine::State::from_id(id).expect("registered cave vine");
             set(id,if state.age.is_some(){"cave_vines"}else{"cave_vines_plant"});
         }
+        for n in 947..=948 {set(BlockId(n),"stone_bricks");}
+        for n in 949..=952 {table[n]=Some(Instrument::Harp);}
         table
     })
 }
