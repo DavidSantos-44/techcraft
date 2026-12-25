@@ -2312,7 +2312,11 @@ impl Gfx {
 
 // ---- aplicação ----
 
+#[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+mod chiseled_bookshelf_app;
 struct App {
+    #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+    shelf_test_root:Option<std::path::PathBuf>,
     gfx: Option<Gfx>,
     /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
     /// forma amigavel em vez de a janela fechar calada.
@@ -2699,6 +2703,8 @@ impl App {
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         let mut app = Self {
+            #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+            shelf_test_root:None,
             gfx: None,
             startup_error: None,
             config,
@@ -5045,6 +5051,8 @@ impl App {
     }
 
     fn break_tick(&mut self, dt: f32) {
+        #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+        if self.world.qa_shelf.is_some(){return;}
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
@@ -5942,6 +5950,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+        if self.world.qa_shelf.is_some(){self.shelf_use(initial_click);return;}
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
         let eye = self.player.eye();
@@ -11358,6 +11368,16 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
+        #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+        if let Some(state)=self.world.qa_shelf.as_ref(){
+            let result=(||->Result<(),String>{
+                let root=self.shelf_test_root.as_ref().ok_or("missing signed bookshelf root")?;
+                if new_city.is_some(){return Err("mixed bookshelf session".into());}
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                crate::chiseled_bookshelf_app_carrier::persist(root,&save_path,&bytes,state,&self.items)
+            })();
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("QA ESTANTE",e,ShellScreen::Paused);false}};
+        }
         let mut native_profile = None;
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){
@@ -11573,7 +11593,12 @@ impl App {
         let feather_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(feature="qa-feather-runtime-room")]
         let feather_room=feather_loaded.is_some();
-        let loaded=if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(all(test,feature="qa-chiseled-bookshelf-app"))]
+        let shelf_loaded=self.shelf_test_root.as_ref().filter(|root|crate::chiseled_bookshelf_app_carrier::matches(root,path))
+            .map(|root|crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g)));
+        #[cfg(not(all(test,feature="qa-chiseled-bookshelf-app")))]
+        let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        let loaded=if let Some(r)=shelf_loaded{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
