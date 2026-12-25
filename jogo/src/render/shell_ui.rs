@@ -183,6 +183,9 @@ impl App {
         self.worlds = list_worlds(worlds);
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active(){self.worlds.retain(|entry|crate::recovery_qa::matches(&entry.save_path));}
+        else{self.worlds.retain(|entry|!entry.dir.join("qa-recovery-world.txt").exists());}
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        self.worlds.retain(|entry|!entry.dir.join("qa-recovery-world.txt").exists());
         let hide_trail = trail_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
         let hide_ship = ship_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
         if hide_trail || hide_ship {

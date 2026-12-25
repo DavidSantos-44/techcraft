@@ -1134,9 +1134,16 @@ impl Gfx {
         }
         // Extras de drop são opcionais: não elevam a exigência do atlas
         // da mão em adaptadores com menos camadas.
-        let want_phantom = std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
+        #[cfg(feature="qa-recovery-compass-runtime")]
+        let recovery_room=crate::recovery_qa::active();
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        let recovery_room=false;
+        // This dedicated room has no End-banner/phantom visual scene.
+        // Do not reserve their optional layers here; all other T/normal
+        // launches keep the existing reservation and visual behavior.
+        let want_phantom = !recovery_room&&std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
             && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
-        let want_banners = std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
+        let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
@@ -11544,8 +11551,11 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
         #[cfg(feature="qa-recovery-compass-runtime")]
-        if crate::recovery_qa::active()&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
+        if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
+        #[cfg(not(feature="qa-recovery-compass-runtime"))]
+        if recovery_marker{return Err("Mundo de bússola exige executável QA".into());}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&!crate::stonecutter_station_qa::matches(path){return Err("Mundo fora do escopo Cortador QA".into());}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]

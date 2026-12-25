@@ -14,6 +14,7 @@ const T_ROOT_FLAGS:[&str;7]=["TECHCRAFT_QA_END_NATIVO_ROOT","TECHCRAFT_QA_PHANTO
 const MESH_BITSET_FLAG:&str="TECHCRAFT_QA_MESH_BITSET";
 const MESH_BITSET_ROOT:&str="TECHCRAFT_QA_MESH_BITSET_ROOT";
 const RSB_FLAG:&str="TECHCRAFT_QA_REDSTONE_BLOCK";
+const RECOVERY_FLAG:&str="TECHCRAFT_QA_RECOVERY_COMPASS";
 const RSB_ROOT:&str="TECHCRAFT_QA_REDSTONE_BLOCK_ROOT";
 const STC_FLAG:&str="TECHCRAFT_QA_STONECUTTER";
 const STC_ROOT:&str="TECHCRAFT_QA_STONECUTTER_ROOT";
@@ -21,7 +22,7 @@ const T_LIGHT_FLAGS:[&str;2]=["TECHCRAFT_QA_LIGHT_CLOSURE","TECHCRAFT_QA_DIRECT_
 const T_BOOL_FLAGS:[&str;3]=["TECHCRAFT_QA_PHANTOM_TIMING","TECHCRAFT_QA_PHANTOM_NATURAL","TECHCRAFT_QA_ICONES"];
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,mesh_bitset:bool}
+pub struct Binding{mode:Option<String>,root:PathBuf,redstone:bool,stonecutter_jar:Option<PathBuf>,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,trial_visual14:bool,mesh_bitset:bool,recovery_compass:bool}
 impl Binding{
     pub fn root(&self)->&Path{&self.root}
     pub fn mode(&self)->&str{self.mode.as_deref().unwrap_or("normal")}
@@ -37,6 +38,10 @@ pub fn install_process_binding(binding:&Binding)->Result<(),Error>{
 /// manifesto nem confiar em env por conta própria.
 pub fn authenticated_general_root(mode:&str)->Option<&'static Path>{
     PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()==mode&&b.stonecutter_jar.is_none()).map(Binding::root)
+}
+#[cfg(feature="qa-recovery-compass-runtime")]
+pub(crate) fn authenticated_recovery_root()->Option<&'static Path>{
+    PROCESS_BINDING.get().filter(|b|b.is_general()&&b.mode()=="T"&&b.recovery_compass&&b.stonecutter_jar.is_none()).map(Binding::root)
 }
 /// Immutable permission captured only by select() after all checks.
 pub fn authenticated_stonecutter_scope()->Option<(&'static Path,&'static Path)>{
@@ -133,7 +138,7 @@ fn text(raw:&[u8])->Result<String,Error>{
     Ok(std::str::from_utf8(raw).map_err(|_|Error::Io)?.replace("\r\n","\n"))
 }
 #[derive(Clone)]
-struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>}
+struct Manifest{kind:String,version:u16,source:String,exe:String,qa_exe:Option<String>,golem_repair:bool,omen_app:bool,feather_room:bool,wolf_care:bool,rod_room:bool,snowball_room:bool,mesh_bitset_ab:bool,rod_extended_loot:bool,wolf_absorption:bool,trial_visual_sha:Option<String>,stonecutter_exe:Option<String>,recovery_compass:bool}
 impl Manifest{
     fn hash_for_mode(&self,mode:&str)->&str{if mode=="T"{self.qa_exe.as_deref().unwrap_or(&self.exe)}else{&self.exe}}
     fn hash_for_scope(&self,mode:&str,stonecutter:bool)->&str{if stonecutter{self.stonecutter_exe.as_deref().expect("validated Stonecutter scope")}else{self.hash_for_mode(mode)}}
@@ -212,7 +217,12 @@ fn manifest(package:&Path)->Result<Manifest,Error>{
             if !matches!(version,29|30|31|32)||qa_exe.is_none()||!hex(raw,64)||raw.eq_ignore_ascii_case(&exe)||qa_exe.as_ref().is_some_and(|q|q.eq_ignore_ascii_case(raw)){return Err(Error::Manifest);}
             Some(raw.to_ascii_lowercase())}
     };
-    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe})
+    let recovery_compass=match json.get("qa_recovery_compass"){
+        None=>false,
+        Some(value) if version>=37&&qa_exe.is_some()&&value.as_bool()==Some(true)=>true,
+        _=>return Err(Error::Manifest),
+    };
+    Ok(Manifest{kind,version,source:source.to_ascii_lowercase(),exe:exe.to_ascii_lowercase(),qa_exe,golem_repair,omen_app,feather_room,wolf_care,rod_room,snowball_room,mesh_bitset_ab,rod_extended_loot,wolf_absorption,trial_visual_sha,stonecutter_exe,recovery_compass})
 }
 fn marker(m:&Manifest,mode:&str,relative:&str)->String{
     format!("TECHCRAFT GERAL ROOT 1\nmode={mode}\ntipo={}\nsource={}\nexe_sha256={}\nrelative={relative}",m.kind,m.source,m.hash_for_scope(mode,relative=="qa-cortador-pedra"))
@@ -364,6 +374,15 @@ fn stonecutter_flags(env:&Env,root:&Path)->Result<(),Error>{
     if jar.extension().and_then(|x|x.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err(Error::Flags);}
     Ok(())
 }
+fn recovery_scene_scope(root:&Path)->Result<(),Error>{
+    for (name,expected) in [
+        ("qa-recovery-root.txt","TECHCRAFT RECOVERY COMPASS QA 1\n"),
+        ("mundos/qa-bussola-recuperacao/qa-recovery-world.txt","TECHCRAFT RECOVERY COMPASS QA ROOM 1\n"),
+    ]{if read(&root.join(name),128)?!=expected.as_bytes(){return Err(Error::Marker);}}
+    let scene=root.join("mundos/qa-bussola-recuperacao");
+    real(&scene,true)?;real(&scene.join("meta.cfg"),false)?;real(&scene.join("mundo.dvxl"),false)?;
+    Ok(())
+}
 fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
     if !env.value("TECHCRAFT_UPDATE_URL","off")||env.present("TECHCRAFT_NASCENTES_RUNTIME_SESSION"){return Err(Error::Flags);}
     let n=env.value("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","1");
@@ -380,7 +399,8 @@ fn flags(env:&Env,mode:&str,root:&Path)->Result<(),Error>{
             &&T_ROOT_FLAGS.iter().all(|k|!env.present(k)||same_path(env,k,root))
             &&T_BOOL_FLAGS.iter().all(|k|env.value(k,"1"))
             &&(!env.present(RSB_FLAG)&&!env.present(RSB_ROOT)||redstone_scope(env,root))
-            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT)),
+            &&env.qa_keys().all(|k|T_ROOT_FLAGS.contains(&k)||T_BOOL_FLAGS.contains(&k)||T_LIGHT_FLAGS.contains(&k)||matches!(k,RSB_FLAG|RSB_ROOT)
+                ||k==RECOVERY_FLAG&&cfg!(feature="qa-recovery-compass-runtime")&&env.value(RECOVERY_FLAG,"1")),
         "N"=>n&&strict&&no_s&&clean_perf&&env.qa_keys().next().is_none(),
         "S"=>s&&no_n&&clean_perf&&env.qa_keys().next().is_none(),
         "M-A"|"M-B"=>no_n&&no_s&&same_path(env,"TECHCRAFT_QA_MALHA_AB_ROOT",root)
@@ -426,7 +446,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
         // jogo normal (geração comum) e pode abrir na pasta do
         // executável como qualquer binário comum. Perfil parcial
         // (só uma feature) continua recusado fora do manifesto.
-        if (ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT){return Err(Error::Flags);}
+        if (ASTRA_ANY&&!ASTRA_BOTH)||stonecutter||env.present(MESH_BITSET_FLAG)||env.present(MESH_BITSET_ROOT)||env.present(RECOVERY_FLAG){return Err(Error::Flags);}
         // Um modo geral antigo com flags explícitas, mas sem o novo
         // binding, não pode retornar à pasta do executável. O binário
         // comum sem flags e os lançadores independentes mantêm legado.
@@ -434,7 +454,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
             ||env.present("TECHCRAFT_END_NAVIO_EXIGIR")||env.present("TECHCRAFT_QA_END_NATIVO_ROOT")
             ||env.present("TECHCRAFT_QA_MALHA_AB_ROOT");
         if legacy_mode&&manifest(&exe_dir).is_ok(){return Err(Error::Flags);}
-        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,mesh_bitset:false});
+        return Ok(Binding{mode:None,root:exe_dir,redstone:false,stonecutter_jar:None,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,trial_visual14:false,mesh_bitset:false,recovery_compass:false});
     }
     let mode=env.text(MODE_ENV).ok_or(Error::Flags)?;
     let requested_root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
@@ -451,6 +471,11 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     }else{expected_root(package,&root,mode)?};
     if canonical(cwd)?!=root{return Err(Error::Cwd);}
     let m=manifest(package)?;
+    let recovery_compass=env.present(RECOVERY_FLAG);
+    if recovery_compass{
+        if mode!="T"||stonecutter||!cfg!(feature="qa-recovery-compass-runtime")||!m.recovery_compass||!env.value(RECOVERY_FLAG,"1"){return Err(Error::Flags);}
+        recovery_scene_scope(&root)?;
+    }
     // CAM1/CTS1 contaminaram registro e receitas comuns quando compilados.
     // Um binário Astra só pode executar T com manifesto explícito dual;
     // o normal não pode abrir T de um manifesto dual. Legacy single segue
@@ -519,7 +544,7 @@ fn select(exe:&Path,cwd:&Path,env:&Env)->Result<Binding,Error>{
     let rod_room=wants_astra&&m.rod_room&&cfg!(feature="qa-rod-runtime-room");
     let snowball_room=wants_astra&&m.snowball_room&&cfg!(feature="qa-player-snowball-runtime");
     let trial_visual14=wants_astra&&m.trial_visual_sha.is_some()&&cfg!(feature="qa-trial-vault-origin");
-    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,mesh_bitset})
+    Ok(Binding{mode:Some(mode.to_owned()),root,redstone,stonecutter_jar,omen_app,feather_room,wolf_care,rod_room,snowball_room,trial_visual14,mesh_bitset,recovery_compass})
 }
 pub fn select_process()->Result<Binding,Error>{
     select(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Path)?,&Env::process())
@@ -674,7 +699,7 @@ fn geral29_golem_capability_requires_exact_manifest_and_scene(){
 #[cfg(all(test,feature="qa-omen-app"))]
 pub(crate) fn omen_test_binding(package:&Path,root:&Path)->Result<Binding,Error>{
     let exe=package.join("techcraft-test.exe");let code=b"synthetic test exe";let digest=sha256_hex(code);
-    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None};
+    let m=Manifest{kind:"previa-geral-27".into(),version:27,source:"1234567890abcdef1234567890abcdef12345678".into(),exe:"a".repeat(64),qa_exe:Some(digest),golem_repair:false,omen_app:false,feather_room:false,wolf_care:false,rod_room:false,snowball_room:false,mesh_bitset_ab:false,rod_extended_loot:false,wolf_absorption:false,trial_visual_sha:None,stonecutter_exe:None,recovery_compass:false};
     fs::write(&exe,code).map_err(|_|Error::Io)?;
     fs::write(package.join("previa-manifesto.json"),format!(r#"{{"tipo":"{}","fonte":"{}","sha256":"{}","sha256_qa":"{}"}}"#,m.kind,m.source,m.exe,m.hash_for_mode("T"))).map_err(|_|Error::Io)?;
     for (name,contents) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n")]{fs::write(root.join(name),contents).map_err(|_|Error::Io)?;}
@@ -1040,4 +1065,47 @@ fn geral33_promovido_mesmo_exe_n_e_t(){
     e.insert("TECHCRAFT_END_NAVIO_NOVOS_MUNDOS".into(),"1".into());e.insert("TECHCRAFT_END_NAVIO_EXIGIR".into(),"1".into());
     assert!(select(&exe,&nr,&Env(e)).is_err());
     println!("GERAL33_PROMOVIDO_OK N=1 T=1 standalone=1 legado32_recusa_N=1");
+}
+
+#[cfg(all(test,feature="qa-recovery-compass-runtime",feature="qa-camaras",feature="qa-cidade-ancestral"))]
+#[test]
+fn g37_recovery_launch_scope(){
+    let folder=std::env::temp_dir().join(format!("tc-recovery-selector-{}",std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(folder.clone());let package=folder.canonicalize().unwrap();
+    let normal=package.join("normal.exe");let qa=package.join("qa.exe");
+    fs::write(&normal,b"normal selector fixture").unwrap();fs::write(&qa,b"recovery selector fixture").unwrap();
+    let n=sha256_hex(b"normal selector fixture");let q=sha256_hex(b"recovery selector fixture");let src="d".repeat(40);
+    let manifest_path=package.join("previa-manifesto.json");
+    let write_manifest=|cap:&str|fs::write(&manifest_path,format!(r#"{{"tipo":"previa-geral-37","fonte":"{src}","sha256":"{n}","sha256_qa":"{q}"{cap}}}"#)).unwrap();
+    write_manifest(",\"qa_recovery_compass\":true");
+    let m=manifest(&package).unwrap();assert!(m.recovery_compass);
+    let root=package.join("qa-end-nativo");
+    for slug in ["qa-camara-da-patina","qa-cidade-do-silencio","qa-end-procedural","qa-bussola-recuperacao"]{
+        let scene=root.join("mundos").join(slug);fs::create_dir_all(&scene).unwrap();
+        fs::write(scene.join("meta.cfg"),b"fixture").unwrap();fs::write(scene.join("mundo.dvxl"),b"fixture").unwrap();
+    }
+    for (name,value) in [("qa-astra-root.txt","TECHCRAFT QA ASTRA ROOT 1\n"),("qa-end-procedural.txt","TECHCRAFT QA END PROCEDURAL 1\n"),("qa-recovery-root.txt","TECHCRAFT RECOVERY COMPASS QA 1\n"),("mundos/qa-bussola-recuperacao/qa-recovery-world.txt","TECHCRAFT RECOVERY COMPASS QA ROOM 1\n")]{
+        fs::write(root.join(name),value).unwrap();
+    }
+    fs::write(root.join("atualizador.txt"),"off").unwrap();
+    fs::write(root.join(ROOT_MARKER),marker(&m,"T","qa-end-nativo")).unwrap();
+    let jar=package.join("fixture.jar");fs::write(&jar,b"path fixture only").unwrap();
+    let mut e=HashMap::new();e.insert(MODE_ENV.into(),"T".into());e.insert(ROOT_ENV.into(),root.as_os_str().into());
+    e.insert("TECHCRAFT_UPDATE_URL".into(),"off".into());e.insert("TECHCRAFT_JAVA_REF".into(),jar.as_os_str().into());
+    for k in T_ROOT_FLAGS.iter().take(2){e.insert((*k).into(),root.as_os_str().into());}
+    for k in T_BOOL_FLAGS{e.insert(k.into(),"1".into());}
+    e.insert(RECOVERY_FLAG.into(),"1".into());
+    let valid=select(&qa,&root,&Env(e.clone())).unwrap();assert!(valid.recovery_compass);
+    write_manifest("");assert!(select(&qa,&root,&Env(e.clone())).is_err());write_manifest(",\"qa_recovery_compass\":true");
+    fs::write(root.join("qa-recovery-root.txt"),b"bad").unwrap();
+    assert!(select(&qa,&root,&Env(e.clone())).is_err());
+    fs::write(root.join("qa-recovery-root.txt"),b"TECHCRAFT RECOVERY COMPASS QA 1\n").unwrap();
+    e.insert(RECOVERY_FLAG.into(),"0".into());assert!(select(&qa,&root,&Env(e.clone())).is_err());
+    e.remove(std::ffi::OsStr::new(RECOVERY_FLAG));
+    assert!(!select(&qa,&root,&Env(e.clone())).unwrap().recovery_compass);
+    let mut naked=HashMap::new();naked.insert(RECOVERY_FLAG.into(),"1".into());
+    assert!(select(&qa,&package,&Env(naked)).is_err());
+    println!("RECOVERY_LAUNCH_SCOPE_OK signed_t=1 absent_cap_refused=1 marker_refused=1 false_flag_refused=1 plain_t_off=1 standalone_refused=1");
 }

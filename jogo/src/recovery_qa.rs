@@ -63,7 +63,7 @@ struct TempBinding;
 impl TempBinding{
     fn push(root:&Path)->Result<Self,String>{
         if active()||!markers(root){return Err("invalid or nested recovery scope".into());}
-        #[cfg(feature="qa-stonecutter-runtime")]
+        #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){return Err("recovery/stonecutter scopes conflict".into());}
         TEMP_ROOT.with(|r|*r.borrow_mut()=Some(root.to_path_buf()));Ok(Self)
     }
@@ -78,7 +78,7 @@ fn load_assets(source:&Path)->Result<TexturePack,String>{
 /// markers and a local reference path can enable these private IDs.
 pub fn initialize_runtime()->Result<bool,String>{
     if std::env::var_os("TECHCRAFT_QA_RECOVERY_COMPASS").as_deref()!=Some(std::ffi::OsStr::new("1")){return Ok(false);}
-    let root=crate::launch_root::authenticated_general_root("T").ok_or("recovery requires authenticated T")?;
+    let root=crate::launch_root::authenticated_recovery_root().ok_or("recovery requires explicit manifest T capability")?;
     let root=root.canonicalize().map_err(|e|e.to_string())?;
     let local=std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from).ok_or("local Java reference required")?;
     let local=local.canonicalize().map_err(|e|e.to_string())?;
