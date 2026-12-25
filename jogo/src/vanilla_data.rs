@@ -2885,6 +2885,25 @@ pub fn painting_catalog_from_local(path:&Path)->Result<crate::painting::Catalog,
     }
 }
 
+/// Detached composter geometry probe from exactly one explicitly supplied
+/// local Java archive. No download, global model registration or assets copy.
+#[cfg(feature="qa-composter-local-catalog")]
+pub fn composter_catalog_from_local_jar(path:&Path,base_layers:u32,cap:u32)->Result<crate::composter_local_catalog::Catalog,String>{
+    const ENTRY_CAP:u64=4*1024*1024;const ARCHIVE_CAP:u64=512*1024*1024;
+    if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("explicit absolute local Java JAR required".into());}
+    let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("local reference must not be a reparse point".into());}}
+    if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>ARCHIVE_CAP{return Err("invalid local Java archive".into());}
+    let (mut f,entries)=zip_index(path)?;let mut map=HashMap::new();
+    for (n,e) in entries{if n=="version.json"||n=="assets/minecraft/blockstates/composter.json"||n.starts_with("assets/minecraft/models/block/")||n.starts_with("assets/minecraft/textures/block/"){if map.insert(n,e).is_some(){return Err("duplicate composter catalog entry".into());}}}
+    crate::composter_local_catalog::bake_from_local(base_layers,cap,|rel|{
+        let e=map.get(rel)?;if e.compressed_size>ENTRY_CAP||e.uncompressed_size>ENTRY_CAP{return None;}
+        let header=read_exact_at(&mut f,e.local_offset,30).ok()?;
+        if u32le(&header,0)!=Some(0x0403_4b50)||u16le(&header,8)!=Some(e.method)||u16le(&header,6).is_none_or(|flags|flags&1!=0){return None;}
+        let len=usize::from(u16le(&header,26)?);if len!=rel.len()||read_exact_at(&mut f,e.local_offset.checked_add(30)?,len).ok()?.as_slice()!=rel.as_bytes(){return None;}
+        let bytes=extract_zip_entry(&mut f,e,ENTRY_CAP).ok()?;if crate::texpack::crc32(&bytes)!=e.crc{return None;}Some(bytes)
+    })
+}
 /// Read the signed-room catalog from exactly one user-selected local folder/JAR.
 #[cfg(feature="qa-chiseled-bookshelf-catalog")]
 pub fn chiseled_bookshelf_catalog_from_local(path:&Path)->Result<crate::chiseled_bookshelf_catalog_qa::Catalog,String>{

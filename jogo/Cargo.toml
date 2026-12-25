@@ -71,6 +71,7 @@ required-features = ["qa-chiseled-bookshelf-runtime"]
 
 [features]
 qa-composter-core = []
+qa-composter-local-catalog = ["qa-composter-core"]
 qa-connectivity-map-retention = []
 # Separate G38 QA binary only: never starts standalone or N/T.
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
