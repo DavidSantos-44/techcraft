@@ -29,6 +29,13 @@ impl Book{
     pub(crate) fn rows(&self)->impl Iterator<Item=(IVec3,State)>+'_{
         self.rows.iter().map(|(&k,&v)|(pos(k),v))
     }
+    #[cfg(feature="qa-composter-common-mesh")]
+    pub(crate) fn mesh_cells(&self,cp:ChunkPos)->Vec<([i32;3],u8)>{
+        let (ox,oz)=cp.origin();
+        self.rows.range((ox,i32::MIN,i32::MIN)..=(ox+15,i32::MAX,i32::MAX))
+            .filter_map(|(&(x,y,z),s)|((oz..oz+16).contains(&z)).then_some(([x-ox,y,z-oz],s.level())))
+            .collect()
+    }
     pub(crate) fn is_empty(&self)->bool{self.rows.is_empty()}
     pub(crate) fn validate(&self,w:&World)->bool{
         self.rows.len()<=LIMIT
@@ -152,4 +159,39 @@ fn composter_common_native_shapes_and_comparators(){
         assert_eq!(output(&w),0);
     }
     println!("COMPOSTER_COMMON_SHAPE_SIGNAL_OK facings=4 levels=9 rays=36 collision_constant=1 comparator_reset=4 native_world=1");
+}
+
+/// Asset-free shell, visible interior and state-dependent surface. Local
+/// Java geometry takes priority. Stored once; no allocation per mesh cell.
+#[cfg(feature="qa-composter-common-mesh")]
+pub(crate) fn fallback_quads(level:u8)->&'static [crate::vanilla_model::BakedQuad]{
+    use crate::{vanilla_model::BakedQuad,texture::*};
+    use std::sync::OnceLock;
+    static MODELS:OnceLock<[Vec<BakedQuad>;9]>=OnceLock::new();
+    MODELS.get_or_init(||std::array::from_fn(|level|{
+        let h=crate::composter_shape::fill_top(level as u8).unwrap();
+        let mut q=Vec::with_capacity(14);
+        let mut face=|corners:[[f32;3];4],normal:[f32;3],tile,shade,cull|{
+            let uv=corners.map(|[x,y,z]|if normal[1]!=0.{[x,z]}else if normal[0]!=0.{[z,1.-y]}else{[x,1.-y]});
+            q.push(BakedQuad{corners,uv,tile,normal,shade,cull,tinted:false,unshaded:false});
+        };
+        let (a,b)=(0.125,0.875);
+        // Exterior: four sides, underside, rim (four non-overlapping strips).
+        face([[1.,0.,0.],[0.,0.,0.],[0.,1.,0.],[1.,1.,0.]],[0.,0.,-1.],TILE_COMPOSTER,0.8,Some((2,-1)));
+        face([[0.,0.,1.],[1.,0.,1.],[1.,1.,1.],[0.,1.,1.]],[0.,0.,1.],TILE_COMPOSTER,0.8,Some((2,1)));
+        face([[0.,0.,0.],[0.,0.,1.],[0.,1.,1.],[0.,1.,0.]],[-1.,0.,0.],TILE_COMPOSTER,0.6,Some((0,-1)));
+        face([[1.,0.,1.],[1.,0.,0.],[1.,1.,0.],[1.,1.,1.]],[1.,0.,0.],TILE_COMPOSTER,0.6,Some((0,1)));
+        face([[0.,0.,1.],[0.,0.,0.],[1.,0.,0.],[1.,0.,1.]],[0.,-1.,0.],TILE_COMPOSTER_BOTTOM,0.5,Some((1,-1)));
+        for (x0,z0,x1,z1) in [(0.,0.,a,1.),(b,0.,1.,1.),(a,0.,b,a),(a,b,b,1.)]{
+            face([[x0,1.,z0],[x0,1.,z1],[x1,1.,z1],[x1,1.,z0]],[0.,1.,0.],TILE_COMPOSTER_TOP,1.,Some((1,1)));
+        }
+        // Interior faces face the cavity, not its outer neighbors.
+        face([[a,h,a],[b,h,a],[b,1.,a],[a,1.,a]],[0.,0.,1.],TILE_COMPOSTER,0.8,None);
+        face([[b,h,b],[a,h,b],[a,1.,b],[b,1.,b]],[0.,0.,-1.],TILE_COMPOSTER,0.8,None);
+        face([[a,h,b],[a,h,a],[a,1.,a],[a,1.,b]],[1.,0.,0.],TILE_COMPOSTER,0.6,None);
+        face([[b,h,a],[b,h,b],[b,1.,b],[b,1.,a]],[-1.,0.,0.],TILE_COMPOSTER,0.6,None);
+        face([[a,h,a],[a,h,b],[b,h,b],[b,h,a]],[0.,1.,0.],
+            if level==0{TILE_COMPOSTER_BOTTOM}else if level==8{TILE_COMPOSTER_READY}else{TILE_COMPOSTER_COMPOST},1.,None);
+        q
+    })).get(level as usize).expect("validated native composter level")
 }

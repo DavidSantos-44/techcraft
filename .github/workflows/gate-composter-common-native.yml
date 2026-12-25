@@ -41,3 +41,11 @@ jobs:
           cargo test --locked --features qa-composter-core --lib composter:: -- --test-threads=1
       - name: Native outline collision and comparator for all levels
         run: cargo test --locked --features qa-composter-common-shape --lib composter_common_native_shapes_and_comparators -- --nocapture
+      - name: Native meshes, nine mapped local states and no-Java fallback
+        run: |
+          cargo test --locked --features qa-composter-common-mesh --lib composter_common -- --nocapture
+          cargo test --locked --features qa-composter-common-mesh --lib common_composter_local_models -- --nocapture
+      - name: Actual ordinary App use, active clock and CMP1 save
+        run: |
+          cargo test --locked --features main-consolidada,qa-composter-common-app --lib composter_common_app_actual -- --nocapture
+          cargo check --locked --features main-consolidada,qa-composter-common-app --bin jogo-voxel-david

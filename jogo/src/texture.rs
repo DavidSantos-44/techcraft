@@ -995,8 +995,11 @@ pub const TILE_PORTA_FERRO_TOPO:u16=TILE_PORTA_FERRO+1;
 /// fortalezas + tartaruga + golfinho + cobre + betula + faixa da
 /// Cidade Ancestral QA + raposa + urso polar + panda/bambu + fauna infernal);
 /// 1300 no perfil padrão (+2 porta de ferro); jukebox +21, atlas separado de lobos -16.
-pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32;
-const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1);
+pub const COMMON_COMPOSTER_EXTRA:u32=if cfg!(feature="qa-composter-common-mesh"){1}else{0};
+#[cfg(feature="qa-composter-common-mesh")]
+pub const TILE_COMPOSTER_READY:u16=TILE_PORTA_FERRO_TOPO+1;
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+COMMON_COMPOSTER_EXTRA;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+COMMON_COMPOSTER_EXTRA);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7476,6 +7479,15 @@ pub fn generate_atlas() -> Vec<u8> {
     // Porta de ferro: fallback procedural (2 camadas no fim do
     // atlas normal; o pacote local substitui pelos tiles reais).
     crate::endgame::fortaleza::texturas(&mut out);
+    #[cfg(feature="qa-composter-common-mesh")]
+    {
+        let n=(TILE_SIZE*TILE_SIZE*4)as usize;
+        assert_eq!(out.len(),usize::from(TILE_COMPOSTER_READY)*n);
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let k=((x/4).wrapping_mul(67)^(y/4).wrapping_mul(79))as u8%31;
+            out.extend_from_slice(&[129+k,105+k,72+k,255]);
+        }}
+    }
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);
