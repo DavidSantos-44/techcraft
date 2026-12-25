@@ -18962,6 +18962,49 @@ mod tests_gerador_blaze_real {
 }
 
 #[cfg(test)]
+#[test]
+fn condutor_shelter_real_app_player_and_hostile(){
+    use crate::{block::{AIR,GLASS,WATER,STONE},condutor,alchemy::EffectKind};
+    let seed=7;let mut app=App::build(AudioEngine::silent_for_test);
+    app.base_seed=seed;app.world=World::new(seed);app.eco=None;
+    app.screen=ShellScreen::Playing;app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+    app.weather.kind=crate::weather::WeatherKind::Rain;app.weather.intensity=1.;
+    let (px,pz)=(-64..=64).flat_map(|x|(-64..=64).map(move|z|(x,z))).find(|&(x,z)|
+        crate::weather::precipitation_at(app.weather.kind,crate::biome::biome_at(seed,x,z))==crate::weather::Precipitation::Rain).unwrap();
+    let center=IVec3::new(px-6,150,pz);
+    for dy in -2..=2{for dz in -2..=2{for dx in -2..=2{
+        let d=IVec3::new(dx,dy,dz);
+        app.world.set_block_quiet(center+d,if condutor::posicao_de_armacao(d){crate::monumento::PRISMARINE}else{WATER});
+    }}}
+    app.world.set_block_quiet(center,condutor::BLOCO);
+    assert_eq!(condutor::avaliar(&app.world,center),(42,3));
+    let player_pos=Vec3::new(px as f32+0.5,150.,pz as f32+0.5);
+    let mob_pos=player_pos+Vec3::new(-1.,0.,0.);
+    let roofs=[IVec3::new(px,154,pz),IVec3::new(px-1,154,pz)];
+    for roof in roofs{
+        app.world.set_block_quiet(IVec3::new(roof.x,149,roof.z),STONE);
+        app.world.set_block_quiet(roof,GLASS);
+    }
+    app.player=Player::new(player_pos);
+    app.mobs=vec![crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,mob_pos,99)];
+    let health=app.mobs[0].health;
+    assert!(!crate::fluid::water_contains_point(&app.world,app.player.eye()));
+    app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower),"dry player under glass received rain-only aura");
+    assert_eq!(app.mobs[0].health,health,"dry zombie under glass received rain-only attack");
+    for roof in roofs{app.world.set_block_quiet(roof,AIR);}
+    app.condutor_tick(1.);app.condutor_tick(1.);
+    assert!(app.survival.effects.has(EffectKind::ConduitPower));
+    assert_eq!(app.mobs[0].health,health-condutor::ATAQUE_DANO);
+    for roof in roofs{app.world.set_block_quiet(roof,GLASS);}
+    app.survival=SurvivalState::new();
+    app.condutor_tick(1.);app.condutor_tick(1.);
+    assert!(!app.survival.effects.has(EffectKind::ConduitPower));
+    assert_eq!(app.mobs[0].health,health-condutor::ATAQUE_DANO);
+    println!("CONDUTOR_SHELTER_APP_OK player_roof=0 hostile_roof=0 open_aura=1 open_damage=4 replaced_roof=1 full_frame=42");
+}
+
+#[cfg(test)]
 mod tests_entrada_end_real {
     use super::*;
     use crate::block::{FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, OBSIDIAN, VOID_STONE};

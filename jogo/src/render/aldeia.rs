@@ -80,7 +80,7 @@ impl App {
         }
         if let Some((i, s)) = nearest_mob_hit(&self.mobs, o, d, t) {
             let m = &self.mobs[i];
-            if m.kind != MobKind::Zombie || m.villager.is_none() {
+            if !infectado(m) {
                 return None;
             }
             alvo = Some(Alvo::Doente(i));
@@ -472,4 +472,63 @@ fn g38_llama_real_carpet_app_and_save(){
     assert_eq!(drop_count(&b,DyeColor::Red.wool()),0);
     assert_eq!(b.survival.inventory.count_item(ITEM_RED_CARPET),1);
     println!("G38_LLAMA_CARPET_APP_OK wool_refused=1 paid=1 duplicate_refused=1 creative=1 carpet_drop=1 legacy_wool_drop=1 native_reopens=2 conserved=2");
+}
+
+#[test]
+fn g39_infected_native_resident_app_reopens(){
+    use crate::alchemy::EffectKind;
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(993);a.base_seed=993;a.inactive.clear();
+    a.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    let pos=Vec3::new(8.5,150.,8.5);let home=pos.block_pos();
+    a.spawn=pos+Vec3::new(0.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    let mut m=Mob::new(MobKind::Villager,pos,987);
+    let id=m.id;
+    let data=crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),home,home,home,home);
+    m.villager=Some(data);m.home_center=Some(home);infectar(&mut m);
+    assert_eq!(m.kind,MobKind::ZombieVillager);
+    assert_eq!(crate::vanilla_loot::mob_vanilla_id(m.kind),"zombie_villager");
+    assert_eq!(crate::advancement::mob_entity_key(m.kind),"minecraft:zombie_villager");
+    let mut out=vec![];a.mob_vertices(&mut out,&m);
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_BODY as u32));
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_FACE as u32));
+    a.mobs.push(m);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_GOLDEN_APPLE,1));
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g39-infected-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Residente QA",993,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);
+    let bytes=std::fs::read(&entry.save_path).unwrap();
+    assert_eq!(crate::save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"ALZ1")));
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    let idx=b.mobs.iter().position(|mob|mob.id==id).unwrap();
+    assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);
+    assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
+    assert_eq!(b.mobs[idx].home_center,Some(home));
+    assert_eq!(b.mobs[idx].cure_timer,0.);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    out.clear();b.mob_vertices(&mut out,&b.mobs[idx]);
+    assert!(out.iter().any(|v|v.tile==crate::texture::TILE_ZOMBIE_VILLAGER_FACE as u32));
+    b.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
+    b.player=Player::new(a.spawn);
+    b.use_right(true);assert_eq!(b.mobs[idx].kind,MobKind::ZombieVillager);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),1);
+    b.mobs[idx].effects.apply(EffectKind::Weakness,0,30.);
+    assert!(!b.mobs[idx].try_start_cure(ITEM_GOLDEN_APPLE)); // do not cross into native timer
+    b.use_right(true);assert_eq!(b.mobs[idx].kind,MobKind::Villager);
+    assert_eq!(b.mobs[idx].id,id);
+    assert_eq!(b.mobs[idx].villager.unwrap().profession,data.profession);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
+    assert!(b.save_game(),"{}",b.error_message);
+    b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    let resumed=b.mobs.iter().find(|mob|mob.id==id).unwrap();
+    assert_eq!(resumed.kind,MobKind::Villager);
+    assert_eq!(resumed.villager.unwrap().profession,data.profession);
+    assert_eq!(b.survival.inventory.count_item(ITEM_GOLDEN_APPLE),0);
+    println!("G39_NATIVE_INFECTED_APP_OK id_preserved=1 native_face_body=1 loot_key=1 advancement_key=1 native_reopens=2 weakness_refused=1 legacy_cure_retained=1 no_native_timer=1");
 }

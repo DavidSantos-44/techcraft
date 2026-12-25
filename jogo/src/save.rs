@@ -3197,7 +3197,7 @@ for (pos, conduit) in conduit_list {
     }
     let mut mobs: Vec<&Mob> = village_mobs
         .iter()
-        .filter(|m| (m.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && m.kind==MobKind::Zombie && m.villager.is_some())) && m.health > 0.0)
+        .filter(|m| (m.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && matches!(m.kind,MobKind::Zombie|MobKind::ZombieVillager) && m.villager.is_some())) && m.health > 0.0)
         .collect();
     mobs.sort_by_key(|m| m.id);
     out.extend_from_slice(&(mobs.len() as u32).to_le_bytes());

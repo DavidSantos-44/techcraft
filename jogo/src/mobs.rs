@@ -2090,6 +2090,10 @@ impl Mob {
     /// ativa (poção arremessável) e maçã dourada na mão. Devolve
     /// true se a cura começou (o chamador consome a maçã).
     pub fn try_start_cure(&mut self,held:crate::item::ItemId)->bool{
+        // Tagged ALZ1 residents retain their existing QA cure path. Do not
+        // silently start the separate, non-persisted igloo timer for them.
+        #[cfg(feature="qa-aldeia")]
+        if crate::aldeia_zumbi::infectado(self){return false;}
         if self.kind!=MobKind::ZombieVillager||self.cure_timer>0.||self.health<=0.{
             return false;
         }
@@ -2107,6 +2111,8 @@ impl Mob {
     /// Avança a cura; ao terminar, vira aldeão sem profissão
     /// ancorado onde está (persistente como os da vila).
     fn tick_cure(&mut self,dt:f32){
+        #[cfg(feature="qa-aldeia")]
+        if crate::aldeia_zumbi::infectado(self){return;}
         if self.kind!=MobKind::ZombieVillager||self.cure_timer<=0.{
             return;
         }
