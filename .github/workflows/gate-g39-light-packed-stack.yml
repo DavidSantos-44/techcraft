@@ -1,0 +1,78 @@
+name: G39 QA packed relight stack exact ordered kernel
+on:
+  push:
+    branches: ['dot/qa-g39-light-packed-stack']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Full index and LIFO witness, native exact light and callbacks
+        run: |
+          $f=$env:GEN_FEATURES+',qa-light-packed-stack'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib light_packed_indices_and_order_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'LIGHT_PACKED_ORDER_OK cells=65536.*tuple_bytes=12 packed_bytes=2 lifo=1 direction=1')){throw 'Packed index/order'}
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib light_packed_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'LIGHT_PACKED_NATIVE_EXACT_OK.*public=1 draft=1 reset=1 order=1 direct_sky=0 feature=1')){throw 'Native exact light'}
+          $env:TECHCRAFT_QA_DIRECT_SKY='1'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib light_packed_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'LIGHT_PACKED_NATIVE_EXACT_OK.*public=1 draft=1 reset=1 order=1 direct_sky=1 feature=1')){throw 'Direct sky exact light'}
+      - name: Native paired timing (fixed veto, no quality changes)
+        run: |
+          $f=$env:GEN_FEATURES+',qa-light-packed-stack'
+          $env:TECHCRAFT_QA_DIRECT_SKY='0'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib light_packed_native_timing -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'LIGHT_PACKED_NATIVE_GATE_OK veto=0')){throw 'Predeclared timing veto'}
+      - name: Existing cell oracle, border and stale draft regressions
+        run: |
+          $f=$env:GEN_FEATURES+',qa-light-packed-stack'
+          $env:TECHCRAFT_QA_DIRECT_SKY='0';$env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          cargo +stable test --locked --no-default-features --features $f --test perf_visual luz_com_skip_igual_a_referencia_celula_a_celula -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Cell reference'}
+          cargo +stable test --locked --no-default-features --features $f --test dot_reluz_bordas -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Existing border tests'}
+          cargo +stable test --locked --no-default-features --features $f --test dot_reluz_rascunho -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Draft preservation'}
+          cargo +stable test --locked --no-default-features --features $f --test agua_vanilla fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Stale draft legacy'}
+          $env:TECHCRAFT_QA_DIRECT_SKY='1';$env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+          cargo +stable test --locked --no-default-features --features $f --test relight_corner_152 -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Corner closure'}
+          cargo +stable test --locked --no-default-features --features $f --test agua_vanilla fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Stale draft closure'}
+      - name: Feature-off public route and legacy exactness
+        run: |
+          $env:TECHCRAFT_QA_DIRECT_SKY='0';$env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          $o=@(cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --lib light_packed_native_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'LIGHT_PACKED_NATIVE_EXACT_OK.*public=1 draft=1 reset=1 order=1 direct_sky=0 feature=0')){throw 'Feature-off route'}

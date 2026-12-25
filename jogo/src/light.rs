@@ -114,7 +114,74 @@ impl LightTarget<'_> {
     fn block_light_mut(&mut self) -> &mut [u8] { self.block }
 }
 
+// Both stacks use identical seed order and LIFO semantics. The
+// baseline retains its tuple propagator verbatim.
+trait LightStack: Default {
+    fn push_cell(&mut self, cell: (i32,i32,i32));
+    fn relax(&mut self, chunk: &mut LightTarget<'_>, sky: bool);
+}
+impl LightStack for Vec<(i32,i32,i32)> {
+    #[inline] fn push_cell(&mut self, cell: (i32,i32,i32)){self.push(cell);}
+    #[inline] fn relax(&mut self, chunk: &mut LightTarget<'_>, sky: bool){propagate(chunk,self,sky);}
+}
+#[cfg(any(test,feature="qa-light-packed-stack"))]
+const _: () = assert!(CHUNK_SIZE==16 && WORLD_HEIGHT==256);
+#[cfg(any(test,feature="qa-light-packed-stack"))]
+#[derive(Default)]
+struct PackedLightStack(Vec<u16>);
+
+/// Same direction indices as DIRS: +X,-X,+Y,-Y,+Z,-Z. Check each
+/// boundary before adding/subtracting its linear offset.
+#[cfg(any(test,feature="qa-light-packed-stack"))]
+#[inline]
+fn packed_neighbor(i:usize,dir:usize)->Option<usize>{
+    let x=i&15;let z=(i>>4)&15;
+    match dir{
+        0 if x<15=>Some(i+1),1 if x>0=>Some(i-1),
+        2 if i<65280=>Some(i+256),3 if i>=256=>Some(i-256),
+        4 if z<15=>Some(i+16),5 if z>0=>Some(i-16),
+        _=>None,
+    }
+}
+#[cfg(any(test,feature="qa-light-packed-stack"))]
+impl LightStack for PackedLightStack {
+    #[inline] fn push_cell(&mut self,(x,y,z):(i32,i32,i32)){
+        debug_assert!(Chunk::in_bounds(x,y,z));
+        self.0.push(Chunk::cell_index(x,y,z) as u16);
+    }
+    fn relax(&mut self,chunk:&mut LightTarget<'_>,sky:bool){
+        let table=class_table();let (blocks,light)=chunk.blocks_and_light_mut(sky);
+        while let Some(raw)=self.0.pop(){
+            let i=raw as usize;let level=light[i];
+            if level<=1{continue;}
+            for dir in 0..6{
+                let Some(ni)=packed_neighbor(i,dir) else{continue;};
+                let nclass=classify(table,blocks[ni]);
+                if nclass.opaque{continue;}
+                let next=if sky&&dir==3&&level==MAX_LIGHT{MAX_LIGHT}else{level.saturating_sub(nclass.light_attenuation.max(1))};
+                if next>light[ni]{light[ni]=next;self.0.push(ni as u16);}
+            }
+        }
+    }
+}
+#[cfg(test)]
+#[path="light_packed_stack_qa.rs"]
+mod packed_stack_qa;
+
 fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    pos: (i32,i32),
+    border:F,
+    ambient_sky:Option<u8>,
+    reset:bool,
+){
+    #[cfg(feature="qa-light-packed-stack")]
+    compute_light_into_with::<F,PackedLightStack>(chunk,summaries,pos,border,ambient_sky,reset);
+    #[cfg(not(feature="qa-light-packed-stack"))]
+    compute_light_into_with::<F,Vec<(i32,i32,i32)>>(chunk,summaries,pos,border,ambient_sky,reset);
+}
+fn compute_light_into_with<F: Fn(IVec3) -> (BlockId, u8, u8),Q:LightStack>(
     mut chunk: LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     (ox, oz): (i32, i32),
@@ -130,8 +197,8 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     // --- sementes ---
     // Pilha em vez de fila: o ponto fixo da propagação não depende
     // da ordem, e Vec como pilha é o caminho mais barato.
-    let mut sky_queue: Vec<(i32, i32, i32)> = Vec::new();
-    let mut block_queue: Vec<(i32, i32, i32)> = Vec::new();
+    let mut sky_queue=Q::default();
+    let mut block_queue=Q::default();
 
     if let Some(ambient) = ambient_sky {
         seed_ambient(&mut chunk, summaries, ambient);
@@ -149,8 +216,8 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     seed_emissives(&mut chunk, summaries, &mut block_queue);
     seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
 
-    propagate(&mut chunk, &mut sky_queue, true);
-    propagate(&mut chunk, &mut block_queue, false);
+    sky_queue.relax(&mut chunk,true);
+    block_queue.relax(&mut chunk,false);
 }
 
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
@@ -194,7 +261,7 @@ fn seed_ambient(
 fn seed_sky(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
-    queue: &mut Vec<(i32, i32, i32)>,
+    queue: &mut impl LightStack,
 ) {
     seed_sky_impl::<false>(chunk,summaries,queue);
 }
@@ -208,7 +275,7 @@ pub(crate) fn direct_sky_enabled()->bool {
 fn seed_sky_impl<const SIDE_SEEDS:bool>(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
-    queue: &mut Vec<(i32, i32, i32)>,
+    queue: &mut impl LightStack,
 ) {
     let table = class_table();
     // Coluna (x + z*16) ainda sem teto opaco acima.
@@ -241,7 +308,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
                 // Coluna aberta até o fundo: semente no y=0.
                 for (col, &is_open) in open.iter().enumerate() {
                     if is_open {
-                        queue.push((col as i32 % CHUNK_SIZE, 0, col as i32 / CHUNK_SIZE));
+                        queue.push_cell((col as i32 % CHUNK_SIZE, 0, col as i32 / CHUNK_SIZE));
                     }
                 }
             }
@@ -256,7 +323,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
             if y_top < WORLD_HEIGHT {
                 for (col, &is_open) in open.iter().enumerate() {
                     if is_open {
-                        queue.push((
+                        queue.push_cell((
                             col as i32 % CHUNK_SIZE,
                             y_top,
                             col as i32 / CHUNK_SIZE,
@@ -280,7 +347,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
                     // Semente: a célula aberta logo acima do teto
                     // (pode estar na seção de cima, já preenchida).
                     if y + 1 < WORLD_HEIGHT {
-                        queue.push((lx, y + 1, lz));
+                        queue.push_cell((lx, y + 1, lz));
                     }
                     *is_open = false;
                     open_count -= 1;
@@ -288,7 +355,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
                 }
                 sky[i] = MAX_LIGHT;
                 if y == 0 {
-                    queue.push((lx, 0, lz));
+                    queue.push_cell((lx, 0, lz));
                 }
             }
         }
@@ -313,7 +380,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
                     let class=classify(table,blocks[i]);
                     if class.opaque{continue;}
                     let incoming=MAX_LIGHT.saturating_sub(class.light_attenuation.max(1));
-                    if incoming>sky[i] {sky[i]=incoming;queue.push((dx,y,dz));}
+                    if incoming>sky[i] {sky[i]=incoming;queue.push_cell((dx,y,dz));}
                 }
             }
         }}
@@ -325,7 +392,7 @@ fn seed_sky_impl<const SIDE_SEEDS:bool>(
 fn seed_emissives(
     chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
-    queue: &mut Vec<(i32, i32, i32)>,
+    queue: &mut impl LightStack,
 ) {
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
@@ -339,7 +406,7 @@ fn seed_emissives(
                 light[i] = emission;
                 let col = i % (CHUNK_SIZE * CHUNK_SIZE) as usize;
                 let y = (i / (CHUNK_SIZE * CHUNK_SIZE) as usize) as i32;
-                queue.push((col as i32 % CHUNK_SIZE, y, col as i32 / CHUNK_SIZE));
+                queue.push_cell((col as i32 % CHUNK_SIZE, y, col as i32 / CHUNK_SIZE));
             }
         }
     }
@@ -357,8 +424,8 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ox: i32,
     oz: i32,
     border: &F,
-    sky_queue: &mut Vec<(i32, i32, i32)>,
-    block_queue: &mut Vec<(i32, i32, i32)>,
+    sky_queue: &mut impl LightStack,
+    block_queue: &mut impl LightStack,
 ) {
     let table = class_table();
     for (section, summary) in summaries.iter().enumerate() {
@@ -395,8 +462,8 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ox: i32,
     oz: i32,
     border: &F,
-    sky_queue: &mut Vec<(i32, i32, i32)>,
-    block_queue: &mut Vec<(i32, i32, i32)>,
+    sky_queue: &mut impl LightStack,
+    block_queue: &mut impl LightStack,
     lx: i32,
     y: i32,
     lz: i32,
@@ -441,12 +508,12 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
         let sky_in = nsky.saturating_sub(att);
         if sky_in > chunk.sky_light_mut()[i] {
             chunk.sky_light_mut()[i] = sky_in;
-            sky_queue.push((lx, y, lz));
+            sky_queue.push_cell((lx, y, lz));
         }
         let block_in = nblock.saturating_sub(att);
         if block_in > chunk.block_light_mut()[i] {
             chunk.block_light_mut()[i] = block_in;
-            block_queue.push((lx, y, lz));
+            block_queue.push_cell((lx, y, lz));
         }
     }
 }
