@@ -320,3 +320,6 @@ pub(crate) mod cartography_item_carrier;
 
 #[cfg(feature="qa-cartography-core")]
 pub mod cartography_sampling_core;
+
+#[cfg(feature="qa-cartography-core")]
+pub mod cartography_world_sample;
