@@ -94,11 +94,14 @@ fn run(on:bool,seed:u64,center:ChunkPos)->Run{
     let drain=|app:&mut App,notifications:&mut Vec<Vec<ChunkPos>>,relight_ms:&mut Vec<f64>,frames:&mut Vec<usize>|{
         let mut notified=Vec::new();
         let mut count=0;
-        while app.fluids.light_backlog()!=0{
+        // App always services this stage, even when FluidSystem reports
+        // zero: World may still hold external synchronous repair hints.
+        loop{
             let t=Instant::now();
             notified.extend(app.process_fluid_relight_frame());
             relight_ms.push(t.elapsed().as_secs_f64()*1000.);
             count+=1;assert!(count<1024);
+            if app.fluids.light_backlog()==0{break;}
         }
         notifications.push(notified);frames.push(count);
     };
@@ -159,7 +162,14 @@ fn light_hybrid_app_normal_exact(){
     let total=|v:&[f64]|v.iter().sum::<f64>();
     let insert_gain=1.-pct(&new_insert,50)/pct(&old_insert,50);
     let light_gain=1.-total(&new_light)/total(&old_light);
-    let veto=cfg!(feature="qa-light-hybrid-stack")&&(insert_gain<0.08&&light_gain<0.08||insert_gain < -0.05||light_gain < -0.05);
+    // No timing threshold relaxation: also veto a >5% P95 hitch increase.
+    let veto=cfg!(feature="qa-light-hybrid-stack")&&(insert_gain<0.08&&light_gain<0.08||insert_gain < -0.05||light_gain < -0.05
+        ||pct(&new_insert,95)>1.05*pct(&old_insert,95)||pct(&new_light,95)>1.05*pct(&old_light,95));
+    #[cfg(feature="qa-light-boundary-closure")]
+    let mode=crate::launch_root::light_qa_modes();
+    #[cfg(not(feature="qa-light-boundary-closure"))]
+    let mode=(false,false);
+    println!("LIGHT_HYBRID_APP_MODES closure={} direct_sky={}",u8::from(mode.0),u8::from(mode.1));
     println!("LIGHT_HYBRID_APP_EXACT_OK feature={} seed=3 chunks=75 states=30 bytes={bytes} witness={witness:016x} notifications={notified} insertion_order=1 queue_order=1 save_exact=1 backlog=0 bonito=1 radius=6 shadow=1280 headless=1",u8::from(cfg!(feature="qa-light-hybrid-stack")));
     println!("LIGHT_HYBRID_APP_TIMING insert_p50={:.5}->{:.5} insert_p95={:.5}->{:.5} insert_max={:.5}->{:.5} generation_wait_p50={:.5}->{:.5} relight_total={:.5}->{:.5} relight_p95={:.5}->{:.5} relight_max={:.5}->{:.5} frames={old_frames}->{new_frames} insert_gain={:.2}% relight_gain={:.2}% veto={}",pct(&old_insert,50),pct(&new_insert,50),pct(&old_insert,95),pct(&new_insert,95),pct(&old_insert,100),pct(&new_insert,100),pct(&old_gen,50),pct(&new_gen,50),total(&old_light),total(&new_light),pct(&old_light,95),pct(&new_light,95),pct(&old_light,100),pct(&new_light,100),100.*insert_gain,100.*light_gain,u8::from(veto));
     // Timing veto is reported separately; exactness is always a hard gate.
