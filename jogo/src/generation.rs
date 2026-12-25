@@ -1102,6 +1102,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
     };
 
     // Campos do subsolo (grade grossa, ver CoarseField).
+    #[cfg(test)]
+    let caves = cave_lattice_profile::timed_fields(seed,(ox,oz));
+    #[cfg(not(test))]
     let caves = CaveFields::new(seed, (ox, oz));
 
     // Altura/bioma/rio/clima por coluna guardados para cana/plantas
@@ -3602,3 +3605,7 @@ fn natural_bees_qa_provenance_common_and_save() {
     assert!(world_from_bytes(&world_to_bytes(&invalid)).is_err());
     println!("NATURAL_BEES_QA_ISOLATION_OK seed={seed} pos={pos:?} normal_edited=0 batch_edited=0 qa_bees={} placed_bees=0 raw_rejected=1",qa.bees.bees.len());
 }
+
+#[cfg(test)]
+#[path="generation_cave_lattice_profile.rs"]
+mod cave_lattice_profile;
