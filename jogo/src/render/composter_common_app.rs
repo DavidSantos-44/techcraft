@@ -56,14 +56,54 @@ impl App{
                 &&(self.tech.kinetic.nodes[&p].common_hopper.is_some()||
                     [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)].iter().any(|&q|self.world.get_block(q)==COMPOSTER)))
             .collect::<Vec<_>>();
+        #[cfg(feature="qa-common-hopper-chain")]
+        let (active,mut ticked)={
+            use std::collections::HashSet;
+            let mut connected:HashSet<_>=positions.iter().copied().collect();
+            let mut i=0;
+            while i<positions.len(){
+                let p=positions[i];i+=1;
+                for q in [p+IVec3::new(0,1,0),p+IVec3::new(0,-1,0)]{
+                    if self.world.get_block(q)==HOPPER&&self.streamer.is_active(ChunkPos::from_world(q.x,q.z))
+                        &&self.tech.kinetic.nodes.contains_key(&q)
+                        &&[q+IVec3::new(0,1,0),q+IVec3::new(0,-1,0)].into_iter().all(|end|{
+                            let id=self.world.get_block(end);
+                            (!crate::block::is_kinetic_block(id)||id==HOPPER)&&crate::block::belt_facing(id).is_none()
+                                &&!self.furnaces.contains_key(&end)
+                        })
+                        &&connected.insert(q){positions.push(q);}
+                }
+            }
+            // Claim before any transfers so no peer can use the legacy one-slot path in this tick.
+            let mut active=HashSet::new();
+            for &p in &positions{
+                let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+                if node.common_hopper.is_some()||node.claim_common_hopper(&self.items){active.insert(p);}
+            }
+            positions.retain(|p|active.contains(p));
+            (active,HashSet::new())
+        };
         positions.sort_unstable_by_key(|p|(p.x,p.y,p.z));
         for p in positions{
             let above=p+IVec3::new(0,1,0);let below=p+IVec3::new(0,-1,0);
-            let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
-            if node.common_hopper.is_none()&&!node.claim_common_hopper(&self.items){continue;}
-            let rng=&mut self.farm_rng;
-            let Some(result)=crate::common_hopper::tick_vertical(&mut self.world,p,node,&mut self.chests,&self.items,
-                ||((rng.next()>>11)as f64)*(1./9007199254740992.))else{continue;};
+            #[cfg(not(feature="qa-common-hopper-chain"))]
+            let result={
+                let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+                if node.common_hopper.is_none()&&!node.claim_common_hopper(&self.items){continue;}
+                let rng=&mut self.farm_rng;
+                crate::common_hopper::tick_vertical(&mut self.world,p,node,&mut self.chests,&self.items,
+                    ||((rng.next()>>11)as f64)*(1./9007199254740992.))
+            };
+            #[cfg(feature="qa-common-hopper-chain")]
+            let result={
+                let mut node=self.tech.kinetic.nodes.remove(&p).unwrap();
+                let rng=&mut self.farm_rng;
+                let result=crate::common_hopper::tick_chain(&mut self.world,p,&mut node,&mut self.chests,&self.items,
+                    ||((rng.next()>>11)as f64)*(1./9007199254740992.),
+                    crate::common_hopper::ChainPeers{nodes:&mut self.tech.kinetic.nodes,active:&active,ticked:&ticked});
+                self.tech.kinetic.nodes.insert(p,node);ticked.insert(p);result
+            };
+            let Some(result)=result else{continue;};
             if result.pushed||result.pulled{self.redstone.notify_chest_inventory(&self.world,p);}
             if result.pushed{self.redstone.notify_chest_inventory(&self.world,below);}
             if result.pulled{self.redstone.notify_chest_inventory(&self.world,above);}
@@ -151,4 +191,42 @@ fn common_hopper_actual_app_automation_regular_reopen_without_double_tick(){
     assert!(a.save_game());drop(a);let a=open();assert!(slots(&a,top).iter().all(Option::is_none));
     assert_eq!(a.chests[&dst].slots.iter().flatten().filter(|s|s.item==ITEM_BONE_MEAL).map(|s|u32::from(s.count)).sum::<u32>(),1);
     println!("COMMON_HOPPER_ACTUAL_APP_OK ordinary_seed=73 push_pull=1 active_tick=1 no_double_cooldown=1 comparator=1 two_reopens=1 meal_once=1");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-chain"))]
+#[test]
+fn common_hopper_chain_actual_app_four_nodes_and_save(){
+    use crate::{block::{AIR,COMPOSTER,HOPPER,CHEST},item::{ITEM_PUMPKIN_PIE,ITEM_BONE_MEAL},save::PlayerSave};
+    use std::collections::HashMap;
+    let root=std::env::temp_dir().join(format!("tc-native-chain-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let p=IVec3::new(5,150,8);let off=|y|p+IVec3::new(0,y,0);
+    let nodes=[off(-2),off(-1),off(1),off(2)];let(src,dst)=(off(3),off(-3));
+    let mut world=World::new(73);for x in 2..=13{for z in 4..=11{for y in 145..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==145||y==149{STONE}else{AIR});}}}
+    for at in nodes{world.set_block_quiet(at,HOPPER);}for (at,id)in[(src,CHEST),(dst,CHEST),(p,COMPOSTER)]{world.set_block_quiet(at,id);}
+    let items=ItemRegistry::new();let mut ch=HashMap::from([(src,crate::storage::ChestState::new()),(dst,crate::storage::ChestState::new())]);
+    ch.get_mut(&src).unwrap().slots[0]=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,7));
+    let mut tech=TechState::new();for at in nodes{tech.ensure_kinetic(at);}
+    let spawn=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,crate::survival::SurvivalState::new());
+    let(f,t,e,an)=(Default::default(),Default::default(),Default::default(),Default::default());
+    let ex=save::SaveExtras{furnaces:&f,chests:&ch,button_timers:&t,enchanting:&e,anvils:&an,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    std::fs::write(&path,save::game_to_bytes_dimensions(73,&world,Some(&player),&ex,&[])).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let snapshot=|a:&App|(a.world.common_composter_state(p).unwrap().level(),nodes.map(|at|(a.tech.kinetic.nodes[&at].common_hopper_slots().unwrap(),a.tech.kinetic.nodes[&at].hopper_cooldown)));
+    let mut a=open();
+    for _ in 0..12{a.update(0.05);}
+    assert!(nodes.iter().all(|at|a.tech.kinetic.nodes[at].common_hopper.is_some()));
+    let prior=snapshot(&a);assert!(prior.1.iter().any(|(s,_)|s.iter().any(Option::is_some)));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(snapshot(&a),prior);
+    let mut delivery=None;
+    for t in 13..=240{a.update(0.05);if a.chests[&dst].slots.iter().flatten().any(|s|s.item==ITEM_BONE_MEAL){delivery=Some(t);break;}}
+    assert!(delivery.is_some());assert_eq!(a.world.common_composter_state(p).unwrap().level(),0);
+    assert!(a.chests[&src].is_empty());assert!(nodes.iter().all(|at|a.tech.kinetic.nodes[at].common_hopper_slots().unwrap().iter().all(Option::is_none)));
+    for _ in 0..40{a.update(0.05);}
+    assert_eq!(a.chests[&dst].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.chests[&dst].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
+    println!("COMMON_HOPPER_CHAIN_APP_OK hoppers=4 source=7 result=1 two_reopens=2 native_ticks={}",delivery.unwrap());
 }

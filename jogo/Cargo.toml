@@ -101,6 +101,7 @@ qa-composter-common-mesh = ["qa-composter-common-shape", "qa-composter-local-cat
 qa-composter-common-app = ["qa-composter-common-mesh", "render"]
 qa-common-hopper-native = ["qa-composter-common-native"]
 qa-common-hopper-runtime = ["qa-common-hopper-native", "qa-composter-common-app"]
+qa-common-hopper-chain = ["qa-common-hopper-runtime"]
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
 qa-composter-app = ["qa-composter-rack","render"]

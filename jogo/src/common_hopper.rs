@@ -1,7 +1,7 @@
 //! Native five-slot inventory carrier, independent from private CPS3 /
 //! shulker rooms. The legacy first slot/cooldown are preserved; the
 //! tail has explicit ownership and a new bounded save envelope.
-//! No ordinary scheduler or UI activation in this stage.
+//! Ordinary vertical endpoints and UI use the same native carrier.
 use crate::{kinetic::KineticNodeState,item::{ItemRegistry,ItemStack,persistable_stack}};
 pub(crate) fn safe_stack(s:ItemStack,r:&ItemRegistry)->bool{
     persistable_stack(s,r)&&s.shulker_box.is_none()&&s.hive_payload.is_none()
@@ -60,7 +60,7 @@ fn common_hopper_slots_order_and_native_ownership(){
 }
 
 /// Only vertical native endpoints for now: ordinary chest/composter
-/// directly above and/or below. Unloaded and unsupported endpoints
+/// directly above and/or below; optional native vertical peer routing. Unloaded and unsupported endpoints
 /// refuse rather than generating terrain or fabricating inventories.
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub struct Transfer{pub pushed:bool,pub pulled:bool,pub raised:Option<bool>,pub reset_composter:bool,pub powered:bool,pub cooling:bool}
@@ -70,10 +70,30 @@ fn spend(slot:&mut Option<ItemStack>){
 fn chest_valid(c:&crate::storage::ChestState,r:&ItemRegistry)->bool{
     c.slots.iter().flatten().all(|&s|safe_stack(s,r))
 }
+#[cfg(feature="qa-common-hopper-chain")]
+pub(crate) struct ChainPeers<'a>{
+    pub nodes:&'a mut std::collections::HashMap<crate::math::IVec3,KineticNodeState>,
+    pub active:&'a std::collections::HashSet<crate::math::IVec3>,
+    pub ticked:&'a std::collections::HashSet<crate::math::IVec3>,
+}
 pub(crate) fn tick_vertical(
     w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
     chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
     items:&ItemRegistry,roll:impl FnOnce()->f64
+)->Option<Transfer>{
+    tick_vertical_inner(w,pos,node,chests,items,roll,#[cfg(feature="qa-common-hopper-chain")] None)
+}
+#[cfg(feature="qa-common-hopper-chain")]
+pub(crate) fn tick_chain(
+    w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
+    chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    items:&ItemRegistry,roll:impl FnOnce()->f64,peers:ChainPeers<'_>
+)->Option<Transfer>{tick_vertical_inner(w,pos,node,chests,items,roll,Some(peers))}
+fn tick_vertical_inner(
+    w:&mut crate::world::World,pos:crate::math::IVec3,node:&mut KineticNodeState,
+    chests:&mut std::collections::HashMap<crate::math::IVec3,crate::storage::ChestState>,
+    items:&ItemRegistry,roll:impl FnOnce()->f64,
+    #[cfg(feature="qa-common-hopper-chain")] mut peers:Option<ChainPeers<'_>>,
 )->Option<Transfer>{
     use crate::{block::{CHEST,COMPOSTER,HOPPER},math::IVec3,composter::Attempt,item::ITEM_BONE_MEAL};
     let above=pos+IVec3::new(0,1,0);let below=pos+IVec3::new(0,-1,0);
@@ -89,6 +109,25 @@ pub(crate) fn tick_vertical(
                 if let Some(dst)=chests.get_mut(&below).filter(|c|chest_valid(c,items)){
                     for slot in &mut slots{let Some(s)=*slot else{continue;};
                         if insert_one(&mut dst.slots,s,items){spend(slot);r.pushed=true;break;}
+                    }
+                }
+            }
+            #[cfg(feature="qa-common-hopper-chain")]
+            HOPPER=>{
+                if let Some(peer)=peers.as_mut().filter(|p|p.active.contains(&below)){
+                    if let Some(dst)=peer.nodes.get_mut(&below).filter(|n|n.common_hopper_valid(items)){
+                        let mut target=dst.common_hopper_slots().unwrap();
+                        let empty=target.iter().all(Option::is_none);
+                        for slot in &mut slots{
+                            let Some(s)=*slot else{continue;};
+                            if insert_one(&mut target,s,items){
+                                assert!(dst.replace_common_hopper_slots(target,items));spend(slot);r.pushed=true;
+                                // Java HopperBlockEntity: a receiver that already ticked this
+                                // game time gets 7; otherwise 8, then its own tick decrements.
+                                if empty{dst.hopper_cooldown=if peer.ticked.contains(&below){7}else{8};}
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -112,6 +151,20 @@ pub(crate) fn tick_vertical(
                 if let Some(src)=chests.get_mut(&above).filter(|c|chest_valid(c,items)){
                     for slot in &mut src.slots{let Some(s)=*slot else{continue;};
                         if insert_one(&mut slots,s,items){spend(slot);r.pulled=true;break;}
+                    }
+                }
+            }
+            #[cfg(feature="qa-common-hopper-chain")]
+            HOPPER=>{
+                if let Some(peer)=peers.as_mut().filter(|p|p.active.contains(&above)){
+                    if let Some(src)=peer.nodes.get_mut(&above).filter(|n|n.common_hopper_valid(items)){
+                        let mut source=src.common_hopper_slots().unwrap();
+                        for slot in &mut source{
+                            let Some(s)=*slot else{continue;};
+                            if insert_one(&mut slots,s,items){
+                                spend(slot);assert!(src.replace_common_hopper_slots(source,items));r.pulled=true;break;
+                            }
+                        }
                     }
                 }
             }
@@ -155,4 +208,46 @@ fn common_hopper_native_vertical_composter_exact_inventory_and_clock(){
     assert_eq!(input.hopper_cooldown,0);assert_eq!(input.common_hopper_slots(),Some(s));w.set_block_quiet(lever,AIR);
     assert!(tick_vertical(&mut w,top,&mut input,&mut ch,&items,||0.).unwrap().pushed);assert_eq!(w.common_composter_state(p).unwrap().level(),1);
     println!("COMMON_HOPPER_VERTICAL_OK actual_composter=1 compost_items=7 delivered_once=1 delivery_tick={} power_decrements=1 fifth_slot=1",final_tick.unwrap());
+}
+
+#[cfg(all(test,feature="qa-common-hopper-chain"))]
+#[test]
+fn common_hopper_chain_receiver_cooldown_and_powered_inventory(){
+    use crate::{world::World,block::{HOPPER,CHEST,LEVER_ON,AIR},math::IVec3,item::ITEM_SEEDS,storage::ChestState};
+    use std::collections::{HashMap,HashSet};
+    let items=ItemRegistry::new();
+    let a=IVec3::new(5,150,8);let b=a+IVec3::new(0,-1,0);let dst=b+IVec3::new(0,-1,0);let lever=b+IVec3::new(1,0,0);
+    let mut w=World::new(73);
+    for(p,id)in[(a,HOPPER),(b,HOPPER),(dst,CHEST),(lever,LEVER_ON)]{w.set_block_quiet(p,id);}
+    let mut ch=HashMap::from([(dst,ChestState::new())]);let active=HashSet::from([a,b]);
+    for prior in [false,true]{
+        let mut nodes=HashMap::from([(a,KineticNodeState::default()),(b,KineticNodeState::default())]);
+        for n in nodes.values_mut(){assert!(n.claim_common_hopper(&items));}
+        nodes.get_mut(&a).unwrap().replace_common_hopper_slots([None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,2))],&items);
+        let ticked=if prior{HashSet::from([b])}else{HashSet::new()};
+        let mut donor=nodes.remove(&a).unwrap();
+        let r=tick_chain(&mut w,a,&mut donor,&mut ch,&items,||panic!(),ChainPeers{nodes:&mut nodes,active:&active,ticked:&ticked}).unwrap();
+        assert!(r.pushed&&!r.pulled);assert_eq!(donor.hopper_cooldown,8);
+        assert_eq!(donor.common_hopper_slots().unwrap()[4].unwrap().count,1);
+        assert_eq!(nodes[&b].hopper_cooldown,if prior{7}else{8});
+        nodes.insert(a,donor);
+        if !prior{
+            let mut recv=nodes.remove(&b).unwrap();
+            assert!(tick_chain(&mut w,b,&mut recv,&mut ch,&items,||panic!(),ChainPeers{nodes:&mut nodes,active:&active,ticked:&HashSet::from([a])}).unwrap().powered);
+            nodes.insert(b,recv);assert_eq!(nodes[&b].hopper_cooldown,7);
+        }
+        assert_eq!(nodes[&b].common_hopper_slots().unwrap()[0].unwrap().count,1);
+        w.set_block_quiet(lever,AIR);
+        for tick in 1..=7{
+            let mut recv=nodes.remove(&b).unwrap();
+            let r=tick_chain(&mut w,b,&mut recv,&mut ch,&items,||panic!(),ChainPeers{nodes:&mut nodes,active:&active,ticked:&HashSet::new()}).unwrap();
+            assert_eq!((r.pushed,r.pulled),(tick==7,tick==7));
+            nodes.insert(b,recv);
+        }
+        assert_eq!(ch[&dst].slots.iter().flatten().map(|s|s.count as u32).sum::<u32>(),1);
+        assert_eq!(nodes[&b].common_hopper_slots().unwrap()[0].unwrap().count,1);
+        assert!(nodes[&a].common_hopper_slots().unwrap().iter().all(Option::is_none));
+        ch.get_mut(&dst).unwrap().slots.fill(None);w.set_block_quiet(lever,LEVER_ON);
+    }
+    println!("COMMON_HOPPER_CHAIN_CLOCK_OK receiver_order=2 after8=1 after7=1 powered_external_insert=1 push_then_pull=1 fifth_slot=1 exact_total=2");
 }
