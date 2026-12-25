@@ -15,12 +15,18 @@ pub const TEIA: BlockId = crate::block::COBWEB;
 pub fn tile() -> u16 {
     crate::texture::TILE_COBWEB
 }
+/// QA residents have retained profession/home data. The old ALZ1
+/// carrier used Zombie with that metadata; the typed resident uses the
+/// native ZombieVillager ID. A normal zombie or igloo resident has no
+/// such metadata and must not be enrolled in this carrier.
+pub fn infectado(m: &Mob) -> bool {
+    matches!(m.kind, MobKind::Zombie | MobKind::ZombieVillager) && m.villager.is_some()
+}
 pub fn infectar(m: &mut Mob) {
-    m.kind = MobKind::Zombie;
+    m.kind = MobKind::ZombieVillager;
 }
 pub fn curar(m: &mut Mob, i: &mut Inventory) -> bool {
-    if m.kind != MobKind::Zombie
-        || m.villager.is_none()
+    if !infectado(m)
         || m.health <= 0.
         || m.effects
             .amplifier(crate::alchemy::EffectKind::Weakness)
