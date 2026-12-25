@@ -1,0 +1,80 @@
+name: G37 native Linux first-frame smoke (QA only)
+on:
+  push:
+    branches: ['dot/qa-g37-linux-smoke']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime
+jobs:
+  first-frame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 970504cd07c735490256c3d7e0761cc3da42a880
+          persist-credentials: false
+      - name: Verify source, install only runtime/build tools
+        run: |
+          test "$(git rev-parse HEAD)" = '970504cd07c735490256c3d7e0761cc3da42a880'
+          test "$(git rev-parse 'HEAD^{tree}')" = '773c111de551a54413ead82f99de51d4c3c134ca'
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile exact full feature profile and native preparers
+        working-directory: jogo
+        run: cargo build --locked --release --features "$FEATURES" --bin jogo-voxel-david --example dot_qa_observador --example dot_qa_jukebox --example astra_fortaleza
+      - name: Run all three native scene writers and reopen
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/g37-no-assets-smoke"
+          mkdir -p "$pkg/mundos" "$RUNNER_TEMP/g37-empty-appdata" "$RUNNER_TEMP/g37-empty-java"
+          cp jogo/target/release/jogo-voxel-david "$pkg/TechCraft-G37-R1"
+          printf 'off\n' > "$pkg/atualizador.txt"
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          export MINECRAFT_HOME="$RUNNER_TEMP/g37-empty-java" APPDATA="$RUNNER_TEMP/g37-empty-appdata"
+          unset TECHCRAFT_JAVA_REF TECHCRAFT_GERAL_LAUNCH_MODE TECHCRAFT_GERAL_LAUNCH_ROOT
+          for name in dot_qa_observador dot_qa_jukebox astra_fortaleza; do
+            scene="$RUNNER_TEMP/g37-$name"
+            "jogo/target/release/examples/$name" "$scene"
+            for world in "$scene"/mundos/*; do
+              test -d "$world"
+              test ! -e "$pkg/mundos/${world##*/}"
+              cp -a "$world" "$pkg/mundos/"
+            done
+          done
+          test "$(find "$pkg/mundos" -mindepth 1 -maxdepth 1 -type d | wc -l)" = 3
+          echo G37_LINUX_PREPARERS_OK
+      - name: Actual first frame with no local Java material
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/g37-no-assets-smoke"
+          cd "$pkg"
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          export MINECRAFT_HOME="$RUNNER_TEMP/g37-empty-java" APPDATA="$RUNNER_TEMP/g37-empty-appdata"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          unset TECHCRAFT_JAVA_REF TECHCRAFT_GERAL_LAUNCH_MODE TECHCRAFT_GERAL_LAUNCH_ROOT
+          ./TechCraft-G37-R1 --techcraft-launch-root-check
+          setsid xvfb-run -a -s '-screen 0 1280x720x24' ./TechCraft-G37-R1 >console.log 2>&1 &
+          pid=$!
+          trap 'kill -- -"$pid" 2>/dev/null || true; cat console.log; if [ -f jogo.log ]; then cat jogo.log; fi' EXIT
+          ok=0
+          for t in $(seq 1 120); do
+            kill -0 "$pid" 2>/dev/null || break
+            if [ -f jogo.log ] && grep -q 'primeiro frame apresentado' jogo.log && grep -q 'folhas procedurais' jogo.log; then
+              sleep 2
+              kill -0 "$pid"
+              sed -n '/gpu: backend .* funcionou/,$p' jogo.log >success.log
+              test -s success.log
+              ! grep -Eq 'gpu: erro nao capturado|gpu: device perdido' success.log
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ok" = 1
+          echo G37_LINUX_FIRST_FRAME_OK assets=0 procedural_wolf=1 software_gpu=1 retained_process=1
