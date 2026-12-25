@@ -4,6 +4,7 @@ use wgpu::{util::DeviceExt, *};
 struct Geometry {
     vertices: Buffer,
     indices: Buffer,
+    index_format: IndexFormat,
     spans: Vec<std::ops::Range<u32>>,
 }
 pub(in crate::render) struct Renderer {
@@ -15,12 +16,29 @@ pub(in crate::render) struct Renderer {
     packed: Vec<Instance>,
     ranges: [std::ops::Range<u32>; PARTS * 3],
 }
+#[cfg(feature="qa-linho-index16")]
+fn narrow_indices(indices: &[u32]) -> Option<Vec<u16>> {
+    if indices.iter().any(|&i| i > u16::MAX as u32) { return None; }
+    Some(indices.iter().map(|&i| i as u16).collect())
+}
 impl Renderer {
     pub(in crate::render) fn new(
         device: &Device,
         format: TextureFormat,
         layout: &PipelineLayout,
     ) -> Self {
+        #[cfg(feature="qa-linho-index16")]
+        {
+            #[cfg(test)]
+            if std::env::var_os("ASTRA_INDEX32").is_some() {
+                return Self::new_indexed(device,format,layout,false);
+            }
+            return Self::new_indexed(device,format,layout,true);
+        }
+        #[cfg(not(feature="qa-linho-index16"))]
+        Self::new_indexed(device,format,layout,false)
+    }
+    pub(super) fn new_indexed(device:&Device,format:TextureFormat,layout:&PipelineLayout,_narrow:bool)->Self{
         let geometry = std::array::from_fn(|i| {
             let mesh = sculpt::build(i);
             let create = |contents: &[u8], usage| {
@@ -30,9 +48,18 @@ impl Renderer {
                     usage,
                 })
             };
+            #[cfg(feature="qa-linho-index16")]
+            let packed = _narrow.then(||narrow_indices(&mesh.indices)).flatten();
+            #[cfg(feature="qa-linho-index16")]
+            let (indices,index_format) = packed.as_ref().map_or_else(
+                || (create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),IndexFormat::Uint32),
+                |p| (create(bytemuck::cast_slice(p), BufferUsages::INDEX),IndexFormat::Uint16));
+            #[cfg(not(feature="qa-linho-index16"))]
+            let (indices,index_format) = (create(bytemuck::cast_slice(&mesh.indices),BufferUsages::INDEX),IndexFormat::Uint32);
             Geometry {
                 vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
-                indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                indices,
+                index_format,
                 spans: mesh.spans,
             }
         });
@@ -95,7 +122,7 @@ impl Renderer {
                 continue;
             }
             pass.set_vertex_buffer(0, g.vertices.slice(..));
-            pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+            pass.set_index_buffer(g.indices.slice(..), g.index_format);
             for i in 0..g.spans.len() {
                 #[cfg(test)]
                 let i = if self.reverse {
@@ -110,5 +137,27 @@ impl Renderer {
                 }
             }
         }
+    }
+}
+
+
+#[cfg(all(test,feature="qa-linho-index16"))]
+#[test]
+fn linho_index_width_exact_triangles_and_spans() {
+    assert_eq!(narrow_indices(&[0,65535]),Some(vec![0,65535]));
+    assert!(narrow_indices(&[0,65536]).is_none());
+    for lod in 0..3 {
+        let mesh=sculpt::build(lod);
+        let p=narrow_indices(&mesh.indices).expect("approved mesh index fits");
+        assert!(p.iter().copied().map(u32::from).eq(mesh.indices.iter().copied()));
+        assert!(mesh.indices.iter().all(|&x| (x as usize)<mesh.vertices.len()));
+        assert_eq!(mesh.spans.first().unwrap().start,0);
+        assert_eq!(mesh.spans.last().unwrap().end as usize,p.len());
+        for span in &mesh.spans {
+            assert_eq!(span.len()%3,0);
+            assert!(p[span.start as usize..span.end as usize].iter().copied().map(u32::from)
+                .eq(mesh.indices[span.start as usize..span.end as usize].iter().copied()));
+        }
+        println!("LINHO_INDEX_EXACT lod={} vertices={} indices={} bytes32={} bytes16={}",lod,mesh.vertices.len(),p.len(),p.len()*4,p.len()*2);
     }
 }

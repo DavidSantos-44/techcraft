@@ -37,6 +37,11 @@ fn linho_offscreen() {
     } = rig_test::scene(&u);
     let mut rig = linho::Renderer::new(&device, format, &pl);
     rig.reverse = std::env::var_os("ASTRA_REVERSE").is_some();
+    #[cfg(feature="qa-linho-index16")]
+    let compare_index=std::env::var_os("ASTRA_COMPARE_INDEX16").is_some()&&!portrait;
+    #[cfg(not(feature="qa-linho-index16"))]
+    let compare_index=false;
+    let mut rig32=compare_index.then(||linho::Renderer::new_indexed(&device,format,&pl,false));
     let angle: f32 = std::env::var("ASTRA_YAW")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -99,7 +104,9 @@ fn linho_offscreen() {
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
         }
         for run in if portrait { 1..2 } else { 0..8 } {
-            let new = run % 2 == 1;
+            let index16 = run % 2 == 1;
+            let new = index16||compare_index;
+            let rig=if compare_index&&!index16{rig32.as_mut().unwrap()}else{&mut rig};
             let start = Instant::now();
             for frame in 0..if portrait { 1 } else { 16 } {
                 vertices.clear();
@@ -219,10 +226,11 @@ fn linho_offscreen() {
             }
             if !portrait {
                 let ms = start.elapsed().as_secs_f64() * 1000. / 16.;
-                println!(
-                    "LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
-                    1000. / ms
-                );
+                if compare_index{
+                    println!("LINHO_INDEX_AB lod={lod} run={run} index16={index16} ms={ms:.4}");
+                }else{
+                    println!("LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",1000. / ms);
+                }
             }
         }
     }

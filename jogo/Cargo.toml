@@ -94,6 +94,7 @@ main-consolidada = [
 
 visual-wolf-astra = ["render"]
 visual-enderman-astra = ["render"]
+qa-linho-index16 = ["visual-enderman-astra"]
 qa-end-outer-archipelago = []
 qa-end-city-region-catalog = ["qa-end-outer-archipelago"]
 qa-end-java-runtime = ["qa-end-city-region-catalog"]
