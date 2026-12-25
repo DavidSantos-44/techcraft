@@ -16,25 +16,28 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let root=PathBuf::from(std::env::args_os().nth(1).ok_or("raiz nova absoluta")?);
     if !root.is_absolute()||std::env::args_os().count()!=2{return Err("raiz nova absoluta".into());}
     std::fs::create_dir(&root)?;
-    let seed=191u64;
-    let mut w=World::new(seed);let items=ItemRegistry::new();
-    // The test platform is separated from the natural census area
-    // (chunks 59..61, -37..-35), so no pad/plant there is staged by hand.
-    let natural=ChunkPos::new(60,-36);
-    let mut pad=None;
-    for dz in -1..=1{for dx in -1..=1{
-        let p=ChunkPos::new(natural.x+dx,natural.z+dz);
-        let chunk=w.ensure_chunk(p);
-        let(ox,oz)=p.origin();
-        for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{for y in 1..WORLD_HEIGHT{
-            if chunk.get(x,y,z)==LILY_PAD{
-                assert_eq!(chunk.get(x,y-1,z),WATER);
-                if pad.is_none(){pad=Some(IVec3::new(ox+x,y,oz+z));}
-            }
-        }}}
-    }}
-    let pad=pad.ok_or("nenhuma vitoria-regia natural na seed selecionada")?;
-    let(bx,bz)=(908,-574);
+    let items=ItemRegistry::new();
+    // Find real wetland sites independently of old fixed coordinates,
+    // then choose one with at least one generated pad. The stage is
+    // separated from its natural 3x3 census neighborhood.
+    let mut found=None;
+    'seed: for seed in [191u64,404,73]{
+        let Some(natural)=jogo_voxel::swamp_native::find_wet_site(seed)else{continue;};
+        let mut w=World::new(seed);
+        for dz in -1..=1{for dx in -1..=1{
+            let p=ChunkPos::new(natural.x+dx,natural.z+dz);let chunk=w.ensure_chunk(p);let(ox,oz)=p.origin();
+            for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{for y in 1..WORLD_HEIGHT{
+                if chunk.get(x,y,z)==LILY_PAD{
+                    assert_eq!(chunk.get(x,y-1,z),WATER);
+                    found=Some((seed,natural,w,IVec3::new(ox+x,y,oz+z)));
+                    break 'seed;
+                }
+            }}}
+        }}
+    }
+    let(seed,natural,mut w,pad)=found.ok_or("nenhuma vitoria-regia natural nas seeds selecionadas")?;
+    let(ox,oz)=natural.origin();
+    let(bx,bz)=(ox-52,oz+2);
     let mut high=SEA_LEVEL;
     for x in bx..=bx+27{for z in bz..=bz+12{high=high.max(terrain_height(seed,x,z));}}
     let floor=high+3;

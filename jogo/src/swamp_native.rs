@@ -12,6 +12,9 @@ pub fn eligible(climate:Climate,height:i32,sea:i32)->bool{
         &&climate.erosion>=0.43
         &&climate.weirdness<=0.18
         &&climate.continentalness<=0.78
+        // Preserve the existing dark/pale forest habitat. MNS1 ownership
+        // is tied to its natural mansion plan and must never disappear.
+        && !(height>sea+1&&climate.humidity>=0.73&&climate.temperature<0.57&&climate.weirdness<0.16)
 }
 fn roll(seed:u64,x:i32,z:i32)->u64{
     let mut a=seed^0x4c49_4c59^(x as i64 as u64).wrapping_mul(0x9E3779B97F4A7C15)^(z as i64 as u64).wrapping_mul(0xC2B2AE3D27D4EB4F);
@@ -60,29 +63,36 @@ fn swamp_native_climate_and_surface_decorations_contract(){
     assert!(found>2);println!("SWAMP_NATIVE_CORE_OK climate=1 dry_cold_high_ocean_refused=5 water_unchanged=1 source_pads={found}");
 }
 
+/// Locator used solely by the reproducible QA stage and census.
+pub fn find_wet_site(seed:u64)->Option<ChunkPos>{
+    use crate::generation::{terrain_height,SEA_LEVEL};
+    for z in (-2048..=2048).step_by(64){for x in (-2048..=2048).step_by(64){
+        let h=terrain_height(seed,x,z);
+        if (SEA_LEVEL..=SEA_LEVEL+10).contains(&h)&&crate::biome::biome_at(seed,x,z)==Biome::Swamp
+            &&[(0,8),(8,0),(-8,0),(0,-8),(0,16),(16,0),(-16,0),(0,-16)].into_iter().any(|(dx,dz)|{
+                let n=terrain_height(seed,x+dx,z+dz);
+                (SEA_LEVEL-5..SEA_LEVEL).contains(&n)||crate::generation::water_body_at(seed,x+dx,z+dz).is_some()
+            }){
+            return Some(ChunkPos::new(x.div_euclid(CHUNK_SIZE),z.div_euclid(CHUNK_SIZE)));
+        }
+    }}
+    None
+}
+#[test]
+fn swamp_native_dark_forest_ownership_never_reclassified(){
+    use crate::generation::SEA_LEVEL;
+    let dark=Climate{temperature:0.54,humidity:0.79,continentalness:0.5,erosion:0.8,weirdness:0.04};
+    let pale=Climate{temperature:0.49,humidity:0.85,..dark};
+    for h in SEA_LEVEL+2..=SEA_LEVEL+10{
+        assert_eq!(crate::biome::biome_from(dark,h),Biome::DarkForest);
+        assert_eq!(crate::biome::biome_from(pale,h),Biome::PaleGarden);
+    }
+}
 #[test]
 fn swamp_native_generated_landscape_census() {
-    use crate::{block::{LOG,LEAVES}, generation::{generate_chunk,SEA_LEVEL,terrain_height}};
+    use crate::{block::{LOG,LEAVES}, generation::generate_chunk};
     let orchid=crate::vela_corda::flower_block(0);
-    let mut sites=Vec::new();
-    for seed in [73u64, 191, 404] {
-        let mut found=None;
-        'scan: for z in (-2048..=2048).step_by(64) {
-            for x in (-2048..=2048).step_by(64) {
-                let h=terrain_height(seed,x,z);
-                if (SEA_LEVEL..=SEA_LEVEL+10).contains(&h) &&
-                    crate::biome::biome_at(seed,x,z)==Biome::Swamp &&
-                    [(0,8),(8,0),(-8,0),(0,-8),(0,16),(16,0),(-16,0),(0,-16)].into_iter().any(|(dx,dz)| {
-                        let n=terrain_height(seed,x+dx,z+dz);
-                        (SEA_LEVEL-5..SEA_LEVEL).contains(&n)||crate::generation::water_body_at(seed,x+dx,z+dz).is_some()
-                    }) {
-                    found=Some(ChunkPos::new(x.div_euclid(CHUNK_SIZE),z.div_euclid(CHUNK_SIZE)));
-                    break 'scan;
-                }
-            }
-        }
-        if let Some(pos)=found {sites.push((seed,pos));}
-    }
+    let sites:Vec<_>=[73u64,191,404].into_iter().filter_map(|seed|find_wet_site(seed).map(|p|(seed,p))).collect();
     println!("SWAMP_NATIVE_SITES {:?}",sites);
     assert!(sites.len()>=2,"natural swamps found on {} seeds",sites.len());
     let(mut orchids,mut logs,mut leaves,mut pads)=(0,0,0,0);

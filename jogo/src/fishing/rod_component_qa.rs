@@ -233,8 +233,12 @@ fn rod_component_clock_weights_exact(){
         fish[[item::ITEM_COD,item::ITEM_SALMON,item::ITEM_TROPICAL_FISH,item::ITEM_PUFFERFISH].iter().position(|&v|v==id).unwrap()]+=1;
     }assert_eq!(fish,FISH_WEIGHTS);
     let mut junk=[0;2];for draw in 0..100{junk[usize::from(matches!(loot(Category::Junk,false,draw),Some(Loot::Unsupported(_))))]+=1;}
-    #[cfg(not(feature="qa-rod-junk-damage"))]assert_eq!(junk,[61,39]); // lily17 + gear10/2 + tripwire10 =39.
-    #[cfg(feature="qa-rod-junk-damage")]assert_eq!(junk,[73,27]); // 12 random-damage rows now represented except zero sample.
+    // Exact 4-way feature matrix: 17 lily-pad rows and 12 damaged
+    // gear rows retain their original weights, not a reroll.
+    let expected=match (cfg!(feature="qa-rod-junk-damage"),cfg!(feature="qa-lily-pad")){
+        (false,false)=>[61,39],(true,false)=>[73,27],(false,true)=>[78,22],(true,true)=>[90,10],
+    };
+    assert_eq!(junk,expected);
     let mut treasure=[0;2];for draw in 0..6{treasure[usize::from(matches!(loot(Category::Treasure,false,draw),Some(Loot::Unsupported(_))))]+=1;}
     #[cfg(not(feature="qa-rod-treasure"))]assert_eq!(treasure,[2,4]);
     #[cfg(feature="qa-rod-treasure")]assert_eq!(treasure,[3,3]); // one conditional candidate, never all outcomes.
