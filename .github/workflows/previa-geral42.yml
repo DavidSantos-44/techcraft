@@ -310,11 +310,18 @@ jobs:
           if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_PAIR_PROCESS_OK roots=2 enabled=1 disabled=1 writes=0')){throw 'H full-package process'}
           $pairs=@(Get-ChildItem -LiteralPath $smoke -Directory -Filter 'reluz-ab-*');if($pairs.Count -ne 1){throw 'H wrong pair count'}
           foreach($which in @('A','B')){
-            Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*'}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
+            # H rejects all asset override variables (even the value "off")
+            # to ensure the paired windows see identical settings. Use the
+            # exact same clean environment policy as Jogar-Luz-AB.ps1;
+            # no assets exist in the synthetic identity JAR or isolated root.
+            Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*' -or $_.Name -in @('TEXTURAS_MINECRAFT','DADOS_MINECRAFT','SONS_MINECRAFT')}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
             $hroot=Join-Path $pairs[0].FullName $which
             $env:TECHCRAFT_GERAL_LAUNCH_MODE='H-'+$which;$env:TECHCRAFT_GERAL_LAUNCH_ROOT=$hroot;$env:TECHCRAFT_QA_LIGHT_HYBRID_ROOT=$hroot
             $env:TECHCRAFT_JAVA_REF=$hjar;$env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
-            $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+            foreach($key in @('TEXTURAS_MINECRAFT','DADOS_MINECRAFT','SONS_MINECRAFT')){if(Test-Path -LiteralPath ('Env:'+$key)){throw "H override leaked: $key"}}
+            Push-Location -LiteralPath $hroot
+            try{$pre=@(& (Join-Path $smoke 'TechCraft-LightHybrid.exe') '--techcraft-launch-root-check' 2>&1);$preStatus=$LASTEXITCODE;$pre|Write-Output}finally{Pop-Location}
+            if($preStatus -ne 0 -or -not($pre -cmatch ('TECHCRAFT_LAUNCH_ROOT_OK mode=H-'+$which))){throw "H window env not authenticated: $which"}
             $hout=Join-Path $env:RUNNER_TEMP ("g42-h-$which-stdout.log");$herr=Join-Path $env:RUNNER_TEMP ("g42-h-$which-stderr.log")
             $proc=Start-Process -FilePath (Join-Path $smoke 'TechCraft-LightHybrid.exe') -WorkingDirectory $hroot -RedirectStandardOutput $hout -RedirectStandardError $herr -PassThru
             try {
@@ -332,6 +339,7 @@ jobs:
               }
               if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log|Write-Output}
               if(-not $ok){foreach($file in @($hout,$herr)){if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file|Write-Output}};throw "H first frame $which failed"}
+              if($live -notmatch 'texturas externas: nenhum pacote local ou cliente Java compativel; usando arte procedural'){throw "H did not prove procedural no-assets fallback: $which"}
               Write-Output "G42_H_WINDOWS_FIRST_FRAME_OK mode=$which assets=0"
             }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
           }
