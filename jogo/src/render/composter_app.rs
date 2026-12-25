@@ -3,6 +3,12 @@
 use super::*;
 use crate::{composter::{PlayerUse,ManualExtract,ExtractRolls},composter_rack as qa};
 impl App{
+    #[cfg(feature="qa-composter-feedback")]
+    fn composter_feedback_sound(&mut self,p:IVec3,sound:Sound){
+        let (sy,cy)=self.player.yaw.sin_cos();
+        let right=Vec3::new(cy,0.,-sy);
+        self.audio.play_at(sound,self.player.eye(),right,Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5));
+    }
     fn composter_scope(&self)->bool{
         self.current_world.as_ref().is_some_and(|e|self.composter_test_root.as_ref().is_some_and(|r|{
             #[cfg(feature="qa-composter-clock")]
@@ -34,6 +40,11 @@ impl App{
         #[cfg(feature="qa-composter-clock")]
         if matches!(use_result,PlayerUse::Success{..}){self.composter_clock_state=clock;}
         if matches!(use_result,PlayerUse::Success{..}){self.survival.inventory.slots[index]=slot;}
+        #[cfg(feature="qa-composter-feedback")]
+        if let PlayerUse::Success{level_event_1500:Some(data),..}=use_result{
+            let event=if data==1{Sound::ComposterFillSuccess}else{Sound::ComposterFill};
+            self.composter_feedback_sound(hit.block,event);
+        }
         if use_result==PlayerUse::PassToDefault{
             let rng=&mut self.farm_rng;
             let _result:ManualExtract=rack.extract(&self.world,hit.block,&self.items,&mut self.drops,false,||{
@@ -45,9 +56,11 @@ impl App{
             });
             #[cfg(feature="qa-composter-clock")]
             if matches!(_result,ManualExtract::Success{spawned:true,..}){self.composter_clock_state=clock;}
+            #[cfg(feature="qa-composter-feedback")]
+            if matches!(_result,ManualExtract::Success{spawned:true,..}){self.composter_feedback_sound(hit.block,Sound::ComposterEmpty);}
         }
         let after=rack.analog(&self.world,hit.block);self.world.qa_composter=Some(rack);
-        if before!=after{self.redstone.notify_furnace_inventory(&self.world,hit.block);#[cfg(feature="qa-composter-mesh")] self.queue_affected(hit.block);}
+        if before!=after{#[cfg(feature="qa-composter-feedback")] self.world.notify_observer_sensor(hit.block);self.redstone.notify_furnace_inventory(&self.world,hit.block);#[cfg(feature="qa-composter-mesh")] self.queue_affected(hit.block);}
     }
     #[cfg(feature="qa-composter-clock")]
     pub(super) fn composter_clock_frame(&mut self,dt:f32){
@@ -59,7 +72,7 @@ impl App{
         if !self.composter_scope(){return;}
         let Some(mut rack)=self.world.qa_composter.take()else{return;};
         let changes=rack.tick(&self.world);self.world.qa_composter=Some(rack);
-        if let Some(t)=changes{for p in t.ready{self.redstone.notify_furnace_inventory(&self.world,p);#[cfg(feature="qa-composter-mesh")] self.queue_affected(p);}}
+        if let Some(t)=changes{for p in t.ready{#[cfg(feature="qa-composter-feedback")] {self.world.notify_observer_sensor(p);self.composter_feedback_sound(p,Sound::ComposterReady);}self.redstone.notify_furnace_inventory(&self.world,p);#[cfg(feature="qa-composter-mesh")] self.queue_affected(p);}}
     }
 }
 #[test]fn composter_actual_app_two_cells_real_ray_compare_and_save(){
@@ -118,28 +131,50 @@ fn composter_actual_app_cps2_partial_tick_rng_reopen(){
     let open=||{let mut a=App::build(AudioEngine::silent_for_test);a.composter_test_root=Some(root.clone());a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
     let click=|a:&mut App,p:IVec3|{a.player.pos=Vec3::new(p.x as f32+0.5,150.,5.5);let d=Vec3::new(p.x as f32+0.5,p.y as f32+0.6,p.z as f32)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));assert_eq!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).unwrap().block,p);a.use_right(true);};
     let remain=|a:&App|a.world.qa_composter.as_ref().unwrap().pending_ticks(&a.world,p).unwrap();
+    #[cfg(feature="qa-composter-feedback")]
+    let feedback=|a:&mut App|a.audio.drain_test_events().into_iter().filter(|s|matches!(s,Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty)).collect::<Vec<_>>();
     let mut a=open();a.survival.inventory.set_selected(0);
+    #[cfg(feature="qa-composter-feedback")]
+    {feedback(&mut a);}
     for _ in 0..7{click(&mut a,p);}assert_eq!(a.composter_clock_state.unwrap().draws(),6);
+    #[cfg(feature="qa-composter-feedback")]
+    assert_eq!(feedback(&mut a),vec![Sound::ComposterFillSuccess;7]);
     click(&mut a,p);assert_eq!(a.composter_clock_state.unwrap().draws(),6);
+    #[cfg(feature="qa-composter-feedback")] assert!(feedback(&mut a).is_empty());
     a.update(0.025);assert_eq!(remain(&a),20);let half=a.composter_clock_state.unwrap();assert_eq!(half.phase(),f64::from(0.025f32));
     assert!(a.save_game(),"{}",a.error_message);drop(a);
     let mut a=open();assert_eq!(a.composter_clock_state,Some(half));assert_eq!(remain(&a),20);
     a.screen=ShellScreen::Paused;a.update(0.05);assert_eq!(remain(&a),20);assert_eq!(a.composter_clock_state,Some(half));a.screen=ShellScreen::Playing;
     a.update(0.025);assert_eq!(remain(&a),19);assert_eq!(a.composter_clock_state.unwrap().phase(),0.);
     for _ in 0..19{a.update(0.05);}
+    #[cfg(feature="qa-composter-feedback")] assert_eq!(feedback(&mut a),vec![Sound::ComposterReady]);
     let mut expected=a.composter_clock_state.unwrap();let rolls=expected.extraction();
     a.survival.inventory.set_selected(2);click(&mut a,p);assert_eq!(a.composter_clock_state,Some(expected));
     let d=a.drops.iter().find(|d|d.stack.item==ITEM_BONE_MEAL).unwrap();let offset=|v:f32|f64::from((v-0.5)*0.7);
     assert_eq!(d.pos,Vec3::new((f64::from(p.x)+0.5+offset(rolls.offset[0]))as f32,(f64::from(p.y)+1.01+offset(rolls.offset[1]))as f32,(f64::from(p.z)+0.5+offset(rolls.offset[2]))as f32));
     click(&mut a,p);assert_eq!(a.composter_clock_state,Some(expected));assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count(),1);
+    #[cfg(feature="qa-composter-feedback")] assert_eq!(feedback(&mut a),vec![Sound::ComposterEmpty]);
     // First valid item has no draw; next attempt uses the stream exactly
     // once, whether accepted roll raises or does not.
     a.survival.inventory.set_selected(1);click(&mut a,q);assert_eq!(a.composter_clock_state,Some(expected));
     let roll=expected.uniform();click(&mut a,q);
     assert_eq!(a.composter_clock_state,Some(expected));assert_eq!(a.world.qa_composter.as_ref().unwrap().analog(&a.world,q),Some(if roll<f64::from(0.3f32){2}else{1}));
     assert_eq!(a.survival.inventory.count_item(ITEM_SEEDS),18);
+    #[cfg(feature="qa-composter-feedback")] assert_eq!(feedback(&mut a),vec![Sound::ComposterFillSuccess,Sound::ComposterFillSuccess]);
     assert!(a.save_game(),"{}",a.error_message);drop(a);
     let mut a=open();assert_eq!(a.composter_clock_state,Some(expected));assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_BONE_MEAL).count(),1);
+    #[cfg(feature="qa-composter-feedback")]
+    {
+        assert!(feedback(&mut a).is_empty()); // no ready/empty replay
+        let before=a.world.qa_composter.as_ref().unwrap().analog(&a.world,q).unwrap();
+        let mut next=expected;let roll=next.uniform();assert!(roll>=f64::from(0.3f32));
+        a.survival.inventory.set_selected(1);click(&mut a,q);
+        assert_eq!(a.survival.inventory.count_item(ITEM_SEEDS),17);assert_eq!(a.composter_clock_state,Some(next));
+        assert_eq!(a.world.qa_composter.as_ref().unwrap().analog(&a.world,q),Some(before));
+        assert_eq!(feedback(&mut a),vec![Sound::ComposterFill]);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open();assert!(feedback(&mut a).is_empty());
+        println!("COMPOSTER_FEEDBACK_APP_OK raised_events=9 failure_event=1 failure_debit=1 level7_silent=1 ready_once=1 empty_once=1 reload_silent=1");
+    }
     let original=std::fs::read(&path).unwrap();assert!(save::game_from_bytes(&original).is_err());assert!(qa::open(&root,&path).is_err());
     std::fs::write(root.join("qa-compoteira-tempo-root.txt"),b"invalid").unwrap();assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),original);
     println!("COMPOSTER_ACTUAL_CPS2_OK cps1_isolated=1 actual_half_tick_reopen=1 paused_no_advance=1 ticks_after_reopen=20 rng_draws=12 first_no_draw=1 level7_no_draw=1 extraction_draws5=1 probabilistic_seed_exact=1 drop_unique=1 reopens=2 signed_refused=1");
@@ -284,4 +319,36 @@ impl App{
         self.world.qa_composter=Some(rack);self.composter_mining_reset();
         if broken{self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);self.redstone.notify_furnace_inventory(&self.world,p);self.fluids.notify(p);}
     }
+}
+
+#[cfg(feature="qa-composter-feedback")]
+#[test]
+fn composter_feedback_observer_only_real_state_change(){
+    use crate::{block::{AIR,COMPOSTER},composter_clock as clock,item::ITEM_SEEDS,observer as obs,save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-composter-observer-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/qa-compoteira-tempo");std::fs::create_dir_all(&dir).unwrap();std::fs::write(root.join("qa-compoteira-tempo-root.txt"),clock::ROOT).unwrap();std::fs::write(dir.join("qa-compoteira-tempo-world.txt"),clock::ROOM).unwrap();
+    let path=dir.join("mundo.dvxl");let p=IVec3::new(6,150,8);let observer=p+IVec3::new(0,0,1);let mut world=World::new(qa::SEED);
+    for x in 3..=10{for z in 4..=11{for y in 149..=154{world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    world.set_block_quiet(p,COMPOSTER);world.set_block_quiet(observer,obs::block(0,false));
+    let items=ItemRegistry::new();let mut sv=crate::survival::SurvivalState::new();sv.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_SEEDS,8));
+    let spawn=Vec3::new(6.5,150.,5.5);let player=PlayerSave::new(spawn,0.,0.,spawn,sv);let native=save::game_to_bytes(&world,Some(&player),&Default::default());clock::persist(&root,&path,&native,&qa::Rack::default(),clock::State::default()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.composter_test_root=Some(root.clone());a.current_world=Some(crate::shell::WorldEntry{name:"QA".into(),slug:"qa-compoteira-tempo".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;
+    let click=|a:&mut App|{
+        a.player.pos=spawn;
+        let d=Vec3::new(p.x as f32+0.5,p.y as f32+0.6,p.z as f32)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    };
+    let tick=|a:&mut App,dt|{a.redstone.tick_for_containers(&mut a.world,dt,&a.furnaces,&a.chests,&a.items);};
+    for _ in 0..4{tick(&mut a,0.05);}assert_eq!(a.world.get_block(observer),obs::block(0,false));
+    click(&mut a);assert_eq!(a.survival.inventory.count_item(ITEM_SEEDS),7);
+    assert_eq!(a.world.get_block(observer),obs::block(0,false));tick(&mut a,0.05);assert_eq!(a.world.get_block(observer),obs::block(0,false));
+    tick(&mut a,0.05);assert_eq!(a.world.get_block(observer),obs::block(0,true));tick(&mut a,0.1);assert_eq!(a.world.get_block(observer),obs::block(0,false));
+    // First RNG draw is a known unsuccessful seed fill, no state edit.
+    let mut wanted=a.composter_clock_state.unwrap();assert!(wanted.uniform()>=f64::from(0.3f32));
+    click(&mut a);assert_eq!(a.survival.inventory.count_item(ITEM_SEEDS),6);assert_eq!(a.world.qa_composter.as_ref().unwrap().analog(&a.world,p),Some(1));assert_eq!(a.composter_clock_state,Some(wanted));
+    tick(&mut a,0.05);tick(&mut a,0.05);assert_eq!(a.world.get_block(observer),obs::block(0,false));
+    let events:Vec<_>=a.audio.drain_test_events().into_iter().filter(|s|matches!(s,Sound::ComposterFill|Sound::ComposterFillSuccess)).collect();
+    assert_eq!(events,[Sound::ComposterFillSuccess,Sound::ComposterFill]);
+    println!("COMPOSTER_OBSERVER_FEEDBACK_OK changed_state_pulse=1 two_50ms=1 clear100ms=1 failed_roll_spent=1 failed_roll_no_pulse=1 local_event_order=1");
 }

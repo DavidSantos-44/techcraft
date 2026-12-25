@@ -349,6 +349,14 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
+    #[cfg(feature="qa-composter-feedback")]
+    ComposterFill,
+    #[cfg(feature="qa-composter-feedback")]
+    ComposterFillSuccess,
+    #[cfg(feature="qa-composter-feedback")]
+    ComposterReady,
+    #[cfg(feature="qa-composter-feedback")]
+    ComposterEmpty,
     BerryPick,
     BerryHurt,
     WitchDrink,WitchThrow,WitchHurt,WitchDeath,
@@ -624,6 +632,8 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
+        #[cfg(feature="qa-composter-feedback")]
+        Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty=>Vec::new(),
         Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).

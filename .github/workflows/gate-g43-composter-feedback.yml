@@ -1,0 +1,40 @@
+name: G43 composter local sound and virtual observer feedback
+on:
+  push:
+    branches: ['dot/qa-g43-composter-feedback']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: App admitted state change, sound and observer
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-feedback --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_FEEDBACK_APP_OK raised_events=9 failure_event=1 failure_debit=1 level7_silent=1 ready_once=1 empty_once=1 reload_silent=1','COMPOSTER_OBSERVER_FEEDBACK_OK changed_state_pulse=1 two_50ms=1 clear100ms=1 failed_roll_spent=1 failed_roll_no_pulse=1 local_event_order=1','COMPOSTER_LIFECYCLE_NATIVE_OK place_debit=2','test result: ok. 24 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "missing composter feedback $m"}}
+      - name: Exact local sounds.json events, no synthetic fallback
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-feedback --test composter_local_effects -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_LOCAL_AUDIO_OK events=4 decoded=4 mixer_voices=4 no_pack_silent=4 missing_corrupt_refused=4 synthetic_only=1')){throw 'local-only sound proof'}
+      - name: Normal feature-off unchanged
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
