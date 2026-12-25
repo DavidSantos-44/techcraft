@@ -1,0 +1,20 @@
+TECHCRAFT — Geral 47 focada: End procedural
+Extraia o ZIP inteiro numa pasta nova, coloque seu textures.zip ao lado
+de TechCraft.exe e abra Abrir-Testes.cmd. Atualizador desligado.
+
+Somente a opção 2 precisa de teste. Use a sala End procedural:
+1. Você começa junto ao portal interno, com a pérola selecionada.
+   Entre pelo portal para visitar as ilhas externas; confira que existem
+   ilhas novas, realmente geradas conforme você explora.
+2. F6 localiza uma cidade com navio, F7 uma cidade sem navio. São cidades
+   localizadas a partir da seed, não construções fixas de uma sala.
+   Voe livremente pelas regiões e observe os prédios, pontes e navios.
+3. Salve (F5), reabra (F9), volte pelo portal externo quando quiser.
+   Verifique que a cidade, o navio e o portal continuam no lugar.
+
+Os testes anteriores aprovados não foram incluídos novamente.
+A sala usa os dados do JAR original da sua própria instalação Java.
+Se necessário, use a opção 0 para localizá-lo. Nenhum recurso original
+foi incluído. A opção 1 é o jogo normal; a nova geração do End está
+isolada nesta sala até sua aprovação. O coro e detalhes visuais ainda
+continuam em desenvolvimento. Não mova o save QA para mundos pessoais.

@@ -151,3 +151,16 @@ FPS no Acer decorre desse teste.
 O desenvolvimento continua em branches separadas sem esperar por novos
 testes do David. A main validada serve como referência estável; a próxima
 consolidação exigirá validação e os aceites cabíveis.
+
+## End procedural aprovado em 25/12 (Geral 50)
+David confirmou a aprovação visual da Geral 50 em 25/12, 15h59 BRT.
+O perfil normal novo usa a mesma geração do End, ilhas pequenas,
+coro, cidades/navios nativos, portais exteriores, céu local e alcance
+aprovado quando a instalação Java original local pode ser validada.
+Novos mundos usam o envelope normal EJN1, distinto de EJW4 da sala E.
+A referência local é fixada por digest do catálogo e a semente do mundo.
+Sem referência válida ou dados locais desativados, a criação permanece
+no modo legado. O inicializador não migra mundos existentes, não altera
+saves pessoais e a falta de recursos externos não impede abrir o jogo.
+O atalho de panorama/teleporte permanece exclusivo da sala de teste.
+O desempenho no Acer continua dependendo de medição própria.

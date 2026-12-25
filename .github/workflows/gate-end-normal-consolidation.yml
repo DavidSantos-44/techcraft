@@ -1,0 +1,97 @@
+name: Approved End normal full consolidation
+on:
+  push:
+    branches: ['dot/qa-approved-end-normal']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  BASELINE_FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu,qa-llama-player-lead,qa-bat-native,qa-endermite-native,visual-wolf-astra,visual-enderman-astra
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-end-normal-main
+          cache-on-failure: true
+      - name: Consolidated profile exact regression, archive and runtime
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/ordinary-end.ejn"
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
+          cargo test --locked --no-default-features --lib end_normal_feature_off_archive_refused -- --nocapture
+          cargo test --locked --no-default-features --lib -- --test-threads=1
+      - name: Preserve previously approved integrations and non-desktop readers
+        run: |
+          cargo test --locked --features main-consolidada --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+          cargo test --locked --no-default-features --tests --no-fail-fast -- --test-threads=1
+      - name: Exact prior atlas content despite one inserted chorus layer
+        run: |
+          cargo test --locked --features main-consolidada --lib approved_end_legacy_atlas_content_witness -- --nocapture | tee "$RUNNER_TEMP/end-atlas-on.log"
+          cargo test --locked --features "$BASELINE_FEATURES" --lib approved_end_legacy_atlas_content_witness -- --nocapture | tee "$RUNNER_TEMP/end-atlas-off.log"
+          diff <(grep 'APPROVED_END_LEGACY_ATLAS_WITNESS ' "$RUNNER_TEMP/end-atlas-on.log") <(grep 'APPROVED_END_LEGACY_ATLAS_WITNESS ' "$RUNNER_TEMP/end-atlas-off.log")
+      - name: Actual arbitrary-seed standalone executable and old save compatibility
+        run: |
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+      - name: Actual GPU sky and world shadow proof (not Acer FPS)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_PORTRAIT: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features main-consolidada --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada --lib umbra_offscreen -- --ignored --nocapture --test-threads=1
+      - name: Real normal Windows first frame without local assets
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'approved-end-normal-smoke'
+          New-Item -ItemType Directory $root -Force|Out-Null
+          Copy-Item target/debug/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $env:TECHCRAFT_UPDATE_URL='off'
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $env:JOGO_SEM_PAUSA='1'
+          $proc=Start-Process (Join-Path $root 'TechCraft.exe') -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Normal first frame'}
+            Write-Output 'END_NORMAL_WINDOWS_FALLBACK_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}

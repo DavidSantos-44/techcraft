@@ -1,0 +1,13 @@
+TECHCRAFT - Geral 50: vista direta do End
+Extraia em uma pasta nova, coloque seu textures.zip ao lado de TechCraft.exe
+e abra Abrir-Testes.cmd. Ele abre diretamente o mundo externo em criativo.
+O nome da versão e o cenário são distintos da Geral 48/49.
+1. Observe a cidade, suas torres, pontes e navio já carregados; o céu é mais
+   escuro, luz menos arroxeada, terreno e campos de coro continuam naturais.
+2. Voe pelas ilhas e veja se o horizonte mostra a distribuição da referência.
+   F10 reenquadra a cidade/navio, F6 cidade com navio, F7 sem navio,
+   F8 ilha menor e F3 mostra o raio em chunks e FPS.
+Atenção: use somente esta sala nova; não copie mundos/saves de outras versões.
+O jogo normal está separado em Jogar-Geral.cmd. Atualizador desligado.
+Se precisar, Configurar-Java-Local.cmd indica seu JAR original local.
+Não há assets originais distribuídos. Esta rodada só testa o visual do End.

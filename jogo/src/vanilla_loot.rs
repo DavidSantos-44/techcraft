@@ -133,6 +133,10 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::DIRT_PATH => "dirt_path",
         b::STONE_BRICKS => "stone_bricks",
         b::VOID_STONE => "end_stone",
+        #[cfg(feature="qa-end-chorus-runtime")]
+        id if crate::end_chorus_java_qa::state_id::is_stem(id) => "chorus_plant",
+        #[cfg(feature="qa-end-chorus-runtime")]
+        id if crate::end_chorus_java_qa::state_id::is_flower(id) => "chorus_flower",
         b::CHORUS_STEM => "chorus_plant",
         b::CHORUS_FLOWER => "chorus_flower",
         b::INFERNAL_BRICKS => "nether_bricks",

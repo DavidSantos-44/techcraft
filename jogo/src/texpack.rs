@@ -1929,6 +1929,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // Materiais importados em resolução nativa, acessíveis tanto no
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    #[cfg(feature="qa-end-chorus-runtime")]
+    (tex::TILE_CHORUS_MATURE,"block/chorus_flower_dead"),
     #[cfg(feature="qa-local-log-ends")]
     (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
     #[cfg(feature="qa-local-log-ends")]
@@ -4481,8 +4483,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 
-/// Pacote global, descoberto e carregado na primeira chamada
-/// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
+/// Explicit local environment sheet only; no network or synthesized
+/// Mojang resource. The renderer will keep its previous clear color if
+/// the source is absent, malformed or exceeds the bounded texture cap.
+#[cfg(feature="qa-end-local-sky")]
+pub(crate) fn local_end_sky(path:&Path)->Option<Image>{
+    let source=Source::open(path).ok()?;
+    let raw=source.read_exact_capped(&texture_rel("environment/end_sky"),2*1024*1024)?;
+    let im=decode_png_capped(&raw,512,2*1024*1024).ok()?;
+    (im.width==im.height&&(16..=512).contains(&im.width)&&im.rgba.len()==(im.width*im.height*4)as usize).then_some(im)
+}
+
+/// Pacote global, descoberto e carregado na primeira chamada, com resumo único.
 pub fn global() -> Option<&'static TexturePack> {
     #[cfg(feature="qa-composter-runtime")]
     if let Some(pack)=crate::composter_runtime::pack(){return Some(pack);}
@@ -5432,6 +5444,21 @@ pub(crate) mod end_portal_starfield_tests {
         out
     }
 
+    #[cfg(feature="qa-end-local-sky")]
+    #[test]
+    fn end_sky_local_sheet_native_only_missing_or_invalid_refused(){
+        let dir=std::env::temp_dir().join(format!("tc-end-sky-local-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(dir.clone());
+        let path=dir.join(texture_rel("environment/end_sky"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(local_end_sky(&dir).is_none());
+        let image=Image{width:16,height:16,rgba:[101,23,89,255].repeat(256)};
+        let raw=png_bytes(&image);std::fs::write(&path,&raw).unwrap();assert_eq!(local_end_sky(&dir),Some(image));
+        assert_eq!(std::fs::read(&path).unwrap(),raw);
+        std::fs::write(&path,png_bytes(&Image{width:16,height:8,rgba:[0,0,0,255].repeat(128)})).unwrap();assert!(local_end_sky(&dir).is_none());
+        std::fs::write(&path,b"invalid PNG").unwrap();assert!(local_end_sky(&dir).is_none());
+        println!("END_SKY_LOCAL_SHEET_OK exact_texels=256 no_write=1 missing_refused=1 nonsquare_refused=1 invalid_refused=1");
+    }
+
     // Synthetic opaque colors and independently specified boxes exercise
     // the actual local PNG/JSON readers, not an external resource pack.
     pub(crate) fn end_frame_fixture(root:&std::path::Path) {
@@ -5658,7 +5685,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5762,7 +5789,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2)*n; // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
     assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);

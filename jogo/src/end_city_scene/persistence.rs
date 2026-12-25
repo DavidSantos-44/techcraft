@@ -16,6 +16,7 @@ const ECP2: [u8; 4] = *b"ECP2";
 const ECP3: [u8; 4] = *b"ECP3";
 const ECP4: [u8; 4] = *b"ECP4";
 const ECP5: [u8; 4] = *b"ECP5";
+const EAP1: [u8; 4] = *b"EAP1"; // explicit QA-only outer archipelago profile
 mod banners;
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
@@ -52,6 +53,25 @@ impl EndCityWorkerPlan {
     /// Encode the resolved plan, not a recipe to re-run when the JAR or
     /// generator changes. Collected frames belong in the game save only.
     pub fn to_persisted_bytes(&self) -> Result<Vec<u8>> {
+        #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+        if self.archipelago_qa{return Err(CityPlanError::UnsupportedVersion);}
+        self.encode_profile(false)
+    }
+
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn to_archipelago_bytes(&self)->Result<Vec<u8>>{
+        if !self.archipelago_qa || !self.ship_rewards_only || self.java_terrain.is_some(){return Err(CityPlanError::UnsupportedVersion);}
+        self.encode_profile(true)
+    }
+
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    pub(crate) fn from_archipelago_bytes(bytes:&[u8],seed:u64)->Result<Self>{
+        let plan=Self::decode_profile(bytes,seed,true)?;
+        if plan.to_archipelago_bytes()?.as_slice()!=bytes{return Err(CityPlanError::InvalidRecord);}
+        Ok(plan)
+    }
+
+    fn encode_profile(&self,archipelago:bool)->Result<Vec<u8>>{
         if self.writes.len() > MAX_CHUNKS {
             return Err(CityPlanError::Size);
         }
@@ -107,7 +127,12 @@ impl EndCityWorkerPlan {
             return Err(CityPlanError::Size);
         }
         let mut banner_trailer = banners::encode(&self.banners)?;
-        let version = if self.ship_rewards_only {
+        let version = if archipelago {
+            #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+            if !self.valid_archipelago_rewards() {return Err(CityPlanError::InvalidRecord);}
+            if banner_trailer.is_empty(){banner_trailer=vec![0,0];}
+            EAP1
+        } else if self.ship_rewards_only {
             if !self.has_supported_ship_rewards() { return Err(CityPlanError::InvalidRecord); }
             if banner_trailer.is_empty() { banner_trailer = vec![0,0]; }
             ECP5
@@ -124,7 +149,7 @@ impl EndCityWorkerPlan {
             0
         } else {
             2 + treasures.len() * 10
-        } + if matches!(version, ECP3 | ECP4 | ECP5) {
+        } + if matches!(version, ECP3 | ECP4 | ECP5 | EAP1) {
             2 + sentries.len() * 12
         } else {
             0
@@ -185,7 +210,7 @@ impl EndCityWorkerPlan {
                 out.extend(z.to_le_bytes());
             }
         }
-        if matches!(version, ECP3 | ECP4 | ECP5) {
+        if matches!(version, ECP3 | ECP4 | ECP5 | EAP1) {
             out.extend((sentries.len() as u16).to_le_bytes());
             let mut occupied = BTreeSet::new();
             for ((x, y, z), placement) in sentries {
@@ -205,16 +230,49 @@ impl EndCityWorkerPlan {
         Ok(out)
     }
 
+    #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+    fn valid_archipelago_rewards(&self)->bool{
+        use crate::block::{is_chest,is_full_cube};
+        if !self.archipelago_qa||!self.ship_rewards_only{return false;}
+        let outside=|p:ChunkPos|{
+            let (x,z)=p.origin();
+            let near=|n:i32| if n>0{i64::from(n)}else if n+CHUNK_SIZE-1<0{i64::from(n+CHUNK_SIZE-1)}else{0};
+            let (dx,dz)=(near(x),near(z));dx*dx+dz*dz>=1_000_000
+        };
+        if self.writes.keys().any(|&p|!valid_chunk(p)||!outside(p)){return false;}
+        let mut chunks=BTreeMap::new();
+        let mut block=|p:IVec3|{
+            let at=ChunkPos::from_world(p.x,p.z);
+            if !valid_chunk(at)||!outside(at){return crate::block::AIR;}
+            chunks.entry(at).or_insert_with(||self.new_chunk(at)).get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))
+        };
+        let registry=crate::block::BlockRegistry::new();
+        let mut frames=BTreeSet::new();
+        for f in self.frame_dependencies.values().flatten(){
+            if frames.insert((f.at.x,f.at.y,f.at.z,f.facing)){
+                let support=block(f.support());
+                if !outside(ChunkPos::from_world(f.at.x,f.at.z))||!block(f.at).is_air()||support.is_air()||!registry.get(support).solid||!is_full_cube(support){return false;}
+            }
+        }
+        if self.treasure_markers.values().flatten().any(|&p|!outside(ChunkPos::from_world(p.x,p.z))||!block(p).is_air()||!is_chest(block(p+IVec3::new(0,-1,0)))){return false;}
+        true
+    }
+
     /// The caller supplies the End's derived seed. Errors are explicit:
     /// an existing plan must not be silently dropped or rebuilt.
     pub fn from_persisted_bytes(bytes: &[u8], expected_seed: u64) -> Result<Self> {
+        Self::decode_profile(bytes,expected_seed,false)
+    }
+
+    fn decode_profile(bytes:&[u8],expected_seed:u64,archipelago:bool)->Result<Self>{
         if !(20..=MAX_PLAN_BYTES).contains(&bytes.len()) {
             return Err(CityPlanError::Size);
         }
         let (body, trailer) = bytes.split_at(bytes.len() - 4);
         let mut r = Reader(body);
         let version = match r.take::<4>()? {
-            magic @ (ECP1 | ECP2 | ECP3 | ECP4 | ECP5) => magic,
+            magic @ (ECP1 | ECP2 | ECP3 | ECP4 | ECP5) if !archipelago => magic,
+            EAP1 if archipelago => EAP1,
             _ => return Err(CityPlanError::UnsupportedVersion),
         };
         if Reader(trailer).take::<4>()? != crc32(body).to_le_bytes() {
@@ -286,8 +344,12 @@ impl EndCityWorkerPlan {
             }
         }
         let mut plan = Self {
+            #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+            archipelago_qa:version==EAP1,
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            java_terrain:None,
             seed,
-            ship_rewards_only: version == ECP5,
+            ship_rewards_only: matches!(version,ECP5|EAP1),
             writes,
             frame_dependencies,
             treasure_markers: BTreeMap::new(),
@@ -318,7 +380,7 @@ impl EndCityWorkerPlan {
                     .push(p);
             }
         }
-        if matches!(version, ECP3 | ECP4 | ECP5) {
+        if matches!(version, ECP3 | ECP4 | ECP5 | EAP1) {
             let count = usize::from(u16::from_le_bytes(r.take()?));
             if count > crate::shulker::CAP || (version == ECP3 && count == 0) {
                 return Err(CityPlanError::Size);
@@ -345,10 +407,12 @@ impl EndCityWorkerPlan {
                 plan.index_sentry(place);
             }
         }
-        if version == ECP4 || version == ECP5 {
-            plan.banners = banners::decode(&mut r, version == ECP5)?;
+        if matches!(version,ECP4|ECP5|EAP1) {
+            plan.banners = banners::decode(&mut r, matches!(version,ECP5|EAP1))?;
         }
-        if plan.ship_rewards_only && !plan.has_supported_ship_rewards() {
+        #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+        if archipelago&&!plan.valid_archipelago_rewards(){return Err(CityPlanError::InvalidRecord);}
+        if !archipelago&&plan.ship_rewards_only && !plan.has_supported_ship_rewards() {
             return Err(CityPlanError::InvalidRecord);
         }
         if !r.0.is_empty() {
@@ -381,6 +445,10 @@ mod tests {
             (owner, vec![((200, 15, 0), AIR)].into_boxed_slice()),
         ]);
         EndCityWorkerPlan {
+            #[cfg(any(all(test,feature="qa-end-outer-archipelago"),feature="qa-end-java-runtime"))]
+            archipelago_qa:false,
+            #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
+            java_terrain:None,
             seed: 42,
             ship_rewards_only: false,
             writes,

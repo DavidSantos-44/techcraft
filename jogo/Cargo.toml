@@ -89,10 +89,20 @@ main-consolidada = [
     "qa-wolf-armor-absorb", "qa-rod-treasure", "qa-trial-vault-origin", "qa-player-snowball-runtime",
     "qa-golem-created-repair", "qa-grindstone-runtime", "qa-trader-native-menu", "qa-llama-player-lead",
     "qa-bat-native", "qa-endermite-native", "visual-wolf-astra", "visual-enderman-astra",
+    "qa-end-normal-world",
 ]
 
 visual-wolf-astra = ["render"]
 visual-enderman-astra = ["render"]
+qa-end-outer-archipelago = []
+qa-end-city-region-catalog = ["qa-end-outer-archipelago"]
+qa-end-java-runtime = ["qa-end-city-region-catalog"]
+qa-end-small-islands = ["qa-end-java-runtime"]
+qa-end-long-view = ["qa-end-small-islands"]
+qa-end-chorus-runtime = ["qa-end-long-view"]
+qa-end-local-sky = ["qa-end-chorus-runtime", "render"]
+qa-end-panorama = ["qa-end-local-sky"]
+qa-end-normal-world = ["qa-end-panorama"]
 qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
@@ -353,3 +363,7 @@ required-features = ["qa-bat-native"]
 [[example]]
 name = "qa_endermite_native_stage"
 required-features = ["qa-endermite-native"]
+
+[[example]]
+name = "qa_end_city_region_catalog"
+required-features = ["qa-end-city-region-catalog"]
