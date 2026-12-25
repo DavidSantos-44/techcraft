@@ -1,0 +1,92 @@
+name: G42 H hybrid relight launcher isolated gate
+on:
+  push:
+    branches: ['dot/qa-g42-light-hybrid-launch']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  APP_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+  FULL_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Audio build dependency for full profile
+        if: runner.os == 'Linux'
+        run: sudo apt-get update; if($LASTEXITCODE -ne 0){throw 'apt update'}; sudo apt-get install -y libasound2-dev; if($LASTEXITCODE -ne 0){throw 'ALSA dependency'}
+      - name: Parse PowerShell changes before building
+        run: |
+          foreach($name in @('Liga-Raiz-Geral.ps1','Jogar-Luz-AB.ps1','testa-g42-light-processo.ps1')){
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path 'qa/visual-b' $name)).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){foreach($err in $errors){Write-Host ("Parser {0}:{1}:{2} {3}" -f $name,$err.Extent.StartLineNumber,$err.Extent.StartColumnNumber,$err.Message)};throw "Parser $name"}
+          }
+      - name: Normal scope cannot use H; legacy G41 K identity unchanged
+        run: |
+          $o=@(cargo +stable test --locked --no-default-features --lib geral42_light_hybrid_identity_scope -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G42_LIGHT_HYBRID_IDENTITY_OK runtime=0')){throw 'Normal H refusal'}
+          $o=@(cargo +stable test --locked --no-default-features --features qa-g38-perf-companion --lib geral41_perf_companion_identity -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G41_PERF_IDENTITY_OK companion=1')){throw 'Legacy K identity'}
+          $o=@(cargo +stable test --locked --no-default-features --features qa-g38-perf-companion --lib geral42_perf_companion_identity -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G42_PERF_IDENTITY_OK companion=1')){throw 'G42 K identity'}
+      - name: H dedicated scope and scripted exact native App source edits
+        run: |
+          $f=$env:APP_FEATURES+',qa-light-hybrid-runtime'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib geral42_light_hybrid_identity_scope -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'G42_LIGHT_HYBRID_IDENTITY_OK runtime=1')){throw 'H identity'}
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib light_hybrid_script_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          foreach($marker in @('LIGHT_HYBRID_PLAN_OK edits=12 synchronous=6 budgeted=6 final_air=1','LIGHT_HYBRID_SCRIPT_APP_OK edits=12 synchronous=6 budgeted=6 final_air=1 hashes=13 notifications=1 no_gpu=1')){if($status -ne 0 -or -not($o -cmatch $marker)){throw "H source workload: $marker"}}
+      - name: Exact complete ordinary build profile plus exclusive H runtime
+        run: cargo +stable check --locked --no-default-features --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --lib --bins
+  windows-process:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Windows H process, fresh paired saves and isolation before any writes
+        run: |
+          cargo +stable build --locked --no-default-features --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --bin jogo-voxel-david --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw 'H binary proof build'}
+          $proof=@(& pwsh -NoProfile -File (Resolve-Path 'qa/visual-b/testa-g42-light-processo.ps1').Path -Source (Resolve-Path 'qa/visual-b').Path -GameExe (Resolve-Path 'target/debug/jogo-voxel-david.exe').Path -Prep (Resolve-Path 'target/debug/examples/dot_qa_malha_ab.exe').Path 2>&1)
+          $status=$LASTEXITCODE;$proof|Write-Output
+          if($status -ne 0 -or -not($proof -cmatch 'LIGHT_HYBRID_REAL_ISOLATION_OK modes=2 mixed_refused=5 other_refused=8 standalone_refused=1 writes=0')){throw 'Windows H process'}

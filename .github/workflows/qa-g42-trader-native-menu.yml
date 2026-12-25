@@ -1,0 +1,57 @@
+name: QA G42 native trader merchant menu
+on:
+  push:
+    branches: [dot/qa-g42-trader-native-menu]
+jobs:
+  menu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          key: qa-g42-trader-native-menu
+      - name: Native App and prior commerce regressions
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          git diff --check fdc5ad80755713b2304fac5ad38743efa64d1cf6 HEAD
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --lib g42_native_trader_menu_signed_app_and_reopen -- --nocapture --test-threads=1 2>&1 | tee menu.log
+          grep -F 'G42_TRADER_MENU_APP_OK missing_markers_refused=1 real_hud=1 selection_no_debit=1 cursor_blocked=1 cursor_paid=1 shift_full_refused=1 shift_paid=4 no_fallback=1 q_paid=1 native_reopens=2 expiry_refund=1 emerald_remaining=1' menu.log
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --lib render::aldeia -- --nocapture --test-threads=1
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --lib merchant_ -- --nocapture --test-threads=1
+          cargo +stable test --locked --features render,audio,qa-trader-native-menu --test aldeia_zumbi -- --nocapture --test-threads=1
+      - name: Prepare new native scene only
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          root="$(pwd -W 2>/dev/null || pwd)/qa-trader-stage-proof"
+          mkdir -p "$root/mundos"
+          printf 'off\n' > "$root/atualizador.txt"
+          printf 'mode=T\n' > "$root/techcraft-geral-root.txt"
+          cargo +stable run --locked --features render,audio,qa-trader-native-menu --example qa_trader_menu_stage -- "$root" 2>&1 | tee stage.log
+          grep -F 'G42_TRADER_MENU_STAGE_OK trader=1 llamas=2 emerald=32 legacy_alz1=1 markers=2 reopened=1' stage.log
+          if cargo +stable run --locked --features render,audio,qa-trader-native-menu --example qa_trader_menu_stage -- "$root"; then exit 1; fi
+      - name: Compile actual binary and feature-off
+        working-directory: jogo
+        run: |
+          cargo +stable check --locked --features render,audio,qa-trader-native-menu
+          cargo +stable check --locked --features render,audio,qa-aldeia
+          cargo +stable check --locked --no-default-features

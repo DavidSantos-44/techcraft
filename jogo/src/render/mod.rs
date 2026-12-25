@@ -24,6 +24,8 @@ mod phantom_draw;
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_ab;
+#[cfg(feature="qa-light-hybrid-runtime")]
+mod light_hybrid_probe;
 #[cfg(feature = "qa-cat-arena")]
 mod cat_arena;
 
@@ -2556,6 +2558,10 @@ struct App {
     cpu_grid: [Option<ItemStack>; 9],
     /// Aldeão com a tela de comércio aberta (id estável), se houver.
     trade_open: Option<u64>,
+    #[cfg(feature="qa-trader-native-menu")]
+    trader_menu:Option<trader_menu_qa::Identity>,
+    #[cfg(all(test,feature="qa-trader-native-menu"))]
+    trader_menu_test_root:Option<std::path::PathBuf>,
     trade_session: crate::merchant::MerchantSession,
     /// Busca/página do inventário criativo (grade de todos os itens).
     creative_search: String,
@@ -2624,6 +2630,8 @@ struct App {
     mesh_partial: Option<mesh_partial::State>,
     #[cfg(feature = "experimental-mesh-sections-app")]
     mesh_ab_probe: Option<mesh_ab::Probe>,
+    #[cfg(feature="qa-light-hybrid-runtime")]
+    light_hybrid_probe: Option<light_hybrid_probe::Probe>,
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
@@ -2928,6 +2936,10 @@ impl App {
             cpu_open: None,
             cpu_grid: [None; 9],
             trade_open: None,
+            #[cfg(feature="qa-trader-native-menu")]
+            trader_menu:None,
+            #[cfg(all(test,feature="qa-trader-native-menu"))]
+            trader_menu_test_root:None,
             trade_session: Default::default(),
             creative_search: String::new(),
             creative_search_focused: false,
@@ -2986,6 +2998,8 @@ impl App {
             mesh_partial: None,
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_ab_probe: None,
+            #[cfg(feature="qa-light-hybrid-runtime")]
+            light_hybrid_probe: None,
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
@@ -8910,6 +8924,8 @@ impl App {
         self.terminal_open = None;
         self.cpu_open = None;
         self.trade_open = None;
+        #[cfg(feature="qa-trader-native-menu")]
+        {self.trader_menu=None;}
         let returned = crate::crafting::take_menu_stacks(
             &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
         );
@@ -8947,6 +8963,7 @@ impl App {
             && self.terminal_open.is_none()
             && self.cpu_open.is_none()
             && self.trade_open.is_none()
+            && !self.trader_menu_active()
             && !self.stonecutter_qa_open()
     }
 
@@ -9119,6 +9136,8 @@ impl App {
             self.shulker_box_drop(pos, all)
         } else if let Some(id)=self.trade_open {
             self.trade_drop(id,all)
+        } else if self.trader_menu_active(){
+            self.trader_menu_drop(all)
         } else if let Some(pos) = self.brewing_open {
             self.brewing_drop(pos, all)
         } else if let Some(pos) = self.furnace_open {
@@ -10029,6 +10048,7 @@ impl App {
             self.trade_click(villager_id, right_button);
             return;
         }
+        if self.trader_menu_active(){self.trader_menu_click(right_button);return;}
         if let Some(pos) = self.terminal_open {
             self.terminal_click(pos, right_button);
             return;
@@ -12669,6 +12689,36 @@ impl App {
         }
     }
 
+    // Shared native App stage, also exercised headlessly by the isolated
+    // test; same frame budget, notifications and queue order as update().
+    fn process_fluid_relight_frame(&mut self) -> Vec<ChunkPos> {
+        #[cfg(feature="qa-light-hybrid-runtime")]
+        let h_timing=self.light_hybrid_probe.as_ref().filter(|p|p.timing_active())
+            .map(|_|(Instant::now(),self.fluids.light_backlog()));
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+        let relit = if self.relight_legacy_mesh {
+            fluids.process_light_legacy_mesh(&mut self.world, Some(center))
+        } else {
+            fluids.process_light(&mut self.world, Some(center))
+        };
+        self.fluids = fluids;
+        if let Some(probe) = &mut self.snapshot_probe {
+            probe.records_relight(relit.len());
+        }
+        for &pos in &relit {
+            self.queue_chunk_and_neighbors(pos);
+        }
+        #[cfg(feature="qa-light-hybrid-runtime")]
+        if let (Some(probe),Some((t,backlog)))=(&mut self.light_hybrid_probe,h_timing){
+            probe.record_relight(t.elapsed().as_secs_f64()*1000.,backlog,&relit);
+        }
+        relit
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -13953,23 +14003,7 @@ impl App {
             // frame: chunk que terminou pede remesh com a luz nova.
             // Roda todo frame (não só com mudança) para o backlog
             // drenar entre um espalhamento e outro.
-            let center = ChunkPos::from_world(
-                self.player.pos.x.floor() as i32,
-                self.player.pos.z.floor() as i32,
-            );
-            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let relit = if self.relight_legacy_mesh {
-                fluids.process_light_legacy_mesh(&mut self.world, Some(center))
-            } else {
-                fluids.process_light(&mut self.world, Some(center))
-            };
-            self.fluids = fluids;
-            if let Some(probe) = &mut self.snapshot_probe {
-                probe.records_relight(relit.len());
-            }
-            for pos in relit {
-                self.queue_chunk_and_neighbors(pos);
-            }
+            self.process_fluid_relight_frame();
         }
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
@@ -16633,6 +16667,26 @@ impl ApplicationHandler for App {
                 event_loop.exit();return;
             }
         }
+        #[cfg(feature="qa-light-hybrid-runtime")]
+        match light_hybrid_probe::Probe::from_binding(){
+            Ok(None)=>{},
+            Ok(Some(probe))=>{
+                let expected=std::env::var_os("TECHCRAFT_JAVA_REF").and_then(|p|std::fs::canonicalize(p).ok());
+                let valid=expected.as_ref().is_some_and(|expected|crate::texpack::global().is_some_and(|pack|{
+                    use crate::texture as t;
+                    std::fs::canonicalize(&pack.source_path).ok().as_ref()==Some(expected)
+                        &&[t::TILE_STONE,t::TILE_DIRT,t::TILE_GRASS_TOP,t::TILE_WATER].into_iter().all(|tile|pack.tile(tile).is_some())
+                }));
+                if qa.is_some()||qa_entry.is_some()||self.mesh_partial.is_some()||!valid{
+                    self.startup_error=Some("Bancada H exige JAR Java local e nenhum outro perfil QA".into());event_loop.exit();return;
+                }
+                qa_entry=Some(probe.entry.clone());
+                self.settings=Settings::default();self.settings.preset=GraphicsPreset::Bonito;self.settings.radius=6;
+                self.settings.difficulty=crate::shell::Difficulty::Peaceful;self.apply_settings(false);
+                self.light_hybrid_probe=Some(probe);
+            },
+            Err(error)=>{self.startup_error=Some(error);event_loop.exit();return;}
+        }
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -17103,6 +17157,10 @@ impl ApplicationHandler for App {
                         self.weather.intensity=0.;
                         self.weather.flash=0.;
                     }
+                    #[cfg(feature="qa-light-hybrid-runtime")]
+                    if self.light_hybrid_probe.as_ref().is_some_and(|p|p.pending()&&self.current_world.as_ref().is_some_and(|w|w.slug==p.entry.slug&&w.name==p.entry.name)){
+                        self.day.time_of_day=0.32;self.weather.kind=WeatherKind::Clear;self.weather.remaining=360.;self.weather.intensity=0.;self.weather.flash=0.;
+                    }
                 } else if self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
                     self.audio.set_rain(0.0);
@@ -17359,6 +17417,8 @@ impl ApplicationHandler for App {
                         screen.draw(width,height,self.mouse_ndc,crate::texpack::global())
                     } else if let Some(edit)=self.sign_edit.as_ref() {
                         crate::hud::sign_edit_hud(edit,aspect)
+                    } else if self.ui_open&&self.trader_menu_active(){
+                        self.trader_menu_hud(aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
                         let villager_id = self.trade_open.expect("conferido acima");
                         let layout = trade_layout(aspect);
@@ -18141,6 +18201,11 @@ impl ApplicationHandler for App {
                     if let Some(mut probe)=self.mesh_ab_probe.take() {
                         probe.frame(self,f64::from(dt)*1000.,cpu_sample);
                         self.mesh_ab_probe=Some(probe);
+                    }
+                    #[cfg(feature="qa-light-hybrid-runtime")]
+                    if let Some(mut probe)=self.light_hybrid_probe.take(){
+                        probe.frame(self,f64::from(dt)*1000.,cpu_sample);
+                        self.light_hybrid_probe=Some(probe);
                     }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).
@@ -27173,4 +27238,9 @@ pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
 #[cfg(feature="qa-tridente")] mod tridente;
 
 #[cfg(feature="qa-aldeia")] mod aldeia;
+mod trader_menu_qa;
 #[cfg(feature="qa-golem-created-repair")] pub use golem_creation_qa::golem_creation_process_probe;
+
+#[cfg(test)]
+#[path="light_hybrid_app_test.rs"]
+mod light_hybrid_app_test;

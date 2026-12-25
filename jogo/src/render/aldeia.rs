@@ -31,6 +31,7 @@ fn spit_contact(w:&World,from:Vec3,to:Vec3,body:Aabb)->(Vec3,bool){
 impl App {
     pub(super) fn tick_aldeia(&mut self, dt: f32) {
         if self.world.dimension != Dimension::Overworld {
+            #[cfg(feature="qa-trader-native-menu")] self.reconcile_trader_menu();
             return;
         }
         let mut a = std::mem::take(&mut self.world.aldeia);
@@ -51,6 +52,7 @@ impl App {
         }
         a.caravana(&self.world, self.player.pos, dt);
         self.world.aldeia = a;
+        #[cfg(feature="qa-trader-native-menu")] self.reconcile_trader_menu();
     }
     fn alvo_aldeia(&self, o: Vec3, d: Vec3, interacao: bool) -> Option<Alvo> {
         let a = &self.world.aldeia;
@@ -99,6 +101,8 @@ impl App {
         if !click {
             return true;
         }
+        #[cfg(feature="qa-trader-native-menu")]
+        if matches!(alvo,Alvo::Visita)&&self.try_open_trader_menu(){return true;}
         let creative=self.survival.mode.is_creative();
         let a = &mut self.world.aldeia;
         let i = &mut self.survival.inventory;
@@ -250,6 +254,8 @@ impl App {
             match self.alvo_aldeia(self.player.eye(), self.player.look_dir(), false)? {
                 Alvo::Doente(_) => "Use fraqueza e maca dourada".into(),
                 Alvo::Visita => {
+                    #[cfg(feature="qa-trader-native-menu")]
+                    if self.trader_menu_requested(){return Some("Ambulante | Botao direito: negociar".into());}
                     let v = a.visita.as_ref()?;
                     let Some((k,o))=v.oferta_atual() else{return Some("Ambulante | Oferta indisponivel".into());};
                     let estado=v.estado_compra(&self.survival.inventory,&self.items);

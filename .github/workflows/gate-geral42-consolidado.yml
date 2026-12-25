@@ -1,0 +1,153 @@
+name: G42 consolidated gameplay N T C R L K H exact profiles
+on:
+  push:
+    branches: ['dot/previa-geral-42-consolidacao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FULL_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu'
+  TEST_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu'
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        profile: [normal, C, R, L, H]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: SHA256 literal, scope independent of classic shell Utility module
+        run: |
+          $script=(Resolve-Path 'jogo/qa/visual-b/testa-geral-filehash.ps1').Path
+          & $script
+          if($IsWindows){
+            $out=@(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1);$status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch 'GERAL_FILEHASH_OK PS=5 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'Classic SHA failed'}
+          }
+      - name: Normal/T full native game regressions and exact signed rooms
+        if: matrix.profile == 'normal'
+        working-directory: jogo
+        run: |
+          foreach($f in @('render::aldeia::','condutor','golem_','grindstone','g40_','chiseled_bookshelf_normal_raw_refused','g37_recovery_compass_legacy_bytes','g42_six_executable_manifest_distinct_profiles','g42_promoted_end_catalog_preflight_scope_no_writes')){
+            cargo test --locked --features $env:TEST_FEATURES --lib $f -- --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Normal profile regression $f"}
+          }
+          $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib condutor_local_rain -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('CONDUTOR_LOCAL_RAIN_APP_OK player_rain=1 snow_swimming=0','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=0','CONDUTOR_LOCAL_RAIN_APP_OK player_rain=0 snow_swimming=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Regional rain proof missing $marker"}}
+          $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib cartography_import_map_recipe_not_treasure -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12 unrelated_recipe=1 treasure_alias_preserved=2 ordinary_registry=1')){throw 'Map importer regression'}
+          cargo test --locked --features $env:TEST_FEATURES --lib tem_tres_baus_com_papeis_e_saque_proprio -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Treasure source regression'}
+          cargo test --locked --features $env:TEST_FEATURES --test aldeia_zumbi -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'ALZ1/CAR1 regression'}
+          $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib g42_native_trader_menu_signed_app_and_reopen -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_TRADER_MENU_APP_OK missing_markers_refused=1 real_hud=1 selection_no_debit=1 cursor_blocked=1 cursor_paid=1 shift_full_refused=1 shift_paid=4 no_fallback=1 q_paid=1 native_reopens=2 expiry_refund=1 emerald_remaining=1')){throw 'T native trader'}
+          $env:TECHCRAFT_TEST_END_FIXTURE=Join-Path $env:RUNNER_TEMP 'g42-normal-end-synthetic.jar'
+          python qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if($LASTEXITCODE -ne 0){throw 'N fixture'}
+          $rows=@(cargo test --locked --features $env:TEST_FEATURES --lib end_normal_menu_strict_catalog_real_create -- --ignored --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_STRICT_N_MENU_OK seed=81 discovered1218=1 invalid_override_refused=1 reopens=2 frame=1 elytra=1 chests=2 legacy_unchanged=1')){throw 'N actual App'}
+          cargo check --locked --features $env:FULL_FEATURES --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'Ordinary build'}
+          cargo build --locked --features $env:FULL_FEATURES --bin jogo-voxel-david --example astra_aldeia --example dot_qa_condutor_abrigo --example dot_qa_golem_creation --example dot_qa_golem_repair --example qa_grindstone_scene --example qa_trader_menu_stage
+          if($LASTEXITCODE -ne 0){throw 'Real native stages build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $scratch=Join-Path $env:RUNNER_TEMP 'g41-native-rooms'
+          New-Item -ItemType Directory $scratch|Out-Null
+          $rows=@(& "./target/debug/examples/astra_aldeia$ext" (Join-Path $scratch 'aldeia'));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G41_ALDEIA_STAGE_OK native_zombie_villagers=[1-9][0-9]* trader=1 llamas=2 red_carpet=2 wool=1 reopen=1')){throw 'Real village stage'}
+          $rows=@(& "./target/debug/examples/dot_qa_condutor_abrigo$ext" (Join-Path $scratch 'condutor'));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G41_CONDUTOR_STAGE_OK frame=42 active=3 rain=1 roof_dry=1 open_wet=1 basin_wet=1 reopen=1 v126=1')){throw 'Real conduit stage'}
+          $tr=Join-Path $scratch 'qa-end-nativo'
+          New-Item -ItemType Directory -Path (Join-Path $tr 'mundos') -Force|Out-Null
+          [IO.File]::WriteAllText((Join-Path $tr 'atualizador.txt'),'off')
+          [IO.File]::WriteAllText((Join-Path $tr 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`n")
+          $rows=@(& "./target/debug/examples/qa_trader_menu_stage$ext" $tr);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_TRADER_MENU_STAGE_OK trader=1 llamas=2 emerald=32 legacy_alz1=1 markers=2 reopened=1')){throw 'Trader stage real'}
+          $rows=@(python ../qa-trabalho/integracao/golem_grindstone_g39_process.py --exe "target/debug/jogo-voxel-david$ext" --creation-stage "target/debug/examples/dot_qa_golem_creation$ext" --repair-stage "target/debug/examples/dot_qa_golem_repair$ext" --grind-stage "target/debug/examples/qa_grindstone_scene$ext" --source $env:GITHUB_SHA --version 42)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G38_SHARED_T_PROCESS_OK two_rooms=1 same_app_switch=1 native_reopens=2 capability_independent=2 normal_off=2 standalone_off=2 tamper_refused=2')){throw 'Real T process'}
+          $rows=@(python ../qa-trabalho/integracao/end_n_promoted_g42_process.py "target/debug/jogo-voxel-david$ext" $env:TECHCRAFT_TEST_END_FIXTURE 'qa/visual-b');$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_REAL_PROCESS_OK')){throw 'N real entry'}
+          if($IsWindows -and -not($rows -cmatch 'END_N_PROMOTED_PS51_OK')){throw 'N classic PS5.1'}
+          cargo test --locked --no-default-features --features qa-g38-perf-companion --lib perf_companion_identity -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'K legacy/41 identities'}
+      - name: Real C with five-manifest identifiers and legacy T preserved
+        if: matrix.profile == 'C'
+        working-directory: jogo
+        run: |
+          $f='render,qa-stonecutter-runtime,qa-local-log-ends'
+          cargo test --locked --lib --features $f stonecutter -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'C unit'}
+          cargo build --locked --features $f --bin jogo-voxel-david --example qa_stonecutter_scene
+          if($LASTEXITCODE -ne 0){throw 'C build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          Push-Location ..
+          try{$rows=@(python qa-trabalho/integracao/stonecutter_g39_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_stonecutter_scene$ext");$status=$LASTEXITCODE;$rows|Write-Output}finally{Pop-Location}
+          if($status -ne 0 -or -not($rows -cmatch 'STONECUTTER_G41_RL_COMBINED_MANIFEST_OK') -or -not($rows -cmatch 'STONECUTTER_G39_C_PROCESS_GATE_OK')){throw 'C process'}
+          if($IsWindows -and -not($rows -cmatch 'STONECUTTER_G39_WINDOWS_LAUNCHER_OK')){throw 'C classic launcher'}
+      - name: Real R with L present in manifest and private-save carrier
+        if: matrix.profile == 'R'
+        working-directory: jogo
+        run: |
+          $f='render,qa-recovery-compass-runtime,qa-local-log-ends'
+          cargo test --locked --lib --features $f recovery -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'R unit'}
+          cargo build --locked --features $f --bin jogo-voxel-david --example qa_recovery_scene
+          if($LASTEXITCODE -ne 0){throw 'R build'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          Push-Location ..
+          try{$rows=@(python qa-trabalho/integracao/recovery_g40_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_recovery_scene$ext");$status=$LASTEXITCODE;$rows|Write-Output}finally{Pop-Location}
+          if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK G40=1 G41=1') -or -not($rows -cmatch 'duplicate_refused=4 cross_scope_refused=7')){throw 'R actual process'}
+          if($IsWindows -and -not($rows -cmatch 'RECOVERY_R_WINDOWS_LAUNCHER_OK')){throw 'R classic launcher'}
+          Push-Location ..
+          try{$rows=@(python qa-trabalho/integracao/recovery_echo_g41_process.py "jogo/target/debug/jogo-voxel-david$ext" "jogo/target/debug/examples/qa_recovery_scene$ext");$status=$LASTEXITCODE;$rows|Write-Output}finally{Pop-Location}
+          if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_ECHO_G41_GATE_OK')){throw 'R native echo chest'}
+      - name: Real L and mixed runtime-build refusal
+        if: matrix.profile == 'L'
+        working-directory: jogo
+        run: |
+          $f='qa-chiseled-bookshelf-runtime,qa-local-log-ends'
+          cargo test --locked --lib --features $f chiseled_bookshelf -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'L unit'}
+          $rows=@(cargo test --locked --features $f --test shelf_runtime_process -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('SHELF_EXACT_LOCAL_ITEM_RENDER_OK quads=11 drop=66 main=66 off=66','SHELF_LOCAL_RECIPE_DISCOVERY_OK local_key=1 local_category=1 local_advancement=1 native_reopen=1 synthetic_only=1','SHELF_CRAFT_NATIVE_APP_OK','SHELF_LOOSE_ITEM_NATIVE_OK','SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "L actual proof missing $marker"}}
+          $rows=@(cargo test --locked --no-default-features --lib --features qa-recovery-compass-runtime,qa-chiseled-bookshelf-runtime,qa-local-log-ends g40_ -- --nocapture --test-threads=1 2>&1)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'SHELF_L_IDENTITY_OK enabled=0') -or -not($rows -cmatch 'RECOVERY_R_SELECTOR_OK modern=0')){throw 'Mixed R/L must refuse both'}
+      - name: H dedicated native exact edits and normal N refusal
+        if: matrix.profile == 'H'
+        working-directory: jogo
+        run: |
+          $f=$env:TEST_FEATURES+',qa-light-hybrid-runtime'
+          $rows=@(cargo test --locked --features $f --lib geral42_light_hybrid_identity_scope -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_LIGHT_HYBRID_IDENTITY_OK runtime=1')){throw 'H identity'}
+          $rows=@(cargo test --locked --features $f --lib g42_promoted_end_catalog_preflight_scope_no_writes -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_PREFLIGHT_SCOPE_OK allowed=0')){throw 'H must refuse N catalog'}
+          $rows=@(cargo test --locked --features $f --lib light_hybrid_script_ -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('LIGHT_HYBRID_PLAN_OK edits=12 synchronous=6 budgeted=6 final_air=1','LIGHT_HYBRID_SCRIPT_APP_OK edits=12 synchronous=6 budgeted=6 final_air=1 hashes=13 notifications=1 no_gpu=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "H source workload: $marker"}}
+          cargo check --locked --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --lib --bins
+          if($LASTEXITCODE -ne 0){throw 'H complete build'}
+          if($IsWindows){
+            cargo build --locked --features ($env:FULL_FEATURES+',qa-light-hybrid-runtime') --bin jogo-voxel-david --example dot_qa_malha_ab
+            if($LASTEXITCODE -ne 0){throw 'H real process build'}
+            $rows=@(& pwsh -NoProfile -File (Resolve-Path 'qa/visual-b/testa-g42-light-processo.ps1').Path -Source (Resolve-Path 'qa/visual-b').Path -GameExe (Resolve-Path 'target/debug/jogo-voxel-david.exe').Path -Prep (Resolve-Path 'target/debug/examples/dot_qa_malha_ab.exe').Path 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_REAL_ISOLATION_OK modes=2 mixed_refused=5 other_refused=8 standalone_refused=1 writes=0')){throw 'H Windows real process'}
+          }

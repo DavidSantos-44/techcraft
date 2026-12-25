@@ -136,6 +136,7 @@ qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []
 qa-aldeia = []
+qa-trader-native-menu = ["qa-aldeia","render"]
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
@@ -151,6 +152,9 @@ qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
+qa-light-hybrid-stack = []
+# Exclusive H-A/H-B companion; normal and other signed scopes cannot enable it.
+qa-light-hybrid-runtime = ["qa-light-hybrid-stack","experimental-mesh-sections-app"]
 # Isolated Java pearl kinematics/cooldown planner; never enables App.
 qa-pearl-kinematics = []
 # Test-only independent envelope, no DVXL version allocated.
@@ -287,3 +291,7 @@ required-features = ["qa-masmorra"]
 [[example]]
 name = "astra_aldeia"
 required-features = ["qa-aldeia"]
+
+[[example]]
+name = "qa_trader_menu_stage"
+required-features = ["qa-trader-native-menu"]

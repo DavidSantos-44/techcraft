@@ -10,9 +10,13 @@ echo 3 - Cortador de pedra
 echo 4 - Bussola de recuperacao
 echo 5 - Estante entalhada
 echo 6 - Comparador de desempenho opcional
+echo 7 - Mundo novo: cidade/navio do End com seu Java local
+echo 8 - Comparador de relight H-A/H-B opcional
 echo Q - Sair
-choice /C 123456Q /N /M "Escolha: "
-if errorlevel 7 exit /b 0
+choice /C 12345678Q /N /M "Escolha: "
+if errorlevel 9 exit /b 0
+if errorlevel 8 (call Testar-Luz-Geral42.cmd & goto menu)
+if errorlevel 7 (call Testar-Mundo-Novo.cmd & goto menu)
 if errorlevel 6 (call Medir-Desempenho.cmd & goto menu)
 if errorlevel 5 (call Testar-Estante.cmd & goto menu)
 if errorlevel 4 (call Testar-Bussola.cmd & goto menu)

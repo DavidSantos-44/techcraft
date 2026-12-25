@@ -1,0 +1,500 @@
+name: Geral 42 prévia consolidada
+on:
+  push:
+    branches: ['dot/qa-previa-geral-42-build']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CUTTER_FEATURES: 'render,qa-stonecutter-runtime,qa-local-log-ends'
+  RECOVERY_FEATURES: 'render,qa-recovery-compass-runtime,qa-local-log-ends'
+  SHELF_FEATURES: 'qa-chiseled-bookshelf-runtime,qa-local-log-ends'
+  FEATURES: render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu
+  PERF_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-native-end-procedural,qa-local-log-ends,qa-mesh-ordered-bitset,qa-connectivity-map-retention,qa-g38-perf-companion'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirmar SHA e versão da consolidação
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) {throw 'Checkout diferente do SHA disparado'}
+          rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g42-package-windows
+          cache-on-failure: true
+      - name: Verificar sintaxe de todos os launchers antes da compilação
+        run: |
+          foreach($helper in @('Liga-Raiz-Geral.ps1','Resolve-Java-Geral39.ps1','Jogar-Testes-Geral39.ps1','Jogar-Desempenho-Geral39.ps1','Jogar-Cortador-Geral40.ps1','Jogar-Bussola-Geral41.ps1','Liga-Estante-Geral40.ps1','Jogar-Estante-Geral41.ps1','Jogar-Malha-AB.ps1','Jogar-Malha-Bitset-AB.ps1','Jogar-Malha-Mapa-AB.ps1','Jogar-Mundo-Novo-G42.ps1','Jogar-Luz-AB.ps1','testa-g38-perf-companion-processo.ps1','testa-g42-light-processo.ps1')){
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path 'jogo/qa/visual-b' $helper)).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){$errors|Write-Output;throw "Parser $helper"}
+          }
+      - name: Prova SHA256 sob PowerShell 5.1 real antes da compilação
+        run: |
+          $script=(Resolve-Path 'jogo/qa/visual-b/testa-geral-filehash.ps1').Path
+          $rows=@(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'GERAL_FILEHASH_OK PS=5 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'SHA256 clássico falhou'}
+          $rows=@(& pwsh.exe -NoLogo -NoProfile -NonInteractive -File $script 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'GERAL_FILEHASH_OK PS=7 literal=1 known_vector=1 input_unchanged=1 invalid_refused=2')){throw 'SHA256 PS7 falhou'}
+      - name: Compilar jogo normal e seis preparadores T mais quatro normais
+        working-directory: jogo
+        run: |
+          cargo +stable build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'Build jogo falhou'}
+          cargo +stable build --locked --features $env:FEATURES --example dot_qa_jukebox --example astra_fortaleza --example astra_aldeia --example dot_qa_condutor_abrigo --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural --example dot_qa_golem_creation --example dot_qa_golem_repair --example qa_grindstone_scene --example qa_trader_menu_stage
+          if($LASTEXITCODE -ne 0){throw 'Build falhou'}
+      - name: Montar mundos e verificar reabertura
+        id: stage
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'techcraft-geral42'
+          New-Item -ItemType Directory $root,(Join-Path $root 'mundos') | Out-Null
+          Copy-Item jogo/target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+          Copy-Item jogo/qa/g39-package/* $root
+          'off'|Set-Content -Encoding ascii (Join-Path $root 'atualizador.txt')
+          foreach($name in @('dot_qa_jukebox','astra_fortaleza','astra_aldeia','dot_qa_condutor_abrigo')){
+            $scene=Join-Path $env:RUNNER_TEMP ("g39-"+$name)
+            $rows=@(& ("./jogo/target/debug/examples/"+$name+".exe") $scene);$status=$LASTEXITCODE;$rows|Write-Output
+            if($status -ne 0){throw "Preparador falhou: $name"}
+            if($name -ceq 'astra_aldeia' -and -not($rows -cmatch 'G41_ALDEIA_STAGE_OK native_zombie_villagers=[1-9][0-9]* trader=1 llamas=2 red_carpet=2 wool=1 reopen=1')){throw 'Mundo aldeia incompleto'}
+            if($name -ceq 'dot_qa_condutor_abrigo' -and -not($rows -cmatch 'G41_CONDUTOR_STAGE_OK frame=42 active=3 rain=1 roof_dry=1 open_wet=1 basin_wet=1 reopen=1 v126=1')){throw 'Mundo condutor incompleto'}
+            # Each preparer performs the native save/load witness internally.
+            # Collect world folders, never user assets or diagnostic markers.
+            foreach($world in Get-ChildItem -LiteralPath (Join-Path $scene 'mundos') -Directory){
+              if(Test-Path -LiteralPath (Join-Path $root ('mundos/'+$world.Name))){throw 'Colisão de mundo'}
+              Copy-Item -LiteralPath $world.FullName -Destination (Join-Path $root 'mundos') -Recurse
+            }
+            if(Test-Path (Join-Path $scene 'ROTEIRO.txt')){Copy-Item (Join-Path $scene 'ROTEIRO.txt') (Join-Path $root ('ROTEIRO-'+$name+'.txt'))}
+          }
+          if(@(Get-ChildItem $root/mundos -Directory).Count -ne 4){throw 'Mundos incompletos'}
+          $rows=@(python qa-trabalho/integracao/stage_g39_native_t.py --package $root --examples (Resolve-Path jogo/target/debug/examples))
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G39_NATIVE_T_STAGE_OK worlds=6 real_prior=3 native_rooms=3 updater_off=1 no_probe_markers=1')){throw 'Stage T nativo falhou'}
+          $caps=$rows[-1]|ConvertFrom-Json
+          $troot=Join-Path $root 'qa-end-nativo'
+          $nh=(Get-FileHash (Join-Path $root 'TechCraft.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $troot 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=T`ntipo=previa-geral-42`nsource=$env:GITHUB_SHA`nexe_sha256=$nh`nrelative=qa-end-nativo",[Text.UTF8Encoding]::new($false))
+          $rows=@(& jogo/target/debug/examples/qa_trader_menu_stage.exe $troot);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_TRADER_MENU_STAGE_OK trader=1 llamas=2 emerald=32 legacy_alz1=1 markers=2 reopened=1') -or @(Get-ChildItem (Join-Path $troot 'mundos') -Directory).Count -ne 7){throw 'Trader real stage'}
+          if(-not $caps.qa_golem_creation -or -not $caps.qa_grindstone_room -or $caps.golem_creation_manifest_sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Capabilities T inválidas'}
+          $caps|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'g39-caps.json')
+          foreach($helper in @('Liga-Raiz-Geral.ps1','Resolve-Java-Geral39.ps1','Jogar-Testes-Geral39.ps1','Jogar-Desempenho-Geral39.ps1','Jogar-Cortador-Geral40.ps1','Jogar-Bussola-Geral41.ps1','Liga-Estante-Geral40.ps1','Jogar-Estante-Geral41.ps1','Jogar-Malha-AB.ps1','Jogar-Malha-Bitset-AB.ps1','Jogar-Malha-Mapa-AB.ps1','Jogar-Mundo-Novo-G42.ps1','Jogar-Luz-AB.ps1')){
+            Copy-Item (Join-Path 'jogo/qa/visual-b' $helper) (Join-Path $root $helper)
+            $tokens=$null;$errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $helper),[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){$errors|Write-Output;throw "Parser $helper"}
+          }
+          Copy-Item (Join-Path 'jogo/qa/visual-b' 'Testar-Luz-Geral42.cmd') (Join-Path $root 'Testar-Luz-Geral42.cmd')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Compilar companion não-Astra, criar identidade e testar
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          Push-Location jogo
+          try {
+            cargo +stable build --locked --release --features $env:PERF_FEATURES --bin jogo-voxel-david --example dot_qa_malha_ab
+            if($LASTEXITCODE -ne 0){throw 'Companion falhou'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-Perf.exe')
+            Copy-Item target/release/examples/dot_qa_malha_ab.exe (Join-Path $root 'Preparar-Malha.exe')
+          }finally{Pop-Location}
+          function Digest($name){(Get-FileHash (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
+          $normal=Digest 'TechCraft.exe';$perf=Digest 'TechCraft-Perf.exe'
+          if($normal -ceq $perf){throw 'Executáveis não são distintos'}
+          $caps=Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'g39-caps.json')|ConvertFrom-Json
+          [ordered]@{tipo='previa-geral-42';fonte=$env:GITHUB_SHA;sha256=$normal;sha256_perf=$perf;qa_golem_creation=$true;golem_creation_manifest_sha256=$caps.golem_creation_manifest_sha256;qa_grindstone_room=$true;qa_connectivity_map_ab=$true;qa_mesh_bitset_ab=$true;malha_helper_sha256=(Digest 'Jogar-Malha-AB.ps1');malha_bitset_helper_sha256=(Digest 'Jogar-Malha-Bitset-AB.ps1');malha_map_helper_sha256=(Digest 'Jogar-Malha-Mapa-AB.ps1');malha_preparador_sha256=(Digest 'Preparar-Malha.exe');atualizador='off';mundos=11} | ConvertTo-Json | Set-Content -Encoding utf8 "$root/previa-manifesto.json"
+          $rows=@(& ./jogo/qa/visual-b/testa-g38-perf-companion-processo.ps1 -NormalExe (Join-Path $root 'TechCraft.exe') -PerfExe (Join-Path $root 'TechCraft-Perf.exe') -SceneExe (Join-Path $root 'Preparar-Malha.exe') -Version 42)
+          $status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G38_PERF_REAL_IDENTITIES_OK N=1 T=1 S=1 standalone_normal=1 standalone_perf_refused=1 crossed_refused=3 selector_hash=1 manifest_invalid=2')){throw 'Identidades reais G39 falharam'}
+      - name: Compilar modo C dedicado, montar sala e provar launcher real
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          Push-Location jogo
+          try {
+            cargo +stable build --locked --release --features $env:CUTTER_FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Binário C falhou'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-Stonecutter.exe')
+            cargo +stable build --locked --features $env:CUTTER_FEATURES --example qa_stonecutter_scene
+            if($LASTEXITCODE -ne 0){throw 'Preparador C falhou'}
+          }finally{Pop-Location}
+          $croot=Join-Path $root 'qa-cortador-pedra'
+          $rows=@(& jogo/target/debug/examples/qa_stonecutter_scene.exe $croot);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -ccontains 'STONECUTTER_SCENE_READY legacy=1 room=1 item_registered=0')){throw 'Stage C falhou'}
+          $manifest=Join-Path $root 'previa-manifesto.json'
+          $m=Get-Content -Raw $manifest|ConvertFrom-Json
+          $hash=(Get-FileHash (Join-Path $root 'TechCraft-Stonecutter.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($hash -in @($m.sha256,$m.sha256_perf)){throw 'Identidades C N K coincidem'}
+          $m|Add-Member -NotePropertyName sha256_stonecutter -NotePropertyValue $hash
+          $m.mundos=12
+          $m|ConvertTo-Json|Set-Content -Encoding utf8 $manifest
+          . ./jogo/qa/visual-b/Liga-Raiz-Geral.ps1
+          Assert-GeralStonecutterRoot $croot
+          $rows=@(python qa-trabalho/integracao/stonecutter_g39_process.py (Join-Path $root 'TechCraft-Stonecutter.exe') (Resolve-Path jogo/target/debug/examples/qa_stonecutter_scene.exe));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'STONECUTTER_G39_C_PROCESS_GATE_OK C=1 G40=1 G31_T=1 normal_off=1') -or -not($rows -cmatch 'STONECUTTER_G39_WINDOWS_LAUNCHER_OK mode=C source_local=1') -or -not($rows -cmatch 'STONECUTTER_G41_RL_COMBINED_MANIFEST_OK')){throw 'Prova C falhou'}
+          # Independent synthetic fixture supports the parser proof only, outside shipped package.
+          $jar=Join-Path $env:RUNNER_TEMP 'g40-cutter-proof.jar'
+          python -c "import sys;sys.path.insert(0,'qa-trabalho/integracao');from stonecutter_g39_process import local_fixture;local_fixture(sys.argv[1])" $jar
+          if($LASTEXITCODE -ne 0){throw 'Fixture C rejeitada'}
+          $env:TECHCRAFT_JAVA_REF=$jar
+          $before=Geral-WorldSnapshot $croot
+          $rows=@(& (Join-Path $root 'Jogar-Cortador-Geral40.ps1') -CheckOnly);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'STONECUTTER_RUNTIME_ROOT_OK active=1 item=1 block=1 recipe=1') -or (Geral-WorldSnapshot $croot) -cne $before){throw 'C real não autenticado ou gravou o mundo'}
+          $csmoke=Join-Path $env:RUNNER_TEMP 'g41-c-window'
+          Copy-Item -LiteralPath $root -Destination $csmoke -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off';$env:TECHCRAFT_G41_SMOKE='1'
+          $cout=Join-Path $env:RUNNER_TEMP 'g41-c-stdout.log';$cerr=Join-Path $env:RUNNER_TEMP 'g41-c-stderr.log'
+          $cp=Start-Process cmd.exe -ArgumentList '/d /c Testar-Cortador.cmd' -WorkingDirectory $csmoke -RedirectStandardOutput $cout -RedirectStandardError $cerr -PassThru
+          $clog=Join-Path $csmoke 'qa-cortador-pedra/jogo.log'
+          try {
+            $ok=$false
+            for($i=0;$i -lt 90;$i++) {
+              Start-Sleep -Seconds 1
+              if(Test-Path -LiteralPath $clog) {
+                $contents=Get-Content -LiteralPath $clog -Raw
+                if($contents.Contains('primeiro frame apresentado')){
+                  Start-Sleep -Seconds 2;$cp.Refresh();$live=Get-Content -LiteralPath $clog -Raw
+                  if(-not $cp.HasExited -and $live -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break
+                }
+              }
+              $cp.Refresh();if($cp.HasExited){break}
+            }
+            if(Test-Path -LiteralPath $clog){Get-Content -LiteralPath $clog|Write-Output}
+            if(-not $ok){foreach($file in @($cout,$cerr)){if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file|Write-Output}};throw 'Janela C falhou, diagnóstico preservado'}
+            Write-Output 'G41_C_WINDOWS_FIRST_FRAME_OK synthetic_local=1'
+          }finally{$cp.Refresh();if(-not $cp.HasExited){& taskkill.exe /PID $cp.Id /T /F|Out-Null}}
+          Remove-Item -LiteralPath $jar
+          Write-Output 'G41_C_PACKAGE_OK mode=C scope=separate worlds=1 no_material=1 unchanged=1'
+      - name: Compilar e preparar R e L nativos com identidades distintas
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          Push-Location jogo
+          try {
+            cargo +stable build --locked --release --features $env:RECOVERY_FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Binário R falhou'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-Recovery.exe')
+            cargo +stable build --locked --features $env:RECOVERY_FEATURES --example qa_recovery_scene
+            if($LASTEXITCODE -ne 0){throw 'Preparador R falhou'}
+            cargo +stable build --locked --release --features $env:SHELF_FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Binário L falhou'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-Shelf.exe')
+            cargo +stable build --locked --features $env:SHELF_FEATURES --example qa_shelf_runtime_stage
+            if($LASTEXITCODE -ne 0){throw 'Preparador L falhou'}
+          }finally{Pop-Location}
+          $manifest=Join-Path $root 'previa-manifesto.json'
+          $m=Get-Content -Raw $manifest|ConvertFrom-Json
+          $rh=(Get-FileHash (Join-Path $root 'TechCraft-Recovery.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lh=(Get-FileHash (Join-Path $root 'TechCraft-Shelf.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if(@(@($m.sha256,$m.sha256_perf,$m.sha256_stonecutter,$rh,$lh)|Select-Object -Unique).Count -ne 5){throw 'Cinco executáveis precisam ter identidades distintas'}
+          $m|Add-Member -NotePropertyName sha256_recovery -NotePropertyValue $rh
+          $m|Add-Member -NotePropertyName sha256_shelf -NotePropertyValue $lh
+          $m.mundos=14
+          $m|ConvertTo-Json -Depth 10|Set-Content -Encoding utf8 $manifest
+          $rroot=Join-Path $root 'qa-bussola-recuperacao'
+          $rows=@(& jogo/target/debug/examples/qa_recovery_scene.exe $rroot);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not(Test-Path -LiteralPath (Join-Path $rroot 'mundos/qa-bussola-recuperacao/mundo.dvxl'))){throw 'Stage R falhou'}
+          $lroot=Join-Path $root 'qa-estante-entalhada'
+          New-Item -ItemType Directory -Path (Join-Path $lroot 'mundos') -Force|Out-Null
+          [IO.File]::WriteAllText((Join-Path $lroot 'atualizador.txt'),"off`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $lroot 'techcraft-geral-root.txt'),"TECHCRAFT GERAL ROOT 1`nmode=L`ntipo=previa-geral-42`nsource=$env:GITHUB_SHA`nexe_sha256=$lh`nrelative=qa-estante-entalhada",[Text.UTF8Encoding]::new($false))
+          $rows=@(& jogo/target/debug/examples/qa_shelf_runtime_stage.exe $lroot);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'SHELF_STAGE_NATIVE_OK')){throw 'Stage L falhou'}
+          $rows=@(python qa-trabalho/integracao/recovery_g40_process.py (Join-Path $root 'TechCraft-Recovery.exe') (Resolve-Path jogo/target/debug/examples/qa_recovery_scene.exe));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'RECOVERY_R_PROCESS_GATE_OK G40=1 G41=1') -or -not($rows -cmatch 'RECOVERY_R_WINDOWS_LAUNCHER_OK mode=R')){throw 'Prova R falhou'}
+          Write-Output 'G42_AUX_STAGES_OK identities=5 R=1 L=1 worlds=14'
+      - name: Provar salas e janelas R e L com material sintético descartável
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $rjar=Join-Path $env:RUNNER_TEMP 'g41-recovery-proof.jar'
+          $ljar=Join-Path $env:RUNNER_TEMP 'g41-shelf-proof.jar'
+          python -c "import sys;sys.path.insert(0,'qa-trabalho/integracao');from recovery_g40_process import fixture;fixture(sys.argv[1])" $rjar
+          if($LASTEXITCODE -ne 0){throw 'Fixture R falhou'}
+          python qa-trabalho/integracao/shelf_synthetic_fixture.py $ljar '1.21.8'
+          if($LASTEXITCODE -ne 0){throw 'Fixture L falhou'}
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off';$env:TECHCRAFT_G41_SMOKE='1'
+          . ./jogo/qa/visual-b/Liga-Raiz-Geral.ps1
+          # Native L App probe mutates ONLY a separately copied room with its
+          # explicit disposable process marker. Final package remains pristine.
+          $probe=Join-Path $env:RUNNER_TEMP 'g41-l-process-probe'
+          Copy-Item -LiteralPath $root -Destination $probe -Recurse
+          . (Join-Path $probe 'Liga-Estante-Geral40.ps1')
+          $lroot=Join-Path $probe 'qa-estante-entalhada'
+          [IO.File]::WriteAllText((Join-Path $lroot 'qa-shelf-process-proof.txt'),"TECHCRAFT SHELF DISPOSABLE PROCESS PROOF 1`n",[Text.UTF8Encoding]::new($false))
+          $binding=Set-GeralShelfLaunchRoot $probe (Join-Path $probe 'TechCraft.exe') $ljar
+          Push-Location -LiteralPath $binding.Root
+          try{$rows=@(& $binding.Exe '--techcraft-qa-shelf-probe' 2>&1);$status=$LASTEXITCODE;$rows|Write-Output}finally{Pop-Location;Clear-GeralShelfLaunchRoot}
+          foreach($marker in @('SHELF_RUNTIME_PROCESS_OK models=256 reserved_registry=256 actual_local_layers=2','SHELF_CRAFT_NATIVE_APP_OK','SHELF_EXACT_LOCAL_ITEM_RENDER_OK','SHELF_LOCAL_RECIPE_DISCOVERY_OK','SHELF_LOOSE_ITEM_NATIVE_OK')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Prova L real falhou: $marker"}}
+          function Smoke-Aux([string]$mode,[string]$launcher,[string]$relative,[string]$jar,[string]$witness){
+            $smoke=Join-Path $env:RUNNER_TEMP ("g41-$mode-window")
+            Copy-Item -LiteralPath $root -Destination $smoke -Recurse
+            $world=Join-Path $smoke $relative
+            $env:TECHCRAFT_JAVA_REF=$jar
+            $before=Geral-WorldSnapshot $world
+            Push-Location $smoke
+            try{$rows=@(& cmd.exe /d /c $launcher --check 2>&1);$status=$LASTEXITCODE;$rows|Write-Output}finally{Pop-Location}
+            if($status -ne 0 -or -not(($rows -join "`n") -cmatch $witness) -or (Geral-WorldSnapshot $world) -cne $before){throw "Launcher $mode não autenticou ou modificou mundo"}
+            $out=Join-Path $env:RUNNER_TEMP ("g41-$mode-stdout.log");$err=Join-Path $env:RUNNER_TEMP ("g41-$mode-stderr.log")
+            $proc=Start-Process cmd.exe -ArgumentList ("/d /c "+$launcher) -WorkingDirectory $smoke -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+            $log=Join-Path $world 'jogo.log'
+            try{
+              $ok=$false
+              for($i=0;$i -lt 90;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path -LiteralPath $log){
+                  $content=Get-Content -LiteralPath $log -Raw
+                  if($content.Contains('primeiro frame apresentado')){
+                    Start-Sleep -Seconds 2;$proc.Refresh();$live=Get-Content -LiteralPath $log -Raw
+                    if(-not $proc.HasExited -and $live -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break
+                  }
+                }
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log|Write-Output}
+              if(-not $ok){foreach($file in @($out,$err)){if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file|Write-Output}};throw "Janela $mode falhou"}
+              Write-Output "G41_AUX_FIRST_FRAME_OK mode=$mode synthetic_local=1"
+            }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+          }
+          Smoke-Aux 'R' 'Testar-Bussola.cmd' 'qa-bussola-recuperacao' $rjar 'RECOVERY_RUNTIME_ROOT_OK active=1 item=1 echo=1'
+          Smoke-Aux 'L' 'Testar-Estante.cmd' 'qa-estante-entalhada' $ljar 'SHELF_RUNTIME_ROOT_OK model_states=256'
+          Remove-Item -LiteralPath $rjar,$ljar
+          if(Test-Path -LiteralPath (Join-Path $root 'qa-estante-entalhada/qa-shelf-process-proof.txt')){throw 'Marker de prova vazou ao pacote'}
+      - name: Compilar H separado e provar comparação real isolada
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          Push-Location jogo
+          try {
+            $features=$env:FEATURES+',qa-light-hybrid-runtime'
+            cargo +stable build --locked --release --features $features --bin jogo-voxel-david
+            if($LASTEXITCODE -ne 0){throw 'Companion H falhou'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft-LightHybrid.exe')
+          }finally{Pop-Location}
+          $path=Join-Path $root 'previa-manifesto.json';$m=Get-Content -Raw $path|ConvertFrom-Json
+          function Digest42($name){(Get-FileHash (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
+          $h=Digest42 'TechCraft-LightHybrid.exe'
+          if(@(@($m.sha256,$m.sha256_perf,$m.sha256_stonecutter,$m.sha256_recovery,$m.sha256_shelf,$h)|Select-Object -Unique).Count -ne 6){throw 'H identity collision'}
+          $m|Add-Member -NotePropertyName sha256_light_hybrid -NotePropertyValue $h
+          $m|Add-Member -NotePropertyName light_hybrid_helper_sha256 -NotePropertyValue (Digest42 'Jogar-Luz-AB.ps1')
+          $m|Add-Member -NotePropertyName light_hybrid_preparador_sha256 -NotePropertyValue (Digest42 'Preparar-Malha.exe')
+          $m|ConvertTo-Json -Depth 10|Set-Content -Encoding utf8 $path
+          $rows=@(& ./jogo/qa/visual-b/testa-g42-light-processo.ps1 -Source (Resolve-Path jogo/qa/visual-b) -GameExe (Join-Path $root 'TechCraft-LightHybrid.exe') -Prep (Join-Path $root 'Preparar-Malha.exe'));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_REAL_ISOLATION_OK modes=2 mixed_refused=5 other_refused=8 standalone_refused=1 writes=0')){throw 'H isolated process'}
+          # Real first-frame smoke in a copied full package, both H modes.
+          # The process proof prepares the same signed A/B roots, then the
+          # window smoke uses a disposable identity-only local jar and no assets.
+          $smoke=Join-Path $env:RUNNER_TEMP 'g42-h-window'
+          Copy-Item -LiteralPath $root -Destination $smoke -Recurse
+          $hjar=Join-Path $env:RUNNER_TEMP 'g42-h-identity.jar'
+          [IO.File]::WriteAllText($hjar,'synthetic identity only; assets off')
+          $env:TECHCRAFT_GERAL_PROVA_ROOT=$smoke
+          $rows=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $smoke 'Jogar-Luz-AB.ps1') -JavaJar $hjar -ProvarProcesso 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_PAIR_PROCESS_OK roots=2 enabled=1 disabled=1 writes=0')){throw 'H full-package process'}
+          $pairs=@(Get-ChildItem -LiteralPath $smoke -Directory -Filter 'reluz-ab-*');if($pairs.Count -ne 1){throw 'H wrong pair count'}
+          foreach($which in @('A','B')){
+            Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*'}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
+            $hroot=Join-Path $pairs[0].FullName $which
+            $env:TECHCRAFT_GERAL_LAUNCH_MODE='H-'+$which;$env:TECHCRAFT_GERAL_LAUNCH_ROOT=$hroot;$env:TECHCRAFT_QA_LIGHT_HYBRID_ROOT=$hroot
+            $env:TECHCRAFT_JAVA_REF=$hjar;$env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+            $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+            $hout=Join-Path $env:RUNNER_TEMP ("g42-h-$which-stdout.log");$herr=Join-Path $env:RUNNER_TEMP ("g42-h-$which-stderr.log")
+            $proc=Start-Process -FilePath (Join-Path $smoke 'TechCraft-LightHybrid.exe') -WorkingDirectory $hroot -RedirectStandardOutput $hout -RedirectStandardError $herr -PassThru
+            try {
+              $log=Join-Path $hroot 'jogo.log';$ok=$false
+              for($i=0;$i -lt 90;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path -LiteralPath $log){
+                  $contents=Get-Content -LiteralPath $log -Raw
+                  if($contents.Contains('primeiro frame apresentado')){
+                    Start-Sleep -Seconds 2;$proc.Refresh();$live=Get-Content -LiteralPath $log -Raw
+                    if(-not $proc.HasExited -and $live -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true};break
+                  }
+                }
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log|Write-Output}
+              if(-not $ok){foreach($file in @($hout,$herr)){if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file|Write-Output}};throw "H first frame $which failed"}
+              Write-Output "G42_H_WINDOWS_FIRST_FRAME_OK mode=$which assets=0"
+            }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+          }
+          Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*'}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
+          Remove-Item -LiteralPath $hjar
+          Write-Output 'G42_H_PACKAGE_OK identities=6 default_off=1'
+      - name: Provar N mundo novo no executável real com catálogo sintético
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $jar=Join-Path $env:RUNNER_TEMP 'g42-end-synthetic.jar'
+          python jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $jar
+          if($LASTEXITCODE -ne 0){throw 'Synthetic End fixture'}
+          $rows=@(python qa-trabalho/integracao/end_n_promoted_g42_process.py (Join-Path $root 'TechCraft.exe') $jar (Resolve-Path jogo/qa/visual-b));$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_N_PROMOTED_REAL_PROCESS_OK') -or -not($rows -cmatch 'END_N_PROMOTED_PS51_OK')){throw 'N real entry'}
+          # Check actual full G42 package manifest too. The synthetic jar has
+          # NBT plus placeholder index names only, not real textures.
+          python -c "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1],'a');[z.writestr('assets/minecraft/textures/block/'+n+'.png',b'fixture only') for n in ['stone','dirt','grass_block_top','grass_block_side','sand','gravel','oak_log','oak_leaves','water_still']];z.close()" $jar
+          if($LASTEXITCODE -ne 0){throw 'N fixture index'}
+          $env:TECHCRAFT_JAVA_REF=$jar
+          $rows=@(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Jogar-Mundo-Novo-G42.ps1') -CheckOnly 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'G42_END_N_PREFLIGHT_OK writes=0') -or (Test-Path -LiteralPath (Join-Path $root 'mundo-livre'))){throw 'N actual package preflight'}
+          $env:TECHCRAFT_JAVA_REF=$null;Remove-Item -LiteralPath $jar
+      - name: Prova de abertura sem nenhum material Minecraft
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $smoke=Join-Path $env:RUNNER_TEMP 'g39-no-assets-smoke'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $smoke -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $env:RUNNER_TEMP 'g39-empty-java'
+          $env:APPDATA=Join-Path $env:RUNNER_TEMP 'g39-empty-appdata'
+          $env:TECHCRAFT_JAVA_REF=$null
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA |Out-Null
+          $env:TECHCRAFT_G39_SMOKE='1'
+          Push-Location $smoke
+          try {
+            & cmd.exe /d /c Jogar-Geral.cmd --check
+            if($LASTEXITCODE -ne 0){throw 'Launcher/check falhou'}
+            $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $smoke -PassThru
+            $log=Join-Path $smoke 'jogo.log'
+            try {
+              $ok=$false
+              for($i=0;$i -lt 90;$i++){
+                Start-Sleep -Seconds 1
+                if(Test-Path $log){
+                  $content=Get-Content -LiteralPath $log -Raw
+                  if($content.Contains('primeiro frame apresentado') -and $content.Contains('folhas procedurais')){
+                    Start-Sleep -Seconds 2
+                    $proc.Refresh();$live=Get-Content -LiteralPath $log -Raw
+                    if(-not $proc.HasExited -and $live -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true}
+                    break
+                  }
+                }
+                $proc.Refresh();if($proc.HasExited){break}
+              }
+              if(Test-Path $log){Get-Content -LiteralPath $log | Write-Output}
+              if(-not $ok){throw 'Smoke janela/fallback não confirmado no Windows'}
+              Write-Output 'G39_WINDOWS_FIRST_FRAME_OK procedural_wolf=1 assets=0'
+            } finally {
+              $proc.Refresh()
+              if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F | Out-Null}
+            }
+          } finally {Pop-Location}
+      - name: Provar T com os sete mundos reais e sem assets locais
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $smoke=Join-Path $env:RUNNER_TEMP 'g39-t-no-assets'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $smoke -Recurse
+          # A referência sintética possui somente nomes de entradas para
+          # vincular identidade. Tudo é desativado no renderer e o JAR
+          # não faz parte do ZIP. Sem assets reais ou áudio.
+          $fake=Join-Path $env:RUNNER_TEMP 'g39-fake-identity'
+          $dir=Join-Path $fake 'assets/minecraft/textures/block'
+          New-Item -ItemType Directory -Path $dir -Force|Out-Null
+          foreach($name in @('stone','dirt','grass_block_top','grass_block_side','sand','gravel','oak_log','oak_leaves','water_still')){[IO.File]::WriteAllText((Join-Path $dir ($name+'.png')),'opaque identity fixture; not a texture')}
+          $jar=Join-Path $env:RUNNER_TEMP 'g39-identity.jar'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($fake,$jar)
+          $env:TECHCRAFT_JAVA_REF=$jar;$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off'
+          $env:TECHCRAFT_G40_SMOKE='1'
+          $stdout=Join-Path $env:RUNNER_TEMP 'g40-t-launcher-stdout.log'
+          $stderr=Join-Path $env:RUNNER_TEMP 'g40-t-launcher-stderr.log'
+          # Test the exact Windows PowerShell 5.1 entry available on the user's PC.
+          Push-Location $smoke
+          try{$rows=@(& cmd.exe /d /c Testar-Novidades.cmd --check 2>&1);$status=$LASTEXITCODE}finally{Pop-Location}
+          $rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'GOLEM_CREATION_RUNTIME_ROOT_OK active=1') -or -not($rows -cmatch 'GRINDSTONE_RUNTIME_ROOT_OK active=1')){throw 'T stage real não autenticado'}
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Testar-Novidades.cmd' -WorkingDirectory $smoke -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          $log=Join-Path $smoke 'qa-end-nativo/jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 90;$i++){
+              Start-Sleep -Seconds 1
+              if(Test-Path $log){
+                $content=Get-Content -LiteralPath $log -Raw
+                if($content.Contains('primeiro frame apresentado') -and $content.Contains('folhas procedurais')){
+                  Start-Sleep -Seconds 2
+                  $proc.Refresh();$live=Get-Content -LiteralPath $log -Raw
+                  if(-not $proc.HasExited -and $live -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true}
+                  break
+                }
+              }
+              $proc.Refresh();if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content -LiteralPath $log|Write-Output}
+            if(-not $ok){
+              $proc.Refresh()
+              if($proc.HasExited){Write-Output ('T launcher exit code: '+$proc.ExitCode)}
+              foreach($f in @($stdout,$stderr)){if(Test-Path -LiteralPath $f){Get-Content -LiteralPath $f|Write-Output}}
+              throw 'Smoke T sem assets falhou; stdout/stderr preservados'
+            }
+            Write-Output 'G42_T_WINDOWS_FIRST_FRAME_OK rooms=7 assets=0'
+          }finally{
+            $proc.Refresh()
+            if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}
+          }
+      - name: Compactar o pacote limpo
+        id: zip
+        env:
+          PACKAGE: ${{ steps.stage.outputs.root }}
+        run: |
+          $archive=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-42.zip'
+          $files=Get-ChildItem -LiteralPath $env:PACKAGE -Recurse -File
+          $manifest=Get-Content -Raw (Join-Path $env:PACKAGE 'previa-manifesto.json')|ConvertFrom-Json
+          if($manifest.mundos -ne 14 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 14 -or @($files|Where-Object Name -eq 'qa-trader-menu-root.txt').Count -ne 1){throw 'G42 world/marker count'}
+          if($files|Where-Object {$_.Extension -notin @('.exe','.cmd','.txt','.json','.cfg','.dvxl','.ps1','.sha256')}){throw 'Arquivo não permitido'}
+          Compress-Archive -LiteralPath $env:PACKAGE -DestinationPath $archive -CompressionLevel Optimal
+          $sha=(Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  TechCraft-Geral-42.zip"|Set-Content -Encoding ascii "$archive.sha256"
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+          Write-Output "G42_PACKAGE_OK bytes=$((Get-Item $archive).Length) sha256=$sha"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-42
+          path: |
+            ${{ steps.zip.outputs.archive }}
+            ${{ steps.zip.outputs.archive }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: g39-smoke-diagnostico
+          path: |
+            ${{ runner.temp }}/g39-no-assets-smoke/jogo.log
+            ${{ runner.temp }}/g39-t-no-assets/qa-end-nativo/jogo.log
+            ${{ runner.temp }}/g40-t-launcher-stdout.log
+            ${{ runner.temp }}/g40-t-launcher-stderr.log
+            ${{ runner.temp }}/g41-c-window/qa-cortador-pedra/jogo.log
+            ${{ runner.temp }}/g41-c-stdout.log
+            ${{ runner.temp }}/g41-c-stderr.log
+            ${{ runner.temp }}/g41-R-window/qa-bussola-recuperacao/jogo.log
+            ${{ runner.temp }}/g41-L-window/qa-estante-entalhada/jogo.log
+            ${{ runner.temp }}/g41-R-stdout.log
+            ${{ runner.temp }}/g41-R-stderr.log
+            ${{ runner.temp }}/g41-L-stdout.log
+            ${{ runner.temp }}/g41-L-stderr.log
+            ${{ runner.temp }}/g42-h-A-stdout.log
+            ${{ runner.temp }}/g42-h-A-stderr.log
+            ${{ runner.temp }}/g42-h-B-stdout.log
+            ${{ runner.temp }}/g42-h-B-stderr.log
+          if-no-files-found: ignore

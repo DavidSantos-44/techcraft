@@ -43,6 +43,16 @@ pub fn curar(m: &mut Mob, i: &mut Inventory) -> bool {
     *m = novo;
     true
 }
+/// Dedicated merchant UI proof room; existing ALZ1 remains unchanged.
+#[cfg(feature="qa-trader-native-menu")]
+pub mod trader_menu_scope {
+    pub const SLUG:&str="qa-comerciante-menu";
+    pub const SEED:u64=0x545241444552;
+    pub const ROOT_MARKER:&str="qa-trader-menu-root.txt";
+    pub const ROOM_MARKER:&str="qa-trader-menu-room.txt";
+    pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT TRADER MENU ROOT 1\n";
+    pub const ROOM_MAGIC:&[u8]=b"TECHCRAFT TRADER MENU ROOM 1\n";
+}
 pub const MAX: usize = 12;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lhama {

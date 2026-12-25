@@ -1,4 +1,4 @@
-TECHCRAFT — Geral 41
+TECHCRAFT — Geral 42
 Uma pasta, um ZIP. Atualizador desligado. Extraia inteiro em pasta nova e
 coloque seu textures.zip ao lado do TechCraft.exe. Nenhum recurso original
 Java foi incluído. O jogo normal abre mesmo sem o JAR local.
@@ -18,15 +18,24 @@ PRIORIDADE NO JOGO NORMAL (opção 1):
 
 NOVIDADES OPCIONAIS (uma sala por modo, se ainda não aprovou):
 2. Golem: criar com abóbora/ferro, reparar, salve/reabra. Rebolo: repare
-   duas picaretas, desencante livro, verifique XP e reabertura.
+   duas picaretas, desencante livro, verifique XP e reabertura. Comerciante
+   menu: selecione a oferta, teste os slots de pagamento e retirada/estoque.
 3. Cortador: faça com 1 ferro + 3 pedras, corte pedra em tijolos e salve.
 4. Bússola de recuperação: fabrique com bússola + 8 fragmentos, morra
    dentro da sala descartável, confira direção do último local e reabra.
 5. Estante entalhada: coloque/remova livros na estante preparada, confira
-   ocupação, comparador e save. Use seu Java local; não é teste de fabricação.
+   ocupação, comparador e save. Com seu JAR local completo, fabrique com
+   6 tábuas+3 lajes de madeira, veja ícone/mão/drop e reabra. A colocação
+   de uma estante nova ainda fica desativada nessa bancada.
 6. Comparador K0/K1 opcional: mantenha mesmo gráfico e envie números apenas
    se quiser testar desempenho. Candidato não é ativado no jogo normal.
+7. Mundo novo End: usa o catálogo do seu Java local e abre pasta separada.
+   Crie um mundo; novo plano de cidade/navio só é gravado se rota validada.
+   Não substitui mundos antigos e não altera o gerador normal automático.
+8. Comparador H-A/H-B opcional: teste de relight no mesmo cenário, seed e
+   qualidade Bonito/raio6/sombra1280. CPU/intervalos são enviados em relatório.
+   Não é ativado no jogo normal.
 
-Os modos 2–6 procuram seu Java local e pedem o JAR se necessário. Uma falha
+Os modos 2–8 procuram seu Java local e pedem o JAR se necessário. Uma falha
 na referência local não impede o modo normal. Se houver erro, preserve o
 jogo.log da sala e informe em qual opção ocorreu.

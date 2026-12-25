@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$NormalExe,[Parameter(Mandatory=$true)][string]$PerfExe,[Parameter(Mandatory=$true)][string]$SceneExe,[ValidateSet(38,39,40,41)][int]$Version=38)
+param([Parameter(Mandatory=$true)][string]$NormalExe,[Parameter(Mandatory=$true)][string]$PerfExe,[Parameter(Mandatory=$true)][string]$SceneExe,[ValidateSet(38,39,40,41,42)][int]$Version=38)
 $kind="previa-geral-$Version"
 $ErrorActionPreference='Stop'
 $base=Join-Path ([IO.Path]::GetTempPath()) ('tc-map-'+[guid]::NewGuid().ToString('N'))

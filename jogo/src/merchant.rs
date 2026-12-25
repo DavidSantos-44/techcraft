@@ -7,6 +7,8 @@ use crate::item::{Inventory,ItemId,ItemRegistry,ItemStack};
 use crate::village::{VillagerData,TradeOffer,TradeReceipt,TradeError,trade_quote,trade_offers,record_trade,OFFERS_PER_PROFESSION};
 
 pub const VISIBLE_OFFERS:usize=7;
+#[cfg(feature="qa-trader-native-menu")]
+mod trader;
 
 #[derive(Clone,Debug,Default,PartialEq)]
 pub struct MerchantSession {
