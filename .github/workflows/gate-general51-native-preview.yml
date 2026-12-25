@@ -1,7 +1,7 @@
 name: General 51 native hopper preview on approved main
 on:
   push:
-    branches: ['dot/qa-general51-native-preview', 'dot/qa-general51-native-preview-r2']
+    branches: ['dot/qa-general51-native-preview', 'dot/qa-general51-native-preview-r2', 'dot/qa-general51-native-preview-r3']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,27 +52,15 @@ jobs:
           diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-original-atlas.log")
           cargo test --locked --features main-consolidada,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture
           cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
-      - name: Actual approved entity and End GPU pipeline in the mixed profile
+      - name: Actual End GPU pipeline in the exact mixed profile
         if: matrix.os == 'ubuntu-latest'
         env:
           WGPU_BACKEND: vulkan
-          ASTRA_PORTRAIT: '1'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y mesa-vulkan-drivers
-          export ASTRA_STAGE="$RUNNER_TEMP/g51-linho-stage"
-          cargo run --locked --features "$FEATURES" --example astra_linho -- "$ASTRA_STAGE"
-          cargo test --locked --features "$FEATURES" --lib linho_offscreen -- --ignored --nocapture --test-threads=1
-          cargo test --locked --features "$FEATURES" --lib umbra_offscreen -- --ignored --nocapture --test-threads=1
-          export ASTRA_STAGE="$RUNNER_TEMP/g51-prisma-stage"
-          cargo run --locked --features "$FEATURES" --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
-          for pose in side flight perch-front perch; do
-            export ASTRA_RGBA="$RUNNER_TEMP/g51-prisma-$pose.rgba"
-            cargo test --locked --features "$FEATURES" --lib prisma_offscreen -- --ignored --nocapture --test-threads=1
-            test -s "$ASTRA_RGBA"
-          done
-          unset ASTRA_RGBA
-          cargo test --locked --features "$FEATURES" --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g51-end-gpu.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-end-gpu.log"
       - name: Real binary and disposable ordinary world's native read
         run: |
           cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general51_native_hoppers_stage
@@ -81,8 +69,50 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
           python ../qa-trabalho/integracao/end_normal_process.py "$exe"
           "$stage" "$RUNNER_TEMP/g51-stage-proof"
+  entity-gpu:
+    # The approved Linho/Umbra/Prisma benchmark harness is explicitly
+    # cfg(not(qa-wolf-entity-atlas)), unlike the full desktop profile.
+    # Run that exact approved harness on the same source tree in parallel.
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    env:
+      WGPU_BACKEND: vulkan
+      ASTRA_PORTRAIT: '1'
+      RIG_FEATURES: 'render,visual-enderman-astra'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general51-approved-rig
+          cache-on-failure: true
+      - name: Actual approved entity GPU tests, reject zero-test execution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/g51-linho-stage"
+          cargo run --locked --features "$RIG_FEATURES" --example astra_linho -- "$ASTRA_STAGE"
+          for test in linho_offscreen umbra_offscreen; do
+            cargo test --locked --features "$RIG_FEATURES" --lib "$test" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g51-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-$test.log"
+          done
+          export ASTRA_STAGE="$RUNNER_TEMP/g51-prisma-stage"
+          cargo run --locked --features "$RIG_FEATURES" --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
+          for pose in side flight perch-front perch; do
+            export ASTRA_RGBA="$RUNNER_TEMP/g51-prisma-$pose.rgba"
+            cargo test --locked --features "$RIG_FEATURES" --lib prisma_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g51-prisma-$pose.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-prisma-$pose.log"
+            test -s "$ASTRA_RGBA"
+          done
   windows-package:
-    needs: gate
+    needs: [gate, entity-gpu]
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
