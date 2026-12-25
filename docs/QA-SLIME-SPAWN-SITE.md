@@ -1,0 +1,6 @@
+# Candidato de surgimento de slime
+- Separado do agendador comum: nenhum nascimento espontâneo ativado. Seleção candidata de pântano/altitude/luz/fase da lua e chunk subterrâneo, sem declarar equivalência de contagem de grupos, probabilidade regional, distribuição de tamanho ou consumo de RNG do Java.
+- A expressão matemática candidata do chunk é verificada por 262.549 casos (inclusive coordenadas e sementes extremas) contra `java.util.Random` real, não contra uma cópia de bytecode do jogo. O programa de referência independente usa a API pública Java.
+- Adaptador para uma proposta de posição: bioma do terreno, luz do bloco/sky darkening explícito, chão inteiro, volume conservador somente ar, chunk residente, distância, limite hostil e colisão com corpos reais. Não gera/carrega células nem altera mundo quando recusa. O escurecimento do céu, fase, tamanho e sorteios ainda são entradas explícitas.
+- Provas de terreno real: chunk negativo subterrâneo, mob de tamanho 4, água corrente ou sólido no volume, colisão com animal, teto, ausência de suporte e chunk não residente; pântano real, lua cheia/nova e bloco luminoso removível.
+- Referências de comportamento: descrição oficial Mojang de slimes e pântanos; API Yarn 1.21.1 `SlimeEntity.canSpawn` / `ChunkRandom.getSlimeRandom`. Não é prova da programação completa de spawn. Sem assets de terceiros.

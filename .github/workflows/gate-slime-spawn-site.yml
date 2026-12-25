@@ -1,0 +1,43 @@
+name: Slime natural eligibility candidate, Java RNG and resident terrain
+on:
+  push:
+    branches: ['dot/qa-slime-spawn-site']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  site:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: slime-spawn-site
+      - name: Java standard-library RNG expression and real Rust terrain
+        run: |
+          java qa-trabalho/refs/SlimeChunkReference.java | tee "$RUNNER_TEMP/slime-java.log"
+          grep -Fq 'JAVA_RANDOM_SLIME_EXPRESSION count=262549 hits=26374 sha=3f08f4d677b3ce5e659c1a4053024b97bbd19ce4faf26066dd4b48fa100e5ac3' "$RUNNER_TEMP/slime-java.log"
+          cd jogo
+          cargo test --locked --features main-consolidada,qa-slime-spawn-site --lib slime_spawn -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-rust.log"
+          grep -q SLIME_SITE_NATIVE_CANDIDATE_OK "$RUNNER_TEMP/slime-rust.log"
+          grep -q SLIME_SITE_SWAMP_NATIVE_OK "$RUNNER_TEMP/slime-rust.log"
