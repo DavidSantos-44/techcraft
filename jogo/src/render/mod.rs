@@ -18852,6 +18852,55 @@ mod tests_entrada_end_real {
     }
 
     #[test]
+    fn end_frame_real_app_click_mesh_and_inventory_drop(){
+        use crate::{block::AIR,texpack::end_portal_starfield_tests::end_frame_fixture,texture as t};
+        let root=std::env::temp_dir().join(format!("tc-end-frame-app-{}",std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let _guard=Cleanup(root.clone());end_frame_fixture(&root);
+        let local=crate::vanilla_data::load_from_path(&root).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(91);app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.survival.mode=GameMode::Survival;
+        let center=IVec3::new(8,148,8);let p=IVec3::new(8,150,6);
+        for at in final_frame_positions(center){app.world.set_block_quiet(at,FINAL_FRAME);}
+        app.player=Player::new(Vec3::new(8.5,150.,8.5));
+        aim(&mut app.player,center_of(p));
+        let assert_mesh=|a:&App,expected:usize|{
+            let cp=ChunkPos::from_world(p.x,p.z);
+            for models in [Some(&local.models),None] {
+                let mesh=crate::meshing::mesh_chunk_with_models(
+                    a.world.chunk(cp).unwrap(),&a.world.registry,|q|a.world.get_block(q),|q|a.world.get_light(q),models);
+                let count=|tile|mesh.vertices.iter().filter(|v|v.tile==u32::from(tile)).count();
+                assert_eq!(count(t::TILE_FINAL_FRAME_EYE),expected);
+                assert_eq!(count(t::TILE_END_PORTAL_FRAME_TOP),12*4);
+                assert_eq!(count(t::TILE_FINAL_PORTAL),0);
+            }
+        };
+        assert_mesh(&app,0);
+        assert_eq!(raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap().block,p);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_EYE_OF_ENDER,1));
+        app.survival.inventory.selected=0;app.use_right(true);
+        assert_eq!(app.world.get_block(p),FINAL_FRAME_EYE);
+        assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER),0);
+        assert_eq!(final_portal_eye_count(&app.world,center),1);
+        assert!(final_portal_cells(center).iter().all(|&at|app.world.get_block(at)==AIR));
+        assert_mesh(&app,5*4);
+        for models in [Some(&local.models),None] {
+            let mut verts=Vec::new();
+            push_dropped_item(&mut verts,app.items.get(crate::item::ITEM_FINAL_FRAME),&app.world.registry,models,Vec3::ZERO,0.,[1.,1.]);
+            assert_eq!(verts.len(),36);
+            let count=|tile|verts.iter().filter(|v|v.tile==u32::from(tile)).count();
+            assert_eq!(count(t::TILE_FINAL_FRAME),24);
+            assert_eq!(count(t::TILE_END_PORTAL_FRAME_TOP),6);
+            assert_eq!(count(t::TILE_VOID_STONE),6);
+            assert_eq!(count(t::TILE_FINAL_FRAME_EYE),0);
+            assert!(verts.iter().all(|v|v.position[1]<=((13./16.-0.5)*0.28)+1e-6));
+        }
+        println!("END_FRAME_APP_MESH_OK click=1 debit=1 rims=12 eye_vertices=20 drop_quads=6 local=1 fallback=1 portal_unchanged=1");
+    }
+
+    #[test]
     fn clica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava() {
         let mut app = App::build(AudioEngine::silent_for_test);
         app.base_seed = SEED;
