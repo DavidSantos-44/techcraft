@@ -2531,6 +2531,8 @@ struct App {
     advancement_session:Option<crate::advancement_qa::Session>,
     magic_qa:Option<crate::magic_combat_qa::Trial>,
     #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-golem-creation-app")] golem_creation_session:Option<golem_creation_qa::Session>,
+    #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-omen-app")] omen_app:Option<omen_app_qa::Session>,
     #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:Option<std::path::PathBuf>,
     #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:Option<std::path::PathBuf>,
@@ -2886,6 +2888,8 @@ impl App {
             advancement_session:None,
             magic_qa:None,
             #[cfg(all(test,feature="qa-golem-repair"))] golem_repair_test_root:None,
+            #[cfg(feature="qa-golem-creation-app")] golem_creation_session:None,
+            #[cfg(all(test,feature="qa-golem-creation-app"))] golem_creation_test_root:None,
             #[cfg(feature="qa-omen-app")] omen_app:None,
             #[cfg(all(test,feature="qa-omen-app"))] omen_test_root:None,
             #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:None,
@@ -4206,6 +4210,16 @@ impl App {
     /// Golpe corpo a corpo: se há mob na mira mais perto que o bloco,
     /// bate nele em vez de quebrar. Devolve true se acertou.
     fn attack_tick(&mut self) -> bool {
+        // The same owned GQA1 bodies join the existing melee ray/loot
+        // path and return to their private carrier before any save.
+        #[cfg(feature="qa-golem-created-live")]
+        let golem_live_tick=self.begin_golem_live_tick();
+        let result=self.attack_tick_body();
+        #[cfg(feature="qa-golem-created-live")]
+        if golem_live_tick{self.end_golem_live_tick();}
+        result
+    }
+    fn attack_tick_body(&mut self) -> bool {
         if self.attack_cooldown > 0.0 {
             return false;
         }
@@ -5942,6 +5956,16 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-golem-created-repair")]
+        let created_repair=initial_click&&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
+            &&self.golem_creation_save_compatible()&&self.begin_golem_live_tick();
+        #[cfg(not(feature="qa-golem-created-repair"))]
+        let created_repair=false;
+        self.use_right_body(initial_click,created_repair);
+        #[cfg(feature="qa-golem-created-repair")]
+        if created_repair{self.end_golem_live_tick();}
+    }
+    fn use_right_body(&mut self, initial_click: bool,_created_repair:bool) {
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
         let eye = self.player.eye();
@@ -6267,10 +6291,14 @@ impl App {
             };
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                #[cfg(feature="qa-golem-created-repair")]
+                let created_scope=_created_repair&&self.golem_live_repair_body(index);
+                #[cfg(all(feature="qa-golem-repair",not(feature="qa-golem-created-repair")))]
+                let created_scope=false;
                 #[cfg(feature="qa-golem-repair")]
                 if !block_closer && self.mobs[index].kind==MobKind::Golem
                     && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
-                    && self.golem_repair_scope() {
+                    && (self.golem_repair_scope()||created_scope) {
                     let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
                     return;
                 }
@@ -7801,6 +7829,8 @@ impl App {
                     self.fluids.notify(pos);
                     self.check_chorus_neighbors(pos);
                     consume(self);
+                    #[cfg(feature="qa-golem-creation-app")]
+                    self.try_golem_creation(pos,current,placed);
                     if placed == crate::block::BEACON {
                         #[cfg(feature="experimental-beacon-parity")]
                         {self.beacons.insert(pos,BeaconState::default());}
@@ -10236,6 +10266,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-golem-creation-app")]
+        if self.golem_creation_session.is_some(){return;} // private Overworld room
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&target!=Dimension::Overworld{return;}
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
@@ -11072,6 +11104,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-golem-creation-app")]
+        if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
+            self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){
             let mixed=new_city.is_some()||self.shulker_session.is_some();
@@ -11095,6 +11131,13 @@ impl App {
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
     )->bool{
+        #[cfg(feature="qa-golem-creation-app")]
+        if self.golem_creation_session.is_some(){
+            let mixed=new_city.is_some()||!self.golem_creation_save_compatible();
+            #[cfg(feature="qa-feather-runtime-room")]
+            let mixed=mixed||feather_projection.is_some();
+            if mixed{self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem incompatível.".into(),ShellScreen::Paused);return false;}
+        }
         #[cfg(all(test,feature="qa-pearl-kinematics",not(feature="qa-pearl-flight-envelope")))]
         if self.pearl_test.as_ref().is_some_and(|t|t.has_flights()){
             return false; // QA flight has no save schema yet; never silently lose it.
@@ -11366,6 +11409,14 @@ impl App {
                 .and_then(|bytes|save::write_private_stonecutter(&save_path,&bytes));
             return match result{Ok(())=>true,Err(e)=>{self.show_error("NÃO DEU PARA SALVAR",e.to_string(),ShellScreen::Paused);false}};
         }
+        #[cfg(feature="qa-golem-creation-app")]
+        let golem_result=self.golem_creation_session.as_mut().map(|session|{
+            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            session.persist(&save_path,&base)
+        });
+        #[cfg(not(feature="qa-golem-creation-app"))]
+        let golem_result:Option<Result<(),String>>=None;
         #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
         let pearl_result=self.pearl_test.as_mut().map(|trial|{
             if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
@@ -11392,7 +11443,7 @@ impl App {
         });
         #[cfg(not(feature="qa-player-snowball-runtime"))]
         let snowball_result:Option<Result<(),String>>=None;
-        let result = if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        let result = if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -11573,7 +11624,22 @@ impl App {
         let feather_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(feature="qa-feather-runtime-room")]
         let feather_room=feather_loaded.is_some();
-        let loaded=if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(feature="qa-golem-creation-app")]
+        let mut golem_creation_session=None;
+        #[cfg(feature="qa-golem-creation-app")]
+        let golem_result=self.golem_creation_open_if_room(path).map(|result|result.map(|(game,session)|{
+            golem_creation_session=Some(session);(None,None,game)
+        }));
+        #[cfg(not(feature="qa-golem-creation-app"))]
+        let golem_result:Option<Result<(_,_,save::SaveGame),String>>=None;
+        #[cfg(feature="qa-golem-creation-app")]
+        if golem_result.is_some(){
+            let mixed=private_stonecutter||feather_loaded.is_some()||snowball_marker;
+            #[cfg(feature="qa-regional-clock-prototype")]
+            let mixed=mixed||regional_clock.is_some();
+            if mixed{return Err("Bancadas GQA1 incompatíveis".into());}
+        }
+        let loaded=if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -11681,6 +11747,22 @@ impl App {
                         phantom_qa::ClockTrial::from_save(&loaded.world,phantom_visual)?
                     }
                 } else {None};
+                #[cfg(feature="qa-golem-creation-app")]
+                if golem_creation_session.is_some(){
+                    let mixed=profile.is_some()||shulker_session.is_some()||timing_session.is_some()
+                        ||advancement_session.is_some()||phantom_encounter.is_some()||phantom_clock_trial.is_some();
+                    #[cfg(feature="qa-cat-arena")]
+                    let mixed=mixed||cat_session.is_some();
+                    #[cfg(feature="qa-omen-app")]
+                    let mixed=mixed||omen_session.is_some();
+                    #[cfg(feature="qa-regional-clock-prototype")]
+                    let mixed=mixed||regional_clock.is_some();
+                    #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
+                    let mixed=mixed||loaded_pearl.is_some();
+                    #[cfg(feature="qa-player-snowball-runtime")]
+                    let mixed=mixed||loaded_snowball.is_some();
+                    if mixed{return Err("GQA1 não compartilha outro proprietário QA".into());}
+                }
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
                     let records=world.take_falling_records();
@@ -11711,6 +11793,8 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
+                #[cfg(feature="qa-golem-creation-app")]
+                {self.golem_creation_session=golem_creation_session;}
                 #[cfg(feature="qa-regional-clock-prototype")]
                 {self.regional_clock_session=regional_clock;}
                 #[cfg(feature="qa-husk-fresh-evidence")]
@@ -13170,6 +13254,8 @@ impl App {
         // self.streamer): publish_* pede &mut self.
         self.publish_fox_fish();
         self.publish_bear_fish();
+        #[cfg(feature="qa-golem-created-live")]
+        let golem_live_tick=self.begin_golem_live_tick();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         // Toca-discos tocando mais perto (allay dança/duplica);
         // sem a bancada de jukebox não há registro tocando.
@@ -13357,6 +13443,8 @@ impl App {
             }
             self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
         }
+        #[cfg(feature="qa-golem-created-live")]
+        if golem_live_tick{self.end_golem_live_tick();}
         // Chifre arrancado da cabra na investida vira drop.
         for pos in outcome.horn_drops {
             if self.world.is_resident(pos.block_pos()) {
@@ -15112,6 +15200,13 @@ impl App {
                 continue;
             }
             self.mob_vertices(&mut out, mob);
+        }
+        #[cfg(feature="qa-golem-creation-app")]
+        if let Some(session)=&self.golem_creation_session{
+            for golem in session.created(){
+                let mob=golem.display_mob();
+                if (mob.pos-self.player.pos).length()<=80.{self.mob_vertices(&mut out,mob);}
+            }
         }
         // Corda: linha com barriga do pescoco do mob ate a ancora
         // (mao do jogador ou no na cerca), reusando a linha da vara.
@@ -26557,6 +26652,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 }
 
 #[cfg(feature="qa-golem-repair")] mod golem_repair_qa;
+#[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;
 #[cfg(feature="qa-feather-runtime-room")]
@@ -26579,3 +26675,4 @@ mod grindstone_qa;
 #[cfg(feature="qa-tridente")] mod tridente;
 
 #[cfg(feature="qa-aldeia")] mod aldeia;
+#[cfg(feature="qa-golem-created-repair")] pub use golem_creation_qa::golem_creation_process_probe;

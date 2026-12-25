@@ -86,6 +86,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-trial-visual-probe"{
         if let Err(e)=jogo_voxel::render::trial_visual_process_probe(){eprintln!("TRIAL_VISUAL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-golem-created-repair")]
+    if args.len()==1&&args[0]=="--techcraft-qa-golem-creation-probe"{
+        if let Err(e)=jogo_voxel::render::golem_creation_process_probe(){eprintln!("GOLEM_CREATION_PROCESS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-player-snowball-runtime")]
     if args.len()==1&&args[0]=="--techcraft-qa-snowball-probe"{
         if let Err(e)=jogo_voxel::render::snowball_process_probe(){eprintln!("SNOWBALL_PROCESS_REFUSED {e}");std::process::exit(1);}return;
@@ -132,6 +136,8 @@ fn main() {
         {let active=jogo_voxel::launch_root::authenticated_snowball_root().is_some();if active{assert!(jogo_voxel::launch_root::authenticated_general_root("T").is_some());}println!("SNOWBALL_RUNTIME_ROOT_OK active={}",u8::from(active));}
         #[cfg(feature="qa-trial-vault-origin")]
         println!("TRIAL_VISUAL_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_trial_visual_root().is_some()));
+        #[cfg(feature="qa-golem-created-repair")]
+        println!("GOLEM_CREATION_RUNTIME_ROOT_OK active={}",u8::from(jogo_voxel::launch_root::authenticated_golem_creation_root().is_some()));
         let (cam,cts,books,recipe)=jogo_voxel::launch_root::astra_profile_probe();
         println!("ASTRA_PROFILE_PROBE cam={cam} cts={cts} books={books} recipe={recipe}");
         #[cfg(feature="qa-redstone-block")]

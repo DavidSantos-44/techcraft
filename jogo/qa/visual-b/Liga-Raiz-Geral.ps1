@@ -33,6 +33,9 @@ function Geral-Manifest([string]$package,[string]$exe,[string]$mode='N',[switch]
     $hasTrialVisual=$null -ne $m.PSObject.Properties['qa_trial_visual14']
     $hasTrialVisualHash=$null -ne $m.PSObject.Properties['trial_visual_manifest_sha256']
     if($hasTrialVisual -ne $hasTrialVisualHash -or ($hasTrialVisual -and ($version -ne 32 -or -not $hasQA -or $m.qa_omen_app -ne $true -or $m.qa_trial_visual14 -isnot [bool] -or -not $m.qa_trial_visual14 -or $m.trial_visual_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral32 TrialVisual capability inválida.'}
+    $hasGolemCreate=$null -ne $m.PSObject.Properties['qa_golem_creation']
+    $hasGolemCreateHash=$null -ne $m.PSObject.Properties['golem_creation_manifest_sha256']
+    if($hasGolemCreate -ne $hasGolemCreateHash -or ($hasGolemCreate -and ($version -ne 37 -or $hasQA -or $m.qa_golem_creation -isnot [bool] -or -not $m.qa_golem_creation -or $m.golem_creation_manifest_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral37 golem creation capability inválida.'}
     $hasBitset=$null -ne $m.PSObject.Properties['qa_mesh_bitset_ab']
     $hasBitsetHash=$null -ne $m.PSObject.Properties['malha_bitset_helper_sha256']
     if($hasBitset -ne $hasBitsetHash -or ($hasBitset -and ($version -cnotin @(31,32) -or -not $hasQA -or $m.qa_mesh_bitset_ab -isnot [bool] -or -not $m.qa_mesh_bitset_ab -or $m.malha_bitset_helper_sha256 -notmatch '^[0-9a-f]{64}$' -or $m.malha_preparador_sha256 -notmatch '^[0-9a-f]{64}$'))){throw 'Geral31 bitset capability inválida.'}
@@ -171,6 +174,22 @@ function Set-GeralLaunchRoot([string]$package,[string]$exe,[string]$root,[string
             }
             $static=Geral-Real (Join-Path $root 'trial-visual-manifest.sha256') $false
             if((Get-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.trial_visual_manifest_sha256){throw 'Raiz TrialVisual: manifesto estático alterado.'}
+        }
+        if($m.qa_golem_creation -eq $true){
+            $repair=Geral-Real (Join-Path $root 'mundos/qa-reparo-golem') $true
+            foreach($n in @('meta.cfg','mundo.dvxl')){$null=Geral-Real (Join-Path $repair $n) $false}
+            foreach($spec in @(@('qa-golem-repair-root.txt',"TECHCRAFT QA GOLEM REPAIR ROOT 1`n"),@('mundos/qa-reparo-golem/qa-golem-repair-world.txt',"TECHCRAFT QA GOLEM REPAIR WORLD 1`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz reparo: marker inválido.'}
+            }
+            $scene=Geral-Real (Join-Path $root 'mundos/qa-criacao-golem') $true
+            foreach($n in @('meta.cfg','mundo.dvxl')){$null=Geral-Real (Join-Path $scene $n) $false}
+            foreach($spec in @(@('qa-golem-create-root.txt',"TECHCRAFT QA GOLEM CREATE ROOT 1`n"),@('mundos/qa-criacao-golem/qa-golem-create-world.txt',"TECHCRAFT QA GOLEM CREATE WORLD 1`n"))){
+                $path=Geral-Real (Join-Path $root $spec[0]) $false
+                if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($spec[1]))){throw 'Raiz criação golem: marker inválido.'}
+            }
+            $static=Geral-Real (Join-Path $root 'golem-creation-manifest.sha256') $false
+            if((Get-FileHash -LiteralPath $static -Algorithm SHA256).Hash -ine $m.golem_creation_manifest_sha256){throw 'Raiz criação golem: manifesto estático alterado.'}
         }
         if($m.qa_feather_room -eq $true){
             $scene=Geral-Real (Join-Path $root 'mundos/qa-feather-falling') $true

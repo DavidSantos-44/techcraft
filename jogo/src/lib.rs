@@ -20,6 +20,8 @@ pub mod witch;
 pub mod slime;
 pub mod husk;
 #[cfg(feature="qa-golem-repair")] pub mod golem_repair;
+#[cfg(feature="qa-golem-creation-plan")] pub mod golem_creation_plan;
+#[cfg(feature="qa-golem-creation-native")] pub mod golem_creation_native_qa;
 pub mod cave_spider;
 pub mod tipped_arrow;
 pub mod lingering;

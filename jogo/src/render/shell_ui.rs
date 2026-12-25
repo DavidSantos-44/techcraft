@@ -914,6 +914,8 @@ impl App {
         {self.snowball_trial=None;}
         #[cfg(feature="qa-regional-clock-prototype")]
         {self.regional_clock_session=None;}
+        #[cfg(feature="qa-golem-creation-app")]
+        {self.golem_creation_session=None;}
         #[cfg(feature="qa-husk-fresh-evidence")]
         {self.husk_fresh_trial=None;}
         self.phantom_timing = None;
@@ -2748,3 +2750,8 @@ mod natural_spring_menu_tests {
 #[cfg(all(test,feature="qa-golem-repair"))]
 #[path="golem_repair_menu_test.rs"]
 mod golem_repair_menu_test;
+
+
+#[cfg(all(test,feature="qa-golem-creation-app"))]
+#[path="golem_creation_menu_test.rs"]
+mod golem_creation_menu_test;
