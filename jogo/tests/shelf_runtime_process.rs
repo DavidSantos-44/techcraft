@@ -105,6 +105,21 @@ fn chiseled_bookshelf_process_synthetic_startup_native_reopens_and_refusals(){
     let stdout=String::from_utf8_lossy(&ok.stdout);let stderr=String::from_utf8_lossy(&ok.stderr);
     assert!(ok.status.success(),"process failed: {stdout}\n{stderr}");assert!(stdout.contains("SHELF_RUNTIME_PROCESS_OK"),"{stdout}");assert!(stdout.contains("SHELF_CRAFT_NATIVE_APP_OK"),"{stdout}");assert!(stdout.contains("SHELF_EXACT_LOCAL_ITEM_RENDER_OK"),"{stdout}");assert!(stdout.contains("SHELF_LOOSE_ITEM_NATIVE_OK"),"{stdout}");
     assert_ne!(std::fs::read(&path).unwrap(),before);
+    #[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
+    {
+        let legacy=std::fs::read(&path).unwrap();let arg="--techcraft-qa-shelf-multi-lifecycle-probe";
+        let refused=run(&exe,&root,&jar,true,"L",arg);assert!(!refused.status.success());assert!(String::from_utf8_lossy(&refused.stderr).contains("SHELF_MULTI_LIFECYCLE_REFUSED"));
+        assert!(!root.join("qa-shelf-multi-life.csq2").exists());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        std::fs::write(root.join("qa-shelf-multi-life-proof.txt"),b"TECHCRAFT SHELF MULTI LIFECYCLE DISPOSABLE 1\n").unwrap();
+        let refused=run(&exe,&root,&no_item,true,"L",arg);assert!(!refused.status.success());assert!(String::from_utf8_lossy(&refused.stderr).contains("SHELF_MULTI_LIFECYCLE_REFUSED"));
+        assert!(!root.join("qa-shelf-multi-life.csq2").exists());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        let result=run(&exe,&root,&jar,true,"L",arg);let out=String::from_utf8_lossy(&result.stdout);let err=String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(),"multi lifecycle process failed: {out}\n{err}");assert!(out.contains("SHELF_MULTI_LIFECYCLE_NATIVE_OK"));
+        assert!(root.join("qa-shelf-multi-life.csq2").is_file());assert_eq!(std::fs::read(&path).unwrap(),legacy);
+        let multi_before=std::fs::read(root.join("qa-shelf-multi-life.csq2")).unwrap();
+        let replay=run(&exe,&root,&jar,true,"L",arg);assert!(!replay.status.success());assert_eq!(std::fs::read(&path).unwrap(),legacy);assert_eq!(std::fs::read(root.join("qa-shelf-multi-life.csq2")).unwrap(),multi_before);
+        println!("{out}SHELF_MULTI_LIFECYCLE_PROCESS_SCOPE_OK missing_marker_refused=1 missing_item_art_refused=1 replay_refused=1 csq1_unchanged=1");
+    }
     println!("{stdout}");
     println!("SHELF_SYNTHETIC_PROCESS_INTEGRATION_OK real_exe=1 local_file=1 synthetic_1_21_1_check=1 synthetic_1_21_8=1 refused_missing_asset=1 absent_flag=1 absent_manifest=1 other_modes_refused=6 standalone_refused=1 untouched_before=1 actual_java_assets=0");
 }

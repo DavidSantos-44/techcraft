@@ -19,3 +19,15 @@ O envelope `CSQ2` contém bytes nativos DVXL internos, posições canônicas ord
 2. Observar a decisão do bloco no mesmo Java ao quebrar vazio/preenchido com mão, ferramenta sem Silk e ferramenta com Silk. Determinar as pilhas de bloco e livros resultantes, a identidade/nome/encantos, conteúdo ou componentes transportados; verificar perda por causas adicionais antes de habilitá-las.
 3. Somente depois, ligar transação real no App em sala L separadamente assinada, sem mudar o leitor CSQ1. Prevalidar colisão/suporte/consumo, inserir o registro e bloco de forma atômica, atualizar malha/luz/comparador. Na quebra, validar loot e capacidade do destino antes de remover. Recusar outras formas de mutação (pistão, explosão, funil, Creative) até suas fontes/provas próprias.
 4. Executar novamente o pacote existente, o leitor normal, CSQ1 byte-exato e a nova sala com colocação/quebra/reaberturas reais no Windows/Linux e tela local. Não reaproveitar IDs em outros modos.
+
+## Adendo posterior: contrato de colocação e quebra confirmado
+
+A auditoria separada do servidor oficial Java 1.21.1 confirmou os seguintes fatos (servidor SHA-1 `59353fb40c36d304f2035d51e7d6e6baa98dc05c`; mappings SHA-1 `03f8985492bda0afc0898465341eb0acef35f570`). Não há binário, código Java ou arte redistribuídos neste delta:
+
+- A direção da frente é a oposta à direção horizontal do jogador; a face clicada não determina a orientação.
+- Uma mudança de propriedades do mesmo bloco não é remoção. Quando removido/substituído por outro bloco, o conteúdo não vazio é ejetado pelos slots 0 a 5, o bloco-entidade é limpo e a saída do comparador é notificada se havia conteúdo.
+- O loot do bloco é condicionado a Toque Suave nível mínimo 1 e resulta em uma estante simples. Sem Silk, não há item estante. Os livros são ejetados nas duas situações; o item do loot não copia o conteúdo. Um componente CONTAINER artificial não prova ocupação visual sem estado correspondente e permanece recusado.
+
+`qa-chiseled-bookshelf-multi-lifecycle` liga **somente** a prova processual explícita `--techcraft-qa-shelf-multi-lifecycle-probe`, em raiz L autenticada, com marker descartável próprio, catálogo de item local já validado e caminho CSQ2 novo. Usa o registro real Item3800, DVXL e arquivo de drops existente. O CSQ1 anterior é lido somente para validar e comparar bytes. Não ativa uma sala nova nem permite que o App comum leia CSQ2.
+
+O contrato foi implementado após admissão externa do evento, e não equivale a gameplay completo: as quatro orientações são fornecidas como cardinais pela fixture; raycast, colisão, conversão de yaw de fronteira, tempo de mineração, desgaste da ferramenta, responsável por Creative e outras causas de quebra, e despachante de comparador ainda não estão ligados. A notificação lógica de comparador é retornada como witness somente quando havia conteúdo. As velocidades dos drops são da infraestrutura TechCraft, não uma alegação sobre RNG do Java. Esses itens continuam como gates para promoção; o contrato não copia comportamento não comprovado.

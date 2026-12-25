@@ -1,6 +1,8 @@
-//! Test-only multi-position native envelope. Not a player placement/drop
-//! implementation: facing is supplied by the fixture, and nonempty detach
-//! refuses. No gameplay/save-version/loader/registry integration.
+//! Diagnostic multi-position native envelope. Only compiled in tests or
+//! the isolated L disposable lifecycle process. Never used by App/ordinary
+//! loader, registry or save-version dispatch. Lifecycle admits an already
+//! accepted placement/break event; ray/collision/mining clock/tool wear and
+//! actual comparator scheduler remain unwired.
 use super::*;
 use crate::{block::{AIR,STONE},chunk::WORLD_HEIGHT,math::Vec3};
 use std::collections::BTreeMap;
@@ -88,12 +90,14 @@ fn decode_multi(bytes:&[u8],items:&ItemRegistry)->Option<(SaveGame,Multi)> {
     if game.base_seed!=SEED||!m.valid(&game.world,items)||game.others.iter().any(|d|raw_count(&d.world)!=0)||!game.player.as_ref().is_some_and(|p|p.survival.mode==GameMode::Survival){return None;}
     Some((game,m))
 }
-fn native_snapshot(w:&World,m:&Multi,items:&ItemRegistry)->Option<Vec<u8>>{
-    if !m.valid(w,items){return None;}
-    let spawn=Vec3::new(8.5,150.,5.5);let mut surv=crate::survival::SurvivalState::new();surv.mode=GameMode::Survival;
-    let p=crate::save::PlayerSave::new(spawn,0.,0.,spawn,surv);
-    let inner=crate::save::game_to_bytes(w,Some(&p),&Default::default());let out=envelope(&inner,m,items)?;
+fn native_snapshot_player(w:&World,m:&Multi,p:&crate::save::PlayerSave,items:&ItemRegistry)->Option<Vec<u8>>{
+    if !m.valid(w,items)||p.survival.mode!=GameMode::Survival{return None;}
+    let inner=crate::save::game_to_bytes(w,Some(p),&Default::default());let out=envelope(&inner,m,items)?;
     decode_multi(&out,items)?;Some(out)
+}
+fn native_snapshot(w:&World,m:&Multi,items:&ItemRegistry)->Option<Vec<u8>>{
+    let spawn=Vec3::new(8.5,150.,5.5);let mut surv=crate::survival::SurvivalState::new();surv.mode=GameMode::Survival;
+    let p=crate::save::PlayerSave::new(spawn,0.,0.,spawn,surv);native_snapshot_player(w,m,&p,items)
 }
 fn migrate_legacy(bytes:&[u8],items:&ItemRegistry)->Option<Vec<u8>>{
     let game=super::decode(bytes,items)?;let s=game.world.qa_shelf.as_ref()?.clone();
@@ -161,7 +165,10 @@ fn shelf_multi_corruption_and_capacity_refused(){
 /// Test-only file commit; the caller owns a fresh disposable fixture folder.
 /// A preexisting foreign/CSQ1 file is never consumed, migrated or overwritten.
 fn commit_fixture(path:&Path,w:&World,m:&Multi,items:&ItemRegistry)->Result<(),String>{
-    let bytes=native_snapshot(w,m,items).ok_or("invalid staged snapshot")?;
+    let bytes=native_snapshot(w,m,items).ok_or("invalid staged snapshot")?;commit_bytes_fixture(path,&bytes,items)
+}
+fn commit_bytes_fixture(path:&Path,bytes:&[u8],items:&ItemRegistry)->Result<(),String>{
+    decode_multi(bytes,items).ok_or("invalid staged snapshot")?;
     if path.exists(){let old=std::fs::read(path).map_err(|e|e.to_string())?;decode_multi(&old,items).ok_or("previous file not CSQ2")?;}
     let tmp=path.with_extension("csq2-tmp");use std::io::Write;
     let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
@@ -192,3 +199,130 @@ fn shelf_multi_fixture_file_atomic_reopens(){
     assert!(super::decode(&csq1,&items).is_some());
     println!("SHELF_MULTI_FILE_ATOMIC_OK native_file=1 initial_reopen=1 replacement_reopen=1 invalid_staged_refused=1 stale_temp_refused=1 csq1_overwrite_refused=1 previous_bytes_exact=1 gameplay_writer=0");
 }
+
+#[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
+mod lifecycle {
+    use super::*;
+    use crate::{chiseled_bookshelf_runtime as runtime,drops::{DroppedItem,DROP_ARCHIVE_LIMIT},
+        enchant::Enchantment,item::{ITEM_STONE,ITEM_IRON_AXE,persistable_stack},survival::SurvivalState,save::PlayerSave};
+    /// Shelf catalog order: N,E,S,W. Not global Block facing encoding.
+    /// Java 1.21.1 placement: opposite of already resolved horizontal
+    /// player direction. Clicked face does not choose shelf facing.
+    fn facing(player_horizontal:u8,clicked_face:u8)->Option<u8>{
+        if player_horizontal<4&&clicked_face<6{Some((player_horizontal+2)%4)}else{None}
+    }
+    fn plain_shelf(s:ItemStack,items:&ItemRegistry)->bool{
+        s.item==runtime::ITEM&&persistable_stack(s,items)&&s.durability.is_none()&&s.enchants.is_empty()&&s.name.is_none()
+            &&s.trim.is_none()&&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
+            &&{
+                #[cfg(feature="qa-item-components-live")] {s.components.is_empty()}
+                #[cfg(not(feature="qa-item-components-live"))] {true}
+            }
+    }
+    // Carrier transaction AFTER caller admits target/ray/collision.
+    // Only AIR and canonical plain item supported in this diagnostic. No
+    // Creative, replaceable plants, component-bearing shelf or timing claim.
+    fn place(m:&mut Multi,w:&mut World,p:IVec3,player_horizontal:u8,clicked_face:u8,surv:&mut SurvivalState,items:&ItemRegistry)->bool{
+        let Some(facing)=facing(player_horizontal,clicked_face)else{return false;};
+        if !runtime::craft_enabled()||surv.mode!=GameMode::Survival||!m.valid(w,items)||!valid_pos(p)||m.rows.len()>=CAP||m.rows.contains_key(&key(p))||w.get_block(p)!=AIR{return false;}
+        let slot=surv.inventory.selected;let Some(s)=surv.inventory.slots.get(slot).copied().flatten()else{return false;};if !plain_shelf(s,items){return false;}
+        let mut inv=surv.inventory.clone();if !inv.consume_from(slot,1){return false;}
+        let state=State{facing,shelf:Shelf::default()};w.set_block_quiet(p,state.id());m.rows.insert(key(p),state);surv.inventory=inv;true
+    }
+    #[derive(Debug,PartialEq,Eq)]
+    struct BreakEffect{books:Vec<ItemStack>,block:Option<ItemStack>,refresh_comparator:bool}
+    // Java evidence: occupied books scatter independently on replacement;
+    // the shelf loot is separately conditioned on Silk Touch >=1, with no
+    // components copied. The deterministic TechCraft scatter physics/uids
+    // and relative block-vs-book emission order are NOT Java RNG claims.
+    // Call after admitted survival break, not a mining time/tool wear check.
+    fn break_after_admission(m:&mut Multi,w:&mut World,p:IVec3,surv:&SurvivalState,items:&ItemRegistry)->Option<BreakEffect>{
+        if !runtime::craft_enabled()||surv.mode!=GameMode::Survival||!m.valid(w,items){return None;}
+        let s=m.rows.get(&key(p))?;let tool=surv.inventory.slots.get(surv.inventory.selected).copied()?;
+        if tool.is_some_and(|t|!persistable_stack(t,items)){return None;}
+        let silk=tool.is_some_and(|t|t.enchants.level(Enchantment::SilkTouch)>=1);
+        // Unsupported artificial enchant on a non-tool fails closed.
+        if silk&&!tool.and_then(|t|items.get(t.item)).is_some_and(|d|d.tool.is_some()){return None;}
+        let books:Vec<_>=s.shelf.slots().iter().copied().flatten().collect();
+        let block=silk.then(||ItemStack::new(items,runtime::ITEM,1));if block.is_some_and(|x|!plain_shelf(x,items)){return None;}
+        let mut drops=w.drop_records().to_vec();drops.extend(books.iter().copied().chain(block).map(|stack|DroppedItem::from_block(stack,p)));
+        // Whole archive validates before any world/shelf removal; no partial
+        // loss if capacity, invalid stack or positional constraints refuse.
+        w.set_drop_records(&drops,items).ok()?;w.set_block_quiet(p,AIR);m.rows.remove(&key(p));
+        Some(BreakEffect{refresh_comparator:!books.is_empty(),books,block})
+    }
+    fn marker_ok(p:&Path)->bool{
+        let Ok(m)=p.symlink_metadata()else{return false;};
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
+        m.is_file()&&!m.file_type().is_symlink()&&std::fs::read(p).ok().as_deref()==Some(b"TECHCRAFT SHELF MULTI LIFECYCLE DISPOSABLE 1\n")
+    }
+    fn save_player(path:&Path,w:&World,m:&Multi,surv:&SurvivalState,items:&ItemRegistry)->Result<(),String>{
+        let at=Vec3::new(8.5,150.,5.5);let p=PlayerSave::new(at,0.,0.,at,surv.clone());
+        let bytes=native_snapshot_player(w,m,&p,items).ok_or("invalid native player/drop snapshot")?;commit_bytes_fixture(path,&bytes,items)
+    }
+    fn reopen(path:&Path,items:&ItemRegistry)->Result<(World,Multi,SurvivalState),String>{
+        let bytes=std::fs::read(path).map_err(|e|e.to_string())?;let(g,m)=decode_multi(&bytes,items).ok_or("native CSQ2 reopen refused")?;
+        Ok((g.world,m,g.player.ok_or("player missing")?.survival))
+    }
+    pub(super) fn run()->Result<(),String>{
+        let root=runtime::root().ok_or("authenticated L scope required")?;
+        if !marker_ok(&root.join("qa-shelf-multi-life-proof.txt"))||!runtime::craft_enabled(){return Err("disposable proof marker and exact local shelf item required".into());}
+        let old=root.join("mundos/qa-estante/mundo.dvxl");let items=ItemRegistry::new();open(root,&old,&items)?;let csq1_before=std::fs::read(&old).map_err(|e|e.to_string())?;
+        let path=root.join("qa-shelf-multi-life.csq2");if path.exists(){return Err("fresh disposable CSQ2 path required".into());}
+        let mut w=World::new(SEED);let mut m=Multi::default();let mut surv=SurvivalState::new();surv.mode=GameMode::Survival;
+        let pts=[POS,IVec3::new(10,150,8),IVec3::new(-2,151,-3),IVec3::new(32,154,16)];
+        for p in pts{w.set_block_quiet(p,AIR);}
+        surv.inventory.slots[0]=Some(ItemStack::new(&items,runtime::ITEM,4));
+        for player in 0..4{for side in 0..6{assert_eq!(facing(player,side),Some((player+2)%4));}}
+        assert_eq!(facing(4,0),None);assert_eq!(facing(0,6),None);assert_eq!(facing(255,255),None);
+        // Invalid contents/occupied cell do not debit a real inventory.
+        let bogus=ItemStack{name:ItemName::new("conteudo artificial proibido"),..ItemStack::new(&items,runtime::ITEM,4)};
+        surv.inventory.slots[0]=Some(bogus);let before=surv.clone();assert!(!place(&mut m,&mut w,pts[0],0,0,&mut surv,&items));assert_eq!(surv,before);
+        surv.inventory.slots[0]=Some(ItemStack::new(&items,runtime::ITEM,4));w.set_block_quiet(pts[0],STONE);let before=surv.clone();assert!(!place(&mut m,&mut w,pts[0],0,0,&mut surv,&items));assert_eq!(surv,before);w.set_block_quiet(pts[0],AIR);
+        surv.mode=GameMode::Creative;let before=surv.clone();assert!(!place(&mut m,&mut w,pts[0],0,0,&mut surv,&items));assert_eq!(surv,before);surv.mode=GameMode::Survival;
+        for (i,p) in pts.into_iter().enumerate(){assert!(place(&mut m,&mut w,p,i as u8,(i+1)as u8,&mut surv,&items));assert_eq!(m.rows[&key(p)].facing,(i as u8+2)%4);assert_eq!(m.signal(&w,p),Some(None));}
+        assert_eq!(surv.inventory.count_item(runtime::ITEM),0);assert_eq!(raw_count(&w),4);
+        let named=ItemStack{name:ItemName::new("livro comum exato"),..ItemStack::new(&items,ITEM_BOOK,1)};
+        let mut ench=EnchantSet::new();ench.set(Enchantment::Sharpness,3);
+        let magic=ItemStack{name:ItemName::new("encanto exato"),enchants:ench,..ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1)};
+        for (p,i,s) in [(pts[0],5,magic),(pts[0],1,named),(pts[1],4,magic),(pts[1],0,named)]{let mut source=Some(s);assert!(m.edit(&mut w,p,i,&mut source,&items,true));assert!(source.is_none());}
+        assert!(w.drop_records().is_empty()); // occupancy-only mutation never breaks/drops
+        save_player(&path,&w,&m,&surv,&items)?;let initial_bytes=std::fs::read(&path).map_err(|e|e.to_string())?;
+        let(w2,m2,s2)=reopen(&path,&items)?;assert_eq!(m2,m);assert_eq!(s2,surv);w=w2;m=m2;surv=s2;
+        // Force a native drop-archive overflow; no partial loss or mutation.
+        let filler=DroppedItem::from_block(ItemStack::new(&items,ITEM_STONE,1),pts[0]);let full=vec![filler;DROP_ARCHIVE_LIMIT];w.set_drop_records(&full,&items).map_err(|e|format!("{e:?}"))?;
+        let old_map=m.clone();let old_w=crate::save::world_to_bytes(&w);assert!(break_after_admission(&mut m,&mut w,pts[0],&surv,&items).is_none());assert_eq!(m,old_map);assert_eq!(crate::save::world_to_bytes(&w),old_w);assert_eq!(w.drop_records(),full);
+        w.set_drop_records(&[],&items).unwrap();assert_eq!(std::fs::read(&path).unwrap(),initial_bytes);
+        w.set_block_quiet(pts[0],STONE);assert!(save_player(&path,&w,&m,&surv,&items).is_err());assert_eq!(std::fs::read(&path).unwrap(),initial_bytes);w.set_block_quiet(pts[0],m.rows[&key(pts[0])].id());
+        surv.mode=GameMode::Creative;let snapshot=m.clone();assert!(break_after_admission(&mut m,&mut w,pts[0],&surv,&items).is_none());assert_eq!(m,snapshot);assert!(w.drop_records().is_empty());surv.mode=GameMode::Survival;
+        let mut artificial_enchant=EnchantSet::new();artificial_enchant.set(Enchantment::SilkTouch,1);surv.inventory.slots[0]=Some(ItemStack{enchants:artificial_enchant,..ItemStack::new(&items,ITEM_STONE,1)});
+        assert!(break_after_admission(&mut m,&mut w,pts[0],&surv,&items).is_none());assert_eq!(m,snapshot);assert!(w.drop_records().is_empty());surv.inventory.slots[0]=None;
+        // Filled bare hand: exact metadata in slot order, no shelf item.
+        let effect=break_after_admission(&mut m,&mut w,pts[0],&surv,&items).unwrap();assert_eq!(effect,BreakEffect{books:vec![named,magic],block:None,refresh_comparator:true});
+        let mut silk=EnchantSet::new();silk.set(Enchantment::SilkTouch,1);
+        let axe=ItemStack{enchants:silk,..ItemStack::new(&items,ITEM_IRON_AXE,1)};surv.inventory.slots[1]=Some(axe);surv.inventory.set_selected(1);
+        let plain=ItemStack::new(&items,runtime::ITEM,1);
+        let effect=break_after_admission(&mut m,&mut w,pts[1],&surv,&items).unwrap();assert_eq!(effect,BreakEffect{books:vec![named,magic],block:Some(plain),refresh_comparator:true});
+        let empty_silk=break_after_admission(&mut m,&mut w,pts[2],&surv,&items).unwrap();assert_eq!(empty_silk,BreakEffect{books:vec![],block:Some(plain),refresh_comparator:false});
+        surv.inventory.set_selected(0);let empty_plain=break_after_admission(&mut m,&mut w,pts[3],&surv,&items).unwrap();assert_eq!(empty_plain,BreakEffect{books:vec![],block:None,refresh_comparator:false});
+        assert!(m.rows.is_empty());assert_eq!(raw_count(&w),0);assert!(break_after_admission(&mut m,&mut w,pts[0],&surv,&items).is_none());
+        let drops=w.drop_records().to_vec();assert_eq!(drops.iter().map(|d|d.stack).collect::<Vec<_>>(),vec![named,magic,named,magic,plain,plain]);
+        assert_eq!(surv.inventory.slots[1],Some(axe)); // no invented tool-wear implementation
+        save_player(&path,&w,&m,&surv,&items)?;let(mut w2,m2,mut s2)=reopen(&path,&items)?;assert!(m2.rows.is_empty());assert_eq!(w2.drop_records(),drops);assert_eq!(s2,surv);
+        // Exercise the real existing ground-item pickup pipeline after the
+        // native reopen. Move fixture player near one loose item at a time;
+        // this is TechCraft pickup persistence, not Java scatter timing.
+        let mut loose=w2.take_drop_records();
+        for _ in 0..200{let Some(d)=loose.first()else{break;};let at=d.pos-Vec3::new(0.,0.9,0.);
+            crate::drops::update_drops(&mut loose,&w2,at,&mut s2.inventory,&items,0.05);}
+        assert!(loose.is_empty());assert_eq!(s2.inventory.count_item(runtime::ITEM),2);assert_eq!(s2.inventory.count_item(ITEM_BOOK),2);assert_eq!(s2.inventory.count_item(ITEM_ENCHANTED_BOOK),2);
+        assert_eq!(s2.inventory.slots.iter().flatten().filter(|s|s.item==ITEM_BOOK&&s.name==named.name).map(|s|u32::from(s.count)).sum::<u32>(),2);
+        assert_eq!(s2.inventory.slots.iter().flatten().filter(|s|**s==magic).count(),2);
+        save_player(&path,&w2,&m2,&s2,&items)?;let(w3,m3,s3)=reopen(&path,&items)?;assert!(m3.rows.is_empty());assert!(w3.drop_records().is_empty());assert_eq!(s3,s2);
+        assert_eq!(std::fs::read(&old).unwrap(),csq1_before);assert!(crate::save::game_from_bytes(&std::fs::read(&path).unwrap()).is_err());
+        println!("SHELF_MULTI_LIFECYCLE_NATIVE_OK placements=4 opposite_facing=24 clicked_face_independent=1 item_debits=4 books_plain_break=2 books_silk_break=2 shelf_plain_break=0 shelf_silk_break=2 comparator_refresh_events=2 empty_refresh=0 overflow_atomic=1 invalid_save_preserved=1 creative_refused=2 artificial_silk_refused=1 book_metadata_exact=1 pickup_books=4 pickup_shelves=2 duplicate=0 native_reopens=3 csq1_exact=1 normal_refused=1 mining_timing=0 tool_wear=0 ray_collision=0 scheduler_runtime=0 synthetic_only=1");
+        Ok(())
+    }
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
+pub(crate) fn lifecycle_probe()->Result<(),String>{lifecycle::run()}

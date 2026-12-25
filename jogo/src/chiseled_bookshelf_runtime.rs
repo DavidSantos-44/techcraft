@@ -79,6 +79,9 @@ pub fn initialize_runtime()->Result<bool,String>{
     crate::diag::info(&format!("ESTANTE QA: modelos=256 camadas={extra} minimo={base} limite=2048; somente sala L assinada"));
     Ok(true)
 }
+/// Explicit signed disposable probe only; never invoked by ordinary App.
+#[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
+pub fn multi_lifecycle_probe()->Result<(),String>{crate::chiseled_bookshelf_app_carrier::multi_qa::lifecycle_probe()}
 /// Launch-root check-only path for the dedicated shelf process. It never
 /// opens a world or writes save bytes; no old G39 reserve assertion is reused.
 pub fn check_runtime()->Result<(),String>{
