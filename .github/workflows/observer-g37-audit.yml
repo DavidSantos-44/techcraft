@@ -1,0 +1,54 @@
+name: Observer G37 audit (QA only)
+on:
+  push:
+    branches: ["dot/qa-observer-g37-ci"]
+    paths: [".github/workflows/observer-g37-audit.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7b998a59db33864ed0f9867326bbb637eb9b01b8
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Confirm RED source and reproducer
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ((git rev-parse HEAD).Trim() -ne '7b998a59db33864ed0f9867326bbb637eb9b01b8') { throw 'Unexpected RED source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '8fb7b10fb471645756ac6ca6184c995f73d7ac67') { throw 'Unexpected RED tree' }
+          cargo test --locked --features render --lib observer_brewing_fuel_never_pulses_all_six_faces -- --nocapture 2>&1 | Tee-Object -FilePath red.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw red.txt
+          if ($code -eq 0 -or $log -notmatch 'observer_brewing_fuel_never_pulses_all_six_faces .*FAILED' -or $log -notmatch '(?s)left: true\s+right: false' -or $log -notmatch 'sensor IVec3') { throw 'Expected actual RED fuel pulse not reproduced' }
+          Write-Output 'OBSERVER_REGRESSION_RED_CONFIRMED'
+      - uses: actions/checkout@v4
+        with:
+          ref: 46d1d10589eafcf04f38c9dc768bd5d524cf9d41
+          persist-credentials: false
+          clean: false
+      - name: Confirm exact tested GREEN tree
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne '46d1d10589eafcf04f38c9dc768bd5d524cf9d41') { throw 'Unexpected GREEN source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne 'a6e3ccedd040efe86aa647dba46305b1ee1d206c') { throw 'Unexpected GREEN tree' }
+      - name: GREEN regression suite
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked --features render --lib observer_ -- --nocapture 2>&1 | Tee-Object -FilePath green.txt
+          $code = $LASTEXITCODE
+          $log = Get-Content -Raw green.txt
+          if ($code -ne 0 -or $log -notmatch '16 passed; 0 failed' -or $log -notmatch 'OBSERVER_BREW_FUEL_APP_OK faces=6 load=0 consume=0 insert=6 remove=6') { throw 'Observer GREEN gate failed' }
+          Write-Output 'OBSERVER_REGRESSION_GREEN_CONFIRMED'
