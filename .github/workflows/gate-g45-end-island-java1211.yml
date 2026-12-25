@@ -1,0 +1,68 @@
+name: G45 End island and biome direct Java density QA
+on:
+  push:
+    branches: ['dot/qa-g45-end-island-java1211']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compare signed world and region seeds against JDK Random
+        run: |
+          $oracle=Join-Path $env:RUNNER_TEMP 'end-region.txt'
+          $rows=@(java ../qa-trabalho/integracao/EndRegionOracle.java);$status=$LASTEXITCODE
+          if($status -ne 0 -or $rows.Count -ne 14112){throw 'fresh Java oracle'}
+          [IO.File]::WriteAllLines($oracle,[string[]]$rows,[Text.UTF8Encoding]::new($false))
+          $env:TECHCRAFT_TEST_END_REGION_ORACLE=$oracle
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_region_world_seed_compared_to_java_and_local_query -- --ignored --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_REGION_WORLD_SEED_QA_OK java_rows=14112 out_of_world=[1-9][0-9]* queries=100 candidates=[1-9][0-9]* upper_seed_ignored=1 negative_regions=1 local_salt=1 query_bound=81 no_stamp=1')){throw 'region world seed proof'}
+          cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_region_qa:: -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'prior catalog/footprint'}
+      - name: Exact ordered layout against reference digest matrix
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_composition_reference_digests -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_COMPOSITION_DIGEST_OK cases=64 pieces=3740 ships=37 no_ship=27 exact_boxes=1 missing_catalog_refused=1 bounds_refused=1 no_stamp=1')){throw 'layout matrix'}
+      - name: Official Java 1.21.1 synthetic-size layout digest matrix
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_composition_java1211_digest_matrix -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_COMPOSITION_JAVA1211_DIGEST_OK cases=256 pieces=14259 ships=142 no_ship=114 direct_reference_corrected=1 exact_include_air=1 no_assets=1')){throw 'official direct layout matrix'}
+      - name: Official End density and biome digest matrix and chunk memo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_island_java_qa:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_ISLAND_BIOME_JAVA1211_DIGEST_OK density=6728 nan=864 biome=5832 all_biomes=5 exact_bits_and_labels=1 early_terminal=1 no_terrain=1') -or -not($rows -cmatch 'END_ISLAND_JAVA1211_MEMO_OK samples=3840 computations=102 worst=9 exact_bits=1 scope=chunk')){throw 'official island/biome digest'}
+      - name: Two independently resolved region owners in native worker
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_city_scene:: -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'END_CITY_ARCHIPELAGO_MULTI_OK regions=2 native_frames=2 treasures=4 floor_support=2 duplicate_owner_refused=1 take_once=2 worker_order=1 old_codec_refused=1 synthetic=1')){throw 'multi city native owners'}
+          if(-not($rows -cmatch 'END_CITY_ARCHIPELAGO_EAP1_OK regions=2 canonical_order=1 old_reader_refused=1 wrong_seed=1 crc=1 truncated=1 retag_refused=1 unsupported_frame_refused=1 native_reopen=1 edit_preserved=1 collected_preserved=2 bytes=[1-9][0-9]*')){throw 'explicit EAP1 profile'}
+          if(-not($rows -cmatch 'END_CITY_ARCHIPELAGO_EAW1_OK file=1 two_reopens=1 native_old_refused=1 existing_refused=1 stale_refused=1 wrong_seed_refused=1 corrupt_refused=1 prior_preserved=1 collected_preserved=2 edits_preserved=2 no_tmp=1')){throw 'explicit EAW1 archive'}
+          if(-not($rows -cmatch 'END_CITY_REGION_NATIVE_LAYOUT_OK accepted=[1-9][0-9]* refused=[1-9][0-9]* independent_regions=2 fixed_pivots=2 ships=1 no_ship=1 native_frames=1 city_and_ship_chests=4 no_fixtures=1 missing_catalog_refused=1 unknown_carve_refused=1 workers=3 loot_once=1 native_reopen=1 synthetic=1')){throw 'native variable layout'}
+          if(-not($rows -cmatch 'END_CITY_REGION_CACHE_OK far_regions=2 evicted=1 replay_exact=2 warm_rebuilds=0 cold_builds=1 negative_reused=1 overlap_refused=1 workers=4 entries=128 logical_bytes=[1-9][0-9]* cap_entries=128 cap_bytes=25165824 invalid_scope_refused=1 synthetic=1')){throw 'bounded cache replay'}
+      - name: Previous procedural geometry and worker
+        run: |
+          cargo test --locked --no-default-features --features qa-end-city-region-catalog --lib end_outer_archipelago -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'previous archipelago'}
+          cargo check --locked --no-default-features --lib
+          if($LASTEXITCODE -ne 0){throw 'ordinary feature off'}

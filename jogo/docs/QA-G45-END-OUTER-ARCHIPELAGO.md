@@ -136,3 +136,17 @@ planos independentes, 18 chunks pelo worker, 8 baús e uma moldura apoiada.
 A união ultrapassava o limite agregado anterior, então mantivemos os limites.
 A prova do catálogo real é ignorada no CI sem o JAR autorizado.
 Ainda não é paridade de terreno End, save procedural normal ou aprovação visual.
+
+## Densidade de ilhas e seleção de bioma oficiais (candidato escalar)
+O primeiro componente de terreno agora tem implementação Rust própria
+da função EndIslandDensityFunction do Java 1.21.1: avanço inicial do RNG,
+permutação Simplex 2D, inteiros com overflow Java, precisão f32 e limites.
+A seleção de bioma usa quart/section center, distância da ilha central,
+limiares oficiais e barrens para NaN. Comparação direta com classes da
+referência oficial: 6.728 valores de densidade bit-exatos (864 NaN do
+Java longe da origem) e 5.832 rótulos de bioma nos cinco tipos. Testes CI
+guardam somente hashes numéricos. Memoização por chunk reduz 3.840
+amostras a 102 computações, máximo nove por chunk, resultados idênticos.
+Valores terminais saturados/NaN pulam os vizinhos sem mudar semântica.
+Ainda falta o restante do NoiseRouter/interpolação vertical, carimbo
+de terreno e integração à geração normal do End.

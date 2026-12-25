@@ -102,6 +102,8 @@ pub mod end_outer_archipelago_qa;
 pub mod end_city_region_qa;
 #[cfg(all(test,feature="qa-end-city-region-catalog"))]
 mod end_city_layout_qa;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod end_island_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
 mod projectile_archive;
