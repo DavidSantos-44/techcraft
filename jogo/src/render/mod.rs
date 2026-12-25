@@ -1418,8 +1418,19 @@ impl Gfx {
         };
         #[cfg(feature="qa-wolf-entity-atlas")]
         let entity_atlas={
-            let pack=crate::texpack::global().ok_or("QA atlas de lobos exige Minecraft Java local")?;
-            let images=crate::texpack::load_wolf_variant_atlas_qa(&pack.source_path)?;
+            // Fallback procedural (G37-fix, tela branca G35 no PC do
+            // David): QA de lobos NUNCA derruba o backend gráfico.
+            // Sem Minecraft Java local, folhas procedurais cinzas.
+            let images=crate::texpack::global()
+                .and_then(|pack|crate::texpack::load_wolf_variant_atlas_qa(&pack.source_path).ok())
+                .unwrap_or_else(||{
+                    crate::diag::info("atlas de lobos: sem Minecraft Java local; usando folhas procedurais");
+                    (0..162).map(|i|{
+                        let tone=120+((i*37)%60) as u8;
+                        crate::texpack::Image{width:64,height:64,
+                            rgba:(0..64*64).flat_map(|_| [tone,tone,tone,255]).collect()}
+                    }).collect()
+                });
             entity_atlas::EntityAtlasPipeline::new(&device,&queue,format,&images,&uniform_buffer,&atlas_view,&atlas_sampler,&shadow_view,&shadow_sampler)?
         };
         let pipeline =
