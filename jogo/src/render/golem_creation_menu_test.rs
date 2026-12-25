@@ -201,7 +201,7 @@ fn golem_created_live_actual_single_step_hostile_and_death_reopen(){
     let aim_created=|a:&mut App|{
         let p=created(a).pos();let floor=(scene.head.y-2)as f32;
         a.player=Player::new(Vec3::new(p.x,floor,p.z+2.4));
-        aim(a,p+Vec3::new(0.,1.25,0.));a.survival.inventory.selected=2;
+        aim(a,p+Vec3::new(0.,1.25,0.));a.survival.inventory.selected=3; // slot 2 now carries the prepared repair iron; slot 3 is empty
         a.attack_cooldown=0.;
     };
     aim_created(&mut app);assert!(app.held_stack().is_none());assert!(app.attack_tick());
