@@ -2350,6 +2350,8 @@ impl Gfx {
 mod chiseled_bookshelf_app;
 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
 pub use chiseled_bookshelf_app::shelf_runtime_process_probe;
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub use chiseled_bookshelf_app::shelf_multi_app_process_probe;
 struct App {
     #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
     shelf_test_root:Option<std::path::PathBuf>,
@@ -5115,6 +5117,8 @@ impl App {
     fn break_tick(&mut self, dt: f32) {
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){return;}
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if self.world.qa_shelves_multi.is_some(){return;}
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){self.breaking.reset();return;}
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
@@ -6012,6 +6016,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if self.world.qa_shelves_multi.is_some(){self.shelf_multi_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if self.world.qa_shelf.is_some(){self.shelf_use(initial_click);return;}
         #[cfg(feature="qa-golem-created-repair")]
@@ -11172,7 +11178,13 @@ impl App {
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
-        if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
+        if crate::chiseled_bookshelf_runtime::active(){
+            #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+            let matches=if crate::chiseled_bookshelf_runtime::multi_app_active(){self.world.qa_shelves_multi.is_some()&&self.world.qa_shelf.is_none()}else{self.world.qa_shelf.is_some()&&self.world.qa_shelves_multi.is_none()};
+            #[cfg(not(feature="qa-chiseled-bookshelf-multi-app"))]
+            let matches=self.world.qa_shelf.is_some();
+            if !matches||new_city.is_some(){return false;}
+        }
         #[cfg(feature="qa-golem-creation-app")]
         if self.golem_creation_session.is_some()&&(new_city.is_some()||!self.golem_creation_save_compatible()){
             self.show_error("NÃO DEU PARA SALVAR","Escopo QA de criação de golem inválido.".into(),ShellScreen::Paused);return false;
@@ -11476,6 +11488,16 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
+        #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+        if let Some(state)=self.world.qa_shelves_multi.as_ref(){
+            let result=(||->Result<(),String>{
+                let root=self.shelf_test_root.as_ref().ok_or("missing signed multi shelf root")?;
+                if new_city.is_some()||!crate::chiseled_bookshelf_runtime::multi_app_active(){return Err("mixed multi shelf session".into());}
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                crate::chiseled_bookshelf_app_carrier::multi_qa::persist_multi_signed(root,&save_path,&bytes,state,&self.items)
+            })();
+            return match result{Ok(())=>true,Err(e)=>{self.show_error("QA ESTANTE MULTI",e,ShellScreen::Paused);false}};
+        }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         if let Some(state)=self.world.qa_shelf.as_ref(){
             let result=(||->Result<(),String>{
@@ -11733,7 +11755,11 @@ impl App {
         }
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
         let shelf_loaded=self.shelf_test_root.as_ref().filter(|root|crate::chiseled_bookshelf_app_carrier::matches(root,path))
-            .map(|root|crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g)));
+            .map(|root|{
+                #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+                if crate::chiseled_bookshelf_runtime::multi_app_active(){return crate::chiseled_bookshelf_app_carrier::multi_qa::open_multi_signed(root,path,&self.items).map(|g|(None,None,g));}
+                crate::chiseled_bookshelf_app_carrier::open(root,path,&self.items).map(|g|(None,None,g))
+            });
         #[cfg(not(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime")))]
         let shelf_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]

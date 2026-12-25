@@ -223,3 +223,141 @@ pub fn shelf_runtime_process_probe()->Result<(),String>{
     println!("SHELF_RUNTIME_PROCESS_OK models=256 reserved_registry=256 actual_local_layers={n} base_layers={base} minimum_with_shelf={minimum} tail_preserved=1 inserts=6 removes=6 reopens=2 comparator=6 ordinary_world_refused=1 gpu_screen=0");
     Ok(())
 }
+
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+impl App{
+    pub(super) fn shelf_multi_use(&mut self,initial:bool){
+        use crate::chiseled_bookshelf_app_carrier::multi_qa as multi;
+        if !initial||self.survival.mode!=GameMode::Survival||sneak_pressed(self.mod_keys())||!crate::chiseled_bookshelf_runtime::multi_app_active()
+            ||!self.current_world.as_ref().is_some_and(|e|self.shelf_test_root.as_ref().is_some_and(|r|multi::multi_app_matches(r,&e.save_path))){return;}
+        let eye=self.player.eye();let dir=self.player.look_dir();let Some(hit)=raycast(&self.world,eye,dir,4.5)else{return;};
+        if hit.block==multi::APP_TABLE&&hit.id==crate::block::CRAFTING_TABLE&&crate::chiseled_bookshelf_runtime::craft_enabled(){self.open_ui(3,3);return;}
+        let Some(state)=self.world.qa_shelves_multi.as_ref().and_then(|m|m.get(hit.block)).cloned()else{
+            // Scope note: designated floor-top cells only. Real ray, actual
+            // selected inventory and ordinary unit-block collision admission.
+            // Other replaceables/side supports are not silently enabled.
+            if !self.held_stack().is_some_and(|s|s.item==crate::chiseled_bookshelf_runtime::ITEM){return;}
+            let p=hit.place_pos();if !multi::APP_PLACE_POINTS.contains(&p)||hit.normal!=IVec3::new(0,1,0)||hit.id!=STONE||self.world.get_block(p)!=crate::block::AIR{return;}
+            let bounds=Aabb::block(p);if self.player.aabb().intersects(bounds)||self.mobs.iter().any(|m|m.aabb().intersects(bounds)){return;}
+            let Some(facing)=multi::techcraft_horizontal(self.player.yaw)else{return;};
+            let mut m=self.world.qa_shelves_multi.take().expect("multi shelf map");let placed=multi::place_admitted_app(&mut m,&mut self.world,p,facing,&mut self.survival,&self.items);self.world.qa_shelves_multi=Some(m);
+            if placed{self.world.relight_positions(&affected_chunks(p));self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);}
+            return;
+        };if state.id()!=hit.id{return;}
+        let point=eye+dir*hit.distance;let local=point-Vec3::new(hit.block.x as f32,hit.block.y as f32,hit.block.z as f32);
+        let Some(index)=multi::slot_at_hit(state.facing,hit.normal,local)else{return;};
+        let mut staged=self.survival.inventory.clone();let selected=staged.selected;
+        let (mut source,insert)=if let Some(existing)=state.shelf.slots()[index]{
+            if staged.add(existing,&self.items).is_some(){return;}(None,false)
+        }else{
+            let held=staged.held();if !held.is_some_and(|s|matches!(s.item,ITEM_BOOK|ITEM_ENCHANTED_BOOK)){return;}(held,true)
+        };
+        let mut m=self.world.qa_shelves_multi.take().expect("validated multi shelf map");
+        let changed=m.edit(&mut self.world,hit.block,index,&mut source,&self.items,insert);
+        self.world.qa_shelves_multi=Some(m);if !changed{return;}
+        if insert{staged.slots[selected]=source;}else{debug_assert_eq!(source,state.shelf.slots()[index]);}
+        self.survival.inventory=staged;self.redstone.notify_furnace_inventory(&self.world,hit.block);self.queue_affected(hit.block);
+    }
+}
+
+/// Actual App ray/use + signed CSQ2 world loader/writer. Only executed by
+/// explicit disposable proof marker in authenticated multi L package copy.
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub fn shelf_multi_app_process_probe()->Result<(),String>{
+    use crate::{chiseled_bookshelf_app_carrier::multi_qa as multi,chiseled_bookshelf_runtime as runtime,block::comparator_state,item::ItemName,enchant::{EnchantSet,Enchantment}};
+    let root=runtime::root().ok_or("authenticated L scope required")?;let marker=root.join("qa-shelf-multi-app-proof.txt");
+    let real=marker.symlink_metadata().ok().is_some_and(|m|{
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
+        m.is_file()&&!m.file_type().is_symlink()
+    });
+    if !runtime::multi_app_active()||!real||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT SHELF MULTI APP DISPOSABLE PROOF 1\n"){return Err("explicit signed disposable multi App marker required".into());}
+    let path=root.join("mundos/qa-estante/mundo.dvxl");let raw=std::fs::read(&path).map_err(|e|e.to_string())?;assert!(save::game_from_bytes(&raw).is_err());
+    let items=ItemRegistry::new();let initial=multi::open_multi_signed(root,&path,&items)?;
+    if initial.world.qa_shelves_multi.as_ref().is_none_or(|m|m.len()!=4||multi::APP_POINTS.iter().any(|&p|m.get(p).is_none_or(|s|s.shelf.slots().iter().any(Option::is_some)))){return Err("fresh multi shelf fixture required".into());}
+    if !initial.player.as_ref().is_some_and(|p|p.survival.inventory.count_item(ITEM_BOOK)==20&&p.survival.inventory.count_item(ITEM_ENCHANTED_BOOK)==4){return Err("fresh book inventory required".into());}
+    runtime::check_runtime()?;
+    // Exact source thresholds independent of floating ray rounding. Use
+    // binary fractions and near-boundary witnesses on all four fronts.
+    let local=|f:u8,u:f32,v:f32|match f{0=>Vec3::new(1.-u,v,0.),1=>Vec3::new(1.,v,1.-u),2=>Vec3::new(u,v,1.),_=>Vec3::new(0.,v,u)};
+    for f in 0..4u8{
+        let n=multi::front(f).unwrap();
+        for (u,c) in [(0.,0),(0.374_999,0),(0.375,1),(0.687_499,1),(0.6875,2),(1.,2)]{
+            assert_eq!(multi::slot_at_hit(f,n,local(f,u,0.5)),Some(c));assert_eq!(multi::slot_at_hit(f,n,local(f,u,0.499_999)),Some(3+c));
+        }
+        for wrong in [IVec3::new(-n.x,0,-n.z),IVec3::new(0,1,0),IVec3::new(0,-1,0)]{assert_eq!(multi::slot_at_hit(f,wrong,local(f,0.5,0.5)),None);}
+    }
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("shelf-multi-app-proof-audio.cfg"))));
+    let reopen=|a:&mut App|->Result<(),String>{
+        a.refresh_worlds();let entry=a.worlds.iter().find(|e|e.slug=="qa-estante").cloned().ok_or("multi room missing")?;
+        a.start_loading("Abrir Estante Multi QA",PendingAction::Open(entry));for _ in 0..8{a.shell_after_draw();}
+        if a.screen!=ShellScreen::Playing||a.world.qa_shelves_multi.is_none()||a.world.qa_shelf.is_some(){return Err(format!("multi App load failed: {}",a.error_message));}
+        a.eco=None;a.grabbed=true;Ok(())
+    };
+    let aim_at=|a:&mut App,p:IVec3,f:u8,index:usize|{
+        let n=multi::front(f).unwrap();
+        a.player.pos=Vec3::new(p.x as f32+0.5+2.5*n.x as f32,p.y as f32,p.z as f32+0.5+2.5*n.z as f32);
+        let u=[0.1875,0.53125,0.84375][index%3];let v=if index<3{0.75}else{0.25};let q=local(f,u,v);
+        let target=Vec3::new(p.x as f32+q.x,p.y as f32+q.y,p.z as f32+q.z);let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let hit=raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).expect("real multi ray hit");assert_eq!(hit.block,p);assert_eq!(hit.normal,n);
+    };
+    let aim=|a:&mut App,f:u8,i:usize|aim_at(a,multi::APP_POINTS[f as usize],f,i);
+    let settle_at=|a:&mut App,p:IVec3,expected:u8|{for _ in 0..8{a.redstone.tick_for_containers(&mut a.world,0.05,&a.furnaces,&a.chests,&a.items);}assert_eq!(comparator_state(a.world.get_block(p)).unwrap().output,expected);};
+    let settle=|a:&mut App,f:u8,expected:u8|settle_at(a,multi::comparator_at(f).0,expected);
+    reopen(&mut a)?;let old=a.world.qa_shelves_multi.clone();aim(&mut a,0,0);a.use_right(false);assert_eq!(a.world.qa_shelves_multi,old);
+    let mut enchants=EnchantSet::new();enchants.set(Enchantment::Sharpness,3);let magic=ItemStack{name:ItemName::new("encanto QA multi"),enchants,..ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1)};
+    for f in 0..4u8{
+        let p=multi::APP_POINTS[f as usize];a.survival.inventory.set_selected(0);
+        for i in [5,2,0,4,1]{aim(&mut a,f,i);a.use_right(true);assert!(a.world.qa_shelves_multi.as_ref().unwrap().get(p).unwrap().shelf.slots()[i].is_some());settle(&mut a,f,i as u8+1);}
+        a.survival.inventory.set_selected(f as usize+1);aim(&mut a,f,3);a.use_right(true);settle(&mut a,f,4);
+        assert_eq!(a.world.qa_shelves_multi.as_ref().unwrap().get(p).unwrap().shelf.slots()[3],Some(magic));
+    }
+    assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),0);assert_eq!(a.survival.inventory.count_item(ITEM_ENCHANTED_BOOK),0);
+    let full=a.world.qa_shelves_multi.clone();assert!(a.save_game(),"{}",a.error_message);let full_bytes=std::fs::read(&path).unwrap();assert_ne!(full_bytes,raw);assert!(save::game_from_bytes(&full_bytes).is_err());
+    reopen(&mut a)?;assert_eq!(a.world.qa_shelves_multi,full);
+    // Every comparator stores its own signal, not shared per process.
+    for f in 0..4u8{let(p,_)=multi::comparator_at(f);assert_eq!(comparator_state(a.world.get_block(p)).unwrap().output,4);}
+    for f in 0..4u8{for i in [3,4,2,1,0,5]{aim(&mut a,f,i);a.use_right(true);settle(&mut a,f,i as u8+1);}}
+    let empty=a.world.qa_shelves_multi.clone();for p in multi::APP_POINTS{let s=empty.as_ref().unwrap().get(p).unwrap();assert!(s.shelf.slots().iter().all(Option::is_none));assert_eq!(s.shelf.last_slot(),Some(5));}
+    assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),20);assert_eq!(a.survival.inventory.count_item(ITEM_ENCHANTED_BOOK),4);assert_eq!(a.survival.inventory.slots.iter().flatten().filter(|s|**s==magic).count(),4);
+    assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelves_multi,empty);
+    for f in 0..4u8{let(p,_)=multi::comparator_at(f);assert_eq!(comparator_state(a.world.get_block(p)).unwrap().output,6);}
+    // Use exact Java yaw-sector witnesses, then the actual TechCraft camera
+    // conversion and floor-ray collision check in the dedicated room.
+    for (yaw,cardinal) in [(0.,2),(44.999,2),(45.,3),(135.,0),(225.,1),(315.,2),(-45.,2),(-45.001,1)]{assert_eq!(multi::java_horizontal(yaw),Some(cardinal));}
+    for (yaw,cardinal) in [(0.,0),(std::f32::consts::FRAC_PI_2,3),(std::f32::consts::PI,2),(-std::f32::consts::FRAC_PI_2,1)]{assert_eq!(multi::techcraft_horizontal(yaw),Some(cardinal));}
+    use crate::item::{ITEM_PLANKS,ITEM_WOOD_SLAB};
+    let p=multi::APP_TABLE;a.player.pos=Vec3::new(p.x as f32+0.5,150.,p.z as f32-2.);
+    let d=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.use_right(true);
+    assert_eq!((a.craft_grid.width,a.craft_grid.height),(3,3));let layout=inventory_layout(16./9.,3,3);
+    let press=|a:&mut App,rect:(f32,f32,f32,f32),right:bool|{a.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);a.ui_click(right);};
+    let planks=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==ITEM_PLANKS)).ok_or("multi craft planks absent")?;
+    let slabs=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==ITEM_WOOD_SLAB)).ok_or("multi craft slabs absent")?;
+    press(&mut a,layout.inventory[planks],false);for i in [0,1,2,6,7,8]{for _ in 0..4{press(&mut a,layout.craft[i],true);}}
+    assert!(a.cursor_stack.is_none());press(&mut a,layout.inventory[slabs],false);for i in [3,4,5]{for _ in 0..4{press(&mut a,layout.craft[i],true);}}
+    assert!(a.cursor_stack.is_none());assert_eq!(a.craft_grid.preview(&a.recipes,&a.items).map(|s|s.item),Some(runtime::ITEM));
+    a.keys.insert(KeyCode::ShiftLeft);press(&mut a,layout.output,false);a.keys.clear();a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(runtime::ITEM),4);assert_eq!(a.survival.inventory.count_item(ITEM_PLANKS),0);assert_eq!(a.survival.inventory.count_item(ITEM_WOOD_SLAB),0);
+    let shelf_slot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==runtime::ITEM)).ok_or("crafted shelf not in hotbar")?;
+    a.survival.inventory.set_selected(shelf_slot);let p=multi::APP_PLACE_POINTS[0];a.player.pos=Vec3::new(p.x as f32+0.5,150.,p.z as f32+0.5);a.player.yaw=0.;a.player.pitch=-std::f32::consts::FRAC_PI_2;
+    let original=a.world.qa_shelves_multi.clone();a.use_right(true);assert_eq!(a.survival.inventory.count_item(runtime::ITEM),4);assert_eq!(a.world.qa_shelves_multi,original);
+    for (i,p) in multi::APP_PLACE_POINTS.into_iter().enumerate(){
+        let n=multi::front(i as u8).unwrap();a.player.pos=Vec3::new(p.x as f32+0.5-2.5*n.x as f32,150.,p.z as f32+0.5-2.5*n.z as f32);
+        let d=Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let hit=raycast(&a.world,a.player.eye(),a.player.look_dir(),4.5).expect("actual floor placement ray");assert_eq!(hit.place_pos(),p);assert_eq!(hit.normal,IVec3::new(0,1,0));assert_eq!(multi::techcraft_horizontal(a.player.yaw),Some(i as u8));
+        a.use_right(true);let placed=a.world.qa_shelves_multi.as_ref().unwrap().get(p).unwrap();assert_eq!(placed.facing,((i+2)%4)as u8);assert!(placed.shelf.slots().iter().all(Option::is_none));assert_eq!(a.survival.inventory.count_item(runtime::ITEM),3-i as u32);
+    }
+    assert_eq!(a.world.qa_shelves_multi.as_ref().unwrap().len(),8);let bookslot=a.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==ITEM_BOOK)).ok_or("book hotbar missing")?;a.survival.inventory.set_selected(bookslot);
+    for (i,p) in multi::APP_PLACE_POINTS.into_iter().enumerate(){let f=((i+2)%4)as u8;aim_at(&mut a,p,f,i);a.use_right(true);assert!(a.world.qa_shelves_multi.as_ref().unwrap().get(p).unwrap().shelf.slots()[i].is_some());settle_at(&mut a,multi::comparator_behind(p,f).0,i as u8+1);}
+    assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),16);let placed=a.world.qa_shelves_multi.clone();assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelves_multi,placed);
+    for (i,p) in multi::APP_PLACE_POINTS.into_iter().enumerate(){let f=((i+2)%4)as u8;aim_at(&mut a,p,f,i);a.use_right(true);settle_at(&mut a,multi::comparator_behind(p,f).0,i as u8+1);}
+    assert_eq!(a.survival.inventory.count_item(ITEM_BOOK),20);let placed_empty=a.world.qa_shelves_multi.clone();assert!(a.save_game(),"{}",a.error_message);reopen(&mut a)?;assert_eq!(a.world.qa_shelves_multi,placed_empty);assert_eq!(a.survival.inventory.count_item(runtime::ITEM),0);
+    println!("SHELF_MULTI_ACTUAL_PLACEMENT_OK craft_batches=4 exact_inputs=36 real_floor_rays=4 opposite_facings=4 java_yaw_boundary_cases=8 techcraft_cardinal_cases=4 collision_refused=1 item_debits=4 placed_clicks=8 placed_comparator=4 new_positions=4 total_positions=8 placement_reopens=2 books_preserved=1 no_duplicate=1 mining_enabled=0 designated_cells_only=1");
+    assert!(a.load_save_from(&root.join("mundos/not-signed/mundo.dvxl")).is_err());
+    let before=std::fs::read(&path).unwrap();let extra=root.join("mundos/qa-estante/qa-shelf-multi-app-world.txt");std::fs::remove_file(&extra).unwrap();
+    assert!(a.load_save_from(&path).is_err());assert!(!a.save_game());assert_eq!(std::fs::read(&path).unwrap(),before);
+    // Restore only the proof-owned marker so a subsequent process refusal
+    // can inspect the actual completed snapshot, not a broken package tree.
+    std::fs::write(&extra,b"TECHCRAFT SHELF MULTI APP ROOM 1\n").unwrap();
+    println!("SHELF_MULTI_ACTUAL_APP_OK facings=4 live_rays=49 insertions=24 removals=24 exact_slot_threshold_cases=48 wrong_face_cases=12 comparator_ticks=48 independent_signal=1 named_books=20 exact_enchanted=4 reopens=2 normal_refused=1 marker_refused=1 previous_bytes_exact=1 placement_enabled=1 mining_enabled=0 synthetic_only=1");
+    Ok(())
+}

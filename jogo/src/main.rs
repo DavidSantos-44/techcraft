@@ -66,6 +66,10 @@ fn main() {
     }
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     if let Err(reason)=jogo_voxel::chiseled_bookshelf_runtime::initialize_runtime(){eprintln!("SHELF_RUNTIME_REFUSED {reason}");std::process::exit(1);}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    if args.len()==1&&args[0]=="--techcraft-qa-shelf-multi-app-probe"{
+        if let Err(reason)=jogo_voxel::render::shelf_multi_app_process_probe(){eprintln!("SHELF_MULTI_APP_REFUSED {reason}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
     if args.len()==1&&args[0]=="--techcraft-qa-shelf-multi-lifecycle-probe"{
         if let Err(reason)=jogo_voxel::chiseled_bookshelf_runtime::multi_lifecycle_probe(){eprintln!("SHELF_MULTI_LIFECYCLE_REFUSED {reason}");std::process::exit(1);}return;

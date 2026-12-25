@@ -10,7 +10,8 @@ pub const ITEM_NAME:&str="estante entalhada (QA)";
 pub const TABLE:crate::math::IVec3=crate::math::IVec3::new(6,150,6);
 const ACER_FREE:u32=17;
 const ACER_LIMIT:u32=2048;
-struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData,craft_ready:bool}
+struct Runtime{root:PathBuf,catalog:Catalog,pack:TexturePack,data:VanillaData,craft_ready:bool,
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")] multi_app:bool}
 static RUNTIME:OnceLock<Runtime>=OnceLock::new();
 // The recipe JSON was already structurally validated in the catalog. Only
 // expose craft/item when the same local archive also proves both item tags.
@@ -33,6 +34,10 @@ pub(crate) fn ingredient(expected:Option<ItemId>,actual:Option<ItemId>)->bool{
 
 pub fn active()->bool{RUNTIME.get().is_some()}
 pub(crate) fn root()->Option<&'static Path>{RUNTIME.get().map(|s|s.root.as_path())}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn multi_app_active()->bool{RUNTIME.get().is_some_and(|r|r.multi_app)}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub fn stage_multi_scene(root:&Path)->Result<PathBuf,String>{crate::chiseled_bookshelf_app_carrier::multi_qa::stage_multi_scene(root)}
 pub(crate) fn pack()->Option<&'static TexturePack>{RUNTIME.get().map(|s|&s.pack)}
 pub(crate) fn data()->Option<&'static VanillaData>{RUNTIME.get().map(|s|&s.data)}
 pub(crate) fn extra_layers()->u32{RUNTIME.get().map_or(0,|s|s.catalog.texture_count() as u32)}
@@ -52,6 +57,10 @@ pub(crate) fn block_def()->BlockDef{
 pub fn initialize_runtime()->Result<bool,String>{
     let Some((root,jar))=crate::launch_root::authenticated_shelf_scope()else{return Ok(false);};
     if active(){return Err("nested shelf runtime".into());}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    let multi_app=crate::chiseled_bookshelf_app_carrier::multi_qa::multi_app_marker_scope(root)?;
+    #[cfg(not(feature="qa-chiseled-bookshelf-multi-app"))]
+    if root.join("qa-shelf-multi-app-root.txt").symlink_metadata().is_ok()||root.join("mundos/qa-estante/qa-shelf-multi-app-world.txt").symlink_metadata().is_ok(){return Err("multi shelf room requires dedicated feature".into());}
     #[cfg(feature="qa-recovery-compass-runtime")]
     if crate::recovery_qa::active(){return Err("shelf/recovery scopes conflict".into());}
     let reg=BlockRegistry::new();let items=ItemRegistry::new();
@@ -74,7 +83,7 @@ pub fn initialize_runtime()->Result<bool,String>{
         if !data.models.has_model(BlockId(raw)){return Err("missing shelf model".into());}
     }
     let craft_ready=catalog.item_quads().is_some()&&pack.inventory_model_sprite(ITEM_NAME).is_some()&&data.tag_contains_item("minecraft:planks",ITEM_PLANKS)&&data.tag_contains_item("minecraft:wooden_slabs",ITEM_WOOD_SLAB);
-    let scope=Runtime{root:root.to_path_buf(),catalog,pack,data,craft_ready};
+    let scope=Runtime{root:root.to_path_buf(),catalog,pack,data,craft_ready,#[cfg(feature="qa-chiseled-bookshelf-multi-app")] multi_app};
     RUNTIME.set(scope).map_err(|_|"shelf runtime already installed".to_string())?;
     crate::diag::info(&format!("ESTANTE QA: modelos=256 camadas={extra} minimo={base} limite=2048; somente sala L assinada"));
     Ok(true)

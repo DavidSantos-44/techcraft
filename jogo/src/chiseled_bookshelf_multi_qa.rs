@@ -14,9 +14,9 @@ fn pos(k:Key)->IVec3{IVec3::new(k.0,k.1,k.2)}
 fn valid_pos(p:IVec3)->bool{(0..WORLD_HEIGHT).contains(&p.y)&&(-1_048_576..=1_048_576).contains(&p.x)&&(-1_048_576..=1_048_576).contains(&p.z)}
 fn valid_state(s:&State,items:&ItemRegistry)->bool{s.facing<4&&s.shelf.slots().iter().flatten().all(|b|book(*b))&&Shelf::checked(*s.shelf.slots(),s.shelf.last_slot().map(|i|i as u8),items).is_some()}
 #[derive(Debug,Clone,Default,PartialEq,Eq)]
-struct Multi{rows:BTreeMap<Key,State>}
+pub(crate) struct Multi{rows:BTreeMap<Key,State>}
 impl Multi{
-    fn valid(&self,w:&World,items:&ItemRegistry)->bool{
+    pub(crate) fn valid(&self,w:&World,items:&ItemRegistry)->bool{
         w.seed==SEED&&w.dimension==Dimension::Overworld&&self.rows.len()<=CAP&&raw_count(w)==self.rows.len()
             &&self.rows.iter().all(|(&k,s)|valid_pos(pos(k))&&valid_state(s,items)&&w.get_block(pos(k))==s.id())
     }
@@ -32,7 +32,7 @@ impl Multi{
         if !self.valid(w,items)||self.rows.get(&key(p))?.shelf.slots().iter().any(Option::is_some){return None;}
         w.set_block_quiet(p,AIR);self.rows.remove(&key(p))
     }
-    fn edit(&mut self,w:&mut World,p:IVec3,index:usize,stack:&mut Option<ItemStack>,items:&ItemRegistry,insert:bool)->bool{
+    pub(crate) fn edit(&mut self,w:&mut World,p:IVec3,index:usize,stack:&mut Option<ItemStack>,items:&ItemRegistry,insert:bool)->bool{
         if !self.valid(w,items){return false;}
         let Some(mut next)=self.rows.get(&key(p)).cloned()else{return false;};
         let mut staged=*stack;
@@ -41,7 +41,11 @@ impl Multi{
         // All checks before changing the world, row or caller's stack.
         w.set_block_quiet(p,next.id());self.rows.insert(key(p),next);*stack=staged;true
     }
-    fn signal(&self,w:&World,p:IVec3)->Option<Option<u8>>{
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    pub(crate) fn get(&self,p:IVec3)->Option<&State>{self.rows.get(&key(p))}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+    pub(crate) fn len(&self)->usize{self.rows.len()}
+    pub(crate) fn signal(&self,w:&World,p:IVec3)->Option<Option<u8>>{
         let s=self.rows.get(&key(p))?;
         (w.seed==SEED&&w.dimension==Dimension::Overworld&&w.get_block(p)==s.id()).then(||s.shelf.comparator_after_interaction())
     }
@@ -222,7 +226,7 @@ mod lifecycle {
     // Carrier transaction AFTER caller admits target/ray/collision.
     // Only AIR and canonical plain item supported in this diagnostic. No
     // Creative, replaceable plants, component-bearing shelf or timing claim.
-    fn place(m:&mut Multi,w:&mut World,p:IVec3,player_horizontal:u8,clicked_face:u8,surv:&mut SurvivalState,items:&ItemRegistry)->bool{
+    pub(super) fn place(m:&mut Multi,w:&mut World,p:IVec3,player_horizontal:u8,clicked_face:u8,surv:&mut SurvivalState,items:&ItemRegistry)->bool{
         let Some(facing)=facing(player_horizontal,clicked_face)else{return false;};
         if !runtime::craft_enabled()||surv.mode!=GameMode::Survival||!m.valid(w,items)||!valid_pos(p)||m.rows.len()>=CAP||m.rows.contains_key(&key(p))||w.get_block(p)!=AIR{return false;}
         let slot=surv.inventory.selected;let Some(s)=surv.inventory.slots.get(slot).copied().flatten()else{return false;};if !plain_shelf(s,items){return false;}
@@ -326,3 +330,107 @@ mod lifecycle {
 }
 #[cfg(feature="qa-chiseled-bookshelf-multi-lifecycle")]
 pub(crate) fn lifecycle_probe()->Result<(),String>{lifecycle::run()}
+
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+const APP_ROOT_MARKER:&[u8]=b"TECHCRAFT SHELF MULTI APP ROOT 1\n";
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+const APP_WORLD_MARKER:&[u8]=b"TECHCRAFT SHELF MULTI APP ROOM 1\n";
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+fn regular(p:&Path,dir:bool)->bool{
+    let Ok(m)=p.symlink_metadata()else{return false;};
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false;}}
+    !m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()}
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn multi_app_marker_scope(root:&Path)->Result<bool,String>{
+    let a=root.join("qa-shelf-multi-app-root.txt");let b=root.join("mundos/qa-estante/qa-shelf-multi-app-world.txt");
+    if a.symlink_metadata().is_err()&&b.symlink_metadata().is_err(){return Ok(false);}
+    if !regular(&a,false)||!regular(&b,false)||std::fs::read(&a).ok().as_deref()!=Some(APP_ROOT_MARKER)||std::fs::read(&b).ok().as_deref()!=Some(APP_WORLD_MARKER){return Err("invalid/partial multi shelf App markers".into());}Ok(true)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn multi_app_matches(root:&Path,path:&Path)->bool{matches(root,path)&&multi_app_marker_scope(root).is_ok_and(|x|x)}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn open_multi_signed(root:&Path,path:&Path,items:&ItemRegistry)->Result<SaveGame,String>{
+    if !multi_app_matches(root,path){return Err("unsigned multi shelf App room".into());}
+    let bytes=std::fs::read(path).map_err(|e|e.to_string())?;let(mut game,m)=decode_multi(&bytes,items).ok_or("invalid CSQ2 App snapshot")?;
+    if game.world.qa_shelf.is_some(){return Err("mixed CSQ1/CSQ2 claim".into());}game.world.qa_shelves_multi=Some(m);Ok(game)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn persist_multi_signed(root:&Path,path:&Path,inner:&[u8],m:&Multi,items:&ItemRegistry)->Result<(),String>{
+    if !multi_app_matches(root,path){return Err("unsigned multi shelf App room".into());}
+    let bytes=envelope(inner,m,items).ok_or("invalid CSQ2 App rows")?;commit_bytes_fixture(path,&bytes,items)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) const APP_POINTS:[IVec3;4]=[IVec3::new(5,150,5),IVec3::new(14,150,5),IVec3::new(5,150,14),IVec3::new(14,150,14)];
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) const APP_PLACE_POINTS:[IVec3;4]=[IVec3::new(5,150,9),IVec3::new(14,150,9),IVec3::new(9,150,5),IVec3::new(9,150,14)];
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) const APP_TABLE:IVec3=IVec3::new(10,150,10);
+/// Official Java horizontal ordering: sector index S,W,N,E. Shelf rows
+/// are N,E,S,W; the TechCraft camera starts North and increases toward West.
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn java_horizontal(yaw:f64)->Option<u8>{if !yaw.is_finite(){return None;}let sector=((yaw.rem_euclid(360.)/90.+0.5).floor()as usize)&3;Some([2,3,0,1][sector])}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn techcraft_horizontal(yaw_rad:f32)->Option<u8>{java_horizontal(180.-f64::from(yaw_rad).to_degrees())}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn place_admitted_app(m:&mut Multi,w:&mut World,p:IVec3,player_facing:u8,surv:&mut crate::survival::SurvivalState,items:&ItemRegistry)->bool{
+    // Caller has already admitted an actual top-face ray and collision-free
+    // designated AIR cell. Java does not use clicked face for facing.
+    lifecycle::place(m,w,p,player_facing,1,surv,items)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn front(f:u8)->Option<IVec3>{match f{0=>Some(IVec3::new(0,0,-1)),1=>Some(IVec3::new(1,0,0)),2=>Some(IVec3::new(0,0,1)),3=>Some(IVec3::new(-1,0,0)),_=>None}}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn comparator_at(f:u8)->(IVec3,u8){comparator_behind(APP_POINTS[f as usize],f)}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn comparator_behind(p:IVec3,f:u8)->(IVec3,u8){let n=front(f).unwrap();let d=IVec3::new(-n.x,0,-n.z);let facing=[1,3,0,2][f as usize];(p+d,facing)}
+/// Java1.21.1 fact audit: front-face only; N=1-x,S=x,W=z,E=1-z;
+/// float thresholds .375 and .6875 (equal goes next col); top y>=.5.
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn slot_at_hit(f:u8,normal:IVec3,local:Vec3)->Option<usize>{
+    if front(f)!=Some(normal)||![local.x,local.y,local.z].iter().all(|v|v.is_finite()){return None;}
+    let u=match f{0=>1.-local.x,1=>1.-local.z,2=>local.x,3=>local.z,_=>return None};
+    let col=if u<0.375{0}else if u<0.6875{1}else{2};let row=if local.y>=0.5{0}else{1};Some(row*3+col)
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn stage_multi_scene(root:&Path)->Result<std::path::PathBuf,String>{
+    use crate::{shell::{WorldEntry,write_world_meta},save::{self,PlayerSave},survival::SurvivalState,block::{comparator_block,GLOWSTONE}};
+    if crate::chiseled_bookshelf_runtime::active()||!root.is_absolute()||root.file_name().and_then(|n|n.to_str())!=Some("qa-estante-entalhada")
+        ||!regular(root,true)||!regular(&root.join("mundos"),true)||!regular(&root.join("atualizador.txt"),false)||!regular(&root.join("techcraft-geral-root.txt"),false)
+        ||std::fs::read_to_string(root.join("atualizador.txt")).ok().is_none_or(|s|s.trim()!="off")
+        ||std::fs::read_to_string(root.join("techcraft-geral-root.txt")).ok().is_none_or(|s|!s.lines().any(|l|l=="mode=L")){
+        return Err("invalid fresh multi shelf stage root".into());}
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    if std::fs::read_dir(root.join("mundos")).map_err(|e|e.to_string())?.next().is_some(){return Err("multi stage never overwrites a world".into());}
+    let dir=root.join("mundos/qa-estante");let base_marker=root.join("qa-estante-root.txt");let extra_marker=root.join("qa-shelf-multi-app-root.txt");
+    if base_marker.symlink_metadata().is_ok()||extra_marker.symlink_metadata().is_ok(){return Err("multi markers already exist".into());}
+    std::fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    struct Cleanup{dir:std::path::PathBuf,markers:Vec<std::path::PathBuf>,armed:bool}
+    impl Drop for Cleanup{fn drop(&mut self){if self.armed{let _=std::fs::remove_dir_all(&self.dir);for p in &self.markers{let _=std::fs::remove_file(p);}}}}
+    let mut cleanup=Cleanup{dir:dir.clone(),markers:Vec::new(),armed:true};use std::io::Write;
+    for (path,bytes) in [(base_marker.as_path(),ROOT_MARKER),(extra_marker.as_path(),APP_ROOT_MARKER)]{
+        let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(path).map_err(|e|e.to_string())?;cleanup.markers.push(path.to_path_buf());f.write_all(bytes).map_err(|e|e.to_string())?;f.sync_all().map_err(|e|e.to_string())?;
+    }
+    for (name,bytes) in [("qa-estante-world.txt",WORLD_MARKER),("qa-shelf-multi-app-world.txt",APP_WORLD_MARKER)]{
+        let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(dir.join(name)).map_err(|e|e.to_string())?;f.write_all(bytes).map_err(|e|e.to_string())?;f.sync_all().map_err(|e|e.to_string())?;
+    }
+    let mut w=World::new(SEED);for x in 0..=20{for z in 0..=20{for y in 149..=155{
+        let id=if y==149{if x%5==0&&z%5==0{GLOWSTONE}else{STONE}}else{AIR};w.set_block_quiet(IVec3::new(x,y,z),id);
+    }}}
+    let items=ItemRegistry::new();let mut m=Multi::default();for f in 0..4u8{
+        if !m.attach_empty_fixture(&mut w,APP_POINTS[f as usize],f,&items){return Err("multi fixture state refused".into());}
+        let (p,dir)=comparator_at(f);w.set_block_quiet(p,comparator_block(dir,false,0));
+    }
+    w.set_block_quiet(APP_TABLE,crate::block::CRAFTING_TABLE);
+    for (i,p) in APP_PLACE_POINTS.into_iter().enumerate(){let(c,f)=comparator_behind(p,((i+2)%4)as u8);w.set_block_quiet(c,comparator_block(f,false,0));}
+    let mut surv=SurvivalState::new();surv.mode=GameMode::Survival;
+    surv.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_PLANKS,24));surv.inventory.slots[6]=Some(ItemStack::new(&items,crate::item::ITEM_WOOD_SLAB,12));
+    surv.inventory.slots[0]=Some(ItemStack{name:ItemName::new("livro QA multi"),..ItemStack::new(&items,ITEM_BOOK,20)});
+    let mut ench=EnchantSet::new();ench.set(crate::enchant::Enchantment::Sharpness,3);
+    for i in 1..=4{surv.inventory.slots[i]=Some(ItemStack{name:ItemName::new("encanto QA multi"),enchants:ench,..ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1)});}
+    let spawn=Vec3::new(9.5,150.,9.5);let p=PlayerSave::new(spawn,0.,0.,spawn,surv);
+    let inner=save::game_to_bytes(&w,Some(&p),&Default::default());let path=dir.join("mundo.dvxl");persist_multi_signed(&root,&path,&inner,&m,&items)?;
+    let entry=WorldEntry{name:"QA Estantes 4 faces".into(),slug:"qa-estante".into(),dir:dir.clone(),save_path:path.clone(),seed:Some(SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};
+    write_world_meta(&entry).map_err(|e|e.to_string())?;std::fs::write(dir.join("LEIA-TESTE.txt"),b"Quatro estantes, cada uma orientada para um lado. Insira/remova livros pelas seis cavidades, veja comparadores, salve/reabra. Fabrique 4 estantes (24 tabuas e 12 lajes); coloque no piso junto aos comparadores das celulas X5 Z9, X14 Z9, X9 Z5, X9 Z14. Nao quebra nesta etapa.\n").map_err(|e|e.to_string())?;
+    cleanup.armed=false;Ok(path)
+}
