@@ -8,7 +8,7 @@ permissions:
 env:
   TEXTURAS_MINECRAFT: 'off'
   DADOS_MINECRAFT: 'off'
-  REGISTRY_FEATURES: 'render,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
+  REGISTRY_FEATURES: 'render,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime'
 jobs:
   conduit:
     strategy:
