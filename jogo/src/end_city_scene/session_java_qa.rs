@@ -7,6 +7,7 @@ use crate::{dimension::Dimension,world::World,endgame::EndgameState,end_city_reg
 use std::{sync::{Arc,Mutex,mpsc::{channel,Sender,Receiver}},collections::BTreeSet,thread::JoinHandle};
 mod ledger;
 mod archive;
+mod gateway;
 use ledger::Ledger;
 const IN_FLIGHT:usize=16;
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
@@ -19,6 +20,7 @@ struct Session{
     base:u64,
     source:[u8;32],
     ledger:Mutex<Ledger>,
+    gateways:Mutex<gateway::Book>,
 }
 struct Prepared{
     identity:Arc<()>,chunk:Chunk,owner:Option<Arc<EndCityWorkerPlan>>,
@@ -28,7 +30,7 @@ impl Session{
         let source=archive::catalog_identity(placement,&catalog);
         Some(Self{resolver:Arc::new(Resolver::new_java(base,placement,catalog,128)?),
             profile:Arc::new(EndCityWorkerPlan::java_terrain_qa(base)),
-            identity:Arc::new(()),seed:Dimension::Final.seed_for(base),base,source,ledger:Mutex::new(Ledger::default())})
+            identity:Arc::new(()),seed:Dimension::Final.seed_for(base),base,source,ledger:Mutex::new(Ledger::default()),gateways:Mutex::new(gateway::Book::default())})
     }
     fn validate(&self,world:&World)->Result<(),Error>{
         if world.dimension!=Dimension::Final||world.seed!=self.seed||!world.matches_end_city_plan(&self.profile){return Err(Error::WrongWorld);}
@@ -72,6 +74,12 @@ impl Session{
         if !world.insert_generated_chunk(p.chunk){return Ok(false);}
         if let Some(owner)=p.owner{owner.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;}
         Ok(true)
+    }
+    fn snapshot_gateways(&self)->Vec<u8>{self.gateways.lock().unwrap().encode(self.base)}
+    fn restore_gateways(&self,bytes:&[u8])->Result<(),Error>{
+        let decoded=gateway::Book::decode(self.base,bytes).ok_or(Error::ForeignSession)?;
+        let mut state=self.gateways.lock().unwrap();if !state.is_empty(){return Err(Error::ForeignSession);}
+        *state=decoded;Ok(())
     }
     fn snapshot_ledger(&self,world:&World,end:&mut EndgameState)->Result<Vec<u8>,Error>{
         self.validate(world)?;let mut ledger=self.ledger.lock().unwrap();ledger.capture(world,end)?;Ok(ledger.encode())
@@ -172,7 +180,7 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     assert_eq!(world.item_frames().len(),1);assert_eq!(world.ship_treasures().len(),chests_expected);assert_eq!(end.shulkers.guards.len(),sentries_expected);
     if expect_capacity{assert!(sentries_expected>crate::shulker::CAP);}
     let killed=end.shulkers.records().next().map(|r|r.marker);if let Some(guard)=end.shulkers.guards.first_mut(){assert!(guard.hurt(1000.0,false));assert_eq!(guard.health,0.0);}
-    let ledger_bytes=session.snapshot_ledger(&world,&mut end).unwrap();
+    let ledger_bytes=session.snapshot_ledger(&world,&mut end).unwrap();let gateway_bytes=session.snapshot_gateways();
     let mut forged=ledger_bytes.clone();
     forged[0]^=1;assert!(Ledger::decode(&forged).is_none());
     if killed.is_some(){
@@ -202,12 +210,12 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     let root=std::env::temp_dir().join(format!("techcraft-ejw-stream-{}-{stamp}",std::process::id()));
     struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     std::fs::create_dir(&root).unwrap();let _cleanup=Cleanup(root.clone());let dir=root.join("disposable");
-    let mut disk=archive::Archive::create(&dir,Arc::clone(&session),&inner,&ledger_bytes).unwrap();
+    let mut disk=archive::Archive::create(&dir,Arc::clone(&session),&inner,&ledger_bytes,&gateway_bytes).unwrap();
     let (mut stale,mut game)=archive::Archive::open(&dir,Arc::clone(&next)).unwrap();
     let original=std::fs::read(dir.join("end-java.ejw")).unwrap();assert!(game_from_bytes(&original).is_err());
     if killed.is_some(){
         let empty=Ledger::default().encode();
-        assert_eq!(disk.save(&inner,&empty),Err(archive::ArchiveError::LostHistory));
+        assert_eq!(disk.save(&inner,&empty,&gateway_bytes),Err(archive::ArchiveError::LostHistory));
         assert_eq!(std::fs::read(dir.join("end-java.ejw")).unwrap(),original);
         let mut resurrect=ledger_bytes.clone();
         let marker=killed.unwrap();
@@ -216,7 +224,7 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
             if (v(0),v(4),v(8))==(marker.x,marker.y,marker.z){raw[14..18].copy_from_slice(&1.0f32.to_le_bytes());}
         }
         let n=resurrect.len()-4;let crc=crate::texpack::crc32(&resurrect[..n]);resurrect[n..].copy_from_slice(&crc.to_le_bytes());
-        assert_eq!(disk.save(&inner,&resurrect),Err(archive::ArchiveError::LostHistory));
+        assert_eq!(disk.save(&inner,&resurrect,&gateway_bytes),Err(archive::ArchiveError::LostHistory));
         assert_eq!(std::fs::read(dir.join("end-java.ejw")).unwrap(),original);
     }
     // Old generation answers cannot enter a fresh session, even with same seed.
@@ -255,8 +263,8 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     let extras2=SaveExtras{furnaces:&f,chests:&game.chests,button_timers:&t,enchanting:&e,anvils:&a,
         tech:None,village:None,endgame:Some(&end2),structures:None,brewing:None,wither:None,beacons:None};
     let inner2=game_to_bytes_dimensions(base,&game.world,None,&extras2,&[]);
-    disk.save(&inner2,&ledger2).unwrap();
-    assert_eq!(stale.save(&inner,&ledger_bytes),Err(archive::ArchiveError::Stale));
+    disk.save(&inner2,&ledger2,&gateway_bytes).unwrap();
+    assert_eq!(stale.save(&inner,&ledger_bytes,&gateway_bytes),Err(archive::ArchiveError::Stale));
     let third=Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
     let (_,mut again)=archive::Archive::open(&dir,Arc::clone(&third)).unwrap();
     for &pos in &at{third.ensure(&mut again.world,&mut again.endgame,pos).unwrap();}

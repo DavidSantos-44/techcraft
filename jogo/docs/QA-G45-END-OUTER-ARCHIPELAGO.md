@@ -263,3 +263,19 @@ BlockPos cursor, so a successful scan returns the maximum corner, then
 the following tallest-block search resolves the actual surface. The
 numeric test preserves that behavior rather than substituting a guessed
 nearest immutable point. No reference classes or external assets included.
+
+### Native gateway transaction and persisted paired routes
+Issue two inner gateways in the official shuffled order before either
+is used, then establish outer links in reverse order using real procedural
+chunks. The exact 45-cell cavity is prepared as a transaction; a stale
+edit refuses every write. Outer Y is unshifted Java, while the protected
+central arena retains its +96 compatibility offset and safe central
+return fallback when there is no usable floor on the legacy ring.
+The real native fallback fixture base 0/index 0 resolves an empty ray
+and places exactly 451 island cells, matching the numeric feature.
+EJW2 extends the isolated EJW1 archive with canonical EGB1 paired-route
+state: issued/unlinked slots, persistent links, CRC, seed, ordered index,
+edited gateway center validation and history preservation. Two reopens
+recover links without rebuilding them, including the 451-cell island.
+Same behavior locally with synthetic and local authorized catalog; no
+ordinary App/portal key hook or public preview yet.

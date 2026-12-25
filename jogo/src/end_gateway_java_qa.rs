@@ -3,7 +3,7 @@
 use crate::{chunk::ChunkPos,math::IVec3,end_city_region_qa::Java48};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Cell{Air,EndStone,Bedrock,OtherFull,NonFull}
-impl Cell{fn full(self)->bool{matches!(self,Self::EndStone|Self::Bedrock|Self::OtherFull)}}
+impl Cell{pub(crate) fn full(self)->bool{matches!(self,Self::EndStone|Self::Bedrock|Self::OtherFull)}}
 pub(crate) fn order(base:u64)->[u8;20]{
     let mut rng=Java48::new(base);let mut out=std::array::from_fn(|i|i as u8);
     for n in (2..=20).rev(){let i=rng.bounded(n as u32).unwrap()as usize;out.swap(n-1,i);}
