@@ -9109,12 +9109,15 @@ impl App {
         (layout,pack)
     }
 
+    fn brewing_bottle_mask(state:&BrewingStandState)->u8{
+        // Java 1.21.1: somente HAS_BOTTLE_0/1/2 é BlockState.
+        // Carga, combustível, ingrediente e conteúdo são BlockEntity.
+        state.bottles.iter().enumerate()
+            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i))
+    }
+
     fn brewing_observer_mask(&self,pos:IVec3)->u8{
-        // Estado observado do suporte: HAS_BOTTLE_0/1/2 (bits 0-2) e
-        // FUEL 0-20 (bits 3-7). Ingrediente/combustível no slot e a
-        // troca do conteúdo de um frasco ocupado não mudam o estado.
-        self.brewing.get(&pos).map_or(0,|b|(b.fuel_charges.min(20)<<3)|b.bottles.iter().enumerate()
-            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i)))
+        self.brewing.get(&pos).map_or(0,Self::brewing_bottle_mask)
     }
     fn notify_brewing_observer_mask(&mut self,pos:IVec3,before:u8){
         let after=self.brewing_observer_mask(pos);
@@ -11990,11 +11993,9 @@ impl App {
         let mut brewed = 0;
         let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
         for (pos,state) in self.brewing.iter_mut() {
-            let before=(state.fuel_charges.min(20)<<3)|state.bottles.iter().enumerate()
-                .fold(0u8,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i));
+            let before=Self::brewing_bottle_mask(state);
             if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
-            let after=(state.fuel_charges.min(20)<<3)|state.bottles.iter().enumerate()
-                .fold(0u8,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i));
+            let after=Self::brewing_bottle_mask(state);
             if before!=after{brewing_state_changes.push((*pos,before,after));}
         }
         for (pos,before,after) in brewing_state_changes {

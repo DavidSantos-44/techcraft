@@ -1519,10 +1519,10 @@ impl World {
         }
     }
 
-    /// HAS_BOTTLE_0/1/2 e FUEL são estados do suporte vanilla. A
-    /// troca de inventário permanece separada da atualização do bloco.
+    /// Apenas HAS_BOTTLE_0/1/2 são estados do bloco do suporte.
+    /// A carga de combustível e o inventário pertencem ao BlockEntity.
     pub(crate) fn note_observer_brewing(&mut self,p:IVec3,before:u8,after:u8){
-        if before==after||self.get_block(p)!=crate::block::BREWING_STAND{return;}
+        if (before&0b111)==(after&0b111)||self.get_block(p)!=crate::block::BREWING_STAND{return;}
         // Mudança de estado imediata, como qualquer outra: o
         // observador agenda na hora (2 ticks), sem esperar o flush
         // do próximo tick de redstone. Ida/volta com pulso pendente
