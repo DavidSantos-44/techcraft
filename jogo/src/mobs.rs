@@ -840,6 +840,10 @@ pub enum MobState {
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
+    // Explicit transient origin only while a GQA1 body is borrowed by the
+    // existing App mob step; never inferred from ID or sent to DVXL.
+    #[cfg(feature="qa-golem-created-live")]
+    pub(crate) golem_live_origin:Option<crate::golem_creation_plan::Origin>,
     /// Identidade estável (aldeão/golem têm ID determinístico da vila;
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
@@ -1009,6 +1013,8 @@ impl Mob {
         Self {
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
+            #[cfg(feature="qa-golem-created-live")]
+            golem_live_origin:None,
             id: (seed & !(1 << 63)) | 1,
             kind,
             pos,
@@ -4648,10 +4654,15 @@ fn update_mobs_full_impl(
     let is_day = sun_elevation > 0.02;
     // Retrato do passo para IA que olha os outros (fuga, golem, zumbi):
     // posições/ids copiados antes do retain_mut, sem varrer o mundo.
-    let hostiles: Vec<(u64, Vec3)> = mobs
+    let hostiles: Vec<_> = mobs
         .iter()
         .filter(|m| m.def().hostile || (m.def().neutral && m.aggro_timer > 0.0))
-        .map(|m| (m.id, m.pos))
+        .map(|m|{
+            #[cfg(feature="qa-golem-created-live")]
+            { (m.id,m.pos,m.kind) }
+            #[cfg(not(feature="qa-golem-created-live"))]
+            { (m.id,m.pos) }
+        })
         .collect();
     let vex_alive = mobs.iter().filter(|m| m.kind == MobKind::Vex && m.health > 0.0).count();
     // Retrato p/ a fauna infernal (zoglin ataca tudo, piglin
@@ -5159,8 +5170,15 @@ fn update_mobs_full_impl(
         // Hostil mais perto (para fuga do aldeão e caça do golem).
         let nearest_hostile = hostiles
             .iter()
-            .filter(|(id, _)| *id != mob.id)
-            .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
+            .filter(|h| {
+                #[cfg(feature="qa-golem-created-live")]
+                if let Some(origin)=mob.golem_live_origin{
+                    use crate::golem_creation_plan::{self,TargetGate,TargetType};
+                    if h.2==MobKind::Creeper&&golem_creation_plan::target_gate(origin,TargetType::Creeper)==TargetGate::Excluded{return false;}
+                }
+                h.0 != mob.id
+            })
+            .map(|h| (h.0,h.1,(h.1-mob.pos).length()))
             .min_by(|a, b| a.2.total_cmp(&b.2));
 
         let mut wish = Vec3::ZERO;
@@ -6023,8 +6041,17 @@ fn update_mobs_full_impl(
             mob.vel.y = 5.2;
         }
 
-        // Golpe no jogador com cooldown.
-        if (def.hostile || mob.aggro_timer > 0.0)
+        // Golpe no jogador com cooldown. A positive PlayerCreated
+        // origin excludes every player even if an unrelated path has
+        // set a nonzero anger timer. Ordinary golems keep base rules.
+        #[cfg(feature="qa-golem-created-live")]
+        let player_origin_excluded=mob.golem_live_origin.is_some_and(|origin|{
+            use crate::golem_creation_plan::{self,TargetGate,TargetType};
+            golem_creation_plan::target_gate(origin,TargetType::Player)==TargetGate::Excluded
+        });
+        #[cfg(not(feature="qa-golem-created-live"))]
+        let player_origin_excluded=false;
+        if !player_origin_excluded && (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
             && !matches!(mob.kind, MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Creeper | MobKind::Wolf | MobKind::Witch | MobKind::Pillager | MobKind::Evoker | MobKind::Vex)
             && if mob.kind.is_slime(){

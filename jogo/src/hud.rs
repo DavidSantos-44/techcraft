@@ -6333,25 +6333,25 @@ pub fn build_anvil_ui(
     v
 }
 
-#[cfg(all(test,feature="qa-grindstone-app"))]
+#[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 #[derive(Clone,Debug,PartialEq)]
 pub(crate) struct GrindstoneLayout{pub inventory:[Rect;36],pub inputs:[Rect;2],pub output:Rect,pub panel:Rect}
-#[cfg(all(test,feature="qa-grindstone-app"))]
+#[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum GrindstoneHit{Inventory(usize),Input(usize),Output}
-#[cfg(all(test,feature="qa-grindstone-app"))]
+#[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 pub(crate) fn java_grindstone_layout(width:u32,height:u32)->GrindstoneLayout{
     let inv=java_inventory_layout(width,height);let p=inv.panel;
     GrindstoneLayout{inventory:inv.inventory,panel:p,inputs:[java_panel_rect(p,49.,19.,16.,16.),java_panel_rect(p,49.,40.,16.,16.)],
         output:java_panel_rect(p,129.,34.,16.,16.)}
 }
-#[cfg(all(test,feature="qa-grindstone-app"))]
+#[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 pub(crate) fn grindstone_hit(layout:&GrindstoneLayout,mouse:(f32,f32))->Option<GrindstoneHit>{
     if inside_rect(&layout.output,mouse){return Some(GrindstoneHit::Output);}
     if let Some(i)=layout.inputs.iter().position(|r|inside_rect(r,mouse)){return Some(GrindstoneHit::Input(i));}
     layout.inventory.iter().position(|r|inside_rect(r,mouse)).map(GrindstoneHit::Inventory)
 }
-#[cfg(all(test,feature="qa-grindstone-app"))]
+#[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 pub(crate) fn build_grindstone_ui(aspect:f32,layout:&GrindstoneLayout,inventory:&[SlotView;36],inputs:[SlotView;2],output:SlotView,
     cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>)->Vec<HudVertex>{
     let mut v=Vec::with_capacity(4096);let p=layout.panel;push_screen_veil(&mut v);

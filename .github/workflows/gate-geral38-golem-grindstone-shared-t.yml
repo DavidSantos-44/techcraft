@@ -1,0 +1,70 @@
+name: G38 common signed T — Golem and Grindstone
+on:
+  push:
+    branches: ['dot/qa-geral38-golem-grindstone-shared-t']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  exact:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Full R1 features plus both independent rooms, one executable
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'Perfil R1 ausente'}
+          $features=($line -replace '^  FEATURES: ','')+',qa-golem-created-repair,qa-grindstone-runtime'
+          cargo +stable build --locked --features $features --bin jogo-voxel-david --example dot_qa_golem_creation --example dot_qa_golem_repair --example qa_grindstone_scene
+          if($LASTEXITCODE -ne 0){throw 'Shared T actual runtime'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $out=@(python ../qa-trabalho/integracao/golem_grindstone_g38_process.py --exe "target/debug/jogo-voxel-david$ext" --creation-stage "target/debug/examples/dot_qa_golem_creation$ext" --repair-stage "target/debug/examples/dot_qa_golem_repair$ext" --grind-stage "target/debug/examples/qa_grindstone_scene$ext" --source $env:GITHUB_SHA)
+          $status=$LASTEXITCODE;$out|Write-Output
+          if($status -ne 0 -or -not($out -cmatch 'G38_SHARED_T_PROCESS_OK two_rooms=1 same_app_switch=1 native_reopens=2 capability_independent=2 normal_off=2 standalone_off=2 tamper_refused=2 no_probe_stage=1 repeated_stage_refused=1 old_neighbors_unchanged=1 repair_unchanged=1 existing_repair_unchanged=1')){throw 'Shared T process gate'}
+          if($IsWindows -and -not($out -cmatch 'G38_SHARED_PS_BINDER_OK')){throw 'Shared T launcher helper gate'}
+      - name: Combined unit and actual App regression suite
+        run: |
+          # Historical unrelated OGG fixture is absent from source checkout;
+          # only the unit profile omits audio-dependent test compilation.
+          # The full audio-enabled executable above remains mandatory.
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=(($line -replace '^  FEATURES: ','') -split ',' | Where-Object {$_ -cne 'experimental-jukebox-audio'}) -join ','
+          $features+=',qa-golem-created-repair,qa-grindstone-runtime'
+          foreach($case in @('golem_','grindstone')){
+            $out=@(cargo +stable test --locked --features $features --lib $case -- --nocapture --test-threads=1)
+            $status=$LASTEXITCODE;$out|Write-Output
+            if($status -ne 0 -or -not($out -cmatch 'test result: ok')){throw "Combined contract $case"}
+            if($case -ceq 'golem_' -and -not($out -cmatch 'GOLEM_CREATED_LIVE_APP_OK')){throw 'Golem witness missing'}
+            if($case -ceq 'grindstone' -and -not($out -cmatch 'GRINDSTONE_APP_OK')){throw 'Grindstone witness missing'}
+          }
+      - name: Ordinary feature profile unchanged
+        run: |
+          $line=Get-Content ../.github/workflows/reconstruir-geral37.yml | Where-Object {$_ -match '^  FEATURES: '}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo +stable check --locked --features $features --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'Ordinary G38 profile check'}
