@@ -12,8 +12,9 @@ aceite visual e medição técnica. Não é uma declaração de jogo completo.
 - PR #163 lobo (Astra) e PR #164 Enderman (Astra): aprovação visual expressa de
   David em 25/12 às 13:21 BRT. Base antiga G25; portou-se o trabalho para a
   base G46, não se substituiu a renderização e o save posteriores.
-- Geral 48 do End: enviada separadamente após a reprovação da distribuição
-  da G47. Não faz parte desta base até aceite visual. Coro G49 ainda técnico.
+- Geral 48 do End: enviada após reprovação da G47, novamente reprovada
+  por David às 13:41. R2 separada em validação; não faz parte desta base.
+  Coro G49 ainda técnico.
 
 ## Perfil de uso
 `cargo build --locked --release --no-default-features --features main-consolidada`
@@ -58,3 +59,32 @@ biblioteca/testes de núcleo.
 
 A lista final da main e os itens faltantes serão confirmados contra o hash
 publicado e resultados dos testes, não inferidos de uma branch local.
+
+A correção da bancada de modelos passou a validar a camada realmente
+registrada e o pixel procedural visível, além de proporções das duas
+orelhas de camelo/raposa; o mapeamento de áudio cobre os 12 novos mobs
+e os eventos condicionais de comerciantes. O arquivo OGG de teste de
+decodificação consiste apenas em dois sinais fixos de calibração
+originais, 61,25 s, 8 kHz estéreo, não é música de jogo nem integra
+pacotes.
+
+## Fila restante por sistema (jogo-base offline)
+
+| Frente | Ainda falta / limite atual |
+|---|---|
+| End | G47/G48 rejeitadas na tela: distribuição, percepção de vazios, cidades/navios e geração integrada. G48 R2 isolada, névoa/densidade medidas sem assumir aceite; coro G49 ainda sem registro e ciclo normal. Preservar dragão, élitros, shulker e moldura já aprovados. |
+| Overworld | Auditoria de cavernas profundas em ardósia, aquíferos, copas de acácia e suporte de árvores na neve em múltiplas seeds; distribuição/variantes de biomas, geografia e estrutura não equivalem a uma reprodução integral do Java. |
+| Nether | Geração/loot/registros de fortalezas, bastião, biomas e fauna infernal; completar e validar variantes naturais, portais e progressão cruzada sem recompensas duplicadas. |
+| Estruturas / vilas | Mansão/saqueadores/invasão, monumento/guardião e condutor, masmorras/geradores, aldeia zumbi e comerciante: completar comportamento, geração normal quando ainda em QA, loot/profissões, trajetos e estrutura específica. |
+| Fauna | Promover morcego, endermite, trela de lhama e novos fluxos aprovados à geração/estado nativo comum com identidade e save corretos. Cobrir papagaio, jaguatirica, burro/mula, cavalos esqueleto/zumbi e outras variantes que ainda não foram portadas; evitar duplicar gato/cavalo já existentes. |
+| Arte | Modelos e animações dos demais mobs, variantes de lobo sobre o modelo aprovado sem perder peles, retratos/itens raros, partículas, iluminação e ambience. Texturas locais já aprovadas não serão substituídas por aproximações genéricas. Sem assets de terceiros incluídos. |
+| Armazenamento e estações | Port normal dos fluxos privados aprovados (compoteira/funis, estante, cortador, rebolo, bússola, golem, menu comerciante), compatibilidade de inventários e save, ação completa por redstone e continuidade em chunks não carregados. |
+| Navegação | Bússola de recuperação aprovada na sala assinada: registrar receita, alvo de morte e fragmentos de eco no mundo normal. Mapa/cartografia real e persistência do map ID/raster, sem mapa de fortaleza inventado. |
+| Combate e progressão | Camadas de efeitos/encantamentos, encantamentos de tridente e de pesca, componentes e desgaste, fluxo de XP, livro de receitas, avanços, bosses, relight, redes de redstone e interações com recipientes: completar cobertura, sem tratar testes técnicos como aprovação visual. |
+| Performance | Validar 180 FPS e frame times no Acer em cenas comparáveis, mesma resolução, seed, rota, raio 6 e Bonito. Otimizar streaming, meshing, relight, culling, desenho de entidades e alocação sem redução de qualidade. O comparador executado pelo David não forneceu números confirmados. |
+| Modularidade e expansão | Estabilizar primeiro o jogo-base; sistemas tech e modlist de expansão ficam numa etapa posterior. Nenhum multiplayer, rede de jogo ou servidor será desenvolvido. |
+
+“Falta” aqui inclui tanto recursos ausentes quanto recursos existentes
+que ainda não têm integração normal, equivalência funcional completa
+ou aprovação visual. A lista evita declarar como pronto aquilo que
+funcionou apenas numa bancada. Não é uma porcentagem medida.

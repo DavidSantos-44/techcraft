@@ -269,6 +269,31 @@ fn decodifica_ogg_de_verdade_e_reamostra() {
     assert!(decode_ogg(&[], RATE).is_err());
 }
 
+// The catalog grew by twelve species after the initial 102-event
+// baseline, plus two trader/llama events in QA aldeia and four composter
+// events in its private profile. Explicit fixtures verify their mappings.
+fn later_sound_events()->Vec<(Sound,&'static str)>{
+    use jogo_voxel::audio::MobVoice as V;
+    let mut extra=vec![
+        (Sound::MobAmbient(V::Piglin),"entity.piglin.ambient"),
+        (Sound::MobAmbient(V::PiglinBrute),"entity.piglin_brute.ambient"),
+        (Sound::MobAmbient(V::Allay),"entity.allay.ambient"),
+        (Sound::MobAmbient(V::Axolotl),"entity.axolotl.idle"),
+        (Sound::MobAmbient(V::Goat),"entity.goat.ambient"),
+        (Sound::MobAmbient(V::Fox),"entity.fox.ambient"),
+        (Sound::MobAmbient(V::PolarBear),"entity.polar_bear.ambient"),
+        (Sound::MobAmbient(V::Panda),"entity.panda.ambient"),
+        (Sound::MobAmbient(V::Hoglin),"entity.hoglin.ambient"),
+        (Sound::MobAmbient(V::Zoglin),"entity.zoglin.ambient"),
+        (Sound::MobAmbient(V::Strider),"entity.strider.ambient"),
+        (Sound::MobAmbient(V::Ravager),"entity.ravager.ambient"),
+    ];
+    #[cfg(feature="qa-aldeia")]
+    extra.extend([(Sound::WanderingTraderYes,"entity.wandering_trader.yes"),(Sound::LlamaSpit,"entity.llama.spit")]);
+    #[cfg(feature="qa-composter-feedback")]
+    extra.extend([(Sound::ComposterFill,"block.composter.fill"),(Sound::ComposterFillSuccess,"block.composter.fill_success"),(Sound::ComposterReady,"block.composter.ready"),(Sound::ComposterEmpty,"block.composter.empty")]);
+    extra
+}
 #[test]
 fn layout_pasta_sounds_variantes_e_cobertura() {
     let dir = TempDir::new("pasta");
@@ -282,7 +307,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra, folhas e arbusto (6); mais o clique legado
     // random/click = 13 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 102+jogo_voxel::note_block::Instrument::ALL.len());
+    assert_eq!(pack.events_total(), 102+jogo_voxel::note_block::Instrument::ALL.len()+later_sound_events().len());
     assert_eq!(pack.events_covered(), 13);
     for i in jogo_voxel::note_block::Instrument::ALL { assert!(pack.chosen_file(Sound::NoteBlock(i,12),0).is_none()); }
     assert!(!pack.has_rain());
@@ -921,14 +946,22 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         dir.write(&format!("sons/sounds/custom/lingering/{name}.ogg"),FIXTURE_OGG);
         entries.push_str(&format!(",\"{event}\":{{\"sounds\":[\"custom/lingering/{name}\"]}}"));
     }
+    let extra=later_sound_events();
+    for (n,(_,event)) in extra.iter().enumerate(){
+        dir.write(&format!("sons/sounds/fixture/extended_{n}.ogg"),FIXTURE_OGG);
+        entries.push_str(&format!(",\"{event}\":{{\"sounds\":[\"fixture/extended_{n}\"]}}"));
+    }
     dir.write("sons/sounds.json",format!(r#"{{"entity.armadillo.ambient":{{"sounds":["qa/armadillo"]}},{entries}}}"#).as_bytes());
     let mut pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
-    let expected=102+Instrument::ALL.len();
+    let expected=102+Instrument::ALL.len()+extra.len();
     assert_eq!(pack.events_covered(), pack.events_total());
     assert_eq!(pack.events_total(), expected);
     assert!(pack.has_rain());
     for (n,i) in Instrument::ALL.into_iter().enumerate(){
         assert_eq!(pack.chosen_file(Sound::NoteBlock(i,12),0),Some(format!("sounds/fixture/note_{n}.ogg")));
+    }
+    for (n,(sound,_)) in extra.into_iter().enumerate(){
+        assert_eq!(pack.chosen_file(sound,0),Some(format!("sounds/fixture/extended_{n}.ogg")));
     }
     let report = pack.procedural_report().join("\n");
     assert!(report.contains(&format!("todos os {expected} eventos")), "{report}");

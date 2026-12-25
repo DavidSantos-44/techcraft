@@ -536,10 +536,12 @@ fn escala_nearest_para_cima_e_media_para_baixo() {
 
 #[test]
 fn tabelas_de_mapeamento_sao_consistentes() {
-    // Closed extension: 76 paths introduced by Muse after G25. Neither
+    // Closed extension: 78 paths introduced by Muse after G25. Neither
     // arbitrary tiles in their ranges nor any other texture path is admitted.
-    let muse_appended: [(u16, &str);76] = [
+    let muse_appended: [(u16, &str);78] = [
         (tex::TILE_COBWEB, "block/cobweb"),
+        (tex::TILE_CONDUTOR_BASE, "block/conduit_base"),
+        (tex::TILE_CONDUTOR_NUCLEO, "entity/conduit/open_eye"),
         (tex::TILE_PALE_OAK_LOG_SIDE, "block/pale_oak_log"),
         (tex::TILE_PALE_OAK_LOG_TOP, "block/pale_oak_log_top"),
         (tex::TILE_PALE_OAK_LEAVES, "block/pale_oak_leaves"),
@@ -616,7 +618,7 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         (tex::TILE_TURTLE_POTION, "item/potion"),
         (tex::TILE_TURTLE_POTION_SPLASH, "item/splash_potion"),
     ];
-    assert_eq!(muse_appended.iter().map(|(tile,_)| tile).collect::<HashSet<_>>().len(),76);
+    assert_eq!(muse_appended.iter().map(|(tile,_)| tile).collect::<HashSet<_>>().len(),78);
     for (tile,path) in muse_appended {
         assert_eq!(TILE_SPECS.iter().filter(|spec| spec.tile==tile&&spec.paths==[path]).count(),1,"mapeamento Muse ausente/duplicado: {tile} {path}");
     }

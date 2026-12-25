@@ -11,7 +11,6 @@ use jogo_voxel::mob_model::{
 use jogo_voxel::mob_model::MobPart;
 use jogo_voxel::mobs::{mob_def, MobKind, MobState};
 use jogo_voxel::texture as tex;
-use jogo_voxel::texture::TILE_BASE_COUNT;
 use jogo_voxel::village::Profession;
 
 /// Winding: a normal geométrica dos cantos (cross dos dois
@@ -62,6 +61,13 @@ fn approx(a: f32, b: f32) -> bool {
 
 #[test]
 fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
+    // The original 323-layer base predates the monument and later mobs.
+    // Validate the actual static atlas, not the obsolete prefix length:
+    // every fallback part must address a resident, nontransparent sprite.
+    let atlas=tex::generate_atlas();
+    let layer=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    assert_eq!(atlas.len(),tex::atlas_layers()as usize*layer);
+    let mut invalid_bounds=Vec::new();
     for kind in ALL_MOBS {
         let parts = parts(kind);
         assert!(!parts.is_empty(), "{kind:?} sem partes");
@@ -72,8 +78,12 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
                 assert!((part.tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet tile");
                 assert!((part.front_tile as u32)<tex::ATLAS_LAYERS,"{kind:?} local sheet front");
             }else{
-                assert!((part.tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback tile");
-                assert!((part.front_tile as u32)<TILE_BASE_COUNT,"{kind:?} fallback front");
+                for tile in [part.tile,part.front_tile]{
+                    assert!((tile as u32)<tex::ATLAS_LAYERS,"{kind:?} fallback tile {tile} outside static atlas");
+                    let start=tile as usize*layer;
+                    assert!(atlas[start..start+layer].chunks_exact(4).any(|px|px[3]!=0),
+                        "{kind:?} fallback tile {tile} has no visible pixels");
+                }
             }
             for face in part_faces(part) {
                 for c in face.corners {
@@ -94,14 +104,29 @@ fn todos_os_mobs_tem_modelo_sao_e_tiles_validos() {
             // collision height remain independent of that render scale.
             assert!((model_bounds(&body).1.y-34.0/16.0*0.9375).abs()<0.005);
             assert!((max.y-2.56).abs()<0.025,"witch hat height {}",max.y);
-        }else{assert!(
-            max.y <= def.height + 0.45,
-            "{kind:?} alto demais: {:.2} vs hitbox {:.2}",
-            max.y,
-            def.height
-        );}
-        assert!(min.y >= -0.45, "{kind:?} afunda demais: {:.2}", min.y);
+        }else if kind==MobKind::Camel {
+            // Existing procedural camel has two small ears above the
+            // body/neck bound. Preserve the prior test for all other
+            // geometry and verify the precise ear overhang separately.
+            let ears=parts.iter().copied().filter(|p|p.min.y>=43./16.).collect::<Vec<_>>();
+            assert_eq!(ears.len(),2);
+            assert!(ears.iter().all(|p|approx(p.height(),3./16.)&&approx(p.width(),2./16.)));
+            let body=parts.iter().copied().filter(|p|p.min.y<43./16.).collect::<Vec<_>>();
+            assert!(model_bounds(&body).1.y<=def.height+0.45);
+            assert!(approx(max.y,46./16.));
+        }else if kind==MobKind::Fox{
+            let ears=parts.iter().copied().filter(|p|p.min.y>=14./16.).collect::<Vec<_>>();
+            assert_eq!(ears.len(),2);
+            assert!(ears.iter().all(|p|approx(p.width(),2.2/16.)&&approx(p.height(),4.5/16.)));
+            let body=parts.iter().copied().filter(|p|p.min.y<14./16.).collect::<Vec<_>>();
+            assert!(model_bounds(&body).1.y<=def.height+0.45);
+            assert!(approx(max.y,18.5/16.));
+        }else if max.y>def.height+0.45{
+            invalid_bounds.push(format!("{kind:?} alto demais: {:.2} vs hitbox {:.2}",max.y,def.height));
+        }
+        if min.y< -0.45{invalid_bounds.push(format!("{kind:?} afunda demais: {:.2}",min.y));}
     }
+    assert!(invalid_bounds.is_empty(),"{invalid_bounds:?}");
 }
 
 #[test]
