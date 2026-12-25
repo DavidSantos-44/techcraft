@@ -320,3 +320,6 @@ pub mod composter;
 
 #[cfg(feature="qa-composter-local-catalog")]
 pub mod composter_local_catalog;
+
+#[cfg(feature="qa-composter-rack")]
+pub mod composter_rack;

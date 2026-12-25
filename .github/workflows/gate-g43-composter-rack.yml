@@ -1,0 +1,32 @@
+name: G43 composter multi-position native carrier
+on:
+  push:
+    branches: ['dot/qa-g43-composter-rack']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Real native reopens, multiple independent composter states
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-local-catalog,qa-composter-rack --lib composter_ -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($marker in @('COMPOSTER_RACK_TICK_OK positions=3 independent=1 active_frozen=20 missing_generated=0 ready_once=1 stale_pending_removed=1 replace_reset=1 hopper_bone_meal=1','COMPOSTER_CPS1_NATIVE_OK reopens=2 inventory_exact=1 drops=1 native_exact=1 pending13_to_ready=1 corrupt_refused=8 marker_refused=1 temp_refused=1 legacy_refused=1 no_app=1','COMPOSTER_LOCAL_CATALOG_OK levels=9 base_faces=5 fill_faces=6 ready_distinct=1 textures=3 prefix_exact=1 missing=4 cap_refused=1 duplicate_refused=1 wrong_version=1 synthetic_only=1','COMPOSTER_LOCAL_ZIP_OK actual_archive=1 levels=9 duplicate_refused=1 header_name_refused=1 crc_refused=1 relative_refused=1 unchanged=1 synthetic_only=1','COMPOSTER_REAL_JAR_NOT_CHECKED no_local_reference=1','COMPOSTER_CORE_RATES_OK items=52','COMPOSTER_CORE_TICKS_OK levels=9 new_ids=0 wait=20','COMPOSTER_INSERT_OK spent=8 success=7 failed_roll=1','COMPOSTER_G31_COMPAT_OK block=180 item=424 recipe=7','COMPOSTER_PLAYER_USE_OK levels=9 client_no_effect=9 survival_creative=18 level7_no_debit=2 invalid_default=9 event_and_stat=1 mature20=1','COMPOSTER_HOPPER_VIEW_OK top_attempts=2 spent=2 failed_roll_spent=1 one_mutation=2 down_output=2 full_refused=1 wrong_type_refused=1 side_refused=3 comparator_reset=1 no_scheduler=1','COMPOSTER_MANUAL_DROP_OK levels_pass=8 client_no_spawn=1 native_bone_meal=1 random_order=xyz_xz pickup10=1 reset=1 duplicate=0 invalid_rolls=4 archive_refused=2 native_drop_reopen=1 no_state_save=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "Composter proof missing $marker"}}
+      - name: Ordinary profile stays off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib
