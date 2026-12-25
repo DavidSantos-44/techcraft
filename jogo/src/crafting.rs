@@ -191,6 +191,10 @@ pub fn recipes() -> Vec<Recipe> {
         Recipe::shaped(
             "bussola", &[&[n, i, n], &[i, r, i], &[n, i, n]], crate::item::ITEM_COMPASS, 1
         ),
+        {
+            let eco = Some(crate::item::FRAGMENTO_ECO);
+            Recipe::shaped("bussola de recuperacao", &[&[eco; 3], &[eco, Some(crate::item::ITEM_COMPASS), eco], &[eco; 3]], crate::item::BUSSOLA_RETORNO, 1)
+        },
         Recipe::shaped(
             "barco de carvalho", &[&[p, n, p], &[p, p, p]], crate::item::ITEM_OAK_BOAT, 1
         ),

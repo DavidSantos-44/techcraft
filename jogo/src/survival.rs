@@ -58,6 +58,7 @@ pub struct InvalidEnderSlot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
+    pub ultima_morte: Option<(crate::dimension::Dimension, crate::math::Vec3)>,
     pub mode: GameMode,
     pub health: f32,
     pub hunger: f32,
@@ -111,6 +112,7 @@ impl Default for SurvivalState {
 impl SurvivalState {
     pub fn new() -> Self {
         Self {
+            ultima_morte: None,
             mode: GameMode::Survival,
             health: MAX_HEALTH,
             hunger: MAX_HUNGER,

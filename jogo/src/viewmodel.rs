@@ -333,7 +333,7 @@ fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
 fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> [[u8; 4]; 256] {
     // A carcaça da bússola usa a máscara do mesmo atlas dos frames
     // animados; a geometria não muda com a direção.
-    if def.id != crate::item::ITEM_COMPASS {
+    if !crate::compass::agulha(def.id) {
         if let Some(image) = pack.and_then(|pack| pack.item_icon(def.name)) {
             // Ícone de bloco isométrico do pacote não serve de sprite
             // plano; ele só existe para bloco cúbico (categoria Bloco,

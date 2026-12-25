@@ -11772,6 +11772,20 @@ impl App {
                     && self.shield.is_blocking_in_hands(&self.survival),
             );
         }
+        if self.held_stack().is_some_and(|s| s.item == crate::item::MAPA_FORTALEZA) {
+            use crate::hud::{push_rect,push_text};
+            let (x,y) = (0.75,0.52);
+            let w = 0.19/aspect;
+            let ink = [0.16,0.1,0.05,1.];
+            push_rect(&mut hud,x-w,y-0.21,x+w,y+0.21,[0.92,0.81,0.57,0.96]);
+            if let Some((dx,dz,dist)) = crate::compass::mapa(self.base_seed,self.world.dimension,self.player.pos) {
+                push_text(&mut hud,&format!("N  Forte {dist}m"),x-w+0.01,y+0.20,0.003,aspect,ink);
+                for (u,v,color) in [(dx,-dz,[0.72,0.1,0.04,1.]),(0.,0.,[0.05,0.24,0.7,1.])] {
+                    let (a,b) = (x+u*0.15/aspect,y+v*0.15);
+                    push_rect(&mut hud,a-0.011/aspect,b-0.011,a+0.011/aspect,b+0.011,color);
+                }
+            } else { push_text(&mut hud,"Sem sinal",x-w+0.01,y,0.004,aspect,ink); }
+        }
         // Bolhas de ar quando a cabeça está submersa.
         if self.player.in_water
             && !self.survival.mode.is_creative()
@@ -11970,6 +11984,13 @@ impl App {
         }
     }
 
+    fn quadro_agulha(&self, id: crate::item::ItemId) -> u8 {
+        if id == crate::item::ITEM_COMPASS { return self.compass_display_frame(); }
+        let (s,c) = self.player.yaw.sin_cos();
+        crate::compass::retorno(self.survival.ultima_morte, self.world.dimension,
+            self.player.pos, Vec3::new(-s,0.,-c), self.base_seed, (self.compass_time*20.) as u64)
+    }
+
     fn compass_display_frame(&self) -> u8 {
         if let Some(frame) = self.compass_frame.get() { return frame; }
         let (sy, cy) = self.player.yaw.sin_cos();
@@ -11986,12 +12007,13 @@ impl App {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
-                if stack.item == crate::item::ITEM_COMPASS {
+                if crate::compass::agulha(stack.item) {
                     return SlotView {
                         color: Some([0.82, 0.86, 0.88, 1.0]),
                         count: stack.count,
                         icon: IconKind::Compass,
-                        tile: u16::from(self.compass_display_frame()),
+                        name: def.map(|d| d.name),
+                        tile: u16::from(self.quadro_agulha(stack.item)),
                         custom_name:stack.name,
                         enchantments:stack.enchants,
                         ..SlotView::default()
@@ -12225,10 +12247,10 @@ impl App {
                             None => (atlas.uv_debug_camada, &atlas.uv_debug_malha),
                         }
                     };
-                    let camada = if def.id == crate::item::ITEM_COMPASS
+                    let camada = if crate::compass::agulha(def.id)
                         && !crate::viewmodel::uv_debug_ligado()
                     {
-                        u32::from(crate::compass::tile(self.compass_display_frame()))
+                        u32::from(crate::compass::tile(self.quadro_agulha(def.id)))
                     } else {
                         camada
                     };
@@ -12314,8 +12336,8 @@ impl App {
         let pos = if raised { Vec3::new(-0.25, -0.26, -0.75) }
                   else { Vec3::new(-0.51, -0.55, -0.96) };
         if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
-            let tile = if stack.item == crate::item::ITEM_COMPASS {
-                u32::from(crate::compass::tile(self.compass_display_frame()))
+            let tile = if crate::compass::agulha(stack.item) {
+                u32::from(crate::compass::tile(self.quadro_agulha(stack.item)))
             } else {
                 sprite.camada
             };
@@ -23896,3 +23918,25 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[test]
+fn navegacao_morte_real_e_mapa_no_hud() {
+    use crate::item::{BUSSOLA_RETORNO, MAPA_FORTALEZA};
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.world = World::new(7);
+    app.base_seed = 7;
+    app.screen = ShellScreen::Playing;
+    app.survival = SurvivalState::new();
+    let pos = Vec3::new(10., 100., 0.);
+    app.player = Player::new(pos);
+    app.on_player_death();
+    assert_eq!(app.survival.ultima_morte, Some((Dimension::Overworld, pos)));
+    app.screen = ShellScreen::Playing;
+    app.player = Player::new(Vec3::new(0., 100., 0.));
+    app.player.yaw = 0.;
+    let compass = ItemStack::new(&app.items, BUSSOLA_RETORNO, 1);
+    assert_eq!(app.slot_view(Some(compass)).tile, 8);
+    let normal = app.playing_hotbar_hud(1.6, Some(0.), &mut false).len();
+    app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, MAPA_FORTALEZA, 1));
+    assert!(app.playing_hotbar_hud(1.6, Some(0.), &mut false).len() > normal);
+}

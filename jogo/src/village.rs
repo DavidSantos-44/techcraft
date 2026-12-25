@@ -98,9 +98,11 @@ pub enum Profession {
     Smith,
     Librarian,
     Cleric,
+    Cartografo,
 }
 
 impl Profession {
+    /// Profissões das quatro casas geradas. Cartógrafo é atribuído por estação.
     pub const ALL: [Profession; 4] = [
         Profession::Farmer,
         Profession::Smith,
@@ -114,6 +116,7 @@ impl Profession {
             Profession::Smith => "ferreiro",
             Profession::Librarian => "bibliotecario",
             Profession::Cleric => "clerigo",
+            Profession::Cartografo => "cartografo",
         }
     }
 
@@ -124,11 +127,12 @@ impl Profession {
             Profession::Smith => GRINDSTONE,
             Profession::Librarian => LECTERN,
             Profession::Cleric => BREWING_STAND,
+            Profession::Cartografo => crate::block::CRAFTING_TABLE,
         }
     }
 
     pub fn from_workstation(block: BlockId) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.workstation() == block)
+        Self::ALL.into_iter().chain([Self::Cartografo]).find(|p| p.workstation() == block)
     }
 
     pub fn id(self) -> u8 {
@@ -137,11 +141,12 @@ impl Profession {
             Profession::Smith => 1,
             Profession::Librarian => 2,
             Profession::Cleric => 3,
+            Profession::Cartografo => 4,
         }
     }
 
     pub fn from_id(id: u8) -> Option<Self> {
-        Self::ALL.get(id as usize).copied()
+        if id == Self::Cartografo.id() { Some(Self::Cartografo) } else { Self::ALL.get(id as usize).copied() }
     }
 }
 
@@ -495,6 +500,18 @@ pub fn trade_offers(profession: Profession) -> [TradeOffer; OFFERS_PER_PROFESSIO
             offer(3, ITEM_EMERALD, 1, ITEM_GLASS, 4, 16, 10),
             offer(4, ITEM_EMERALD, 8, ITEM_BOOK, 3, 8, 15),
             offer(4, ITEM_EMERALD, 12, ITEM_ANVIL, 1, 6, 15),
+            offer(5, ITEM_BOOK, 3, ITEM_EMERALD, 1, 12, 20),
+            offer(5, ITEM_EMERALD, 16, ITEM_DIAMOND, 1, 6, 20),
+        ],
+        Profession::Cartografo => [
+            offer(1, ITEM_PAPER, 24, ITEM_EMERALD, 1, 16, 2),
+            offer(1, ITEM_EMERALD, 12, crate::item::MAPA_FORTALEZA, 1, 4, 2),
+            offer(2, ITEM_EMERALD, 3, crate::item::FRAGMENTO_ECO, 2, 8, 5),
+            offer(2, ITEM_BOOK, 4, ITEM_EMERALD, 1, 12, 5),
+            offer(3, ITEM_EMERALD, 6, crate::item::ITEM_COMPASS, 1, 8, 10),
+            offer(3, ITEM_LAPIS, 8, ITEM_EMERALD, 1, 12, 10),
+            offer(4, ITEM_EMERALD, 4, ITEM_BOOKSHELF, 1, 8, 15),
+            offer(4, ITEM_EMERALD, 1, ITEM_GLASS, 4, 16, 15),
             offer(5, ITEM_BOOK, 3, ITEM_EMERALD, 1, 12, 20),
             offer(5, ITEM_EMERALD, 16, ITEM_DIAMOND, 1, 6, 20),
         ],
@@ -1458,7 +1475,7 @@ fn build_house(
             b.put(x, hy + 1, z, COBBLESTONE_WALL);
             b.put(x, hy + 2, z, LANTERN);
         }
-        Profession::Librarian => {
+        Profession::Librarian | Profession::Cartografo => {
             // Estantes no fundo e atril extra; lanterna pendurada do
             // forro (parede alta pede luz no meio).
             for a in [-1, 0] {

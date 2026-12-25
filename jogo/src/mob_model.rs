@@ -1275,7 +1275,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             let (sheet, robe, clothes_tile) = match params.profession {
                 Some(Profession::Farmer) => (EntitySheet::VillagerFarmer, [150, 118, 66], tex::TILE_VILLAGER_FARMER),
                 Some(Profession::Smith) => (EntitySheet::VillagerSmith, [70, 66, 70], tex::TILE_VILLAGER_SMITH),
-                Some(Profession::Librarian) => (EntitySheet::VillagerLibrarian, [96, 84, 110], tex::TILE_VILLAGER_LIBRARIAN),
+                Some(Profession::Librarian | Profession::Cartografo) => (EntitySheet::VillagerLibrarian, [96, 84, 110], tex::TILE_VILLAGER_LIBRARIAN),
                 Some(Profession::Cleric) => (EntitySheet::VillagerCleric, [104, 62, 96], tex::TILE_VILLAGER_CLERIC),
                 None => (EntitySheet::VillagerNone, C_ROBE, tex::TILE_VILLAGER_ROBE),
             };
