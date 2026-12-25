@@ -472,3 +472,15 @@ impl HorseFleet {
         RidingEvent::None
     }
 }
+
+impl HorseFleet {
+    /// Insere sem desmontar o jogador ou substituir os registros carregados.
+    pub fn adicionar(&mut self,w:&World,pos:Vec3,domado:bool)->Option<HorseId>{
+        if self.rows.len()>=CAP||!grounded(w,pos)||blocked(w,pos)
+            ||self.rows.iter().any(|h|h.health>0.&&(h.pos-pos).length()<1.4){return None}
+        let mut id=(mix(self.seed^u64::from(pos.x.to_bits())^u64::from(pos.z.to_bits()).rotate_left(33))as u32).max(1);
+        while self.rows.iter().any(|h|h.id==id){id=id.wrapping_add(1).max(1)}
+        self.rows.push(HorseRecord{id,pos,yaw:0.,temper:if domado{100}else{0},tamed:domado,saddled:domado,health:24.,armor:None});
+        Some(id)
+    }
+}

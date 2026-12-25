@@ -338,7 +338,7 @@ impl App {
             let sunny = daytime && self.world.is_resident(center.block_pos())
                 && crate::weather::exposed_to_sky(&self.world, center.block_pos());
             let report = member.flight.advance(&self.world, Perception {
-                target: prey, cat: None, sun_exposed: sunny,
+                target: prey, cat: self.world.fauna.felino(center,true), sun_exposed: sunny,
             }, elapsed);
             if report.sunny_steps > 0 {
                 member.burn_ticks = member.burn_ticks.saturating_add(report.sunny_steps);

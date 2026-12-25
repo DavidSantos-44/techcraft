@@ -188,6 +188,7 @@ mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+mod fauna;
 #[cfg(all(test,feature="experimental-jukebox-loot"))]
 mod jukebox_causal_app_tests;
 mod pigs_ui;
@@ -3050,7 +3051,7 @@ impl App {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
                 self.falling.loaded(&self.world,pos);
-                self.horses.spawn_chunk(&self.world, pos);
+                self.cavalos_do_chunk(pos);
                 self.campfire_view.load(&self.world,pos);
                 self.cod.spawn_chunk(&self.world,pos);
                 // Fluido congelado na fronteira retoma ao carregar.
@@ -3687,7 +3688,7 @@ impl App {
         let center = ChunkPos::from_world(cell.x, cell.z);
         for pos in self.streamer.prime(&mut self.world, center, 0) {
             self.falling.loaded(&self.world, pos);
-            self.horses.spawn_chunk(&self.world, pos);
+            self.cavalos_do_chunk(pos);
             self.campfire_view.load(&self.world, pos);
             self.cod.spawn_chunk(&self.world, pos);
             self.queue_chunk_and_neighbors(pos);
@@ -4619,6 +4620,7 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        if self.golpe_fauna(eye,dir){return;}
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
@@ -5315,6 +5317,7 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        if self.usar_fauna(eye,dir,initial_click){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
@@ -6816,6 +6819,7 @@ impl App {
         match outcome {
             SleepResult::Slept => {
                 self.sync_villager_restock_day();
+                self.presente_gato();
                 self.survival.phantom_rest.slept();
                 self.observe_qa_advancement(crate::advancement::Event::Slept);
                 // Dormir limpa o tempo, como no clássico.
@@ -8901,7 +8905,7 @@ impl App {
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
-            self.horses.spawn_chunk(&self.world, pos);
+            self.cavalos_do_chunk(pos);
             self.campfire_view.load(&self.world,pos);
             self.cod.spawn_chunk(&self.world,pos);
             self.queue_mesh(pos);
@@ -10652,6 +10656,7 @@ impl App {
                         }
                         if projectile.pos.y > 1.0 {
                             self.swim_audio.reset();
+                            if targetable { self.world.fauna.perola(self.player.pos,self.farm_rng.next() as u64); }
                             self.player.pos = projectile.pos;
                             self.player.vel = Vec3::ZERO;
                             self.fall_peak_y = projectile.pos.y;
@@ -11095,6 +11100,7 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        self.tick_fauna(dt,targetable);
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -11152,6 +11158,7 @@ impl App {
                 });
             },
         );
+        for &(i,dano) in &outcome.golpes_endermite{if let Some(b)=self.world.fauna.bichos.get_mut(i){b.vida-=dano;}}
         self.play_witch_actions(&outcome.witch_sounds);
         for &pos in &outcome.husk_converted{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::HuskConvert,listener,right,pos);}
         for &center in &outcome.creeper_ignited {
@@ -12946,6 +12953,7 @@ impl App {
                 }
             }
         }
+        self.desenhar_fauna(&mut out,time);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
         if let Some(boss) = &self.wither {

@@ -510,3 +510,12 @@ mod phantom_tests {
         assert_eq!(scan(&mut query, 22, &[second, dead, far]), (false, vec![]));
     }
 }
+
+impl Cat {
+    pub(crate) fn restaurar(id:NonZeroU32,pos:Vec3,health:u8,pet:Option<Pet>)->Option<Self>{
+        (crate::vehicle::finite(pos)&&(1..=HEALTH).contains(&health)).then_some(Self{id,pos,health,pet})
+    }
+    pub(crate) fn caminhar(&mut self,w:&World,p:Vec3){
+        if !crate::vehicle::blocked(w,crate::vehicle::body(p,HALF_WIDTH,HEIGHT),true){self.pos=p}
+    }
+}
