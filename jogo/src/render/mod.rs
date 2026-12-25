@@ -8875,6 +8875,8 @@ impl App {
             return;
         }
         self.ui_open = false;
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if let Some(s)=self.cartography_test.as_mut(){s.close_table();}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if let Some(mut session)=self.grindstone_qa.take(){
             for stack in session.station.take_inputs().into_iter().flatten(){
@@ -9995,6 +9997,8 @@ impl App {
     fn ui_click(&mut self, right_button: bool) {
         #[cfg(all(test,feature="qa-cartography-item-carrier"))]
         if self.cartography_test.as_ref().is_some_and(|s|!s.matches(self)){return;}
+        #[cfg(all(test,feature="qa-cartography-item-carrier"))]
+        if self.cartography_test.as_ref().is_some_and(|s|s.table_open()){self.cartography_table_click(right_button);return;}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]

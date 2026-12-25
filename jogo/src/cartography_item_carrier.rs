@@ -23,7 +23,7 @@ impl MapItemIds {
         let payload=ItemComponents::map_for_id(id).and_then(ItemComponents::map_payload).ok_or(Error::InvalidMap)?;
         ItemComponents::restore_map(stack,payload,self.filled,reg,store).ok_or(Error::InvalidMap)
     }
-    fn read_map(self,stack:ItemStack,store:&MapStore,reg:&ItemRegistry)->Result<MapStack,Error>{
+    pub(crate) fn read_map(self,stack:ItemStack,store:&MapStore,reg:&ItemRegistry)->Result<MapStack,Error>{
         let payload=stack.components.map_payload().ok_or(Error::InvalidMap)?;
         let raw=u32::from_le_bytes([payload[1],payload[2],payload[3],0]);
         let id=store.id_from_value(raw).ok_or(Error::InvalidMap)?;
@@ -31,7 +31,7 @@ impl MapItemIds {
         if self.filled_stack(id,count,store,reg)?!=stack{return Err(Error::InvalidMap);}
         Ok(MapStack{id,count})
     }
-    fn read_material(self,stack:ItemStack,reg:&ItemRegistry)->Result<MaterialStack,Error>{
+    pub(crate) fn read_material(self,stack:ItemStack,reg:&ItemRegistry)->Result<MaterialStack,Error>{
         if !persistable_stack(stack,reg)||stack.components!=ItemComponents::EMPTY||stack.name.is_some()||!stack.enchants.is_empty()||stack.durability.is_some()||stack.trim.is_some()||stack.shulker_box.is_some()||stack.hive_payload.is_some()||stack.fish_bucket_health.is_some(){return Err(Error::InvalidMaterial);}
         let kind=if stack.item==self.empty{Material::EmptyMap}else if stack.item==self.glass_pane{Material::GlassPane}else if stack.item==ITEM_PAPER{Material::Paper}else{return Err(Error::InvalidMaterial);};
         Ok(MaterialStack{kind,count:NonZeroU8::new(stack.count).ok_or(Error::InvalidMaterial)?})

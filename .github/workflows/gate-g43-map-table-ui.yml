@@ -1,0 +1,64 @@
+name: G43 cartography table App transactions (test only)
+on:
+  push:
+    branches: ['dot/qa-g43-map-table-ui']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Reconcile map core, palette, MCQ1, local catalogue, ordinary guard, actual App
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          Remove-Item Env:TECHCRAFT_QA_MAP_LOCAL_JAR -ErrorAction SilentlyContinue
+          $env:TECHCRAFT_QA_MCQ1_OUT=Join-Path $env:RUNNER_TEMP "g43-mcq1.dvxl"
+          $env:TECHCRAFT_QA_MCQ1_APP_OUT=Join-Path $env:RUNNER_TEMP "g43-mcq1-app.dvxl"
+          $rows=@(cargo test --locked --no-default-features --features render,qa-cartography-item-carrier --lib cartography_ -- --nocapture --test-threads=1 2>&1)
+          $code=$LASTEXITCODE;$rows|Write-Output
+          foreach($mark in @('CARTOGRAPHY_APP_TEST_SCOPE_OK headless=1 main=1 offhand=1 full_drop=1 identities=3 ui_clicks=2 blank_rgba=65536','save_refused=2 foreign_load_refused=1 create_refused=1 dimension_refused=1 native_bytes_unchanged=1 local_jar_unchanged=1 production_registry=0 renderer=0','CARTOGRAPHY_FUTURE_ID_PROBE_OK ids=4200,4201,4202 ordinary_free=3 admitted=0 reserved=0','CARTOGRAPHY_MCQ1_NATIVE_OK rows=6','malformed=19 source_unchanged=1 no_placeholder=1','CARTOGRAPHY_MAP_IMPORT_GUARD_OK raw_output_refused=12 raw_input_refused=12','CARTOGRAPHY_LOCAL_MAP_CATALOG_OK version=1.21.1 synthetic=1','CARTOGRAPHY_LOCAL_REAL_JAR_NOT_CHECKED','CARTOGRAPHY_RGBA_RASTER_OK','CARTOGRAPHY_TERRAIN_COVERAGE known=3072 total=3072 unknown={} no_guess=1','CARTOGRAPHY_TERRAIN_PALETTE_OK','CARTOGRAPHY_GROUPED_EXACT_OK chunks=14 scales=5 phases=3 pixels=14322 unknown_and_water_edits=1 stable_order=1','CARTOGRAPHY_APP_TABLE_UI_OK diagnostic_open=1 three_slots=1 clone_transactions=2 shared_copies=3 zoom=1 locked=1 map_ids=3 paper_debit=1 blank_debit=2 pane_debit=1 stale_refused=1 cursor_refused=1 invalid_slot_refused=2 locked_zoom_refused=1 no_paper_only_map=1 close_returns=2 open_save_refused=1 native_reopens=2 original_preserved=1 locked_pixels_exact=1 zoom_blank=1 new_block=0 renderer=0 production_registry=0','CARTOGRAPHY_APP_LOCAL_CRAFT_OK raycast_table=1 real_ui=1 paper_debit=16 compass_debit=2 preview_no_debit=1 cursor_refused=1 marker_refused=1 repeated_output_noop=1 source_refused=1 crafted_blank=2 native_reopens=2 maps_created=2 unique=2 ordinary_recipe_unchanged=1 production_registry=0','CARTOGRAPHY_RASTER_SURFACE_OK pixels=16384 mesh_vertices=4 triangles=2 orientation=1 background_local=2 unchanged_upload=0 single_row_bytes=512 span3_bytes=1536 full_bytes=65536 atomic_unknown=1 same_id_world_change=1 invalidation_full=1 map_switch_full=1 missing_refused=1 source_unchanged=1 hand_transform=0 gpu=0 renderer=0','CARTOGRAPHY_MCQ1_BLANK_CANONICAL_OK explicit_tag0=1 no_mapid=1 technical_refused=1 ordinary_refused=1 malformed=8','CARTOGRAPHY_APP_MCQ1_BLANK_OK inventory=2 chest=8 drop=1 offhand=3 reopens=3 used_after_reopen=1 maps_created=1 raw_filled_refused=1 pane_refused=1 named_refused=1 overcap_refused=1','CARTOGRAPHY_APP_MCQ1_PERSIST_OK headless=1 inventory=2 offhand=1 chest_move=1 drop_map=1 ordinary_drop=1 unique_claims=4 maps=5 native_reopens=2 native_pipeline=1','stale_refused=1 marker_refused=1 raw_filled_refused=1 typed_armor_refused=1 temp_refused=1 ordinary_refused=1 source_mismatch_refused=2 source_unchanged=1 physical_bits_exact=1 production_registry=0 renderer=0')){
+            if($code -ne 0 -or -not($rows -cmatch ([regex]::Escape($mark)))){throw "Map missing gate $mark"}
+          }
+          $bench=@($rows|ForEach-Object { $_.ToString() }|Where-Object {$_ -cmatch 'CARTOGRAPHY_GROUPED_BENCH mode='})
+          if($bench.Count -ne 4){throw 'Missing grouped timing cohort'}
+          foreach($line in $bench){
+            $m=[regex]::Match($line,'mode=(generated_sparse|top_dense) factor=(8|16) p50_old_ms=([0-9.]+) p50_new_ms=([0-9.]+) max_old_ms=([0-9.]+) max_new_ms=([0-9.]+) checksum_exact=1');if(-not $m.Success){throw 'Malformed timing row'}
+            $mode=$m.Groups[1].Value;$factor=$m.Groups[2].Value;$old=[double]::Parse($m.Groups[3].Value,[cultureinfo]::InvariantCulture);$new=[double]::Parse($m.Groups[4].Value,[cultureinfo]::InvariantCulture);$oldMax=[double]::Parse($m.Groups[5].Value,[cultureinfo]::InvariantCulture);$newMax=[double]::Parse($m.Groups[6].Value,[cultureinfo]::InvariantCulture)
+            if($old -le 0 -or $new -le 0 -or $oldMax -le 0 -or $newMax -le 0){throw 'Invalid timing sample'}
+            if($mode -ceq 'generated_sparse' -and $new -gt $old*0.85){throw "Sparse median improvement below 15% factor=$factor"}
+            if($mode -ceq 'top_dense' -and ($new -gt $old*1.05 -or $newMax -gt $oldMax*1.10)){throw "Dense control regression factor=$factor"}
+          }
+          Write-Output 'CARTOGRAPHY_GROUPED_PERF_GATE_OK sparse_min_gain=15 dense_p50_cap=5 dense_max_cap=10 cohorts=4'
+      - name: Feature off legacy bytes plus ordinary executable compile
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          foreach($artifact in @('g43-mcq1.dvxl','g43-mcq1-app.dvxl')){
+            $env:TECHCRAFT_QA_MCQ1_INPUT=Join-Path $env:RUNNER_TEMP $artifact
+            if(-not(Test-Path -LiteralPath $env:TECHCRAFT_QA_MCQ1_INPUT -PathType Leaf)){throw "Missing MCQ1 artifact $artifact"}
+            $rows=@(cargo test --locked --no-default-features --lib cartography_native_legacy_mcq1_refusal -- --nocapture 2>&1)
+            $code=$LASTEXITCODE;$rows|Write-Output
+            if($code -ne 0 -or -not($rows -cmatch 'CARTOGRAPHY_NATIVE_LEGACY_OK sha=05645d9922ed5c779d60f6f4761e9845d6d95483cc4bf0c6b7ac593cbf6a04aa bytes=797 ordinary_refused=1')){throw "Ordinary DVXL $artifact"}
+            Remove-Item -LiteralPath $env:TECHCRAFT_QA_MCQ1_INPUT
+          }
+          cargo check --locked --no-default-features --features render,qa-cartography-item-carrier --bin jogo-voxel-david
+          if($LASTEXITCODE -ne 0){throw 'No test-only App fields in executable'}

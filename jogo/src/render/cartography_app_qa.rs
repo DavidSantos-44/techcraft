@@ -2,7 +2,7 @@
 //! construct this field, select the room, or register these fixture IDs.
 //! Native save remains explicitly refused pending a real signed carrier.
 use super::*;
-use crate::{cartography_core::{MapId,MapStore},cartography_item_carrier::{self as native,MapItemIds,MapHand,MapDelivery,EmptyMapUse},
+use crate::{cartography_core::{MapId,MapStore,Preview},cartography_item_carrier::{self as native,MapItemIds,MapHand,MapDelivery,EmptyMapUse},
     cartography_local_catalog_qa::Catalog,updater::sha256_hex,save::cartography_native_qa as carrier};
 use std::{fs,path::{Path,PathBuf}};
 
@@ -28,6 +28,7 @@ fn profile_ok()->bool{
 }
 pub(super) struct Session{
     root:PathBuf,path:PathBuf,old_sha:String,ids:MapItemIds,catalog:Catalog,maps:MapStore,rgba:Vec<u8>,last:Option<MapId>,uses:u32,persistence:bool,source:Option<(PathBuf,String)>,
+    table_open:bool,table_preview:Option<Preview>,
 }
 impl Session{
     fn paths(root:&Path)->Option<PathBuf>{
@@ -72,10 +73,10 @@ impl Session{
         carrier::app_open(&self.root,path,&self.old_sha,&a.items,self.ids).map_err(|e|format!("{e:?}"))
     }
     pub(super) fn restore_map_state(&mut self,maps:MapStore){
-        self.maps=maps;self.last=None;self.rgba.clear();self.uses=0;
+        self.maps=maps;self.last=None;self.rgba.clear();self.uses=0;self.close_table();
     }
     pub(super) fn save_preflight(&self,a:&App)->bool{
-        self.persistence&&self.matches(a)&&!a.ui_open&&a.cursor_stack.is_none()
+        self.persistence&&self.matches(a)&&!self.table_open&&!a.ui_open&&a.cursor_stack.is_none()
             &&a.craft_grid.cells.iter().all(Option::is_none)&&a.cpu_grid.iter().all(Option::is_none)
             &&a.eco.is_none()&&a.eco_texto.is_none()&&a.shulker_session.is_none()&&a.city_profile.is_none()
             &&a.phantom_timing.is_none()&&a.advancement_session.is_none()
@@ -102,7 +103,7 @@ impl Session{
         let(reg,ids)=ItemRegistry::cartography_test_registry();
         if a.items.get(ids.empty).is_some()||a.items.get(ids.filled).is_some(){return Err("Fixture collision".into());}
         a.items=reg;
-        a.cartography_test=Some(Self{root:root.to_owned(),path,old_sha:sha256_hex(&old),ids,catalog,maps:MapStore::default(),rgba:vec![],last:None,uses:0,persistence:false,source:None});
+        a.cartography_test=Some(Self{root:root.to_owned(),path,old_sha:sha256_hex(&old),ids,catalog,maps:MapStore::default(),rgba:vec![],last:None,uses:0,persistence:false,source:None,table_open:false,table_preview:None});
         Ok(())
     }
     fn authorize_persist(root:&Path,jar:&Path,a:&mut App)->Result<(),String>{
@@ -123,11 +124,56 @@ impl Session{
         // Validate the exact existing file before changing App identity.
         carrier::app_open(root,&path,&old_sha,&reg,ids).map_err(|e|format!("{e:?}"))?;
         a.items=reg;a.recipes.push(recipe);
-        a.cartography_test=Some(Self{root:root.to_path_buf(),path,old_sha,ids,catalog,maps:MapStore::default(),rgba:vec![],last:None,uses:0,persistence:true,source:Some((jar.to_path_buf(),jar_sha))});
+        a.cartography_test=Some(Self{root:root.to_path_buf(),path,old_sha,ids,catalog,maps:MapStore::default(),rgba:vec![],last:None,uses:0,persistence:true,source:Some((jar.to_path_buf(),jar_sha)),table_open:false,table_preview:None});
         Ok(())
     }
 }
+impl Session{
+    pub(super) fn table_open(&self)->bool{self.table_open}
+    pub(super) fn close_table(&mut self){self.table_open=false;self.table_preview=None;}
+}
 impl App{
+    /// Explicit diagnostic entry to a real App slot event path. No
+    /// existing ordinary block is treated as a cartography table.
+    fn cartography_test_open_table(&mut self)->bool{
+        if !self.cartography_test.as_ref().is_some_and(|s|s.persistence&&s.matches(self))
+            ||self.screen!=ShellScreen::Playing||self.ui_open||self.survival.mode.is_creative(){return false;}
+        self.open_ui(1,2);
+        let s=self.cartography_test.as_mut().unwrap();s.table_open=true;s.table_preview=None;true
+    }
+    pub(super) fn cartography_table_click(&mut self,right:bool){
+        if !self.ui_open||self.craft_grid.width!=1||self.craft_grid.height!=2
+            ||!self.cartography_test.as_ref().is_some_and(|s|s.table_open&&s.persistence&&s.matches(self)){return;}
+        // Diagnostic generic rects only, no Java GUI skin/placement.
+        let layout=self.personal_inventory_base_layout();
+        let Some(hit)=inventory_hit_test(&layout,self.mouse_ndc)else{return;};
+        let shift=ui_shift_pressed(self.mod_keys());
+        let s=self.cartography_test.as_mut().unwrap();
+        match hit{
+            UiHit::Inventory(slot)=>self.cursor_stack=self.survival.inventory.click_slot(slot,self.cursor_stack.take(),right,&self.items),
+            UiHit::Craft(i) if i<2=>{
+                if let Some(cursor)=self.cursor_stack{
+                    let valid=if i==0{s.ids.read_map(cursor,&s.maps,&self.items).is_ok()}else{s.ids.read_material(cursor,&self.items).is_ok()};
+                    if !valid{return;}
+                }
+                self.cursor_stack=crate::item::click_stack_slot(&mut self.craft_grid.cells[i],self.cursor_stack,right,&self.items);
+                s.table_preview=native::NativeTable{input:self.craft_grid.cells[0],material:self.craft_grid.cells[1]}.preview(&s.maps,&self.items,s.ids).ok();
+            }
+            UiHit::Output=>{
+                // Only left-click take is certified here. Quick-move,
+                // right take, hotbar swap, sound and Java screen visuals
+                // await exact source/real block implementation.
+                if right||shift{return;}
+                let Some(expected)=s.table_preview else{return;};
+                let mut table=native::NativeTable{input:self.craft_grid.cells[0],material:self.craft_grid.cells[1]};
+                if table.take(&mut s.maps,&self.items,s.ids,expected,&mut self.cursor_stack).is_ok(){
+                    self.craft_grid.cells[0]=table.input;self.craft_grid.cells[1]=table.material;
+                }
+                s.table_preview=table.preview(&s.maps,&self.items,s.ids).ok();
+            }
+            _=>{}
+        }
+    }
     pub(super) fn cartography_test_use(&mut self,initial_click:bool){
         // Restrict the test to air use with main empty-map or, only if the
         // main hand is empty, offhand empty-map. No disputed block/mob use,
@@ -438,4 +484,104 @@ fn cartography_app_mcq1_local_recipe_actual_crafting_clicks(){
     assert_eq!(claims.len(),2);assert_ne!(claims[0],claims[1]);assert!(c.save_game());
     assert!(save::load_game(&path).is_err());assert_eq!(fs::read(&jar).unwrap(),source);
     println!("CARTOGRAPHY_APP_LOCAL_CRAFT_OK raycast_table=1 real_ui=1 paper_debit=16 compass_debit=2 preview_no_debit=1 cursor_refused=1 marker_refused=1 repeated_output_noop=1 source_refused=1 crafted_blank=2 native_reopens=2 maps_created=2 unique=2 ordinary_recipe_unchanged=1 production_registry=0");
+}
+
+#[test]
+fn cartography_app_mcq1_table_cloning_zoom_lock_ui(){
+    use crate::{cartography_core::{Operation,Error as MapError},item::{ITEM_PAPER,ITEM_STONE}};
+    let root=std::env::temp_dir().join(format!("tc-map-table-ui-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}let _guard=Clean(root.clone());
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),carrier::APP_SLUG,carrier::APP_SEED,GameMode::Survival.name()).unwrap();
+    let path=entry.save_path.clone();let mut world=World::new(carrier::APP_SEED);world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 0..16{for z in 0..16{world.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);}}
+    for &(p,b)in &carrier::APP_MARK{world.set_block_quiet(p,b);}
+    let normal=ItemRegistry::new();let position=Vec3::new(3.5,150.,3.5);
+    let mut state=SurvivalState::new();state.inventory.slots[0]=Some(ItemStack::new(&normal,ITEM_PAPER,2));state.inventory.slots[1]=Some(ItemStack::new(&normal,ITEM_STONE,1));
+    let plain=save::game_to_bytes(&world,Some(&save::PlayerSave::new(position,0.,0.,position,state)),&HashMap::new());
+    fs::write(&path,&plain).unwrap();fs::write(root.join("qa-map-persist-root.txt"),carrier::APP_ROOT_MARK).unwrap();
+    let roommark=entry.dir.join("qa-map-persist-world.txt");fs::write(&roommark,carrier::APP_WORLD_MARK).unwrap();
+    let jar=root.join("synthetic-map-table.jar");let source=crate::cartography_local_catalog_qa::synthetic_archive();fs::write(&jar,&source).unwrap();
+    fs::write(root.join("qa-map-persist-source.txt"),Session::source_marker(&sha256_hex(&source))).unwrap();
+    let make=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("mcq1-table-audio.cfg"))));
+    let reopen=|a:&mut App|{
+        a.start_loading("Abrir MCQ1 table QA",super::shell_ui::PendingAction::Open(entry.clone()));for _ in 0..5{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+    };
+    let mut a=make();assert!(!a.cartography_test_open_table());
+    Session::authorize_persist(&root,&jar,&mut a).unwrap();let ids=a.cartography_test.as_ref().unwrap().ids;reopen(&mut a);
+    // Existing private fixture stock only. No pane physical block or new ID.
+    a.survival.inventory.slots[2]=Some(ItemStack::new(&a.items,ids.empty,3));
+    a.survival.inventory.slots[8]=Some(ItemStack::new(&a.items,ids.glass_pane,1));
+    a.survival.inventory.selected=2;a.player.pitch=1.5;a.grabbed=true;a.use_right(true);
+    assert_eq!(a.survival.inventory.slots[2].unwrap().count,2);
+    let find_map=|a:&App,id:MapId|a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.components.map_payload()==Some([4,id.value()as u8,(id.value()>>8)as u8,(id.value()>>16)as u8]))).unwrap();
+    let original_id=a.cartography_test.as_ref().unwrap().last.unwrap();assert!(a.cartography_test_sample_last(65,65).unwrap());
+    let original_slot=find_map(&a,original_id);assert_eq!(original_slot,3);
+    let original=a.survival.inventory.slots[original_slot].unwrap();
+    assert!(a.cartography_test_open_table());let layout=a.personal_inventory_base_layout();
+    let click=|a:&mut App,r:crate::hud::Rect,right:bool|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(right);};
+    // Invalid input and material cursor rejected; blank cannot mint a map
+    // from paper alone in the Java cartography handler.
+    click(&mut a,layout.inventory[1],false);click(&mut a,layout.craft[0],false);assert!(a.craft_grid.cells[0].is_none());assert_eq!(a.cursor_stack.unwrap().item,ITEM_STONE);
+    click(&mut a,layout.craft[1],false);assert!(a.craft_grid.cells[1].is_none());click(&mut a,layout.inventory[1],false);
+    click(&mut a,layout.inventory[0],false);click(&mut a,layout.craft[1],false);assert!(a.cartography_test.as_ref().unwrap().table_preview.is_none());
+    click(&mut a,layout.output,false);assert!(a.cursor_stack.is_none());assert_eq!(a.craft_grid.cells[1].unwrap().count,2);
+    click(&mut a,layout.craft[1],false);click(&mut a,layout.inventory[0],false);
+    // Clone #1: one source map + one blank yields two sharing original ID.
+    click(&mut a,layout.inventory[original_slot],false);click(&mut a,layout.craft[0],false);
+    click(&mut a,layout.inventory[2],false);click(&mut a,layout.craft[1],true);click(&mut a,layout.inventory[2],false);
+    let expected=a.cartography_test.as_ref().unwrap().table_preview.unwrap();
+    assert_eq!(expected.operation,Operation::Clone);assert_eq!(expected.result.id,original_id);assert_eq!(expected.result.count.get(),2);
+    let before=a.craft_grid.clone();let before_map=a.cartography_test.as_ref().unwrap().maps.encode();
+    click(&mut a,layout.inventory[1],false);click(&mut a,layout.output,false);assert_eq!(a.craft_grid,before);assert_eq!(a.cartography_test.as_ref().unwrap().maps.encode(),before_map);
+    click(&mut a,layout.inventory[1],false);
+    // Stale map revision: one click declines and recomputes preview; next
+    // click uses the new revision, never debits twice.
+    a.cartography_test.as_mut().unwrap().maps.update_color(original_id,Dimension::Overworld,10,11,47).unwrap();
+    click(&mut a,layout.output,false);assert!(a.cursor_stack.is_none());assert_eq!(a.craft_grid,before);
+    click(&mut a,layout.output,true);assert!(a.cursor_stack.is_none());a.keys.insert(KeyCode::ShiftLeft);click(&mut a,layout.output,false);a.keys.remove(&KeyCode::ShiftLeft);assert!(a.cursor_stack.is_none());
+    click(&mut a,layout.output,false);assert_eq!(a.cursor_stack,Some(ItemStack{count:2,..original}));assert!(a.craft_grid.cells.iter().all(Option::is_none));assert_eq!(a.cartography_test.as_ref().unwrap().maps.len(),1);
+    click(&mut a,layout.output,false);assert_eq!(a.cursor_stack,Some(ItemStack{count:2,..original}));click(&mut a,layout.inventory[original_slot],false);
+    // Clone #2: take one copy into input, consume last blank; merge
+    // result into original inventory stack -> exactly three shared copies.
+    click(&mut a,layout.inventory[original_slot],true);click(&mut a,layout.craft[0],false);
+    click(&mut a,layout.inventory[2],false);click(&mut a,layout.craft[1],false);
+    click(&mut a,layout.output,false);assert_eq!(a.cursor_stack,Some(ItemStack{count:2,..original}));click(&mut a,layout.inventory[original_slot],false);
+    assert_eq!(a.survival.inventory.slots[original_slot],Some(ItemStack{count:3,..original}));assert_eq!(a.survival.inventory.count_item(ids.empty),0);
+    // Prepare zoom then close before take; real close cleanup returns
+    // one map and paper, no allocations or debit. Open fresh for actual take.
+    let one_map=|a:&mut App|{
+        click(a,layout.inventory[original_slot],true);click(a,layout.craft[0],true);if a.cursor_stack.is_some(){click(a,layout.inventory[original_slot],false);}
+    };
+    one_map(&mut a);click(&mut a,layout.inventory[0],false);click(&mut a,layout.craft[1],true);click(&mut a,layout.inventory[0],false);
+    assert_eq!(a.cartography_test.as_ref().unwrap().table_preview.unwrap().operation,Operation::Zoom);let maps_before=a.cartography_test.as_ref().unwrap().maps.encode();
+    assert!(!a.save_game());assert_eq!(fs::read(&path).unwrap(),plain);a.screen=ShellScreen::Playing;
+    a.close_ui();assert!(!a.cartography_test.as_ref().unwrap().table_open());assert_eq!(a.survival.inventory.slots[original_slot],Some(ItemStack{count:3,..original}));assert_eq!(a.survival.inventory.count_item(ITEM_PAPER),2);assert_eq!(a.cartography_test.as_ref().unwrap().maps.encode(),maps_before);
+    assert!(a.cartography_test_open_table());one_map(&mut a);
+    click(&mut a,layout.inventory[0],false);click(&mut a,layout.craft[1],true);click(&mut a,layout.inventory[0],false);
+    let zoom=a.cartography_test.as_ref().unwrap().table_preview.unwrap();assert_eq!(zoom.operation,Operation::Zoom);assert_eq!(a.cartography_test.as_ref().unwrap().maps.len(),1);
+    click(&mut a,layout.output,false);let zoomed=a.cursor_stack.unwrap();assert_ne!(zoomed.components,original.components);click(&mut a,layout.inventory[4],false);
+    {let s=a.cartography_test.as_ref().unwrap();let z=s.maps.get(zoom.result.id).unwrap();assert_eq!(z.spec().scale,1);assert!(z.colors().iter().all(|&v|v==0));assert_eq!(s.maps.get(original_id).unwrap().color(10,11),Some(47));}
+    // Lock one remaining original copy, consuming the exact pane fixture.
+    one_map(&mut a);click(&mut a,layout.inventory[8],false);click(&mut a,layout.craft[1],false);
+    let lock=a.cartography_test.as_ref().unwrap().table_preview.unwrap();assert_eq!(lock.operation,Operation::Lock);
+    click(&mut a,layout.output,false);let locked=a.cursor_stack.unwrap();assert_ne!(locked.components,original.components);assert_ne!(locked.components,zoomed.components);click(&mut a,layout.inventory[5],false);
+    assert!(a.craft_grid.cells.iter().all(Option::is_none));assert_eq!(a.survival.inventory.count_item(ids.glass_pane),0);assert_eq!(a.survival.inventory.count_item(ITEM_PAPER),1);
+    let s=a.cartography_test.as_mut().unwrap();assert_eq!(s.maps.len(),3);assert!(s.maps.get(lock.result.id).unwrap().locked());assert!(!s.maps.get(original_id).unwrap().locked());
+    assert_eq!(s.maps.get(lock.result.id).unwrap().color(10,11),Some(47));s.maps.update_color(original_id,Dimension::Overworld,10,11,46).unwrap();
+    assert_eq!(s.maps.update_color(lock.result.id,Dimension::Overworld,10,11,46),Err(MapError::Locked));assert_eq!(s.maps.get(lock.result.id).unwrap().color(10,11),Some(47));
+    // Locked-map zoom invalid; no output, input/paper returns on close.
+    click(&mut a,layout.inventory[5],false);click(&mut a,layout.craft[0],false);
+    click(&mut a,layout.inventory[0],false);click(&mut a,layout.craft[1],false);
+    assert!(a.cartography_test.as_ref().unwrap().table_preview.is_none());click(&mut a,layout.output,false);assert!(a.cursor_stack.is_none());a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(ITEM_PAPER),1);assert_eq!(a.survival.inventory.count_item(ids.filled),3);
+    let maps=a.cartography_test.as_ref().unwrap().maps.encode();let inv=a.survival.inventory.clone();
+    a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);drop(a);
+    let mut b=make();Session::authorize_persist(&root,&jar,&mut b).unwrap();reopen(&mut b);
+    assert_eq!(b.survival.inventory.slots,inv.slots);assert_eq!(b.cartography_test.as_ref().unwrap().maps.encode(),maps);
+    assert!(!b.cartography_test.as_ref().unwrap().table_open());assert!(b.survival.inventory.slots.contains(&Some(original)));assert!(b.survival.inventory.slots.contains(&Some(zoomed)));assert!(b.survival.inventory.slots.contains(&Some(locked)));
+    b.save_and_title();assert_eq!(b.screen,ShellScreen::Title,"{}",b.error_message);drop(b);
+    let mut c=make();Session::authorize_persist(&root,&jar,&mut c).unwrap();reopen(&mut c);
+    assert_eq!(c.survival.inventory.slots,inv.slots);assert_eq!(c.cartography_test.as_ref().unwrap().maps.encode(),maps);assert!(save::load_game(&path).is_err());assert_eq!(fs::read(&jar).unwrap(),source);
+    println!("CARTOGRAPHY_APP_TABLE_UI_OK diagnostic_open=1 three_slots=1 clone_transactions=2 shared_copies=3 zoom=1 locked=1 map_ids=3 paper_debit=1 blank_debit=2 pane_debit=1 stale_refused=1 cursor_refused=1 invalid_slot_refused=2 locked_zoom_refused=1 no_paper_only_map=1 close_returns=2 open_save_refused=1 native_reopens=2 original_preserved=1 locked_pixels_exact=1 zoom_blank=1 new_block=0 renderer=0 production_registry=0");
 }
