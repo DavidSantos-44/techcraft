@@ -3674,6 +3674,11 @@ fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32
         let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
         format!("{name} {level}")
     }).collect::<Vec<_>>();
+    #[cfg(feature="qa-mending-native-anvil")]
+    if view.enchantments.extended().get(crate::extended_enchant::ExtendedKind::Mending)==1{
+        let name=data.and_then(|d|d.display_name("enchantment.minecraft.mending")).unwrap_or("Reparação");
+        enchantments.push(name.to_string());
+    }
     // Enfeite como no clássico: padrão e material em linhas próprias.
     if let Some(trim)=view.trim {
         enchantments.push(format!("Enfeite {}", trim.pattern_def().name));

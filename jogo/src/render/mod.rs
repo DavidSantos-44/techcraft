@@ -10002,14 +10002,19 @@ impl App {
                 return;
             }
             let mut equipped = self.survival.armor[i];
-            self.loose_slot_click(&mut equipped, right_button, |_| true);
+            self.loose_slot_click_supported_mending(&mut equipped, right_button, |_| true);
             self.survival.armor[i] = equipped;
         } else {
             let mut equipped = self.survival.offhand();
-            if self.cursor_stack.is_some_and(|s| !crate::item::persistable_stack(s, &self.items)) {
+            let accepted=|s:ItemStack|{
+                #[cfg(feature="qa-mending-native-anvil")]
+                if crate::save::native_mending_stack_valid(s,&self.items){return true;}
+                crate::item::persistable_stack(s,&self.items)
+            };
+            if self.cursor_stack.is_some_and(|s| !accepted(s)) {
                 return;
             }
-            self.loose_slot_click(&mut equipped, right_button, |_| true);
+            self.loose_slot_click_supported_mending(&mut equipped, right_button, |_| true);
             *self.survival.offhand_slot_mut() = equipped;
             self.viewmodel.trigger_equip();
         }
@@ -10018,10 +10023,23 @@ impl App {
     /// Clique genérico num slot solto (mesa/bigorna), com regra de
     /// aceitação do cursor.
     fn loose_slot_click(
-        &mut self,
-        slot: &mut Option<ItemStack>,
-        right_button: bool,
-        accept: impl Fn(ItemStack) -> bool,
+        &mut self,slot:&mut Option<ItemStack>,right_button:bool,accept:impl Fn(ItemStack)->bool,
+    ) {
+        // Unimplemented carriers never admit new extended metadata even
+        // by swapping against the same item id. Removal remains possible.
+        #[cfg(feature="qa-mending-native-anvil")]
+        if self.cursor_stack.is_some_and(|s|!s.enchants.extended().is_empty()){return;}
+        self.loose_slot_click_core(slot,right_button,accept);
+    }
+    fn loose_slot_click_supported_mending(
+        &mut self,slot:&mut Option<ItemStack>,right_button:bool,accept:impl Fn(ItemStack)->bool,
+    ){
+        #[cfg(feature="qa-mending-native-anvil")]
+        if self.cursor_stack.is_some_and(|s|!s.enchants.extended().is_empty()&&!crate::save::native_mending_stack_valid(s,&self.items)){return;}
+        self.loose_slot_click_core(slot,right_button,accept);
+    }
+    fn loose_slot_click_core(
+        &mut self,slot:&mut Option<ItemStack>,right_button:bool,accept:impl Fn(ItemStack)->bool,
     ) {
         if let Some(cursor) = self.cursor_stack {
             let merging = slot.map(|c| c.item) == Some(cursor.item);
@@ -10081,6 +10099,8 @@ impl App {
                     self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
             }
             EnchantHit::Item => {
+                #[cfg(feature="qa-mending-native-anvil")]
+                if self.cursor_stack.is_some_and(|s|!s.enchants.extended().is_empty()){return;}
                 if let Some(cursor) = self.cursor_stack {
                     if !is_enchantable(cursor, &self.items) {
                         return;
@@ -10203,13 +10223,13 @@ impl App {
             AnvilHit::Left => {
                 let mut state = self.anvils.remove(&pos).unwrap_or_default();
                 let before = state.left;
-                self.loose_slot_click(&mut state.left, right_button, |_| true);
+                self.loose_slot_click_supported_mending(&mut state.left, right_button, |_| true);
                 if state.left != before { state.rename.clear(); }
                 self.anvils.insert(pos, state);
             }
             AnvilHit::Right => {
                 let mut state = self.anvils.remove(&pos).unwrap_or_default();
-                self.loose_slot_click(&mut state.right, right_button, |_| true);
+                self.loose_slot_click_supported_mending(&mut state.right, right_button, |_| true);
                 self.anvils.insert(pos, state);
             }
             AnvilHit::Output => {
@@ -10385,6 +10405,8 @@ impl App {
                     self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
             }
             UiHit::Craft(cell) => {
+                #[cfg(feature="qa-mending-native-anvil")]
+                if self.cursor_stack.is_some_and(|s|!s.enchants.extended().is_empty()){return;}
                 // Mesma lógica de pilha do inventário, numa grade solta.
                 let mut holder = Inventory::new();
                 holder.slots[0] = self.craft_grid.cells[cell];
@@ -27979,4 +28001,65 @@ fn extended_enchant_drop_save_actual_app_pickup_and_resave(){
     assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&entry.save_path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"XEN1")));
     a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert!(a.drops.is_empty());assert!(a.survival.inventory.slots.contains(&Some(pick)));
     println!("EXTENDED_ENCHANT_DROP_SAVE_ACTUAL_APP_OK pickup=1 exact_wear=1 no_duplicate=1 native_reopens=2");
+}
+
+#[cfg(all(test,feature="qa-mending-native-anvil"))]
+#[test]
+fn mending_native_anvil_actual_app_apply_offhand_repair_chest_reopen(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::{ITEM_ENCHANTED_BOOK,ITEM_DIAMOND_PICKAXE}};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-mending-anvil-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Mending anvil",73,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(73);a.base_seed=73;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    let p=Vec3::new(7.5,150.,7.5);a.spawn=p;a.world_spawn=p;a.player=Player::new(p);a.player.on_ground=true;a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;a.streamer.prime(&mut a.world,ChunkPos::new(0,0),0);
+    for x in 4..11{for z in 4..11{for y in 149..153{a.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{crate::block::AIR});}}}
+    let anvil=IVec3::new(9,150,9);let chest=IVec3::new(10,150,9);
+    a.world.set_block_quiet(anvil,crate::block::ANVIL);a.world.set_block_quiet(chest,crate::block::CHEST);
+    let mut book=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);let mut ext=ExtendedEnchantments::EMPTY;ext.set(ExtendedKind::Mending,1);book.enchants.set_extended_fixture(ext);
+    let mut pick=ItemStack::new(&a.items,ITEM_DIAMOND_PICKAXE,1);let max=pick.durability.unwrap();pick.durability=Some(max-7);
+    let layout=crate::hud::anvil_layout(a.aspect());let center=|r:crate::hud::Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    a.cursor_stack=Some(pick);a.mouse_ndc=center(layout.left);a.anvil_click_at(anvil,&layout,false);
+    assert_eq!(a.anvils[&anvil].left,Some(pick));assert!(a.cursor_stack.is_none());
+    a.cursor_stack=Some(book);a.mouse_ndc=center(layout.right);a.anvil_click_at(anvil,&layout,false);
+    assert_eq!(a.anvils[&anvil].right,Some(book));assert!(a.cursor_stack.is_none());
+    a.mouse_ndc=center(layout.output);a.anvil_click_at(anvil,&layout,false);
+    assert!(a.cursor_stack.is_none());assert_eq!(a.anvils[&anvil].right,Some(book));assert_eq!(a.anvils[&anvil].left,Some(pick));
+    a.survival.experience.add(55);let before=a.survival.experience.level;
+    a.anvil_click_at(anvil,&layout,false);
+    let typed=a.cursor_stack.unwrap();assert_eq!(typed.enchants.extended(),ext);assert_eq!(typed.durability,pick.durability);
+    assert_eq!(a.survival.experience.level,before-2);assert!(a.anvils.get(&anvil).is_none_or(|s|s.left.is_none()&&s.right.is_none()));
+    // Unsupported generic carrier rejects even a same-id cursor swap.
+    let mut unsupported=Some(pick);a.loose_slot_click(&mut unsupported,false,|_|true);
+    assert_eq!(unsupported,Some(pick));assert_eq!(a.cursor_stack,Some(typed));
+    // Native offhand UI permits this validated carrier.
+    a.personal_equipment_click(None,false);assert!(a.cursor_stack.is_none());assert_eq!(a.survival.offhand(),Some(typed));
+    assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.survival.offhand(),Some(typed));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;a.player=Player::new(p);a.player.on_ground=true;
+    let before=a.survival.experience.total;a.orbs=vec![XpOrb::new(4,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);
+    let repaired=a.survival.offhand().unwrap();assert_eq!(repaired.durability,Some(max));assert_eq!(a.survival.experience.total,before+1);
+    a.personal_equipment_click(None,false);assert_eq!(a.cursor_stack,Some(repaired));assert!(a.survival.offhand().is_none());
+    let view=world_chest_view(&a.world,chest).unwrap();let(layout,_)=a.chest_layout_for(false);
+    a.mouse_ndc=center(layout.chest[0]);a.chest_click_at(chest,view,&layout,false);
+    assert!(a.cursor_stack.is_none());assert_eq!(a.chests[&chest].slots[0],Some(repaired));
+    assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.chests[&chest].slots[0],Some(repaired));
+    // Move through the actual Ender chest screen, then reopen the archive.
+    a.mouse_ndc=center(layout.chest[0]);a.chest_click_at(chest,view,&layout,false);
+    assert_eq!(a.cursor_stack,Some(repaired));assert!(a.chests[&chest].slots[0].is_none());
+    let ender=IVec3::new(8,150,9);a.world.set_block_quiet(ender,crate::block::ENDER_CHEST);
+    a.mouse_ndc=center(layout.chest[5]);a.ender_chest_click(ender,false);
+    assert!(a.cursor_stack.is_none());assert_eq!(a.survival.ender_storage().unwrap().slots[5],Some(repaired));
+    // Armor is a distinct native equipment slot and participates in XP repair.
+    let mut helmet=ItemStack::new(&a.items,crate::item::ITEM_DIAMOND_HELMET,1);
+    let helmet_max=helmet.durability.unwrap();helmet.durability=Some(helmet_max-4);helmet.enchants.set_extended_fixture(ext);
+    let slot=a.items.get(helmet.item).unwrap().armor.unwrap().slot as usize;
+    a.cursor_stack=Some(helmet);a.personal_equipment_click(Some(slot),false);
+    assert!(a.cursor_stack.is_none());assert_eq!(a.survival.armor[slot],Some(helmet));
+    assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(a.survival.ender_storage().unwrap().slots[5],Some(repaired));assert_eq!(a.survival.armor[slot],Some(helmet));
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;a.player=Player::new(p);a.player.on_ground=true;
+    let before=a.survival.experience.total;a.orbs=vec![XpOrb::new(3,a.player.pos+Vec3::new(0.,0.9,0.))];a.update(0.05);
+    assert_eq!(a.survival.armor[slot].unwrap().durability,Some(helmet_max));assert_eq!(a.survival.experience.total,before+1);
+    println!("MENDING_NATIVE_ANVIL_ACTUAL_APP_OK insufficient_refused=1 book_debit=1 xp_cost=2 offhand=1 repaired_after_reopen=1 chest_reopen=1 ender_reopen=1 armor_repair=1 unsupported_refused=1");
 }

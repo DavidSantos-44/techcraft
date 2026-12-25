@@ -380,6 +380,8 @@ mod extended_enchant_player;
 mod extended_enchant_container;
 #[cfg(feature="qa-extended-enchant-drop-save")]
 pub(crate) fn extended_mending_ground_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_container::valid_ground_stack(s,r)}
+#[cfg(feature="qa-mending-native-anvil")]
+pub(crate) fn native_mending_stack_valid(s:ItemStack,r:&ItemRegistry)->bool{extended_enchant_container::valid_ground_stack(s,r)}
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-extended-enchant-container-save")]
     if version==extended_enchant_container::VERSION{return true;}

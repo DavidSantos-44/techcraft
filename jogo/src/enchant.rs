@@ -735,6 +735,23 @@ fn merge_enchanted_book(
         };
         cost += u32::from(combined) * per_level;
     }
+    #[cfg(feature="qa-mending-native-anvil")]
+    {
+        use crate::extended_enchant::{ExtendedEnchantments,ExtendedKind};
+        if !book.enchants.extended().is_empty(){
+            if !crate::save::native_mending_stack_valid(book,registry){return None;}
+            let eligible=output.item==ITEM_ENCHANTED_BOOK||registry.get(output.item).and_then(|d|d.max_durability()).is_some();
+            if eligible&&output.trim.is_none(){
+                let extra=output.enchants.extended();
+                if extra.is_empty(){
+                    let mut m=ExtendedEnchantments::EMPTY;assert!(m.set(ExtendedKind::Mending,1));
+                    output.enchants=output.enchants.restore_extended(m)?;
+                    // Java 1.21.1 Mending base anvil cost 4; a book halves it.
+                    cost+=2;changed=true;
+                }else if extra.get(ExtendedKind::Mending)!=1||extra.levels().count()!=1{return None;}
+            }
+        }
+    }
     changed.then_some((output, cost))
 }
 
@@ -767,6 +784,15 @@ pub fn anvil_preview(
     rename: &str,
     registry: &ItemRegistry,
 ) -> Option<AnvilPreview> {
+    #[cfg(feature="qa-mending-native-anvil")]
+    {
+        if !left.enchants.extended().is_empty()&&!crate::save::native_mending_stack_valid(left,registry){return None;}
+        if let Some(r)=right.filter(|s|!s.enchants.extended().is_empty()){
+            // No item/item transfer of extra enchants until its native
+            // combine cost and compatibility are explicitly implemented.
+            if r.item!=ITEM_ENCHANTED_BOOK||!crate::save::native_mending_stack_valid(r,registry){return None;}
+        }
+    }
     let def = registry.get(left.item)?;
     let new_name = crate::item::ItemName::new(rename).filter(|&name| {
         if let Some(current) = left.name {
@@ -1116,4 +1142,22 @@ mod table_requirements_tests {
         assert!(!can_enchant(tri, Enchantment::Sharpness, &registry));
         assert!(!can_enchant(espada, Enchantment::Lealdade, &registry));
     }
+}
+
+#[cfg(all(test,feature="qa-mending-native-anvil"))]
+#[test]
+fn mending_native_anvil_cost_preservation_and_unsupported_refusal(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::{ITEM_DIAMOND_PICKAXE,ITEM_ENCHANTED_BOOK,ITEM_STONE,ITEM_BOW}};
+    let r=ItemRegistry::new();let mut book=ItemStack::new(&r,ITEM_ENCHANTED_BOOK,1);
+    let mut set=ExtendedEnchantments::EMPTY;set.set(ExtendedKind::Mending,1);book.enchants.set_extended_fixture(set);
+    let mut pick=ItemStack::new(&r,ITEM_DIAMOND_PICKAXE,1);pick.durability=Some(701);pick.enchants.set(Enchantment::Efficiency,3);
+    let result=anvil_preview(pick,Some(book),"",&r).unwrap();
+    assert_eq!(result.level_cost,2);assert_eq!(result.right_consumed,1);assert_eq!(result.output.durability,pick.durability);
+    assert_eq!(result.output.enchants.level(Enchantment::Efficiency),3);assert_eq!(result.output.enchants.extended(),set);
+    assert!(anvil_preview(result.output,Some(book),"",&r).is_none()); // no level II
+    assert!(anvil_preview(ItemStack::new(&r,ITEM_STONE,1),Some(book),"",&r).is_none());
+    let mut bow=ItemStack::new(&r,ITEM_BOW,1);let mut infinity=ExtendedEnchantments::EMPTY;infinity.set(ExtendedKind::Infinity,1);bow.enchants.set_extended_fixture(infinity);
+    assert!(anvil_preview(bow,Some(book),"",&r).is_none());
+    assert!(anvil_preview(pick,Some(result.output),"",&r).is_none()); // equipment merge not implemented, no silent loss
+    println!("MENDING_NATIVE_ANVIL_OK book_cost=2 native_wear=1 legacy_enchant_preserved=1 no_level2=1 unsupported_refused=1");
 }

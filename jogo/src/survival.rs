@@ -159,7 +159,12 @@ impl SurvivalState {
     pub fn replace_ender_slot(
         &mut self, slot: usize, next: Option<ItemStack>, items: &ItemRegistry,
     ) -> Result<Option<ItemStack>, InvalidEnderSlot> {
-        if slot >= CHEST_SLOTS || next.is_some_and(|stack| !crate::shulker_box::valid_contents(stack, items)) {
+        let accepted=|stack:ItemStack|{
+            #[cfg(feature="qa-mending-native-anvil")]
+            if crate::save::native_mending_stack_valid(stack,items){return true;}
+            crate::shulker_box::valid_contents(stack,items)
+        };
+        if slot >= CHEST_SLOTS || next.is_some_and(|stack| !accepted(stack)) {
             return Err(InvalidEnderSlot);
         }
         if next.is_none() && self.ender_storage.is_none() {
@@ -786,7 +791,12 @@ impl SurvivalState {
     pub fn set_offhand(
         &mut self, stack: Option<ItemStack>, registry: &ItemRegistry,
     ) -> Result<(), InvalidOffhandStack> {
-        if stack.is_some_and(|stack| !crate::item::persistable_stack(stack, registry)) {
+        let accepted=|stack:ItemStack|{
+            #[cfg(feature="qa-mending-native-anvil")]
+            if crate::save::native_mending_stack_valid(stack,registry){return true;}
+            crate::item::persistable_stack(stack,registry)
+        };
+        if stack.is_some_and(|stack| !accepted(stack)) {
             return Err(InvalidOffhandStack);
         }
         self.offhand = stack;
@@ -796,7 +806,12 @@ impl SurvivalState {
     /// O slot já existe: troca completa mesmo sem espaço na mochila.
     pub fn swap_offhand(&mut self, registry: &ItemRegistry) -> bool {
         let Some(main) = self.inventory.slots.get_mut(self.inventory.selected) else { return false; };
-        if main.is_some_and(|stack| !crate::item::persistable_stack(stack, registry))
+        let accepted=|stack:ItemStack|{
+            #[cfg(feature="qa-mending-native-anvil")]
+            if crate::save::native_mending_stack_valid(stack,registry){return true;}
+            crate::item::persistable_stack(stack,registry)
+        };
+        if main.is_some_and(|stack| !accepted(stack))
             || (main.is_none() && self.offhand.is_none())
         {
             return false;

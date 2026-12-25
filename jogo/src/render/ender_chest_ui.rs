@@ -51,7 +51,10 @@ impl App {
                 let Some(stack) = self.survival.inventory.slots[slot] else {
                     return;
                 };
-                if !crate::shulker_box::valid_contents(stack, &self.items) {
+                let valid=crate::shulker_box::valid_contents(stack,&self.items);
+                #[cfg(feature="qa-mending-native-anvil")]
+                let valid=valid||crate::save::native_mending_stack_valid(stack,&self.items);
+                if !valid {
                     return;
                 }
                 let mut slots = self.ender_slots();
