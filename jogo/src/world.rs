@@ -942,6 +942,13 @@ impl World {
             && self.chunks.contains_key(&ChunkPos::from_world(p.x, p.z))
     }
 
+    /// Keep a generated composter's native block alongside its sparse
+    /// metadata. Pure persistence bit, not a voxel write or mesh change.
+    #[cfg(feature="qa-composter-world-rack")]
+    pub(crate) fn retain_composter_cell_qa(&mut self,p:IVec3)->bool{
+        if !self.is_resident(p)||self.get_block(p)!=crate::block::COMPOSTER{return false;}
+        self.chunks.get_mut(&ChunkPos::from_world(p.x,p.z)).is_some_and(|c|{c.edited=true;true})
+    }
     pub fn chunks(&self) -> impl Iterator<Item = &Chunk> {
         self.chunks.values()
     }

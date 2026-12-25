@@ -13,16 +13,43 @@ fn pos((x,y,z):Key)->IVec3{IVec3::new(x,y,z)}
 fn scope(w:&World)->bool{w.seed==SEED&&w.dimension==Dimension::Overworld}
 fn resident(w:&World,p:IVec3)->bool{scope(w)&&w.is_resident(p)&&w.get_block(p)==COMPOSTER}
 #[derive(Clone,Debug,Default,PartialEq,Eq)]
-pub struct Rack{rows:BTreeMap<Key,State>,pending:BTreeSet<Key>}
+pub struct Rack{rows:BTreeMap<Key,State>,pending:BTreeSet<Key>,
+    #[cfg(feature="qa-composter-world-rack")]
+    binding:Option<(u64,Dimension)>,
+}
 #[derive(Debug,Default,PartialEq,Eq)]
 pub struct Tick{pub ready:Vec<IVec3>,pub stale:Vec<IVec3>,pub blocked:usize}
 impl Rack{
+    /// Opt-in native domain; the legacy rack retains its original fixed
+    /// QA seed and Overworld only.
+    #[cfg(feature="qa-composter-world-rack")]
+    pub(crate) fn for_dimension(base_seed:u64,dimension:Dimension)->Self{
+        Self{binding:Some((dimension.seed_for(base_seed),dimension)),..Self::default()}
+    }
+    pub(crate) fn admitted_world(&self,w:&World)->bool{
+        #[cfg(feature="qa-composter-world-rack")]
+        if let Some((seed,dimension))=self.binding{return w.seed==seed&&w.dimension==dimension;}
+        scope(w)
+    }
+    fn has_cell(&self,w:&World,p:IVec3)->bool{self.admitted_world(w)&&w.is_resident(p)&&w.get_block(p)==COMPOSTER}
+    #[cfg(feature="qa-composter-world-rack")]
+    pub(crate) fn scoped_rows(&self,w:&World)->Option<Vec<(IVec3,State)>>{
+        (self.binding.is_some()&&self.valid(w)).then(||self.rows.iter().map(|(&k,&s)|(pos(k),s)).collect())
+    }
+    #[cfg(feature="qa-composter-world-rack")]
+    pub(crate) fn restore_scoped(base_seed:u64,w:&World,rows:&[(IVec3,State)])->Option<Self>{
+        let mut out=Self::for_dimension(base_seed,w.dimension);
+        if !out.admitted_world(w)||rows.len()>LIMIT{return None;}
+        let mut previous=None;
+        for &(p,s) in rows{let k=key(p);if previous.is_some_and(|x|k<=x)||s.level()==0||!out.has_cell(w,p){return None;}out.put(k,s);previous=Some(k);}
+        out.valid(w).then_some(out)
+    }
     fn put(&mut self,k:Key,s:State){
         if s.level()==0{self.rows.remove(&k);}else{self.rows.insert(k,s);}
         if s.level()==7{self.pending.insert(k);}else{self.pending.remove(&k);}
     }
     fn state(&self,w:&World,p:IVec3)->Option<State>{
-        if !resident(w,p){return None;}
+        if !self.has_cell(w,p){return None;}
         Some(self.rows.get(&key(p)).copied().unwrap_or_default())
     }
     pub fn analog(&self,w:&World,p:IVec3)->Option<u8>{self.state(w,p).map(State::comparator_signal)}
@@ -55,19 +82,23 @@ impl Rack{
     /// a search across all blocks. Explicitly invalidates even a same-ID
     /// replace/re-place event, so a new composter cannot inherit old contents.
     pub fn removed(&mut self,w:&World,p:IVec3)->bool{
-        if !resident(w,p){return false;}
+        if !self.has_cell(w,p){return false;}
         let k=key(p);self.pending.remove(&k);self.rows.remove(&k).is_some()
     }
     /// Exactly one caller-supplied active game tick. Unknown/unloaded
     /// locations are frozen, never generated nor assumed to catch up.
-    pub fn tick(&mut self,w:&World)->Option<Tick>{
-        if !scope(w){return None;}
+    pub fn tick(&mut self,w:&World)->Option<Tick>{self.tick_where(w,|_|true)}
+    // Caller can distinguish edited-but-inactive chunks from resident
+    // simulation chunks. Legacy CPS1/2/3 retain their prior all-resident
+    // signed-room cadence via the fixed true predicate.
+    pub(crate) fn tick_where(&mut self,w:&World,active:impl Fn(crate::chunk::ChunkPos)->bool)->Option<Tick>{
+        if !self.admitted_world(w){return None;}
         let mut out=Tick::default();
         let pending:Vec<_>=self.pending.iter().copied().collect();
         for k in pending{
             let p=pos(k);
-            if !w.is_resident(p){out.blocked+=1;continue;}
-            if !resident(w,p){self.put(k,State::default());out.stale.push(p);continue;}
+            if !w.is_resident(p)||!active(crate::chunk::ChunkPos::from_world(p.x,p.z)){out.blocked+=1;continue;}
+            if !self.has_cell(w,p){self.put(k,State::default());out.stale.push(p);continue;}
             let mut s=self.rows[&k];
             if s.tick(){out.ready.push(p);}
             self.put(k,s);
@@ -80,13 +111,13 @@ impl Rack{
         let lo=(x,i32::MIN,i32::MIN);let hi=(x+crate::chunk::CHUNK_SIZE,i32::MIN,i32::MIN);
         self.rows.range(lo..hi).filter_map(|(&k,s)|{
             let p=pos(k);
-            (p.z>=z&&p.z<z+crate::chunk::CHUNK_SIZE&&resident(w,p)).then_some(([p.x-x,p.y,p.z-z],s.level()))
+            (p.z>=z&&p.z<z+crate::chunk::CHUNK_SIZE&&self.has_cell(w,p)).then_some(([p.x-x,p.y,p.z-z],s.level()))
         }).collect()
     }
     #[cfg(feature="qa-composter-lifecycle")]
-    pub(crate) fn may_place_empty(&self,w:&World,p:IVec3)->bool{scope(w)&&w.is_resident(p)&&w.get_block(p)==crate::block::AIR&&!self.rows.contains_key(&key(p))}
+    pub(crate) fn may_place_empty(&self,w:&World,p:IVec3)->bool{self.admitted_world(w)&&w.is_resident(p)&&w.get_block(p)==crate::block::AIR&&!self.rows.contains_key(&key(p))}
     fn valid(&self,w:&World)->bool{
-        scope(w)&&self.rows.len()<=LIMIT&&self.rows.iter().all(|(&k,s)|s.level()!=0&&resident(w,pos(k)))
+        self.admitted_world(w)&&self.rows.len()<=LIMIT&&self.rows.iter().all(|(&k,s)|s.level()!=0&&self.has_cell(w,pos(k)))
             &&self.pending.iter().copied().eq(self.rows.iter().filter_map(|(&k,s)|(s.level()==7).then_some(k)))
     }
 }
@@ -100,6 +131,8 @@ fn admitted(native:&[u8])->Option<crate::save::SaveGame>{
     (g.base_seed==SEED&&g.dimension==Dimension::Overworld&&scope(&g.world)&&g.others.iter().all(|d|d.world.dimension!=Dimension::Overworld&&d.world.chunks().next().is_none()&&d.world.drop_records().is_empty())).then_some(g)
 }
 pub(crate) fn encode(native:&[u8],rack:&Rack)->Option<Vec<u8>>{
+    #[cfg(feature="qa-composter-world-rack")]
+    if rack.binding.is_some(){return None;}
     let game=admitted(native)?;
     if !rack.valid(&game.world){return None;}
     let mut b=b"CPS1".to_vec();

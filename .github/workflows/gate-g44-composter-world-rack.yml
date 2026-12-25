@@ -1,0 +1,39 @@
+name: G44 composter world-bound sparse racks and real streaming persistence
+on:
+  push:
+    branches: ['dot/qa-g44-composter-world-rack']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Three native dimensions and real active-stream retention
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $f='qa-composter-world-rack'
+          $rows=@(cargo test --locked --no-default-features --features $f --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_WORLD_RACK_CPS4_OK dimensions=3 same_position_independent=1 chunks=2 inactive_frozen=1 unknown_frozen=1 wrong_seed_refused=1 arbitrary_seed=1 native_exact=1 unload_save_refused=1 output_unique=1 stale_cleared=1 replace_cleared=1 invalid5=1 legacy_refused=2 signed_write=1 previous_unchanged=1','COMPOSTER_WORLD_STREAM_OK generated_pin=2 geometry_exact=2 refused_no_pin=1 client_no_pin=1 active3=1 dormant40=1 retained_native_save=1 reactivated17=1 no_generation=1 independent_cell=1','test result: ok. 16 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "world rack $m"}}
+      - name: Combine with all prior CPS1/2/3 signed App contracts
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $rows=@(cargo test --locked --no-default-features --features qa-composter-dual-runtime,qa-composter-world-rack --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('COMPOSTER_WORLD_RACK_CPS4_OK','COMPOSTER_WORLD_STREAM_OK','COMPOSTER_CPS3_APP_OK','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_CPS3_HOPPER_UI_OK','COMPOSTER_FEEDBACK_APP_OK','test result: ok. 33 passed')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "prior composter $m"}}
+      - name: Normal feature-off
+        working-directory: jogo
+        run: cargo check --locked --no-default-features --lib

@@ -323,6 +323,8 @@ pub mod composter_local_catalog;
 
 #[cfg(feature="qa-composter-rack")]
 pub mod composter_rack;
+#[cfg(feature="qa-composter-world-rack")]
+pub mod composter_world_rack;
 
 #[cfg(feature="qa-composter-shape")]
 pub mod composter_shape;
