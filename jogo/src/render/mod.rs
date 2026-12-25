@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod carving;
+#[cfg(all(test, not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
+mod linho;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -853,6 +857,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    linho:linho::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1727,6 +1732,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let linho=linho::Renderer::new(&device,format,&pipeline_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1791,6 +1797,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            linho,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2079,6 +2086,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        tailored:&linho::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2131,6 +2139,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        {stats.entity_vertices+=self.linho.upload(&self.queue,tailored);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2307,6 +2316,9 @@ impl Gfx {
                 }
             }
 
+                self.linho.draw(&mut pass,&self.bind_group);
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2766,6 +2778,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    linen:std::cell::RefCell<linho::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3149,6 +3162,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            linen:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -6778,6 +6792,9 @@ impl App {
                 }
                 if !block_closer && self.mobs[index].kind == MobKind::Villager {
                     let id = self.mobs[index].id;
+                    if self.mobs[index].villager.and_then(|v|v.profession).is_none(){
+                        self.linen.get_mut().trade(id,self.start.elapsed().as_secs_f32(),false);
+                    }
                     self.open_trade(id);
                     return;
                 }
@@ -8911,6 +8928,7 @@ impl App {
     }
 
     fn trade_receipt(&mut self, at:usize, receipt:crate::village::TradeReceipt) {
+                self.linen.get_mut().trade(self.mobs[at].id,self.start.elapsed().as_secs_f32(),true);
         let mob=&self.mobs[at];
         if receipt.xp>0{
             self.orbs.extend(split_xp_orbs(receipt.xp,mob.pos+Vec3::new(0.0,1.2,0.0)));
@@ -8973,6 +8991,7 @@ impl App {
                 }
             }
             TradeHit::Output=>{
+                self.linen.get_mut().trade(id,self.start.elapsed().as_secs_f32(),false);
                 if shift{
                     let Some(q)=self.trade_session.quote(&data)else{return;};
                     // O mesmo resultado é repetido enquanto couber e
@@ -8997,6 +9016,7 @@ impl App {
             TradeHit::Input(i)=>take_for_drop(&mut self.trade_session.inputs[i],all),
             TradeHit::Inventory(i)=>take_for_drop(&mut self.survival.inventory.slots[i],all),
             TradeHit::Output=>{
+                self.linen.get_mut().trade(id,self.start.elapsed().as_secs_f32(),false);
                 let mut data=self.mobs[at].villager.unwrap();
                 let (stack,receipt)=self.trade_session.take_drop(&mut data,&self.items)?;
                 self.mobs[at].villager=Some(data);
@@ -15584,6 +15604,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            self.linen.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15610,6 +15631,8 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        self.linen.borrow_mut().clear();
+        self.linen_gallery(time);
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15713,6 +15736,10 @@ impl App {
                 && (mob.pos - self.player.pos).length() > 80.0
             {
                 continue;
+            }
+            if mob.kind==MobKind::Villager && self.gfx.is_some(){
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.,0.),2.5)){continue;}
+                if self.linen_instance(mob,time){continue;}
             }
             #[cfg(feature="visual-enderman-astra")]
             if mob.kind==MobKind::Enderman&&self.gfx.is_some(){
@@ -18526,6 +18553,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            &self.linen.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
