@@ -10353,6 +10353,9 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        // Discharge the local paid tether in its source dimension
+        // before native world swap; no claim of Java leash teleport.
+        #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
         self.magic_qa=None;
         #[cfg(feature="qa-husk-fresh-evidence")]
         if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
@@ -11183,6 +11186,13 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-llama-player-lead")]
+        if self.inactive.iter().any(|dim|dim.world.aldeia.has_paid_leads())
+            ||((self.world.aldeia.has_paid_leads()||self.llama_lead_requested())
+                &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|self.llama_lead_scope_path(&e.save_path,self.base_seed)))){
+
+            self.show_error("QA TRELA","Trela paga fora da bancada T assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&(self.world.qa_shelf.is_none()||new_city.is_some()){return false;}
         #[cfg(feature="qa-golem-creation-app")]
@@ -11820,6 +11830,13 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-llama-player-lead")]
+                if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
+                    ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
+                        ||!self.llama_lead_scope_path(path,loaded.base_seed))){
+                    return Err("Trela paga só abre na bancada T assinada".into());
+                }
+
                 #[cfg(feature="qa-recovery-compass-runtime")]
                 if crate::recovery_qa::runtime_active()&&(loaded.base_seed!=crate::recovery_qa::SEED||profile.is_some()||shulker_session.is_some()){
                     return Err("Mundo R fora da seed ou perfil autorizado".into());

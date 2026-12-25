@@ -53,6 +53,16 @@ pub mod trader_menu_scope {
     pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT TRADER MENU ROOT 1\n";
     pub const ROOM_MAGIC:&[u8]=b"TECHCRAFT TRADER MENU ROOM 1\n";
 }
+/// Separate signed room, never reuses the active trade menu stage.
+#[cfg(feature="qa-llama-player-lead")]
+pub mod llama_lead_scope{
+    pub const SLUG:&str="qa-lhama-trela";
+    pub const SEED:u64=0x4c4541444c4c;
+    pub const ROOT_MARKER:&str="qa-llama-lead-root.txt";
+    pub const ROOM_MARKER:&str="qa-llama-lead-room.txt";
+    pub const ROOT_MAGIC:&[u8]=b"TECHCRAFT LLAMA LEAD ROOT 1\n";
+    pub const ROOM_MAGIC:&[u8]=b"TECHCRAFT LLAMA LEAD ROOM 1\n";
+}
 pub const MAX: usize = 12;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lhama {
@@ -64,6 +74,8 @@ pub struct Lhama {
     /// None = legacy wool decoration; Some(true) = actual paid red
     /// carpet, Some(false) = Creative red carpet with no item debit.
     pub red_carpet_paid: Option<bool>,
+    /// Exactly one canonical lead paid by the Survival player.
+    #[cfg(feature="qa-llama-player-lead")] pub paid_player_lead:bool,
     pub bau: bool,
     pub carga: Vec<ItemStack>,
     pub yaw: f32,
@@ -77,9 +89,40 @@ impl Lhama {
             domada: false,
             cor: None,
             red_carpet_paid:None,
+            #[cfg(feature="qa-llama-player-lead")] paid_player_lead:false,
             bau: false,
             carga: vec![],
             yaw: 0.,
+        }
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub fn attach_paid_lead(&mut self,i:&mut Inventory,r:&ItemRegistry)->bool{
+        if self.paid_player_lead||!self.domada||self.vida<=0. {return false;}
+        let Some(held)=i.held()else{return false;};
+        if (ItemStack{count:1,..held})!=ItemStack::new(r,ITEM_LEAD,1)
+            ||!i.consume_from(i.selected,1){return false;}
+        self.paid_player_lead=true;true
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub fn release_paid_lead(&mut self,r:&ItemRegistry)->Option<ItemStack>{
+        std::mem::take(&mut self.paid_player_lead).then(||ItemStack::new(r,ITEM_LEAD,1))
+    }
+    /// Use the existing 6/10 carrier. Movement is the local llama's
+    /// terrain-supported step, not a claim of exact Java elasticity.
+    #[cfg(feature="qa-llama-player-lead")]
+    pub fn step_paid_lead(&mut self,w:&World,anchor:Vec3,dt:f32)->bool{
+        if !self.paid_player_lead{return false;}
+        use crate::vela_corda::{leash_pull,LeashPull,LEASH_PULL_DIST};
+        match leash_pull(self.pos,anchor){
+            LeashPull::Break=>true,
+            LeashPull::Free=>false,
+            LeashPull::Pull{dir,speed_scale}=>{
+                let dist=(anchor-self.pos).length();
+                let q=self.pos+dir*(dt.max(0.).min(0.05)*4.*speed_scale).min(dist-LEASH_PULL_DIST);
+                let b=q.block_pos();
+                if let Some(s)=apoio(w,b.x,b.z,b.y){self.pos=Vec3::new(q.x,s.y,q.z);self.yaw=dir.x.atan2(dir.z);}
+                false
+            }
         }
     }
     pub fn capacidade(&self) -> usize {
@@ -247,6 +290,8 @@ fn apoio(w: &World, x: i32, z: i32, y: i32) -> Option<Vec3> {
     None
 }
 impl Estado {
+    #[cfg(feature="qa-llama-player-lead")]
+    pub fn has_paid_leads(&self)->bool{self.lhamas.iter().any(|l|l.paid_player_lead)}
     pub fn chegar(&mut self, pos: Vec3, seed: u64) -> bool {
         if self.visita.is_some() || self.lhamas.len() + 2 > MAX {
             return false;

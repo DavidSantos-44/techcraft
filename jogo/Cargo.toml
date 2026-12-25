@@ -137,6 +137,7 @@ qa-masmorra = ["experimental-jukebox"]
 qa-tridente = []
 qa-aldeia = []
 qa-trader-native-menu = ["qa-aldeia","render"]
+qa-llama-player-lead = ["qa-trader-native-menu"]
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
 # Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
@@ -292,3 +293,7 @@ required-features = ["qa-aldeia"]
 [[example]]
 name = "qa_trader_menu_stage"
 required-features = ["qa-trader-native-menu"]
+
+[[example]]
+name = "qa_llama_lead_stage"
+required-features = ["qa-llama-player-lead"]

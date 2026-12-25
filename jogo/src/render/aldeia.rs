@@ -50,6 +50,17 @@ impl App {
             self.particles
                 .spawn_burst(v.pos + Vec3::new(0., 1.5, 0.), tile, 8, 1., 1., 0.65);
         }
+        #[cfg(feature="qa-llama-player-lead")]
+        if a.has_paid_leads(){
+            let anchor=self.player.pos+Vec3::new(0.,0.9,0.);
+            for l in &mut a.lhamas{
+                if l.step_paid_lead(&self.world,anchor,dt){
+                    if let Some(stack)=l.release_paid_lead(&self.items){
+                        self.drops.push(DroppedItem::new(stack,l.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+                    }
+                }
+            }
+        }
         a.caravana(&self.world, self.player.pos, dt);
         self.world.aldeia = a;
         #[cfg(feature="qa-trader-native-menu")] self.reconcile_trader_menu();
@@ -104,6 +115,11 @@ impl App {
         #[cfg(feature="qa-trader-native-menu")]
         if matches!(alvo,Alvo::Visita)&&self.try_open_trader_menu(){return true;}
         let creative=self.survival.mode.is_creative();
+        #[cfg(feature="qa-llama-player-lead")]
+        if let Alvo::Lhama(k)=alvo{
+            if self.llama_lead_scope()&&self.use_paid_llama_lead(k){return true;}
+            if self.llama_lead_requested()&&self.held_stack().is_some_and(|s|matches!(s.item,ITEM_LEAD|ITEM_STRING)){return true;}
+        }
         let a = &mut self.world.aldeia;
         let i = &mut self.survival.inventory;
         match alvo {
@@ -121,6 +137,36 @@ impl App {
             }
         }
         true
+    }
+    /// Narrow signed proof: a tamed llama after the existing trader visit
+    /// expires. The undifferentiated legacy pack cannot prove ownership
+    /// of the trader's tether, so it is intentionally not transferable.
+    #[cfg(feature="qa-llama-player-lead")]
+    fn use_paid_llama_lead(&mut self,k:usize)->bool{
+        let held=self.survival.inventory.held().map(|s|s.item);
+        let a=&mut self.world.aldeia;
+        let l=&mut a.lhamas[k];
+        if l.paid_player_lead{
+            if held.is_none()||held==Some(ITEM_LEAD){
+                if let Some(stack)=l.release_paid_lead(&self.items){
+                    self.drops.push(DroppedItem::new(stack,l.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+                }
+            }
+            return true; // no cargo/legacy string route while paid
+        }
+        if held==Some(ITEM_STRING){return true;} // not a lead in signed room
+        if held!=Some(ITEM_LEAD){return false;}
+        if self.survival.mode!=GameMode::Survival||a.visita.is_some()||a.lider.is_some(){return true;}
+        l.attach_paid_lead(&mut self.survival.inventory,&self.items);
+        true // an invalid or unsupported lead is not put into cargo
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub(super)fn release_all_paid_llama_leads(&mut self){
+        for l in &mut self.world.aldeia.lhamas{
+            if let Some(stack)=l.release_paid_lead(&self.items){
+                self.drops.push(DroppedItem::new(stack,l.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+            }
+        }
     }
     pub(super) fn golpe_aldeia(&mut self, o: Vec3, d: Vec3) -> bool {
         let Some(Alvo::Lhama(k)) = self.alvo_aldeia(o, d, true) else {
@@ -161,6 +207,8 @@ impl App {
         } else {
             let mut l = a.lhamas.remove(k);
             a.lider = None;
+            #[cfg(feature="qa-llama-player-lead")]
+            if let Some(stack)=l.release_paid_lead(&self.items){l.carga.push(stack);}
             l.carga.push(ItemStack::new(&self.items, ITEM_LEATHER, 1));
             if l.bau {
                 l.carga.push(ItemStack::new(&self.items, ITEM_CHEST, 1))
@@ -234,6 +282,12 @@ impl App {
                 self.light_at(l.pos),
             );
         }
+        #[cfg(feature="qa-llama-player-lead")]
+        for l in a.lhamas.iter().filter(|l|l.paid_player_lead&&perto(l.pos)){
+            let f=self.player.look_dir();let r=f.cross(Vec3::new(0.,1.,0.)).normalized();
+            push_fishing_line(out,self.player.eye()+f*0.6+r*0.35-Vec3::new(0.,0.3,0.),
+                l.pos+Vec3::new(0.,1.25,0.),r,self.light_at(l.pos));
+        }
         for l in a.lhamas.iter().filter(|l| perto(l.pos)) {
             self.boss_vertices(
                 out,
@@ -263,6 +317,11 @@ impl App {
                 }
                 Alvo::Lhama(k) => {
                     let l = &a.lhamas[k];
+                    #[cfg(feature="qa-llama-player-lead")]
+                    if self.llama_lead_requested()&&l.domada{
+                        let status=if l.paid_player_lead{"Trela paga | Clique para soltar"}else if a.visita.is_some(){"Aguarde o fim da visita"}else{"Trela para guiar | Tapete vermelho para decorar"};
+                        return Some(format!("Lhama | Forca {} | Bau {}/{} | {}",l.forca,l.carga.len(),l.capacidade(),status));
+                    }
                     if !l.domada {
                         "Lhama  |  Ofereca trigo".into()
                     } else {
@@ -630,4 +689,110 @@ fn g41_trader_atomic_feedback_app_native_save(){
     b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
     assert_eq!(b.world.aldeia,saved);assert_eq!(b.survival.inventory,before);
     println!("G41_TRADER_APP_OK empty_cycle4=1 no_hold_repeat=1 named_refused=1 insufficient_refused=1 no_room_rollback=1 freed_slot_paid=1 total_paid=5 exhausted_refused=1 day_night_no_restock=1 native_reopens=2");
+}
+
+#[cfg(all(test,feature="qa-llama-player-lead"))]
+#[test]
+fn g42_paid_llama_lead_signed_app_reopen(){
+    use crate::aldeia_zumbi::llama_lead_scope::*;
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-g42-paid-llama-{}",std::process::id())));
+    let mut a=App::build(AudioEngine::silent_for_test);
+    a.world=World::new(SEED);a.base_seed=SEED;a.inactive.clear();
+    let terrain=|w:&mut World|{
+        w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        for x in 1..15{for z in 1..15{
+            w.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);
+            for y in 150..153{w.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+        }}
+    };
+    terrain(&mut a.world);
+    let pos=Vec3::new(8.5,150.,8.5);
+    a.screen=ShellScreen::Playing;a.eco=None;a.grabbed=true;a.ui_open=false;
+    a.spawn=pos+Vec3::new(2.,0.,2.5);a.world_spawn=a.spawn;a.player=Player::new(a.spawn);
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    assert!(a.world.aldeia.chegar(pos,SEED));
+    a.world.aldeia.lhamas[1].domada=true;
+    a.world.aldeia.lhamas[1].red_carpet_paid=Some(true);
+    a.world.aldeia.lhamas[1].cor=Some(crate::dye_palette::DyeColor::Red);
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_LEAD,3));
+    let entry=crate::shell::create_world_entry(&temp.0.join("mundos"),SLUG,SEED,GameMode::Survival.name()).unwrap();
+    a.current_world=Some(entry.clone());a.trader_menu_test_root=Some(temp.0.clone());
+    std::fs::write(temp.0.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
+    std::fs::write(entry.dir.join(ROOM_MARKER),ROOM_MAGIC).unwrap();
+    // Existing signed files are mandatory; the real stage creates it
+    // through the same native codec before the first App save.
+    std::fs::write(&entry.save_path,crate::save::game_to_bytes(&a.world,None,&std::collections::HashMap::new())).unwrap();
+    assert!(a.save_game(),"{}",a.error_message);
+    std::fs::remove_file(entry.dir.join(ROOM_MARKER)).unwrap();
+    let count=|b:&App|b.survival.inventory.count_item(ITEM_LEAD);
+    let drops=|b:&App|b.drops.iter().filter(|d|d.stack.item==ITEM_LEAD).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    a.use_right(true);assert_eq!(count(&a),3);assert!(!a.world.aldeia.has_paid_leads());
+    std::fs::write(temp.0.join(ROOT_MARKER),ROOT_MAGIC).unwrap();
+    std::fs::write(entry.dir.join(ROOM_MARKER),ROOM_MAGIC).unwrap();
+    a.use_right(true);assert_eq!(count(&a),3);assert!(!a.world.aldeia.has_paid_leads()); // trader ownership unavailable
+    a.world.aldeia.visita.as_mut().unwrap().restante=0.0001;
+    a.day.paused=false;let dt=a.day.day_length_secs.max(1.)*0.001;a.tick_aldeia(dt);
+    assert!(a.world.aldeia.visita.is_none());assert_eq!(a.world.aldeia.lhamas.len(),1);
+    a.day.paused=true;
+    a.survival.mode=GameMode::Creative;
+    a.use_right(true);assert_eq!(count(&a),3);assert!(!a.world.aldeia.has_paid_leads());
+    a.survival.mode=GameMode::Survival;a.survival.inventory.selected=1;
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STRING,1));
+    a.use_right(true);assert!(a.world.aldeia.lider.is_none());assert!(!a.world.aldeia.has_paid_leads());
+    a.survival.inventory.selected=0;a.use_right(true);
+    assert!(a.world.aldeia.lhamas[0].paid_player_lead);assert_eq!(count(&a),2);
+    // A later visitor may expire; the paid tame resident survives
+    // unchanged, without retaining either new untamed visitor llama.
+    assert!(a.world.aldeia.chegar(pos,SEED));a.world.aldeia.visita.as_mut().unwrap().restante=0.0001;
+    a.day.paused=false;a.tick_aldeia(dt);a.day.paused=true;
+    assert_eq!(a.world.aldeia.lhamas.len(),1);assert!(a.world.aldeia.lhamas[0].paid_player_lead);assert_eq!(drops(&a),0);
+    assert!(a.save_game(),"{}",a.error_message);
+    let saved=std::fs::read(&entry.save_path).unwrap();assert!(saved.windows(4).any(|b|b==b"LPL1"));
+    // Without signed capability the exact same save cannot be opened.
+    let mut outside=App::build(AudioEngine::silent_for_test);
+    assert!(outside.load_save_in_preview_scope(&entry.save_path,None).is_err());
+    std::fs::remove_file(entry.dir.join(ROOM_MARKER)).unwrap();
+    assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),saved);
+    std::fs::write(entry.dir.join(ROOM_MARKER),ROOM_MAGIC).unwrap();
+    let mut b=App::build(AudioEngine::silent_for_test);b.current_world=Some(entry.clone());
+    b.trader_menu_test_root=Some(temp.0.clone());b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    terrain(&mut b.world);b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;b.day.paused=true;
+    assert!(b.world.aldeia.lhamas[0].paid_player_lead);assert_eq!(count(&b),2);
+    assert_eq!(b.world.aldeia.lhamas[0].red_carpet_paid,Some(true));
+    let llama=b.world.aldeia.lhamas[0].pos;
+    b.player.pos=llama+Vec3::new(0.,-0.9,6.);
+    b.tick_aldeia(0.05);assert_eq!(b.world.aldeia.lhamas[0].pos,llama);
+    b.player.pos=llama+Vec3::new(0.,-0.9,8.);
+    b.tick_aldeia(0.05);let moved=b.world.aldeia.lhamas[0].pos;
+    assert!(moved.z>llama.z&&moved.z<llama.z+1.);
+    // Exact representable boundary fixture, independent of sub-block rounding.
+    b.world.aldeia.lhamas[0].pos=llama;
+    b.player.pos=llama+Vec3::new(0.,-0.9,10.);
+    b.tick_aldeia(0.05);assert!(b.world.aldeia.lhamas[0].paid_player_lead);
+    b.player.pos=b.world.aldeia.lhamas[0].pos+Vec3::new(0.,-0.9,10.1);
+    b.tick_aldeia(0.05);b.tick_aldeia(0.05);
+    assert!(!b.world.aldeia.has_paid_leads());assert_eq!(drops(&b),1);
+    // Reattach, detach exactly once with an empty hand, then reattach/kill.
+    b.player=Player::new(b.world.aldeia.lhamas[0].pos+Vec3::new(0.,0.,2.5));
+    b.use_right(true);assert!(b.world.aldeia.has_paid_leads());assert_eq!(count(&b),1);
+    b.survival.inventory.selected=3;b.use_right(true);b.use_right(true);
+    assert!(!b.world.aldeia.has_paid_leads());assert_eq!(drops(&b),2);
+    b.survival.inventory.selected=0;b.use_right(true);assert!(b.world.aldeia.has_paid_leads());assert_eq!(count(&b),0);
+    b.world.aldeia.lhamas[0].vida=0.5;b.attack_cooldown=0.;
+    assert!(b.golpe_aldeia(b.player.eye(),b.player.look_dir()));
+    assert!(b.world.aldeia.lhamas.is_empty());assert_eq!(drops(&b),3);
+    assert!(b.save_game(),"{}",b.error_message);b.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(drops(&b),3);assert_eq!(count(&b),0);
+    assert!(!b.world.aldeia.has_paid_leads());
+    // Separate disposable paid lead for the actual death callback.
+    terrain(&mut b.world);b.screen=ShellScreen::Playing;b.grabbed=true;b.ui_open=false;
+    let mut l=Lhama::nova(llama,2);l.domada=true;b.world.aldeia.lhamas.push(l);
+    b.player=Player::new(llama+Vec3::new(0.,0.,2.5));
+    b.survival.inventory.selected=0;b.survival.inventory.slots[0]=Some(ItemStack::new(&b.items,ITEM_LEAD,1));
+    b.use_right(true);assert!(b.world.aldeia.has_paid_leads());assert_eq!(count(&b),0);
+    b.survival.health=0.;b.on_player_death();assert!(!b.world.aldeia.has_paid_leads());
+    assert_eq!(drops(&b),4);
+    println!("G42_LLAMA_LEAD_APP_OK paid=3 missing_markers_refused=1 trader_refused=1 creative_refused=1 string_refused=1 expiry_retained=2 short6=1 pull8=1 exact10_held=1 snap10_1=1 detach=1 llama_death=1 player_death=1 drops=4 native_reopens=2 out_of_scope_refused=1");
 }

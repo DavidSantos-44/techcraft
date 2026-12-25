@@ -30,15 +30,19 @@ fn marker(path:&Path,magic:&[u8])->bool{
     real(path,false)&&std::fs::metadata(path).is_ok_and(|m|m.len()==magic.len()as u64)
         &&std::fs::read(path).ok().as_deref()==Some(magic)
 }
-fn authorized(root:&Path,path:&Path)->bool{
-    let worlds=root.join("mundos");let room=worlds.join(SLUG);
+fn authorized_room(root:&Path,path:&Path,slug:&str,root_marker:&str,room_marker:&str,root_magic:&[u8],room_magic:&[u8])->bool{
+    let worlds=root.join("mundos");let room=worlds.join(slug);
     let expected=room.join(crate::shell::WORLD_SAVE_FILE);
     real(root,true)&&real(&worlds,true)&&real(&room,true)&&real(path,false)
         &&path.file_name()==expected.file_name()
-        &&path.parent().and_then(|p|p.file_name()).and_then(|s|s.to_str())==Some(SLUG)
+        &&path.parent().and_then(|p|p.file_name()).and_then(|s|s.to_str())==Some(slug)
         &&path.canonicalize().ok().zip(expected.canonicalize().ok()).is_some_and(|(a,b)|a==b)
-        &&marker(&root.join(ROOT_MARKER),ROOT_MAGIC)&&marker(&room.join(ROOM_MARKER),ROOM_MAGIC)
+        &&marker(&root.join(root_marker),root_magic)&&marker(&room.join(room_marker),room_magic)
 }
+fn authorized(root:&Path,path:&Path)->bool{
+    authorized_room(root,path,SLUG,ROOT_MARKER,ROOM_MARKER,ROOT_MAGIC,ROOM_MAGIC)
+}
+
 impl App{
     fn trader_root(&self)->Option<&Path>{
         #[cfg(test)]if let Some(root)=self.trader_menu_test_root.as_deref(){return Some(root);}
@@ -46,6 +50,22 @@ impl App{
     }
     pub(in crate::render) fn trader_menu_requested(&self)->bool{
         self.trader_root().is_some()&&self.current_world.as_ref().is_some_and(|e|e.slug==SLUG)
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub(in crate::render) fn llama_lead_scope_path(&self,path:&Path,seed:u64)->bool{
+        use crate::aldeia_zumbi::llama_lead_scope::*;
+        seed==SEED&&self.trader_root().is_some_and(|root|authorized_room(root,path,SLUG,ROOT_MARKER,ROOM_MARKER,ROOT_MAGIC,ROOM_MAGIC))
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub(in crate::render) fn llama_lead_requested(&self)->bool{
+        use crate::aldeia_zumbi::llama_lead_scope::*;
+        self.current_world.as_ref().is_some_and(|e|e.slug==SLUG&&e.seed==Some(SEED))
+            &&self.base_seed==SEED
+    }
+    #[cfg(feature="qa-llama-player-lead")]
+    pub(in crate::render) fn llama_lead_scope(&self)->bool{
+        self.llama_lead_requested()&&self.world.dimension==Dimension::Overworld
+            &&self.world.seed==self.base_seed&&self.current_world.as_ref().is_some_and(|e|self.llama_lead_scope_path(&e.save_path,self.base_seed))
     }
     fn trader_scope(&self)->bool{
         let Some(entry)=self.current_world.as_ref()else{return false;};
