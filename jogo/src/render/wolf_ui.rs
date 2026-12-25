@@ -80,11 +80,11 @@ mod tests{
         app.use_right(true);assert!(app.mobs[0].wolf_tamed()&&app.mobs[0].wolf_sitting());
         assert_eq!(app.held_stack().unwrap().count,6);assert_eq!(app.mobs[0].health,40.);
         let mut sitting_art=Vec::new();app.mob_vertices(&mut sitting_art,&app.mobs[0]);
-        let expected=if cfg!(feature="qa-wolf-entity-atlas"){
-            crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,
-                crate::wolf_variant::WolfVariant::Pale.entity_layer(crate::wolf_variant::WolfSkin::Tame,crate::dye_palette::DyeColor::Red))
-        }else{crate::texture::wolf_collar_tile(crate::dye_palette::DyeColor::Red)as u32};
-        assert!(sitting_art.iter().all(|v|v.tile==expected));
+        assert_eq!(sitting_art.len(),18*36);
+        assert!(sitting_art.iter().all(|v|v.tile<wolf_visual::PAGES));
+        let front=2*36+2*6;
+        let medal=(21+crate::dye_palette::DyeColor::Red as u32)/4;
+        assert!(sitting_art[front..front+6].iter().all(|v|v.tile==medal));
         app.survival.inventory.selected=1;app.use_right(true);assert!(!app.mobs[0].wolf_sitting());
         let start=app.mobs[0].pos;app.player=Player::new(Vec3::new(4.5,150.,8.5));
         for _ in 0..40{app.update(0.05);}
@@ -139,19 +139,26 @@ mod tests{
         assert!(!app.mobs[0].wolf_tamed());
         app.survival.inventory.selected=1;app.use_right(true);app.use_right(true);
         assert!(app.mobs[0].wolf_tamed()&&app.mobs[0].wolf_sitting());assert_eq!(app.mobs[0].wolf_collar(),C::Red);
-        let mut red=Vec::new();app.mob_vertices(&mut red,&app.mobs[0]);
+        // Sample both dyes at the same time so breathing and gaze are identical.
+        let mut red=Vec::new();app.draw_wolf(&mut red,&app.mobs[0],[1.,0.],[1.;3],1.);
         app.survival.inventory.selected=0;app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
         assert_eq!(app.mobs[0].wolf_collar(),C::Blue);
         app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
-        let mut blue=Vec::new();app.mob_vertices(&mut blue,&app.mobs[0]);assert_eq!(red.len(),blue.len());
-        for (a,b) in red.iter().zip(&blue){
-            assert_eq!(a.position,b.position);assert_eq!(a.normal,b.normal);assert_eq!(a.uv,b.uv);
-            assert_eq!(a.color,b.color);assert_eq!(a.light,b.light);
-            let expected=|color|if cfg!(feature="qa-wolf-entity-atlas"){
-                crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,
-                    crate::wolf_variant::WolfVariant::Pale.entity_layer(crate::wolf_variant::WolfSkin::Tame,color))
-            }else{crate::texture::wolf_collar_tile(color)as u32};
-            assert_eq!(a.tile,expected(C::Red));assert_eq!(b.tile,expected(C::Blue));
+        let mut blue=Vec::new();app.draw_wolf(&mut blue,&app.mobs[0],[1.,0.],[1.;3],1.);assert_eq!(red.len(),blue.len());
+        assert_eq!(red.len(),18*36);
+        for (i,(a,b)) in red.iter().zip(&blue).enumerate(){
+            assert_eq!(a.position,b.position);assert_eq!(a.normal,b.normal);
+            assert_eq!(a.light,b.light);
+            if i/36!=2 {
+                assert_eq!((a.uv,a.color,a.tile),(b.uv,b.color,b.tile));
+            }else if i%36/6==2 {
+                assert_eq!(a.tile,(21+C::Red as u32)/4);
+                assert_eq!(b.tile,(21+C::Blue as u32)/4);
+                assert_eq!(a.color,b.color);
+            }else{
+                assert_eq!((a.uv,a.tile),(b.uv,b.tile));
+                assert!(a.color[0]>a.color[2]&&b.color[2]>b.color[0]);
+            }
         }
         app.survival.mode=GameMode::Creative;app.survival.inventory.selected=2;
         app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
