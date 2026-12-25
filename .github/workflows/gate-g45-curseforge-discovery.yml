@@ -1,0 +1,44 @@
+name: G45 CurseForge own-install discovery and jukebox real App
+on:
+  push:
+    branches: ['dot/qa-g45-curseforge-discovery']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Actual G44 App with default and custom CurseForge roots
+        run: |
+          $line=Get-Content ../.github/workflows/previa-geral44.yml | Where-Object {$_ -match '^  FEATURES: '}
+          if(@($line).Count -ne 1){throw 'G44 profile missing'}
+          $features=($line -replace '^  FEATURES: ','')
+          cargo build --locked --features "$features,qa-jukebox-local-discovery" --example dot_qa_jukebox_local_discovery
+          if($LASTEXITCODE -ne 0){throw 'build failed'}
+          $ext=if($IsWindows){'.exe'}else{''}
+          $rows=@(python qa/visual-b/testa-jukebox-local-discovery.py --exe "target/debug/examples/dot_qa_jukebox_local_discovery$ext");$status=$LASTEXITCODE;$rows|Write-Output
+          foreach($m in @('JUKEBOX_CURSEFORGE_INSTALL_OK default=1 custom_parent=1 original_unchanged=1 no_music=1','JUKEBOX_LOCAL_DISCOVERY_MATRIX_OK cases=3 explicit_root=1 explicit_pin=1 prior_hash_pin=1 tampered_pin_refused=1 original_files_unchanged=1 explicit_off=2 opaque_only=1')){if($status -ne 0 -or -not($rows -cmatch $m)){throw "discovery $m"}}
+          if($IsWindows -and (@($rows -cmatch 'CURSEFORGE_PS51_ROOT_OK').Count -ne 2 -or @($rows -cmatch 'CURSEFORGE_PS51_PIN_OK').Count -ne 2)){throw 'Windows launcher verification failed'}
+          cargo check --locked --features $features --lib --bins --examples
+          if($LASTEXITCODE -ne 0){throw 'normal profile check'}

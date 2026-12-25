@@ -1103,22 +1103,41 @@ fn nearby_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// A modding-folder path may be the game root itself or the CurseForge
+/// parent. Limit discovery to the conventional Install child; never scan
+/// instances, mods, arbitrary disks or download an asset.
+fn push_java_root(roots:&mut Vec<PathBuf>, root:PathBuf){
+    if !root.is_absolute(){return;}
+    let install=root.join("Install");
+    if !roots.contains(&root){roots.push(root);}
+    if install.join("versions").is_dir()&&!roots.contains(&install){roots.push(install);}
+}
+
 pub(crate) fn java_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(root) = std::env::var_os("MINECRAFT_HOME").filter(|s| !s.is_empty()) {
-        roots.push(PathBuf::from(root));
+        push_java_root(&mut roots,PathBuf::from(root));
     }
     #[cfg(target_os = "windows")]
     if let Some(root) = std::env::var_os("APPDATA").filter(|s| !s.is_empty()) {
-        roots.push(PathBuf::from(root).join(".minecraft"));
+        push_java_root(&mut roots,PathBuf::from(root).join(".minecraft"));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-        roots.push(PathBuf::from(home).join("Library/Application Support/minecraft"));
+        push_java_root(&mut roots,PathBuf::from(home).join("Library/Application Support/minecraft"));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-        roots.push(PathBuf::from(home).join(".minecraft"));
+        push_java_root(&mut roots,PathBuf::from(home).join(".minecraft"));
+    }
+    // CurseForge documents a separate Minecraft installation. USERPROFILE
+    // is also accepted when supplied by a local Windows-compatible shell.
+    if let Some(home)=std::env::var_os("USERPROFILE").filter(|s|!s.is_empty()){
+        push_java_root(&mut roots,PathBuf::from(home).join("curseforge").join("minecraft"));
+    }
+    #[cfg(unix)]
+    if let Some(home)=std::env::var_os("HOME").filter(|s|!s.is_empty()){
+        push_java_root(&mut roots,PathBuf::from(home).join("Documents").join("curseforge").join("minecraft"));
     }
     roots
 }
