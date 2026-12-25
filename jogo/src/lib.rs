@@ -104,6 +104,8 @@ pub mod end_city_scene;
 pub mod drops;
 #[cfg(feature="qa-extended-enchant-carrier")]
 pub mod extended_enchant;
+#[cfg(feature="qa-mending-kernel")]
+pub mod mending;
 pub mod enchant;
 pub mod experience;
 pub mod farming;

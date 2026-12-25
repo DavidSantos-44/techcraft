@@ -178,6 +178,8 @@ qa-trial-vault-origin = ["qa-trial-shared-clock"]
 # Camaras: geracao comum deterministica + cena QA/T.
 qa-cidade-ancestral = []
 qa-extended-enchant-carrier = []
+qa-mending-kernel = ["qa-extended-enchant-carrier"]
+qa-mending-app = ["qa-mending-kernel","render"]
 qa-masmorra = ["experimental-jukebox"]
 # Tridente + afogado equipado (porte PR #158): perfil QA isolado.
 qa-tridente = []

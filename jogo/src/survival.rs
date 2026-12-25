@@ -759,6 +759,23 @@ impl SurvivalState {
         true
     }
 
+    /// Actual six equipped locations. Other inventory entries are never
+    /// eligible for a Mending pickup. Extended metadata remains guarded
+    /// from acquisition/save until the authenticated sidecar is enabled.
+    #[cfg(feature="qa-mending-app")]
+    pub(crate) fn repair_mending_orb(&mut self,amount:u32,registry:&ItemRegistry,next:impl FnMut()->u64)->u32{
+        let Some(main)=self.inventory.slots.get(self.inventory.selected).copied()else{return amount;};
+        let [head,chest,legs,feet]=self.armor;
+        let mut equipped=[main,self.offhand,head,chest,legs,feet];
+        let Some(result)=crate::mending::repair_orb(amount,&mut equipped,registry,next)else{return amount;};
+        if result.repaired.iter().any(|&v|v>0){
+            let [main,offhand,head,chest,legs,feet]=equipped;
+            self.inventory.slots[self.inventory.selected]=main;
+            self.offhand=offhand;self.armor=[head,chest,legs,feet];
+        }
+        result.xp_remaining
+    }
+
     pub fn offhand(&self) -> Option<ItemStack> {
         self.offhand
     }
