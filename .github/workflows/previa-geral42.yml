@@ -299,12 +299,14 @@ jobs:
           $rows=@(& ./jogo/qa/visual-b/testa-g42-light-processo.ps1 -Source (Resolve-Path jogo/qa/visual-b) -GameExe (Join-Path $root 'TechCraft-LightHybrid.exe') -Prep (Join-Path $root 'Preparar-Malha.exe'));$status=$LASTEXITCODE;$rows|Write-Output
           if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_REAL_ISOLATION_OK modes=2 mixed_refused=5 other_refused=8 standalone_refused=1 writes=0')){throw 'H isolated process'}
           # Real first-frame smoke in a copied full package, both H modes.
-          # The process proof prepares the same signed A/B roots, then the
-          # window smoke uses a disposable identity-only local jar and no assets.
+          # H intentionally rejects missing local texture materials; use
+          # a synthetic disposable local JAR, never weaken the runtime guard.
           $smoke=Join-Path $env:RUNNER_TEMP 'g42-h-window'
           Copy-Item -LiteralPath $root -Destination $smoke -Recurse
-          $hjar=Join-Path $env:RUNNER_TEMP 'g42-h-identity.jar'
-          [IO.File]::WriteAllText($hjar,'synthetic identity only; assets off')
+          $hjar=Join-Path $env:RUNNER_TEMP 'g42-h-local-synthetic.jar'
+          python qa-trabalho/integracao/shelf_synthetic_fixture.py $hjar '1.21.8'
+          if($LASTEXITCODE -ne 0){throw 'H disposable local catalog fixture failed'}
+          $hjarSha=(Get-FileHash -LiteralPath $hjar -Algorithm SHA256).Hash
           $env:TECHCRAFT_GERAL_PROVA_ROOT=$smoke
           $rows=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $smoke 'Jogar-Luz-AB.ps1') -JavaJar $hjar -ProvarProcesso 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
           if($status -ne 0 -or -not($rows -cmatch 'LIGHT_HYBRID_PAIR_PROCESS_OK roots=2 enabled=1 disabled=1 writes=0')){throw 'H full-package process'}
@@ -313,7 +315,7 @@ jobs:
             # H rejects all asset override variables (even the value "off")
             # to ensure the paired windows see identical settings. Use the
             # exact same clean environment policy as Jogar-Luz-AB.ps1;
-            # no assets exist in the synthetic identity JAR or isolated root.
+            # exact synthetic local JAR exists outside the copied package.
             Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*' -or $_.Name -in @('TEXTURAS_MINECRAFT','DADOS_MINECRAFT','SONS_MINECRAFT')}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
             $hroot=Join-Path $pairs[0].FullName $which
             $env:TECHCRAFT_GERAL_LAUNCH_MODE='H-'+$which;$env:TECHCRAFT_GERAL_LAUNCH_ROOT=$hroot;$env:TECHCRAFT_QA_LIGHT_HYBRID_ROOT=$hroot
@@ -339,8 +341,8 @@ jobs:
               }
               if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log|Write-Output}
               if(-not $ok){foreach($file in @($hout,$herr)){if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file|Write-Output}};throw "H first frame $which failed"}
-              if($live -notmatch 'texturas externas: nenhum pacote local ou cliente Java compativel; usando arte procedural'){throw "H did not prove procedural no-assets fallback: $which"}
-              Write-Output "G42_H_WINDOWS_FIRST_FRAME_OK mode=$which assets=0"
+              if($live -notmatch 'texturas externas: .*g42-h-local-synthetic\.jar carregado:' -or (Get-FileHash -LiteralPath $hjar -Algorithm SHA256).Hash -cne $hjarSha){throw "H exact synthetic local texture load not proved: $which"}
+              Write-Output "G42_H_WINDOWS_FIRST_FRAME_OK mode=$which synthetic_local=1"
             }finally{$proc.Refresh();if(-not $proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
           }
           Get-ChildItem Env:|Where-Object {$_.Name -like 'TECHCRAFT_*'}|ForEach-Object {Remove-Item -LiteralPath ('Env:'+$_.Name)}
