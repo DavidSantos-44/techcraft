@@ -427,6 +427,36 @@ mod tests {
     }
 
     #[test]
+    fn condutor_shelter_glass_roof_and_cache_invalidation(){
+        use crate::block::{AIR,GLASS,STONE};
+        let mut w=World::new(7);let p=Vec3::new(8.5,150.5,8.5);
+        let floor=IVec3::new(8,149,8);let roof=IVec3::new(8,154,8);
+        w.set_block_quiet(floor,STONE);
+        assert!(w.registry.get(GLASS).solid&&!w.registry.get(GLASS).opaque);
+        assert!(exposto_ao_ceu(&w,p));
+        assert!(!molhado(&w,p,false));assert!(molhado(&w,p,true));
+        // Prime and verify the existing solid surface cache, then edit.
+        assert_eq!(w.surface_height(8,8),149);
+        w.set_block_quiet(roof,GLASS);
+        assert_eq!(w.surface_height(8,8),154);
+        assert!(!exposto_ao_ceu(&w,p),"weather under a solid glass roof");
+        assert!(!molhado(&w,p,true));
+        assert!(exposto_ao_ceu(&w,Vec3::new(8.5,155.5,8.5)));
+        w.set_block_quiet(roof,AIR);
+        assert_eq!(w.surface_height(8,8),149);
+        assert!(exposto_ao_ceu(&w,p));assert!(molhado(&w,p,true));
+        w.set_block_quiet(roof,STONE);assert!(!exposto_ao_ceu(&w,p));
+        w.set_block_quiet(p.block_pos(),WATER);assert!(molhado(&w,p,false),"swimming is still wet under roof");
+        // The cached highest-solid predicate must preserve prior
+        // opaque roof behavior for every registered block.
+        for i in 0..w.registry.len(){
+            let def=w.registry.get(BlockId(i as u16));
+            assert!(!def.opaque||def.solid,"opaque non-solid block {i}");
+        }
+        println!("CONDUTOR_SHELTER_CORE_OK glass=1 stone=1 cache_invalidation=2 wet_water=1 registry_opaque_implies_solid=1");
+    }
+
+    #[test]
     fn ativa_desativa_por_estrutura_e_agua() {
         let (mut world, pos) = mundo_com_armacao(15);
         assert_eq!(avaliar(&world, pos), (15, 0), "15 não ativa");
