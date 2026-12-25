@@ -32,6 +32,7 @@ jobs:
           $log = Get-Content -Raw red.txt
           if ($code -eq 0 -or $log -notmatch 'observer_brewing_fuel_never_pulses_all_six_faces .*FAILED' -or $log -notmatch '(?s)left: true\s+right: false' -or $log -notmatch 'sensor IVec3') { throw 'Expected actual RED fuel pulse not reproduced' }
           Write-Output 'OBSERVER_REGRESSION_RED_CONFIRMED'
+          exit 0
       - uses: actions/checkout@v4
         with:
           ref: 46d1d10589eafcf04f38c9dc768bd5d524cf9d41
