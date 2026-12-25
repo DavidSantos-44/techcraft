@@ -16,12 +16,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 970504cd07c735490256c3d7e0761cc3da42a880
+          ref: 1d0bf92ce8d3ae8284e3e8c1797e3fef53e9b609
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify source, install only runtime/build tools
         run: |
-          test "$(git rev-parse HEAD)" = '970504cd07c735490256c3d7e0761cc3da42a880'
-          test "$(git rev-parse 'HEAD^{tree}')" = '773c111de551a54413ead82f99de51d4c3c134ca'
+          test "$(git rev-parse HEAD)" = '1d0bf92ce8d3ae8284e3e8c1797e3fef53e9b609'
+          test "$(git rev-parse '970504cd07c735490256c3d7e0761cc3da42a880^{tree}')" = '773c111de551a54413ead82f99de51d4c3c134ca'
+          git diff --quiet 970504cd07c735490256c3d7e0761cc3da42a880 HEAD -- jogo/src jogo/Cargo.toml jogo/Cargo.lock jogo/build.rs
+          test "$(git diff --name-only 970504cd07c735490256c3d7e0761cc3da42a880 HEAD -- jogo/examples)" = 'jogo/examples/astra_fortaleza.rs'
           sudo apt-get update
           sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libgl1-mesa-dri libasound2-dev
       - uses: dtolnay/rust-toolchain@stable
@@ -70,7 +73,9 @@ jobs:
               kill -0 "$pid"
               sed -n '/gpu: backend .* funcionou/,$p' jogo.log >success.log
               test -s success.log
-              ! grep -Eq 'gpu: erro nao capturado|gpu: device perdido' success.log
+              if grep -Eq 'gpu: erro nao capturado|gpu: device perdido' success.log; then
+                echo 'GPU validation/device-lost after successful backend'; exit 1
+              fi
               ok=1
               break
             fi
