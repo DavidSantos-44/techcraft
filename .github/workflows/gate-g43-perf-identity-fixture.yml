@@ -1,0 +1,34 @@
+name: G43 isolate parallel legacy perf test fixtures
+on:
+  push:
+    branches: ['dot/qa-g43-perf-identity-fixture-isolation']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Repeat the full concurrent G38–G42 identity test
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          for($i=0;$i -lt 10;$i++){
+              $rows=@(cargo test --locked --no-default-features --features qa-g38-perf-companion --lib perf_companion_identity -- --nocapture --test-threads=5 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+              foreach($m in @('test result: ok. 5 passed','G38_PERF_IDENTITY_OK','G39_PERF_IDENTITY_OK','G40_PERF_IDENTITY_OK','G41_PERF_IDENTITY_OK','G42_PERF_IDENTITY_OK')){
+                  if($status -ne 0 -or -not($rows -cmatch $m)){throw "parallel identity fixture run $i missing $m"}
+              }
+          }
+          Write-Output 'G43_PARALLEL_FIXTURE_ISOLATION_OK repeats=10 versions=5 threads=5 no_runtime_changes=1'

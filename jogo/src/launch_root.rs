@@ -1514,8 +1514,13 @@ fn geral42_perf_companion_identity(){perf_companion_identity(42);}
 
 #[cfg(test)]
 fn perf_companion_identity(version:u16){
-    let temp=std::env::temp_dir().join(format!("tc-perf-g38-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-    fs::create_dir_all(&temp).unwrap();let package=canonical(&temp).unwrap();
+    // Windows clock granularity can return the same timestamp to parallel
+    // G38–G42 tests in one process. Bind the version and monotonic nonce;
+    // create_dir must refuse a collision, never reuse another fixture.
+    static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+    let nonce=NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let temp=std::env::temp_dir().join(format!("tc-perf-g{version}-{}-{nonce}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&temp).unwrap();let package=canonical(&temp).unwrap();
     struct Guard(PathBuf);impl Drop for Guard{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     let _guard=Guard(package.clone());
     let normal=package.join("normal.exe");let perf=package.join("TechCraft-Perf.exe");let jar=package.join("fixture.jar");
