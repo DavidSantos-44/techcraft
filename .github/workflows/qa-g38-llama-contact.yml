@@ -1,0 +1,42 @@
+name: QA G38 llama contact and peaceful
+on:
+  push:
+    branches: [dot/qa-g38-llama-contact]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  llama:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-qa-g38-llama-contact
+          save-if: 'false'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check 39a2c3bc35f69cdeeed6e82da0011d1f4582a917 HEAD
+          cd jogo
+          cargo +stable test --locked --features render,audio,qa-aldeia --lib g38_aldeia_spit_contact_and_peaceful -- --nocapture --test-threads=1 | tr -d '\r' | tee Llama.log
+          grep -Eq '^(test .* \.\.\. )?G38_ALDEIA_SPIT_CONTACT_OK normal_hit=1 blocked=1 peaceful_no_spit=2 llama_hit=4 native_reopen=1 no_flight_claim=1$' Llama.log
+          cargo +stable test --locked --features render,audio,qa-aldeia --lib aldeia_app -- --nocapture --test-threads=1
