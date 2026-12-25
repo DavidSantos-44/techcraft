@@ -164,9 +164,11 @@ jobs:
         if: matrix.profile == 'P'
         working-directory: jogo
         run: |
-          $f='qa-composter-lifecycle'
+          $f='qa-composter-feedback'
           $rows=@(cargo test --locked --no-default-features --features $f --lib composter -- --nocapture --test-threads=1 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
-          foreach($marker in @('G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P=1','COMPOSTER_LIFECYCLE_NATIVE_OK','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_ACTUAL_MESH_OK','COMPOSTER_ACTUAL_RAY_SHAPE_OK')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "P combined $marker"}}
+          foreach($marker in @('G43_SEVEN_MANIFEST_OK identities=7 modes=10 collision_refused=6 version_refused=2 mixed_refused=6 exclusive_P=1','COMPOSTER_LIFECYCLE_NATIVE_OK','COMPOSTER_ACTUAL_CPS2_OK','COMPOSTER_ACTUAL_MESH_OK','COMPOSTER_ACTUAL_RAY_SHAPE_OK','COMPOSTER_FEEDBACK_APP_OK raised_events=9','COMPOSTER_OBSERVER_FEEDBACK_OK changed_state_pulse=1')){if($status -ne 0 -or -not($rows -cmatch $marker)){throw "P combined $marker"}}
+          $rows=@(cargo test --locked --no-default-features --features $f --test composter_local_effects -- --nocapture 2>&1);$status=$LASTEXITCODE;$rows|Write-Output
+          if($status -ne 0 -or -not($rows -cmatch 'COMPOSTER_LOCAL_AUDIO_OK events=4 decoded=4 mixer_voices=4 no_pack_silent=4 missing_corrupt_refused=4 synthetic_only=1')){throw 'P exact local-only audio'}
           cargo build --locked --no-default-features --features $f --bin jogo-voxel-david --example qa_composter_stage
           if($LASTEXITCODE -ne 0){throw 'P build'}
           $ext=if($IsWindows){'.exe'}else{''}

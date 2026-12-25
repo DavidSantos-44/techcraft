@@ -5,16 +5,18 @@ cd /d "%~dp0" || exit /b 1
 cls
 echo TechCraft - testes da previa geral
 echo 1 - Jogo normal: toca-discos, molduras, aldeia, condutor
-echo 2 - Salas de golem, rebolo e outras novidades
+echo 2 - Salas de golem, rebolo, comercio e trela de lhama
 echo 3 - Cortador de pedra
 echo 4 - Bussola de recuperacao
-echo 5 - Estante entalhada
+echo 5 - Estante entalhada: quatro faces, fabricar, colocar, quebrar
 echo 6 - Comparador de desempenho opcional
 echo 7 - Mundo novo: cidade/navio do End com seu Java local
 echo 8 - Comparador de relight H-A/H-B opcional
+echo 9 - Compoteira: encher, comparador, colocar e minerar
 echo Q - Sair
-choice /C 12345678Q /N /M "Escolha: "
-if errorlevel 9 exit /b 0
+choice /C 123456789Q /N /M "Escolha: "
+if errorlevel 10 exit /b 0
+if errorlevel 9 (call Testar-Compoteira.cmd & goto menu)
 if errorlevel 8 (call Testar-Luz-Geral42.cmd & goto menu)
 if errorlevel 7 (call Testar-Mundo-Novo.cmd & goto menu)
 if errorlevel 6 (call Medir-Desempenho.cmd & goto menu)

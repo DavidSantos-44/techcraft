@@ -432,6 +432,17 @@ pub(crate) fn slot_at_hit(f:u8,normal:IVec3,local:Vec3)->Option<usize>{
     let col=if u<0.375{0}else if u<0.6875{1}else{2};let row=if local.y>=0.5{0}else{1};Some(row*3+col)
 }
 #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
+pub(crate) fn initial_app_inventory(items:&ItemRegistry)->crate::item::Inventory{
+    let mut inv=crate::item::Inventory::new();
+    inv.slots[5]=Some(ItemStack::new(items,crate::item::ITEM_PLANKS,24));inv.slots[6]=Some(ItemStack::new(items,crate::item::ITEM_WOOD_SLAB,12));
+    inv.slots[0]=Some(ItemStack{name:ItemName::new("livro QA multi"),..ItemStack::new(items,ITEM_BOOK,20)});
+    let mut ench=EnchantSet::new();ench.set(crate::enchant::Enchantment::Sharpness,3);
+    for i in 1..=4{inv.slots[i]=Some(ItemStack{name:ItemName::new("encanto QA multi"),enchants:ench,..ItemStack::new(items,ITEM_ENCHANTED_BOOK,1)});}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
+    {let axe=ItemStack::new(items,crate::item::ITEM_IRON_AXE,1);let mut silk=axe;silk.enchants.set(Enchantment::SilkTouch,1);inv.slots[7]=Some(axe);inv.slots[8]=Some(silk);}
+    inv
+}
+#[cfg(feature="qa-chiseled-bookshelf-multi-app")]
 pub(crate) fn stage_multi_scene(root:&Path)->Result<std::path::PathBuf,String>{
     use crate::{shell::{WorldEntry,write_world_meta},save::{self,PlayerSave},survival::SurvivalState,block::{comparator_block,GLOWSTONE}};
     if crate::chiseled_bookshelf_runtime::active()||!root.is_absolute()||root.file_name().and_then(|n|n.to_str())!=Some("qa-estante-entalhada")
@@ -462,16 +473,14 @@ pub(crate) fn stage_multi_scene(root:&Path)->Result<std::path::PathBuf,String>{
     }
     w.set_block_quiet(APP_TABLE,crate::block::CRAFTING_TABLE);
     for (i,p) in APP_PLACE_POINTS.into_iter().enumerate(){let(c,f)=comparator_behind(p,((i+2)%4)as u8);w.set_block_quiet(c,comparator_block(f,false,0));}
-    let mut surv=SurvivalState::new();surv.mode=GameMode::Survival;
-    surv.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_PLANKS,24));surv.inventory.slots[6]=Some(ItemStack::new(&items,crate::item::ITEM_WOOD_SLAB,12));
-    surv.inventory.slots[0]=Some(ItemStack{name:ItemName::new("livro QA multi"),..ItemStack::new(&items,ITEM_BOOK,20)});
-    let mut ench=EnchantSet::new();ench.set(crate::enchant::Enchantment::Sharpness,3);
-    for i in 1..=4{surv.inventory.slots[i]=Some(ItemStack{name:ItemName::new("encanto QA multi"),enchants:ench,..ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1)});}
-    #[cfg(feature="qa-chiseled-bookshelf-multi-mining")]
-    {let axe=ItemStack::new(&items,crate::item::ITEM_IRON_AXE,1);let mut silk=axe;silk.enchants.set(Enchantment::SilkTouch,1);surv.inventory.slots[7]=Some(axe);surv.inventory.slots[8]=Some(silk);}
+    let mut surv=SurvivalState::new();surv.mode=GameMode::Survival;surv.inventory=initial_app_inventory(&items);
     let spawn=Vec3::new(9.5,150.,9.5);let p=PlayerSave::new(spawn,0.,0.,spawn,surv);
     let inner=save::game_to_bytes(&w,Some(&p),&Default::default());let path=dir.join("mundo.dvxl");persist_multi_signed(&root,&path,&inner,&m,&items)?;
     let entry=WorldEntry{name:"QA Estantes 4 faces".into(),slug:"qa-estante".into(),dir:dir.clone(),save_path:path.clone(),seed:Some(SEED),mode:Some(GameMode::Survival.name().to_string()),size_bytes:std::fs::metadata(&path).map_err(|e|e.to_string())?.len(),modified_unix:None};
-    write_world_meta(&entry).map_err(|e|e.to_string())?;std::fs::write(dir.join("LEIA-TESTE.txt"),b"Quatro estantes, cada uma orientada para um lado. Insira/remova livros pelas seis cavidades, veja comparadores, salve/reabra. Fabrique 4 estantes (24 tabuas e 12 lajes); coloque no piso junto aos comparadores das celulas X5 Z9, X14 Z9, X9 Z5, X9 Z14. Nao quebra nesta etapa.\n").map_err(|e|e.to_string())?;
+    write_world_meta(&entry).map_err(|e|e.to_string())?;
+    let mining=if cfg!(feature="qa-chiseled-bookshelf-multi-mining"){
+        " Somente as quatro celulas de colocacao acima permitem quebra. Mao vazia ou machado de ferro comum ou Toque Suave I; no chao seco e sem efeitos. Livros caem sempre; estante inteira somente com Toque Suave. Recolha e salve/reabra. As quatro estantes iniciais nao quebram."
+    }else{" Nao quebra nesta etapa."};
+    std::fs::write(dir.join("LEIA-TESTE.txt"),format!("Quatro estantes, cada uma orientada para um lado. Insira/remova livros pelas seis cavidades, veja comparadores, salve/reabra. Fabrique 4 estantes (24 tabuas e 12 lajes); coloque no piso junto aos comparadores das celulas X5 Z9, X14 Z9, X9 Z5, X9 Z14.{mining}\n")).map_err(|e|e.to_string())?;
     cleanup.armed=false;Ok(path)
 }

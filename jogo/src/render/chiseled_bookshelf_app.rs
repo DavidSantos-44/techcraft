@@ -313,8 +313,14 @@ pub fn shelf_multi_app_process_probe()->Result<(),String>{
     if !runtime::multi_app_active()||!real||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT SHELF MULTI APP DISPOSABLE PROOF 1\n"){return Err("explicit signed disposable multi App marker required".into());}
     let path=root.join("mundos/qa-estante/mundo.dvxl");let raw=std::fs::read(&path).map_err(|e|e.to_string())?;assert!(save::game_from_bytes(&raw).is_err());
     let items=ItemRegistry::new();let initial=multi::open_multi_signed(root,&path,&items)?;
-    if initial.world.qa_shelves_multi.as_ref().is_none_or(|m|m.len()!=4||multi::APP_POINTS.iter().any(|&p|m.get(p).is_none_or(|s|s.shelf.slots().iter().any(Option::is_some)))){return Err("fresh multi shelf fixture required".into());}
-    if !initial.player.as_ref().is_some_and(|p|p.survival.inventory.count_item(ITEM_BOOK)==20&&p.survival.inventory.count_item(ITEM_ENCHANTED_BOOK)==4){return Err("fresh book inventory required".into());}
+    // Probe only: exact pristine fixture, before App creation or ANY write.
+    // An ended mining run can return to four empty shelves and the same
+    // total book counts, but noninitial last slots/items must refuse replay.
+    if initial.world.qa_shelves_multi.as_ref().is_none_or(|m|m.len()!=4||multi::APP_POINTS.iter().enumerate().any(|(f,&p)|m.get(p).is_none_or(|s|s.facing!=f as u8||s.shelf.last_slot().is_some()||s.shelf.slots().iter().any(Option::is_some))))
+        ||!initial.world.drop_records().is_empty(){return Err("fresh multi shelf fixture required".into());}
+    if !initial.player.as_ref().is_some_and(|p|p.survival.inventory==multi::initial_app_inventory(&items)&&p.survival.offhand().is_none()&&p.survival.armor.iter().all(Option::is_none)&&p.survival.ender_storage().is_none()){
+        return Err("fresh exact inventory required".into());
+    }
     runtime::check_runtime()?;
     // Exact source thresholds independent of floating ray rounding. Use
     // binary fractions and near-boundary witnesses on all four fronts.
