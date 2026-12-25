@@ -1,0 +1,39 @@
+name: Extended enchant carrier isolated gate
+on:
+  push:
+    branches: ['dot/qa-extended-enchant-carrier']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  carrier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: extended-enchant-carrier
+      - name: Exact carrier, actual native save refusal and legacy bytes
+        run: |
+          cargo test --locked --features main-consolidada,qa-extended-enchant-carrier --lib extended_enchant_carrier -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/extended-on.log"
+          cargo test --locked --features main-consolidada --lib extended_enchant_carrier_legacy_save_witness -- --nocapture | tee "$RUNNER_TEMP/extended-off.log"
+          diff <(grep 'EXTENDED_ENCHANT_LEGACY_WITNESS ' "$RUNNER_TEMP/extended-on.log") <(grep 'EXTENDED_ENCHANT_LEGACY_WITNESS ' "$RUNNER_TEMP/extended-off.log")
+          cargo test --locked --no-default-features --features qa-extended-enchant-carrier --lib extended_enchant_carrier -- --nocapture --test-threads=1
+          cargo check --locked --features main-consolidada,qa-item-components-live,qa-extended-enchant-carrier --lib

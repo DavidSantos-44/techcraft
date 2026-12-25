@@ -27651,3 +27651,21 @@ mod trader_menu_qa;
 #[cfg(test)]
 #[path="light_hybrid_app_test.rs"]
 mod light_hybrid_app_test;
+
+#[cfg(all(test,feature="qa-extended-enchant-carrier"))]
+#[test]
+fn extended_enchant_carrier_actual_app_save_refused_without_native_sidecar(){
+    use crate::{extended_enchant::{ExtendedEnchantments,ExtendedKind},item::ITEM_ENCHANTED_BOOK};
+    struct Temp(std::path::PathBuf);impl Drop for Temp{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let temp=Temp(std::env::temp_dir().join(format!("tc-extended-enchant-{}",std::process::id())));
+    let entry=crate::shell::create_world_entry(&temp.0,"Ordinary enchant guard",18,GameMode::Survival.name()).unwrap();
+    let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(18);a.base_seed=18;a.inactive.clear();a.current_world=Some(entry.clone());a.eco=None;
+    a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+    let plain=ItemStack::new(&a.items,ITEM_ENCHANTED_BOOK,1);a.survival.inventory.slots[0]=Some(plain);
+    assert!(a.save_game(),"{}",a.error_message);let baseline=std::fs::read(&entry.save_path).unwrap();
+    let mut ext=ExtendedEnchantments::EMPTY;assert!(ext.set(ExtendedKind::Mending,1));let mut typed=plain;typed.enchants.set_extended_fixture(ext);a.survival.inventory.slots[0]=Some(typed);
+    assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),baseline);assert_eq!(a.survival.inventory.slots[0],Some(typed));
+    a.survival.inventory.slots[0]=Some(plain);assert!(a.save_game(),"{}",a.error_message);
+    a.load_save_in_preview_scope(&entry.save_path,None).unwrap();assert_eq!(a.survival.inventory.slots[0],Some(plain));
+    println!("EXTENDED_ENCHANT_ACTUAL_APP_GUARD_OK no_destructive_write=1 native_reopen=1 live_stack_retained=1");
+}

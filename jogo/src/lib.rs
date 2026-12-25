@@ -102,6 +102,8 @@ mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;
 pub mod drops;
+#[cfg(feature="qa-extended-enchant-carrier")]
+pub mod extended_enchant;
 pub mod enchant;
 pub mod experience;
 pub mod farming;

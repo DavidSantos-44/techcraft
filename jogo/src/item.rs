@@ -2390,6 +2390,8 @@ impl ItemStack {
 
 /// Regra comum dos slots persistidos fora do inventário legado.
 pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    #[cfg(feature="qa-extended-enchant-carrier")]
+    if !stack.enchants.extended().is_empty(){return false;}
     #[cfg(feature="qa-item-components-live")]
     if !stack.components.is_empty(){return false;}
     let Some(def) = registry.get(stack.item) else { return false; };
