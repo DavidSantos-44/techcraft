@@ -1,0 +1,44 @@
+name: Conduit index section-summary exact A-B
+on:
+  push:
+    branches: ['dot/qa-g39-condutor-index-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  conduit-index:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b8b74878213144fbb29b60ed3bacfd7122bda9ce
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Existing conduit suite and exact ordering
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if ((git rev-parse HEAD).Trim() -ne 'b8b74878213144fbb29b60ed3bacfd7122bda9ce' -or (git rev-parse 'HEAD^{tree}').Trim() -ne 'bcd95e1032e0333e7872a0930874fc9ee0926ace') {throw 'Wrong source'}
+          cargo test --locked --no-default-features --lib condutor -- --nocapture 2>&1 | Tee-Object -FilePath exact.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw exact.txt
+          if($code -ne 0 -or $log -notmatch 'CONDUTOR_INDEX_EXACT_OK boundaries=7 stale=1 rebuilt=1 generated=9 all_sections=1 lifecycle=1 order_exact=1'){throw 'Exact ordering failed'}
+      - name: Alternating locked AB, 11 rounds and 3 cohorts
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked --no-default-features --lib condutor_index_ab_benchmark -- --ignored --nocapture 2>&1 | Tee-Object -FilePath ab.txt
+          $code=$LASTEXITCODE;$log=Get-Content -Raw ab.txt
+          if($code -ne 0 -or $log -notmatch 'CONDUTOR_INDEX_AB_OK order_exact=1 cohorts=3 rounds=11'){throw 'Performance threshold failed'}
