@@ -1748,6 +1748,8 @@ impl World {
         if !self.registry.get(id).solid {
             return Vec::new();
         }
+        #[cfg(all(test,feature="qa-composter-shape"))]
+        if id==crate::block::COMPOSTER&&self.qa_composter.as_ref().and_then(|r|r.analog(self,p)).is_some(){return crate::composter_shape::collision(p).to_vec();}
         if id==crate::block::HONEY_BLOCK{return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver
         // `collision_shape_boxes`); os vizinhos decidem os braços.

@@ -37,6 +37,14 @@ pub fn raycast_selection(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) 
 fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoor: bool) -> Option<RayHit> {
     let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
+        #[cfg(all(test,feature="qa-composter-shape"))]
+        if id==crate::block::COMPOSTER {
+            if let Some(level)=world.qa_composter.as_ref().and_then(|r|r.analog(world,cell)){
+                let (distance,face)=crate::composter_shape::selection_ray(cell,level,origin,dir,max_dist)?;
+                if distance<entry-1e-5||distance>exit+1e-5{return None;}
+                shape_normal=Some(face);return Some(distance);
+            }
+        }
         // As caixas de lajes e alçapões cabem na pilha.
         let shape = if let Some(s)=crate::cocoa::State::from_id(id){
             let (a,b)=s.bounds();let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
