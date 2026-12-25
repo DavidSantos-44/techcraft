@@ -12,6 +12,8 @@ use crate::math::IVec3;
 use crate::shulker::SentryPlacement;
 
 mod persistence;
+#[cfg(all(test,feature="qa-end-city-region-catalog"))]
+mod region_native_qa;
 mod walk;
 pub mod ship_progression;
 pub use persistence::CityPlanError;
@@ -477,7 +479,18 @@ impl CityChunkIndex<'_> {
         let mut plan=EndCityWorkerPlan { #[cfg(all(test,feature="qa-end-outer-archipelago"))] archipelago_qa:archipelago,seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
-        for (&at, markers) in &self.treasure_markers {
+        // The older ECP profile is ship-only. For archipelago QA,
+        // native city towers also have real chest markers.
+        #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+        let all_treasures=if archipelago{Some(self.work.iter().filter_map(|(&at,w)|{
+            let markers=w.markers.iter().filter_map(|&(p,name)|(name=="Chest").then_some(p)).collect::<Vec<_>>();
+            (!markers.is_empty()).then_some((at,markers))
+        }).collect::<BTreeMap<_,_>>())}else{None};
+        #[cfg(all(test,feature="qa-end-city-region-catalog"))]
+        let treasure_source=all_treasures.as_ref().unwrap_or(&self.treasure_markers);
+        #[cfg(not(all(test,feature="qa-end-city-region-catalog")))]
+        let treasure_source=&self.treasure_markers;
+        for (&at, markers) in treasure_source {
             let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
                 .collect::<Vec<_>>();
             valid.sort_unstable_by_key(|p|(p.x,p.y,p.z));

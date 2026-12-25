@@ -11,6 +11,9 @@ const LIMIT:usize=512;
 pub(crate) enum Kind{Base,BaseRoof,BridgeEnd,Gentle,Bridge,Steep,FatBase,FatMiddle,FatTop,
     Second1,Second2,SecondRoof,Ship,Third1,Third2,ThirdRoof,TowerBase,TowerPiece,TowerTop}
 impl Kind{
+    pub(crate) const ALL:[Self;19]=[Self::Base,Self::BaseRoof,Self::BridgeEnd,Self::Gentle,Self::Bridge,Self::Steep,
+        Self::FatBase,Self::FatMiddle,Self::FatTop,Self::Second1,Self::Second2,Self::SecondRoof,Self::Ship,
+        Self::Third1,Self::Third2,Self::ThirdRoof,Self::TowerBase,Self::TowerPiece,Self::TowerTop];
     pub(crate) fn name(self)->&'static str{match self{
         Self::Base=>"base_floor",Self::BaseRoof=>"base_roof",Self::BridgeEnd=>"bridge_end",
         Self::Gentle=>"bridge_gentle_stairs",Self::Bridge=>"bridge_piece",Self::Steep=>"bridge_steep_stairs",
@@ -157,9 +160,9 @@ pub(crate) fn compose(world:u64,start:ChunkPos,size:impl Fn(Kind)->Option<[i32;3
 }
 
 #[cfg(test)]
-mod tests{
+pub(crate) mod tests{
     use super::*;
-    fn fixture(k:Kind)->Option<[i32;3]>{
+    pub(crate) fn fixture(k:Kind)->Option<[i32;3]>{
         // Synthetic dimensions from the independent reference's bounding boxes.
         Some(match k{
             Kind::Base=>[10,4,10],Kind::BaseRoof=>[12,2,12],Kind::BridgeEnd=>[5,6,2],Kind::Gentle=>[5,7,8],

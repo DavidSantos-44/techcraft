@@ -93,3 +93,15 @@ ordenados e caixas em 64 casos (37 navios, 27 sem navio). O CI usa apenas
 64 hashes de saída numérica, sem código de terceiros ou assets vinculados.
 Não é prova de Java 1.21.1 direto; falta o catálogo autorizado real, a
 altura/rotação de fundação, regras de sobreposição e carimbo nativo.
+
+## Transformação do pivô para terreno e chunks nativos
+A candidata região-seed é mantida; a fundação verifica o retângulo no
+pivô original e recusa vazios, ilhas pequenas, altura irregular e passagem
+bloqueada, sem deslocar a cidade para outra ilha. As dimensões e rotações
+são tomadas das peças compiladas; catálogos incompletos, pendências sem
+descritor de banner e regras de sobreposição desconhecidas são recusados.
+A política de ar é parâmetro explícito (fixture sintética), ainda precisa
+de auditoria Java local antes da ativação. Duas regiões aceitaram uma cidade
+com navio e outra sem; marcadores reais sintéticos do navio e cidade
+usam o worker nativo e o arquivo EAP1, sem blocos de apoio artificiais,
+com remoção única de élitros e saque de teste preservado na reabertura.

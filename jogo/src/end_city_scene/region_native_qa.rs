@@ -1,0 +1,159 @@
+//! Test-only bridge from the deterministic region candidate to native
+//! chunks using supplied baked catalog dimensions. Does not select a
+//! different island or invent unsupported template blocks. The exact Java
+//! air-overlap policy is explicitly supplied by the caller, not defaulted.
+use super::*;
+use crate::{end_city_layout_qa::{self as layout,Kind},end_outer_archipelago_qa as arch,end_city_region_qa::Placement};
+fn fixed_foundation(seed:u64,lo:IVec3,hi:IVec3)->Option<Foundation>{
+    if hi.x-lo.x>=16||hi.z-lo.z>=16||hi.x<lo.x||hi.z<lo.z{return None;}
+    let mut cache=BTreeMap::new();let mut tops=Vec::new();let (mut low,mut high)=(i32::MAX,i32::MIN);
+    for z in lo.z..=hi.z{for x in lo.x..=hi.x{
+        let at=ChunkPos::from_world(x,z);
+        let near=cache.entry(at).or_insert_with(||arch::nearby(seed,at));
+        let c=arch::column(seed,x,z,near.as_ref()?)?;
+        if c.kind!=arch::IslandKind::Highland||!c.chorus{return None;}
+        low=low.min(c.top);high=high.max(c.top);if high-low>2{return None;}
+        tops.push((x,z,c.top));
+    }}
+    let height=high+1;
+    Some(Foundation{origin:IVec3::new(lo.x,height,lo.z),fills:tops.into_iter().filter_map(|(x,z,y)|
+        (y+1<height).then_some((IVec3::new(x,y+1,z),height))).collect()})
+}
+fn plan_from_region(
+    world_seed:u64,terrain_seed:u64,placement:Placement,region:(i32,i32),
+    catalog:&Catalog,carve:impl Fn(Kind)->Option<bool>,
+)->Option<EndCityWorkerPlan>{
+    // Entire local catalog and rotation contract must be known, even
+    // if a given layout happens not to use a particular piece.
+    for kind in Kind::ALL{
+        let variants=catalog.get(kind.name())?;
+        let [x,y,z]=variants[0].dimensions();
+        for (n,v) in variants.iter().enumerate(){
+            if v.dimensions()!=if n%2==0{[x,y,z]}else{[z,y,x]}{return None;}
+            if v.pending.iter().any(|(p,_)|!v.banners.iter().any(|(pos,_)|p==pos)){return None;}
+        }
+        carve(kind)?;
+    }
+    let start=placement.start_from_world_seed(world_seed,region)?;
+    let pieces=layout::compose(world_seed,start,|kind|Some(catalog.get(kind.name())?[0].dimensions()))?;
+    let root=pieces.first()?;
+    let foot=fixed_foundation(terrain_seed,root.lo,root.hi)?;
+    let height=foot.origin.y;
+    let gateway=arch::gateway_pair(terrain_seed)?;
+    let max=crate::dimension::WORLD_LIMIT;
+    let mut scene=QaCity::new(terrain_seed,foot);
+    scene.use_ship_rewards_only();
+    for p in &pieces{
+        let lo=p.lo+IVec3::new(0,height,0);let hi=p.hi+IVec3::new(0,height,0);
+        if lo.y<0||hi.y>=WORLD_HEIGHT||lo.x< -max||hi.x>max||lo.z< -max||hi.z>max{return None;}
+        if [gateway.outer,gateway.outer_landing,gateway.inner,gateway.inner_landing].iter().any(|g|
+            lo.x<=g.x+5&&hi.x>=g.x-5&&lo.z<=g.z+5&&hi.z>=g.z-5){return None;}
+        if !scene.add(catalog,p.kind.name(),p.turn as usize,lo,carve(p.kind)?){return None;}
+    }
+    let plan=scene.chunk_index().archipelago_worker_plan();
+    // Refuse an incomplete or physically unsupported marker plan.
+    // No workaround chests, bridges, teleports, frames or pedestals.
+    let unique=plan.frame_dependencies.values().flatten().map(|f|(f.at.x,f.at.y,f.at.z)).collect::<std::collections::BTreeSet<_>>().len();
+    if unique!=pieces.iter().filter(|p|p.kind==Kind::Ship).count(){return None;}
+    plan.to_archipelago_bytes().ok()?;
+    Some(plan)
+}
+
+#[cfg(test)]
+mod tests{
+    use std::{sync::Arc,time::{Instant,Duration},collections::HashMap};
+    use super::*;
+    use crate::{block::{PURPUR_BLOCK,CHEST},dimension::Dimension,math::IVec3,
+        vanilla_structure::{Template,TemplateCell,TemplateState},world::World};
+    fn synthetic_catalog()->Catalog{
+        Kind::ALL.into_iter().map(|k|{
+            let size=layout::tests::fixture(k).unwrap();
+            let palette=vec![
+                TemplateState{name:"minecraft:purpur_block".into(),properties:Default::default()},
+                TemplateState{name:"minecraft:chest".into(),properties:[("facing".into(),"north".into()),("type".into(),"single".into()),("waterlogged".into(),"false".into())].into()},
+                TemplateState{name:"minecraft:structure_block".into(),properties:[("mode".into(),"data".into())].into()},
+            ];
+            let cell=|pos,state,marker:Option<&str>|TemplateCell{pos,state,marker:marker.map(str::to_owned)};
+            // Original synthetic blocks, not copied template content.
+            let mut cells=vec![cell([0,0,0],0,None)];
+            if k==Kind::Base{cells=(0..size[0]).flat_map(|x|(0..size[2]).map(move|z|TemplateCell{pos:[x,0,z],state:0,marker:None})).collect();}
+            if k==Kind::Third1{
+                cells.push(cell([3,5,3],1,None));cells.push(cell([3,6,3],2,Some("Chest")));
+            }
+            if k==Kind::Ship{
+                cells.push(cell([3,3,2],0,None));cells.push(cell([3,3,3],2,Some("Elytra")));
+                for x in [5,7]{cells.push(cell([x,1,5],1,None));cells.push(cell([x,2,5],2,Some("Chest")));}
+            }
+            let t=Template{size,palette,cells,banners:BTreeMap::new(),entities:vec![]};
+            let a=t.rotated_clockwise();let b=a.rotated_clockwise();let c=b.rotated_clockwise();
+            (k.name().to_owned(),[t,a,b,c].map(|p|BakedPiece::compile(&p).unwrap()))
+        }).collect()
+    }
+    #[test]
+    fn end_city_region_native_fixed_pivot_and_optional_ship(){
+        let base=42;let mut world=World::new_dimension(base,Dimension::Final);let terrain=world.seed;
+        let catalog=synthetic_catalog();
+        let placement=Placement{spacing:20,separation:11,salt:17,spread:crate::end_city_region_qa::Spread::Triangular};
+        let mut found=[None,None];let mut accepted=0;let mut refused=0;
+        for rz in -22..=22{for rx in -22..=22{
+            let Some(p)=plan_from_region(base,terrain,placement,(rx,rz),&catalog,|_|Some(true))else{refused+=1;continue;};
+            accepted+=1;
+            let with_ship=usize::from(!p.frame_dependencies.is_empty());
+            let start=placement.start_from_world_seed(base,(rx,rz)).unwrap();
+            if found[with_ship].is_none()&&((with_ship==0&&rx< -10)||(with_ship==1&&rx>10)){
+                found[with_ship]=Some((p,start,(rx,rz)));
+            }
+            if found.iter().all(Option::is_some){break;}
+        }if found.iter().all(Option::is_some){break;}}
+        assert!(accepted>0&&refused>0,"accepted {accepted} refused {refused}");
+        let (a,start_a,reg_a)=found[0].take().unwrap();let (b,start_b,reg_b)=found[1].take().unwrap();
+        assert!(a.frame_dependencies.is_empty());assert!(!b.frame_dependencies.is_empty());
+        assert!(!a.treasure_markers.is_empty());assert!(b.treasure_markers.values().map(Vec::len).sum::<usize>()>=3);
+        assert_ne!(start_a,start_b);
+        assert_eq!(a.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_a,&catalog,|_|Some(true)).unwrap().to_archipelago_bytes().unwrap());
+        assert_eq!(b.to_archipelago_bytes().unwrap(),plan_from_region(base,terrain,placement,reg_b,&catalog,|_|Some(true)).unwrap().to_archipelago_bytes().unwrap());
+        assert!(plan_from_region(base,terrain,placement,reg_a,&catalog,|_|None).is_none());
+        let mut incomplete=synthetic_catalog();incomplete.remove("ship");
+        assert!(plan_from_region(base,terrain,placement,reg_a,&incomplete,|_|Some(true)).is_none());
+        let city_chest=*a.treasure_markers.values().flatten().next().unwrap()+IVec3::new(0,-1,0);
+        let plan=Arc::new(EndCityWorkerPlan::combine_archipelago_qa(terrain,vec![a,b]).unwrap());
+        let bytes=plan.to_archipelago_bytes().unwrap();assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+        let mut positions=plan.writes.keys().copied().chain(plan.marker_chunks()).collect::<Vec<_>>();
+        positions.sort_unstable();positions.dedup();
+        let mut pool=crate::jobs::GenerationPool::with_end_city_preview(3,Arc::clone(&plan));
+        for &p in positions.iter().rev(){pool.submit_dimension(Dimension::Final,terrain,p);}
+        let timeout=Instant::now()+Duration::from_secs(20);
+        for _ in &positions{
+            let (dim,seed,chunk)=loop{if let Some(result)=pool.try_recv(){break result;}assert!(Instant::now()<timeout);std::thread::yield_now();};
+            assert_eq!((dim,seed),(Dimension::Final,terrain));
+            assert_eq!(chunk.blocks(),plan.new_chunk(chunk.pos).blocks());
+            assert!(world.insert_generated_chunk(chunk));
+        }
+        assert_eq!(world.item_frames().len(),1);
+        let f=world.item_frames()[0];assert!(f.is_supported(&world));assert!(world.take_frame_elytra(f.at));assert!(!world.take_frame_elytra(f.at));
+        assert!(world.ship_treasures().len()>=4);
+        assert!(world.ship_treasures().iter().all(|m|crate::block::is_chest(world.get_block(m.at))));
+        for start in [start_a,start_b]{let root=layout::compose(base,start,|k|Some(catalog.get(k.name())?[0].dimensions())).unwrap()[0];
+            let f=fixed_foundation(terrain,root.lo,root.hi).unwrap();
+            assert_eq!(world.get_block(f.origin),PURPUR_BLOCK);assert_ne!(world.get_block(f.origin),CHEST);
+            assert_eq!(world.get_block(f.origin+IVec3::new(0,-1,0)),VOID_STONE);
+        }
+        assert!(EndCityWorkerPlan::from_persisted_bytes(&bytes,terrain).is_err());
+        let marker_count=world.ship_treasures().len();
+        use crate::{ship_treasure::{open_ship_treasure,Outcome},item::{ItemRegistry,ItemStack,ITEM_DIAMOND},save::{game_to_bytes_dimensions,game_from_bytes,SaveExtras}};
+        let items=ItemRegistry::new();let mut chests=HashMap::new();
+        assert_eq!(open_ship_treasure(&mut world,&mut chests,city_chest,&items,|_|Some(vec![ItemStack::new(&items,ITEM_DIAMOND,1)])),Outcome::Filled(1));
+        assert_eq!(open_ship_treasure(&mut world,&mut chests,city_chest,&items,|_|panic!("loot twice")),Outcome::AlreadyResolved);
+        let (furnaces,timers,enchanting,anvils)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras{furnaces:&furnaces,chests:&chests,button_timers:&timers,enchanting:&enchanting,anvils:&anvils,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let native=game_to_bytes_dimensions(base,&world,None,&extras,&[]);
+        let mut game=game_from_bytes(&native).unwrap();
+        assert!(game.world.bind_end_city_plan(Arc::new(EndCityWorkerPlan::from_archipelago_bytes(&bytes,terrain).unwrap())));
+        for p in &positions{game.world.ensure_chunk(*p);}
+        assert!(!game.world.take_frame_elytra(f.at));
+        assert_eq!(open_ship_treasure(&mut game.world,&mut game.chests,city_chest,&items,|_|panic!("loot after reopen")),Outcome::AlreadyResolved);
+        assert_eq!(game.chests.get(&city_chest).unwrap().slots.iter().flatten().copied().collect::<Vec<_>>(),[ItemStack::new(&items,ITEM_DIAMOND,1)]);
+        println!("END_CITY_REGION_NATIVE_LAYOUT_OK accepted={accepted} refused={refused} independent_regions=2 fixed_pivots=2 ships=1 no_ship=1 native_frames=1 city_and_ship_chests={marker_count} no_fixtures=1 missing_catalog_refused=1 unknown_carve_refused=1 workers=3 loot_once=1 native_reopen=1 synthetic=1");
+    }
+}
