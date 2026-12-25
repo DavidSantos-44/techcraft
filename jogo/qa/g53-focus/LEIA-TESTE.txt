@@ -5,6 +5,8 @@ Abra Jogar-Geral.cmd e "Cabana, trepadeiras e relogio".
 Apenas os tres pontos novos em COORDENADAS.txt; os anteriores nao devem ser refeitos.
 A. O mundo inicia a noite. Clique direito na cama: deve amanhecer.
    Aguarde a mudanca do sol. Salve, reabra: a hora deve continuar.
+   Nos mundos novos comuns, o relogio agora tambem inicia automaticamente.
+   Mundos antigos continuam com seu formato anterior.
 B. Sem voo ativo, caminhe contra a coluna de trepadeiras e suba.
    No canto em L, acrescente outra face usando a trepadeira da barra.
    Remova o bloco de apoio de uma face; a outra deve permanecer.

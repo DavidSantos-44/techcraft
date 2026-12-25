@@ -739,6 +739,8 @@ impl App {
         let (spawn,chunks)=prepared.into_initial();
         self.new_game_with_initial(seed,mode,spawn,Some(chunks));
         self.current_world=Some(entry);
+        #[cfg(feature="qa-native-clock-new-world")]
+        if ship.is_none(){self.maybe_begin_native_clock_new_world();}
         #[cfg(feature="qa-end-normal-world")]
         if ship.is_none(){self.maybe_begin_ordinary_end();}
         if !self.save_game_with_new_city(ship) {return;}
@@ -802,6 +804,8 @@ impl App {
         #[cfg(feature="qa-regional-clock-prototype")]
         self.begin_regional_clock(&entry)?;
         self.current_world = Some(entry);
+        #[cfg(feature="qa-native-clock-new-world")]
+        if proof.is_none(){self.maybe_begin_native_clock_new_world();}
         #[cfg(feature="qa-end-normal-world")]
         if proof.is_none(){self.maybe_begin_ordinary_end();}
         Ok(self.save_game_with_new_city(proof))
@@ -934,6 +938,8 @@ impl App {
             };
             self.new_game(seed, mode, spawn);
             self.current_world = Some(entry);
+            #[cfg(feature="qa-native-clock-new-world")]
+            {self.maybe_begin_native_clock_new_world();}
             if !self.save_game() { return; }
             self.refresh_worlds();
             self.goto(ShellScreen::Playing);

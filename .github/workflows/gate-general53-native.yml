@@ -1,7 +1,7 @@
 name: General 53 native hut, vines and persistent world clock
 on:
   push:
-    branches: ['dot/qa-general53-native','dot/qa-general53-native-r2']
+    branches: ['dot/qa-general53-native','dot/qa-general53-native-r2','dot/qa-general53-native-r3']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_DEV_OPT_LEVEL: '1'
   TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
-  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-world-clock'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world'
   PRIOR_FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native'
 jobs:
   native:
@@ -66,7 +66,9 @@ jobs:
           exe=target/debug/jogo-voxel-david
           stage=target/debug/examples/qa_general53_native_hut_clock_stage
           if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
-          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/g53-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_EJN1_OK "$RUNNER_TEMP/g53-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_FALLBACK_OK "$RUNNER_TEMP/g53-fresh-process.log"
           "$stage" "$RUNNER_TEMP/g53-stage-proof"
           TECHCRAFT_GENERAL53_STAGE="$RUNNER_TEMP/g53-stage-proof" cargo test --locked --features "$FEATURES" --lib general53_ordinary_stage_actual_app_open_and_bed -- --nocapture | tee "$RUNNER_TEMP/g53-stage-app.log"
           grep -q GENERAL53_STAGE_APP_OK "$RUNNER_TEMP/g53-stage-app.log"
