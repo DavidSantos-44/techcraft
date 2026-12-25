@@ -152,6 +152,8 @@ qa-wolf-entity-atlas = ["render"]
 # Ensaio isolado de seis planos; side-only permanece intocado.
 qa-frustum-positive-mask = []
 qa-light-boundary-closure = []
+# Explicit in-process QA only; no default/launcher activation.
+qa-light-phase1-faces = []
 qa-light-hybrid-stack = []
 # Exclusive H-A/H-B companion; normal and other signed scopes cannot enable it.
 qa-light-hybrid-runtime = ["qa-light-hybrid-stack","experimental-mesh-sections-app"]

@@ -1,0 +1,77 @@
+name: G43 QA phase-one retained light boundary memory
+on:
+  push:
+    branches: ['dot/qa-g43-light-phase1-faces']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_QA_DIRECT_SKY: '0'
+  TECHCRAFT_QA_LIGHT_CLOSURE: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  GEN_FEATURES: 'qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-light-boundary-closure'
+  APP_FEATURES: 'render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-loot,qa-visible-index-queue,experimental-hidden-effects,qa-wolf-entity-atlas,qa-frustum-positive-mask,qa-redstone-block,qa-light-boundary-closure,qa-eyeblossom-row,qa-local-log-ends,qa-mesh-ordered-bitset,qa-camaras,qa-cidade-ancestral,qa-masmorra,qa-tridente,qa-aldeia,qa-native-end-procedural,qa-pearl-runtime,qa-loom-core,qa-chiseled-bookshelf-core,qa-grindstone-core,qa-wolf-health-care,qa-wolf-armor-absorb,qa-rod-treasure,qa-trial-vault-origin,qa-player-snowball-runtime,qa-golem-created-repair,qa-grindstone-runtime,qa-trader-native-menu'
+jobs:
+  exact-and-memory:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Exact native per-unit channels, queue and stale actual fluid state
+        run: |
+          $f=$env:GEN_FEATURES+',qa-light-phase1-faces'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib phase1_faces_ -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'PHASE1_FACES_NATIVE_EXACT_OK cases=4.*order=1 intermediate=1 save=1 selective_skip=1 legacy_notify=1 feature_default_off=1') -or -not($o -cmatch 'PHASE1_FACES_STALE_OK edit=1 reentry=1 no_resurrection=1 actual_fluid_tick=1 backlog=0')){throw 'Exact phase1 memory candidate'}
+      - name: Existing regressions feature off and closure independent
+        run: |
+          foreach($test in @('dot_reluz_bordas','dot_reluz_rascunho')){
+            cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --test $test -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Legacy $test"}
+          }
+          cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --test agua_vanilla fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Legacy stale'}
+          cargo +stable test --locked --no-default-features --features $env:GEN_FEATURES --test perf_visual luz_com_skip_igual_a_referencia_celula_a_celula -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Cell reference'}
+          $env:TECHCRAFT_QA_DIRECT_SKY='1';$env:TECHCRAFT_QA_LIGHT_CLOSURE='1'
+          $f=$env:GEN_FEATURES+',qa-light-phase1-faces'
+          cargo +stable test --locked --no-default-features --features $f --test relight_corner_152 -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Independent closure solver'}
+          cargo +stable test --locked --no-default-features --features $f --test agua_vanilla fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Closure stale'}
+      - name: Audio build dependency for native normal App
+        if: runner.os == 'Linux'
+        run: sudo apt-get update; if($LASTEXITCODE -ne 0){throw 'apt update'}; sudo apt-get install -y libasound2-dev; if($LASTEXITCODE -ne 0){throw 'ALSA'}
+      - name: Actual App budgeted relight and renderer notification order
+        run: |
+          $env:TECHCRAFT_QA_DIRECT_SKY='0';$env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          $f=$env:APP_FEATURES+',qa-light-phase1-faces'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib phase1_faces_app_budgeted_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'PHASE1_FACES_APP_OK chunks=25 rounds=4.*notifications=100 queue_order=1 save_exact=1 backlog=0.*bonito=1 radius=6 shadow=1280 headless=1')){throw 'Actual App exactness'}
+      - name: Fixed retained-capacity and CPU veto (no quality or timing threshold changes)
+        run: |
+          $env:TECHCRAFT_QA_DIRECT_SKY='0';$env:TECHCRAFT_QA_LIGHT_CLOSURE='0'
+          $f=$env:GEN_FEATURES+',qa-light-phase1-faces'
+          $o=@(cargo +stable test --locked --no-default-features --features $f --lib phase1_faces_native_timing -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE;$o|Write-Output
+          if($status -ne 0 -or -not($o -cmatch 'PHASE1_FACES_NATIVE_GATE_OK veto=0')){throw 'Predeclared capacity or CPU veto'}

@@ -60,12 +60,21 @@ struct LightJob {
     group: HashSet<ChunkPos>,
     revisions: Vec<(ChunkPos, Option<u64>)>,
     phase1: HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
+    #[cfg(feature="qa-light-phase1-faces")]
+    phase1_faces:Option<PhaseOneFaces>,
     phase: u8,
     next: usize,
     /// Só suprime quando nenhuma unidade publicou luz diferente e
     /// não houve edições/carga/saída desde o grupo anterior.
     can_skip_mesh: bool,
     phase2_draft: (Vec<u8>, Vec<u8>),
+}
+
+#[cfg(feature="qa-light-phase1-faces")]
+#[derive(Default)]
+struct PhaseOneFaces {
+    retained:HashMap<ChunkPos,crate::world::LightBorders>,
+    scratch:(Vec<u8>,Vec<u8>),
 }
 
 #[cfg(feature="qa-light-boundary-closure")]
@@ -194,6 +203,8 @@ pub struct FluidSystem {
     light_pending: VecDeque<ChunkPos>,
     light_queued: HashSet<ChunkPos>,
     light_active: Option<LightJob>,
+    #[cfg(feature="qa-light-phase1-faces")]
+    qa_phase1_faces:bool,
     #[cfg(feature="qa-light-boundary-closure")]
     boundary_repair: BoundaryRepair,
     last_mesh_epoch: Option<u64>,
@@ -206,6 +217,15 @@ pub struct FluidSystem {
 impl FluidSystem {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // Only explicit construction in isolated QA. Normal App and every
+    // existing constructor keep the complete-draft route, even when
+    // this compile feature exists. Boundary closure has its own solver.
+    #[cfg(feature="qa-light-phase1-faces")]
+    #[doc(hidden)]
+    pub fn new_qa_phase1_faces()->Self{
+        Self{qa_phase1_faces:true,..Self::default()}
     }
 
     pub fn pending(&self) -> usize {
@@ -335,6 +355,8 @@ impl FluidSystem {
                     group,
                     revisions,
                     phase1: HashMap::new(),
+                    #[cfg(feature="qa-light-phase1-faces")]
+                    phase1_faces:self.qa_phase1_faces.then(PhaseOneFaces::default),
                     phase: 1,
                     next: 0,
                     can_skip_mesh: FOR_MESH && self.last_mesh_epoch == Some(world.external_light_epoch()),
@@ -350,16 +372,35 @@ impl FluidSystem {
             units += 1;
             #[cfg(feature="qa-light-boundary-closure")]
             { self.boundary_repair.legacy_units+=1; }
-            if job.phase == 1 {
-                if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
-                    job.phase1.insert(pos, result);
+            #[cfg(feature="qa-light-phase1-faces")]
+            let face_ran=if let Some(p)=&mut job.phase1_faces{
+                if job.phase==1{
+                    if let Some(data)=world.relight_chunk_phase1_faces(pos,&job.group,&mut p.scratch){
+                        p.retained.insert(pos,data);
+                    }
+                }else if FOR_MESH&&job.can_skip_mesh{
+                    if world.relight_chunk_phase2_compare_faces(pos,&p.retained,&mut job.phase2_draft){
+                        job.can_skip_mesh=false;
+                    }
+                }else{
+                    world.relight_chunk_phase2_faces(pos,&p.retained);
                 }
-            } else if FOR_MESH && job.can_skip_mesh {
-                if world.relight_chunk_phase2_compare(pos, &job.phase1, &mut job.phase2_draft) {
-                    job.can_skip_mesh = false;
+                true
+            }else{false};
+            #[cfg(not(feature="qa-light-phase1-faces"))]
+            let face_ran=false;
+            if !face_ran {
+                if job.phase == 1 {
+                    if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
+                        job.phase1.insert(pos, result);
+                    }
+                } else if FOR_MESH && job.can_skip_mesh {
+                    if world.relight_chunk_phase2_compare(pos, &job.phase1, &mut job.phase2_draft) {
+                        job.can_skip_mesh = false;
+                    }
+                } else {
+                    world.relight_chunk_phase2(pos, &job.phase1);
                 }
-            } else {
-                world.relight_chunk_phase2(pos, &job.phase1);
             }
             if job.next == job.positions.len() {
                 if job.phase == 1 {
@@ -1959,3 +2000,7 @@ mod high_id_border_bench {
             old_times[old_times.len()/2],new_times[new_times.len()/2]);
     }
 }
+
+#[cfg(all(test,feature="qa-light-phase1-faces"))]
+#[path="light_phase1_faces_qa.rs"]
+mod light_phase1_faces_qa;

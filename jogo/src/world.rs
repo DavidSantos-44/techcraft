@@ -29,7 +29,7 @@ const MAX_MUDANCAS: usize = 16384;
 
 const LIGHT_SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 type LightDraft = (Vec<u8>, Vec<u8>);
-type LightBorders = [Vec<(u8, u8)>; 4];
+pub(crate) type LightBorders = [Vec<(u8, u8)>; 4];
 
 #[derive(Clone, Copy)]
 enum FirstPass<'a> {
@@ -45,13 +45,14 @@ enum BorderDraft<'a> {
 }
 
 fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
-    let sky = chunk.sky_light();
-    let block = chunk.block_light();
+    light_faces_from_channels(chunk.pos,chunk.sky_light(),chunk.block_light(),group)
+}
+fn light_faces_from_channels(pos:ChunkPos,sky:&[u8],block:&[u8],group:&HashSet<ChunkPos>)->LightBorders {
     let n = CHUNK_SIZE as usize;
     std::array::from_fn(|side| {
         // A face de índice d é lida por quem tem este chunk na direção d.
         let (dx, dz) = LIGHT_SIDES[side];
-        if !group.contains(&chunk.pos.offset(-dx, -dz)) {
+        if !group.contains(&pos.offset(-dx, -dz)) {
             return Vec::new();
         }
         let (start, stride) = match side {
@@ -1086,6 +1087,32 @@ impl World {
         if chunk.sky_light() == draft.0 && chunk.block_light() == draft.1 {
             return false;
         }
+        self.chunks.get_mut(&pos).expect("chunk residente").exchange_light(draft);
+        true
+    }
+
+    /// QA: the phase-1 full channels are still computed in exactly the
+    /// original order, but only the faces which another resident/group
+    /// chunk can read are retained. Scratch is reset/reused per job.
+    #[cfg(feature="qa-light-phase1-faces")]
+    pub(crate) fn relight_chunk_phase1_faces(
+        &self,pos:ChunkPos,group:&HashSet<ChunkPos>,scratch:&mut LightDraft,
+    )->Option<LightBorders>{
+        let chunk=self.chunks.get(&pos)?;
+        let ambient=self.dimension.ambient_sky_light();
+        light::recompute_draft(chunk,scratch,self.relight_border(pos,Some(group),None,ambient),ambient);
+        Some(light_faces_from_channels(pos,&scratch.0,&scratch.1,group))
+    }
+    #[cfg(feature="qa-light-phase1-faces")]
+    pub(crate) fn relight_chunk_phase2_faces(&mut self,pos:ChunkPos,phase1:&HashMap<ChunkPos,LightBorders>){
+        self.relight_chunk_inner(pos,None,Some(FirstPass::Borders(phase1)));
+    }
+    #[cfg(feature="qa-light-phase1-faces")]
+    pub(crate) fn relight_chunk_phase2_compare_faces(&mut self,pos:ChunkPos,phase1:&HashMap<ChunkPos,LightBorders>,draft:&mut LightDraft)->bool{
+        let Some(chunk)=self.chunks.get(&pos)else{return true;};
+        let ambient=self.dimension.ambient_sky_light();
+        light::recompute_draft(chunk,draft,self.relight_border(pos,None,Some(FirstPass::Borders(phase1)),ambient),ambient);
+        if chunk.sky_light()==draft.0&&chunk.block_light()==draft.1{return false;}
         self.chunks.get_mut(&pos).expect("chunk residente").exchange_light(draft);
         true
     }

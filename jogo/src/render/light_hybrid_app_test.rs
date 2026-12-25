@@ -174,3 +174,55 @@ fn light_hybrid_app_normal_exact(){
     println!("LIGHT_HYBRID_APP_TIMING insert_p50={:.5}->{:.5} insert_p95={:.5}->{:.5} insert_max={:.5}->{:.5} generation_wait_p50={:.5}->{:.5} relight_total={:.5}->{:.5} relight_p95={:.5}->{:.5} relight_max={:.5}->{:.5} frames={old_frames}->{new_frames} insert_gain={:.2}% relight_gain={:.2}% veto={}",pct(&old_insert,50),pct(&new_insert,50),pct(&old_insert,95),pct(&new_insert,95),pct(&old_insert,100),pct(&new_insert,100),pct(&old_gen,50),pct(&new_gen,50),total(&old_light),total(&new_light),pct(&old_light,95),pct(&new_light,95),pct(&old_light,100),pct(&new_light,100),100.*insert_gain,100.*light_gain,u8::from(veto));
     // Timing veto is reported separately; exactness is always a hard gate.
 }
+
+#[cfg(feature="qa-light-phase1-faces")]
+#[test]
+fn phase1_faces_app_budgeted_exact(){
+    // Actual App frame stage with a warmed, natural resident world.
+    // Wall-budget grouping may differ; order of publications and final
+    // renderer queue versions/light/save must not.
+    let cp=ChunkPos::new(2,0);let seed=7;
+    let mut runs=Vec::new();
+    for compact in [false,true]{
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(seed);app.base_seed=seed;app.screen=ShellScreen::Playing;
+        app.config.preset=GraphicsPreset::Bonito;app.config.radius=6;app.settings.preset=GraphicsPreset::Bonito;app.settings.radius=6;
+        assert_eq!(app.config.settings().shadow_resolution,1280);
+        app.streamer=ChunkStreamer::new(StreamConfig{radius:6,unload_margin:1,load_budget:1});
+        app.world.generate_area(cp,2);app.streamer.prime(&mut app.world,cp,2);
+        let(x,z)=cp.origin();app.player.pos=Vec3::new(x as f32+8.5,230.,z as f32+8.5);
+        app.fluids=if compact{FluidSystem::new_qa_phase1_faces()}else{FluidSystem::new()};
+        app.relight_legacy_mesh=false;app.snapshot_probe=None;
+        #[cfg(feature="experimental-mesh-sections-app")]
+        {app.mesh_partial=None;}
+        app.mesh_queue.clear();app.mesh_queued.clear();app.mesh_version.clear();app.mesh_next_seq=0;
+        let mut edits=Vec::new();
+        for dz in -2..=2{for dx in -2..=2{
+            let(p,q)=cp.offset(dx,dz).origin();let at=IVec3::new(p+8,230,q+8);
+            app.world.set_block_quiet(at,AIR);edits.push(at);
+        }}
+        let group=positions_for_light(&app.world);
+        app.world.relight_positions(&group);
+        let mut states=Vec::new();let mut notified=Vec::new();let mut elapsed=0.;
+        for on in [true,false,true,false]{
+            for &p in &edits{app.world.set_block_quiet(p,if on{GLOWSTONE}else{AIR});}
+            app.fluids.notify_external_voxel_light(&mut app.world,&edits);
+            let mut order=Vec::new();let mut calls=0;
+            while app.fluids.light_backlog()!=0{
+                let t=Instant::now();order.extend(app.process_fluid_relight_frame());elapsed+=t.elapsed().as_secs_f64()*1000.;
+                calls+=1;assert!(calls<1024);
+            }
+            assert_eq!(order.len(),25);notified.push(order);states.push(snapshot(&app));
+        }
+        assert_eq!(app.fluids.light_backlog(),0);
+        runs.push((states,notified,elapsed));
+    }
+    assert!(runs[0].0==runs[1].0,"App block/light/save/mesh queue/versions mismatch");
+    assert_eq!(runs[0].1,runs[1].1);
+    let bytes=runs[0].0.iter().map(|s|s.data.len()).sum::<usize>();
+    println!("PHASE1_FACES_APP_OK chunks=25 rounds=4 bytes={bytes} notifications=100 queue_order=1 save_exact=1 backlog=0 old_relight_ms={:.5} new_relight_ms={:.5} bonito=1 radius=6 shadow=1280 headless=1",runs[0].2,runs[1].2);
+}
+#[cfg(feature="qa-light-phase1-faces")]
+fn positions_for_light(w:&World)->Vec<ChunkPos>{
+    let mut p=w.chunk_positions();p.sort_unstable_by_key(|c|(c.x,c.z));p
+}
