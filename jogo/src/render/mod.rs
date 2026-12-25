@@ -192,6 +192,7 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod wolf_visual;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
@@ -771,7 +772,7 @@ struct Gfx {
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
     #[cfg(feature="qa-wolf-entity-atlas")]
-    entity_atlas:entity_atlas::EntityAtlasPipeline,
+    entity_atlas:Option<entity_atlas::EntityAtlasPipeline>,
     hud_pipeline: wgpu::RenderPipeline,
     menu_icon_pipeline: Option<(wgpu::RenderPipeline,wgpu::BindGroup)>,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -945,7 +946,7 @@ impl Gfx {
             adapter_limits.max_buffer_size,
             adapter_limits.max_bind_groups
         ));
-        let minimum_atlas_layers=crate::viewmodel::required_atlas_layers();
+        let minimum_atlas_layers=crate::viewmodel::required_atlas_layers()+wolf_visual::PAGES;
         if adapter_limits.max_texture_array_layers < minimum_atlas_layers {
             return Err(format!(
                 "adapter suporta so {} camadas de texture array; mundo + sprites da mao exigem exatamente {}",
@@ -1121,24 +1122,26 @@ impl Gfx {
         // do David aplicado), e anexadas depois das camadas normais.
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let max_layers = device.limits().max_texture_array_layers;
-        debug_assert_eq!(minimum_atlas_layers,sprite_atlas.uv_debug_camada+1);
-        if sprite_atlas.uv_debug_camada >= max_layers {
+        debug_assert_eq!(minimum_atlas_layers,sprite_atlas.uv_debug_camada+1+wolf_visual::PAGES);
+        if minimum_atlas_layers > max_layers {
             return Err(format!("atlas de itens exige {} camadas, adaptador suporta {max_layers}",
-                sprite_atlas.uv_debug_camada + 1));
+                minimum_atlas_layers));
         }
         // Extras de drop são opcionais: não elevam a exigência do atlas
         // da mão em adaptadores com menos camadas.
         let want_phantom = std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
             && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
         let want_banners = std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
-        let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
+        let available = max_layers - minimum_atlas_layers;
         let reserved = available.min(u32::from(want_phantom)
             + if want_banners { city_banner::MAX_TILES } else { 0 });
-        let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
+        let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved - wolf_visual::PAGES);
         let drop_layer_limit = total_layers;
         let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
         let used = (total_layers - sprite_atlas.primeira_camada) as usize * bytes;
         atlas_data.extend_from_slice(&sprite_atlas.camadas[..used]);
+        wolf_visual::append(&mut atlas_data);
+        let total_layers = total_layers + wolf_visual::PAGES;
         let (total_layers,phantom_tile) = {
             let mut tile=None;
             if want_phantom
@@ -1411,11 +1414,12 @@ impl Gfx {
             })
         };
         #[cfg(feature="qa-wolf-entity-atlas")]
-        let entity_atlas={
+        // Keep the previous sheet comparison available only by explicit QA opt-in.
+        let entity_atlas=if std::env::var_os("TECHCRAFT_QA_WOLF_LEGACY").is_some(){
             let pack=crate::texpack::global().ok_or("QA atlas de lobos exige Minecraft Java local")?;
             let images=crate::texpack::load_wolf_variant_atlas_qa(&pack.source_path)?;
-            entity_atlas::EntityAtlasPipeline::new(&device,&queue,format,&images,&uniform_buffer,&atlas_view,&atlas_sampler,&shadow_view,&shadow_sampler)?
-        };
+            Some(entity_atlas::EntityAtlasPipeline::new(&device,&queue,format,&images,&uniform_buffer,&atlas_view,&atlas_sampler,&shadow_view,&shadow_sampler)?)
+        }else{None};
         let pipeline =
             make_world_pipeline("voxel-opaco", wgpu::BlendState::REPLACE, true, Some(wgpu::Face::Back));
         // Translúcido: blend, sem escrever profundidade (senão a água esconde
@@ -1641,7 +1645,7 @@ impl Gfx {
             queue,
             config,
             #[cfg(feature = "experimental-mesh-sections-app")]
-            qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, sprite_atlas.uv_debug_camada+1, total_layers+banner_layers),
+            qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, minimum_atlas_layers, total_layers+banner_layers),
             pipeline,
             transparent_pipeline,
             #[cfg(feature="qa-wolf-entity-atlas")]
@@ -1840,7 +1844,9 @@ impl Gfx {
             ],
         });
         #[cfg(feature="qa-wolf-entity-atlas")]
-        self.entity_atlas.rebind(&self.device,&self.uniform_buffer,&self.atlas_view,&atlas_sampler,&self.shadow_view,&shadow_sampler);
+        if let Some(atlas)=&mut self.entity_atlas {
+            atlas.rebind(&self.device,&self.uniform_buffer,&self.atlas_view,&atlas_sampler,&self.shadow_view,&shadow_sampler);
+        }
 
     }
 
@@ -2174,14 +2180,14 @@ impl Gfx {
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
                 #[cfg(feature="qa-wolf-entity-atlas")]
-                {
-                    pass.set_pipeline(&self.entity_atlas.pipeline);
-                    pass.set_bind_group(0,&self.entity_atlas.bind_group,&[]);
+                if let Some(atlas)=&self.entity_atlas {
+                    pass.set_pipeline(&atlas.pipeline);
+                    pass.set_bind_group(0,&atlas.bind_group,&[]);
                 }
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
                 pass.draw(0..entity_count as u32, 0..1);
                 #[cfg(feature="qa-wolf-entity-atlas")]
-                {
+                if self.entity_atlas.is_some() {
                     pass.set_pipeline(&self.pipeline);
                     pass.set_bind_group(0,&self.bind_group,&[]);
                 }
@@ -2569,6 +2575,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    wolf_motion: wolf_visual::Cache,
     start: Instant,
     // --- casca do jogo (título/mundos/pausa/configurações) ---
     screen: ShellScreen,
@@ -2875,6 +2882,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            wolf_motion: Default::default(),
             start: Instant::now(),
             screen: ShellScreen::Title,
             settings: Settings::default(),
@@ -13382,6 +13390,14 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
+        #[cfg(feature="qa-wolf-entity-atlas")]
+        let legacy = self.gfx.as_ref().is_some_and(|gfx| gfx.entity_atlas.is_some());
+        #[cfg(not(feature="qa-wolf-entity-atlas"))]
+        let legacy = false;
+        self.mob_vertices_with_wolf_sheet(out, mob, legacy);
+    }
+
+    fn mob_vertices_with_wolf_sheet(&self, out: &mut Vec<GpuVertex>, mob: &Mob, legacy: bool) {
         let mut light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
         if mob.kind==MobKind::GlowSquid{
             light[1]=light[1].max((1.-mob.aggro_timer/5.).clamp(0.,1.));
@@ -13412,6 +13428,9 @@ impl App {
         let animation_time=entity_face_array_test::clock().unwrap_or_else(||self.start.elapsed().as_secs_f32());
         #[cfg(not(all(test,feature="qa-entity-face-array")))]
         let animation_time=self.start.elapsed().as_secs_f32();
+        if mob.kind == MobKind::Wolf && !legacy {
+            return self.draw_wolf(out, mob, light, tint, animation_time);
+        }
         let pose=mob_pose_phase(
             animation_time,
             mob.walk_phase,
@@ -23896,3 +23915,25 @@ mod cave_vine_app_tests;
 #[cfg(test)] mod lingering_app_test;
 
 #[cfg(test)] mod magic_combat_qa_test;
+
+#[cfg(test)]
+#[test]
+#[ignore = "manual CPU benchmark"]
+fn astra_wolf_cpu() {
+    let app = App::build(AudioEngine::silent_for_test);
+    let mut wolf = Mob::new(MobKind::Wolf, app.player.eye() + Vec3::new(0.,0.,-5.), 9);
+    wolf.vel.x = 2.;
+    let mut vertices = Vec::with_capacity(648);
+    for run in 0..12 {
+        let legacy = run % 2 == 0;
+        wolf.walk_phase = 0.;
+        let start = Instant::now();
+        for _ in 0..10000 {
+            wolf.walk_phase += 0.025;
+            vertices.clear();
+            app.mob_vertices_with_wolf_sheet(&mut vertices, &wolf, legacy);
+            std::hint::black_box(&vertices);
+        }
+        println!("legacy={legacy} {} vertices, {} ns/mob", vertices.len(), start.elapsed().as_nanos()/10000);
+    }
+}
