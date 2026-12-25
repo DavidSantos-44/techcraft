@@ -44,7 +44,7 @@ jobs:
           foreach($name in @('Liga-Raiz-Geral.ps1','Jogar-Luz-AB.ps1','testa-g42-light-processo.ps1')){
             $tokens=$null;$errors=$null
             $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path 'qa/visual-b' $name)).Path,[ref]$tokens,[ref]$errors)
-            if($errors.Count -ne 0){$errors|Write-Output;throw "Parser $name"}
+            if($errors.Count -ne 0){foreach($err in $errors){Write-Host ("Parser {0}:{1}:{2} {3}" -f $name,$err.Extent.StartLineNumber,$err.Extent.StartColumnNumber,$err.Message)};throw "Parser $name"}
           }
       - name: Normal scope cannot use H; legacy G41 K identity unchanged
         run: |

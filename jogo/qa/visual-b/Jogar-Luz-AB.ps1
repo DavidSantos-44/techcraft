@@ -37,7 +37,7 @@ $filesA=@(Get-ChildItem -LiteralPath $a -Recurse -Force -File)
 $filesB=@(Get-ChildItem -LiteralPath $b -Recurse -Force -File)
 if($filesA.Count -ne $filesB.Count -or $filesA.Count -eq 0){throw 'Copia A/B incompleta.'}
 foreach($file in $filesA){
-    $copy=Join-Path $b $file.FullName.Substring($a.Length+1)
+    $copy=Join-Path $b ($file.FullName.Substring($a.Length+1))
     if((Geral-FileHash -LiteralPath $file.FullName).Hash -cne (Geral-FileHash -LiteralPath $copy).Hash){throw 'Copia A/B divergente.'}
 }
 $save=@($filesA|Where-Object Name -eq 'mundo.dvxl')
@@ -66,11 +66,11 @@ foreach($which in $order){
     $game=Start-GeralGame $package $normal $root $mode
     if($game.ExitCode -ne 0){throw "Luz $which encerrou com erro."}
     $lines=@(Get-Content -LiteralPath (Geral-Real (Join-Path $root 'resultado-luz.txt') $false))
-    if($lines -cnotcontains 'LIGHT_HYBRID_RUN_OK edits=12 synchronous=6 budgeted=6 final_air=1 backlog=0'
-        -or @($lines|Where-Object {$_ -cmatch '^H_EDIT_WITNESS '}).Count -ne 12
-        -or @($lines|Where-Object {$_ -cmatch '^H_EDIT [0-9]+ '}).Count -ne 12
-        -or @($lines|Where-Object {$_ -cmatch '^H_STEADY samples=120 warmup=60 '}).Count -ne 1
-        -or $lines -cnotcontains ("H_MODE mode=$which hybrid="+$(if($which -ceq 'B'){1}else{0})+" mesh_flags=0")){throw 'Bancada incompleta; nao compare resultado parcial.'}
+    if($lines -cnotcontains 'LIGHT_HYBRID_RUN_OK edits=12 synchronous=6 budgeted=6 final_air=1 backlog=0' -or
+         @($lines|Where-Object {$_ -cmatch '^H_EDIT_WITNESS '}).Count -ne 12 -or
+         @($lines|Where-Object {$_ -cmatch '^H_EDIT [0-9]+ '}).Count -ne 12 -or
+         @($lines|Where-Object {$_ -cmatch '^H_STEADY samples=120 warmup=60 '}).Count -ne 1 -or
+         $lines -cnotcontains ("H_MODE mode=$which hybrid="+$(if($which -ceq 'B'){1}else{0})+" mesh_flags=0")){throw 'Bancada incompleta; nao compare resultado parcial.'}
 }
 if($ProvarProcesso){Write-Output 'LIGHT_HYBRID_PAIR_PROCESS_OK roots=2 enabled=1 disabled=1 writes=0';return}
 $la=@(Get-Content -LiteralPath (Join-Path $a 'resultado-luz.txt'))
