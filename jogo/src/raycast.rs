@@ -81,6 +81,8 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
         }));
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         let shape=shape.or_else(||crate::stonecutter_station_qa::shape_at(id,cell));
+        #[cfg(feature="qa-stonecutter-native")]
+        let shape=shape.or_else(||crate::stonecutter_native::shape_at(id,cell));
         if let Some(box_shape) = shape {
             let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)
                 .filter(|d| *d >= entry - 1e-5 && *d <= exit + 1e-5)?;
