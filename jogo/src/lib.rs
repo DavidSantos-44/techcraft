@@ -445,3 +445,6 @@ pub mod slime_population;
 #[cfg(feature="qa-ocelot-ground-move")] pub(crate) mod ocelot_ground;
 
 #[cfg(feature="qa-ocelot-spawn-site")] pub(crate) mod ocelot_site;
+
+#[cfg(feature="qa-ocelot-cross-admission")] pub(crate) mod ocelot_admission;
+#[cfg(feature="qa-ocelot-natural-core")] pub(crate) mod ocelot_natural;

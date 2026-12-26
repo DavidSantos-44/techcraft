@@ -195,6 +195,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-goat-ram-open-proof"{
         if let Err(e)=jogo_voxel::render::goat_ram_open_proof(){eprintln!("GOAT_RAM_OPEN_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-ocelot-natural-app")]
+    if args.len()==1&&args[0]=="--techcraft-ocelot-natural-proof"{
+        if let Err(e)=jogo_voxel::render::ocelot_natural_open_proof(){eprintln!("OCELOT_NATURAL_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-ocelot-app")]
     if args.len()==1&&args[0]=="--techcraft-ocelot-open-proof"{
         if let Err(e)=jogo_voxel::render::ocelot_open_proof(){eprintln!("OCELOT_OPEN_REFUSED {e}");std::process::exit(1);}return;

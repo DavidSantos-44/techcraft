@@ -263,6 +263,9 @@ qa-ocelot-profile = ["qa-ocelot-record"]
 qa-ocelot-goal-core = ["qa-ocelot-body"]
 qa-ocelot-ground-move = ["qa-ocelot-goal-core"]
 qa-ocelot-spawn-site = ["qa-ocelot-body"]
+qa-ocelot-cross-admission = ["qa-ocelot-spawn-site","qa-slime-scheduler-native","qa-creature-shared-distance-app"]
+qa-ocelot-natural-core = ["qa-ocelot-cross-admission","qa-slime-height-summary"]
+qa-ocelot-natural-app = ["qa-ocelot-app","qa-ocelot-natural-core"]
 qa-ocelot-visual = ["qa-ocelot-body","render"]
 qa-ocelot-cohort = ["qa-ocelot-profile","qa-ocelot-ground-move","qa-ocelot-spawn-site","qa-ocelot-visual"]
 qa-ocelot-app = ["qa-ocelot-cohort","qa-general66-stage","qa-native-world-clock","qa-slime-scheduler-native"]
@@ -633,3 +636,7 @@ required-features = ["main-consolidada","qa-general67-stage"]
 [[example]]
 name = "qa_ocelot_stage"
 required-features = ["qa-ocelot-app"]
+
+[[example]]
+name = "qa_ocelot_natural_stage"
+required-features = ["qa-ocelot-natural-app"]

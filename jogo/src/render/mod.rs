@@ -2875,6 +2875,7 @@ struct App {
     #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:Option<goat_native_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-ocelot-app")] ocelot_session:Option<ocelot_app::Session>,
+    #[cfg(feature="qa-ocelot-natural-app")] ocelot_natural_session:Option<ocelot_natural_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
@@ -3299,6 +3300,7 @@ impl App {
             #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_room:None,
             #[cfg(feature="qa-ocelot-app")] ocelot_session:None,
+            #[cfg(feature="qa-ocelot-natural-app")] ocelot_natural_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap::new(),
             #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
@@ -12538,7 +12540,9 @@ impl App {
         {self.parrot_room=None;self.parrot_flights.clear();self.parrot_click_nonce=0;
             if parrot_room{self.bind_parrot_room(path)?;}}
         #[cfg(feature="qa-ocelot-app")]
-        {self.ocelot_session=None;if ocelot_room{self.bind_ocelot_room(path)?;}}
+        {self.ocelot_session=None;
+            #[cfg(feature="qa-ocelot-natural-app")] {self.ocelot_natural_session=None;}
+            if ocelot_room{self.bind_ocelot_room(path)?;}}
         Ok(())
     }
 
@@ -29068,6 +29072,8 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-ocelot-visual")] mod ocelot_visual_app;
 #[cfg(feature="qa-ocelot-app")] mod ocelot_app;
 #[cfg(feature="qa-ocelot-app")] pub use ocelot_app::{prepare_ocelot_stage,ocelot_open_proof};
+#[cfg(feature="qa-ocelot-natural-app")] mod ocelot_natural_app;
+#[cfg(feature="qa-ocelot-natural-app")] pub use ocelot_natural_app::{prepare_ocelot_natural_stage,ocelot_natural_open_proof};
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};

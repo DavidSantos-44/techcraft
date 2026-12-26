@@ -1,0 +1,45 @@
+name: Actual user Jungle Ocelot stage no preplaced body and cross-category receipt
+on:
+  push:
+    branches: ['dot/qa-ocelot-natural-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-ocelot-natural-app'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Generated user map and actual app stage open, pause, tick, save/reopen
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_ocelot_natural_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_ocelot_natural_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/ocelot-natural-stage" | tee "$RUNNER_TEMP/parrot-stage-gen.log"
+          grep -q OCELOT_NATURAL_STAGE_OK "$RUNNER_TEMP/parrot-stage-gen.log"
+          python ../qa-trabalho/integracao/ocelot_natural_stage_process.py "$exe" "$RUNNER_TEMP/ocelot-natural-stage" | tee "$RUNNER_TEMP/parrot-stage-open.log"
+          grep -q OCELOT_NATURAL_OPEN_OK "$RUNNER_TEMP/parrot-stage-open.log"
