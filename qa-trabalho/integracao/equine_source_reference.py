@@ -565,3 +565,26 @@ if am in classes:
             print("TRAP_IRON_MATERIAL_FACT",json.dumps(members(window,am),sort_keys=True,separators=(",",":")))
             break
 print("TRAP_STORM_GEAR_PRECISE_OK no_media=1")
+
+# BowItem inherits its enchantability; inspect the actual declaring weapon
+# parent and the registered bow constructor. Select iron registration only
+# after the previous putstatic, not a multi-entry window.
+for c in sorted(classes):
+    if c.startswith("net.minecraft.world.item.") and any(k in c for k in ("ProjectileWeaponItem","BowItem","CrossbowItem")):
+        for n,args,alias in methods.get(c,[]):
+            if n!="getEnchantmentValue":continue
+            rows=exact(c,n,args,alias)
+            print("TRAP_BOW_ENCHANTABILITY_FACT",c.rsplit(".",1)[-1],json.dumps(members(rows,c),sort_keys=True,separators=(",",":")))
+if am in classes:
+    alias=next(o for _,n,o in fields[am] if n=="IRON")
+    window=[]
+    for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[am]],check=True,capture_output=True,text=True).stdout.splitlines():
+        match=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+        if not match:continue
+        op,t=match.groups();window.append((op,t))
+        if op=="putstatic":
+            if re.search(r"// Field "+re.escape(alias)+r":",t):
+                print("TRAP_IRON_MATERIAL_PRECISE_FACT",json.dumps(members(window,am),sort_keys=True,separators=(",",":")))
+                break
+            window=[]
+print("TRAP_GEAR_ENCHANTABILITY_SOURCE_OK no_media=1")
