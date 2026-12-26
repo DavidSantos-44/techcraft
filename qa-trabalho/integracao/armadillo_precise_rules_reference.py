@@ -272,3 +272,52 @@ for name,args in methods:
     success=True
 assert success
 print("CREATURE_CADENCE_SOURCE_OK game_time_mod400=1 natural_spawn_call=1 audio=0")
+
+# Goat horn snapping: factual data tag and actual branch admission.
+# The verified server archive contains no audio. Do not extract or
+# distribute any assets, code or recorded horn sounds.
+with zipfile.ZipFile(inner) as z:
+    def block_tag(name, active=()):
+        assert name not in active
+        obj=json.loads(z.read(f"data/minecraft/tags/block/{name}.json"))
+        out=set()
+        for v in obj["values"]:
+            if isinstance(v,dict):
+                assert v.get("required",True);v=v["id"]
+            assert v.startswith(("minecraft:","#minecraft:"))
+            if v.startswith("#minecraft:"):
+                out.update(block_tag(v.removeprefix("#minecraft:"),active+(name,)))
+            else:out.add(v.removeprefix("minecraft:"))
+        return out
+    goat_snaps=block_tag("snaps_goat_horn")
+    assert "stone" in goat_snaps and "packed_ice" in goat_snaps
+    assert "dirt" not in goat_snaps and "glass" not in goat_snaps
+    print("GOAT_HORN_TAG_OK count="+str(len(goat_snaps))+" stone=1 packed_ice=1 dirt=0 glass=0 names="+",".join(sorted(goat_snaps)))
+goat="net.minecraft.world.entity.animal.goat.Goat"
+ram="net.minecraft.world.entity.ai.behavior.RamTarget"
+assert goat in classes and ram in classes
+drop_variants=rows[(goat,"dropHorn")]
+assert len(drop_variants)==1 and drop_variants[0][0]==""
+drop=method(goat,"dropHorn","","boolean")
+assert any(op=="ireturn" for op,_ in drop)
+drop_alias=drop_variants[0][1]
+# Locate the actual call from RamTarget; verify the snapping tag field
+# on the same branch using the semantic mapping and descriptor.
+tags="net.minecraft.tags.BlockTags"
+lines=names.decode().splitlines();start=next(i for i,l in enumerate(lines) if l.startswith(tags+" -> "))
+tag_field=None
+for l in lines[start+1:]:
+    if l and not l[0].isspace() and not l.startswith("#"):break
+    m=re.search(r"\bSNAPS_GOAT_HORN -> (\w+)$",l)
+    if m:tag_field=m.group(1);break
+assert tag_field
+ram_methods=[(n,a) for (owner,n), variants in rows.items() if owner==ram for a,_ in variants if n in ("tick","hasRamCollision")]
+drop_found=False;tag_found=False
+for n,a in ram_methods:
+    for ret in ("void","boolean"):
+        try:r=method(ram,n,a,ret)
+        except AssertionError:continue
+        if any(op.startswith("invoke") and re.search(re.escape(classes[goat])+r"\."+re.escape(drop_alias)+r":\(\)Z",t) for op,t in r):drop_found=True
+        if any(op=="getstatic" and re.search(re.escape(classes[tags])+r"\."+re.escape(tag_field)+r":",t) for op,t in r):tag_found=True
+assert drop_found and tag_found,(drop_found,tag_found)
+print("GOAT_HORN_SOURCE_OK actual_ram_drop_call=1 exact_snapping_tag=1 audio=0")
