@@ -88,7 +88,7 @@ impl App{
             if let Some(state)=self.parrot_natural.as_mut(){state.receipt=Some((tick,r));}
             #[cfg(feature="qa-parrot-natural-user-stage")]
             for m in self.mobs.iter().skip(before).filter(|m|m.kind==MobKind::Parrot){
-                let p=m.pos.block_pos();crate::diag::info(format!("Papagaio nasceu naturalmente: X={} Y={} Z={}",p.x,p.y,p.z));
+                let p=m.pos.block_pos();crate::diag::info(&format!("Papagaio nasceu naturalmente: X={} Y={} Z={}",p.x,p.y,p.z));
             }
         }
     }
