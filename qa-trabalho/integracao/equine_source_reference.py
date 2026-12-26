@@ -105,3 +105,32 @@ for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[et
 assert len(out)==5,out
 print("EQUINE_BODY_FACT",json.dumps(out,sort_keys=True))
 print("EQUINE_SOURCE_FACTS_OK no_media=1")
+
+# Targeted chest inventory geometry and actual transaction evidence.
+def call_to(rs, owner, name, args=None):
+    aliases={o for n,a,o in methods.get(owner,[]) if n==name and (args is None or a==args)}
+    prefix=classes[owner].replace(".","/")
+    return [(i,o,t) for i,(o,t) in enumerate(rs) if o.startswith("invoke") and any(re.search(r"// (?:InterfaceMethod|Method) (?:"+re.escape(prefix)+r"\\.)?"+re.escape(alias)+r":",t) for alias in aliases)]
+def constants(rs):
+    return [op+":"+v.strip() for op,v in rs if op.startswith(("iconst_","fconst_","dconst_")) or op in ("bipush","sipush","imul","iadd","ireturn","ifne","ifeq")]
+h=prefix+"AbstractHorse"; ch=prefix+"AbstractChestedHorse"
+geo=exact(h,"getInventorySize","")
+assert call_to(geo,h,"getInventoryColumns") and any(o=="imul" for o,v in geo) and any(o=="iconst_3" for o,v in geo) and any(o=="iconst_1" for o,v in geo) and any(o=="iadd" for o,v in geo)
+cols=exact(ch,"getInventoryColumns","")
+assert call_to(cols,ch,"hasChest") and any(o=="iconst_5" for o,v in cols) and any(o=="iconst_0" for o,v in cols)
+print("EQUINE_INVENTORY_GEOMETRY_FACT normal=1 chested=16 cargo=15 columns=5 rows=3")
+chest_args=next(a for n,a,o in methods[ch] if n=="equipChest")
+equip=exact(ch,"equipChest",chest_args)
+m=members(equip,ch)
+assert call_to(equip,ch,"setChest","boolean") and call_to(equip,h,"createInventory","")
+print("EQUINE_EQUIP_CHEST_FACT",chest_args,json.dumps(m,sort_keys=True,separators=(",",":")))
+inter=exact(ch,"mobInteract","net.minecraft.world.entity.player.Player,net.minecraft.world.InteractionHand")
+assert call_to(inter,ch,"equipChest") and call_to(inter,ch,"hasChest") and call_to(inter,h,"isTamed")
+print("EQUINE_INTERACT_CHEST_FACT has_chest_check=1 tame_check=1 equip_call=1")
+for name in ["AbstractHorse","AbstractChestedHorse","Horse","Donkey","Mule","SkeletonHorse","ZombieHorse"]:
+    c=prefix+name
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("canUseSlot","isBodyArmorItem","canParent","canMate","isBreedingItem","randomizeAttributes","createBaseChestedHorseAttributes","createBaseHorseAttributes","getDefaultDimensions","getInventoryColumns"):continue
+        rows=exact(c,n,args,alias)
+        print("EQUINE_PRECISE_FACT",name,n,args,json.dumps(members(rows,c),sort_keys=True,separators=(",",":")))
+print("EQUINE_CHEST_SOURCE_OK no_media=1")
