@@ -9412,3 +9412,8 @@ fn ocelot_profile_old_reader_refuses_actual_witness(){
     assert!(game_from_bytes(&bytes).is_err());
     println!("OCELOT_PROFILE_OLD_READER_REFUSED");
 }
+
+#[cfg(feature="qa-ocelot-profile")]
+pub(crate) fn ocelot_profile_header(path:&std::path::Path)->bool{
+    let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(ocelot_profile::VERSION)
+}

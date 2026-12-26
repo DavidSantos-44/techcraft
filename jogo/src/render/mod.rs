@@ -861,6 +861,7 @@ struct Gfx {
     #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
     #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
     #[cfg(feature="qa-parrot-visual")] parrot_atlas_start:Option<u32>,
+    #[cfg(feature="qa-ocelot-app")] ocelot_atlas:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1340,6 +1341,18 @@ impl Gfx {
             }else{
                 crate::diag::warn("Papagaio QA: cinco camadas nao cabem sem deslocar o atlas");(total_layers,None)
             }
+        };
+        #[cfg(feature="qa-ocelot-app")]
+        let (total_layers,ocelot_atlas)={
+            if ocelot_app::visual_root_authenticated()&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(1)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                let local=if std::env::var("TEXTURAS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){None}else{
+                    crate::texpack::global().and_then(|pack|crate::texpack::load_local_ocelot_sheet(&pack.source_path).ok())
+                        .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_ocelot_sheet(&p).ok()))
+                };
+                let image=local.unwrap_or_else(crate::texpack::fallback_ocelot_sheet);
+                atlas_data.extend_from_slice(&image.rgba);
+                (total_layers+1,Some(total_layers))
+            }else{(total_layers,None)}
         };
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
@@ -1858,6 +1871,7 @@ impl Gfx {
             #[cfg(feature="qa-bat-native")] bat_tile,
             #[cfg(feature="qa-endermite-native")] endermite_tile,
             #[cfg(feature="qa-parrot-visual")] parrot_atlas_start,
+            #[cfg(feature="qa-ocelot-app")] ocelot_atlas,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -2860,6 +2874,7 @@ struct App {
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:Option<goat_native_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-ocelot-app")] ocelot_session:Option<ocelot_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
@@ -3283,6 +3298,7 @@ impl App {
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
             #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_room:None,
+            #[cfg(feature="qa-ocelot-app")] ocelot_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap::new(),
             #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
@@ -6895,6 +6911,7 @@ impl App {
                 }
                 #[cfg(feature="qa-parrot-native-app")]
                 if !block_closer && self.use_selected_parrot(index){return;}
+                #[cfg(feature="qa-ocelot-app")] if !block_closer&&self.use_selected_ocelot(index){return;}
                 if !block_closer && self.use_leash_mob(index){return;}
                 if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.use_wolf_qa(index){return;}
@@ -8588,6 +8605,7 @@ impl App {
                 #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
                 #[cfg(feature="qa-goat-native-ram-app")] self.complete_goat_native_ticks(before,advanced);
                 #[cfg(feature="qa-parrot-native-app")] self.complete_parrot_ticks(before,advanced);
+                #[cfg(feature="qa-ocelot-app")] self.complete_ocelot_ticks(before,advanced);
             }
         }
     }
@@ -11836,6 +11854,10 @@ impl App {
         if !self.archive_goat_ram_stage(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
         }
+        #[cfg(feature="qa-ocelot-app")]
+        if !self.archive_selected_ocelot(new_city.is_some()){
+            self.show_error("NÃO DEU PARA SALVAR","Jaguatirica fora da bancada assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-parrot-native-app")]
         if !self.archive_selected_parrots(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Papagaios fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
@@ -12461,6 +12483,9 @@ impl App {
         #[cfg(feature="qa-goat-native-ram-stage")]
         let goat_ram_room=goat_ram_stage::prepare_open(path)?;
         #[cfg(feature="qa-parrot-native-app")] let parrot_room=parrot_app::prepare_open(path)?;
+        #[cfg(all(feature="qa-ocelot-profile",not(feature="qa-ocelot-app")))]
+        if save::ocelot_profile_header(path){return Err("Jaguatirica QA fora da bancada assinada; arquivo mantido.".into());}
+        #[cfg(feature="qa-ocelot-app")] let ocelot_room=ocelot_app::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12512,6 +12537,8 @@ impl App {
         #[cfg(feature="qa-parrot-native-app")]
         {self.parrot_room=None;self.parrot_flights.clear();self.parrot_click_nonce=0;
             if parrot_room{self.bind_parrot_room(path)?;}}
+        #[cfg(feature="qa-ocelot-app")]
+        {self.ocelot_session=None;if ocelot_room{self.bind_ocelot_room(path)?;}}
         Ok(())
     }
 
@@ -13092,6 +13119,8 @@ impl App {
                 if !crate::endermite_ordinary::restore(self.world.dimension,&mut self.mobs,&self.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
                 #[cfg(feature="qa-parrot-native-app")]
                 if !crate::parrot_archive::restore(self.world.dimension,&mut self.mobs,&self.world.take_parrot_records()){return Err("Papagaio com identidade duplicada no save.".into());}
+                #[cfg(feature="qa-ocelot-app")]
+                if !crate::ocelot_record::restore(self.world.dimension,&mut self.mobs,&self.world.take_ocelot_records()){return Err("Jaguatirica com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -17213,6 +17242,11 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
+        #[cfg(feature="qa-ocelot-app")]
+        if mob.kind==MobKind::Ocelot{
+            let Some(tile)=self.gfx.as_ref().and_then(|g|g.ocelot_atlas)else{return;};
+            ocelot_visual_app::vertices(out,mob,tile,self.light_at(mob.pos));return;
+        }
         #[cfg(feature="qa-parrot-visual")]
         if mob.kind==MobKind::Parrot{
             let Some(start)=self.gfx.as_ref().and_then(|g|g.parrot_atlas_start)else{return;};
@@ -29032,6 +29066,8 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
 #[cfg(feature="qa-ocelot-visual")] mod ocelot_visual_app;
+#[cfg(feature="qa-ocelot-app")] mod ocelot_app;
+#[cfg(feature="qa-ocelot-app")] pub use ocelot_app::{prepare_ocelot_stage,ocelot_open_proof};
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};
