@@ -1,0 +1,40 @@
+name: Native selected parrot body, inventory and actual effect admission
+on:
+  push:
+    branches: ['dot/qa-parrot-body']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  body:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native body and real poison damage transactions
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-parrot-body --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-body.log"
+          grep -q PARROT_NATIVE_BODY_OK "$RUNNER_TEMP/parrot-body.log"
+          grep -q PARROT_HELD_CORE_OK "$RUNNER_TEMP/parrot-body.log"
+          cargo check --locked --features main-consolidada,qa-parrot-body --bin jogo-voxel-david
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

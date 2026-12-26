@@ -151,6 +151,7 @@ pub enum MobKind {
     Ravager,
     #[cfg(feature="qa-bat-native")] Bat,
     #[cfg(feature="qa-endermite-native")] Endermite,
+    #[cfg(feature="qa-parrot-body")] Parrot,
 }
 
 impl MobKind {
@@ -256,6 +257,12 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="qa-parrot-body")]
+        MobKind::Parrot=>MobDef{kind,name:"papagaio",max_health:crate::parrot_contract::MAX_HEALTH,
+            speed:10.*crate::parrot_contract::MOVEMENT_ATTRIBUTE as f32,half_width:0.25,height:0.9,
+            hostile:false,neutral:false,home:Dimension::Overworld,damage:crate::parrot_contract::ATTACK_ATTRIBUTE as f32,
+            attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
+            xp:(1,3),drop:(crate::item::ITEM_FEATHER,1,2),extra_drop:None},
         #[cfg(feature="qa-bat-native")]
         MobKind::Bat=>MobDef{kind,name:"morcego",max_health:6.,speed:1.7,half_width:0.25,height:0.9,hostile:false,neutral:false,home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,xp:(0,0),drop:(crate::item::ITEM_STRING,0,0),extra_drop:None},
         #[cfg(feature="qa-endermite-native")]
@@ -866,6 +873,9 @@ pub struct Mob {
     pub id: u64,
     pub kind: MobKind,
     #[cfg(feature="qa-bat-native")] pub(crate) bat_roosting:bool,
+    #[cfg(feature="qa-parrot-body")] pub(crate) parrot_variant:crate::parrot_contract::Variant,
+    #[cfg(feature="qa-parrot-body")] pub(crate) parrot_tamed:bool,
+    #[cfg(feature="qa-parrot-body")] pub(crate) parrot_sitting:bool,
     #[cfg(feature="qa-endermite-native")] pub(crate) endermite_lifetime:crate::endermite_native::Life,
     /// Posição dos pés (centro da base), igual ao jogador.
     pub pos: Vec3,
@@ -1080,6 +1090,9 @@ impl Mob {
             id: (seed & !(1 << 63)) | 1,
             kind,
             #[cfg(feature="qa-bat-native")] bat_roosting:false,
+            #[cfg(feature="qa-parrot-body")] parrot_variant:crate::parrot_contract::Variant::RedBlue,
+            #[cfg(feature="qa-parrot-body")] parrot_tamed:false,
+            #[cfg(feature="qa-parrot-body")] parrot_sitting:false,
             #[cfg(feature="qa-endermite-native")] endermite_lifetime:Default::default(),
             pos,
             vel: Vec3::ZERO,
@@ -1320,6 +1333,29 @@ impl Mob {
         def
     }
 
+    #[cfg(feature="qa-parrot-body")]
+    pub(crate) fn new_selected_parrot(pos:Vec3,id:u64,draw:impl FnMut(u32)->Option<u32>)->Option<Self>{
+        if id==0||((id&!(1u64<<63))|1)!=id||!crate::vehicle::finite(pos){return None;}
+        let variant=crate::parrot_contract::Variant::initial(draw)?;
+        let mut m=Self::new(MobKind::Parrot,pos,id);if m.id!=id{return None;}
+        m.parrot_variant=variant;Some(m)
+    }
+    #[cfg(feature="qa-parrot-body")]
+    pub(crate) fn parrot_held_interact(&mut self,inv:&mut crate::item::Inventory,items:&ItemRegistry,
+        ctx:crate::parrot_contract::UseContext,draw:impl FnMut(u32)->Option<u32>)->crate::parrot_contract::UseResult{
+        use crate::parrot_contract::{Parrot,UseResult,COOKIE_POISON_TICKS};
+        if self.kind!=MobKind::Parrot||self.eco_id.is_some()||self.id==0{return UseResult::Refused;}
+        let poison=self.effects.get(EffectKind::Poison).map(|e|(e.remaining*20.).round().clamp(0.,f32::from(COOKIE_POISON_TICKS))as u16).unwrap_or(0);
+        let mut p=Parrot{id:self.id,variant:self.parrot_variant,health:self.health,tamed:self.parrot_tamed,
+            ordered_sit:self.parrot_sitting,poison_ticks:poison};
+        let result=p.interact(inv,items,ctx,draw);
+        self.parrot_tamed=p.tamed;self.parrot_sitting=p.ordered_sit;
+        if let UseResult::Cookie{poison_ticks,request_lethal_damage,..}=result{
+            self.effects.apply_java_periodic(EffectKind::Poison,0,u32::from(poison_ticks));
+            if request_lethal_damage{self.hurt(f32::MAX,Vec3::ZERO);}
+        }
+        result
+    }
     pub fn aabb(&self) -> Aabb {
         let def = self.def();
         Aabb {
@@ -5058,6 +5094,8 @@ fn update_mobs_full_impl(
                 return true;
             }
         }
+        #[cfg(feature="qa-parrot-body")]
+        if mob.kind==MobKind::Parrot{return mob.health>0.;}
         let def = mob.def();
         mob.age += dt;
         mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
@@ -7503,6 +7541,7 @@ impl Spawner {
             }
             match kind {
                 #[cfg(feature="qa-bat-native")] MobKind::Bat=>continue,
+                #[cfg(feature="qa-parrot-body")] MobKind::Parrot=>continue,
                 #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
@@ -7698,4 +7737,32 @@ fn goat_source_horn_atomic_archive_refusal(){
     assert_eq!(mobs[0].goat_horns(),initial-1);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);
     assert!(out.horn_drops.is_empty());
     println!("GOAT_HORN_ATOMIC_OK full_archive_refused=1 invalid_archive_refused=1 horn_and_drop_once=1 no_legacy_double_receipt=1");
+}
+
+#[cfg(all(test,feature="qa-parrot-body"))]
+#[test]
+fn parrot_native_selected_body_interacts_with_real_effects(){
+    use crate::{item::{Inventory,ItemStack,ITEM_SEEDS,ITEM_COOKIE},parrot_contract::{UseContext,UseResult,Variant}};
+    let p=Vec3::new(8.5,141.,8.5);let mut m=Mob::new_selected_parrot(p,912001,|b|{assert_eq!(b,5);Some(3)}).unwrap();
+    assert_eq!(m.kind,MobKind::Parrot);assert_eq!(m.id,912001);assert_eq!(m.parrot_variant,Variant::YellowBlue);
+    assert_eq!(m.health,6.);assert_eq!(m.def().half_width,0.25);assert_eq!(m.def().height,0.9);
+    let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,ITEM_SEEDS,2));
+    let ctx=UseContext{creative:false,owned_by_actor:true,grounded:true,invulnerable:false};
+    assert_eq!(m.parrot_held_interact(&mut inv,&reg,ctx,|_|Some(9)),UseResult::TameAttempt{success:false,debited:true});
+    assert!(!m.parrot_tamed);assert_eq!(inv.slots[0].unwrap().count,1);
+    assert_eq!(m.parrot_held_interact(&mut inv,&reg,ctx,|_|Some(0)),UseResult::TameAttempt{success:true,debited:true});
+    assert!(m.parrot_tamed);assert_eq!(inv.slots[0],None);
+    assert_eq!(m.parrot_held_interact(&mut inv,&reg,ctx,|_|panic!("already tame")),UseResult::Sit{ordered:true});
+    assert!(m.parrot_sitting);
+    inv.slots[0]=Some(ItemStack::new(&reg,ITEM_COOKIE,2));
+    let out=m.parrot_held_interact(&mut inv,&reg,UseContext{invulnerable:true,..ctx},|_|panic!("cookie"));
+    assert_eq!(out,UseResult::Cookie{poison_ticks:900,request_lethal_damage:false,debited:true});
+    assert_eq!(m.effects.get(EffectKind::Poison).unwrap().remaining,45.);
+    assert_eq!(m.health,6.);
+    assert_eq!(m.parrot_held_interact(&mut inv,&reg,ctx,|_|panic!("cookie")),UseResult::Cookie{poison_ticks:900,request_lethal_damage:true,debited:true});
+    assert!(m.health<=0.);assert!(m.effects.has(EffectKind::Poison));assert_eq!(inv.slots[0],None);
+    let mut cow=Mob::new(MobKind::Cow,p,912002);
+    inv.slots[0]=Some(ItemStack::new(&reg,ITEM_SEEDS,1));let before=inv.clone();
+    assert_eq!(cow.parrot_held_interact(&mut inv,&reg,ctx,|_|panic!("wrong entity")),UseResult::Refused);assert_eq!(inv,before);
+    println!("PARROT_NATIVE_BODY_OK source_width_height=1 variant=1 mob_health=1 actual_inventory=1 actual_poison900=1 actual_hurt=1 no_spawn_or_save=1");
 }
