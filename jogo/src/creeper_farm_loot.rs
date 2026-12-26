@@ -99,7 +99,7 @@ fn creeper_game_damage_farm_loot_verified_catalog_and_source_context(){
         vanilla_loot::convert_table};
     // Original synthetic fixtures. The direct-attacker predicate has
     // the audited source shape; yields and unrelated fields are test data.
-    let smelt=r#"{"function":"minecraft:furnace_smelt","conditions":[{"condition":"minecraft:any_of","terms":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"flags":{"is_on_fire":true}}},{"condition":"minecraft:entity_properties","entity":"direct_attacker","predicate":{"equipment":{"mainhand":{"predicates":{"minecraft:enchantments":[{"enchantments":"#minecraft:smelts_loot"}]}}}}}]}]}"#;
+    let smelt=r##"{"function":"minecraft:furnace_smelt","conditions":[{"condition":"minecraft:any_of","terms":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"flags":{"is_on_fire":true}}},{"condition":"minecraft:entity_properties","entity":"direct_attacker","predicate":{"equipment":{"mainhand":{"predicates":{"minecraft:enchantments":[{"enchantments":"#minecraft:smelts_loot"}]}}}}}]}]}"##;
     let base=|name:&str|format!(r#"{{"type":"minecraft:entity","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{smelt}]}}]}}]}}"#);
     let mut rows=vec![
         ("entities/cow".to_owned(),base("beef").into_bytes()),
@@ -192,4 +192,148 @@ fn creeper_game_damage_farm_loot_local_jar_scope(){
     let data=30+rows[0].0.len();crc[data]^=1;
     std::fs::write(&path,&crc).unwrap();assert!(crate::vanilla_data::read_local_creeper_farm_loot(&path).is_err());
     println!("CREEPER_GAME_FARM_JAR_OK selected21=1 source_digest_refusal=1 version=1 duplicate=1 missing=1 crc=1 no_other_extraction=1");
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct DeathDraws{
+    pub seed:u64,
+    pub observed_on_fire:bool,
+    /// XP reward provided by the caller's admitted source draw.
+    /// Native adult farm reward domain is 1..=3.
+    pub xp_amount:Option<u32>,
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct FarmCommitReceipt{
+    pub struck:Vec<u64>,
+    pub deaths:Vec<u64>,
+    pub drops:usize,
+    pub xp_points:u32,
+}
+/// Signed receiver-set transaction: no ordinary-world activation.
+/// All known geometry, damage outcomes, death draws, loot tables and
+/// archive limits are checked before any body, receiver, drop or orb
+/// is published. Randomness is supplied immutably, so a refusal cannot
+/// consume the caller's stream. No terrain mutation is performed here.
+pub(crate) fn commit_farm_receivers(
+    world:&crate::world::World,power:crate::creeper_game_effect::Power,center:crate::math::Vec3,
+    bodies:&mut Vec<Mob>,receivers:&mut std::collections::BTreeMap<u64,crate::creeper_game_damage::FarmReceiver>,
+    catalog:Option<&Catalog>,do_mob_loot:bool,draws:&std::collections::BTreeMap<u64,DeathDraws>,items:&ItemRegistry,
+    ground:&mut Vec<crate::drops::DroppedItem>,orbs:&mut Vec<crate::drops::XpOrb>,
+)->Option<FarmCommitReceipt>{
+    use crate::{creeper_game_damage::{stage_farm_explosion,FarmExplosionAdmission},
+        drops::{DroppedItem,XpOrb,DROP_ARCHIVE_LIMIT,XP_ORB_ARCHIVE_LIMIT,validate_archive,validate_orb_archive},math::Vec3};
+    if receivers.len()>64||draws.len()>receivers.len(){return None;}
+    validate_archive(ground,items).ok()?;validate_orb_archive(orbs).ok()?;
+    let mut stages=Vec::new();let mut staged_drops=Vec::new();let mut staged_orbs=Vec::new();
+    let mut receipt=FarmCommitReceipt{struck:Vec::new(),deaths:Vec::new(),drops:0,xp_points:0};
+    let mut used_draws=0usize;
+    for(&id,&receiver)in receivers.iter(){
+        let mut matches=bodies.iter().enumerate().filter(|(_,body)|body.id==id);
+        let(index,body)=matches.next()?;
+        if matches.next().is_some(){return None;}
+        let stage=match stage_farm_explosion(world,power,center,body,receiver){
+            FarmExplosionAdmission::Outside=>continue,
+            FarmExplosionAdmission::Unknown=>return None,
+            FarmExplosionAdmission::Known(s)=>s,
+        };
+        receipt.struck.push(id);
+        if let Some(death)=stage.death{
+            receipt.deaths.push(id);
+            if do_mob_loot{
+                let input=draws.get(&id)?;used_draws+=1;
+                for stack in catalog?.roll_death(&stage,Some(input.observed_on_fire),items,input.seed)?{
+                    staged_drops.push(DroppedItem::new(stack,body.pos+Vec3::new(0.,0.5,0.),Vec3::new(0.,2.,0.)));
+                }
+                let pos=body.pos+Vec3::new(0.,0.5,0.);
+                match (death.player_xp_credit_eligible,input.xp_amount){
+                    (true,Some(n @ 1..=3))=>{
+                        receipt.xp_points=receipt.xp_points.checked_add(n)?;
+                        // Native low XP denominations: 3, then 1.
+                        if n==3{staged_orbs.push(XpOrb::new(3,pos));}
+                        else{for _ in 0..n{staged_orbs.push(XpOrb::new(1,pos));}}
+                    }
+                    (false,None)=>{}
+                    _=>return None,
+                }
+            }
+        }
+        stages.push((index,stage));
+    }
+    if used_draws!=draws.len()||ground.len().checked_add(staged_drops.len())?>DROP_ARCHIVE_LIMIT
+        ||orbs.len().checked_add(staged_orbs.len())?>XP_ORB_ARCHIVE_LIMIT{return None;}
+    validate_archive(&staged_drops,items).ok()?;validate_orb_archive(&staged_orbs).ok()?;
+    // Indices came from the same immutable vector; descending removal
+    // cannot invalidate a still-pending lower index.
+    stages.sort_unstable_by_key(|(index,_)|std::cmp::Reverse(*index));
+    for(index,stage)in stages{
+        if stage.death.is_some(){bodies.remove(index);receivers.remove(&stage.receiver.body_id);}
+        else{bodies[index]=stage.hit.body;receivers.insert(stage.receiver.body_id,stage.receiver);}
+    }
+    receipt.drops=staged_drops.len();ground.extend(staged_drops);orbs.extend(staged_orbs);Some(receipt)
+}
+#[test]
+fn creeper_game_damage_farm_transaction_real_death_once_and_atomic_refusal(){
+    use std::collections::BTreeMap;
+    use crate::{math::{Vec3,IVec3},world::World,chunk::ChunkPos,block::AIR,creeper_game_effect::Power,
+        creeper_game_damage::{FarmReceiver,AdmittedSource,RecentPlayer},
+        item::{ITEM_RAW_BEEF,ITEM_RAW_MUTTON},drops::{DroppedItem,DROP_ARCHIVE_LIMIT}};
+    // Authored fixture, deliberately not the official source yields.
+    let rows=vec![
+        ("entities/cow".to_owned(),br#"{"type":"minecraft:entity","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:beef"}]}]}"#.to_vec()),
+        ("entities/sheep".to_owned(),br#"{"type":"minecraft:entity","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:mutton"}]}]}"#.to_vec()),
+    ];
+    let own:Vec<_>=rows.iter().map(|(k,b)|(k.clone(),crate::updater::sha256_hex(b))).collect();
+    let expected:Vec<_>=own.iter().map(|(k,v)|(k.as_str(),v.as_str())).collect();
+    let catalog=Catalog::from_rows(rows,&expected).unwrap();let items=ItemRegistry::new();
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 2..15{for z in 2..15{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);
+    let cow=Mob::new(MobKind::Cow,Vec3::new(8.5,250.,8.5),101);
+    let mut sheep=Mob::new(MobKind::Sheep,Vec3::new(5.5,250.,11.5),103);sheep.restore_sheared(true);
+    let pig=Mob::new(MobKind::Pig,Vec3::new(11.3,250.,8.5),105);
+    let untouched=Mob::new(MobKind::Zombie,Vec3::new(13.5,250.,8.5),107);
+    let mut bodies=vec![cow,sheep,pig,untouched];
+    let mut receivers:BTreeMap<_,_>=[cow,sheep,pig].iter().map(|m|(m.id,FarmReceiver::fresh_observed(m))).collect();
+    let c=receivers.get_mut(&cow.id).unwrap();
+    let a=c.window.admit(2.,false);assert!(a.is_some());
+    assert!(!bodies[0].hurt(2.,Vec3::ZERO));assert_eq!(bodies[0].health,8.);
+    c.recent.observe(a,AdmittedSource::LocalPlayer);
+    for _ in 0..20{c.active_tick();}
+    let mut ground=Vec::new();let mut orbs=Vec::new();
+    let draws=BTreeMap::from([
+        (cow.id,DeathDraws{seed:1,observed_on_fire:false,xp_amount:Some(2)}),
+        (sheep.id,DeathDraws{seed:2,observed_on_fire:false,xp_amount:None}),
+    ]);
+    let snapshot=|b:&[Mob]|b.iter().map(|m|(m.id,m.health.to_bits(),m.vel,m.hurt_timer.to_bits())).collect::<Vec<_>>();
+    let initial=snapshot(&bodies);let before=receivers.clone();
+    let mut unknown=receivers.clone();unknown.get_mut(&sheep.id).unwrap().recent=RecentPlayer::from_unknown_history();
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut unknown,Some(&catalog),true,&draws,&items,&mut ground,&mut orbs).is_none());
+    assert_eq!(snapshot(&bodies),initial);assert!(ground.is_empty()&&orbs.is_empty());
+    let mut wrong=draws.clone();wrong.get_mut(&sheep.id).unwrap().xp_amount=Some(3);
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,Some(&catalog),true,&wrong,&items,&mut ground,&mut orbs).is_none());
+    assert_eq!(snapshot(&bodies),initial);assert_eq!(receivers,before);
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,None,true,&draws,&items,&mut ground,&mut orbs).is_none());
+    let filler=DroppedItem::new(ItemStack::new(&items,ITEM_RAW_BEEF,1),cow.pos,Vec3::ZERO);
+    ground=vec![filler;DROP_ARCHIVE_LIMIT-1];
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,Some(&catalog),true,&draws,&items,&mut ground,&mut orbs).is_none());
+    assert_eq!(snapshot(&bodies),initial);assert_eq!(receivers,before);assert_eq!(ground.len(),DROP_ARCHIVE_LIMIT-1);
+    ground.clear();
+    let receipt=commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,Some(&catalog),true,&draws,&items,&mut ground,&mut orbs).unwrap();
+    assert_eq!(receipt.struck,vec![101,103,105]);assert_eq!(receipt.deaths,vec![101,103]);
+    assert_eq!(receipt.drops,2);assert_eq!(receipt.xp_points,2);
+    assert_eq!(ground.iter().map(|d|d.stack.item).collect::<Vec<_>>(),vec![ITEM_RAW_BEEF,ITEM_RAW_MUTTON]);
+    assert_eq!(orbs.iter().map(|o|o.amount).collect::<Vec<_>>(),vec![1,1]);
+    assert_eq!(bodies.iter().map(|m|m.id).collect::<Vec<_>>(),vec![105,107]);
+    assert!(bodies[0].health>0.&&bodies[0].health<pig.health);assert_eq!(bodies[1].health,untouched.health);
+    assert_eq!(receivers.keys().copied().collect::<Vec<_>>(),vec![105]);
+    // A replay containing the two consumed death draws cannot mint XP
+    // or damage any live body.
+    let current=snapshot(&bodies);
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,Some(&catalog),true,&draws,&items,&mut ground,&mut orbs).is_none());
+    assert_eq!(snapshot(&bodies),current);assert_eq!(ground.len(),2);assert_eq!(orbs.len(),2);
+    let mut off_bodies=vec![cow];let mut off_receivers=BTreeMap::from([(cow.id,FarmReceiver::fresh_observed(&cow))]);
+    let mut off_ground=Vec::new();let mut off_xp=Vec::new();
+    let off=commit_farm_receivers(&w,Power::Ordinary,center,&mut off_bodies,&mut off_receivers,None,false,&BTreeMap::new(),&items,&mut off_ground,&mut off_xp).unwrap();
+    assert_eq!(off.deaths,vec![cow.id]);assert!(off_bodies.is_empty()&&off_receivers.is_empty()&&off_ground.is_empty()&&off_xp.is_empty());
+    println!("CREEPER_GAME_FARM_TRANSACTION_OK actual_deaths=2 survivor=1 unrelated=1 unknown_atomic=1 missing_catalog_atomic=1 archive_atomic=1 source_xp2_as_1_1=1 no_uncredited_xp=1 rule_off_no_loot=1 replay_refused=1");
 }
