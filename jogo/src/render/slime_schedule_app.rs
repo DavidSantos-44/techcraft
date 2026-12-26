@@ -322,9 +322,17 @@ impl App{
             &&mob.native_creeper_traits().is_none()
     }
     pub(super) fn prepare_slime_scheduler(&mut self){
+        let path=self.current_world.as_ref().map(|w|w.save_path.clone());
+        self.prepare_slime_scheduler_at(path.as_deref());
+    }
+    #[cfg(feature="qa-slime-factual-fallback")]
+    pub(super) fn prepare_slime_scheduler_loaded(&mut self,path:&Path){
+        self.prepare_slime_scheduler_at(Some(path));
+    }
+    fn prepare_slime_scheduler_at(&mut self,path:Option<&Path>){
         self.slime_scheduler=None;
         let Some(clock)=self.native_clock else{return;};
-        let Some(path)=self.current_world.as_ref().map(|w|w.save_path.as_path())else{return;};
+        let Some(path)=path else{return;};
         if !java_end_runtime::ordinary_path(path){return;}
         let history=if self.world.dimension==Dimension::Overworld{self.world.engine_occupation.as_ref()}
             else{self.inactive.iter().find(|d|d.dimension==Dimension::Overworld).and_then(|d|d.world.engine_occupation.as_ref())};

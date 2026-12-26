@@ -12434,6 +12434,11 @@ impl App {
         let has_visual=self.gfx.as_ref().is_some_and(|g|g.phantom_tile.is_some());
         self.load_save_with_phantom_scope(path,root.as_deref().map(Path::new),
             shulker_root.as_deref().map(Path::new),phantom_root.as_deref().map(Path::new),has_visual)?;
+        // The fresh-world path already initialized the native scheduler.
+        // Restored ordinary clocks must initialize it as well, using the
+        // successfully loaded path before any signed room overrides it.
+        #[cfg(feature="qa-slime-factual-fallback")]
+        self.prepare_slime_scheduler_loaded(path);
         #[cfg(feature="qa-general58-stage")]
         if let Some(room)=general58{self.bind_general58_room(room)?;}
         #[cfg(feature="qa-general59-stage")]
