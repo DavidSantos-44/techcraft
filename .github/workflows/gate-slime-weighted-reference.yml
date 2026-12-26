@@ -31,12 +31,15 @@ jobs:
                   keys="plains forest desert snowy_taiga jungle savanna ocean deep_ocean beach river dark_forest swamp lush_caves dripstone_caves deep_dark".split()
                   for k in keys:
                       d=json.loads(inner.read(f"data/minecraft/worldgen/biome/{k}.json"))
-                      total=0;ranges=[]
+                      total=0;ranges=[];groups=[]
                       for row in d['spawners']['monster']:
                           w=row['weight'];assert isinstance(w,int) and w>0
                           if row['type']=='minecraft:slime':
                               ranges.append([total,total+w,row['minCount'],row['maxCount'],int('minecraft:slime' in d['spawn_costs'])])
+                          span=row['maxCount']-row['minCount']+1;assert span>0
+                          if groups and groups[-1][1]==total and groups[-1][2]==span: groups[-1][1]+=w
+                          else: groups.append([total,total+w,span])
                           total+=w
-                      print("SLIME_FACT",k,total,json.dumps(ranges,separators=(',',':')))
+                      print("SLIME_FACT",k,total,json.dumps(ranges,separators=(',',':')),json.dumps(groups,separators=(',',':')))
                   print("SLIME_FACTS_OK keys=15 audio=0 assets=0")
           PY
