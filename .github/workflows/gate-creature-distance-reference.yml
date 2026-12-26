@@ -33,3 +33,4 @@ jobs:
           grep -q CREATURE_CATEGORY_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q CREATURE_CADENCE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q CREATURE_SHARED_DISTANCE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q CREATURE_SHARED_DISTANCE_POLARITY_OK "$RUNNER_TEMP/arm-precise.log"

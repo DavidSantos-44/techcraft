@@ -306,3 +306,14 @@ assert level_owners
 allowed_aliases={obf for owner in level_owners for _,obf in rows[(owner,"isNaturalSpawningAllowed")]}
 assert any(op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(alias)+r":\(",t) for alias in allowed_aliases) for op,t in d)
 print("CREATURE_SHARED_DISTANCE_SOURCE_OK player_squared_boundary=576 spawn_center_radius=24 crossing_allowed_check=1 audio=0")
+
+# Confirm the two comparison branches end in refusal on the forbidden
+# side, rather than relying on literals and call names alone.
+p=player[0]
+pbranch=ops[p+2]
+assert pbranch=="ifgt"
+assert ops[p+3:p+5]==["iconst_0","ireturn"]
+i=center_calls[0]
+assert ops[i+1]=="ifeq"
+assert ops[i+2:i+4]==["iconst_0","ireturn"]
+print("CREATURE_SHARED_DISTANCE_POLARITY_OK player_strict_greater=1 shared_spawn_at_least=1 audio=0")
