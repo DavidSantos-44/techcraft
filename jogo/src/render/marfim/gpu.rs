@@ -4,6 +4,7 @@ use wgpu::{util::DeviceExt, *};
 struct Geometry {
     vertices: Buffer,
     indices: Buffer,
+    index_format: IndexFormat,
     spans: Vec<std::ops::Range<u32>>,
 }
 pub(in crate::render) struct Renderer {
@@ -11,6 +12,9 @@ pub(in crate::render) struct Renderer {
     pipeline: RenderPipeline,
     instances: Buffer,
     counts: [[usize; N]; 3],
+    packed: bool,
+    packed_items: Vec<Instance>,
+    offsets: [[u32; N]; 3],
 
     atlas: BindGroup,
 }
@@ -20,6 +24,15 @@ impl Renderer {
         queue: &Queue,
         format: TextureFormat,
         scene: &BindGroupLayout,
+    ) -> Self {
+        Self::new_mode(device,queue,format,scene,cfg!(feature="qa-marfim-packed-gpu"))
+    }
+    pub(in crate::render) fn new_mode(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        scene: &BindGroupLayout,
+        packed: bool,
     ) -> Self {
         let tex = device.create_texture_with_data(
             queue,
@@ -97,9 +110,15 @@ impl Renderer {
                     usage,
                 })
             };
+            let (indices,index_format)=if packed&&mesh.indices.iter().all(|&i|i<=u16::MAX as u32){
+                let narrow:Vec<u16>=mesh.indices.iter().map(|&i|i as u16).collect();
+                (create(bytemuck::cast_slice(&narrow),BufferUsages::INDEX),IndexFormat::Uint16)
+            }else{
+                (create(bytemuck::cast_slice(&mesh.indices),BufferUsages::INDEX),IndexFormat::Uint32)
+            };
             Geometry {
                 vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
-                indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                indices,index_format,
                 spans: mesh.spans,
             }
         });
@@ -128,13 +147,25 @@ impl Renderer {
             pipeline,
             instances,
             counts: [[0; N]; 3],
+            packed,
+            packed_items: if packed{Vec::with_capacity(cap)}else{Vec::new()},
+            offsets:[[0;N];3],
 
             atlas,
         }
     }
     pub(in crate::render) fn upload(&mut self, q: &Queue, f: &Frame) -> usize {
         self.counts = f.counts;
-
+        if self.packed{
+            pack_frame(f,&mut self.packed_items,&mut self.offsets);
+            if !self.packed_items.is_empty(){q.write_buffer(&self.instances,0,bytemuck::cast_slice(&self.packed_items));}
+            let mut stats=0;
+            for (l,counts) in f.counts.iter().enumerate(){
+                if counts[0]==0{continue;}
+                for k in 0..N{stats+=self.geometry[l].spans[k].len()*counts[k];}
+            }
+            return stats;
+        }
         let mut stats = 0;
         for (l, &count) in f.counts.iter().enumerate() {
             if count[0] == 0 {
@@ -167,7 +198,7 @@ impl Renderer {
             pass.set_bind_group(1, &self.atlas, &[]);
             pass.set_vertex_buffer(0, g.vertices.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+            pass.set_index_buffer(g.indices.slice(..), g.index_format);
             for (k, r) in g.spans.iter().enumerate() {
                 let count = count[k];
                 if count == 0 {
@@ -176,11 +207,58 @@ impl Renderer {
                 if r.is_empty() {
                     continue;
                 }
-                let first = ((l * N + k) * CAP) as u32;
+                let first = if self.packed{self.offsets[l][k]}else{((l * N + k) * CAP) as u32};
                 pass.draw_indexed(r.clone(), 0, first..first + count as u32);
             }
         }
     }
+}
+/// Compact only active ranges, retaining part/LOD and per-part order.
+/// No pose, visibility, LOD, shader or geometry changes.
+fn pack_frame(f:&Frame,items:&mut Vec<Instance>,offsets:&mut [[u32;N];3]){
+    items.clear();*offsets=[[0;N];3];
+    for (l,counts) in f.counts.iter().enumerate(){
+        if counts[0]==0{continue;}
+        for k in 0..N{
+            let n=counts[k];if n==0{continue;}
+            let start=(l*N+k)*CAP;
+            offsets[l][k]=items.len() as u32;
+            items.extend_from_slice(&f.items[start..start+n]);
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn marfim_compact_exact_bytes_and_u16_witness(){
+    let mut f=Frame::default();
+    for l in 0..3{
+        for v in 0..4{
+            for i in 0..(v+1){
+                assert!(f.pack(l,Vec3::new(i as f32,l as f32,v as f32),0.3,
+                    Motion{v,armor:if v==2{[2;4]}else{[0;4]},shorn:v==3,time:i as f32,aim:0.8,draw:0.7,..Default::default()},[1.,0.]));
+            }
+        }
+    }
+    let mut items=Vec::with_capacity(3*N*CAP);let mut offsets=[[0;N];3];
+    pack_frame(&f,&mut items,&mut offsets);
+    let mut next=0;
+    for l in 0..3{
+        let mesh=sculpt::build(l);
+        let max=mesh.indices.iter().copied().max().unwrap();
+        assert!(max<=u16::MAX as u32&&(max as usize)<mesh.vertices.len());
+        let narrow:Vec<u16>=mesh.indices.iter().map(|&i|i as u16).collect();
+        assert!(narrow.iter().zip(&mesh.indices).all(|(&i,&j)|u32::from(i)==j));
+        for k in 0..N{
+            let n=f.counts[l][k];if n==0{continue;}
+            assert_eq!(offsets[l][k] as usize,next);
+            let start=(l*N+k)*CAP;
+            assert_eq!(bytemuck::cast_slice::<_,u8>(&items[next..next+n]),bytemuck::cast_slice::<_,u8>(&f.items[start..start+n]));
+            next+=n;
+        }
+    }
+    assert_eq!(items.len(),next);
+    f.clear();pack_frame(&f,&mut items,&mut offsets);assert!(items.is_empty());assert_eq!(offsets,[[0;N];3]);
+    println!("MARFIM_PACKED_BYTES_OK exact_indices3=1 exact_active_transform_bytes=1 order_unchanged=1 empty_clear=1");
 }
 fn atlas() -> Vec<u8> {
     let mut pixels = crate::texpack::decode_png(include_bytes!("atlas.png"))
