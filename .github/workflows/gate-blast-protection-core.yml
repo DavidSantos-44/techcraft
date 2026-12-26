@@ -1,0 +1,38 @@
+name: Blast Protection isolated typed equipment
+on:
+  push:
+    branches: ['dot/qa-blast-protection-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  equipment:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-game-effect
+      - name: Actual equipped typed items and old enchantment word
+        run: |
+          cargo test --locked --features main-consolidada,qa-blast-protection-core --lib blast_protection_core -- --nocapture | tee "$RUNNER_TEMP/blast.log"
+          grep -q BLAST_PROTECTION_CORE_OK "$RUNNER_TEMP/blast.log"
+          cargo test --locked --features main-consolidada,qa-blast-protection-core --lib enchant:: -- --nocapture
+          cargo check --locked --features main-consolidada,qa-blast-protection-core --bin jogo-voxel-david

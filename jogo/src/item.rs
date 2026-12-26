@@ -2337,6 +2337,20 @@ pub struct ItemComponents([u8;4]);
 impl ItemComponents{
     pub const EMPTY:Self=Self([0;4]);
     pub fn is_empty(self)->bool{self==Self::EMPTY}
+    // Separate signed core: never reinterpret the full historic enchant
+    // word or save these typed items via the legacy serializer.
+    #[cfg(feature="qa-blast-protection-core")]
+    pub(crate) fn restore_blast(core:ItemStack,level:u8,items:&ItemRegistry)->Option<ItemStack>{
+        if !(1..=4).contains(&level)||!persistable_stack(core,items)||core.count!=1||core.durability.is_none()
+            ||!crate::blast_protection_core::supported_armor(core.item)
+            ||core.trim.is_some()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some()
+            ||!core.enchants.iter().all(|(e,_)|e==crate::enchant::Enchantment::Unbreaking){return None;}
+        Some(ItemStack{components:Self([4,level,0,0]),..core})
+    }
+    #[cfg(feature="qa-blast-protection-core")]
+    pub(crate) fn blast_level(self)->Option<u8>{
+        (self.0[0]==4&&(1..=4).contains(&self.0[1])&&self.0[2]==0&&self.0[3]==0).then_some(self.0[1])
+    }
     #[cfg(feature="qa-feather-runtime-room")]
     pub(crate) fn bytes(self)->[u8;4]{self.0}
     /// Only Feather is admitted by this runtime room, never Rod/Omen.
