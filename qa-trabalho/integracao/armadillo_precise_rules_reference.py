@@ -134,3 +134,42 @@ for method_name in ("addAdditionalSaveData","readAdditionalSaveData"):
     assert any(op.startswith("ldc") and save_key in d for op,d in saved)
 print("ARMADILLO_SCUTE_TIMER_SOURCE alive_guard=1 adult_guard=1 decrement=1 strict_positive_skip=1 item=1 reset=1 persisted_int_key=scute_time")
 print("ARMADILLO_PRECISE_SOURCE_OK rows=6 interval=6000 brightness=1 audio=0")
+
+# Exact brush admission/transaction. Resolve descriptors to distinguish
+# the similarly obfuscated inherited calls without exposing bytecode.
+brush=method(arm,"brushOffScute","","boolean")
+interaction_args=next(a for a,_ in rows[(arm,"mobInteract")])
+interaction=method(arm,"mobInteract",interaction_args,classes["net.minecraft.world.InteractionResult"])
+def exact_call(rs,name,args,returns,owners):
+    obfs={obf for owner in owners for a,obf in rows.get((owner,name),[]) if a==args}
+    assert obfs,(name,args)
+    return [i for i,(op,d) in enumerate(rs) if op.startswith("invoke") and
+            any(re.search(r"(?:\.|Method\s+)"+re.escape(n)+r":"+re.escape(returns)+r"$",d.strip()) for n in obfs)]
+baby_call=exact_call(brush,"isBaby","","()Z",family)
+assert len(baby_call)==1
+# Check the adult restriction controls an actual false return; do not
+# derive behavior solely from the presence of a call.
+i=baby_call[0]
+assert brush[i+1][0] in ("ifeq","ifne")
+false_return=any(brush[j][0]=="iconst_0" and brush[j+1][0]=="ireturn" for j in range(len(brush)-1))
+true_return=any(brush[j][0]=="iconst_1" and brush[j+1][0]=="ireturn" for j in range(len(brush)-1))
+assert false_return and true_return
+brush_calls=exact_call(interaction,"brushOffScute","","()Z",[arm]);assert len(brush_calls)==1
+i=brush_calls[0]
+wear=[j for j,(op,d) in enumerate(interaction) if op=="bipush" and d.strip()=="16"]
+assert len(wear)==1 and wear[0]>i
+assert interaction[i+1][0] in ("ifeq","ifne")
+assert any(op.startswith("invoke") and ":(I" in d and ")V" in d for op,d in interaction[wear[0]:])
+# No timer mutation inside the actual brushing method: identify exact
+# field name by class and type in SHA-verified mapping.
+start=next(i for i,l in enumerate(names.decode().splitlines()) if l.startswith(arm+" -> "))
+scute_field=None
+for line in names.decode().splitlines()[start+1:]:
+    if line and not line[0].isspace() and not line.startswith("#"):break
+    m=re.search(r"\bint scuteTime -> (\w+)$",line)
+    if m:scute_field=m.group(1);break
+assert scute_field
+def writes_timer(rs):
+    return any(op=="putfield" and re.search(r"(?:\.|Field\s+)"+re.escape(scute_field)+r":I$",d.strip()) for op,d in rs)
+assert not writes_timer(brush) and not writes_timer(interaction)
+print("ARMADILLO_BRUSH_SOURCE_OK adult_guard=1 failure_and_success=1 brush_precedes_wear16=1 timer_unchanged=1 audio=0")
