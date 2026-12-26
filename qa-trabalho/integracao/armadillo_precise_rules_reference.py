@@ -173,3 +173,24 @@ def writes_timer(rs):
     return any(op=="putfield" and re.search(r"(?:\.|Field\s+)"+re.escape(scute_field)+r":I$",d.strip()) for op,d in rs)
 assert not writes_timer(brush) and not writes_timer(interaction)
 print("ARMADILLO_BRUSH_SOURCE_OK adult_guard=1 failure_and_success=1 brush_precedes_wear16=1 timer_unchanged=1 audio=0")
+
+# Determine exact Java age acceleration from the inherited animal
+# interaction, including the integer/float truncation order.
+age_args=next(a for a,_ in rows[(ageable,"getSpeedUpSecondsWhenFeeding")])
+growth=method(ageable,"getSpeedUpSecondsWhenFeeding",age_args,"int")
+assert age_args=="int"
+gops=[op for op,_ in growth]
+div=next(i for i,(op,d) in enumerate(growth) if op=="bipush" and d.strip()=="20")
+assert growth[div+1][0]=="idiv"
+assert any(op=="ldc" and "float 0.1f" in d for op,d in growth[div:])
+assert gops.index("idiv")<gops.index("i2f")<gops.index("fmul")<gops.index("f2i")<gops.index("ireturn")
+animal_args=next(a for a,_ in rows[(animal,"mobInteract")])
+feed=method(animal,"mobInteract",animal_args,classes["net.minecraft.world.InteractionResult"])
+assert exact_call(feed,"isBaby","","()Z",family)
+grow=exact_call(feed,"getSpeedUpSecondsWhenFeeding","int","(I)I",family);assert len(grow)==1
+age_calls=exact_call(feed,"ageUp","int,boolean","(IZ)V",family);assert len(age_calls)==1
+assert feed[age_calls[0]-1][0]=="iconst_1"
+assert any(op=="ineg" for op,_ in feed[max(0,grow[0]-5):grow[0]])
+# Armadillo delegates the non-brush, not-scared interaction to Animal.
+assert any(op=="invokespecial" and re.search(r"// Method "+re.escape(classes[animal])+r"\.",d) for op,d in interaction)
+print("ARMADILLO_GROWTH_SOURCE_OK inherited_age_feed=1 seconds_div20=1 float_fraction=0.1 truncate_after_mul=1 age_up_forced=1 audio=0")
