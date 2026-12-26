@@ -537,3 +537,31 @@ rs=exact(helper,"selectEnchantment",select_args)
 print("TRAP_ENCHANT_RNG_CALL_FACT",json.dumps(calls_exact(rs,helper),separators=(",",":")))
 print("TRAP_ENCHANT_ARITHMETIC_FACT",json.dumps([o for o,t in rs if o in ("iadd","isub","idiv","fadd","fsub","fmul","i2f","f2i","ishr","if_icmpge","if_icmpgt","if_icmple","if_icmplt")]))
 print("TRAP_WEATHER_ENCHANT_PRECISE_OK no_media=1")
+
+# Ordered factual storm call sequence and rod radius, plus default native
+# enchantability operands. Only numeric/member facts, never disassembly.
+for n,args,alias in methods[level]:
+    if n not in ("tickChunk","findLightningRod"):continue
+    rows=exact(level,n,args,alias)
+    print("TRAP_STORM_ORDER_FACT",n,args,json.dumps(calls_exact(rows,level),separators=(",",":")))
+    print("TRAP_STORM_CONSTANT_FACT",n,json.dumps(members(rows,level)["constants"]))
+for c in ["net.minecraft.world.item.Item","net.minecraft.world.item.BowItem","net.minecraft.world.item.ArmorItem","net.minecraft.world.entity.Mob","net.minecraft.world.entity.monster.Monster"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getEnchantmentValue","isSunBurnTick"):continue
+        rows=exact(c,n,args,alias)
+        print("TRAP_GEAR_VALUE_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rows,c),sort_keys=True,separators=(",",":")))
+        print("TRAP_GEAR_VALUE_CALL_FACT",json.dumps(calls_exact(rows,c),separators=(",",":")))
+# Iron helmet material's numeric registration parameters, tied to the
+# specific named registry entry.
+am="net.minecraft.world.item.ArmorMaterials"
+if am in classes:
+    window=[]
+    alias=next((o for _,n,o in fields.get(am,[]) if n=="IRON"),None)
+    for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[am]],check=True,capture_output=True,text=True).stdout.splitlines():
+        match=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+        if not match:continue
+        op,t=match.groups();window.append((op,t));window=window[-70:]
+        if op=="putstatic" and alias and re.search(r"// Field "+re.escape(alias)+r":",t):
+            print("TRAP_IRON_MATERIAL_FACT",json.dumps(members(window,am),sort_keys=True,separators=(",",":")))
+            break
+print("TRAP_STORM_GEAR_PRECISE_OK no_media=1")
