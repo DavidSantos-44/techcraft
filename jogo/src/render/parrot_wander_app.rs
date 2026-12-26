@@ -33,7 +33,7 @@ pub(super) fn signed_wander(path:&Path)->bool{
 }
 pub(super) fn prepare_wander_open(path:&Path)->Result<bool,String>{
     if !signed_wander(path){return Err("poleiro fora da bancada descartável assinada".into());}
-    let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|format!("perch preflight codec: {e}"))?;
     if g.base_seed!=SEED||g.dimension!=Dimension::Overworld||g.world.seed!=SEED||g.world.native_clock.is_none()
         ||g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival)||!g.village_mobs.is_empty()
         ||!g.world.farm_records().is_empty()||g.world.parrot_records().len()>1||g.world.parrot_records().iter().any(|r|r.body.id!=ID)
@@ -62,6 +62,7 @@ pub fn prepare_wander_stage(root:&Path)->Result<(),String>{
     w.set_block_quiet(PERCH+IVec3::new(0,-1,0),crate::block::JUNGLE_LOG);
     w.set_block_quiet(PERCH+IVec3::new(0,-2,0),crate::block::JUNGLE_LOG);
     w.set_block_quiet(IVec3::new(6,222,11),crate::block::JUNGLE_LEAVES);
+    // Check each positive addition with the exact serializer before writing.
     w.set_block_quiet(BOX,JUKEBOX_BLOCK);
     w.relight_area(ChunkPos::new(0,0));let clock=Clock::from_parts(6000,0,0,false).map_err(|_|"clock stage")?;
     if !native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio inválido".into());}
@@ -74,7 +75,19 @@ pub fn prepare_wander_stage(root:&Path)->Result<(),String>{
     let d=BIRD+Vec3::new(0.,0.45,0.)-(FEET+Vec3::new(0.,1.62,0.));
     let p=PlayerSave::new(FEET,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),FEET,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
-    write_new(&e.save_path,&save::game_to_bytes(&w,Some(&p),&HashMap::new()))?;write_new(&e.dir.join(SCENE),SCENE_SIGN)?;
+    let bytes=save::game_to_bytes(&w,Some(&p),&HashMap::new());
+    if let Err(err)=save::game_from_bytes(&bytes){
+        // Diagnose isolated differences from the existing signed parrot
+        // scene. The final file is never written if its decoder refuses it.
+        let mut plain_player=p.clone();plain_player.survival.inventory.slots[1]=None;
+        let no_disc=save::game_to_bytes(&w,Some(&plain_player),&HashMap::new());
+        w.set_block_quiet(BOX,crate::block::AIR);
+        let no_box=save::game_to_bytes(&w,Some(&p),&HashMap::new());
+        let neither=save::game_to_bytes(&w,Some(&plain_player),&HashMap::new());
+        return Err(format!("perch stage codec {err}; version={:?} no_disc={:?} no_box={:?} neither={:?}",
+            save::save_version_of(&bytes),save::game_from_bytes(&no_disc).map(|_|()),save::game_from_bytes(&no_box).map(|_|()),save::game_from_bytes(&neither).map(|_|())));
+    }
+    write_new(&e.save_path,&bytes)?;write_new(&e.dir.join(SCENE),SCENE_SIGN)?;
     println!("PARROT_WANDER_STAGE_OK worlds=1 tree=1 jukebox=1 no_media=1");Ok(())
 }
 pub fn parrot_wander_open_proof()->Result<(),String>{
@@ -83,7 +96,7 @@ pub fn parrot_wander_open_proof()->Result<(),String>{
     let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
     let open=||->Result<Box<App>,String>{
         let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("parrot-wander-audio.cfg"))));
-        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;
+        a.current_world=Some(e.clone());a.load_save_from(&e.save_path).map_err(|e|format!("perch actual App load: {e}"))?;
         a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.loading=None;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)
     };
     let mut a=open()?;assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].parrot_tamed);
