@@ -218,7 +218,7 @@ mod ocaso;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
-#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual")))]
+#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual",feature="qa-ocelot-visual")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
@@ -3840,6 +3840,7 @@ impl App {
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
             #[cfg(feature="qa-parrot-body")] MobKind::Parrot=>return Sound::Silence,
+            #[cfg(feature="qa-ocelot-body")] MobKind::Ocelot=>return Sound::Silence,
             #[cfg(feature="qa-bat-native")] MobKind::Bat=>return Sound::Silence,
             #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
