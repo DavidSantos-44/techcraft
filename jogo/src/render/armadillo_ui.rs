@@ -10,6 +10,11 @@ impl App{
                 self.mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()>=crate::armadillo::CAP;
         }
         if !self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_BRUSH){return false;}
+        #[cfg(feature="qa-armadillo-brush-atomic")]
+        if self.mobs[index].armadillo_source_threat_selected(){
+            let _=crate::armadillo::brush_selected_atomic(&self.mobs[index],&mut self.survival,&self.items,&mut self.drops);
+            return true;
+        }
         if let Some(scute)=crate::armadillo::brush_held(&self.mobs[index],&mut self.survival,&self.items){
             let p=self.mobs[index].pos+Vec3::new(0.,0.45,0.);
             self.drops.push(DroppedItem::new(scute,p,Vec3::new(0.,1.8,0.)));
@@ -207,4 +212,34 @@ fn tatu_app_undead_threat_lead_actual_input_and_cold(){
     app.update_armadillo_threats_qa(0.05);assert!(app.mobs[index(&app)].armadillo_rolled());
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMADILLO_THREAT_APP_OK actual_husk=1 actual_bogged=1 lead_click=1 unroll=1 cold_single_body=1 leash_restore=1 detach_once=1 threat_reacquired=1");
+}
+
+#[cfg(all(test,feature="qa-armadillo-brush-atomic"))]
+#[test]
+fn tatu_app_brush_selected_archive_atomic(){
+    use crate::{drops::DROP_ARCHIVE_LIMIT,item::{ITEM_BRUSH,ITEM_ARMADILLO_SCUTE}};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(120);
+    for x in 1..=14{for z in 1..=14{
+        a.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        for y in 150..155{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);a.mobs=vec![Mob::new(MobKind::Armadillo,p,901)];
+    assert!(a.mobs[0].select_armadillo_source_threat_qa());
+    a.eco=None;a.ui_open=false;a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_BRUSH,1));
+    let item=DroppedItem::new(ItemStack::new(&a.items,ITEM_ARMADILLO_SCUTE,1),p,Vec3::ZERO);
+    a.drops=vec![item;DROP_ARCHIVE_LIMIT];
+    let initial=a.held_stack().unwrap();let drops=a.drops.clone();let counter=a.survival.use_counter;
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(a.drops,drops);assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();a.drops.push(DroppedItem{age:f32::NAN,..item});
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert!(a.drops[0].age.is_nan());assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);assert!(a.mobs[0].armadillo_rolled());
+    for i in 1..=4{a.use_right(true);assert_eq!(a.drops.len(),i);assert!(a.drops.iter().all(|d|d.stack.item==ITEM_ARMADILLO_SCUTE));
+        assert_eq!(a.held_stack().and_then(|s|s.durability),if i==4{None}else{Some(64-16*i as u16)});}
+    a.use_right(true);assert_eq!(a.drops.len(),4);
+    a.survival.mode=GameMode::Creative;a.survival.inventory.slots[0]=Some(initial);
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(a.drops.len(),5);
+    println!("ARMADILLO_BRUSH_ATOMIC_APP_OK full_refused=1 invalid_refused=1 rolled=1 survival_scutes=4 break_once=1 creative_no_wear=1");
 }

@@ -110,3 +110,23 @@ fn source_undead_kind(kind:MobKind)->bool{
     legacy_undead(kind)||matches!(kind,MobKind::Husk|MobKind::Drowned|MobKind::ZombieVillager
         |MobKind::Stray|MobKind::Bogged|MobKind::Zoglin)
 }
+
+
+// Isolated admission before inventory debit: the historical archive
+// cap is an engine safety invariant, not a Java gameplay rule.
+#[cfg(feature="qa-armadillo-brush-atomic")]
+pub(crate) fn brush_selected_atomic(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry,
+    drops:&mut Vec<crate::drops::DroppedItem>)->Option<()>{
+    use crate::drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive};
+    let held=state.inventory.held()?;
+    if !mob.armadillo_source_threat_selected()||mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()
+        ||!mob.health.is_finite()||mob.health<=0.||mob.is_juvenile()
+        ||held.item!=ITEM_BRUSH||held.count!=1||held.durability.unwrap_or(0)==0
+        ||!crate::item::persistable_stack(held,registry)
+        ||drops.len()>=DROP_ARCHIVE_LIMIT||validate_archive(drops,registry).is_err(){return None;}
+    let scute=ItemStack::new(registry,ITEM_ARMADILLO_SCUTE,1);
+    let drop=DroppedItem::new(scute,mob.pos+Vec3::new(0.,0.45,0.),Vec3::new(0.,1.8,0.));
+    validate_archive(std::slice::from_ref(&drop),registry).ok()?;
+    crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
+    drops.push(drop);Some(())
+}
