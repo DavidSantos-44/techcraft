@@ -26,3 +26,5 @@ jobs:
           curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/03f8985492bda0afc0898465341eb0acef35f570/server.txt -o "$root/server.txt"
           python qa-trabalho/integracao/armadillo_spawn_scute_reference.py "$root/server.jar" "$root/server.txt" "$root/inner.jar" | tee "$RUNNER_TEMP/arm-source.log"
           grep -q ARMADILLO_SOURCE_FACTS_OK "$RUNNER_TEMP/arm-source.log"
+          python qa-trabalho/integracao/armadillo_precise_rules_reference.py "$root/inner.jar" "$root/server.txt" | tee "$RUNNER_TEMP/arm-precise.log"
+          grep -q ARMADILLO_PRECISE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
