@@ -435,3 +435,5 @@ pub mod slime_population;
 #[cfg(feature="qa-parrot-archive")] pub(crate) mod parrot_archive;
 
 #[cfg(feature="qa-parrot-native-shoulders")] pub(crate) mod parrot_shoulders;
+
+#[cfg(feature="qa-ocelot-trust-core")] pub(crate) mod ocelot_contract;
