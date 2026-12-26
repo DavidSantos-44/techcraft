@@ -466,3 +466,12 @@ for n,args,_ in methods[spawner]:
     facts["motion_blocking"]=field(rs,heightmap,"MOTION_BLOCKING")
     print("PARROT_NATURAL_METHOD_FACT",n,json.dumps(facts,sort_keys=True),"constants="+",".join(nums))
 print("PARROT_CREATURE_CENSUS_SOURCE_OK category_mapping=1 no_media=1")
+
+# Exact source persistence predicates for tameable creature carriers.
+for c in ["net.minecraft.world.entity.TamableAnimal","net.minecraft.world.entity.animal.horse.AbstractHorse","net.minecraft.world.entity.animal.horse.Llama","net.minecraft.world.entity.animal.horse.TraderLlama","net.minecraft.world.entity.animal.Parrot","net.minecraft.world.entity.Mob","net.minecraft.world.entity.animal.Animal","net.minecraft.world.entity.animal.Bee","net.minecraft.world.entity.npc.WanderingTrader"]:
+    for n,args,_ in methods.get(c,[]):
+        if n not in ("requiresCustomPersistence","isPersistenceRequired","removeWhenFarAway"):continue
+        rs=exact(c,n,lambda a:a==args)
+        facts={k:bool(actual_call(rs,[c,tameable,entity,living,"net.minecraft.world.entity.Mob","net.minecraft.world.entity.animal.horse.AbstractHorse"],k,"")) for k in ["isTame","requiresCustomPersistence","isPersistenceRequired","isPassenger","isVehicle","isLeashed"]}
+        print("PARROT_CREATURE_PERSISTENCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(facts,sort_keys=True),"const_false="+str(len(rs)==2 and rs[0][0]=="iconst_0"),"const_true="+str(len(rs)==2 and rs[0][0]=="iconst_1"))
+print("PARROT_CREATURE_PERSISTENCE_SOURCE_OK no_media=1")
