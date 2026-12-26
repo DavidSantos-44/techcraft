@@ -41,7 +41,7 @@ pub(crate) fn actual_simple_contact(world:&World,bb:Aabb)->Option<Contact>{
     let min=[bb.min.x,bb.min.y,bb.min.z].map(|v|f64::from(v)+0.001);
     let max=[bb.max.x,bb.max.y,bb.max.z].map(|v|f64::from(v)-0.001);
     if (0..3).any(|i|!min[i].is_finite()||!max[i].is_finite()||min[i]>=max[i]||max[i]-min[i]>16.
-        ||min[i]<-30_000_000.||max[i]>30_000_000.){return None;}
+        ||min[i]< -30_000_000.||max[i]>30_000_000.){return None;}
     let lo=min.map(|v|v.floor()as i32);let hi=max.map(|v|v.ceil()as i32);
     let mut c=Contact{water:0.,lava:0.};
     for y in lo[1]..hi[1]{for z in lo[2]..hi[2]{for x in lo[0]..hi[0]{
