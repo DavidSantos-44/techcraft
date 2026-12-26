@@ -57,11 +57,11 @@ fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
     // dirt/sand table. Tests the context and conversion, not block yields.
     let table=|name:&str|format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{{"function":"minecraft:set_count","count":16}},{{"function":"minecraft:explosion_decay"}}]}}]}}]}}"#);
     std::fs::write(dir.join("dirt.json"),table("dirt")).unwrap();
-    let missing=VanillaData::load_from_path(&root).unwrap();
+    let missing=crate::vanilla_data::load_from_path(&root).unwrap();
     let items=ItemRegistry::new();let mut draws=0;
     assert!(Prepared::prepare(&w,&plan,&items,&missing,DropRule::Decay(Power::Ordinary),true,||{draws+=1;Some(7)}).is_none());assert_eq!(draws,0);
     std::fs::write(dir.join("sand.json"),table("sand")).unwrap();
-    let data=VanillaData::load_from_path(&root).unwrap();
+    let data=crate::vanilla_data::load_from_path(&root).unwrap();
     let full=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||{draws+=1;Some(7)}).unwrap();
     assert_eq!(draws,2);assert_eq!(full.drops.len(),2);assert!(full.drops.iter().all(|d|d.stack.count==16));
     let decay=Prepared::prepare(&w,&plan,&items,&data,DropRule::Decay(Power::Charged),true,||Some(7)).unwrap();
