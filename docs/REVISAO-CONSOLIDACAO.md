@@ -187,3 +187,20 @@ A medição original do PR em Vulkan por software mostrou custo maior nos
 três LODs, especialmente próximo (3,92→16,03 ms). Isso não é medição
 no Acer; a meta de 180 FPS no jogo inteiro ainda precisa de evidência.
 As otimizações futuras devem preservar o visual aprovado.
+
+### Geral 51 — aprovação visual de David em 25/12/2026, 20h17 BRT
+- Funis nativos: saída lateral para baú duplo, cinco espaços (recolhimento, alavanca, salvamento) e automação de fornalha por três faces. Todo o pacote foi aprovado na tela de David. A cadeia nativa comum inclui a composteira previamente aprovada.
+- Perfil desktop `main-consolidada` incorpora `qa-common-hopper-drops` (mesma cadeia de recursos da prévia 51 aprovada). O perfil histórico `main-consolidada-g50-reference` conserva o leitor anterior para testes de compatibilidade.
+- Fonte testada `11ca0cfde22300149300be7567387f3752d08ebb`, [workflow completo](https://github.com/DavidSantos-44/techcraft/actions/runs/51858244399), [pacote aprovado](https://github.com/DavidSantos-44/techcraft/actions/runs/51858244399/artifacts/17878565561). A promoção depende de validação da composição exata do perfil desktop. Geral 52/53 continuam candidatas separadas, não fazem parte desta promoção.
+
+
+## 26/12/2026: três modelos aprovados e integração G51 reconciliada
+- Wither Ocaso (PR 167), Warden Eco (168) e Golem Forja (169) foram
+  aprovados pelo David às 01h21 BRT e integrados na main, commit
+  `12f2ee9defb3e89b49f7d6f904ba24a2b62c0551`, às 02h05 BRT após
+  validação Windows/Linux e testes GPU dos seis rigs, sem assets externos.
+- Esta candidata mantém a main acima como ancestral, preserva o perfil
+  visual e adiciona somente a G51 já aprovada. O fast-forward da G51
+  requer autorização explícita do commit reconciliado; enquanto não
+  confirmado no GitHub, os sistemas G51 não estão na main. G52/G53
+  aguardam testes do David e não fazem parte desta candidata.

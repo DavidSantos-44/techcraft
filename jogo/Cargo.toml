@@ -77,7 +77,9 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = [
+main-consolidada = ["main-consolidada-g50-reference", "qa-common-hopper-drops"]
+# Current approved desktop feature cohort without the G51 native hoppers.
+main-consolidada-g50-reference = [
     "visual-golem-astra",
     "render", "audio", "qa-end-native", "qa-cat-arena",
     "experimental-end-new-world", "experimental-natural-springs", "experimental-mesh-sections-app", "qa-entity-face-array",
@@ -106,6 +108,20 @@ qa-end-panorama = ["qa-end-local-sky"]
 qa-end-normal-world = ["qa-end-panorama"]
 visual-golem-astra = ["render", "qa-golem-repair"]
 qa-composter-core = []
+# Native ordinary-world carrier, enrolled in the approved G51 desktop profile.
+qa-composter-common-native = ["qa-composter-core"]
+qa-composter-common-shape = ["qa-composter-common-native"]
+qa-composter-common-mesh = ["qa-composter-common-shape", "qa-composter-local-catalog"]
+qa-composter-common-app = ["qa-composter-common-mesh", "render"]
+qa-common-hopper-native = ["qa-composter-common-native"]
+qa-common-hopper-runtime = ["qa-common-hopper-native", "qa-composter-common-app"]
+qa-common-hopper-chain = ["qa-common-hopper-runtime"]
+qa-common-hopper-furnace = ["qa-common-hopper-chain"]
+qa-common-hopper-facing = ["qa-common-hopper-furnace"]
+qa-common-hopper-oriented-block = ["qa-common-hopper-facing"]
+qa-common-hopper-oriented-app = ["qa-common-hopper-oriented-block"]
+qa-common-hopper-chest = ["qa-common-hopper-oriented-app"]
+qa-common-hopper-drops = ["qa-common-hopper-chest"]
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
 qa-composter-app = ["qa-composter-rack","render"]

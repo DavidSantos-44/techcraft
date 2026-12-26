@@ -106,8 +106,24 @@ struct ComparatorInventories<'a> {
     chests: Option<&'a HashMap<IVec3, ChestState>>,
     items: &'a ItemRegistry,
     shulker: Option<BoxComparator<'a>>,
+    #[cfg(feature="qa-common-hopper-runtime")]
+    common_hoppers:Option<(&'a crate::kinetic::KineticState,&'a dyn Fn(ChunkPos)->bool)>,
 }
 type ComparatorContext<'a> = Option<ComparatorInventories<'a>>;
+#[inline]
+fn common_hopper_signal(ctx:ComparatorContext<'_>,w:&World,rear:IVec3,pos:IVec3)->Option<u8>{
+    #[cfg(feature="qa-common-hopper-runtime")]
+    {
+        let ctx=ctx?;let (kinetic,active)=ctx.common_hoppers?;
+        if !active(ChunkPos::from_world(rear.x,rear.z))||!active(ChunkPos::from_world(pos.x,pos.z))||!w.is_resident(rear){return None;}
+        let slots=kinetic.nodes.get(&rear)?.common_hopper_slots()?;
+        let weight=slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,ctx.items)).sum();
+        Some(crate::item::inventory_analog_signal(weight,5))
+    }
+    #[cfg(not(feature="qa-common-hopper-runtime"))]
+    {let _=(ctx,w,rear,pos);None}
+}
+
 
 // Diodos só emitem na frente. O analógico nunca é elevado para 15
 // pela abstração comum; reforçar potência é próprio do repetidor.
@@ -136,6 +152,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let id=world.get_block(rear);
     // A vanilla cake's seven bite states expose only rear analog input.
     // No redstone source flag, periodic scan or inventory is needed.
+    let common_hopper=if crate::block::is_hopper_block(id){common_hopper_signal(ctx,world,rear,pos)}else{None};
     let rear_power=if crate::cobre::lampada_acesa(id)==Some(true){
         15
     }else if let Some(bites)=crate::block::cake_bites(id){
@@ -162,6 +179,8 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
             let weight=contents.slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
             Some(crate::item::inventory_analog_signal(weight,crate::storage::CHEST_SLOTS as u32))
         }).unwrap_or(0)
+    } else if crate::block::is_hopper_block(id) && common_hopper.is_some(){
+        common_hopper.unwrap()
     } else if id==crate::block::HOPPER && ctx.is_some_and(|c|c.shulker.is_some()) {
         ctx.and_then(|c| {
             let qa=c.shulker?;
@@ -185,6 +204,8 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let rear_power=world.qa_shelf.as_ref().and_then(|s|s.analog_at(world,rear)).unwrap_or(rear_power);
     #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
     let rear_power=world.qa_shelves_multi.as_ref().and_then(|m|m.signal(world,rear)).map(|s|s.unwrap_or(0)).unwrap_or(rear_power);
+    #[cfg(feature="qa-composter-common-shape")]
+    let rear_power=world.common_composter_state(rear).map(|s|s.comparator_signal()).unwrap_or(rear_power);
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     let rear_power=world.qa_composter.as_ref().and_then(|s|s.analog(world,rear)).unwrap_or(rear_power);
     let rear_power=if rear_power<15 && conductor(world,id) {
@@ -834,12 +855,22 @@ impl Redstone {
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
         items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
     ) -> bool {
+        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None});
+        self.cycle_comparator_context(world,pos,context)
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
+    pub(crate) fn cycle_comparator_with_common_hoppers(&mut self,world:&mut World,pos:IVec3,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
+        shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool)->bool{
+        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active))});
+        self.cycle_comparator_context(world,pos,context)
+    }
+    fn cycle_comparator_context(&mut self,world:&mut World,pos:IVec3,context:ComparatorContext<'_>)->bool{
         let old = world.get_block(pos);
         let Some(mut state) = comparator_state(old) else { return false; };
         state.subtract = !state.subtract;
         // O clique muda a saída própria no ato. Os vizinhos recebem um
         // evento normal; não avançamos os relógios deles dentro do clique.
-        let context = Some(ComparatorInventories { furnaces, chests: Some(chests), items, shulker });
         let target = comparator_target(world, pos, state, context);
         let next = comparator_block(state.facing, state.subtract, target);
         world.set_block_quiet(pos, next);
@@ -968,7 +999,7 @@ impl Redstone {
     pub fn tick_for_furnaces(&mut self,world:&mut World,dt:f32,
         furnaces:&HashMap<IVec3,FurnaceState>,items:&ItemRegistry)->Vec<IVec3>
     {
-        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items, shulker:None }))
+        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items, shulker:None, #[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None }))
     }
     pub fn tick_for_containers(&mut self, world: &mut World, dt: f32,
         furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
@@ -981,7 +1012,14 @@ impl Redstone {
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
         items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
     ) -> Vec<IVec3> {
-        self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker}))
+        self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None}))
+    }
+    #[cfg(feature="qa-common-hopper-runtime")]
+    pub(crate) fn tick_with_common_hoppers(&mut self,world:&mut World,dt:f32,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
+        shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool,
+    )->Vec<IVec3>{
+        self.tick_inner(world,dt,Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active))}))
     }
     fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>,budget:usize)->usize{
         use crate::observer as o;

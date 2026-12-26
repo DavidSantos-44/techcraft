@@ -349,13 +349,13 @@ pub enum Sound {
     /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
     BarrelOpen,
     BarrelClose,
-    #[cfg(feature="qa-composter-feedback")]
+    #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
     ComposterFill,
-    #[cfg(feature="qa-composter-feedback")]
+    #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
     ComposterFillSuccess,
-    #[cfg(feature="qa-composter-feedback")]
+    #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
     ComposterReady,
-    #[cfg(feature="qa-composter-feedback")]
+    #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
     ComposterEmpty,
     BerryPick,
     BerryHurt,
@@ -637,7 +637,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
         }
         #[cfg(feature="qa-aldeia")]
         Sound::WanderingTraderYes|Sound::LlamaSpit=>Vec::new(),
-        #[cfg(feature="qa-composter-feedback")]
+        #[cfg(any(feature="qa-composter-feedback",feature="qa-composter-common-app"))]
         Sound::ComposterFill|Sound::ComposterFillSuccess|Sound::ComposterReady|Sound::ComposterEmpty=>Vec::new(),
         Sound::Silence|Sound::BarrelOpen|Sound::BarrelClose|Sound::BerryPick|Sound::BerryHurt|Sound::WitchDrink|Sound::WitchThrow|Sound::WitchHurt|Sound::WitchDeath|Sound::HuskHurt|Sound::HuskDeath|Sound::HuskConvert|Sound::StrayHurt|Sound::StrayDeath|Sound::LingeringThrow|Sound::LingeringBreak|Sound::NoteBlock(..)=>Vec::new(),
         Sound::MachineHum => {

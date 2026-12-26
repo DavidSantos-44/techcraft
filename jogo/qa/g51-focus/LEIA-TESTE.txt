@@ -1,0 +1,23 @@
+TECHCRAFT - GERAL 51 (candidata)
+Uma unica previa, um unico executavel.
+1. Extraia em uma pasta NOVA. Nao copie saves pessoais.
+2. Se tiver seu textures.zip, coloque ao lado de TechCraft.exe.
+3. Abra Jogar-Geral.cmd. No menu selecione "Teste funis nativos".
+   As funcoes aprovadas da main continuam disponiveis, sem reteste necessario.
+
+NOVOS TESTES (Survival; use F3 para coordenadas se precisar):
+A. x=6,z=8: baus empilhados, bau duplo ao lado.
+   Segure Control e clique no lado do bau duplo voltado para o espaco
+   entre os baus com o funil selecionado. As 8 sementes do bau superior
+   devem chegar no bau duplo lateral; o bau embaixo permanece vazio.
+B. x=12,z=8: funil no piso, alavanca ao lado.
+   Abra e veja cinco slots. Jogue sementes por cima com Q, afastando-se
+   para nao recolhe-las. Ligue a alavanca: novas sementes nao entram.
+   Desligue: entram. Salve e reabra, confira quantidade.
+C. x=21,z=8: fornalha com tres funis.
+   No bau de cima coloque ferro bruto; no bau acima do funil lateral
+   coloque carvao. Aguarde; o ferro fundido deve sair no bau inferior.
+   Nenhum item deve aparecer duplicado.
+
+Nao ha teste de FPS exigido: ainda nao medimos o desempenho no Acer.
+O atualizador esta desligado. Recursos locais ficam somente no seu PC.
