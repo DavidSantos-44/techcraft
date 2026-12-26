@@ -69,6 +69,8 @@ const STEP: f32 = 0.0125;
 mod native_birth;
 #[cfg(feature="qa-horse-birth-native")]
 pub(crate) use native_birth::Birth;
+#[cfg(feature="qa-horse-spawn-native")]
+mod native_spawn;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorseRecord {
@@ -114,6 +116,7 @@ pub struct HorseFleet {
     #[cfg(feature="qa-horse-life-native")] native_life:Option<crate::horse_breeding::Archive>,
     // AI goal progress is transient (the reference does not archive it).
     #[cfg(feature="qa-horse-birth-native")] strong_pairs:std::collections::BTreeMap<(HorseId,HorseId),u8>,
+    #[cfg(feature="qa-horse-spawn-native")] native_spawn_enabled:bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -344,6 +347,8 @@ impl HorseFleet {
     }
     /// Chamar só ao carregar um chunk, não a cada quadro.
     pub fn spawn_chunk(&mut self, world: &World, chunk: ChunkPos) -> usize {
+        #[cfg(feature="qa-horse-spawn-native")]
+        if self.native_spawn_enabled{return self.spawn_chunk_native(world,chunk);}
         if world.dimension != Dimension::Overworld {
             return 0;
         }

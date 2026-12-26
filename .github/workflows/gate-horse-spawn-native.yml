@@ -1,0 +1,63 @@
+name: Native natural horse trait initialization and cold reopen
+on:
+  push:
+    branches: ['dot/qa-horse-spawn-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada'
+jobs:
+  life:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-horse-spawn
+      - name: Exact inheritance, feeding and native archive
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-spawn-native" --lib horse_breeding -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-rule.log"
+          grep -q HORSE_ATTRIBUTE_REFERENCE_OK "$RUNNER_TEMP/horse-rule.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-core.dvxl"
+          cargo test --locked --features "$PRIOR,qa-horse-spawn-native" --lib horse_life_profile -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-life.log"
+          grep -q HORSE_LIFE_PROFILE_OK "$RUNNER_TEMP/horse-life.log"
+      - name: Real paired contact core, invariants and capacity
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-spawn-native" --lib horse_native_birth_contact_transaction_atomic -- --nocapture | tee "$RUNNER_TEMP/birth-core.log"
+          grep -q HORSE_NATIVE_BIRTH_CORE_OK "$RUNNER_TEMP/birth-core.log"
+      - name: Native first group initialization and legacy row preservation
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-spawn-native" --lib horse_native_spawn_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/spawn-core.log"
+          grep -q HORSE_NATIVE_SPAWN_GROUP_OK "$RUNNER_TEMP/spawn-core.log"
+          grep -q HORSE_NATIVE_SPAWN_RECORDS_OK "$RUNNER_TEMP/spawn-core.log"
+      - name: Real ordinary spawn, inventory feeding, birth, XP and cold reopen
+        run: |
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-horse-spawn-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_NATIVE_BIRTH_APP_OK "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_NATIVE_SPAWN_APP_OK "$RUNNER_TEMP/birth-app.log"
+          cargo test --locked --features "$PRIOR" --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-life-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-life-old.log"
+          cargo test --locked --features "$PRIOR,qa-horse-spawn-native" --test dot_cavalo --test dot_cavalo_equipamento -- --test-threads=1

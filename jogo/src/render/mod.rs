@@ -12382,6 +12382,8 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-horse-spawn-native")]
+                let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
                 #[cfg(feature="qa-horse-life-native")]
                 if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
                     &&(profile.is_some()||shulker_session.is_some()||!horse_life_app::ordinary_path(path)){
@@ -12540,6 +12542,8 @@ impl App {
                 debug_assert!(restored, "o leitor de save já validou HOR1");
                 #[cfg(feature="qa-horse-life-native")]
                 assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
+                #[cfg(feature="qa-horse-spawn-native")]
+                self.horses.set_native_spawn(native_horses);
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
                 debug_assert!(restored, "o leitor de save já validou CFI1");
                 // The school graph is transient and cannot leak across saves.
@@ -12576,6 +12580,8 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou HOR1");
                         #[cfg(feature="qa-horse-life-native")]
                         assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
                         debug_assert!(restored, "o leitor de save já validou CFI1");
                         let restored = state.cod.restore(&state.world.take_cod_records());
@@ -12623,6 +12629,8 @@ impl App {
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
                     {
                         let mut state=DimensionState::new(loaded.base_seed, dimension);
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         if dimension==Dimension::Final {
                             if let Some(profile)=&self.city_profile {
                                 let bound=profile.bind_end_world(&mut state.world);

@@ -17,6 +17,45 @@ pub fn horse_life_process_proof()->Result<(),String>{
     let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
     if !a.create_world_with_proof(&worlds,"Ordinary horse life",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
     let entry=a.current_world.clone().ok_or("New world absent")?;a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.mobs.clear();
+    #[cfg(feature="qa-horse-spawn-native")]
+    {
+        assert!(a.horses.native_spawn_active());
+        // A real natural chunk, not a hand-placed grass fixture.
+        // Select a generated candidate that has a valid first site, then
+        // reach it via the same prime/stream insertion used by the App.
+        let mut picked=None;
+        'search:for r in 0..=28i32{for cx in -r..=r{for cz in -r..=r{
+            if cx.abs().max(cz.abs())!=r{continue;}
+            let chunk=ChunkPos::new(cx,cz);
+            let Some((x,z))=crate::horse::spawn_site(a.world.seed,chunk)else{continue;};
+            let y=crate::generation::terrain_height(a.world.seed,x,z)+1;
+            let generated=crate::generation::generate_chunk(a.world.seed,chunk);
+            let lx=x.rem_euclid(16);let lz=z.rem_euclid(16);
+            if generated.get(lx,y-1,lz)==crate::block::GRASS&&generated.get(lx,y,lz)==crate::block::AIR
+                &&(1..=4).all(|dy|generated.get(lx,y+dy,lz)==crate::block::AIR){
+                picked=Some((chunk,Vec3::new(x as f32+0.5,y as f32+2.,z as f32+0.5)));break 'search;
+            }
+        }}}
+        let (chunk,at)=picked.ok_or("No generated horse candidate")?;
+        a.player=Player::new(at);a.reset_streaming_around_player();
+        let generated:Vec<_>=a.horses.records().iter().filter(|h|ChunkPos::from_world(h.pos.block_pos().x,h.pos.block_pos().z)==chunk)
+            .map(|h|h.id).collect();assert!(!generated.is_empty());
+        for id in &generated{let native=a.horses.native_record(*id).expect("Actual spawn without native traits");
+            assert!(native.phenotype.valid());}
+        let first=a.horses.native_archive().unwrap();
+        assert!(a.save_game(),"{}",a.error_message);drop(a);
+        let mut reopened=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
+        reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path)?;
+        assert!(reopened.horses.native_spawn_active());
+        for record in first.records{assert_eq!(reopened.horses.native_record(record.id),Some(&record));}
+        let before=reopened.horses.records().len();reopened.horses.spawn_chunk(&reopened.world,chunk);
+        assert_eq!(before,reopened.horses.records().len());
+        println!("HORSE_NATIVE_SPAWN_APP_OK fresh_world=1 generated_chunk=1 native_rows={} cold_reopen=1 duplicate=0",generated.len());
+        // The following existing deliberately staged tests own their
+        // horse rows. Don't let unrelated chunk arrivals contaminate them.
+        reopened.horses.set_native_spawn(false);
+        a=reopened;a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.mobs.clear();
+    }
     for x in 1..10{for z in 1..10{
         a.world.set_block_quiet(IVec3::new(x,249,z),crate::block::STONE);
         for y in 250..254{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
@@ -39,6 +78,7 @@ pub fn horse_life_process_proof()->Result<(),String>{
     let open=||->Result<Box<App>,String>{
         let mut b=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
         b.current_world=Some(entry.clone());b.load_save_from(&entry.save_path)?;
+        #[cfg(feature="qa-horse-spawn-native")] b.horses.set_native_spawn(false);
         b.eco=None;b.eco_texto=None;b.screen=ShellScreen::Playing;b.mobs.clear();Ok(b)
     };
     drop(a);let mut a=open()?;assert_eq!(a.horses.native_archive(),Some(partial));a.update(0.03);
