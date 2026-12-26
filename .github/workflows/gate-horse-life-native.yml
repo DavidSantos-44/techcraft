@@ -1,7 +1,7 @@
 name: Native horse age phenotype attributes and actual feeding
 on:
   push:
-    branches: ['dot/qa-horse-life-native']
+    branches: ['dot/qa-horse-life-native','dot/qa-horse-life-native-r2']
   workflow_dispatch:
 permissions:
   contents: read

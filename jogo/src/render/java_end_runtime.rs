@@ -102,7 +102,7 @@ impl Runtime{
     }
 }
 #[cfg(feature="qa-end-normal-world")]
-fn ordinary_path(path:&Path)->bool{
+pub(super) fn ordinary_path(path:&Path)->bool{
     let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let Some(parent)=path.parent()else{return false;};
     if path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE)||!parent.symlink_metadata().is_ok_and(|m|m.file_type().is_dir()){return false;}

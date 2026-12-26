@@ -2,6 +2,12 @@
 //! not yet natural reproduction or juvenile collision routing.
 use super::*;
 use crate::{horse::HorseRecord,horse_breeding::{Archive,Record,Life,Phenotype,Attributes}};
+pub(super) fn ordinary_path(path:&Path)->bool{
+    java_end_runtime::ordinary_path(path)&&path.parent().is_some_and(|d|{
+        d.file_name().and_then(|n|n.to_str()).is_some_and(|n|!n.starts_with("qa-"))
+            &&std::fs::read_dir(d).is_ok_and(|mut rows|rows.all(|r|r.is_ok_and(|e|!e.file_name().to_string_lossy().starts_with("qa-"))))
+    })
+}
 pub fn horse_life_process_proof()->Result<(),String>{
     let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
     let marker=root.join("qa-horse-life-proof.txt");

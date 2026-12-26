@@ -11744,7 +11744,7 @@ impl App {
         }
         #[cfg(feature="qa-horse-life-native")]
         if (self.horses.native_archive().is_some()||self.inactive.iter().any(|d|d.horses.native_archive().is_some()))
-            &&!self.current_world.as_ref().is_some_and(|e|java_end_runtime::ordinary_path(&e.save_path)){
+            &&!self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)){
             self.show_error("CAVALO NATIVO","HLF1 fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
         }
         let archive_vehicles = |world: &mut World,
@@ -12384,7 +12384,7 @@ impl App {
             Ok((profile,shulker_session,mut loaded)) => {
                 #[cfg(feature="qa-horse-life-native")]
                 if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
-                    &&(profile.is_some()||shulker_session.is_some()||!java_end_runtime::ordinary_path(path)){
+                    &&(profile.is_some()||shulker_session.is_some()||!horse_life_app::ordinary_path(path)){
                     return Err("HLF1 exige mundo ordinário".into());
                 }
                 #[cfg(feature="qa-llama-player-lead")]
