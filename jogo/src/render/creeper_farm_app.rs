@@ -38,6 +38,7 @@ impl FarmScope{
                 FarmExplosionAdmission::Unknown=>return None,
                 FarmExplosionAdmission::Known(s)=>s,
             };
+            println!("CREEPER_FARM_ACTUAL_RECEIVER id={id} center={center:?} pos={:?} hp_before={} raw={} hp_after={} died={}",body.pos,body.health,stage.hit.receipt.adjusted_raw,stage.hit.body.health,stage.hit.receipt.died);
             if let Some(death)=stage.death.filter(|_|self.do_mob_loot){
                 let p=body.pos.block_pos();
                 let mut rng=SchedulerRandom::for_chunk(app.world.seed^source^id^0x8a7f56c1,tick,ChunkPos::from_world(p.x,p.z));
