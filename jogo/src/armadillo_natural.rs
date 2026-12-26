@@ -231,3 +231,50 @@ fn creature_group_actual_category_budget_and_receipt(){
     assert!(population.begin(cp,3).is_none());assert_eq!(population.counts(),(3,3));assert_eq!(bodies.len(),3);
     println!("CREATURE_GROUP_CAP_OK cap10=1 integer_rows=290 eligible49_cap1=1 actual_group_crosses_to3=1 inactive_atomic=1 later_refused=1 no_load=1 supplied_census=1");
 }
+
+/// Isolated native completed-clock cadence. The source server's
+/// creature attempt gate uses game time modulo 400, not daylight.
+/// This is merely an admission timestamp, not a world scheduler.
+#[cfg(feature="qa-creature-cadence")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct CreatureCadence{last:u64}
+#[cfg(feature="qa-creature-cadence")]
+impl CreatureCadence{
+    pub(crate) fn cold(clock:crate::native_world_clock::Clock)->Self{Self{last:clock.simulated_ticks()}}
+    pub(crate) fn complete(&mut self,before:u64,clock:crate::native_world_clock::Clock)->Option<Option<u64>>{
+        let end=clock.simulated_ticks();
+        if before!=self.last||end<before||end-before>2{return None;}
+        let due=if before==end{None}else{
+            // Work in relative distances to avoid overflow at u64::MAX.
+            let distance=400-before%400;
+            (distance<=end-before).then(||before+distance)
+        };
+        self.last=end;Some(due)
+    }
+}
+#[cfg(all(test,feature="qa-creature-cadence"))]
+#[test]
+fn creature_completed_clock_cadence_exact_and_no_replay(){
+    use crate::native_world_clock::Clock;
+    for fps in [20,60,180]{
+        let mut clock=Clock::fresh();let mut gate=CreatureCadence::cold(clock);let mut due=Vec::new();
+        for _ in 0..80*fps{
+            let before=clock.simulated_ticks();clock.advance_completed_frame(1./fps as f32).unwrap();
+            if let Some(tick)=gate.complete(before,clock).unwrap(){due.push(tick);}
+        }
+        assert_eq!(clock.simulated_ticks(),1600);assert_eq!(due,[400,800,1200,1600]);
+    }
+    let mut clock=Clock::from_parts(23998,399,0,true).unwrap();
+    let mut gate=CreatureCadence::cold(clock);
+    clock.accepted_sleep().unwrap();assert_eq!(clock.day_ticks(),24000);assert_eq!(gate.complete(399,clock),Some(None));
+    clock.set_daylight(false);clock.advance_completed_frame(0.1).unwrap();assert_eq!(clock.day_ticks(),24000);
+    assert_eq!(gate.complete(399,clock),Some(Some(400)));
+    let stable=gate;assert_eq!(gate.complete(399,clock),None);assert_eq!(gate,stable);
+    let mut cold=CreatureCadence::cold(clock);assert_eq!(cold.complete(401,clock),Some(None));
+    assert_eq!(cold.complete(399,clock),None);
+    let future=Clock::from_parts(24000,404,0,false).unwrap();
+    assert_eq!(cold.complete(401,future),None);assert_eq!(cold,CreatureCadence::cold(clock));
+    let mut end=Clock::from_parts(24000,u64::MAX-1,0,false).unwrap();let mut bound=CreatureCadence::cold(end);
+    end.advance_completed_frame(0.05).unwrap();assert_eq!(bound.complete(u64::MAX-1,end),Some(None));
+    println!("CREATURE_CADENCE_CORE_OK fps20_60_180=1 exact400=1 two_tick_crossing=1 daylight_sleep_independent=1 cold_no_replay=1 gap_refused=1 overflow_safe=1");
+}

@@ -1,0 +1,48 @@
+name: Actual completed game-time creature cadence
+on:
+  push:
+    branches: ['dot/qa-creature-cadence']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-creature-cadence'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual active creature group cap and prior independent App
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creature_group_actual_category_budget_and_receipt -- --nocapture | tee "$RUNNER_TEMP/cap.log"
+          grep -q CREATURE_GROUP_CAP_OK "$RUNNER_TEMP/cap.log"
+          cargo test --locked --features "$FEATURES" --lib creature_completed_clock_cadence_exact_and_no_replay -- --nocapture | tee "$RUNNER_TEMP/cadence.log"
+          grep -q CREATURE_CADENCE_CORE_OK "$RUNNER_TEMP/cadence.log"
+          cargo test --locked --features "$FEATURES" --lib armadillo_natural_ -- --nocapture | tee "$RUNNER_TEMP/natural.log"
+          grep -q ARMADILLO_NATURAL_SITE_OK "$RUNNER_TEMP/natural.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/armadillo_natural_process.py "$exe" | tee "$RUNNER_TEMP/app.log"
+          grep -q ARMADILLO_NATURAL_APP_OK "$RUNNER_TEMP/app.log"
