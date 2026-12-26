@@ -1,0 +1,47 @@
+name: Goat horn metadata stable Java UUID selection
+on:
+  push:
+    branches: ['dot/qa-goat-instrument-metadata']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-goat-instrument-metadata'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Actual JDK UUID and ordered metadata reference, no audio
+        run: |
+          export TECHCRAFT_GOAT_INSTRUMENT_REFERENCE="$RUNNER_TEMP/horn-metadata.bin"
+          java ../qa-trabalho/integracao/GoatInstrumentReference.java "$TECHCRAFT_GOAT_INSTRUMENT_REFERENCE"
+          cargo test --locked --features "$FEATURES" --lib goat_instrument_metadata_java_reference -- --nocapture | tee "$RUNNER_TEMP/horn-metadata.log"
+          grep -q GOAT_INSTRUMENT_JAVA_REFERENCE_OK "$RUNNER_TEMP/horn-metadata.log"
+          cargo test --locked --features "$FEATURES" --lib goat_source_horn -- --nocapture | tee "$RUNNER_TEMP/horn-regression.log"
+          grep -q GOAT_HORN_ATOMIC_APP_OK "$RUNNER_TEMP/horn-regression.log"

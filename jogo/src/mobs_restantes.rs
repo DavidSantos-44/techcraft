@@ -605,3 +605,58 @@ pub(crate) fn stage_source_horn_drop(world:&crate::world::World,pos:crate::math:
     if validate_archive(std::slice::from_ref(&item),&registry).is_err(){return false;}
     drops.push(item);true
 }
+
+/// Exact source instrument metadata, no sound data, no registry changes.
+/// An explicit 128-bit UUID is the input to Java's stable selection.
+/// The engine's current generic horn item is unchanged until a typed
+/// carrier is separately persisted and validated.
+#[cfg(feature="qa-goat-instrument-metadata")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[repr(u8)]
+pub(crate) enum HornInstrument{Ponder=0,Sing,Seek,Feel,Admire,Call,Yearn,Dream}
+#[cfg(feature="qa-goat-instrument-metadata")]
+impl HornInstrument{
+    pub(crate) fn decode(n:u8)->Option<Self>{
+        Some(match n{0=>Self::Ponder,1=>Self::Sing,2=>Self::Seek,3=>Self::Feel,
+            4=>Self::Admire,5=>Self::Call,6=>Self::Yearn,7=>Self::Dream,_=>return None})
+    }
+    pub(crate) fn source_id(self)->&'static str{
+        match self{Self::Ponder=>"ponder_goat_horn",Self::Sing=>"sing_goat_horn",
+            Self::Seek=>"seek_goat_horn",Self::Feel=>"feel_goat_horn",
+            Self::Admire=>"admire_goat_horn",Self::Call=>"call_goat_horn",
+            Self::Yearn=>"yearn_goat_horn",Self::Dream=>"dream_goat_horn"}
+    }
+    pub(crate) fn from_uuid(most:u64,least:u64,screaming:bool)->Self{
+        let hilo=most^least;
+        let hash=((hilo>>32) as u32 ^ hilo as u32) as i32;
+        let index=crate::slime_spawn::legacy_reference_bounded(i64::from(hash),4).expect("fixed four instruments");
+        Self::decode(index as u8+if screaming{4}else{0}).expect("validated source group")
+    }
+}
+#[cfg(all(test,feature="qa-goat-instrument-metadata"))]
+#[test]
+fn goat_instrument_metadata_java_reference(){
+    let expected=["ponder_goat_horn","sing_goat_horn","seek_goat_horn","feel_goat_horn",
+        "admire_goat_horn","call_goat_horn","yearn_goat_horn","dream_goat_horn"];
+    for (i,name) in expected.into_iter().enumerate(){
+        let horn=HornInstrument::decode(i as u8).unwrap();assert_eq!(horn as usize,i);assert_eq!(horn.source_id(),name);
+    }
+    for i in 8..=255{assert!(HornInstrument::decode(i).is_none());}
+    let mut bytes=Vec::new();let mut coverage=[false;8];
+    for i in 0..4096u64{
+        let most=i.wrapping_mul(0x9e3779b97f4a7c15)^0xfedcba9876543210;
+        let least=i.rotate_left(13)^i.wrapping_mul(0xbf58476d1ce4e5b9)^0x0123456789abcdef;
+        let a=HornInstrument::from_uuid(most,least,false);
+        let b=HornInstrument::from_uuid(most,least,true);
+        assert_eq!(b as u8,a as u8+4);
+        assert_eq!(a,HornInstrument::from_uuid(most,least,false));
+        coverage[a as usize]=true;coverage[b as usize]=true;
+        bytes.extend([a as u8,b as u8]);
+    }
+    assert!(coverage.into_iter().all(|x|x));assert_eq!(bytes.len(),8192);
+    if let Some(path)=std::env::var_os("TECHCRAFT_GOAT_INSTRUMENT_REFERENCE"){
+        assert_eq!(std::fs::read(path).unwrap(),bytes,"actual JDK UUID.hashCode and Random selection");
+        println!("GOAT_INSTRUMENT_JAVA_REFERENCE_OK uuids=4096 ordered_tags=8 stable_siblings=1 bytes=8192 no_audio=1");
+    }
+    println!("GOAT_INSTRUMENT_METADATA_OK eight_ids=1 stable=1 disjoint=1 invalid_rejected=248 no_registry_change=1");
+}

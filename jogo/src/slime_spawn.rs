@@ -361,3 +361,11 @@ fn slime_natural_route_consumes_only_actual_short_circuit_draws(){
     let mut a=Script::new(&[],&[]);assert_eq!(natural_route(Context{peaceful:true,..cave},&mut a,|_|true),None);assert!(a.calls.is_empty());
     println!("SLIME_NATURAL_DRAW_ORDER_OK paths=8 surface_terminal=1 underground_after_failure=1 peaceful_no_draw=1");
 }
+
+// Same verified legacy generator used by the independent horn metadata
+// adapter. Signed Java seed is sign-extended before the 48-bit mask.
+#[cfg(feature="qa-goat-instrument-metadata")]
+pub(crate) fn legacy_reference_bounded(seed:i64,bound:u32)->Option<u32>{
+    if bound==0||bound>i32::MAX as u32{return None;}
+    Some(JavaRandom::new(seed as u64).bounded(bound))
+}
