@@ -183,3 +183,16 @@ for c in ["net.minecraft.world.entity.ai.goal.TemptGoal","net.minecraft.world.en
         relevant=lambda k:any(s in k.lower() for s in ("distance","running","calm","scare","tempt","food","cooldown","target","navigation","move","stop","start","rot","xyz","player","delay","look","speed"))
         print("OCELOT_GOAL_FACT",c.rsplit(".",1)[-1],n,"constants="+",".join(sorted(constants)),json.dumps({k:[x for x in v if relevant(x)] for k,v in members.items()},sort_keys=True))
 print("OCELOT_GOAL_SOURCE_OK no_media=1")
+
+# Goal clock and strict comparison boundary provenance. Facts only.
+for c,n,args in [("net.minecraft.world.entity.ai.goal.Goal","reducedTickDelay","int"),("net.minecraft.world.entity.ai.goal.Goal","adjustedTickDelay","int"),("net.minecraft.world.entity.ai.goal.TemptGoal","canContinueToUse",""),("net.minecraft.world.entity.ai.goal.TemptGoal","tick",""),("net.minecraft.world.entity.ai.goal.AvoidEntityGoal","tick","")]:
+    if not any(k==n and a==args for k,a,_ in methods.get(c,[])):continue
+    rs=exact(c,n,args)
+    facts=member_fact(rs,c)
+    comparisons=[]
+    for i,(op,v) in enumerate(rs):
+        if op in ("dcmpl","dcmpg","fcmpl","fcmpg") and i+1<len(rs):
+            number=next((q.strip().split("// ",1)[-1] for p,q in reversed(rs[max(0,i-4):i]) if p.startswith("ldc")),None)
+            comparisons.append((number,op,rs[i+1][0]))
+    print("OCELOT_GOAL_BOUNDARY_FACT",c.rsplit(".",1)[-1],n,json.dumps(comparisons),json.dumps(facts,sort_keys=True))
+print("OCELOT_GOAL_BOUNDARY_SOURCE_OK no_media=1")
