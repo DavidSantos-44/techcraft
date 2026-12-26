@@ -12379,6 +12379,8 @@ impl App {
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         #[cfg(feature="qa-general58-stage")]
         let general58=general58_stage::prepare_open(path)?;
+        #[cfg(feature="qa-general59-stage")]
+        let general59=general59_stage::prepare_open(path)?;
         #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
@@ -12388,6 +12390,8 @@ impl App {
             shulker_root.as_deref().map(Path::new),phantom_root.as_deref().map(Path::new),has_visual)?;
         #[cfg(feature="qa-general58-stage")]
         if let Some(room)=general58{self.bind_general58_room(room)?;}
+        #[cfg(feature="qa-general59-stage")]
+        if let Some(room)=general59{self.bind_general59_room(room)?;}
         Ok(())
     }
 
@@ -28796,3 +28800,5 @@ impl App{
 
 #[cfg(feature="qa-general58-stage")] mod general58_stage;
 #[cfg(feature="qa-general58-stage")] pub use general58_stage::{prepare_general58_stage,general58_open_proof};
+#[cfg(feature="qa-general59-stage")] mod general59_stage;
+#[cfg(feature="qa-general59-stage")] pub use general59_stage::{prepare_general59_stage,general59_open_proof};

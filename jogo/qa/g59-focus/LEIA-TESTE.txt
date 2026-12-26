@@ -1,0 +1,33 @@
+TECHCRAFT - GERAL 59 - CENAS DESCARTAVEIS
+Extraia o ZIP em uma pasta nova. Nao copie sobre seus mundos pessoais.
+Mantenha seu textures.zip local ao lado do TechCraft.exe, se usava.
+O atualizador permanece desligado. Nenhum arquivo do Minecraft foi incluido.
+Estas duas cenas precisam da instalacao Java 1.21.1 original local
+para ler o catalogo de loot. O jogo deve iniciar mesmo sem esse catalogo,
+mas as duas cenas mostram aviso se os dados locais estiverem ausentes.
+Abra Jogar-Geral.cmd e selecione um mundo. Nao repita a Geral 58.
+
+1. Creeper - animais e experiencia
+   - Comece com a mao vazia (slot 9). Aproxime-se de um animal e
+     de um golpe; depois provoque a explosao do Creeper perto dele.
+   - Use o isqueiro no slot 2, ou aproxime-se do Creeper. Proteja-se
+     com o escudo no slot 1 se quiser. Animais perto sofrem dano e
+     podem morrer, soltar seus itens e XP se voce os atingiu recentemente.
+     Os mais distantes podem sobreviver. O terreno nao quebra nesta sala.
+   - Salve somente depois da explosao. Reabra e confira que os
+     sobreviventes e os itens/XP deixados no chao nao se duplicam.
+     A janela de dano temporaria no meio do combate ainda nao e salva;
+     para repetir ou recuperar uma cena interrompida, extraia outra copia.
+
+2. Creeper - suporte das tochas
+   - Observe o piso de terra com tochas. Mire no Creeper com o
+     isqueiro (slot 2) e clique direito de perto, ou aproxime-se.
+   - Veja o terreno quebrar: tochas em suportes removidos nao devem
+     permanecer flutuando. Tochas derrubadas por perda de suporte
+     podem virar itens mesmo quando a explosao nao as atinge diretamente.
+   - Salve e reabra apos a explosao; confira o terreno e os drops
+     deixados no chao. Se a sala recusar um bloco ainda nao modelado,
+     o Creeper permanece intacto; nao conte como explosao concluida.
+
+Apenas os dois testes acima sao novos. O funcionamento fora dessas
+salas continua sem promocao desta transacao experimental.

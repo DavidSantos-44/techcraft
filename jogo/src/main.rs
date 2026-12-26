@@ -159,6 +159,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-creeper-farm-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_farm_process_proof(){eprintln!("CREEPER_FARM_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general59-stage")]
+    if args.len()==1&&args[0]=="--techcraft-general59-open-proof"{
+        if let Err(e)=jogo_voxel::render::general59_open_proof(){eprintln!("GENERAL59_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-general58-stage")]
     if args.len()==1&&args[0]=="--techcraft-general58-open-proof"{
         if let Err(e)=jogo_voxel::render::general58_open_proof(){eprintln!("GENERAL58_OPEN_REFUSED {e}");std::process::exit(1);}return;

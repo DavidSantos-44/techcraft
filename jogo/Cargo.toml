@@ -201,6 +201,7 @@ qa-creeper-native-pursuit = ["qa-creeper-ai-app"]
 qa-general58-stage = ["qa-general57-stage","qa-creeper-native-pursuit","qa-creeper-native-visual-clock","qa-creeper-materials"]
 qa-creeper-farm-terminal = ["qa-general58-stage"]
 qa-creeper-torch-terminal-app = ["qa-creeper-farm-terminal","qa-creeper-torch-support"]
+qa-general59-stage = ["qa-creeper-torch-terminal-app"]
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]
 qa-swamp-hut-native = ["qa-swamp-native"]
@@ -505,3 +506,8 @@ required-features = ["main-consolidada","qa-general57-stage"]
 name = "qa_general58_stage"
 path = "examples/qa_general58_stage.rs"
 required-features = ["main-consolidada","qa-general58-stage"]
+
+[[example]]
+name = "qa_general59_stage"
+path = "examples/qa_general59_stage.rs"
+required-features = ["main-consolidada","qa-general59-stage"]
