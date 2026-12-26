@@ -11789,6 +11789,12 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-contact-hostile-archive")]
+        if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::contact_hostile_archive_marked)
+            &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|player_contact_app::signed_archive_path(&e.save_path))){
+            self.show_error("NÃO DEU PARA SALVAR","Corpos de combate QA fora da bancada assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
+
         #[cfg(feature="qa-general59-stage")]
         if let Err(e)=self.general59_save_check(){
             self.show_error("NÃO DEU PARA SALVAR",e,ShellScreen::Paused);return false;
@@ -12381,6 +12387,11 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-contact-hostile-archive")]
+        if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
+            return Err("Corpos de combate QA fora da bancada assinada. Arquivo mantido.".into());
+        }
+
         #[cfg(feature="qa-general58-stage")]
         let general58=general58_stage::prepare_open(path)?;
         #[cfg(feature="qa-general59-stage")]

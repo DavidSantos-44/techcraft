@@ -36,7 +36,7 @@ fn decode(r:&mut Reader<'_>)->Result<(u8,native::Record),SaveError>{
     if v.len()!=1{return Err(err());}r.at+=body.at;
     Ok((d,native::Record{body:v[0],traits:Traits{follow_modifier,left_handed},charged,state,aggro}))
 }
-fn other_carrier(w:&World,id:u64)->bool{
+pub(super) fn other_carrier(w:&World,id:u64)->bool{
     if w.farm_records().iter().any(|m|m.id==id)||w.squid_records().iter().any(|m|m.id==id)
         ||w.wolf_records().iter().any(|m|m.id==id)||w.armadillo_records().iter().any(|m|m.id==id)
         ||w.witch_records().iter().any(|m|m.id==id)||w.slime_records().iter().any(|m|m.id==id)

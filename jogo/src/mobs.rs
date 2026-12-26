@@ -848,6 +848,7 @@ pub struct Mob {
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
+    #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
     // Positive admission witness only. A generic constructor or cold
     // archive restoration must not manufacture a persistence decision.
     #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
@@ -1064,6 +1065,7 @@ impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
+            #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
             #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:Default::default(),
@@ -1882,6 +1884,21 @@ impl Mob {
     pub(crate) fn cave_spider_record(&self)->Option<crate::cave_spider::Record>{
         (self.kind==MobKind::CaveSpider&&self.health>0.).then(||self.registro_corpo())
     }
+    #[cfg(feature="qa-contact-hostile-archive")]
+    pub(crate) fn eligible_contact_hostile_archive(&self)->bool{
+        if !matches!(self.kind,MobKind::Zombie|MobKind::Skeleton)||self.villager.is_some()||self.eco_id.is_some()
+            ||self.is_juvenile()||self.farm_kept||self.mansion_post.is_some()||self.home_center.is_some(){return false;}
+        #[cfg(feature="qa-masmorra")]
+        if self.de_gerador{return false;}
+        true
+    }
+    #[cfg(feature="qa-contact-hostile-archive")]
+    pub(crate) fn mark_contact_hostile_archive(&mut self)->bool{
+        if !self.eligible_contact_hostile_archive(){return false;}
+        self.contact_hostile_archive=true;true
+    }
+    #[cfg(feature="qa-contact-hostile-archive")]
+    pub(crate) fn contact_hostile_archive_marked(&self)->bool{self.contact_hostile_archive}
     pub(crate) fn registro_corpo(&self)->crate::cave_spider::Record{
         crate::cave_spider::Record{id:self.id,rng:self.rng,effects:self.effects,
             floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,

@@ -417,6 +417,7 @@ pub mod slime_spawn;
 #[cfg(feature="qa-creeper-game-damage-admission")] mod creeper_game_damage;
 #[cfg(feature="qa-creeper-game-damage-admission")] mod creeper_farm_loot;
 #[cfg(feature="qa-player-shared-contact-damage")] mod player_contact_damage;
+#[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_archive;
 #[cfg(feature="qa-creeper-game-loot")] mod creeper_game_loot;
 #[cfg(feature="qa-creeper-target-acquisition")] mod creeper_target_native;
 #[cfg(feature="qa-creeper-float-native")] mod creeper_float_native;

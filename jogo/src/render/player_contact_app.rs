@@ -89,6 +89,18 @@ impl App{
     }
 }
 
+#[cfg(feature="qa-contact-hostile-archive")]
+pub(super) fn signed_archive_path(path:&Path)->bool{
+    let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
+    let marker=root.join("qa-player-contact-proof.txt");
+    let Ok(meta)=path.symlink_metadata()else{return false;};
+    if !meta.file_type().is_file(){return false;}
+    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return false;}}
+    marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        &&std::fs::read(&marker).ok().as_deref()==Some(b"TECHCRAFT PLAYER CONTACT DISPOSABLE 1\n")
+        &&java_end_runtime::ordinary_path(path)
+        &&path.parent().and_then(Path::parent).and_then(|p|p.canonicalize().ok())==root.join("mundos").canonicalize().ok()
+}
 pub fn player_contact_process_proof()->Result<(),String>{
     use crate::{block::{AIR,STONE},creeper_game_block_commit::TerrainRule,endgame::{Projectile,ProjectileKind,ProjectileOrigin}};
     use super::{creeper_tick_app::Probe,creeper_terminal_app::TerminalEffects};
@@ -118,6 +130,8 @@ pub fn player_contact_process_proof()->Result<(),String>{
     a.player=Player::new(Vec3::new(4.5,250.,8.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.on_ground=true;
     let mut zombie=Mob::new(MobKind::Zombie,Vec3::new(3.2,250.,8.5),111);zombie.attack_cooldown=0.;
     let mut skeleton=Mob::new(MobKind::Skeleton,Vec3::new(14.5,250.,8.5),113);skeleton.shoot_cooldown=100.;
+    #[cfg(feature="qa-contact-hostile-archive")]
+    assert!(zombie.mark_contact_hostile_archive()&&skeleton.mark_contact_hostile_archive());
     assert_eq!(zombie.id,111);assert_eq!(skeleton.id,113);a.mobs.extend([zombie,skeleton]);
     let hp=a.survival.health;
     a.update(0.05);
@@ -165,5 +179,26 @@ pub fn player_contact_process_proof()->Result<(),String>{
     let effects=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap();
     assert!(effects.contact.as_ref().unwrap().invalid);assert_eq!(effects.window,previous);
     println!("PLAYER_CONTACT_APP_OK actual_zombie_ai=1 actual_arrow_collision=1 weaker_refused=1 shield_deflection_existing=1 actual_terminal_difference=1 external_hp_refused=1 signed_only=1");
+    #[cfg(feature="qa-contact-hostile-archive")]
+    {
+        let entry=a.current_world.clone().ok_or("missing ordinary contact entry")?;
+        let before=crate::contact_hostile_archive::snapshot(Dimension::Overworld,&a.mobs).ok_or("marked body snapshot failed")?;
+        assert_eq!(before.len(),2);let hp=a.survival.health;
+        a.endgame.projectiles.clear();a.mouse_right=false;
+        assert!(a.save_game(),"{}",a.error_message);
+        assert!(save::contact_hostile_header(&entry.save_path));
+        drop(a);
+        let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("player-contact-audio.cfg"))));
+        cold.current_world=Some(entry.clone());
+        // Archive is not a generic ordinary-world entry point.
+        let moved=marker.with_extension("bak");std::fs::rename(&marker,&moved).map_err(|e|e.to_string())?;
+        let refused=cold.load_save_from(&entry.save_path).is_err();
+        std::fs::rename(&moved,&marker).map_err(|e|e.to_string())?;
+        assert!(refused);
+        cold.load_save_from(&entry.save_path)?;
+        assert_eq!(crate::contact_hostile_archive::snapshot(Dimension::Overworld,&cold.mobs),Some(before));
+        assert_eq!(cold.survival.health,hp);assert!(cold.creeper_tick_probe.is_none());
+        println!("CONTACT_HOSTILE_ARCHIVE_APP_OK actual_save=1 signed_path_refused_without_marker=1 cold_bodies=2 hp=1 transient_scope_reset=1");
+    }
     Ok(())
 }

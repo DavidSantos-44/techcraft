@@ -1,0 +1,58 @@
+name: Signed hostile contact body archive and cold restore
+on:
+  push:
+    branches: ['dot/qa-contact-hostile-archive']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general60-cohort,qa-contact-hostile-archive'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general60-cohort'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact native inner bytes, old reader refusal and actual signed cold body reload
+        run: |
+          export TECHCRAFT_CONTACT_BODY_WITNESS="$RUNNER_TEMP/contact-hostile.dvxl"
+          cargo test --locked --features "$FEATURES" --lib contact_hostile -- --nocapture | tee "$RUNNER_TEMP/contact-hostile.log"
+          grep -q CONTACT_HOSTILE_ARCHIVE_CORE_OK "$RUNNER_TEMP/contact-hostile.log"
+          grep -q CONTACT_HOSTILE_PROFILE_OK "$RUNNER_TEMP/contact-hostile.log"
+          test -s "$TECHCRAFT_CONTACT_BODY_WITNESS"
+          cargo test --locked --features "$OLD" --lib contact_hostile_profile_old_reader_refuses -- --nocapture | tee "$RUNNER_TEMP/contact-hostile-old.log"
+          grep -q CONTACT_HOSTILE_PROFILE_OLD_REFUSED "$RUNNER_TEMP/contact-hostile-old.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general59_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general59_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/player_contact_process.py "$exe" | tee "$RUNNER_TEMP/contact-app.log"
+          grep -q PLAYER_CONTACT_APP_OK "$RUNNER_TEMP/contact-app.log"
+          grep -q CONTACT_HOSTILE_ARCHIVE_APP_OK "$RUNNER_TEMP/contact-app.log"
+          python ../qa-trabalho/integracao/creeper_mixed_support_farm_process.py "$exe" | tee "$RUNNER_TEMP/mixed-app.log"
+          grep -q CREEPER_MIXED_SUPPORT_FARM_APP_OK "$RUNNER_TEMP/mixed-app.log"
+          "$ex" "$RUNNER_TEMP/g59-contact-archive" | tee "$RUNNER_TEMP/g59-stage.log"
+          grep -q GENERAL59_STAGE_OK "$RUNNER_TEMP/g59-stage.log"
+          python ../qa-trabalho/integracao/general59_stage_process.py "$exe" "$RUNNER_TEMP/g59-contact-archive" | tee "$RUNNER_TEMP/g59-app.log"
+          grep -q GENERAL59_OPEN_OK "$RUNNER_TEMP/g59-app.log"
