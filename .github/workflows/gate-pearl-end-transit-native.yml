@@ -1,7 +1,7 @@
 name: Actual ordinary End portal flight transit and global identity
 on:
   push:
-    branches: ['dot/qa-pearl-end-transit-native-r2']
+    branches: ['dot/qa-pearl-end-transit-native-r3']
   workflow_dispatch:
 permissions:
   contents: read
