@@ -1,7 +1,7 @@
 name: Native hay axes recipes fall and archive
 on:
   push:
-    branches: ['dot/qa-hay-native']
+    branches: ['dot/qa-hay-native','dot/qa-hay-native-r2']
   workflow_dispatch:
 permissions:
   contents: read
