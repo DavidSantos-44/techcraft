@@ -21,3 +21,16 @@ Não há pressuposto de paridade de border/altura Java, RNG global, tabela intei
 ## Commit isolado em mundo real, sem shell App
 
 O commit tem uma permissão de terreno explícita, valida todas as células consultadas (inclusive bloqueadores que não seriam removidos) e valida a lista ordenada antes da primeira edição. Só admite IDs simples auditados no Overworld residente; um plano forjado com obsidiana ou material desconhecido é recusado. Escrita usa o setter normal de bloco sem relight individual, preservando o diário de alterações/observadores; o recibo lista posições e blocos anteriores para a futura casca aplicar iluminação em lote, malhas, física e loot. Teste usa mundo real e duas células selecionadas, rejeita regra de terreno desativada e plano antigo/forjado, verifica o diário real e recusa replay. Não ativa IA ou efeito terminal normal, não alega loot/ordenação de callbacks Java completos.
+
+
+## Transação de loot local (sem ativação normal)
+Candidato separado, usa a mesma pré-validação de células e exige tabela
+convertida para cada bloco que seria alterado. A escolha entre rendimento
+integral e redução por potência virtual, a presença da entidade causadora e
+o fluxo de seeds são parâmetros explícitos: não presume configuração Java
+nem substitui RNG global por coordenada fixa. O motor atual ainda usa seu
+conversor/RNG próprio. Sem tabela, recusa antes de consumir seeds. Prepara
+itens persistíveis em memória e só os insere após confirmar o commit real;
+plano antigo não cria drops. Fixture de duas tabelas JSON sintéticas, com
+16 unidades, verifica contexto e conversão, não os yields originais Java.
+Não altera o comportamento legado ou ativa a frente normal.
