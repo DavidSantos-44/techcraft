@@ -11799,6 +11799,10 @@ impl App {
     ) -> bool {
         #[cfg(all(feature="qa-goat-native-ram-app",not(feature="qa-goat-native-ram-stage")))]
         if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
+        #[cfg(feature="qa-goat-repeat-app")]
+        if !self.archive_goat_repeat_stage(new_city.is_some()){
+            self.show_error("NÃO DEU PARA SALVAR","Memória da cabra fora da bancada assinada.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-goat-native-ram-stage")]
         if !self.archive_goat_ram_stage(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
@@ -12421,6 +12425,7 @@ impl App {
         let goat_room=general65_stage::prepare_open(path)?;
         #[cfg(feature="qa-goat-native-ram-stage")]
         let goat_ram_room=goat_ram_stage::prepare_open(path)?;
+        #[cfg(feature="qa-goat-repeat-app")] let goat_repeat_room=goat_repeat_stage::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12469,6 +12474,7 @@ impl App {
         if let Some(seed)=goat_room{self.bind_goat_horn_room(seed)?;}
         #[cfg(feature="qa-goat-native-ram-stage")]
         if goat_ram_room{self.bind_goat_ram_stage()?;}
+        #[cfg(feature="qa-goat-repeat-app")] if goat_repeat_room{self.bind_goat_repeat_stage()?;}
         Ok(())
     }
 
@@ -12695,6 +12701,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-goat-repeat-app")]
+                if (!loaded.world.goat_ram_memories.is_empty()||loaded.others.iter().any(|d|!d.world.goat_ram_memories.is_empty()))
+                    &&(!goat_repeat_stage::signed(path)||profile.is_some()||shulker_session.is_some()){
+                    return Err("GRM1 exige bancada assinada de ciclo de cabra.".into());
+                }
                 #[cfg(feature="qa-horse-spawn-native")]
                 let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
                 #[cfg(feature="qa-horse-life-native")]
@@ -28959,3 +28970,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-goat-native-ram-stage")] mod goat_ram_stage;
 #[cfg(feature="qa-goat-native-ram-stage")] pub use goat_ram_stage::{prepare_goat_ram_stage,goat_ram_open_proof};
+
+#[cfg(feature="qa-goat-repeat-app")] mod goat_repeat_stage;
+#[cfg(feature="qa-goat-repeat-app")] pub use goat_repeat_stage::{prepare_goat_repeat_stage,goat_repeat_stage_open_proof};

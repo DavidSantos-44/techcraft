@@ -1,0 +1,51 @@
+name: Actual goat repeated ram after native present-zero and absent cooldown
+on:
+  push:
+    branches: ['dot/qa-goat-repeat-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-goat-repeat-app'
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual source memory and existing goat stage regressions
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib goat_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/goat-repeat-core.log"
+          grep -q GOAT_RAM_MEMORY_PROFILE_OK "$RUNNER_TEMP/goat-repeat-core.log"
+          grep -q GOAT_NATIVE_APP_OK "$RUNNER_TEMP/goat-repeat-core.log"
+      - name: Actual two attacks across zero absent transient and terminal cold saves
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_goat_repeat_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_goat_repeat_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/goat-repeat-stage" | tee "$RUNNER_TEMP/goat-repeat-gen.log"
+          grep -q GOAT_REPEAT_STAGE_OK "$RUNNER_TEMP/goat-repeat-gen.log"
+          python ../qa-trabalho/integracao/goat_repeat_stage_process.py "$exe" "$RUNNER_TEMP/goat-repeat-stage" | tee "$RUNNER_TEMP/goat-repeat-open.log"
+          grep -q GOAT_REPEAT_OPEN_OK "$RUNNER_TEMP/goat-repeat-open.log"

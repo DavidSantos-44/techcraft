@@ -7,10 +7,13 @@ use crate::shell::Difficulty;
 use crate::{mobs_restantes::{goat_runup_movement::{self as prep},goat_ram_terminal::{self as ram},ram_policy,goat_ram_force},
     damage_window::DamageWindow,player_contact_damage::{self,Contact,ContactKind},
     slime_spawn::{SchedulerRandom,NaturalDraws},shield::ShieldBlock};
-enum Phase{Prep(prep::Session),Ram(ram::Ram),Cooldown(ram_policy::Delay)}
+enum Phase{Prep(prep::Session),Ram(ram::Ram),Cooldown(ram_policy::Delay),
+    #[cfg(feature="qa-goat-repeat-app")] Memory(crate::mobs_restantes::goat_ram_memory::MemoryClock)}
 #[derive(Clone,Copy,Debug)]
 pub(super) struct Hit{pub raw:f32,pub blocked:bool,pub force:f64,pub old:Vec3,pub initial:Vec3,pub tick:u64}
-pub(super) struct Session{id:u64,phase:Phase,window:DamageWindow,pub invalid:bool,pub hit:Option<Hit>,pub terminal:Option<ram::Reason>,pub cooldown:Option<u16>,pub completed:u64}
+pub(super) struct Session{id:u64,phase:Phase,window:DamageWindow,pub invalid:bool,pub hit:Option<Hit>,pub terminal:Option<ram::Reason>,pub cooldown:Option<u16>,pub completed:u64,
+    #[cfg(feature="qa-goat-repeat-app")] pub(super) repeat:bool,
+    #[cfg(feature="qa-goat-repeat-app")] pub(super) encounters:u32}
 impl App{
     // No ordinary entry point borrows the selected proof.
     #[cfg(any(test,feature="qa-goat-native-ram-stage"))]
@@ -23,7 +26,7 @@ impl App{
         let Some(p)=g.start_goat_runup(&self.world,target,clock.simulated_ticks(),|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)))else{return false;};
         g.goat_native_owned=true;
         #[cfg(feature="qa-goat-native-ram-stage")] {g.farm_kept=true;}
-        self.goat_native_session=Some(Session{id,phase:Phase::Prep(p),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:None,completed:0});true
+        self.goat_native_session=Some(Session{id,phase:Phase::Prep(p),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:None,completed:0,#[cfg(feature="qa-goat-repeat-app")] repeat:false,#[cfg(feature="qa-goat-repeat-app")] encounters:0});true
     }
     #[cfg(feature="qa-goat-native-ram-stage")]
     pub(super) fn goat_cooldown_record(&self)->Option<crate::mobs_restantes::goat_cooldown_archive::Record>{
@@ -40,7 +43,30 @@ impl App{
         let Some(g)=self.mobs.iter_mut().find(|m|m.id==r.id&&m.kind==MobKind::Goat&&m.health>0.&&m.farm_kept)else{return false;};
         let Some(delay)=r.restore(g.id,clock.simulated_ticks(),g.goat_screaming())else{return false;};
         g.goat_native_owned=true;
-        self.goat_native_session=Some(Session{id:r.id,phase:Phase::Cooldown(delay),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:Some(r.remaining),completed:0});true
+        self.goat_native_session=Some(Session{id:r.id,phase:Phase::Cooldown(delay),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:Some(r.remaining),completed:0,#[cfg(feature="qa-goat-repeat-app")] repeat:false,#[cfg(feature="qa-goat-repeat-app")] encounters:0});true
+    }
+    #[cfg(feature="qa-goat-repeat-app")]
+    pub(super) fn restore_goat_repeat(&mut self,id:u64,row:Option<crate::mobs_restantes::goat_ram_memory_archive::Record>)->bool{
+        use crate::mobs_restantes::goat_ram_memory::MemoryClock;
+        let Some(clock)=self.native_clock else{return false;};
+        let Some(g)=self.mobs.iter_mut().find(|m|m.id==id&&m.kind==MobKind::Goat&&m.health>0.&&m.farm_kept)else{return false;};
+        let m=match row{Some(r)=>r.restore(id,clock.simulated_ticks()),None=>MemoryClock::restore(clock.simulated_ticks(),None)};
+        let Some(m)=m else{return false;};g.goat_native_owned=true;
+        self.goat_native_session=Some(Session{id,phase:Phase::Memory(m),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:row.map(|r|r.remaining),completed:0,repeat:true,encounters:0});true
+    }
+    #[cfg(feature="qa-goat-repeat-app")]
+    pub(super) fn goat_repeat_record(&self)->Option<Option<crate::mobs_restantes::goat_ram_memory_archive::Record>>{
+        let s=self.goat_native_session.as_ref()?;if s.invalid||!s.repeat{return None;}
+        let t=self.native_clock?.simulated_ticks();
+        if !self.mobs.iter().any(|m|m.id==s.id&&m.kind==MobKind::Goat&&m.health>0.&&m.farm_kept&&m.goat_native_owned){return None;}
+        match &s.phase{
+            Phase::Memory(m)=>{let(last,remaining)=m.archived();if last!=t{return None;}
+                Some(remaining.map(|n|crate::mobs_restantes::goat_ram_memory_archive::Record{id:s.id,last,remaining:n}))},
+            // RAM_TARGET/run-up position is source transient, not a durable
+            // integer. A cold re-admission replans from the saved body.
+            Phase::Prep(_)|Phase::Ram(_)=>Some(None),
+            Phase::Cooldown(_)=>None,
+        }
     }
     pub(super) fn complete_goat_native_ticks(&mut self,before:u64,advanced:crate::native_world_clock::Clock){
         if self.goat_native_session.is_none(){return;}
@@ -58,6 +84,7 @@ impl App{
         }
         s.completed=s.completed.saturating_add(1);s.window.tick();
         let target=self.player.pos.block_pos();let body=self.player.aabb();
+        #[cfg(feature="qa-goat-repeat-app")] let tempted=self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_WHEAT);
         let streamer=&self.streamer;
         let active=|p:IVec3|streamer.is_active(ChunkPos::from_world(p.x,p.z));
         let Some(g)=self.mobs.iter_mut().find(|m|m.id==s.id&&m.kind==MobKind::Goat&&m.goat_native_owned&&m.health>0.)else{s.invalid=true;return;};
@@ -68,7 +95,16 @@ impl App{
                         let Some(r)=g.begin_goat_ram(p)else{s.invalid=true;return;};s.phase=Phase::Ram(r);
                     },
                     prep::Event::Approaching|prep::Event::Preparing|prep::Event::Replanned=>{},
-                    _=>{s.invalid=true;},
+                    _=>{
+                        #[cfg(feature="qa-goat-repeat-app")]
+                        if s.repeat{
+                            let at=g.pos.block_pos();let mut rng=SchedulerRandom::for_chunk(self.world.seed^s.id,tick,ChunkPos::from_world(at.x,at.z));
+                            let Some(n)=ram_policy::sample_cooldown(g.goat_screaming(),|n|rng.bounded(n))else{s.invalid=true;return;};
+                            let Some(memory)=crate::mobs_restantes::goat_ram_memory::MemoryClock::restore(tick,Some(n))else{s.invalid=true;return;};
+                            s.phase=Phase::Memory(memory);s.cooldown=Some(n);return;
+                        }
+                        s.invalid=true;
+                    },
                 }
             },
             Phase::Ram(r)=>{
@@ -100,6 +136,11 @@ impl App{
                             if self.player.on_ground{self.player.knockback.y=(initial.y*20.).max(0.);}
                             s.hit=Some(Hit{raw:raw_damage,blocked,force,old,initial,tick});
                         }
+                        #[cfg(feature="qa-goat-repeat-app")]
+                        if s.repeat{
+                            let Some(memory)=crate::mobs_restantes::goat_ram_memory::MemoryClock::restore(tick,Some(cooldown))else{s.invalid=true;return;};
+                            s.phase=Phase::Memory(memory);s.encounters=s.encounters.saturating_add(1);return;
+                        }
                         let Some(delay)=ram_policy::Delay::restore(tick,cooldown)else{s.invalid=true;return;};
                         s.phase=Phase::Cooldown(delay);
                     },
@@ -110,6 +151,27 @@ impl App{
                 if delay.tick(tick).is_none(){s.invalid=true;}
                 // One selected encounter only, leave the receipt and delay.
                 // Normal target re-admission is a separate step.
+            },
+            #[cfg(feature="qa-goat-repeat-app")]
+            Phase::Memory(memory)=>{
+                use crate::mobs_restantes::{goat_ram_memory::{Event,MemoryClock},goat_readmission::{self as readmit,Target,Identity,Memory,Border}};
+                let Some(event)=memory.tick(tick)else{s.invalid=true;return;};
+                // Erasure finishes this behavior tick; source RAM activity
+                // can begin on the next tick when the memory is absent.
+                if event!=Event::Absent{return;}
+                let from=g.pos+Vec3::new(0.,0.8,0.);let to=self.player.pos+Vec3::new(0.,0.9,0.);let delta=to-from;let dist=delta.length();
+                let visible=dist.is_finite()&&dist>0.0001&&raycast(&self.world,from,delta.normalized(),dist).is_none_or(|h|h.distance>=dist-0.001);
+                let limit=f64::from(self.world.dimension.coord_limit());
+                let mem=Memory{cooldown_absent:memory.absent(),breed_absent:g.courtship_target.is_none(),tempting_absent:!tempted,ram_target_absent:true};
+                let candidate=Target{id:Identity::Player,kind:None,feet:self.player.pos,body,alive:!self.survival.is_dead(),visible,attackable:self.survival.mode==GameMode::Survival,effective_range:16.};
+                if readmit::nearest(g.id,g.pos,mem,Border{min_x:-limit,max_x:limit,min_z:-limit,max_z:limit},&[candidate]).is_none(){return;}
+                if let Some(p)=g.start_goat_runup(&self.world,target,tick,active){
+                    s.phase=Phase::Prep(p);s.hit=None;s.terminal=None;s.cooldown=None;
+                }else{
+                    let at=g.pos.block_pos();let mut rng=SchedulerRandom::for_chunk(self.world.seed^s.id,tick,ChunkPos::from_world(at.x,at.z));
+                    let Some(n)=ram_policy::sample_cooldown(g.goat_screaming(),|n|rng.bounded(n))else{s.invalid=true;return;};
+                    let Some(m)=MemoryClock::restore(tick,Some(n))else{s.invalid=true;return;};s.phase=Phase::Memory(m);s.cooldown=Some(n);
+                }
             }
         }
     }

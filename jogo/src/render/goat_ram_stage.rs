@@ -65,6 +65,7 @@ impl App{
     }
     pub(super) fn archive_goat_ram_stage(&mut self,mixed:bool)->bool{
         let claims=!self.world.goat_cooldowns.is_empty()||self.inactive.iter().any(|d|!d.world.goat_cooldowns.is_empty());
+        #[cfg(feature="qa-goat-repeat-app")] if self.goat_native_session.as_ref().is_some_and(|s|s.repeat){return !claims;}
         if self.goat_native_session.is_none(){return !claims;}
         if mixed||self.world.dimension!=Dimension::Overworld||self.city_profile.is_some()||self.shulker_session.is_some()
             ||self.phantom_timing.is_some()||self.advancement_session.is_some()||self.inactive.iter().any(|d|!d.world.goat_cooldowns.is_empty())

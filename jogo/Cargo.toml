@@ -241,6 +241,7 @@ qa-goat-native-ram-stage = ["qa-goat-native-ram-app","qa-goat-cooldown-profile",
 qa-goat-ram-readmission = ["qa-goat-native-ram-app","qa-general66-stage"]
 qa-goat-ram-absent-memory = ["qa-goat-ram-readmission"]
 qa-goat-ram-memory-profile = ["qa-goat-ram-absent-memory","qa-goat-cooldown-profile"]
+qa-goat-repeat-app = ["qa-goat-ram-memory-profile","qa-goat-native-ram-stage"]
 qa-goat-runup-geometry = ["qa-goat-ram-timing"]
 qa-goat-runup-movement = ["qa-goat-runup-geometry"]
 qa-goat-ram-terminal = ["qa-goat-runup-movement","qa-goat-horn-atomic"]
@@ -598,3 +599,8 @@ required-features = ["main-consolidada","qa-general66-stage"]
 name = "qa_goat_native_ram_stage"
 path = "examples/qa_goat_native_ram_stage.rs"
 required-features = ["main-consolidada","qa-goat-native-ram-stage"]
+
+[[example]]
+name = "qa_goat_repeat_stage"
+path = "examples/qa_goat_repeat_stage.rs"
+required-features = ["main-consolidada","qa-goat-repeat-app"]
