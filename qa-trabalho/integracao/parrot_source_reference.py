@@ -595,3 +595,27 @@ for c,n,args in [(parrot+"$ParrotWanderGoal","getPosition",""),("net.minecraft.w
             if any(name==k for _,name,_ in fields.get(cls,[])):props[cls.rsplit(".",1)[-1]+"."+k]=field(rs,cls,k)
     print("PARROT_WANDER_BRANCH_FACT",c.rsplit(".",1)[-1],n,json.dumps(comparisons),json.dumps(props,sort_keys=True),"divisor2="+str(any(op=="iconst_2" for op,v in rs)))
 print("PARROT_WANDER_BRANCH_SOURCE_OK media=0")
+
+# Source pointer for the selected wander's no-action gate. Facts only,
+# no pathfinding or asset content.
+mob="net.minecraft.world.entity.Mob"
+stroll="net.minecraft.world.entity.ai.goal.RandomStrollGoal"
+for c,n,args in [(mob,"serverAiStep",""),(mob,"checkDespawn",""),(stroll,"canUse",""),(parrot,"registerGoals","")]:
+    if not any(k==n and a==args for k,a,_ in methods.get(c,[])):continue
+    rs=exact(c,n,lambda a:a==args);numbers=[];mapped=[]
+    for op,v in rs:
+        if op in ("bipush","sipush"):numbers.append(v.strip())
+        if op.startswith("ldc"):
+            a=re.search(r"// (?:double|float|int) (-?[0-9.]+[dfl]?)$",v.strip())
+            if a:numbers.append(a.group(1))
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(.+)$",v)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                mapped.extend(owner.rsplit(".",1)[-1]+"."+k for k,b,o in methods.get(owner,[]) if o==a.group(2) and a.group(3).startswith("("+ "".join(desc(t) for t in b.split(",") if t)+")"))
+    facts={}
+    for cls in [mob,stroll,"net.minecraft.world.entity.Entity"]:
+        for k in ("noActionTime","checkNoActionTime","tickCount","interval","forceTrigger"):
+            if any(name==k for _,name,_ in fields.get(cls,[])):facts[cls.rsplit(".",1)[-1]+"."+k]=field(rs,cls,k)
+    print("PARROT_NO_ACTION_SOURCE_FACT",c.rsplit(".",1)[-1],n,"numbers="+",".join(numbers),json.dumps(facts,sort_keys=True),"calls="+",".join(sorted(set(x for x in mapped if any(k in x.lower() for k in ["despawn","distance","action","persistent","player","goal","nextint","passenger","tick"]))))
+print("PARROT_NO_ACTION_SOURCE_OK media=0")
