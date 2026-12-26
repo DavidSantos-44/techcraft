@@ -1,7 +1,7 @@
-name: Selected skeleton trap native rider lifecycle
+name: Selected skeleton trap native cold profile
 on:
   push:
-    branches: ['dot/qa-skeleton-trap-links']
+    branches: ['dot/qa-skeleton-trap-profile']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,9 +29,18 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-links skeleton_trap::tests -- --nocapture | tee "$RUNNER_TEMP/trap.log"
+          export TECHCRAFT_STQ_WITNESS="$RUNNER_TEMP/trap.stq"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-profile skeleton_trap -- --nocapture | tee "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_CLOCK_OK "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_GROUP_OK "$RUNNER_TEMP/trap.log"
 
           grep -q SKELETON_TRAP_NATIVE_ID_OK "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_MOUNT_LINK_OK "$RUNNER_TEMP/trap.log"
+          grep -q SKELETON_TRAP_PROFILE_OK "$RUNNER_TEMP/trap.log"
+      - name: Old reader refuses actual selected archive
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_STQ_WITNESS="$RUNNER_TEMP/trap.stq"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-links skeleton_trap_old_reader_refuses_actual_positive -- --nocapture | tee "$RUNNER_TEMP/old.log"
+          grep -q SKELETON_TRAP_FEATURE_OFF_OK "$RUNNER_TEMP/old.log"

@@ -4,6 +4,7 @@
 //! including original horse. No weather scheduler, equipment enchant
 //! execution, passenger AI or save profile in this layer.
 use super::*;
+#[cfg(feature="qa-skeleton-trap-profile")] use crate::mobs::MobState;
 use crate::{equine_cargo::{Species,Variant},horse_breeding::{self as life,Archive,Record,Life,Attributes,Phenotype},mobs::{Mob,MobKind}};
 pub(crate) const EXPIRY:u32=18_000;
 pub(crate) const RIDER_Y:f32=1.31875;
@@ -69,13 +70,22 @@ impl HorseFleet{
         // raw seeds (which would alias 2 and 3, 4 and 5).
         const MAX_NATIVE:u64=u64::MAX>>1;
         let max_m=mobs.iter().filter(|m|m.id<=MAX_NATIVE).map(|m|m.id).max().unwrap_or(0);
-        let first=max_m.checked_add(1)?|1;
-        max_h.checked_add(3)?;if first.checked_add(6)?>MAX_NATIVE{return None;}
+        let last_h=max_h.checked_add(3)?;
+        let mut next=max_m.checked_add(1)?|1;
+        let mut rider_ids=[0u64;4];
+        for slot in &mut rider_ids{
+            loop{
+                if next>MAX_NATIVE{return None;}
+                let reserved=self.rows.iter().any(|h|u64::from(h.id)==next)||(next>u64::from(max_h)&&next<=u64::from(last_h));
+                if !reserved{*slot=next;next=next.checked_add(2)?;break;}
+                next=next.checked_add(2)?;
+            }
+        }
         let mut additions=Vec::with_capacity(3);let mut life_rows=Vec::with_capacity(3);let mut variants=Vec::with_capacity(3);
         let mut new_mobs=Vec::with_capacity(4);
         let mut links=[RiderLink{horse:id,skeleton:0,invulnerable_ticks:60,origin:riding};4];
         for i in 0..4usize{
-            let horse=if i==0{id}else{max_h+i as u32};let rider=first+2*i as u64;
+            let horse=if i==0{id}else{max_h+i as u32};let rider=rider_ids[i];
             if i>0{
                 let attributes=Attributes{health:15.,jump_strength:life::generate_jump(&mut unit)?,movement_speed:0.20000000298023224};
                 let row=HorseRecord{id:horse,pos,yaw:original.yaw,temper:0,tamed:true,saddled:false,health:15.,armor:None};
@@ -112,6 +122,82 @@ impl HorseFleet{
         if b.tamed||b.health<=0.||self.ridden==Some(id)||self.equine(id).is_none_or(|v|v.species()!=Species::Skeleton||v.slots().is_some()){return false}
         if self.hurt(id,100.,true).is_none(){return false}
         self.collect_equine_dead_cargo(id,reg).is_ok_and(|items|items.is_empty())
+    }
+}
+
+#[cfg(feature="qa-skeleton-trap-profile")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct ArmedRecord{pub horse:HorseId,pub elapsed:u32,pub last:u64}
+#[cfg(feature="qa-skeleton-trap-profile")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct TrapRiderRecord{
+    pub body:crate::cave_spider::Record,pub mount:Option<HorseId>,pub state:MobState,pub aggro:f32,pub shoot:f32,
+}
+#[cfg(feature="qa-skeleton-trap-profile")]
+#[derive(Clone,Debug,Default,PartialEq)]
+pub(crate) struct TrapArchive{pub armed:Vec<ArmedRecord>,pub riders:Vec<TrapRiderRecord>}
+#[cfg(feature="qa-skeleton-trap-profile")]
+impl TrapArchive{
+    pub(crate) fn is_empty(&self)->bool{self.armed.is_empty()&&self.riders.is_empty()}
+    pub(crate) fn valid(&self,bodies:&[HorseRecord],equines:&[crate::equine_cargo::Record])->bool{
+        if self.armed.len()>CAP||self.riders.len()>256
+            ||self.armed.windows(2).any(|p|p[0].horse>=p[1].horse)
+            ||self.riders.windows(2).any(|p|p[0].body.id>=p[1].body.id){return false}
+        let lookup=|id:HorseId,tamed:bool|bodies.iter().find(|b|b.id==id&&b.health>0.&&b.tamed==tamed)
+            .filter(|_|equines.iter().any(|v|v.id==id&&v.species==Species::Skeleton&&v.cargo.is_none()));
+        let mut occupied=std::collections::HashSet::new();
+        for a in &self.armed{
+            if a.horse==0||a.elapsed>EXPIRY||lookup(a.horse,false).is_none_or(|h|h.saddled)
+                ||!occupied.insert(a.horse){return false}
+        }
+        let body_rows:Vec<_>=self.riders.iter().map(|r|r.body).collect();
+        if !crate::cave_spider::valid_for(&body_rows,20.){return false}
+        for r in &self.riders{
+            if r.body.id&1!=1||r.body.id>(u64::MAX>>1)||bodies.iter().any(|h|u64::from(h.id)==r.body.id)
+                ||!r.aggro.is_finite()||r.aggro<0.||!r.shoot.is_finite()||r.shoot<0.{return false}
+            if let Some(id)=r.mount{
+                let Some(h)=lookup(id,true)else{return false};
+                let pos=h.pos+Vec3::new(0.,RIDER_Y,0.);
+                if !occupied.insert(id)||r.body.floats[..3]!=[pos.x,pos.y,pos.z]||r.body.floats[3..6]!=[0.,0.,0.]{return false}
+            }
+        }
+        true
+    }
+}
+#[cfg(feature="qa-skeleton-trap-profile")]
+impl HorseFleet{
+    pub(crate) fn skeleton_trap_archive(&self,clocks:&[TrapClock],mobs:&[Mob],reg:&ItemRegistry)->Option<TrapArchive>{
+        let mut armed=clocks.iter().filter(|c|c.armed).map(|c|ArmedRecord{horse:c.horse,elapsed:c.elapsed,last:c.last}).collect::<Vec<_>>();
+        armed.sort_unstable_by_key(|r|r.horse);
+        let mut riders=Vec::new();
+        let mut seen=std::collections::HashSet::new();
+        let mut live_links=std::collections::BTreeMap::new();
+        for m in mobs{
+            if !seen.insert(m.id){return None}
+            if !m.trap_rider{if m.trap_mount.is_some(){return None}continue;}
+            if m.kind!=MobKind::Skeleton||m.health<=0.{return None}
+            #[cfg(feature="qa-contact-hostile-archive")] if m.contact_hostile_archive_marked(){return None}
+            if let Some(id)=m.trap_mount{if live_links.insert(id,m.id).is_some(){return None}}
+            riders.push(TrapRiderRecord{body:m.registro_corpo(),mount:m.trap_mount,state:m.state,aggro:m.aggro_timer,shoot:m.shoot_cooldown});
+        }
+        if live_links!=self.trap_mounts{return None}
+        riders.sort_unstable_by_key(|r|r.body.id);
+        let a=TrapArchive{armed,riders};let v=self.equine_archive(reg).ok()?;
+        a.valid(self.records(),&v).then_some(a)
+    }
+    pub(crate) fn restore_skeleton_trap_archive(&mut self,mobs:&mut Vec<Mob>,a:&TrapArchive,reg:&ItemRegistry)->Option<Vec<TrapClock>>{
+        if !self.trap_mounts.is_empty()||mobs.iter().any(|m|m.trap_rider||m.trap_mount.is_some())||self.ridden.is_some(){return None}
+        let v=self.equine_archive(reg).ok()?;
+        if !a.valid(self.records(),&v)||a.riders.iter().any(|r|mobs.iter().any(|m|m.id==r.body.id)){return None}
+        mobs.try_reserve(a.riders.len()).ok()?;
+        let clocks=a.armed.iter().map(|a|TrapClock::cold(a.horse,a.elapsed,a.last)).collect::<Option<Vec<_>>>()?;
+        for r in &a.riders{
+            let mut m=Mob::de_registro_corpo(MobKind::Skeleton,r.body);
+            m.trap_rider=true;m.trap_mount=r.mount;m.state=r.state;m.aggro_timer=r.aggro;m.shoot_cooldown=r.shoot;
+            if let Some(id)=r.mount{self.trap_mounts.insert(id,m.id);}
+            mobs.push(m);
+        }
+        Some(clocks)
     }
 }
 #[cfg(test)]

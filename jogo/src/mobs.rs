@@ -1078,6 +1078,7 @@ impl Mob {
     #[cfg(feature="qa-slime-census-native")]
     pub(crate) fn native_census_persistence(&self)->crate::slime_population::Persistence{
         use crate::slime_population::Persistence;
+        #[cfg(feature="qa-skeleton-trap-links")] if self.trap_rider{return Persistence::Yes;}
         // Mansion materialization/restoration carries an actual validated
         // structure post; the reference explicitly makes these residents persistent.
         if self.mansion_post.is_some()&&matches!(self.kind,MobKind::Evoker|MobKind::Vindicator){return Persistence::Yes;}
@@ -2214,6 +2215,7 @@ impl Mob {
     }
     #[cfg(feature="qa-contact-hostile-archive")]
     pub(crate) fn eligible_contact_hostile_archive(&self)->bool{
+        #[cfg(feature="qa-skeleton-trap-links")] if self.trap_rider{return false}
         if !matches!(self.kind,MobKind::Zombie|MobKind::Skeleton)||self.villager.is_some()||self.eco_id.is_some()
             ||self.is_juvenile()||self.farm_kept||self.mansion_post.is_some()||self.home_center.is_some(){return false;}
         #[cfg(feature="qa-masmorra")]

@@ -79,6 +79,7 @@ mod native_motion;
 mod native_approach;
 #[cfg(feature="qa-skeleton-trap-core")] mod skeleton_trap;
 #[cfg(feature="qa-skeleton-trap-core")] pub(crate) use skeleton_trap::{TrapClock,TrapTick,PlayerObservation,TrapReceipt,RiderLink};
+#[cfg(feature="qa-skeleton-trap-profile")] pub(crate) use skeleton_trap::{TrapArchive,ArmedRecord,TrapRiderRecord};
 
 
 #[derive(Clone, Copy, Debug, PartialEq)]
