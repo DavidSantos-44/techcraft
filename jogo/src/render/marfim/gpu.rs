@@ -21,6 +21,11 @@ impl Renderer {
         format: TextureFormat,
         scene: &BindGroupLayout,
     ) -> Self {
+        Self::new_mode(device,queue,format,scene,cfg!(feature="qa-marfim-linear-palette"))
+    }
+    pub(in crate::render) fn new_mode(
+        device:&Device,queue:&Queue,format:TextureFormat,scene:&BindGroupLayout,linear_palette:bool,
+    )->Self{
         let tex = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
@@ -105,7 +110,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Marfim"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source:ShaderSource::Wgsl((if linear_palette{include_str!("skin_palette.wgsl")}else{include_str!("skin.wgsl")}).into()),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Marfim instances"),layout:Some(layout),
