@@ -1235,10 +1235,14 @@ impl Mob {
     }
 
     pub fn is_juvenile(&self) -> bool {
+        #[cfg(feature="qa-ocelot-breed-core")]
+        if self.kind==MobKind::Ocelot{return self.ocelot_reproduction.age<0;}
         self.villager_baby||matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
     }
 
     pub fn visual_scale(&self) -> f32 {
+        #[cfg(feature="qa-ocelot-breed-core")]
+        if self.kind==MobKind::Ocelot{return if self.ocelot_reproduction.age<0{0.5}else{1.};}
         if self.kind.is_slime(){return self.slime.size as f32;}
         if self.is_juvenile() {
             // Filhote de tartaruga é bem menor (0,36 x 0,12).
@@ -1439,7 +1443,8 @@ impl Mob {
     pub(crate) fn tick_selected_ocelot_ground(&mut self,w:&World,s:&mut crate::ocelot_ground::Session,tick:u64,target:Option<crate::ocelot_goal::Target>,mut active:impl FnMut(IVec3)->bool)->crate::ocelot_ground::Event{
         use crate::{ocelot_ground::{self,Event},ocelot_goal};
         if let Err(e)=s.tick_goal(self,tick,target){return e;}
-        if !ocelot_ground::ground_check(w,self.pos,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
+        let native_def=self.def();
+        if !ocelot_ground::ground_check_body(w,self.pos,native_def.half_width,native_def.height,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
         let Some(t)=target else{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;};
         let (direction,speed,out)=if s.goal.running(){
             let Some(speed)=s.goal.speed(self,t)else{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;};
@@ -1450,7 +1455,7 @@ impl Mob {
         if flat.length()<0.0001{self.vel=Vec3::ZERO;return Event::Idle;}
         let speed=10.*crate::ocelot_contract::MOVEMENT_ATTRIBUTE as f32*speed as f32*self.effects.speed_multiplier();
         let step=flat.normalized()*(speed*0.05).min(flat.length());let desired=self.pos+step;let def=self.def();
-        if !ocelot_ground::ground_check(w,desired,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
+        if !ocelot_ground::ground_check_body(w,desired,def.half_width,def.height,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
         let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,Vec3::new(step.x*20.,-0.1,step.z*20.),def.half_width,def.height,0.05,0.);
         self.pos=pos;self.vel=vel;
         if wall||(pos-desired).length()>0.02{self.vel=Vec3::ZERO;return Event::Blocked;}
@@ -8151,4 +8156,17 @@ fn ocelot_native_selected_body_real_inventory_no_cat_conversion(){
     assert_eq!(c.ocelot_held_interact(&mut inv,&reg,ctx,|_|panic!("distinct animal")),UseResult::Refused);
     assert_eq!(inv,before);
     println!("OCELOT_NATIVE_BODY_OK width_06_height_07=1 health10=1 attack3=1 actual_inventory=1 permanent_trust=1 no_cat_conversion=1 no_ordinary_spawn_save=1");
+}
+
+#[cfg(all(test,feature="qa-ocelot-breed-core"))]
+#[test]
+fn ocelot_baby_source_dimensions_follow_native_age_boundary(){
+    let mut m=Mob::new_selected_ocelot(Vec3::new(2.,220.,2.),931001).unwrap();
+    assert_eq!((m.def().half_width,m.def().height,m.visual_scale()),(0.30,0.70,1.));
+    m.ocelot_reproduction=crate::ocelot_breed::Lifecycle::baby();
+    assert!(m.is_juvenile());assert_eq!((m.def().half_width,m.def().height,m.visual_scale()),(0.15,0.35,0.5));
+    assert!((m.aabb().max.y-m.aabb().min.y-0.35).abs()<0.0001);
+    m.ocelot_reproduction.age=-1;assert!(m.ocelot_reproduction.tick());assert!(!m.is_juvenile());
+    assert_eq!((m.def().half_width,m.def().height,m.visual_scale()),(0.30,0.70,1.));
+    println!("OCELOT_BABY_DIMENSIONS_OK source_age_scale_half=1 native_aabb=1 age_boundary=1 adult_restored=1");
 }

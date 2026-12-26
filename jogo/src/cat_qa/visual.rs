@@ -182,7 +182,9 @@ pub(crate) fn ocelot_mesh(m:&crate::mobs::Mob,resident:bool)->CatMesh{
     for (i,sign) in [(5,1.),(6,-1.),(7,-1.),(8,1.)]{parts[i].pitch=gait*sign;}
     // Original tail motion. Client model animation curves not audited.
     parts[9].pitch+=0.08*(m.age*4.).sin();parts[10].pitch+=0.12*(m.age*4.-0.6).sin();
-    mesh_parts(parts,m.pos,m.yaw)
+    let mut out=mesh_parts(parts,m.pos,m.yaw);
+    let scale=m.visual_scale();if scale!=1.{for v in &mut out.vertices{v.position=m.pos+(v.position-m.pos)*scale;}}
+    out
 }
 fn mesh_parts(parts:[Part;PARTS],origin:Vec3,yaw:f32)->CatMesh{
     let mut out = CatMesh {
@@ -451,4 +453,17 @@ pub(crate) mod tests {
         std::fs::write(&path, &bytes).unwrap();
         assert!(local_tabby(&path).is_err());
     }
+}
+
+#[cfg(all(test,feature="qa-ocelot-visual",feature="qa-ocelot-breed-core"))]
+#[test]
+fn ocelot_baby_visual_half_scale_exact_uv_and_normals(){
+    use crate::mobs::Mob;
+    let mut m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();
+    let adult=ocelot_mesh(&m,true);m.ocelot_reproduction=crate::ocelot_breed::Lifecycle::baby();
+    let baby=ocelot_mesh(&m,true);assert_eq!(adult.indices,baby.indices);
+    for (a,b) in adult.vertices.iter().zip(&baby.vertices){
+        assert_eq!(a.uv,b.uv);assert_eq!(a.normal,b.normal);assert_eq!(a.position*0.5,b.position);
+    }
+    println!("OCELOT_BABY_VISUAL_OK same_uv=1 half_size=1 no_cat_alias=1");
 }
