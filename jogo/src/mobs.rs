@@ -4954,6 +4954,9 @@ fn update_mobs_full_impl(
         }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        #[cfg(feature="qa-endermite-ordinary")]
+        if mob.kind==MobKind::Endermite&&mob.endermite_lifetime.name.is_some()&&dist_player>80.{return true;}
+
         #[cfg(feature="qa-endermite-native")]
         let endermite_target=if mob.kind==MobKind::Enderman&&mob.aggro_timer<=0.{
             resident_mite.map(|(id,p)|(id,p,(p-mob.pos).length())).filter(|(_,p,d)|*d<=32.

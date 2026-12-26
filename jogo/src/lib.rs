@@ -156,6 +156,7 @@ pub mod mob_model;
 pub mod mobs;
 #[cfg(feature="qa-bat-native")] pub mod bat_native;
 #[cfg(feature="qa-endermite-native")] pub mod endermite_native;
+#[cfg(feature="qa-endermite-ordinary")] pub(crate) mod endermite_ordinary;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;

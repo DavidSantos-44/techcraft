@@ -377,6 +377,7 @@ mod tridente;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
+    #[cfg(feature="qa-endermite-ordinary")] if version==endermite_ordinary_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
@@ -1271,6 +1272,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
+    #[cfg(feature="qa-endermite-ordinary")] let out=endermite_ordinary_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3735,13 +3737,23 @@ mod common_hopper_profile;
 mod hut_cat_profile;
 #[cfg(feature="qa-native-world-clock")]
 mod native_clock_profile;
+#[cfg(feature="qa-endermite-ordinary")]
+mod endermite_ordinary_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-endermite-ordinary")]
+    if save_version_of(data)!=Some(endermite_ordinary_profile::VERSION)
+        &&(!game.world.ordinary_endermite_records().is_empty()||game.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty())){
+        return Err(SaveError::CorruptChunk); // an EMD1 body cannot be hidden inside older native wrappers
+    }
+
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-endermite-ordinary")]
+    if save_version_of(data)==Some(endermite_ordinary_profile::VERSION){return endermite_ordinary_profile::open(data);}
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
     #[cfg(feature="qa-hut-cat-native")]
@@ -6104,6 +6116,7 @@ fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-endermite-ordinary")] if save_version_of(bytes)==Some(endermite_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
@@ -9085,4 +9098,13 @@ fn recovery_native_items_old_reader_refuses_actual_drop(){
         let raw=std::fs::read(path).unwrap();
         assert!(game_from_bytes(&raw).is_err());println!("RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED");
     }
+}
+
+#[cfg(all(test,not(feature="qa-endermite-ordinary")))]
+#[test]
+fn endermite_ordinary_old_reader_refuses_actual_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_ENDERMITE_NATIVE_WITNESS")else{return;};
+    let b=std::fs::read(path).unwrap();
+    assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"EMD1")));
+    assert!(game_from_bytes(&b).is_err());println!("ENDERMITE_ORDINARY_OLD_READER_REFUSED");
 }

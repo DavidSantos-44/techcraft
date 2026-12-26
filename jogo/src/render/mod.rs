@@ -1213,7 +1213,7 @@ impl Gfx {
         let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         #[cfg(feature="qa-bat-native")] let want_bat=crate::launch_root::authenticated_bat_root().is_some();
         #[cfg(not(feature="qa-bat-native"))] let want_bat=false;
-        #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some();
+        #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some()||(cfg!(feature="qa-endermite-ordinary")&&crate::launch_root::ordinary_end_root().is_some());
         #[cfg(not(feature="qa-endermite-native"))] let want_endermite=false;
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         // The two optional fauna sheets never displace existing item,
@@ -1286,10 +1286,19 @@ impl Gfx {
         let (total_layers,endermite_tile)={
             let mut tile=None;
             if want_endermite&&total_layers+banner_layers<max_layers&&total_layers<u16::MAX.into(){
-                if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
-                    match crate::texpack::load_local_endermite_sheet(Path::new(&path)){
-                        Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
-                        Err(e)=>crate::diag::warn(&format!("Endermite QA sem folha: {e}")),
+                if crate::launch_root::authenticated_endermite_root().is_some(){
+                    if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
+                        match crate::texpack::load_local_endermite_sheet(Path::new(&path)){
+                            Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
+                            Err(e)=>crate::diag::warn(&format!("Endermite QA sem folha: {e}")),
+                        }
+                    }
+                }else{
+                    #[cfg(feature="qa-endermite-ordinary")]
+                    {
+                        let image=crate::texpack::global().and_then(|pack|crate::texpack::load_local_endermite_sheet(&pack.source_path).ok())
+                            .unwrap_or_else(crate::endermite_ordinary::fallback_sheet);
+                        tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);
                     }
                 }
             }
@@ -6780,8 +6789,10 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(feature="qa-endermite-ordinary")] let ordinary_mite=self.ordinary_endermite_scope();
+                #[cfg(all(feature="qa-endermite-native",not(feature="qa-endermite-ordinary")))] let ordinary_mite=false;
                 #[cfg(all(feature="qa-endermite-native",feature="qa-masmorra"))]
-                if !block_closer&&self.endermite_session.is_some()&&self.mobs[index].kind==MobKind::Endermite {
+                if !block_closer&&(self.endermite_session.is_some()||ordinary_mite)&&self.mobs[index].kind==MobKind::Endermite {
                     if let Some(tag)=self.held_stack().filter(|s|s.item==crate::masmorra::ETIQUETA){
                         if let Some(name)=tag.name{
                             if self.survival.mode.is_creative()||self.survival.inventory.consume_from(self.survival.inventory.selected,1){
@@ -11922,6 +11933,11 @@ impl App {
         for dim in &mut self.inactive {
             dim.world.cerco.snapshot(&dim.mobs);
         }
+        #[cfg(feature="qa-endermite-ordinary")]
+        if self.endermite_session.is_none()&&(!self.world.set_ordinary_endermite_records(&crate::endermite_ordinary::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_ordinary_endermite_records(&crate::endermite_ordinary::snapshot(&d.mobs)))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar endermites comuns. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-hut-cat-native")]
         if !self.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&self.mobs))
             ||self.inactive.iter_mut().any(|d|!d.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&d.mobs))){
@@ -12492,6 +12508,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-endermite-ordinary")]
+                if (!loaded.world.ordinary_endermite_records().is_empty()||loaded.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty()))
+                    &&(!endermite_native_app::ordinary_endermite_path(path)||loaded_endermite.is_some()){
+                    return Err("Endermites comuns exigem um mundo ordinário, distinto do EMQ1.".into());
+                }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
                     ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
@@ -12706,6 +12727,8 @@ impl App {
                         let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
                         #[cfg(feature="qa-hut-cat-native")]
                         if !crate::hut_cat_native::restore(&mut state.mobs,&state.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
+                        #[cfg(feature="qa-endermite-ordinary")]
+                        if !crate::endermite_ordinary::restore(state.world.dimension,&mut state.mobs,&state.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
                         Self::restore_leashes(&mut state.mobs,&mut state.world);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
@@ -12795,6 +12818,8 @@ impl App {
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 #[cfg(feature="qa-hut-cat-native")]
                 if !crate::hut_cat_native::restore(&mut self.mobs,&self.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
+                #[cfg(feature="qa-endermite-ordinary")]
+                if !crate::endermite_ordinary::restore(self.world.dimension,&mut self.mobs,&self.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -16856,7 +16881,12 @@ impl App {
         }
         #[cfg(feature="qa-endermite-native")]
         if mob.kind==MobKind::Endermite{
-            let Some(tile)=self.gfx.as_ref().and_then(|g|g.endermite_tile)else{return;};
+            let local=self.gfx.as_ref().and_then(|g|g.endermite_tile);
+            // Ordinary ownership was validated on load/save. Do not access
+            // the filesystem for each rendered mob when the atlas is full.
+            #[cfg(feature="qa-endermite-ordinary")] let ordinary_body=self.endermite_session.is_none();
+            #[cfg(not(feature="qa-endermite-ordinary"))] let ordinary_body=false;
+            let tile=if let Some(t)=local{t}else if ordinary_body{u32::from(crate::texture::TILE_OBSIDIAN)}else{return;};
             let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
             let light=self.light_at(mob.pos);
             for part in crate::mob_model::endermite_local_parts(mob.age){
@@ -16864,7 +16894,10 @@ impl App {
                     let n=rot(face.normal);
                     for &i in &[0usize,1,2,0,2,3]{
                         let p=mob.pos+rot(face.corners[i]);
-                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
+                        let uv=if local.is_some(){face.uvs[i]}else{[[0.,0.],[1.,0.],[1.,1.],[0.,1.]][i]};
+                        let shade=face.shade;
+                        let color=if ordinary_body&&mob.hurt_timer>0.{[shade,shade*0.35,shade*0.35,1.]}else{[shade,shade,shade,1.]};
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color,uv,tile,light});
                     }
                 }
             }
@@ -28184,6 +28217,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-bat-native")] pub use bat_native_app::bat_native_process_probe;
 #[cfg(feature="qa-endermite-native")] mod endermite_native_app;
 #[cfg(feature="qa-endermite-native")] pub use endermite_native_app::endermite_native_process_probe;
+#[cfg(feature="qa-endermite-ordinary")] pub use endermite_native_app::endermite_ordinary_process_proof;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;

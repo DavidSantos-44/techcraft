@@ -188,6 +188,7 @@ qa-chiseled-bookshelf-multi-mining = ["qa-chiseled-bookshelf-multi-app"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-bat-native = ["render"]
 qa-endermite-native = ["render","qa-masmorra"]
+qa-endermite-ordinary = ["qa-endermite-native", "qa-end-normal-world"]
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
 qa-grindstone-runtime = ["qa-grindstone-app"]

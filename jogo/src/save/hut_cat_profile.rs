@@ -64,6 +64,8 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if n>CAP*320+4||inner==VERSION||!supported_disk_version(inner){return Err(err());}
     #[cfg(feature="qa-native-world-clock")]
     if inner==native_clock_profile::VERSION{return Err(err());}
+    #[cfg(feature="qa-endermite-ordinary")]
+    if inner==endermite_ordinary_profile::VERSION{return Err(err());}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(err)?;
     let mut r=Reader{data:&bytes[start..f],at:0};let count=r.u32()?as usize;
     if count==0||count>CAP{return Err(err());}
