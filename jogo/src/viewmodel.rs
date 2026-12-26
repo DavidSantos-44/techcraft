@@ -49,6 +49,8 @@ pub enum Categoria {
 /// (material, comida, bloco fino tipo tocha/laje/planta) é plano
 /// extrudado — é o desenho do item, não um cubo esticado.
 pub fn categoria(def: &ItemDef) -> Categoria {
+    #[cfg(feature="qa-stonecutter-native")]
+    if def.id==crate::stonecutter_native::ITEM{return Categoria::Bloco;}
     if def.tool.is_some() {
         return Categoria::Ferramenta;
     }

@@ -15578,6 +15578,8 @@ impl App {
                   else { Vec3::new(-0.51, -0.55, -0.96) };
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if def.id==crate::chiseled_bookshelf_runtime::ITEM{push_exact_shelf_item(out,pos,[0.,-0.32,0.],0.24,light,u32::MAX);return;}
+        #[cfg(feature="qa-stonecutter-native")]
+        if def.id==crate::stonecutter_native::ITEM{push_native_stonecutter_item(out,&self.world.registry,crate::meshing::global_models(),pos,[0.,-0.32,0.],0.24,light);return;}
         if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
             let tile = if stack.item == crate::item::ITEM_COMPASS {
                 u32::from(crate::compass::tile(self.compass_display_frame()))
