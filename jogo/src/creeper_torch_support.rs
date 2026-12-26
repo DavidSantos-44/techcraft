@@ -71,7 +71,7 @@ fn attachment(id:BlockId)->bool{
 /// ground cell was not selected by the ray plan.
 #[cfg(feature="qa-creeper-plant-support")]
 fn observe_plant_ground(world:&World,p:IVec3,seen:&mut BTreeMap<Key,BlockId>)->Option<()>{
-    let floor=p-IVec3::new(0,1,0);
+    let floor=p+IVec3::new(0,-1,0);
     if !world.is_resident(floor){return None;}
     let id=world.get_block(floor);
     if !matches!(id,b::DIRT|b::GRASS){return None;}
@@ -451,7 +451,7 @@ fn creeper_torch_support_single_ground_plants_source_mapping_and_atomic_support(
     }
     // A neighboring plant receives a shape change even if it isn't
     // directly above the removed block. It must have observed ground.
-    let base=IVec3::new(8,247,8);let plant=IVec3::new(9,247,8);let plant_floor=plant-UP;
+    let base=IVec3::new(8,247,8);let plant=IVec3::new(9,247,8);let plant_floor=plant+IVec3::new(0,-1,0);
     world.set_block_quiet(base,b::DIRT);world.set_block_quiet(plant,b::FLOWER);world.set_block_quiet(plant_floor,b::STONE);
     let plan=select::select(Power::Ordinary,[8.5,247.5,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
     let _=world.drenar_mudancas();
