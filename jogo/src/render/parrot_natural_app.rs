@@ -86,8 +86,8 @@ pub fn parrot_natural_process_proof()->Result<(),String>{
     let cp=(-64..=64).find_map(|z|(-64..=64).find_map(|x|{let p=ChunkPos::new(x,z);let(bx,bz)=p.origin();
         (biome::biome_at(SEED,bx+8,bz+8)==Biome::Jungle).then_some(p)})).ok_or("Jungle absent")?;
     let(x,z)=cp.origin();a.world.generate_area(cp,3);
-    let y=a.world.surface_height(x+8,z+8)+1;
-    a.player=Player::new(Vec3::new(x as f32+8.5,y as f32,z as f32+8.5));a.player.on_ground=true;
+    let y=a.world.surface_height(x+40,z+8)+1;
+    a.player=Player::new(Vec3::new(x as f32+40.5,y as f32,z as f32+8.5));a.player.on_ground=true;
     a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.eco=None;a.eco_texto=None;
     a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,3);
     // Fresh fixture before any completed tick. No native parrot body is
