@@ -73,6 +73,13 @@ impl Collection{
         let Some(row)=self.rows.iter_mut().find(|r|**r==token.row)else{return false;};
         *row=next;true
     }
+    /// Revalidate geometry and complete target identity before the App
+    /// changes a hanging entity. Other receipts from the same tick may
+    /// already have removed/reindexed a target or emptied its contents.
+    pub fn hanging_current(&self,world:&World,mobs:&[Mob],token:HangingToken)->bool{
+        self.rows.iter().any(|r|*r==token.row)
+            &&matches!(pearl_kinematics::resident_contact(world,token.row.flight,mobs),SegmentContact::Hanging(t) if t==token.target)
+    }
     /// Hanging effects are a separate App transaction. Once the target
     /// effect is confirmed, return the terminal receipt and consume once.
     pub fn resolve_hanging(&mut self,token:HangingToken,confirmed:bool)->Option<ImpactReceipt>{
@@ -144,7 +151,9 @@ fn pearl_ordinary_hanging_requires_committed_effect_once(){
     let mut c=Collection::default();assert!(c.insert(Dimension::Overworld,row));let mut out=Vec::new();
     c.step(&world,&[],true,true,&mut out);let [Notice::Hanging(token)]=out.as_slice()else{panic!("actual frame contact")};let token=*token;
     assert_eq!(token.target,HangingTarget::Frame(frame));assert_eq!(c.rows(),&[row]);
+    assert!(c.hanging_current(&world,&[],token));
     assert!(c.resolve_hanging(token,false).is_none());assert_eq!(c.rows(),&[row]);
+    assert!(world.attack_item_frame(frame).is_some());assert!(!c.hanging_current(&world,&[],token));
     let r=c.resolve_hanging(token,true).unwrap();assert_eq!(r.kind,TerminalKind::Hanging(HangingTarget::Frame(frame)));
     assert!(c.resolve_hanging(token,true).is_none());assert!(c.rows().is_empty());
     println!("PEARL_ORDINARY_HANGING_RECEIPT_OK real_contact=1 uncommitted_retained=1 confirmed_once=1");

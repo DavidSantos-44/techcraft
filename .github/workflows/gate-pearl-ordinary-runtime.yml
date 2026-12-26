@@ -1,7 +1,7 @@
 name: Ordinary pearl precise App carrier and persisted receipts
 on:
   push:
-    branches: ['dot/qa-pearl-ordinary-runtime']
+    branches: ['dot/qa-pearl-ordinary-runtime', 'dot/qa-pearl-ordinary-hanging']
   workflow_dispatch:
 permissions:
   contents: read

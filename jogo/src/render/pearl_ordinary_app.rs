@@ -92,6 +92,7 @@ impl App{
                 self.native_pearl.previous.extend(state.flights.rows().iter().map(|r|(r.id,r.flight.position)));
                 let mut notices=Vec::new();state.flights.step(&self.world,&self.mobs,!self.survival.is_dead(),true,&mut notices);
                 for n in notices{
+                    if self.survival.is_dead(){break;}
                     match n{
                         Notice::Terminal(r)=>self.ordinary_pearl_impact(r),
                         Notice::Gateway(token)=>{
@@ -106,9 +107,25 @@ impl App{
                             let dest=self.legacy_gateway_arrival(token.block);
                             if let Some(p)=dest{if state.flights.resolve_gateway(self.world.dimension,token,v64(p)){self.endgame.gateway_cooldown=2.;self.native_pearl.previous.clear();}}
                         }
-                        // Hanging target effects require independent
-                        // proof; explicit pending is safer than replay.
-                        Notice::Hanging(_)|Notice::Discarded(_)=>{}
+                        Notice::Hanging(token)=>{
+                            // Java 1.21.1 pearl is a zero-damage thrown
+                            // source: occupied ordinary frame ejects only
+                            // content; empty frame/painting breaks. Verify
+                            // actual current contact immediately before
+                            // mutation, retain if prior effects changed it.
+                            if !state.flights.hanging_current(&self.world,&self.mobs,token){continue;}
+                            let creative=self.survival.mode.is_creative();
+                            let committed=match token.target{
+                                crate::painting::HangingTarget::Frame(f)=>self.strike_item_frame(f,creative),
+                                crate::painting::HangingTarget::Painting(i)=>{
+                                    if let Some(p)=self.world.paintings().get(i).cloned(){
+                                        if self.world.remove_painting(&p).is_some(){if !creative{self.drop_painting(&p);}true}else{false}
+                                    }else{false}
+                                }
+                            };
+                            if let Some(r)=state.flights.resolve_hanging(token,committed){self.ordinary_pearl_impact(r);}
+                        }
+                        Notice::Discarded(_)=>{}
                     }
                 }
                 if self.survival.is_dead(){state.flights.discard_all();self.native_pearl.previous.clear();}
@@ -215,6 +232,52 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
     assert_eq!(a.world.native_pearl_archive().unwrap().flights.rows()[0].id,2);
     a.ordinary_pearl_owner_dead();assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
     assert_eq!(a.world.native_pearl_archive().unwrap().flights.highwater(),2);
+    // Distinct real input/contact proof for Java 1.21.1 hanging sources.
+    // Prior body already persisted in its own proof; clear fixture-only
+    // roaming bodies before the intentional target in each next throw.
+    use crate::{item_frame::ItemFrame,painting::{Painting,Variant},item::{ITEM_IRON_INGOT,ITEM_ITEM_FRAME,ITEM_PAINTING}};
+    let wall_frame=IVec3::new(7,251,2);let normal=IVec3::new(-1,0,0);
+    let frame=ItemFrame::placed(wall_frame,normal).unwrap();
+    a.mobs.clear();a.drops.clear();a.survival.mode=GameMode::Survival;a.survival.health=20.;
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_ENDER_PEARL,5));
+    assert!(a.world.place_item_frame(frame));assert!(a.world.insert_frame_item(frame,ItemStack::new(&a.items,ITEM_IRON_INGOT,1),&a.items));
+    fn fire(a:&mut App,feet:Vec3){
+        use crate::pearl_kinematics::{self,SegmentContact};
+        // Wait through the real cooldown; no direct reset.
+        for _ in 0..20{if a.native_pearl.cooldown.ready(){break;}a.tick_projectiles(0.05,false);}
+        assert!(a.native_pearl.cooldown.ready());
+        a.mobs.clear();a.player=Player::new(feet);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.on_ground=true;
+        a.use_right(true);let mut hanging=false;
+        for _ in 0..12{
+            let Some(row)=a.world.native_pearl_archive().unwrap().flights.rows().first()else{break;};
+            hanging|=matches!(pearl_kinematics::resident_contact(&a.world,row.flight,&a.mobs),SegmentContact::Hanging(_));
+            a.tick_projectiles(0.05,false);
+        }
+        assert!(hanging,"actual hanging contact, not wall");
+        assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+    }
+    let count_drop=|a:&App,id|a.drops.iter().filter(|d|d.stack.item==id).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    fire(&mut a,feet);assert_eq!(a.world.item_frames(),&[frame]);assert_eq!(count_drop(&a,ITEM_IRON_INGOT),1);
+    assert_eq!(count_drop(&a,ITEM_ITEM_FRAME),0);assert_eq!(a.survival.health,15.);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.world.item_frames(),&[frame]);assert_eq!(count_drop(&a,ITEM_IRON_INGOT),1);
+    fire(&mut a,feet);assert!(a.world.item_frames().is_empty());assert_eq!(count_drop(&a,ITEM_ITEM_FRAME),1);assert_eq!(a.survival.health,10.);
+    let painting=Painting::new(wall_frame,normal,&Variant{id:"aztec".into(),width:1,height:1}).unwrap();
+    assert!(a.world.place_painting(painting));fire(&mut a,feet);
+    assert!(a.world.paintings().is_empty());assert_eq!(count_drop(&a,ITEM_PAINTING),1);assert_eq!(a.survival.health,5.);
+    assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+    // Creative causing player suppresses an ordinary content drop while
+    // still emptying the frame; existing unique hive payload exception is
+    // retained to avoid losing its only owner in TechCraft.
+    a.survival.mode=GameMode::Creative;
+    assert!(a.world.place_item_frame(frame));assert!(a.world.insert_frame_item(frame,ItemStack::new(&a.items,ITEM_IRON_INGOT,1),&a.items));
+    fire(&mut a,feet);assert_eq!(a.world.item_frames(),&[frame]);assert_eq!(count_drop(&a,ITEM_IRON_INGOT),1);
+    assert_eq!(a.survival.health,5.);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.world.item_frames(),&[frame]);assert!(a.world.paintings().is_empty());
+    assert_eq!(count_drop(&a,ITEM_IRON_INGOT),1);assert_eq!(count_drop(&a,ITEM_ITEM_FRAME),1);assert_eq!(count_drop(&a,ITEM_PAINTING),1);
+    let p=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,p);assert_eq!(a.survival.health,5.);
+    println!("PEARL_ORDINARY_HANGING_APP_OK occupied=1 empty=1 painting=1 creative=1 cold_reopens=2 exact_drops=3 terminal_once=1");
     if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_PEARL_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
     println!("PEARL_ORDINARY_APP_OK ordinary=1 debit=1 cooldown20=1 split=1 sprite=12 interpolation=1 cold_reopens=2 terminal=1 fall_raw5=1 endermite_preteleport=1 persisted=1 no_replay=1 creative=1 death_discard=1 watermark=2");
     Ok(())

@@ -17,3 +17,25 @@ destino confirmado mantém a fila. A API de gateway e contato especial deve
 ser testada em conjunto antes de promover. A feature NÃO está em main-consolidada.
 
 Nenhum asset distribuído. Não há alteração no caminho normal feature-off.
+
+
+## Contatos com moldura e pintura
+Auditoria factual do servidor Java 1.21.1 verificado SHA-1
+59353fb40c36d304f2035d51e7d6e6baa98dc05c, mappings
+03f8985492bda0afc0898465341eb0acef35f570, servidor e jar interno sem áudio,
+arquivos temporários removidos. A pérola usa fonte arremessada com zero
+de dano, ignorando o retorno de hurt; na moldura comum não fixa e não
+invulnerável, contato não explosivo com conteúdo ejeta só o conteúdo.
+Moldura vazia e pintura seguem o dano de entidades presas ao bloco,
+que remove a entidade sem depender do valor de dano. Criativo suprime
+drop comum; no Java também existem fixed, drop chance e doEntityDrops,
+ainda sem adaptação completa no TechCraft. A proteção de colônia única
+do inventário existente não foi removida.
+
+Port usa transação real de moldura/pintura, revalida contato atual e
+recibo antes de mudar alvo, conserva o voo quando outra mudança invalidou
+o token. Não há afirmação de paridade para alvos não representados no
+carrier, quadros fixed/NBT, dano zero a outros mobs, ou limitação de
+tickets entre dimensões. Novo processo verifica contato real na
+moldura ocupada/vazia e pintura, três drops exatos e criativo sem
+drop adicional, save/reopen. Feature opt-in permanece.
