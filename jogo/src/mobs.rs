@@ -2021,6 +2021,8 @@ impl Mob {
 
     /// Recebe dano com knockback na direção dada. Devolve true se morreu.
     pub fn hurt(&mut self, damage: f32, knockback_dir: Vec3) -> bool {
+        #[cfg(feature="qa-armadillo-source-shell")]
+        let damage=crate::armadillo::source_shell_raw(self,damage);
         if damage <= 0.0 || self.health <= 0.0 {
             return false;
         }

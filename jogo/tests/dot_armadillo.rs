@@ -134,3 +134,37 @@ fn armadillo_undead_families_and_roll_eligibility(){
     armadillo::update_threats(&mut unmarked,&world,p,false,0.05);assert!(unmarked[0].armadillo_rolled());
     println!("ARMADILLO_THREAT_CONTRACT_OK represented_undead=10 non_undead=5 clear_ticks=80 lead_refused=1 flee_refused=1 air_refused=1 water_refused=1 cold_codec_same=1 ordinary_unchanged=1 cold_marker_clear=1");
 }
+
+#[cfg(feature="qa-armadillo-source-shell")]
+#[test]
+fn armadillo_source_shell_actual_hurt_differential(){
+    use jogo_voxel::{mobs::{Mob,MobKind},math::IVec3,block::GRASS};
+    let mut w=World::new(120);
+    for x in 4..=12{for z in 4..=12{w.set_block_quiet(IVec3::new(x,149,z),GRASS);for y in 150..154{w.set_block_quiet(IVec3::new(x,y,z),jogo_voxel::block::AIR);}}}
+    let p=Vec3::new(8.5,150.,8.5);
+    let fresh=|selected:bool|{
+        let mut m=Mob::new(MobKind::Armadillo,p,901);
+        if selected{assert!(m.select_armadillo_source_threat_qa());}
+        m
+    };
+    for raw in [0.25,0.5,1.,1.5,2.,5.,9.]{
+        let mut rows=vec![fresh(true),fresh(false)];
+        armadillo::update_threats(&mut rows,&w,p,true,0.05);
+        assert!(rows.iter().all(Mob::armadillo_rolled));
+        let hp=rows[0].health;
+        assert!(!rows[0].hurt(raw,Vec3::ZERO));assert!(!rows[1].hurt(raw,Vec3::ZERO));
+        assert_eq!(rows[0].health.to_bits(),(hp-((raw-1.)/2.).max(0.)).to_bits());
+        assert_eq!(rows[1].health.to_bits(),(hp-raw).to_bits());
+        // Unrolled selected body does not receive the shell adjustment.
+        let mut open=fresh(true);assert!(!open.armadillo_rolled());assert!(!open.hurt(raw,Vec3::ZERO));
+        assert_eq!(open.health.to_bits(),rows[1].health.to_bits());
+    }
+    let mut rows=vec![fresh(true)];armadillo::update_threats(&mut rows,&w,p,true,0.05);
+    let hp=rows[0].health;rows[0].hurt(5.,Vec3::ZERO);
+    assert_eq!(rows[0].health,hp-2.);
+    let archived=armadillo::snapshot(&rows,0);let bytes=armadillo::encode(&archived).unwrap();
+    let mut cold=vec![];assert!(armadillo::restore(&mut cold,&armadillo::decode(&bytes).unwrap(),0));
+    assert!(!cold[0].armadillo_source_threat_selected());
+    assert_eq!(armadillo::snapshot(&cold,0),archived);
+    println!("ARMADILLO_SOURCE_SHELL_OK raw_cases=7 actual_hurt=1 weak_no_hp_loss=1 open_unchanged=1 ordinary_unchanged=1 cold_marker_clear=1");
+}
