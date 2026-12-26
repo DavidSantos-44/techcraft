@@ -196,3 +196,12 @@ for c,n,args in [("net.minecraft.world.entity.ai.goal.Goal","reducedTickDelay","
             comparisons.append((number,op,rs[i+1][0]))
     print("OCELOT_GOAL_BOUNDARY_FACT",c.rsplit(".",1)[-1],n,json.dumps(comparisons),json.dumps(facts,sort_keys=True))
 print("OCELOT_GOAL_BOUNDARY_SOURCE_OK no_media=1")
+
+goal="net.minecraft.world.entity.ai.goal.Goal";mob="net.minecraft.world.entity.Mob";selector="net.minecraft.world.entity.ai.goal.GoalSelector"
+for c,n,args in [(goal,"reducedTickDelay","int"),(mob,"serverAiStep",""),(selector,"tick",""),(selector,"tickRunningGoals","boolean")]:
+    if not any(k==n and a==args for k,a,_ in methods.get(c,[])):continue
+    rs=exact(c,n,args);facts=member_fact(rs,c)
+    constants=[op for op,v in rs if op.startswith("iconst_")]
+    ops=sorted(set(op for op,v in rs if op in ("irem","iadd","isub","idiv","if_icmple","if_icmpgt","ifeq","ifne")))
+    print("OCELOT_GOAL_EVALUATION_CADENCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(constants),json.dumps(ops),json.dumps({k:[x for x in v if any(t in x.lower() for t in ["tick","goal","id","ceil","running","control","selector"])] for k,v in facts.items()},sort_keys=True))
+print("OCELOT_GOAL_EVALUATION_CADENCE_OK no_media=1")
