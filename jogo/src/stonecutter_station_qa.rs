@@ -216,7 +216,8 @@ pub fn room_player(p:Vec3)->bool{p.x.is_finite()&&p.y.is_finite()&&p.z.is_finite
 fn stonecutter_atlas_after_exact_species_caps(){
     assert_eq!(TILES.map(|(id,_)|id),[START,START+1,START+2,START+3]);
     assert_eq!(u32::from(START),crate::texture::ATLAS_LAYERS);
-    assert_eq!(START,crate::texture::TILE_PORTA_FERRO_TOPO+1);
-    if cfg!(feature="qa-local-log-ends"){assert_eq!(crate::texture::TILE_JUNGLE_LOG_TOP,START-4);assert_eq!(crate::texture::TILE_ACACIA_LOG_TOP,START-3);}
+    let ordinary_extra=crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA;
+    assert_eq!(START,crate::texture::TILE_PORTA_FERRO_TOPO+1+ordinary_extra as u16);
+    if cfg!(feature="qa-local-log-ends"){assert_eq!(crate::texture::TILE_JUNGLE_LOG_TOP,START-4-ordinary_extra as u16);assert_eq!(crate::texture::TILE_ACACIA_LOG_TOP,START-3-ordinary_extra as u16);}
     println!("STONECUTTER_CAP_ANCHOR_OK caps={} start={} base={}",crate::texture::SPECIES_LOG_END_LAYERS,START,crate::texture::ATLAS_LAYERS);
 }

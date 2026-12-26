@@ -2031,6 +2031,8 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
 
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if id.0>=4190&&id.0<=4193{return false;}
+    #[cfg(feature="qa-stonecutter-native")]
+    if id.0>=4194&&id.0<=4197{return false;}
     #[cfg(feature="qa-camaras")]
     if crate::camara_desafio::folha(id).is_some() { return false; }
     !matches!(
