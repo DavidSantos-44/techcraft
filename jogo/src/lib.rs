@@ -409,6 +409,7 @@ pub mod slime_spawn;
 #[cfg(feature="qa-creeper-finalize-native")] mod creeper_finalize;
 #[cfg(feature="qa-creeper-archive-native")] mod creeper_native_archive;
 #[cfg(feature="qa-creeper-fuse-core")] mod creeper_fuse_native;
+#[cfg(feature="qa-creeper-ignite-held")] mod creeper_ignite_held;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
