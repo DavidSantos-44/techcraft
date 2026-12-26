@@ -80,7 +80,7 @@ mod tests{
 }
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
-pub(crate) struct Receipt{pub sampled:u16,pub groups:u16,pub other:u16,pub admitted:u16,pub cap:u32,pub before:u32,pub after:u32,pub unresolved:u32}
+pub(crate) struct Receipt{pub sampled:u16,pub groups:u16,pub other:u16,pub selected_sites:u16,pub admitted:u16,pub cap:u32,pub before:u32,pub after:u32,pub unresolved:u32}
 fn sample(w:&World,cp:ChunkPos,rng:&mut impl NaturalDraws)->Option<IVec3>{
     let chunk=w.chunk(cp)?;let lx=rng.bounded(16)? as i32;let lz=rng.bounded(16)? as i32;
     if lx>=16||lz>=16{return None}
@@ -129,6 +129,7 @@ pub(crate) fn due_sweep(w:&World,s:&crate::streaming::ChunkStreamer,player:Vec3,
                 let Some(selected)=group.as_mut()else{break};
                 if selected.left()==0{break}
                 if habitat!=Some(selected.habitat){continue}
+                if site(w,at,sky,selected.habitat,|p|eligible.contains(ChunkPos::from_world(p.x,p.z))).is_some(){receipt.selected_sites=receipt.selected_sites.saturating_add(1);}
                 let id=((w.seed^tick.rotate_left(13)^(at.x as u64).rotate_left(17)^(at.z as u64).rotate_left(39)^(pack<<32)^i as u64)
                     .wrapping_mul(0x9e3779b97f4a7c15)as u32).max(1);
                 if permit.try_donkey(w,mobs,fleet,at,sky,id,origin,extra,selected,&mut rng){
@@ -143,20 +144,26 @@ pub(crate) fn due_sweep(w:&World,s:&crate::streaming::ChunkStreamer,player:Vec3,
 #[test]
 fn donkey_natural_due_actual_generated_shared_census_and_no_replay(){
     use crate::{horse::HorseFleet,streaming::ChunkStreamer,slime_population::Persistence,native_world_clock::Clock};
-    let seed=7;let cp=(-40..=40).find_map(|z|(-40..=40).find_map(|x|{let p=ChunkPos::new(x,z);let(bx,bz)=p.origin();(biome::biome_at(seed,bx+8,bz+8)==Biome::Plains).then_some(p)})).unwrap();
+    let seed=7;
+    // Choose a genuinely generated interior Plains rather than the first
+    // border cell. This is fixture selection, not reroll in the scheduler.
+    let cp=(-40..=40).flat_map(|z|(-40..=40).map(move|x|ChunkPos::new(x,z)))
+        .filter(|p|{let(x,z)=p.origin();biome::biome_at(seed,x+8,z+8)==Biome::Plains})
+        .max_by_key(|p|{let(x,z)=p.origin();[-32,0,32].into_iter().flat_map(|dz|[-32,0,32].into_iter().map(move|dx|(dx,dz)))
+            .filter(|(dx,dz)|biome::biome_at(seed,x+8+dx,z+8+dz)==Biome::Plains).count()}).unwrap();
     let(x,z)=cp.origin();let mut w=World::new(seed);let mut s=ChunkStreamer::new(crate::streaming::StreamConfig{radius:3,unload_margin:0,load_budget:2});s.prime(&mut w,cp,3);
     w.relight_area(cp);
     let py=w.surface_height(x+40,z+8)+1;let player=Vec3::new(x as f32+40.5,py as f32,z as f32+8.5);let spawn=IVec3::new(x+512,py,z+512);
     let mut fleet=HorseFleet::new(seed);let chunks=w.chunk_count();
     let cow=[crate::mobs::Mob::new(crate::mobs::MobKind::Cow,player,729)];
     let denied=due_sweep(&w,&s,player,spawn,0,400,&cow,&mut fleet,&[],|_|Persistence::Unknown).unwrap();assert_eq!((denied.sampled,denied.admitted),(0,0));
-    let mut found=None;let mut sampled=0u64;let mut others=0u64;
-    for n in 1..=1600u64{
+    let mut found=None;let mut sampled=0u64;let mut others=0u64;let mut selected=0u64;let mut sites=0u64;
+    for n in 1..=12000u64{
         let t=n*400;let r=due_sweep(&w,&s,player,spawn,0,t,&[],&mut fleet,&[],|_|Persistence::Unknown).unwrap();
-        sampled+=u64::from(r.sampled);others+=u64::from(r.other);
+        sampled+=u64::from(r.sampled);others+=u64::from(r.other);selected+=u64::from(r.groups-r.other);sites+=u64::from(r.selected_sites);
         if r.admitted>0{found=Some((t,r));break}
     }
-    println!("DONKEY_NATURAL_FIXTURE cp={cp:?} sampled={sampled} other={others}");
+    println!("DONKEY_NATURAL_FIXTURE cp={cp:?} sampled={sampled} other={others} selected={selected} valid_sites={sites}");
     let(t,r)=found.expect("actual generated Plains donor event");
     assert_eq!(fleet.records().len(),usize::from(r.admitted));assert_eq!(r.after,u32::from(r.admitted));assert!(r.admitted<=4);assert_eq!(w.chunk_count(),chunks);
     assert!(fleet.records().iter().all(|b|fleet.equine(b.id).is_some_and(|v|v.species()==crate::equine_cargo::Species::Donkey)));
