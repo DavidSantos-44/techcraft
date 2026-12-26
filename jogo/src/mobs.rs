@@ -845,6 +845,9 @@ pub enum MobState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    // Positive admission witness only. A generic constructor or cold
+    // archive restoration must not manufacture a persistence decision.
+    #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     // Explicit transient origin only while a GQA1 body is borrowed by the
     // existing App mob step; never inferred from ID or sent to DVXL.
@@ -1020,8 +1023,27 @@ pub struct Mob {
 }
 
 impl Mob {
+    #[cfg(feature="qa-slime-census-native")]
+    pub(crate) fn positive_ordinary_spawn(&mut self){
+        use MobKind::*;
+        if matches!(self.kind,Zombie|Spider|Skeleton|Creeper|Enderman|Slime){
+            self.ordinary_spawn_kind=Some(self.kind);
+        }
+    }
+    #[cfg(feature="qa-slime-census-native")]
+    pub(crate) fn native_census_persistence(&self)->crate::slime_population::Persistence{
+        use crate::slime_population::Persistence;
+        // Mansion materialization/restoration carries an actual validated
+        // structure post; the reference explicitly makes these residents persistent.
+        if self.mansion_post.is_some()&&matches!(self.kind,MobKind::Evoker|MobKind::Vindicator){return Persistence::Yes;}
+        // Refuse a changed kind, retained farm or special origin rather
+        // than guessing from a generic ID or location.
+        #[cfg(feature="qa-masmorra")] if self.de_gerador{return Persistence::Unknown;}
+        if self.ordinary_spawn_kind==Some(self.kind)&&!self.farm_kept&&self.eco_id.is_none(){Persistence::No}else{Persistence::Unknown}
+    }
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
+            #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
             #[cfg(feature="qa-golem-created-live")]
@@ -7288,11 +7310,10 @@ impl Spawner {
             // biomas ainda não existem no gerador; não converta Skeleton
             // em outro mob nem gaste um roll extra no spawner comum.
             let seed = self.next_rand();
-            return Some(Mob::new(
-                kind,
-                Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5),
-                seed,
-            ));
+            let mob=Mob::new(kind,Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5),seed);
+            #[cfg(feature="qa-slime-census-native")]
+            let mob={let mut mob=mob;if want_hostile{mob.positive_ordinary_spawn();}mob};
+            return Some(mob);
         }
         None
     }

@@ -66,6 +66,8 @@ impl Permit<'_>{
         let (route,mob)=slime_spawn::try_site_geometry(world,mobs,input)?;
         if mobs.iter().any(|m|m.id==mob.id){return None;}
         let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
+        #[cfg(feature="qa-slime-census-native")]
+        let mob={let mut mob=mob;mob.positive_ordinary_spawn();mob};
         mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
     }
 }
@@ -122,6 +124,8 @@ fn slime_population_real_world_group_receipts(){
         assert!(permit.try_spawn(&w,&mut mobs,i).is_none());
     }
     assert_eq!(mobs.len(),2);assert!(mobs.iter().all(|m|m.kind==MobKind::Slime&&m.slime_size()==Some(1)));
+    #[cfg(feature="qa-slime-census-native")]
+    assert!(mobs.iter().all(|m|m.native_census_persistence()==Persistence::No));
     assert_eq!(budget.counts(),(2,2));assert!(budget.begin(cp,2).is_none());
     assert_eq!(w.chunk_count(),6);
     println!("SLIME_POPULATION_GROUP_OK resident=6 eligible=5 cap=1 group=2 received=2 rejected_water=1 rejected_collision=1 subsequent_group_refused=1 no_new_chunks=1 normal_disabled=1");
@@ -176,6 +180,13 @@ pub fn engine_mob_counts(world:&World,streamer:&crate::streaming::ChunkStreamer,
         if eligible.contains(chunk){result.local=result.local.checked_add(1)?;}
     }
     Some(result)
+}
+
+/// Actual positive-source census of the Mob carrier only. Returns None
+/// for unsupported live monsters, not an artificially lowered count.
+#[cfg(feature="qa-slime-census-native")]
+pub fn native_mob_counts(world:&World,streamer:&crate::streaming::ChunkStreamer,eligible:&Eligibility,mobs:&[Mob])->Option<Counts>{
+    engine_mob_counts(world,streamer,eligible,mobs,Mob::native_census_persistence)
 }
 
 /// Ordinary complete-history candidate. Uses the existing Java occupation
@@ -273,4 +284,45 @@ fn slime_population_engine_active_census_and_occupation(){
     assert!(!t.completed(&world,&streamer,p,clock));assert_eq!(t.records(),records);
     assert_eq!(world.chunk_count(),12);
     println!("SLIME_ENGINE_CENSUS_OK resident=12 active=11 eligible=10 global=3 local=2 neutral_monster=2 persistent_excluded=1 cached_excluded=1 unknown_refused=1 occupation=9 edge_strict=1 gap_refused=1 no_load=1 no_scheduler=1");
+}
+
+#[cfg(all(test,feature="qa-slime-census-native"))]
+#[test]
+fn slime_native_positive_source_real_spawner(){
+    use crate::{block::STONE,chunk::Chunk,math::Vec3,mobs::{MobKind,Spawner},streaming::{ChunkStreamer,StreamConfig}};
+    let mut world=World::new(77);let center=ChunkPos::new(0,0);
+    // Real resident flat floor for every possible legacy 18..36 ring draw.
+    for z in -3..=3{for x in -3..=3{
+        let cp=ChunkPos::new(x,z);let mut chunk=Chunk::new(cp);
+        for zz in 0..16{for xx in 0..16{chunk.set(xx,100,zz,STONE);}}
+        world.insert_chunk(chunk);
+    }}
+    let mut streamer=ChunkStreamer::new(StreamConfig::default());streamer.prime(&mut world,center,3);
+    let player=Vec3::new(8.5,101.,8.5);let eligible=engine_eligible(&world,&streamer,player).unwrap();
+    assert_eq!(eligible.count(),49);
+    let mut spawner=Spawner::new(917);let mut natural=Vec::new();
+    for _ in 0..100{
+        if let Some(m)=spawner.tick_difficulty_passivos(&world,&natural,player,-1.,2.,5,false){
+            assert!(matches!(m.kind,MobKind::Zombie|MobKind::Skeleton|MobKind::Spider|MobKind::Creeper|MobKind::Enderman));
+            assert_eq!(m.native_census_persistence(),Persistence::No);natural.push(m);
+        }
+        if natural.len()==5{break;}
+    }
+    assert_eq!(natural.len(),5);
+    assert_eq!(native_mob_counts(&world,&streamer,&eligible,&natural),Some(Counts{global:5,local:5}));
+    let mut unrelated=Mob::new(natural[0].kind,player,987);unrelated.id=987;
+    assert_eq!(unrelated.native_census_persistence(),Persistence::Unknown);
+    natural.push(unrelated);assert!(native_mob_counts(&world,&streamer,&eligible,&natural).is_none());natural.pop();
+    // A changed carrier kind or retained state cannot inherit a false receipt.
+    let mut changed=natural[0];changed.id=989;changed.kind=MobKind::Witch;
+    natural.push(changed);assert!(native_mob_counts(&world,&streamer,&eligible,&natural).is_none());natural.pop();
+    let mut retained=natural[0];retained.id=991;retained.farm_kept=true;
+    natural.push(retained);assert!(native_mob_counts(&world,&streamer,&eligible,&natural).is_none());natural.pop();
+    // Inactive unknown body does not corrupt the active census.
+    let cache=ChunkPos::new(7,7);world.insert_chunk(Chunk::new(cache));unrelated.pos=Vec3::new(120.,101.,120.);
+    natural.push(unrelated);assert_eq!(native_mob_counts(&world,&streamer,&eligible,&natural),Some(Counts{global:5,local:5}));
+    // Mansion post is positively attached by its actual restore path, not an ID rule;
+    // verify the persistence classification separately, without a fake active post.
+    assert_eq!(Mob::new(MobKind::Vindicator,player,997).native_census_persistence(),Persistence::Unknown);
+    println!("SLIME_NATIVE_PROVENANCE_OK actual_natural=5 unknown_refused=1 changed_refused=1 farm_refused=1 cached_refused=1 no_external_claim=1");
 }
