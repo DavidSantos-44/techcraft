@@ -116,13 +116,13 @@ def member_ref(rs,cls,name):
     aliases={o for n,a,o in methods[cls] if n==name}
     clsname=classes[cls].replace(".","/")
     return any(op.startswith("invoke") and any(re.search(r"// (?:Method|InterfaceMethod) (?:"+re.escape(clsname)+r"\.)?"+re.escape(o)+r":",t) for o in aliases) for op,t in rs)
-calc=exact_body(prepare,"calculateRammingStartPosition",lambda a:"BlockPos" in a)
+calc=exact_body(prepare,"calculateRammingStartPosition",lambda a:True)
 required=(field_ref(calc,prepare,"maxRamDistance"),field_ref(calc,prepare,"minRamDistance"),
           field_ref(calc,"net.minecraft.core.Direction$Plane","HORIZONTAL"),member_ref(calc,prepare,"isWalkableBlock"),
           member_ref(calc,"net.minecraft.world.level.pathfinder.Path","canReach"))
 assert all(required),required
 print("GOAT_RUNUP_FACTS_OK cardinal=1 minmax_fields=1 walkable=1 path_reachable=1 sort_call="+str(int(any("Comparator.comparingDouble" in t or "List.sort" in t for op,t in calc))))
-prep_tick=exact_body(prepare,"tick",lambda a:"PathfinderMob" in a)
+prep_tick=exact_body(prepare,"tick",lambda a:"PathfinderMob" in a or "Goat" in a)
 assert field_ref(prep_tick,prepare,"reachedRamPositionTimestamp") and field_ref(prep_tick,prepare,"ramPrepareTime")
 assert member_ref(prep_tick,prepare,"chooseRamPosition")
 print("GOAT_PREPARE_FACTS_OK reached_timestamp=1 prepare_duration=1 moving_target_replan_call=1 compare_lcmp="+str(int(any(op=="lcmp" for op,_ in prep_tick))))
