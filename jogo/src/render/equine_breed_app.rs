@@ -93,7 +93,7 @@ pub fn equine_breed_open_proof()->Result<(),String>{
     let xp=a.survival.experience.total+a.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((2..=14).contains(&xp));
     let archive=a.horses.equine_archive(&a.items).unwrap();let life=a.horses.native_archive();assert!(a.save_game(),"{}",a.error_message);drop(a);
     let mut a=open()?;assert_eq!(a.horses.equine_archive(&a.items).unwrap(),archive);assert_eq!(a.horses.native_archive(),life);
-    for _ in 0..80{assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),8);
+    for _ in 0..80{assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),8);}
     assert_eq!(a.survival.experience.total+a.orbs.iter().map(|o|o.amount).sum::<u32>(),xp);
     println!("EQUINE_BREED_APP_OK actual_six_feeds=1 donkey_child=1 mule_child=1 sterile_pair=1 paused=1 cold_EQC1=1 no_duplicate=1 xp={xp}");Ok(())
 }
