@@ -1,5 +1,5 @@
 """Goat ram policy factual fields and provider intervals. No source code or assets."""
-import hashlib,re,subprocess,sys,zipfile
+import hashlib,json,re,subprocess,sys,zipfile
 from pathlib import Path
 inner,mapping=map(Path,sys.argv[1:3])
 raw=mapping.read_bytes()
