@@ -1,0 +1,47 @@
+name: Actual signed natural donkey due event and native cold save
+on:
+  push:
+    branches: ['dot/qa-donkey-natural-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-donkey-natural-app'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual generated natural source and cold profile
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" donkey_natural -- --nocapture
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" equine_cargo_profile_real_fleet -- --nocapture
+      - name: Exact user launcher selected stage, real due and cold
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_donkey_natural_stage
+          exe=target/debug/jogo-voxel-david; gen=target/debug/examples/qa_donkey_natural_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; gen="$gen.exe"; fi
+          "$gen" "$RUNNER_TEMP/donkey-natural" | tee "$RUNNER_TEMP/donkey-gen.log"
+          grep -q DONKEY_NATURAL_STAGE_OK "$RUNNER_TEMP/donkey-gen.log"
+          python ../qa-trabalho/integracao/donkey_natural_stage_process.py "$exe" "$RUNNER_TEMP/donkey-natural" | tee "$RUNNER_TEMP/donkey-open.log"
+          grep -q DONKEY_NATURAL_APP_OK "$RUNNER_TEMP/donkey-open.log"

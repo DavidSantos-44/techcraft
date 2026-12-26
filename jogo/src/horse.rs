@@ -740,3 +740,20 @@ impl HorseFleet{
     pub(crate) fn equine_stage_active(&self)->bool{self.equine_stage}
     pub(crate) fn has_equine_variants(&self)->bool{!self.equine_variants.is_empty()}
 }
+#[cfg(feature="qa-donkey-natural-site")]
+impl HorseFleet{
+    pub(crate) fn admit_selected_donkey(&mut self,id:HorseId,pos:Vec3,life:crate::horse_breeding::Record)->bool{
+        use crate::equine_cargo::{Species,Variant};
+        if id==0||life.id!=id||self.rows.len()>=CAP||self.rows.iter().any(|b|b.id==id)||!vehicle::finite(pos){return false}
+        let b=HorseRecord{id,pos,yaw:0.,temper:0,tamed:false,saddled:false,health:life.attributes.health as f32,armor:None};
+        if !validate_records(&[b]){return false}
+        let candidate=crate::horse_breeding::Archive{records:vec![life],phase:0.};
+        if !candidate.valid(&[b]){return false}
+        let Ok(v)=Variant::bind(&b,Species::Donkey)else{return false};
+        if self.rows.try_reserve(1).is_err(){return false}
+        let s=self.native_life.get_or_insert_with(||crate::horse_breeding::Archive{records:Vec::new(),phase:0.});
+        if s.records.try_reserve(1).is_err(){if s.records.is_empty(){self.native_life=None;}return false}
+        let Ok(index)=s.records.binary_search_by_key(&id,|r|r.id).map_or_else(Ok,|_|Err(()))else{return false};
+        self.rows.push(b);s.records.insert(index,life);self.equine_variants.insert(id,v);true
+    }
+}

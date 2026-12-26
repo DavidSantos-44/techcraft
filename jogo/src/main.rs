@@ -207,6 +207,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-parrot-natural-proof"{
         if let Err(e)=jogo_voxel::render::parrot_natural_process_proof(){eprintln!("PARROT_NATURAL_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-donkey-natural-app")]
+    if args.len()==1&&args[0]=="--techcraft-donkey-natural-proof"{
+        if let Err(e)=jogo_voxel::render::donkey_natural_open_proof(){eprintln!("DONKEY_NATURAL_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-equine-cargo-app")]
     if args.len()==1&&args[0]=="--techcraft-equine-cargo-proof"{
         if let Err(e)=jogo_voxel::render::equine_cargo_open_proof(){eprintln!("EQUINE_CARGO_REFUSED {e}");std::process::exit(1);}return;
