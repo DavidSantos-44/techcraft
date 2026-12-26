@@ -235,6 +235,7 @@ qa-general65-stage = ["qa-general64-stage","qa-goat-horn-atomic","qa-creature-sh
 qa-slime-factual-fallback = ["qa-slime-scheduler-native"]
 qa-general66-stage = ["qa-general65-stage","qa-slime-factual-fallback"]
 qa-goat-ram-timing = ["qa-goat-source-horn"]
+qa-goat-cooldown-archive = ["qa-goat-ram-timing"]
 qa-goat-runup-geometry = ["qa-goat-ram-timing"]
 qa-goat-runup-movement = ["qa-goat-runup-geometry"]
 qa-goat-ram-terminal = ["qa-goat-runup-movement","qa-goat-horn-atomic"]

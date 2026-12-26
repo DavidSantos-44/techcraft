@@ -871,3 +871,62 @@ fn goat_ram_force_source_scalar_and_receiving_impulse(){
     assert_eq!(initial(old,d,0.5,1.,true),Some(old));assert!(initial(old,Vec3::ZERO,0.5,0.,true).is_none());
     println!("GOAT_FORCE_RECEIVER_CORE_OK source_scalar=1 shield_half=1 amplifier_difference=1 clamp=1 receiving_ground_cap=1 airborne_y=1 resistance=1");
 }
+
+// Private typed cooldown payload for selected native goat state.
+// Persistent remaining ticks are separate from transient run-up/ram
+// movement. Integration into the signed save root is a later gate.
+#[cfg(feature="qa-goat-cooldown-archive")]
+pub(crate) mod goat_cooldown_archive{
+    use super::ram_policy::{self,Delay};
+    const CAP:usize=256;const ROW:usize=19;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Record{pub id:u64,pub last:u64,pub remaining:u16,pub screaming:bool}
+    impl Record{
+        pub fn valid(self)->bool{
+            self.id!=0&&self.id&1==1&&self.id&(1u64<<63)==0&&self.remaining<=ram_policy::cooldown_bounds(self.screaming).1
+        }
+        pub fn restore(self,id:u64,clock:u64,screaming:bool)->Option<Delay>{
+            if !self.valid()||self.id!=id||self.last!=clock||self.screaming!=screaming{return None;}
+            Delay::restore(clock,self.remaining)
+        }
+    }
+    pub fn encode(rows:&[Record])->Option<Vec<u8>>{
+        if rows.len()>CAP{return None;}
+        let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
+        if rows.iter().any(|r|!r.valid())||rows.windows(2).any(|r|r[0].id==r[1].id){return None;}
+        let mut out=b"GRC1".to_vec();out.extend((rows.len()as u16).to_le_bytes());
+        for r in rows{out.extend(r.id.to_le_bytes());out.extend(r.last.to_le_bytes());out.extend(r.remaining.to_le_bytes());out.push(u8::from(r.screaming));}
+        out.extend(crate::texpack::crc32(&out).to_le_bytes());Some(out)
+    }
+    pub fn decode(bytes:&[u8])->Option<Vec<Record>>{
+        if bytes.len()<10||&bytes[..4]!=b"GRC1"{return None;}
+        let n=u16::from_le_bytes(bytes[4..6].try_into().ok()?)as usize;
+        let len=6+n*ROW;
+        if n>CAP||bytes.len()!=len+4||crate::texpack::crc32(&bytes[..len])!=u32::from_le_bytes(bytes[len..].try_into().ok()?){return None;}
+        let mut prior=0;let mut out=Vec::with_capacity(n);
+        for b in bytes[6..len].chunks_exact(ROW){
+            let screaming=match b[18]{0=>false,1=>true,_=>return None};
+            let r=Record{id:u64::from_le_bytes(b[..8].try_into().ok()?),last:u64::from_le_bytes(b[8..16].try_into().ok()?),
+                remaining:u16::from_le_bytes(b[16..18].try_into().ok()?),screaming};
+            if !r.valid()||r.id<=prior{return None;}prior=r.id;out.push(r);
+        }
+        Some(out)
+    }
+}
+#[cfg(all(test,feature="qa-goat-cooldown-archive"))]
+#[test]
+fn goat_cooldown_archive_private_exact_resume(){
+    use goat_cooldown_archive::*;
+    let a=Record{id:21,last:500,remaining:600,screaming:false};
+    let b=Record{id:23,last:500,remaining:150,screaming:true};
+    let bytes=encode(&[b,a]).unwrap();assert_eq!(decode(&bytes),Some(vec![a,b]));assert_eq!(encode(&decode(&bytes).unwrap()),Some(bytes.clone()));
+    assert!(encode(&[a,a]).is_none());assert!(encode(&[Record{remaining:301,..b}]).is_none());
+    assert!(a.restore(21,501,false).is_none());assert!(a.restore(23,500,false).is_none());assert!(a.restore(21,500,true).is_none());
+    let mut delay=a.restore(21,500,false).unwrap();assert_eq!(delay.remaining(),600);assert_eq!(delay.tick(501),Some(false));assert_eq!(delay.remaining(),599);
+    assert_eq!(delay.tick(501),None);assert_eq!(delay.tick(503),None);
+    for cut in 0..bytes.len(){assert!(decode(&bytes[..cut]).is_none());}
+    let mut bad=bytes.clone();bad[24]=9;
+    let end=bad.len()-4;let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);
+    assert!(decode(&bad).is_none());
+    println!("GOAT_COOLDOWN_ARCHIVE_CORE_OK exact_remaining=1 cold_tick=1 wrong_identity_variant_clock_refused=1 crc_valid_bad_flag=1 no_save_activation=1");
+}
