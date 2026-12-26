@@ -12065,7 +12065,7 @@ impl App {
                                 carts: &crate::minecart::CartFleet,
                                 horses: &crate::horse::HorseFleet| {
             let vehicles=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
-                && world.set_cart_records(&carts.records().collect::<Vec<_>>()).is_ok();
+                && world.set_cart_records(&carts.records().collect::<Vec<_>>());
             #[cfg(feature="qa-equine-cargo-app")] {
                 let Ok(variants)=horses.equine_archive(&self.items)else{return false;};
                 return vehicles&&world.replace_equine_fleet_archives(horses.records(),horses.native_archive(),&variants,&self.items);

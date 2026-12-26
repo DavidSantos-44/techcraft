@@ -2,6 +2,7 @@
 //! player inventory and save path, but never enables the new variants
 //! in an existing personal world.
 use super::*;
+use crate::{save::PlayerSave,shell::create_world_entry};
 use crate::{equine_cargo::Species,horse::{HorseFleet,HorseRecord},horse_breeding::{Archive,Attributes,Life,Phenotype,Record}};
 use std::io::Write;
 const NAME:&str="Burro e mula - bau e inventario";const SEED:u64=953;
