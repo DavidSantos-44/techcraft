@@ -9495,3 +9495,8 @@ fn equine_cargo_old_reader_refuses_actual_positive(){
     let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"EQC1")));
     assert!(game_from_bytes(&bytes).is_err());println!("EQC_OLD_READER_REFUSED");
 }
+
+#[cfg(feature="qa-equine-cargo-profile")]
+pub(crate) fn equine_cargo_header(path:&std::path::Path)->bool{
+    let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(equine_cargo_profile::VERSION)
+}

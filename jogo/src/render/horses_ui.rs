@@ -108,6 +108,16 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-equine-cargo-app")]
+        if !sneak_pressed(self.mod_keys())&&held.is_some_and(|s|s.item==crate::item::ITEM_CHEST){
+            if let Some(id)=self.horses.target(&self.world,eye,dir,4.){
+                if self.horses.equine(id).is_some(){
+                    let creative=self.survival.mode.is_creative();let slot=self.survival.inventory.selected;
+                    let _=self.horses.attach_equine_chest(id,&mut self.survival.inventory.slots[slot],creative,&self.items);
+                    return true;
+                }
+            }
+        }
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
         let sneaking = sneak_pressed(self.mod_keys());
@@ -150,6 +160,19 @@ impl App {
         let death = self.horses.hurt(id, damage, creative);
         self.break_cooldown = 0.25;
         self.breaking.reset();
+        #[cfg(feature="qa-equine-cargo-app")]
+        if self.horses.equine(id).is_some(){
+            if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.1);}
+            if let Some(death)=death{
+                let pos=death.pos+Vec3::new(0.,0.45,0.);
+                if death.saddle{self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1),pos,Vec3::ZERO));}
+                match self.horses.collect_equine_dead_cargo(id,&self.items){
+                    Ok(items)=>for item in items{self.drops.push(DroppedItem::new(item,pos,Vec3::ZERO));},
+                    Err(e)=>crate::diag::warn(&format!("cargo do equino não coletado: {e:?}")),
+                }
+            }
+            return true;
+        }
         if self.survival.mode == GameMode::Survival {
             damage_held_tool(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.1);

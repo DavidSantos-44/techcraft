@@ -3158,6 +3158,7 @@ pub struct HudSprites {
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub hopper_panel: Option<HudSpriteMesh>,
     pub dispenser_panel:Option<HudSpriteMesh>,
+    #[cfg(feature="qa-equine-cargo-app")] pub equine_panels:[Option<HudSpriteMesh>;2],
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -3741,6 +3742,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|sheet|sheet.width>=256&&sheet.width==sheet.height)
             .map(|sheet|sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166))
             .map(|panel|HudSpriteMesh::bake(&panel)).filter(|mesh|!mesh.rects.is_empty()),
+        #[cfg(feature="qa-equine-cargo-app")] equine_panels: source.read_image(&texture_rel("gui/container/horse")).ok().map_or([None,None],|sheet|equine_panels_from_sheet(&sheet)),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
@@ -6131,4 +6133,20 @@ fn ocelot_local_sheet_synthetic_exact_path_and_rejections(){
     let bad=Image{width:32,height:32,rgba:vec![255;32*32*4]};std::fs::write(&path,png_bytes(&bad)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
     let transparent=Image{width:64,height:32,rgba:vec![0;64*32*4]};std::fs::write(&path,png_bytes(&transparent)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
     println!("OCELOT_LOCAL_SHEET_OK exact_path=1 nearest_bytes=1 wrong_dimensions_refused=1 alpha_refused=1 missing_refused=1 synthetic_only=1");
+}
+
+#[cfg(feature="qa-equine-cargo-app")]
+fn equine_panels_from_sheet(sheet:&Image)->[Option<HudSpriteMesh>;2]{
+    if sheet.width<256||sheet.width!=sheet.height||sheet.width%256!=0{return [None,None];}
+    [false,true].map(|chested|{
+        let mut panel=sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166);
+        if chested{
+            let chest=sheet.crop_frac([0.,166./256.,90./256.,54./256.]).scaled_nearest(90,54);
+            for y in 0..54usize{for x in 0..90usize{
+                let src=(y*90+x)*4;let dst=((y+17)*176+x+79)*4;
+                if chest.rgba[src+3]!=0{panel.rgba[dst..dst+4].copy_from_slice(&chest.rgba[src..src+4]);}
+            }}
+        }
+        let mesh=HudSpriteMesh::bake(&panel);(!mesh.rects.is_empty()).then_some(mesh)
+    })
 }

@@ -112,6 +112,7 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
 #[derive(Default)]
 pub struct HorseFleet {
     rows: Vec<HorseRecord>,
+    #[cfg(feature="qa-equine-cargo-app")] equine_stage:bool,
     #[cfg(feature="qa-equine-cargo-fleet")] equine_variants:std::collections::BTreeMap<HorseId,crate::equine_cargo::Variant>,
     ridden: Option<HorseId>,
     timer: f32,
@@ -212,6 +213,7 @@ impl HorseFleet {
             return false;
         }
         self.rows = rows.to_vec();
+        #[cfg(feature="qa-equine-cargo-app")] {self.equine_stage=false;}
         #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
         #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
@@ -364,6 +366,7 @@ impl HorseFleet {
     }
     /// Chamar só ao carregar um chunk, não a cada quadro.
     pub fn spawn_chunk(&mut self, world: &World, chunk: ChunkPos) -> usize {
+        #[cfg(feature="qa-equine-cargo-app")] if self.equine_stage{return 0;}
         #[cfg(feature="qa-horse-spawn-native")]
         if self.native_spawn_enabled{return self.spawn_chunk_native(world,chunk);}
         if world.dimension != Dimension::Overworld {
@@ -729,4 +732,11 @@ fn equine_controls_native_shift_partial_reverse_drop_and_body(){
     assert_eq!(f.equipment_candidates(a,HorseEquipmentSlot::Armor).count(),0);
     assert_eq!(f.equipment_candidates(normal,HorseEquipmentSlot::Armor).count(),1);
     println!("EQUINE_CONTROLS_OK native_shift=1 partial=1 reverse_order=1 no_loss=1 drop_one_all=1 donkey_adult_height=1 mule_baby_height=1 armor_dispenser_refused=1 ordinary_same=1");
+}
+
+#[cfg(feature="qa-equine-cargo-app")]
+impl HorseFleet{
+    pub(crate) fn set_equine_stage_active(&mut self,on:bool){self.equine_stage=on;}
+    pub(crate) fn equine_stage_active(&self)->bool{self.equine_stage}
+    pub(crate) fn has_equine_variants(&self)->bool{!self.equine_variants.is_empty()}
 }

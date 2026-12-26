@@ -12050,6 +12050,11 @@ impl App {
             );
             return false;
         }
+        #[cfg(feature="qa-equine-cargo-app")]
+        if (self.horses.equine_stage_active()||self.horses.has_equine_variants()||self.inactive.iter().any(|d|d.horses.has_equine_variants()))
+            &&!self.current_world.as_ref().is_some_and(|e|equine_cargo_app::signed(&e.save_path)){
+            self.show_error("BAÚ DO EQUINO","EQC1 fora da bancada assinada; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-horse-life-native")]
         if (self.horses.native_archive().is_some()||self.inactive.iter().any(|d|d.horses.native_archive().is_some()))
             &&!self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)){
@@ -12059,11 +12064,17 @@ impl App {
                                 boats: &crate::boat::BoatFleet,
                                 carts: &crate::minecart::CartFleet,
                                 horses: &crate::horse::HorseFleet| {
-            let ok=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
-                && world.set_cart_records(&carts.records().collect::<Vec<_>>())
-                && world.set_horse_records(horses.records());
-            #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
-            #[cfg(not(feature="qa-horse-life-native"))] ok
+            let vehicles=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
+                && world.set_cart_records(&carts.records().collect::<Vec<_>>()).is_ok();
+            #[cfg(feature="qa-equine-cargo-app")] {
+                let Ok(variants)=horses.equine_archive(&self.items)else{return false;};
+                return vehicles&&world.replace_equine_fleet_archives(horses.records(),horses.native_archive(),&variants,&self.items);
+            }
+            #[cfg(not(feature="qa-equine-cargo-app"))] {
+                let ok=vehicles&&world.set_horse_records(horses.records());
+                #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
+                #[cfg(not(feature="qa-horse-life-native"))] ok
+            }
         };
         if !archive_vehicles(&mut self.world, &self.boats, &self.carts, &self.horses)
             || self.inactive.iter_mut().any(|dim|
@@ -12575,6 +12586,9 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(feature="qa-equine-cargo-app")] let equine_room=equine_cargo_app::prepare_open(path)?;
+        #[cfg(all(feature="qa-equine-cargo-profile",not(feature="qa-equine-cargo-app")))]
+        if save::equine_cargo_header(path){return Err("EQC1 fora da bancada assinada; arquivo mantido.".into());}
         let recovery_marker=path.parent().is_some_and(|p|p.join("qa-recovery-world.txt").exists());
         #[cfg(feature="qa-recovery-compass-runtime")]
         if (crate::recovery_qa::active()||recovery_marker)&&!crate::recovery_qa::matches(path){return Err("Mundo fora do escopo Bússola QA".into());}
@@ -12788,6 +12802,8 @@ impl App {
                     &&(!goat_repeat_stage::signed(path)||profile.is_some()||shulker_session.is_some()){
                     return Err("GRM1 exige bancada assinada de ciclo de cabra.".into());
                 }
+                #[cfg(feature="qa-equine-cargo-app")]
+                if equine_room&&(profile.is_some()||shulker_session.is_some()){return Err("EQC1 não pode compartilhar escopo externo.".into());}
                 #[cfg(feature="qa-horse-spawn-native")]
                 let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
                 #[cfg(feature="qa-horse-life-native")]
@@ -12964,6 +12980,10 @@ impl App {
                 debug_assert!(restored, "o leitor de save já validou HOR1");
                 #[cfg(feature="qa-horse-life-native")]
                 assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
+                #[cfg(feature="qa-equine-cargo-app")] {
+                    assert!(self.horses.restore_equine_archive(&self.world.take_equine_archive(),&self.items));
+                    self.horses.set_equine_stage_active(equine_room);
+                }
                 #[cfg(feature="qa-horse-spawn-native")]
                 self.horses.set_native_spawn(native_horses);
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
@@ -13002,6 +13022,7 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou HOR1");
                         #[cfg(feature="qa-horse-life-native")]
                         assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
+                        #[cfg(feature="qa-equine-cargo-app")] {assert!(state.horses.restore_equine_archive(&state.world.take_equine_archive(),&self.items));state.horses.set_equine_stage_active(equine_room);}
                         #[cfg(feature="qa-horse-spawn-native")]
                         state.horses.set_native_spawn(native_horses);
                         let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
@@ -14243,7 +14264,9 @@ impl App {
         let stage_creeper_room=self.creeper_tick_probe.as_ref().is_some_and(|p|p.room_active());
         #[cfg(not(feature="qa-general58-stage"))]
         let stage_creeper_room=false;
-        if !stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+        let equine_stage_isolated=false;
+        #[cfg(feature="qa-equine-cargo-app")] let equine_stage_isolated=self.horses.equine_stage_active();
+        if !equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             let passives=self.eco.is_none();
             #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
@@ -14256,7 +14279,7 @@ impl App {
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
         self.village_timer -= dt;
-        if self.village_timer <= 0.0 {
+        if self.village_timer <= 0.0 && !equine_stage_isolated {
             self.village_timer = 1.0;
             // Ovo de farejador racha e eclode perto do jogador.
             if self.world.dimension == Dimension::Overworld {
@@ -29096,3 +29119,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-goat-repeat-app")] mod goat_repeat_stage;
 #[cfg(feature="qa-goat-repeat-app")] pub use goat_repeat_stage::{prepare_goat_repeat_stage,goat_repeat_stage_open_proof};
+
+#[cfg(feature="qa-equine-cargo-app")] mod equine_cargo_app;
+#[cfg(feature="qa-equine-cargo-app")] pub use equine_cargo_app::{prepare_equine_cargo_stage,equine_cargo_open_proof};

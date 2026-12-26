@@ -7612,3 +7612,43 @@ fn recovery_native_hud_fallback_dynamic(){
     assert!(!a.is_empty()&&!b.is_empty());assert_ne!(bytemuck::cast_slice::<HudVertex,u8>(&a),bytemuck::cast_slice::<HudVertex,u8>(&b));
     println!("RECOVERY_NATIVE_HUD_FALLBACK_OK frames=2 different=1");
 }
+
+#[cfg(feature="qa-equine-cargo-app")]
+pub(crate) fn equine_equipment_layout(width:u32,height:u32,chested:bool)->ChestLayout{
+    let mut layout=horse_equipment_layout(width,height);
+    let p=layout.panel;let dx=(p.2-p.0)/176.;let dy=(p.3-p.1)/166.;
+    let rect=|x:f32,y:f32| (p.0+x*dx,p.3-(y+16.)*dy,p.0+(x+16.)*dx,p.3-y*dy);
+    layout.chest[0]=rect(8.,18.);
+    layout.chest[1..].fill((0.,0.,0.,0.));
+    layout.chest_len=if chested{16}else{1};
+    if chested{for i in 0..15{layout.chest[1+i]=rect(80.+(i%5)as f32*18.,18.+(i/5)as f32*18.);}}
+    layout
+}
+#[cfg(feature="qa-equine-cargo-app")]
+pub(crate) fn build_equine_equipment_ui(aspect:f32,layout:&ChestLayout,gear:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,mouse:(f32,f32),title:&str)->Vec<HudVertex>{
+    let mut v=Vec::with_capacity(2048);
+    push_screen_veil(&mut v);let p=layout.panel;
+    let pack=crate::texpack::global();
+    let art=pack.and_then(|p|p.hud().equine_panels[usize::from(layout.chest_len>1)].as_ref());
+    if let (Some(pack),Some(art))=(pack,art){
+        push_baked_hud_sprite(&mut v,p,art);
+        let font=&pack.hud().inventory_font;
+        push_java_panel_label(&mut v,p,aspect,font,title,[8.,6.],166.);
+        push_java_panel_label(&mut v,p,aspect,font,"Inventário",[8.,73.],166.);
+        let mut hovered=None;
+        for (&rect,&view) in layout.chest[..layout.chest_len].iter().zip(gear).chain(layout.inventory.iter().zip(inventory)){
+            push_java_inventory_item(&mut v,rect,view,aspect,pack);
+            if contains_slot(rect,mouse){hovered=Some(view);push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);}
+        }
+        if let Some(view)=cursor{let s=layout.chest[0];let half=((s.2-s.0)*0.5,(s.3-s.1)*0.5);push_java_inventory_item(&mut v,(mouse.0-half.0,mouse.1-half.1,mouse.0+half.0,mouse.1+half.1),view,aspect,pack);}
+        else if let Some(view)=hovered{push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);}
+    }else{
+        push_panel(&mut v,p,aspect);
+        let pixel=(p.3-p.1)/166.;let tint=[0.96,0.93,0.87,1.];
+        push_text(&mut v,title,layout.chest[0].0,p.3-6.*pixel,pixel*1.4,aspect,tint);
+        push_text(&mut v,"Inventário",layout.inventory[9].0,p.3-72.*pixel,pixel*1.4,aspect,tint);
+        for (&rect,&view) in layout.chest[..layout.chest_len].iter().zip(gear).chain(layout.inventory.iter().zip(inventory)){push_slot(&mut v,rect,view,aspect,false);}
+        push_cursor(&mut v,cursor,mouse,aspect);
+    }
+    v
+}

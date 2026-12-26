@@ -140,6 +140,7 @@ qa-equine-cargo-core = []
 qa-equine-cargo-fleet = ["qa-equine-cargo-core","qa-horse-life-native"]
 qa-equine-cargo-profile = ["qa-equine-cargo-fleet"]
 qa-equine-cargo-controls = ["qa-equine-cargo-profile","qa-horse-body-native"]
+qa-equine-cargo-app = ["qa-equine-cargo-controls","qa-native-clock-new-world"]
 qa-horse-breeding-core = []
 qa-horse-life-native = ["qa-horse-breeding-core","qa-end-normal-world"]
 qa-horse-body-native = ["qa-horse-life-native","visual-cavalo-astra"]
@@ -674,3 +675,7 @@ required-features = ["qa-parrot-wander-app"]
 [[example]]
 name = "qa_general69_stage"
 required-features = ["main-consolidada","qa-general69-stage"]
+
+[[example]]
+name = "qa_equine_cargo_stage"
+required-features = ["qa-equine-cargo-app"]
