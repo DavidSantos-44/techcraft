@@ -930,3 +930,84 @@ fn goat_cooldown_archive_private_exact_resume(){
     assert!(decode(&bad).is_none());
     println!("GOAT_COOLDOWN_ARCHIVE_CORE_OK exact_remaining=1 cold_tick=1 wrong_identity_variant_clock_refused=1 crc_valid_bad_flag=1 no_save_activation=1");
 }
+
+// Source GoatAi.initMemories samples the normal provider even for a
+// screaming goat. Ram activity separately requires absent cooldown,
+// absent breeding target and absent tempting player. The source nearest
+// visible sensor and combat conditions are explicit evidence inputs.
+#[cfg(feature="qa-goat-ram-readmission")]
+pub(crate) mod goat_readmission{
+    use super::ram_policy;
+    use crate::{math::{Aabb,Vec3},mobs::MobKind,vehicle};
+    pub const TARGET_RANGE:f64=16.;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum Identity{Player,Mob(u64)}
+    #[derive(Clone,Copy,Debug)]
+    pub struct Target{
+        pub id:Identity,pub kind:Option<MobKind>,pub feet:Vec3,pub body:Aabb,
+        pub alive:bool,pub visible:bool,pub attackable:bool,pub effective_range:f64,
+    }
+    #[derive(Clone,Copy,Debug)]
+    pub struct Border{pub min_x:f64,pub max_x:f64,pub min_z:f64,pub max_z:f64}
+    #[derive(Clone,Copy,Debug)]
+    pub struct Memory{pub cooldown_absent:bool,pub breed_absent:bool,pub tempting_absent:bool,pub ram_target_absent:bool}
+    impl Memory{
+        pub fn permits(self)->bool{self.cooldown_absent&&self.breed_absent&&self.tempting_absent&&self.ram_target_absent}
+    }
+    impl Border{
+        fn contains(self,b:Aabb)->bool{
+            [self.min_x,self.max_x,self.min_z,self.max_z].iter().all(|x|x.is_finite())
+                &&self.min_x<self.max_x&&self.min_z<self.max_z
+                &&f64::from(b.min.x)>=self.min_x&&f64::from(b.max.x)<=self.max_x
+                &&f64::from(b.min.z)>=self.min_z&&f64::from(b.max.z)<=self.max_z
+        }
+    }
+    pub fn initial_cooldown(bounded:impl FnMut(u32)->Option<u32>)->Option<u16>{ram_policy::sample_cooldown(false,bounded)}
+    pub fn nearest(goat_id:u64,feet:Vec3,memory:Memory,border:Border,targets:&[Target])->Option<Target>{
+        if goat_id==0||!vehicle::finite(feet)||!memory.permits(){return None;}
+        let mut found:Option<(Target,f64)>=None;
+        let mut ids=std::collections::HashSet::new();
+        for t in targets.iter().copied(){
+            let key=match t.id{Identity::Player=>0,Identity::Mob(id)=>id};
+            if !ids.insert(key){return None;}
+            if t.id==Identity::Mob(goat_id)||t.kind==Some(MobKind::Goat)||!t.alive||!t.visible||!t.attackable
+                ||!vehicle::finite(t.feet)||!vehicle::finite(t.body.min)||!vehicle::finite(t.body.max)
+                ||t.body.min.x>=t.body.max.x||t.body.min.y>=t.body.max.y||t.body.min.z>=t.body.max.z
+                ||!border.contains(t.body)||!t.effective_range.is_finite()||t.effective_range<=0.||t.effective_range>TARGET_RANGE{continue;}
+            if matches!(t.id,Identity::Player)!=t.kind.is_none()||t.id==Identity::Mob(0){continue;}
+            let d=[f64::from(t.feet.x)-f64::from(feet.x),f64::from(t.feet.y)-f64::from(feet.y),f64::from(t.feet.z)-f64::from(feet.z)];
+            let d=d.iter().map(|x|x*x).sum::<f64>();if d>t.effective_range*t.effective_range{continue;}
+            if found.is_none_or(|(_,prev)|d<prev){found=Some((t,d));}
+        }
+        found.map(|(t,_)|t)
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-readmission"))]
+#[test]
+fn goat_readmission_memory_and_actual_nearest_visible_target(){
+    use goat_readmission::*;
+    use crate::{math::Vec3,mobs::{Mob,MobKind},world::World,chunk::ChunkPos,block::{STONE,AIR},math::IVec3,vehicle};
+    let all=Memory{cooldown_absent:true,breed_absent:true,tempting_absent:true,ram_target_absent:true};
+    let border=Border{min_x:-32.,max_x:32.,min_z:-32.,max_z:32.};
+    let mut w=World::new(73);w.generate_area(ChunkPos::new(0,0),2);
+    for x in -6..=22{for z in -6..=22{for y in 219..224{w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});}}}
+    let mut g=Mob::new(MobKind::Goat,Vec3::new(2.5,220.,10.5),21);
+    let pig=Mob::new(MobKind::Pig,Vec3::new(8.5,220.,8.5),23);
+    let other_goat=Mob::new(MobKind::Goat,Vec3::new(3.5,220.,10.5),25);
+    let mk=|m:&Mob|Target{id:Identity::Mob(m.id),kind:Some(m.kind),feet:m.pos,body:m.aabb(),alive:m.health>0.,visible:true,attackable:true,effective_range:16.};
+    let player_pos=Vec3::new(13.5,220.,8.5);let player=Target{id:Identity::Player,kind:None,feet:player_pos,body:vehicle::body(player_pos,0.3,1.8),alive:true,visible:true,attackable:true,effective_range:16.};
+    let targets=[mk(&g),mk(&other_goat),player,mk(&pig)];
+    for memory in [Memory{cooldown_absent:false,..all},Memory{breed_absent:false,..all},Memory{tempting_absent:false,..all},Memory{ram_target_absent:false,..all}]{assert!(nearest(g.id,g.pos,memory,border,&targets).is_none());}
+    let target=nearest(g.id,g.pos,all,border,&targets).unwrap();assert_eq!(target.id,Identity::Mob(pig.id));
+    assert_eq!(nearest(g.id,g.pos,all,border,&[Target{visible:false,..mk(&pig)},player]).unwrap().id,Identity::Player);
+    assert!(nearest(g.id,g.pos,all,Border{max_x:8.,..border},&[mk(&pig),player]).is_none());
+    assert!(nearest(g.id,g.pos,all,border,&[Target{effective_range:4.,..mk(&pig)}]).is_none());
+    assert!(nearest(g.id,g.pos,all,border,&[mk(&pig),mk(&pig)]).is_none());
+    let mut draws=0;
+    for n in 0..=5400{assert_eq!(initial_cooldown(|bound|{draws+=1;assert_eq!(bound,5401);Some(n)}),Some(600+n as u16));}
+    assert_eq!(draws,5401);
+    // The actual selected nearest body reaches the real run-up adapter.
+    let session=g.start_goat_runup(&w,target.feet.block_pos(),99,|_|true).expect("actual source run-up candidate");
+    assert!(!g.goat_ramming());drop(session);
+    println!("GOAT_READMISSION_CORE_OK initial_normal_provider=5401 memory_absent=4 nearest_non_goat=1 visibility_range_border=1 actual_runup=1 no_normal_activation=1");
+}

@@ -1,0 +1,38 @@
+name: Goat initial cooldown and selected target re-admission facts
+on:
+  push:
+    branches: ['dot/qa-goat-ram-readmission']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  target:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual selected nearest non-goat body and source memory gates
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-goat-ram-readmission --lib goat_readmission -- --nocapture | tee "$RUNNER_TEMP/goat-readmission.log"
+          grep -q GOAT_READMISSION_CORE_OK "$RUNNER_TEMP/goat-readmission.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
