@@ -110,11 +110,12 @@ print("EQUINE_SOURCE_FACTS_OK no_media=1")
 def call_to(rs, owner, name, args=None):
     aliases={o for n,a,o in methods.get(owner,[]) if n==name and (args is None or a==args)}
     prefix=classes[owner].replace(".","/")
-    return [(i,o,t) for i,(o,t) in enumerate(rs) if o.startswith("invoke") and any(re.search(r"// (?:InterfaceMethod|Method) (?:"+re.escape(prefix)+r"\\.)?"+re.escape(alias)+r":",t) for alias in aliases)]
+    return [(i,o,t) for i,(o,t) in enumerate(rs) if o.startswith("invoke") and any(re.search(r"// (?:InterfaceMethod|Method) (?:"+re.escape(prefix)+r"\.)?"+re.escape(alias)+r":",t) for alias in aliases)]
 def constants(rs):
     return [op+":"+v.strip() for op,v in rs if op.startswith(("iconst_","fconst_","dconst_")) or op in ("bipush","sipush","imul","iadd","ireturn","ifne","ifeq")]
 h=prefix+"AbstractHorse"; ch=prefix+"AbstractChestedHorse"
 geo=exact(h,"getInventorySize","")
+print("EQUINE_INVENTORY_GEOMETRY_AUDIT",json.dumps({"column_call":bool(call_to(geo,h,"getInventoryColumns")),"multiply":any(o=="imul" for o,v in geo),"three":any(o=="iconst_3" for o,v in geo),"one":any(o=="iconst_1" for o,v in geo),"two":any(o=="iconst_2" for o,v in geo),"add":any(o=="iadd" for o,v in geo)}))
 assert call_to(geo,h,"getInventoryColumns") and any(o=="imul" for o,v in geo) and any(o=="iconst_3" for o,v in geo) and any(o=="iconst_1" for o,v in geo) and any(o=="iadd" for o,v in geo)
 cols=exact(ch,"getInventoryColumns","")
 assert call_to(cols,ch,"hasChest") and any(o=="iconst_5" for o,v in cols) and any(o=="iconst_0" for o,v in cols)
