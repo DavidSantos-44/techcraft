@@ -305,3 +305,33 @@ bright=exact(animal,"isBrightEnoughToSpawn",bright_args)
 assert any(o=="bipush" and v.strip()=="8" for o,v in bright)
 print("DONKEY_BRIGHTNESS_POLARITY_FACT",json.dumps([o for o,v in bright if o.startswith("if")]))
 print("DONKEY_SOURCE_GROUP_OK no_media=1")
+
+# Factual mount attachment registry only. No client code or media.
+window=[];attachments={}
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[etype]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not a:continue
+    op,t=a.groups();window.append((op,t));window=window[-100:]
+    if op!="putstatic":continue
+    a=re.search(r"// Field (\w+):",t)
+    if a and a.group(1) in aliases:
+        name=aliases[a.group(1)]
+        facts=[]
+        for meth,args,alias in methods[builder]:
+            if "attachment" not in meth.lower() and "riding" not in meth.lower():continue
+            for i,(op,t) in enumerate(window):
+                if not op.startswith("invoke") or not re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(alias)+r":",t):continue
+                descriptor=t.strip().split(":")[-1]
+                if not descriptor.startswith("("+ "".join(desc(x) for x in args.split(",") if x)+")"):continue
+                vals=[number(o,v) for o,v in window[max(0,i-14):i] if number(o,v) is not None]
+                facts.append([meth,args,vals])
+        attachments[name]=facts
+    window=[]
+print("EQUINE_MOUNT_ATTACHMENTS_FACT",json.dumps(attachments,sort_keys=True))
+for c in ["net.minecraft.world.entity.EntityAttachment","net.minecraft.world.entity.EntityAttachment$Fallback","net.minecraft.world.entity.EntityAttachments","net.minecraft.world.entity.EntityDimensions", "net.minecraft.world.entity.Entity",h,ch]:
+    if c not in classes:continue
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getDefaultDimensions","getPassengerRidingPosition","getVehicleAttachmentPoint","getPassengerAttachmentPoint","get","scale","createDefault","withAttachments","positionRider","getRiddenSpeed","isSaddleable"):continue
+        rs=exact(c,n,args,alias)
+        print("EQUINE_MOUNT_METHOD_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("EQUINE_MOUNT_SOURCE_OK no_media=1")
