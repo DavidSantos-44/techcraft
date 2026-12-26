@@ -30,10 +30,13 @@ fn valid(dim:Dimension,row:Row)->bool{
 impl Collection{
     pub fn rows(&self)->&[Row]{&self.rows}
     pub fn highwater(&self)->u64{self.highwater}
+    pub fn discard_all(&mut self){self.rows.clear();}
+    fn valid_rows(dim:Dimension,highwater:u64,rows:&[Row])->bool{
+        rows.len()<=MAX_LIVE&&rows.iter().all(|r|valid(dim,*r)&&r.id<=highwater)
+            &&rows.windows(2).all(|w|w[0].id<w[1].id)
+    }
     pub fn restore(dim:Dimension,highwater:u64,rows:&[Row])->Option<Self>{
-        if rows.len()>MAX_LIVE||rows.iter().any(|r|!valid(dim,*r)||r.id>highwater)
-            ||rows.windows(2).any(|w|w[0].id>=w[1].id){return None;}
-        Some(Self{rows:rows.to_vec(),highwater})
+        Self::valid_rows(dim,highwater,rows).then(||Self{rows:rows.to_vec(),highwater})
     }
     /// Caller owns the inventory transaction. A monotonic identity
     /// watermark survives snapshots even after the row is consumed; a
@@ -158,6 +161,6 @@ pub(crate) struct Snapshot{pub flights:Collection,pub clock:Clock}
 impl Snapshot{
     pub(crate) fn valid(&self,dim:Dimension)->bool{
         self.flights.highwater()>0&&Clock::restore(self.clock.phase()).is_some()
-            &&Collection::restore(dim,self.flights.highwater(),self.flights.rows()).is_some()
+            &&Collection::valid_rows(dim,self.flights.highwater(),self.flights.rows())
     }
 }

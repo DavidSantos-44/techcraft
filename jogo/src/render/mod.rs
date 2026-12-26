@@ -2788,6 +2788,7 @@ struct App {
     #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+    #[cfg(feature="qa-pearl-ordinary-runtime")] native_pearl:pearl_ordinary_app::Runtime,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:Option<snowball_qa_app::Trial>,
     #[cfg(feature="qa-player-snowball-runtime")] snowball_root:Option<std::path::PathBuf>,
@@ -3200,6 +3201,7 @@ impl App {
             #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+            #[cfg(feature="qa-pearl-ordinary-runtime")] native_pearl:Default::default(),
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
             #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:None,
@@ -6705,6 +6707,8 @@ impl App {
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             if self.pearl_test.is_some(){self.pearl_test_throw();return;}
+            #[cfg(feature="qa-pearl-ordinary-runtime")]
+            if self.ordinary_pearl_throw(){return;}
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
@@ -10865,6 +10869,7 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.native_pearl.reset_view();
         // Discharge the local paid tether in its source dimension
         // before native world swap; no claim of Java leash teleport.
         #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
@@ -11705,6 +11710,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-pearl-ordinary-runtime")]
+        if self.has_ordinary_pearl_archive()&&(new_city.is_some()||!self.ordinary_pearl_scope()){
+            self.show_error("PÉROLA NATIVA","Arquivo de voo fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-end-java-runtime")]
         if self.java_end_runtime.as_ref().is_some_and(|runtime|!runtime.ready_to_save()
             ||new_city.is_some()||self.city_profile.is_some()||self.shulker_session.is_some()
@@ -12508,6 +12517,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-pearl-ordinary-runtime")]
+                if (loaded.world.native_pearl_archive().is_some()||loaded.others.iter().any(|d|d.world.native_pearl_archive().is_some()))
+                  &&(profile.is_some()||shulker_session.is_some()||!endermite_native_app::ordinary_endermite_path(path)){
+                    return Err("PON1 exige mundo ordinário".into());
+                }
                 #[cfg(feature="qa-endermite-ordinary")]
                 if (!loaded.world.ordinary_endermite_records().is_empty()||loaded.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty()))
                     &&(!endermite_native_app::ordinary_endermite_path(path)||loaded_endermite.is_some()){
@@ -12645,6 +12659,7 @@ impl App {
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
                 #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
                 {self.pearl_test=loaded_pearl;}
+                #[cfg(feature="qa-pearl-ordinary-runtime")] {self.native_pearl=Default::default();}
                 #[cfg(feature="qa-player-snowball-runtime")]
                 {self.snowball_trial=loaded_snowball;}
                 #[cfg(test)]
@@ -12982,6 +12997,7 @@ impl App {
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         self.pearl_test_tick(dt);
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_tick(dt);
         #[cfg(feature="qa-player-snowball-runtime")]
         self.snowball_qa_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
@@ -16358,6 +16374,7 @@ impl App {
         }
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_vertices(&mut out,view);
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_vertices(&mut out,view);
         #[cfg(feature="qa-player-snowball-runtime")]
         self.snowball_qa_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
@@ -28066,6 +28083,8 @@ fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
 }
 
 #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
+#[cfg(feature="qa-pearl-ordinary-runtime")] mod pearl_ordinary_app;
+#[cfg(feature="qa-pearl-ordinary-runtime")] pub use pearl_ordinary_app::pearl_ordinary_process_proof;
 #[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
 #[cfg(feature="qa-player-snowball-runtime")] mod snowball_qa_app;
 #[cfg(feature="qa-player-snowball-runtime")] pub use snowball_qa_app::snowball_process_probe;

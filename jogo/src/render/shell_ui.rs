@@ -951,6 +951,7 @@ impl App {
     /// jogador, survival, entidades e streaming. O panorama do título
     /// é substituído por este mundo.
     pub(super) fn new_game(&mut self, seed: u64, mode: GameMode, spawn: (i32,i32,i32)) {
+        #[cfg(feature="qa-pearl-ordinary-runtime")] {self.native_pearl=Default::default();}
         self.new_game_with_initial(seed,mode,spawn,None);
     }
 
@@ -1177,6 +1178,7 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_owner_dead();
         #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_owner_dead();

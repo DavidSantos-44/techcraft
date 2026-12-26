@@ -1,0 +1,51 @@
+name: Ordinary pearl precise App carrier and persisted receipts
+on:
+  push:
+    branches: ['dot/qa-pearl-ordinary-runtime']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-endermite-ordinary,qa-native-clock-new-world,qa-hut-cat-native,qa-vine-worldgen,qa-common-hopper-brewing'
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: pearl-ordinary-runtime
+      - name: Exact body collection and native mixed archive
+        run: |
+          export TECHCRAFT_NATIVE_PEARL_WITNESS="$RUNNER_TEMP/native-pearl.dvxl"
+          cargo test --locked --features "$PRIOR,qa-pearl-ordinary-runtime" --lib pearl_ordinary -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-pearl.log"
+          for witness in PEARL_ORDINARY_COLLECTION_OK PEARL_ORDINARY_CLOCK_OK PEARL_ORDINARY_HANGING_RECEIPT_OK PEARL_ORDINARY_ARCHIVE_OK PEARL_ORDINARY_ARCHIVE_LEGACY_GUARD_OK; do grep -q "$witness" "$RUNNER_TEMP/native-pearl.log"; done
+          test -s "$TECHCRAFT_NATIVE_PEARL_WITNESS"
+          cargo test --locked --features "$PRIOR" --lib pearl_ordinary_archive_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/native-pearl-old.log"
+          grep -q PEARL_ORDINARY_ARCHIVE_OLD_READER_REFUSED "$RUNNER_TEMP/native-pearl-old.log"
+      - name: Real ordinary App with item input, render and cold reopens
+        run: |
+          export TECHCRAFT_NATIVE_PEARL_WITNESS="$RUNNER_TEMP/native-pearl-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-pearl-ordinary-runtime" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/pearl_ordinary_process.py "$exe"
+          test -s "$TECHCRAFT_NATIVE_PEARL_WITNESS"
+          cargo test --locked --features "$PRIOR" --lib pearl_ordinary_archive_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/native-pearl-app-old.log"
+          grep -q PEARL_ORDINARY_ARCHIVE_OLD_READER_REFUSED "$RUNNER_TEMP/native-pearl-app-old.log"
