@@ -1011,3 +1011,68 @@ fn goat_readmission_memory_and_actual_nearest_visible_target(){
     assert!(!g.goat_ramming());drop(session);
     println!("GOAT_READMISSION_CORE_OK initial_normal_provider=5401 memory_absent=4 nearest_non_goat=1 visibility_range_border=1 actual_runup=1 no_normal_activation=1");
 }
+
+// Java CountDownCooldownTicks canStillUse is positive-only, tick
+// decrements the present integer, and stop erases it. The zero integer
+// is still a present memory until the next behavior stop. Initial
+// screaming goats use the normal cooldown provider (up to 6000).
+// This is a distinct future carrier, not a widened terminal-only GRP1.
+#[cfg(feature="qa-goat-ram-absent-memory")]
+pub(crate) mod goat_ram_memory{
+    use super::{goat_readmission,ram_policy};
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct MemoryClock{last:u64,remaining:Option<u16>}
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum Event{Counting(u16),Erased,Absent}
+    impl MemoryClock{
+        pub fn initial(tick:u64,bounded:impl FnMut(u32)->Option<u32>)->Option<Self>{
+            Self::restore(tick,Some(goat_readmission::initial_cooldown(bounded)?))
+        }
+        pub fn restore(last:u64,remaining:Option<u16>)->Option<Self>{
+            if remaining.is_some_and(|n|n>ram_policy::cooldown_bounds(false).1){return None;}
+            Some(Self{last,remaining})
+        }
+        pub fn tick(&mut self,tick:u64)->Option<Event>{
+            if self.last.checked_add(1)!=Some(tick){return None;}
+            self.last=tick;
+            Some(match self.remaining{
+                Some(0)=>{self.remaining=None;Event::Erased},
+                Some(n)=>{self.remaining=Some(n-1);Event::Counting(n-1)},
+                None=>Event::Absent,
+            })
+        }
+        pub fn absent(self)->bool{self.remaining.is_none()}
+        pub fn archived(self)->(u64,Option<u16>){(self.last,self.remaining)}
+        /// Terminal event occurs at the already completed current tick;
+        /// never consumes a duplicate tick, and cannot overwrite a
+        /// currently-present cooldown.
+        pub fn finish(&mut self,tick:u64,screaming:bool,bounded:impl FnMut(u32)->Option<u32>)->bool{
+            if self.last!=tick||!self.absent(){return false;}
+            let Some(n)=ram_policy::sample_cooldown(screaming,bounded)else{return false;};
+            self.remaining=Some(n);true
+        }
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-absent-memory"))]
+#[test]
+fn goat_ram_memory_initial_screamer_zero_present_and_cold_stop(){
+    use goat_ram_memory::*;
+    let mut m=MemoryClock::initial(5,|bound|{assert_eq!(bound,5401);Some(0)}).unwrap();
+    assert_eq!(m.archived(),(5,Some(600)));assert!(!m.absent());
+    assert_eq!(m.tick(7),None);assert_eq!(m.tick(5),None);
+    for t in 6..=605{assert_eq!(m.tick(t),Some(Event::Counting((605-t)as u16)));}
+    assert_eq!(m.archived(),(605,Some(0)));assert!(!m.absent());
+    assert!(!m.finish(605,true,|_|panic!("zero is still present")));
+    let mut cold=MemoryClock::restore(605,Some(0)).unwrap();
+    assert_eq!(cold.tick(606),Some(Event::Erased));assert!(cold.absent());
+    assert_eq!(cold.tick(606),None);assert_eq!(cold.tick(608),None);
+    assert!(cold.finish(606,true,|bound|{assert_eq!(bound,201);Some(200)}));
+    assert_eq!(cold.archived(),(606,Some(300)));
+    assert!(!cold.finish(606,true,|_|panic!("terminal won't overwrite")));
+    for t in 607..=906{assert_eq!(cold.tick(t),Some(Event::Counting((906-t)as u16)));}
+    assert_eq!(cold.tick(907),Some(Event::Erased));assert_eq!(cold.tick(908),Some(Event::Absent));
+    let absent=MemoryClock::restore(908,None).unwrap();assert!(absent.absent());
+    assert_eq!(MemoryClock::restore(7,Some(6000)).unwrap().archived(),(7,Some(6000)));
+    assert!(MemoryClock::restore(7,Some(6001)).is_none());
+    println!("GOAT_RAM_ABSENT_MEMORY_OK initial6000_even_screamer=1 zero_present=1 next_tick_erases=1 cold_exact=1 terminal_no_overwrite=1 no_replay=1 native_activation_off=1");
+}
