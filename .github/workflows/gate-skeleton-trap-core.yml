@@ -1,0 +1,34 @@
+name: Selected skeleton trap clock and native linked group
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  trap:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual resident trap clock and native four-horse/rider transaction
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-core skeleton_trap::tests -- --nocapture | tee "$RUNNER_TEMP/trap.log"
+          grep -q SKELETON_TRAP_CLOCK_OK "$RUNNER_TEMP/trap.log"
+          grep -q SKELETON_TRAP_GROUP_OK "$RUNNER_TEMP/trap.log"
