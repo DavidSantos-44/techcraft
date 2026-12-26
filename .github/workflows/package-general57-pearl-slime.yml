@@ -1,7 +1,7 @@
 name: General 57 native pearl and slime Windows preview
 on:
   push:
-    branches: ['dot/qa-general57-pearl-slime-package-r3']
+    branches: ['dot/qa-general57-pearl-slime-package-r4']
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,6 +64,7 @@ jobs:
           export TECHCRAFT_EXPECT_PEARL_EJN1=1
           python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/g57-ejn1.log"
           grep -q PEARL_EJN1_GATEWAY_APP_OK "$RUNNER_TEMP/g57-ejn1.log"
+          grep -q NATIVE_CLOCK_FALLBACK_OCC1_OK "$RUNNER_TEMP/g57-ejn1.log"
       - name: Actual census of the coexisting ordinary EMD1 carrier and slime scheduler
         run: |
           cargo test --locked --features "$FEATURES" --lib slime_census_ordinary_endermite_archive_and_name -- --nocapture | tee "$RUNNER_TEMP/g57-mite.log"
