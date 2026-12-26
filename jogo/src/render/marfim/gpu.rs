@@ -21,6 +21,11 @@ impl Renderer {
         format: TextureFormat,
         scene: &BindGroupLayout,
     ) -> Self {
+        Self::new_mode(device,queue,format,scene,cfg!(feature="qa-marfim-shade-merge"))
+    }
+    pub(in crate::render) fn new_mode(
+        device:&Device,queue:&Queue,format:TextureFormat,scene:&BindGroupLayout,shade_merge:bool,
+    )->Self{
         let tex = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
@@ -89,7 +94,7 @@ impl Renderer {
             push_constant_ranges: &[],
         });
         let geometry = std::array::from_fn(|i| {
-            let mesh = sculpt::build(i);
+            let mesh=sculpt::build_mode(i,shade_merge);
             let create = |contents: &[u8], usage| {
                 device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("Marfim mesh"),
@@ -105,7 +110,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Marfim"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source:ShaderSource::Wgsl((if shade_merge{include_str!("skin_shade.wgsl")}else{include_str!("skin.wgsl")}).into()),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Marfim instances"),layout:Some(layout),

@@ -360,7 +360,9 @@ impl Field {
         }
     }
 }
-pub(super) fn build(l: usize) -> Mesh {
+pub(super) fn build(l: usize) -> Mesh {build_mode(l,false)}
+const RECONSTRUCT_SHADE:u32=0x80000000;
+pub(super) fn build_mode(l:usize,shade_merge:bool)->Mesh{
     let mut mesh = Mesh::default();
     for i in 0..N {
         let start = mesh.indices.len() as u32;
@@ -375,7 +377,10 @@ pub(super) fn build(l: usize) -> Mesh {
                 }
             }
         }
-        if l == 0 {
+        // Static, unscaled body joints only. Feet and all weapon/cloth/
+        // armor and deformation groups retain their approved mesh.
+        let reconstruct=shade_merge&&l==0&&i<12&&i!=9&&i!=11;
+        if l == 0&&!reconstruct {
             for (k, mat) in f.g.vox.iter_mut().enumerate() {
                 if *mat == 0 || *mat % 32 == 8 {
                     continue;
@@ -390,6 +395,7 @@ pub(super) fn build(l: usize) -> Mesh {
         }
         let first = mesh.vertices.len();
         f.g.greedy(&mut mesh);
+        if reconstruct{for v in &mut mesh.vertices[first..]{v.material|=RECONSTRUCT_SHADE;}}
         if i == 9 || i == 11 {
             let sole = mesh.vertices[first..]
                 .iter()
@@ -403,4 +409,58 @@ pub(super) fn build(l: usize) -> Mesh {
     }
     mesh.compact_vertices();
     mesh
+}
+
+#[cfg(test)]
+#[test]
+fn marfim_shade_merge_exact_voxel_face_coverage(){
+    use std::collections::BTreeMap;
+    fn canonical(mesh:&Mesh,part:usize,reconstruct:bool)->BTreeMap<[i32;6],u32>{
+        let mut out=BTreeMap::new();let f=Field::new(part,0);
+        let span=mesh.spans[part].clone();
+        for face in mesh.indices[span.start as usize..span.end as usize].chunks_exact(6){
+            let verts:Vec<_>=face.iter().map(|&i|mesh.vertices[i as usize]).collect();
+            let n=verts[0].normal;let axis=n.iter().position(|x|x.abs()>0.5).unwrap();
+            let sign=if n[axis]>0.{1}else{-1};
+            let u=(axis+1)%3;let v=(axis+2)%3;
+            let mut lo=[i32::MAX;3];let mut hi=[i32::MIN;3];
+            for vertex in &verts{
+                assert_eq!(vertex.normal,n);assert_eq!(vertex.material,verts[0].material);
+                for i in 0..3{let t=(vertex.pos[i]*32.).round() as i32;
+                    lo[i]=lo[i].min(t);hi[i]=hi[i].max(t);}
+            }
+            let plane=lo[axis];assert_eq!(plane,hi[axis]);
+            for a in lo[u]..hi[u]{for b in lo[v]..hi[v]{
+                let mut mat=verts[0].material;
+                if reconstruct{
+                    assert_ne!(mat&RECONSTRUCT_SHADE,0);
+                    mat&=!RECONSTRUCT_SHADE;
+                    let mut c=[0;3];c[axis]=plane-if sign>0{1}else{0};c[u]=a;c[v]=b;
+                    let local: [usize;3]=std::array::from_fn(|k|usize::try_from(c[k]-f.g.lo[k]).unwrap());
+                    assert!(local.iter().enumerate().all(|(k,&x)|x<f.g.dim[k]));
+                    let k=f.g.index(local) as u32;let h=k.wrapping_mul(2246822519);
+                    let roll=((h^(h>>13)).wrapping_mul(3266489917)>>24) as u32;
+                    if mat%32!=8&&roll<42{mat+=32*(1+roll%4);}
+                }
+                assert!(out.insert([part as i32,axis as i32,sign,plane,a,b],mat).is_none());
+            }}
+        }
+        out
+    }
+    let old=build_mode(0,false);let new=build_mode(0,true);
+    let mut cells=0usize;
+    for i in 0..N{
+        let reconstruct=i<12&&i!=9&&i!=11;
+        if reconstruct{
+            let a=canonical(&old,i,false);let b=canonical(&new,i,true);
+            assert!(a==b,"body face material mismatch group {i}: {} / {}",a.len(),b.len());cells+=a.len();
+        }else{
+            let expand=|m:&Mesh|m.indices[m.spans[i].start as usize..m.spans[i].end as usize].iter().map(|&id|{
+                let v=m.vertices[id as usize];(v.pos.map(f32::to_bits),v.normal.map(f32::to_bits),v.material)
+            }).collect::<Vec<_>>();
+            assert_eq!(expand(&old),expand(&new),"unchanged group {i}");
+        }
+    }
+    assert!(new.indices.len()<old.indices.len());
+    println!("MARFIM_SHADE_MERGE_COVERAGE_OK unit_faces={cells} old_triangles={} merged_triangles={} unchanged_deformations=1 material_match=1",old.indices.len()/3,new.indices.len()/3);
 }

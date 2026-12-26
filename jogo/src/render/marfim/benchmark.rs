@@ -20,7 +20,11 @@ fn marfim_offscreen() {
         ub,
         ..
     } = rig_test::scene(&u);
-    let mut rig = marfim::Renderer::new(&device, &queue, format, &layout);
+    let packed_compare=std::env::var_os("ASTRA_SHADE_COMPARE").is_some();
+    let mut rig=if packed_compare{marfim::Renderer::new_mode(&device,&queue,format,&layout,false)}
+        else{marfim::Renderer::new(&device,&queue,format,&layout)};
+    let mut packed=packed_compare.then(||marfim::Renderer::new_mode(&device,&queue,format,&layout,true));
+    let mut comparison_rows=Vec::new();
     let mut app = App::build(AudioEngine::silent_for_test);
     let (width, height) = if portrait {
         (1152u32, 1152u32)
@@ -106,8 +110,11 @@ fn marfim_offscreen() {
             u.light_mvp = u.mvp;
             u.camera_pos = [eye.x, eye.y, eye.z, 160.];
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-            for run in if portrait { 1..2 } else { 0..8 } {
+            let mut reference=None;
+            let mut timings=[Vec::new(),Vec::new()];
+            for run in if portrait { if packed_compare {0..2}else{1..2} } else if packed_compare {0..14} else {0..8} {
                 let new = run % 2 == 1;
+                if packed_compare{app.marfim.borrow_mut().reset();}
                 let start = Instant::now();
                 for frame in 0..if portrait { 1 } else { 16 } {
                     vertices.clear();
@@ -125,7 +132,7 @@ fn marfim_offscreen() {
                             [1., 0.],
                         );
                     }
-                    if new {
+                    if new||packed_compare {
                         let mut f = app.marfim.borrow_mut();
                         f.clear();
                         for h in &group[..count] {
@@ -147,7 +154,7 @@ fn marfim_offscreen() {
                             }
                         }
                         assert_eq!(f.counts[lod][0], count);
-                        rig.upload(&queue, &f);
+                        if packed_compare&&new{packed.as_mut().unwrap().upload(&queue,&f);}else{rig.upload(&queue,&f);}
                     } else {
                         for m in &group[..count] {
                             app.mob_vertices(&mut vertices, m);
@@ -184,9 +191,8 @@ fn marfim_offscreen() {
                             timestamp_writes: None,
                             occlusion_query_set: None,
                         });
-                        if new {
-                            rig.draw(&mut pass, &ib);
-                        }
+                        if packed_compare&&new{packed.as_ref().unwrap().draw(&mut pass,&ib);}
+                        else if new||packed_compare {rig.draw(&mut pass,&ib);}
                         if !vertices.is_empty() {
                             pass.set_pipeline(&opaque);
                             pass.set_bind_group(0, &ib, &[]);
@@ -203,12 +209,34 @@ fn marfim_offscreen() {
                         "count {count} LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
                         1000. / ms
                     );
+                    if packed_compare&&run>=2{timings[usize::from(new)].push(ms);}
+                }
+                // Readback is outside measurement, same final frame, same scene.
+                if packed_compare&&run<2{
+                    let image=marfim_compare_read(&device,&queue,&tex,width,height);
+                    if new{let prior=reference.take().unwrap();assert!(prior==image,"Marfim pixels changed count={count} lod={lod}, differing bytes={}",prior.iter().zip(&image).filter(|(a,b)|a!=b).count());}
+                    else{reference=Some(image);}
                 }
             }
+            if packed_compare&&!portrait{
+                for t in &mut timings{t.sort_by(f64::total_cmp);}
+                let old=timings[0][timings[0].len()/2];let new=timings[1][timings[1].len()/2];
+                let old_tail=*timings[0].last().unwrap();let new_tail=*timings[1].last().unwrap();
+                println!("MARFIM_SHADE_MERGE_GPU_PIXELS_OK count={count} lod={lod} p50_old_ms={old:.4} p50_packed_ms={new:.4} tail_old_ms={old_tail:.4} tail_packed_ms={new_tail:.4}");
+                comparison_rows.push((count,lod,old,new,old_tail,new_tail));
+            }else if packed_compare&&portrait{println!("MARFIM_SHADE_MERGE_PORTRAIT_PIXELS_OK key={key}");}
         }
         if !portrait {
             continue;
         }
+    }
+    if packed_compare&&!portrait{
+        assert_eq!(comparison_rows.len(),9);
+        let pass=comparison_rows.iter().all(|&(count,lod,old,new,old_tail,new_tail)|{
+            let required=if lod==0&&count>=10{0.85}else{1.05};
+            new<=old*required&&new_tail<=old_tail*1.05
+        });
+        println!("MARFIM_SHADE_MERGE_AB_RESULT {} pixel_pairs=9 software_only=1 quality_unchanged=1",if pass{"PASS"}else{"VETO"});
     }
     let read = device.create_buffer(&BufferDescriptor {
         label: None,
@@ -256,4 +284,21 @@ fn marfim_offscreen() {
     if let Some(path) = std::env::var_os("ASTRA_RGBA") {
         std::fs::write(path, &*image).unwrap();
     }
+}
+
+fn marfim_compare_read(device:&wgpu::Device,queue:&wgpu::Queue,tex:&wgpu::Texture,width:u32,height:u32)->Vec<u8>{
+    use wgpu::*;
+    // All benchmark widths are multiples of 64 pixels; row alignment is exact.
+    assert_eq!((width*4)%256,0);
+    let buf=device.create_buffer(&BufferDescriptor{label:None,size:u64::from(width*height*4),
+        usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+    let mut e=device.create_command_encoder(&Default::default());
+    e.copy_texture_to_buffer(ImageCopyTexture{texture:tex,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},
+        ImageCopyBuffer{buffer:&buf,layout:ImageDataLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:Some(height)}},
+        Extent3d{width,height,depth_or_array_layers:1});
+    queue.submit([e.finish()]);
+    let(tx,rx)=std::sync::mpsc::channel();
+    buf.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());
+    device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();
+    let data=buf.slice(..).get_mapped_range().to_vec();data
 }
