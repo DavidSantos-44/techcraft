@@ -63,7 +63,8 @@ pub(super) struct Scene {
     pub ib: wgpu::BindGroup,
     pub ub: wgpu::Buffer,
 }
-pub(super) fn scene(u: &Uniforms) -> Scene {
+pub(super) fn scene(u: &Uniforms) -> Scene {scene_with_extra(u,&[])}
+pub(super) fn scene_with_extra(u:&Uniforms,extra:&[crate::texpack::Image])->Scene{
     use wgpu::*;
     let instance = Instance::new(InstanceDescriptor {
         backends: util::backend_bits_from_env().unwrap_or(Backends::PRIMARY),
@@ -73,7 +74,7 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
         pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
     let caps = adapter.limits();
     let info = adapter.get_info();
-    let integrated_layers = crate::texture::atlas_layers();
+    let integrated_layers = crate::texture::atlas_layers()+extra.len()as u32;
     assert!(caps.max_texture_array_layers >= integrated_layers);
     let mut limits = Limits::downlevel_defaults().using_resolution(caps.clone());
     limits.max_texture_array_layers = integrated_layers;
@@ -88,7 +89,8 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
     ))
     .unwrap();
 
-    let combined = crate::texture::generate_atlas();
+    let mut combined = crate::texture::generate_atlas();
+    for sheet in extra{assert_eq!((sheet.width,sheet.height,sheet.rgba.len()),(64,64,64*64*4));combined.extend_from_slice(&sheet.rgba);}
 
     let make_atlas = |name: &str, n: u32, bytes: &[u8]| {
         let tex = device.create_texture(&TextureDescriptor {

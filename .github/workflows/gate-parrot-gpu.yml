@@ -1,0 +1,37 @@
+name: Actual parrot optional-sheet renderer GPU witness
+on:
+  push:
+    branches: ['dot/qa-parrot-gpu']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Actual Vulkan world GPU pipeline with five original fallback sheets
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features qa-parrot-visual --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-gpu.log"
+          grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/parrot-gpu.log"

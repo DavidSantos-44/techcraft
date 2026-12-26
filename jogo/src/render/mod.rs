@@ -17163,19 +17163,7 @@ impl App {
         #[cfg(feature="qa-parrot-visual")]
         if mob.kind==MobKind::Parrot{
             let Some(start)=self.gfx.as_ref().and_then(|g|g.parrot_atlas_start)else{return;};
-            let tile=start+mob.parrot_variant as u32;
-            let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
-            let light=self.light_at(mob.pos);
-            let flying=!mob.parrot_sitting&&mob.vel.length()>0.03;
-            for part in crate::mob_model::parrot_local_parts(flying,mob.parrot_sitting,mob.age){
-                for face in crate::mob_model::part_faces(&part){
-                    let n=rot(face.normal);
-                    for &i in &[0usize,1,2,0,2,3]{
-                        let p=mob.pos+rot(face.corners[i]);
-                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
-                    }
-                }
-            }
+            parrot_visual_app::vertices(out,mob,start,self.light_at(mob.pos));
             return;
         }
 
@@ -28976,3 +28964,5 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-general65-stage")] mod general65_stage;
 #[cfg(feature="qa-general65-stage")] pub use general65_stage::{prepare_general65_stage,general65_open_proof};
 #[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
+
+#[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
