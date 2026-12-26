@@ -153,3 +153,38 @@ mod tests{
         println!("ARMADILLO_NATURAL_SITE_OK actual_savanna=1 actual_generated_support=1 floor_tag=4 brightness_boundary=8 dark_refused=1 light_admit=1 fluid_refused=1 collision_refused=1 no_load=1 no_ordinary_scheduler=1");
     }
 }
+
+/// Explicit candidate offsets and seeds belong to a caller. This is a
+/// transactional App admission adapter, not a claim of Java's complete
+/// natural candidate random walk, cap policy or persistent scheduling.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct GroupPlan{pub requested:u8,sites:Vec<(IVec3,u64)>}
+pub(crate) fn plan_group(world:&World,mobs:&[Mob],choice:Choice,budget:usize,sites:&[(IVec3,u64)],
+    active:impl Fn(crate::chunk::ChunkPos)->bool)->Option<GroupPlan>{
+    let Choice::Armadillo{requested}=choice else{return None;};
+    if !(1..=3).contains(&requested)||sites.len()>16||budget==0{return None;}
+    let mut staged=Vec::<Mob>::new();let mut selected=Vec::new();
+    for &(at,seed) in sites{
+        if selected.len()>=budget.min(usize::from(requested)){break;}
+        if !active(crate::chunk::ChunkPos::from_world(at.x,at.z)){continue;}
+        let Some(m)=candidate_at(world,mobs,at,seed)else{continue;};
+        if staged.iter().any(|old|old.id==m.id||old.aabb().intersects(m.aabb())){continue;}
+        staged.push(m);selected.push((at,seed));
+    }
+    if selected.is_empty(){return None;}
+    Some(GroupPlan{requested,sites:selected})
+}
+impl GroupPlan{
+    pub(crate) fn len(&self)->usize{self.sites.len()}
+    pub(crate) fn commit(self,world:&World,mobs:&mut Vec<Mob>,active:impl Fn(crate::chunk::ChunkPos)->bool)->Option<Vec<u64>>{
+        if self.sites.is_empty()||self.sites.len()>usize::from(self.requested){return None;}
+        let mut staged=Vec::<Mob>::new();
+        for (at,seed) in self.sites{
+            if !active(crate::chunk::ChunkPos::from_world(at.x,at.z)){return None;}
+            let m=candidate_at(world,mobs,at,seed)?;
+            if staged.iter().any(|old|old.id==m.id||old.aabb().intersects(m.aabb())){return None;}
+            staged.push(m);
+        }
+        let ids=staged.iter().map(|m|m.id).collect();mobs.extend(staged);Some(ids)
+    }
+}

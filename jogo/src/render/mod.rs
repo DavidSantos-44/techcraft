@@ -227,6 +227,8 @@ mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
+#[cfg(feature="qa-armadillo-natural-app")] mod armadillo_natural_app;
+#[cfg(feature="qa-armadillo-natural-app")] pub use armadillo_natural_app::armadillo_natural_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
