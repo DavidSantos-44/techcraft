@@ -423,7 +423,7 @@ mod tests {
 #[cfg(all(test,feature="qa-creeper-native-visual-clock"))]
 #[test]
 fn native_creeper_approved_rig_receives_clock_fraction_without_second_smoothing(){
-    use crate::creeper_fuse_native::Observation;
+    use crate::{creeper_fuse_native::Observation,mobs::MobKind};
     let mut m=Mob::new(MobKind::Creeper,Vec3::ZERO,71);
     let mut rng=crate::slime_spawn::SchedulerRandom::direct_reference_seed(17);
     assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();
