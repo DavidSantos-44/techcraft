@@ -227,6 +227,8 @@ mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
+#[cfg(feature="qa-armadillo-scute-app")] mod armadillo_scute_app;
+#[cfg(feature="qa-armadillo-scute-app")] pub use armadillo_scute_app::armadillo_scute_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -2839,6 +2841,7 @@ struct App {
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
+    #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3255,6 +3258,7 @@ impl App {
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
+            #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -8539,15 +8543,13 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
-            #[cfg(feature="qa-slime-scheduler-native")] let before=clock.simulated_ticks();
+            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] {
-                    let advanced=*clock;self.sample_engine_occupation(advanced);
-                }
-                #[cfg(feature="qa-slime-scheduler-native")] {
-                    let advanced=*clock;self.complete_slime_scheduler_ticks(before,advanced);
-                }
+                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let advanced=*clock;
+                #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
+                #[cfg(feature="qa-slime-scheduler-native")] self.complete_slime_scheduler_ticks(before,advanced);
+                #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
             }
         }
     }
@@ -12074,6 +12076,10 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar tatus. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        #[cfg(feature="qa-armadillo-scute-app")]
+        if !self.archive_armadillo_scute_room(){
+            self.show_error("NÃO DEU PARA SALVAR","Relógio de escamas fora da bancada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
@@ -12391,10 +12397,12 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
-        #[cfg(feature="qa-armadillo-scute-archive")]
+        #[cfg(all(feature="qa-armadillo-scute-archive",not(feature="qa-armadillo-scute-app")))]
         if save::armadillo_scute_header(path){
             return Err("Arquivo de relógio de escama fora da bancada assinada. Arquivo mantido.".into());
         }
+        #[cfg(feature="qa-armadillo-scute-app")]
+        let scute_room=armadillo_scute_app::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12410,6 +12418,7 @@ impl App {
         #[cfg(feature="qa-general61-stage")]
         let general61=general61_stage::prepare_open(path)?;
         #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
+        #[cfg(feature="qa-armadillo-scute-app")] {self.armadillo_scute_room=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
         let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
@@ -12424,6 +12433,8 @@ impl App {
         if let Some(room)=general60{self.bind_general60_room(room)?;}
         #[cfg(feature="qa-general61-stage")]
         if let Some(room)=general61{self.bind_general61_room(room)?;}
+        #[cfg(feature="qa-armadillo-scute-app")]
+        if scute_room{self.bind_armadillo_scute_room()?;}
         Ok(())
     }
 
