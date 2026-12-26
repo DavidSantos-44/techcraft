@@ -188,3 +188,46 @@ impl GroupPlan{
         let ids=staged.iter().map(|m|m.id).collect();mobs.extend(staged);Some(ids)
     }
 }
+
+
+/// Exact Java 1.21.1 CREATURE category cap; independent eligibility
+/// and census witnesses remain explicit. Group admission checks the
+/// threshold before insertion, not per individual, like the existing
+/// source-verified population contract.
+#[cfg(feature="qa-creature-group-budget")]
+pub(crate) const CREATURE_LIMIT:u16=10;
+#[cfg(all(test,feature="qa-creature-group-budget"))]
+#[test]
+fn creature_group_actual_category_budget_and_receipt(){
+    use crate::{chunk::ChunkPos,slime_population::{Eligibility,Population,scaled_cap},slime_spawn::SchedulerRandom};
+    for n in 0..=289{assert_eq!(scaled_cap(CREATURE_LIMIT,n),Some(u32::from(n)*10/289));}
+    assert_eq!(scaled_cap(CREATURE_LIMIT,28),Some(0));assert_eq!(scaled_cap(CREATURE_LIMIT,29),Some(1));
+    let seed=73;
+    let cp=(-64..=64).find_map(|z|(-64..=64).find_map(|x|{
+        let p=ChunkPos::new(x,z);let(bx,bz)=p.origin();
+        (biome::biome_at(seed,bx+8,bz+8)==Biome::Savanna).then_some(p)
+    })).unwrap();
+    let(x,z)=cp.origin();let mut w=World::new(seed);w.generate_area(cp,3);
+    let eligible=Eligibility::checked(&w,cp,(-3..=3).flat_map(|z|(-3..=3).map(move|x|cp.offset(x,z)))).unwrap();
+    assert_eq!(eligible.count(),49);
+    let mut population=Population::new(eligible,CREATURE_LIMIT,0,0).unwrap();
+    assert_eq!(population.cap(),1);
+    let mut sites=Vec::new();
+    for xx in x..x+16{for zz in z..z+16{
+        let at=IVec3::new(xx,w.surface_height(xx,zz)+1,zz);let id=901+2*sites.len()as u64;
+        if candidate_at(&w,&[],at,id).is_some(){sites.push((at,id));if sites.len()>=6{break;}}
+    }if sites.len()>=6{break;}}
+    let choice=(0..256).find_map(|tick|{
+        let mut rng=SchedulerRandom::for_chunk(seed,tick,cp);
+        let c=choose(SourceBiome::Savanna,&mut rng)?;
+        (c==(Choice::Armadillo{requested:3})).then_some(c)
+    }).unwrap();
+    let mut bodies=Vec::new();let plan=plan_group(&w,&bodies,choice,3,&sites,|p|p==cp).unwrap();
+    assert_eq!(plan.len(),3);let chunks=w.chunk_count();
+    let mut permit=population.begin(cp,3).unwrap();
+    assert!(permit.try_armadillo_group(&w,&mut bodies,plan.clone(),|_|false).is_none());assert!(bodies.is_empty());
+    assert_eq!(permit.try_armadillo_group(&w,&mut bodies,plan,|p|p==cp).unwrap().len(),3);
+    drop(permit);assert_eq!(population.counts(),(3,3));assert_eq!(bodies.len(),3);assert_eq!(w.chunk_count(),chunks);
+    assert!(population.begin(cp,3).is_none());assert_eq!(population.counts(),(3,3));assert_eq!(bodies.len(),3);
+    println!("CREATURE_GROUP_CAP_OK cap10=1 integer_rows=290 eligible49_cap1=1 actual_group_crosses_to3=1 inactive_atomic=1 later_refused=1 no_load=1 supplied_census=1");
+}
