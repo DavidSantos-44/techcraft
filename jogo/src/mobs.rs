@@ -1413,15 +1413,22 @@ impl Mob {
         // alignment. Every leg still passes actual collision; this is
         // not a claim of complete Java pathfinding.
         let flat=Vec3::new(delta.x,0.,delta.z);
-        let travel=if delta.y>0.02{Vec3::new(0.,delta.y,0.)}else if delta.y< -0.02&&flat.length()>0.02{flat}else{delta};
-        let step=travel.normalized()*(speed*0.05).min(travel.length());let next=self.pos+step;let def=self.def();
+        let clearance=destination.y+0.08;
+        let travel=if flat.length()>0.02&&self.pos.y<clearance-0.001{Vec3::new(0.,clearance-self.pos.y,0.)}
+            else if flat.length()>0.02{flat}else{delta};
+        let stride=(speed*0.05).min(travel.length());let step=travel.normalized()*stride;
+        let next=if travel==delta&&stride>=travel.length(){destination}else{self.pos+step};let def=self.def();
         if !active(next.block_pos())||!w.is_resident(next.block_pos())||crate::block::fluid_info(w.get_block(next.block_pos())).is_some()
             ||crate::vehicle::blocked(w,crate::vehicle::body(next,def.half_width,def.height),true){
+            #[cfg(test)] eprintln!("PARROT_PERCH_BLOCKED_STEP from={:?} next={:?} target={:?}",self.pos,next,target);
             state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;
         }
-        let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,step*20.,def.half_width,def.height,0.05,0.);
+        let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,(next-self.pos)*20.,def.half_width,def.height,0.05,0.);
         self.pos=pos;self.vel=vel;
-        if wall||(pos-next).length()>0.02{state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;}
+        if wall||(pos-next).length()>0.02{
+            #[cfg(test)] eprintln!("PARROT_PERCH_BLOCKED_COLLISION from={:?} next={:?} actual={:?} wall={wall}",old,next,pos);
+            state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;
+        }
         if (pos-old).length()>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(pos-old).length()*4.;}
         self.state=MobState::Wander;Event::Moved
     }
