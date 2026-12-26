@@ -200,6 +200,7 @@ qa-creeper-native-pursuit = ["qa-creeper-ai-app"]
 qa-general58-stage = ["qa-general57-stage","qa-creeper-native-pursuit","qa-creeper-native-visual-clock","qa-creeper-materials"]
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]
+qa-creeper-ladder-support = ["qa-creeper-torch-support"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

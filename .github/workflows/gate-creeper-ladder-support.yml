@@ -1,0 +1,46 @@
+name: Creeper dry directional ladder support closure
+on:
+  push:
+    branches: ['dot/qa-creeper-ladder-support']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  support:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-game-effect
+      - name: Actual source-directional ladder and standing torch closure
+        run: |
+          cargo test --locked --features main-consolidada,qa-creeper-ladder-support --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/ladder-support.log"
+          grep -q CREEPER_DRY_LADDER_SUPPORT_OK "$RUNNER_TEMP/ladder-support.log"
+          grep -q CREEPER_DRY_LADDER_LOOT_OK "$RUNNER_TEMP/ladder-support.log"
+          cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/torch-support.log"
+          grep -q CREEPER_TORCH_SUPPORT_ORDER_OK "$RUNNER_TEMP/torch-support.log"
+          grep -q CREEPER_TORCH_SUPPORT_LOOT_OK "$RUNNER_TEMP/torch-support.log"
+          grep -q CREEPER_TORCH_SUPPORT_SHUFFLE_OK "$RUNNER_TEMP/torch-support.log"
+          cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_game_block -- --nocapture
+          cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_materials -- --nocapture
+          cargo test --locked --features main-consolidada,qa-creeper-materials --lib creeper_materials -- --nocapture
