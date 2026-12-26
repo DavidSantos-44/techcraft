@@ -151,6 +151,19 @@ pub(crate) fn try_native_site(world:&crate::world::World,mobs:&[crate::mobs::Mob
     biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws)->Option<(Route,crate::mobs::Mob)>{
     try_native_site_inner(world,mobs,i,biome,effective,rng,false)
 }
+/// Java checks player feet distance >24 (<=128 for a monster),
+/// then distance to the *center* of the shared spawn block >=24.
+/// Do not substitute the player's current respawn or f32 accumulation.
+#[cfg(feature="qa-slime-scheduler-native")]
+pub(crate) fn scheduled_distance(at:crate::math::IVec3,player:crate::math::Vec3,spawn:crate::math::Vec3)->bool{
+    if !crate::vehicle::finite(player)||!crate::vehicle::finite(spawn){return false;}
+    let point=[f64::from(at.x)+0.5,f64::from(at.y),f64::from(at.z)+0.5];
+    let block=spawn.block_pos();
+    let squared=|other:[f64;3]| (point[0]-other[0]).powi(2)+(point[1]-other[1]).powi(2)+(point[2]-other[2]).powi(2);
+    let p=squared([f64::from(player.x),f64::from(player.y),f64::from(player.z)]);
+    let s=squared([f64::from(block.x)+0.5,f64::from(block.y)+0.5,f64::from(block.z)+0.5]);
+    p>576.&&p<=16384.&&s>=576.
+}
 #[cfg(feature="qa-slime-scheduler-native")]
 pub(crate) fn try_scheduled_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput,
     biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws)->Option<(Route,crate::mobs::Mob)>{
@@ -163,8 +176,12 @@ fn try_native_site_inner(world:&crate::world::World,mobs:&[crate::mobs::Mob],mut
     if world.dimension!=Dimension::Overworld||i.hostile_cap==0||i.sky_darken>15||i.at.y<=0||i.at.y>=WORLD_HEIGHT||!world.is_resident(i.at){return None;}
     if !crate::vehicle::finite(i.player)||!crate::vehicle::finite(i.spawn){return None;}
     let pos=Vec3::new(i.at.x as f32+0.5,i.at.y as f32,i.at.z as f32+0.5);
-    let p=pos-i.player;let s=pos-i.spawn;
-    if p.dot(p)<=24.*24.||p.dot(p)>128.*128.||s.dot(s)<=24.*24.{return None;}
+    #[cfg(feature="qa-slime-scheduler-native")]
+    if random_yaw&&!scheduled_distance(i.at,i.player,i.spawn){return None;}
+    if !random_yaw{
+        let p=pos-i.player;let s=pos-i.spawn;
+        if p.dot(p)<=24.*24.||p.dot(p)>128.*128.||s.dot(s)<=24.*24.{return None;}
+    }
     let(sky,block)=world.get_light(i.at);
     let ctx=Context{seed:world.seed,x:i.at.x,y_internal:i.at.y,z:i.at.z,swamp:biome==Kind::Swamp,
         moon_phase:i.moon_phase,raw_light:block.max(sky.saturating_sub(i.sky_darken)),peaceful:false};

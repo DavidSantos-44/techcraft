@@ -4,7 +4,8 @@
 //! weighted entry once then min..max attempts, max 4 successful per chunk.
 //! This is the Slime slice only: unsupported species/structure/charged
 //! tables remain excluded, legacy other spawns unchanged. Per-chunk stream
-//! independent of global Java RNG; same-chunk/biome restriction explicit.
+//! independent of global Java RNG; destination must be actively simulated
+//! and the selected local biome row retains its identity.
 use super::*;
 use crate::{native_world_clock::Clock,slime_population::{self as pop,Population},
     slime_biome_catalog::{Catalog,structure::StructureCatalog},
@@ -18,7 +19,7 @@ pub(super) struct Runtime{
     projection_bakes:u64,projection_hits:u64,
     // Small counters for the real clock/fixture witness. No allocations
     // or output per tick. Nothing is serialized or used for spawn rate.
-    completed:u64,sampled:u64,admitted:u64,
+    completed:u64,sampled:u64,admitted:u64,crossed:u64,
 }
 impl Runtime{
     fn load(path:&Path,tick:u64)->Result<Self,String>{
@@ -27,7 +28,7 @@ impl Runtime{
         Ok(Self::new(catalog,structures,tick))
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
-        Self{catalog,_structures:structures,last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,completed:0,sampled:0,admitted:0}
+        Self{catalog,_structures:structures,last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,completed:0,sampled:0,admitted:0,crossed:0}
     }
     fn tick(&mut self,a:&mut App,clock:Clock){
         let t=clock.simulated_ticks();
@@ -58,19 +59,12 @@ impl Runtime{
             self.sampled=self.sampled.saturating_add(1);
             let Some(start)=sample_start(world,cp,&mut rng)else{continue;};
             if start.y<1||start.y>=crate::chunk::WORLD_HEIGHT{continue;}
-            // In this same-chunk adapter no slime can pass either
-            // habitat on another Y. Never reroll the selected position.
-            let cave=start.y<104&&slime_spawn::slime_chunk(world.seed,cp.x,cp.z);
-            if !cave&&!(115..=133).contains(&start.y){continue;}
+            // Walk keeps Y but may enter another eligible chunk. The
+            // slime-chunk rule belongs to the actual destination, not
+            // the starting column; only the impossible Y ranges skip.
+            if start.y>=104&&!(115..=133).contains(&start.y){continue;}
             let id=world.get_block(start);let def=world.registry.get(id);
             if def.solid&&def.opaque&&crate::block::is_full_cube(id){continue;}
-            if !self.projections.contains_key(&cp){
-                let Ok(projection)=ProjectionChunk::capture(world,cp)else{continue;};
-                self.projections.insert(cp,projection);self.projection_bakes=self.projection_bakes.saturating_add(1);
-            }else{self.projection_hits=self.projection_hits.saturating_add(1);}
-            let projection=&self.projections[&cp];
-            let Some(inhabited)=history.at(cp,world,streamer)else{continue;};
-            let effective=crate::phantom_attempt::java_regional_difficulty_at(a.settings.difficulty,clock.day_ticks(),Some(inhabited));
             let Some(mut permit)=population.begin(cp,4)else{continue;};
             let mut successes=0usize;
             for group in 0..3u64{
@@ -82,11 +76,13 @@ impl Runtime{
                 while i<attempts&&successes<4{
                     let Some(next)=walk(at,&mut rng)else{break;};at=next;
                     i+=1;
-                    if ChunkPos::from_world(at.x,at.z)!=cp||!world.is_resident(at){continue;}
-                    let feet=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
-                    let p=feet-player;let s=feet-spawn;
-                    if p.dot(p)<=24.*24.||p.dot(p)>128.*128.||s.dot(s)<=24.*24.{continue;}
-                    let Ok(kind)=projection.at(world,at)else{
+                    let dst=ChunkPos::from_world(at.x,at.z);
+                    if !eligible.contains(dst)||!world.is_resident(at)||!slime_spawn::scheduled_distance(at,player,spawn){continue;}
+                    if !self.projections.contains_key(&dst){
+                        let Ok(projection)=ProjectionChunk::capture(world,dst)else{continue;};
+                        self.projections.insert(dst,projection);self.projection_bakes=self.projection_bakes.saturating_add(1);
+                    }else{self.projection_hits=self.projection_hits.saturating_add(1);}
+                    let Ok(kind)=self.projections[&dst].at(world,at)else{
                         // Unknown/structure first selection consumes the
                         // group instead of searching for another biome.
                         if chosen.is_none(){break;}continue;
@@ -100,7 +96,12 @@ impl Runtime{
                         if entry.id!="slime"||b.has_cost(&entry.id){break;}
                         chosen=Some(kind);
                     }
+                    // Java rechecks membership of the exact selected
+                    // SpawnerData object in the current list. Separate
+                    // local biome rows retain separate identity.
                     if chosen!=Some(kind){continue;}
+                    let Some(inhabited)=history.at(dst,world,streamer)else{continue;};
+                    let effective=crate::phantom_attempt::java_regional_difficulty_at(a.settings.difficulty,clock.day_ticks(),Some(inhabited));
                     let k=world.seed^t.rotate_left(13)^(at.x as i64 as u64).rotate_left(7)^
                         (at.z as i64 as u64).rotate_left(37)^(group<<32)^(i as u64).wrapping_mul(0x9e3779b97f4a7c15);
                     let mut seed=k.wrapping_mul(0xbf58476d1ce4e5b9);seed^=seed>>31;
@@ -108,6 +109,7 @@ impl Runtime{
                         surface_coin:0.,moon_draw:0.,light_draw:0,underground_draw:0};
                     if permit.try_scheduled(world,&mut a.mobs,input,kind,effective,&mut rng).is_some(){
                         successes+=1;self.admitted=self.admitted.saturating_add(1);
+                        if dst!=cp{self.crossed=self.crossed.saturating_add(1);}
                     }
                 }
             }
@@ -270,4 +272,69 @@ fn slime_scheduler_actual_radius6_stage_budget(){
     assert_eq!(r.admitted,0);assert!(a.mobs.is_empty());assert_eq!(a.world.chunk_count(),chunks);
     assert!(r.projection_bakes>0&&r.projection_hits>0&&r.projections.len()<=169);
     println!("SLIME_SCHEDULE_RADIUS6_CPU_OK active=169 ticks=70 sampled={} cached={} hits={} p50_ms={:.6} p95_ms={:.6} no_load=1 no_acer_claim=1",r.sampled,r.projections.len(),r.projection_hits,times[30],times[56]);
+}
+
+#[cfg(test)]
+#[test]
+fn slime_scheduler_cross_chunk_actual_admission_and_distance(){
+    use crate::{block::{AIR,STONE},chunk::Chunk,slime_biome_catalog::structure::StructureCatalog,slime_population::EngineOccupation};
+    let seed=73;let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(seed);a.mobs.clear();
+    let start_cp=(-10..0).flat_map(|z|(-10..0).map(move|x|ChunkPos::new(x,z)))
+        .find(|p|!slime_spawn::slime_chunk(seed,p.x,p.z)&&slime_spawn::slime_chunk(seed,p.x+1,p.z)).unwrap();
+    let dst=start_cp.offset(1,0);let (sx,sz)=start_cp.origin();let (dx,dz)=dst.origin();
+    for cp in [start_cp,dst]{a.world.insert_generated_chunk(crate::generation::generate_chunk(seed,cp));}
+    let projection=ProjectionChunk::capture(&a.world,dst).unwrap();
+    let (tick,start,site,kind)=(1..100_000u64).find_map(|t|{
+        let mut r=SchedulerRandom::for_chunk(seed,t,start_cp);let start=sample_start(&a.world,start_cp,&mut r)?;
+        if !(12..=100).contains(&start.y)||start.x<sx+12{return None;}
+        let chunk=a.world.chunk(start_cp)?;
+        let top=(0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|!chunk.get(start.x-sx,y,start.z-sz).is_air()).unwrap_or(-1);
+        if top<start.y+6||(r.unit()?*4.).ceil()<1.{return None;}
+        let site=walk(start,&mut r)?;
+        if ChunkPos::from_world(site.x,site.z)!=dst||!(2..=13).contains(&(site.x-dx))||!(2..=13).contains(&(site.z-dz)){return None;}
+        let kind=projection.at(&a.world,site).ok()?;
+        r.bounded(1)?;r.bounded(1)?;
+        if r.bounded(10)?!=0{return None;}
+        Some((t,start,site,kind))
+    }).expect("deterministic walk from non-slime chunk into native slime habitat");
+    for (ox,oz) in [(sx,sz),(dx,dz)]{for x in 0..16{for z in 0..16{for y in -1..=4{
+        a.world.set_block_quiet(IVec3::new(ox+x,start.y+y,oz+z),if y==-1{STONE}else{AIR});
+    }}}}
+    assert_eq!(sample_start(&a.world,start_cp,&mut SchedulerRandom::for_chunk(seed,tick,start_cp)),Some(start));
+    let target=Vec3::new(site.x as f32+0.5,site.y as f32,site.z as f32+0.5);
+    a.player=Player::new(target+Vec3::new(-40.,0.,0.));a.world_spawn=target+Vec3::new(0.,0.,35.);
+    a.spawn=a.player.pos;a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;
+    a.settings.difficulty=crate::shell::Difficulty::Normal;
+    let p=a.player.pos.block_pos();let center=ChunkPos::from_world(p.x,p.z);
+    a.streamer=ChunkStreamer::new(StreamConfig::default());
+    for cp in [center,center.offset(-1,0),center.offset(0,-1),center.offset(-1,-1)]{
+        assert_ne!(cp,start_cp);assert_ne!(cp,dst);
+        a.world.insert_chunk(Chunk::new(cp));a.streamer.prime(&mut a.world,cp,0);
+    }
+    a.streamer.prime(&mut a.world,start_cp,0);
+    assert!(a.world.chunk(dst).is_some()&&!a.streamer.is_active(dst));
+    let data=br#"{"spawners":{"monster":[{"type":"minecraft:slime","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{}}"#;
+    let version=br#"{"id":"1.21.1"}"#;
+    let catalog=||Catalog::bake(version,[(format!("data/minecraft/worldgen/biome/{}.json",kind.local_key()),data.to_vec())]).unwrap();
+    let clock=Clock::from_parts(tick-1,tick-1,0,true).unwrap();
+    let reset=|a:&mut App|{
+        a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::restore(clock,true,tick-1,&[]);
+        a.slime_scheduler=Some(Runtime::new(catalog(),StructureCatalog::bake(version,[]).unwrap(),tick-1));
+    };
+    reset(&mut a);let resident=a.world.chunk_count();a.advance_native_world_clock(0.05);
+    assert!(a.mobs.is_empty());assert_eq!(a.slime_scheduler.as_ref().unwrap().crossed,0);
+    assert_eq!(a.world.chunk_count(),resident); // cached but inactive destination, no load
+    a.streamer.prime(&mut a.world,dst,0);reset(&mut a);a.advance_native_world_clock(0.05);
+    assert_eq!(a.world.chunk_count(),resident);let r=a.slime_scheduler.as_ref().unwrap();assert!(r.crossed>=1);
+    assert!(a.mobs.iter().any(|m|m.pos==target&&m.slime_origin_known()));
+    assert!(r.projections.len()<=6);
+    // At 24 exactly from the player reject. At 24 horizontally from
+    // the shared spawn block, the actual center includes +0.5 in Y.
+    let sd=slime_spawn::scheduled_distance;
+    assert!(!sd(site,target+Vec3::new(24.,0.,0.),a.world_spawn));
+    assert!(sd(site,target+Vec3::new(128.,0.,0.),a.world_spawn));
+    assert!(!sd(site,target+Vec3::new(128.25,0.,0.),a.world_spawn));
+    assert!(sd(site,a.player.pos,target+Vec3::new(24.,0.,0.)));
+    assert!(!sd(site,a.player.pos,target+Vec3::new(23.,0.,0.)));
+    println!("SLIME_SCHEDULE_CROSS_CHUNK_OK non_slime_source=1 cached_refused=1 actual_destination=1 no_load=1 distance_center=1");
 }

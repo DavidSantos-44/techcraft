@@ -1,0 +1,77 @@
+name: Native slime scheduler: actual cross-chunk admission
+on:
+  push:
+    branches: ['dot/qa-slime-scheduler-crosschunk']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-slime-scheduler-native'
+jobs:
+  site:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: slime-population
+      - name: Independent Java integer and RNG witnesses with actual Rust world
+        run: |
+          java qa-trabalho/refs/SlimeChunkReference.java | tee "$RUNNER_TEMP/slime-rng.log"
+          grep -Fq 'JAVA_RANDOM_SLIME_EXPRESSION count=262549 hits=26374 sha=3f08f4d677b3ce5e659c1a4053024b97bbd19ce4faf26066dd4b48fa100e5ac3' "$RUNNER_TEMP/slime-rng.log"
+          java qa-trabalho/refs/SlimePopulationReference.java | tee "$RUNNER_TEMP/slime-pop-java.log"
+          grep -Fq 'JAVA_POPULATION_INTEGER rows=2610 sha=9ec476d1d78d10375ca63c2380bb1d820847f273281a9055bf184decf44c4c84' "$RUNNER_TEMP/slime-pop-java.log"
+          java qa-trabalho/refs/SlimeSizeReference.java | tee "$RUNNER_TEMP/slime-size-java.log"
+          grep -Fq 'JAVA_SLIME_SIZE rows=57344 counts=[15410, 18983, 22951] sha=66fd1e93d414a5275fe16223ccf31225f42c09fd11a275dbb54d07bd07733bfc' "$RUNNER_TEMP/slime-size-java.log"
+          cd jogo
+          cargo test --locked --features "$FEATURES" --lib slime_spawn -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-site.log"
+          grep -q SLIME_SITE_NATIVE_CANDIDATE_OK "$RUNNER_TEMP/slime-site.log"
+          grep -q SLIME_SITE_SWAMP_NATIVE_OK "$RUNNER_TEMP/slime-site.log"
+          grep -q SLIME_SIZE_DRAW_ORDER_OK "$RUNNER_TEMP/slime-site.log"
+          grep -q SLIME_NATURAL_DRAW_ORDER_OK "$RUNNER_TEMP/slime-site.log"
+          cargo test --locked --features "$FEATURES" --lib slime_population -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-pop.log"
+          grep -q SLIME_POPULATION_CAP_OK "$RUNNER_TEMP/slime-pop.log"
+          grep -q SLIME_POPULATION_GROUP_OK "$RUNNER_TEMP/slime-pop.log"
+          grep -q SLIME_ENGINE_CENSUS_OK "$RUNNER_TEMP/slime-pop.log"
+          cargo test --locked --features "$FEATURES" --lib slime_native_positive_source_real_spawner -- --nocapture | tee "$RUNNER_TEMP/slime-provenance.log"
+          grep -q SLIME_NATIVE_PROVENANCE_OK "$RUNNER_TEMP/slime-provenance.log"
+          cargo test --locked --features "$FEATURES" --lib slime_census_app_actual_external_and_trial_carriers -- --nocapture | tee "$RUNNER_TEMP/slime-external.log"
+          grep -q SLIME_CENSUS_CARRIERS_APP_OK "$RUNNER_TEMP/slime-external.log"
+          cargo test --locked --features "$FEATURES" --lib slime_biome -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-biome.log"
+          grep -q SLIME_BIOME_CATALOG_OK "$RUNNER_TEMP/slime-biome.log"
+          grep -q SLIME_BIOME_PROJECTION_SELECTOR_OK "$RUNNER_TEMP/slime-biome.log"
+          cargo test --locked --features "$FEATURES" --lib slime_structure -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-structure.log"
+          grep -q SLIME_STRUCTURE_PROJECTION_OK "$RUNNER_TEMP/slime-structure.log"
+          cargo test --locked --features "$FEATURES" --lib slime_weighted_admission_real_app_group_no_bias -- --nocapture | tee "$RUNNER_TEMP/slime-weighted.log"
+          grep -q SLIME_WEIGHTED_REAL_APP_OK "$RUNNER_TEMP/slime-weighted.log"
+          grep -q SLIME_ORIGIN_REAL_APP_OK "$RUNNER_TEMP/slime-weighted.log"
+          export TECHCRAFT_SLIME_ORIGIN_WITNESS="$RUNNER_TEMP/slime-origin.dvxl"
+          cargo test --locked --features "$FEATURES" --lib slime_origin_exact_archive -- --nocapture | tee "$RUNNER_TEMP/slime-origin.log"
+          grep -q SLIME_ORIGIN_ARCHIVE_OK "$RUNNER_TEMP/slime-origin.log"
+          cargo test --locked --features main-consolidada,qa-slime-weighted-admission --lib slime_origin_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/origin-old.log"
+          grep -q SLIME_ORIGIN_OLD_READER_REFUSED "$RUNNER_TEMP/origin-old.log"
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-scheduler.log"
+          grep -q SLIME_SCHEDULE_POSITION_OK "$RUNNER_TEMP/slime-scheduler.log"
+          grep -q SLIME_SCHEDULE_REAL_TICK_OK "$RUNNER_TEMP/slime-scheduler.log"
+          grep -q SLIME_SCHEDULE_CROSS_CHUNK_OK "$RUNNER_TEMP/slime-scheduler.log"
+          grep -q SLIME_SCHEDULE_RADIUS6_CPU_OK "$RUNNER_TEMP/slime-scheduler.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
