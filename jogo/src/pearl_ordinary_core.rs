@@ -146,3 +146,18 @@ fn pearl_ordinary_hanging_requires_committed_effect_once(){
     assert!(c.resolve_hanging(token,true).is_none());assert!(c.rows().is_empty());
     println!("PEARL_ORDINARY_HANGING_RECEIPT_OK real_contact=1 uncommitted_retained=1 confirmed_once=1");
 }
+
+
+/// The native archive carries the highwater even with no live flights.
+/// Before any use (zero watermark), the ordinary serializer stays on its
+/// exact prior format. Owner cooldown/damage window remain transient.
+#[cfg(feature="qa-pearl-ordinary-archive")]
+#[derive(Clone,Debug,PartialEq)]
+pub(crate) struct Snapshot{pub flights:Collection,pub clock:Clock}
+#[cfg(feature="qa-pearl-ordinary-archive")]
+impl Snapshot{
+    pub(crate) fn valid(&self,dim:Dimension)->bool{
+        self.flights.highwater()>0&&Clock::restore(self.clock.phase()).is_some()
+            &&Collection::restore(dim,self.flights.highwater(),self.flights.rows()).is_some()
+    }
+}

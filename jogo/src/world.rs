@@ -129,6 +129,7 @@ pub struct World {
     witch_archive:Vec<crate::witch::Record>,
     #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
     #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec<crate::endermite_ordinary::Record>,
+    #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:Option<crate::pearl_ordinary_core::Snapshot>,
     slime_archive:Vec<crate::slime::Record>,
     husk_archive:Vec<crate::husk::Record>,
     cave_spider_archive:Vec<crate::cave_spider::Record>,
@@ -238,6 +239,7 @@ impl World {
             witch_archive:Vec::new(),
             #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec::new(),
             #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec::new(),
+            #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:None,
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -949,6 +951,15 @@ impl World {
     }
     #[cfg(feature="qa-endermite-ordinary")]
     pub(crate) fn take_ordinary_endermite_records(&mut self)->Vec<crate::endermite_ordinary::Record>{std::mem::take(&mut self.ordinary_endermite_archive)}
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn native_pearl_archive(&self)->Option<&crate::pearl_ordinary_core::Snapshot>{self.native_pearl_archive.as_ref()}
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn set_native_pearl_archive(&mut self,value:Option<crate::pearl_ordinary_core::Snapshot>)->bool{
+        if value.as_ref().is_some_and(|s|!s.valid(self.dimension)){return false;}
+        self.native_pearl_archive=value;true
+    }
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn take_native_pearl_archive(&mut self)->Option<crate::pearl_ordinary_core::Snapshot>{self.native_pearl_archive.take()}
     pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
         if !crate::wolf::valid(records){return false;}
         self.wolf_archive=records.to_vec();true

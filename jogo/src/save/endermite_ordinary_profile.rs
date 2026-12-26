@@ -59,6 +59,7 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     let f=end-12;if &bytes[f+8..end]!=FOOT{return Err(err());}
     let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;let inner=u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap());
     if n>CAP*384+4||inner==VERSION||!supported_disk_version(inner){return Err(err());}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if inner==pearl_ordinary_profile::VERSION{return Err(err());}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(err)?;
     let mut r=Reader{data:&bytes[start..f],at:0};let count=r.u32()?as usize;if count==0||count>CAP{return Err(err());}
     let mut rows:[Vec<Record>;3]=std::array::from_fn(|_|Vec::new());let mut prior=None;let mut ids=std::collections::HashSet::new();

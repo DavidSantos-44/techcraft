@@ -378,6 +378,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-endermite-ordinary")] if version==endermite_ordinary_profile::VERSION{return true;}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if version==pearl_ordinary_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
@@ -1273,6 +1274,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
     #[cfg(feature="qa-endermite-ordinary")] let out=endermite_ordinary_profile::wrap(out,world,others);
+    #[cfg(feature="qa-pearl-ordinary-archive")] let out=pearl_ordinary_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3739,10 +3741,20 @@ mod hut_cat_profile;
 mod native_clock_profile;
 #[cfg(feature="qa-endermite-ordinary")]
 mod endermite_ordinary_profile;
+#[cfg(feature="qa-pearl-ordinary-archive")] mod pearl_ordinary_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    if save_version_of(data)!=Some(pearl_ordinary_profile::VERSION)
+        &&(game.world.native_pearl_archive().is_some()||game.others.iter().any(|d|d.world.native_pearl_archive().is_some())){
+        return Err(SaveError::CorruptChunk);
+    }
+    #[cfg(all(feature="qa-endermite-ordinary",feature="qa-pearl-ordinary-archive"))]
+    let endermite_outer=matches!(save_version_of(data),Some(endermite_ordinary_profile::VERSION|pearl_ordinary_profile::VERSION));
+    #[cfg(all(feature="qa-endermite-ordinary",not(feature="qa-pearl-ordinary-archive")))]
+    let endermite_outer=save_version_of(data)==Some(endermite_ordinary_profile::VERSION);
     #[cfg(feature="qa-endermite-ordinary")]
-    if save_version_of(data)!=Some(endermite_ordinary_profile::VERSION)
+    if !endermite_outer
         &&(!game.world.ordinary_endermite_records().is_empty()||game.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty())){
         return Err(SaveError::CorruptChunk); // an EMD1 body cannot be hidden inside older native wrappers
     }
@@ -3752,6 +3764,8 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    if save_version_of(data)==Some(pearl_ordinary_profile::VERSION){return pearl_ordinary_profile::open(data);}
     #[cfg(feature="qa-endermite-ordinary")]
     if save_version_of(data)==Some(endermite_ordinary_profile::VERSION){return endermite_ordinary_profile::open(data);}
     #[cfg(feature="qa-native-world-clock")]
@@ -6117,6 +6131,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-endermite-ordinary")] if save_version_of(bytes)==Some(endermite_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if save_version_of(bytes)==Some(pearl_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
@@ -9107,4 +9122,12 @@ fn endermite_ordinary_old_reader_refuses_actual_witness(){
     let b=std::fs::read(path).unwrap();
     assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"EMD1")));
     assert!(game_from_bytes(&b).is_err());println!("ENDERMITE_ORDINARY_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-pearl-ordinary-archive")))]
+#[test]
+fn pearl_ordinary_archive_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_PEARL_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"PON1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("PEARL_ORDINARY_ARCHIVE_OLD_READER_REFUSED");
 }
