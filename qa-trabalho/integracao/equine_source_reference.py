@@ -607,3 +607,37 @@ for op,t in rs:
 assert len(slot_order)==2 and set(slot_order)=={"HEAD","MAINHAND"},slot_order
 print("TRAP_EQUIPMENT_SLOT_ORDER_FACT",json.dumps(slot_order))
 print("TRAP_EQUIPMENT_SLOT_SOURCE_OK no_media=1")
+
+# Resolve inherited timer fields and sunlight method calls to factual
+# member names; confirm damage threshold/last amount instead of treating
+# 60 ticks as unconditional immunity.
+entity="net.minecraft.world.entity.Entity"
+inv_alias=next(o for _,n,o in fields[entity] if n=="invulnerableTime")
+last_alias=next(o for _,n,o in fields[living] if n=="lastHurt")
+hurtargs=next(a for n,a,o in methods[living] if n=="hurt")
+rows=exact(living,"hurt",hurtargs)
+timers=[]
+for i,(op,t) in enumerate(rows):
+    if op not in ("getfield","putfield"):continue
+    match=re.search(r"// Field (?:[\w/$]+\.)?(\w+):",t)
+    if not match:continue
+    if match.group(1)==inv_alias:timers.append(["invulnerableTime",op,[o for o,v in rows[i+1:i+7] if o.startswith("if") or o in ("fcmpl","fcmpg","fsub")]])
+    if match.group(1)==last_alias:timers.append(["lastHurt",op,[o for o,v in rows[i+1:i+7] if o.startswith("if") or o in ("fcmpl","fcmpg","fsub")]])
+print("TRAP_COOLDOWN_FIELD_ORDER_FACT",json.dumps(timers,separators=(",",":")))
+for c in [entity,living]:
+    for n,args,alias in methods.get(c,[]):
+        if n!="baseTick":continue
+        rs=exact(c,n,args,alias)
+        selected=[o for o,t in rs if o in ("getfield","putfield") and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(inv_alias)+r":",t)]
+        if selected:print("TRAP_COOLDOWN_TICK_FACT",c.rsplit(".",1)[-1],json.dumps(selected))
+mob="net.minecraft.world.entity.Mob";rs=exact(mob,"isSunBurnTick","")
+sun_calls=[]
+for op,t in rs:
+    if not op.startswith("invoke"):continue
+    a=re.search(r"// (?:Method|InterfaceMethod) (?:([\w/$]+)\.)?([\w$]+):",t)
+    if not a:continue
+    for c in [rev.get(a.group(1),mob),mob,living,entity,"net.minecraft.world.level.Level"]:
+        for n,args,alias in methods.get(c,[]):
+            if alias==a.group(2) and t.strip().split(":")[-1].startswith("("+ "".join(desc(v) for v in args.split(",") if v)+")") and n not in sun_calls:sun_calls.append(n)
+print("TRAP_SUN_ORDER_FACT",json.dumps(sun_calls))
+print("TRAP_COOLDOWN_SUN_SOURCE_OK no_media=1")
