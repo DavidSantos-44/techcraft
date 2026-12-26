@@ -47,3 +47,6 @@ pub fn occupation_process_proof()->Result<(),String>{
     if let Some(path)=std::env::var_os("TECHCRAFT_OCCUPATION_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
     println!("OCC1_APP_OK normal_new=1 completed_ticks=3 split_frame=1 paused=1 other_dim_no_credit=1 cold_reopens=2 active_rows={} known=1",before.len());Ok(())
 }
+
+#[cfg(feature="qa-slime-census-carriers")]
+#[path="slime_census_app.rs"] mod slime_census_app;

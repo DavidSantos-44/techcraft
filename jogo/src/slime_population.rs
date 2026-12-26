@@ -189,6 +189,27 @@ pub fn native_mob_counts(world:&World,streamer:&crate::streaming::ChunkStreamer,
     engine_mob_counts(world,streamer,eligible,mobs,Mob::native_census_persistence)
 }
 
+/// Other native carriers are kept out of the Mob vector. Every active row
+/// must have a classified source; never silently count unknown as zero.
+#[cfg(feature="qa-slime-census-carriers")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct ExternalBody{pub pos:crate::math::Vec3,pub health:f32,pub evidence:Persistence}
+#[cfg(feature="qa-slime-census-carriers")]
+pub(crate) fn external_census(world:&World,streamer:&crate::streaming::ChunkStreamer,eligible:&Eligibility,
+    mut counts:Counts,bodies:impl IntoIterator<Item=ExternalBody>)->Option<Counts>{
+    for b in bodies{
+        if !b.health.is_finite()||!crate::vehicle::finite(b.pos){return None;}
+        if b.health<=0.{continue;}
+        let p=b.pos.block_pos();let cp=ChunkPos::from_world(p.x,p.z);
+        if !streamer.is_active(cp){continue;}
+        if world.chunk(cp).is_none(){return None;}
+        match b.evidence{Persistence::Yes=>continue,Persistence::Unknown=>return None,Persistence::No=>{}}
+        counts.global=counts.global.checked_add(1)?;
+        if eligible.contains(cp){counts.local=counts.local.checked_add(1)?;}
+    }
+    Some(counts)
+}
+
 /// Ordinary complete-history candidate. Uses the existing Java occupation
 /// arithmetic with real engine-active chunks; the ledger is not yet saved
 /// or connected to new-world initialization. Cannot be initialized over

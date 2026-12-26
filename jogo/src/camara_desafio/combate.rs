@@ -41,6 +41,8 @@ pub fn impacto(altura: f32, densidade: u8) -> f32 {
         + altura * 0.5 * densidade.min(5) as f32
 }
 impl Estado {
+    #[cfg(feature="qa-slime-census-carriers")]
+    pub(crate) fn owns_trial_census_member(&self,id:u64)->bool{self.arena.ids.iter().any(|(member,_)|*member==id)}
     pub fn perfil(&self, id: u64) -> Option<(Disparo, bool)> {
         let a = &self.arena;
         let tipo = a.ids.iter().find(|e| e.0 == id)?.1;
