@@ -34,6 +34,20 @@ pub(super) fn collision(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>
     if w.ordinary_endermite_records().iter().any(|m|ids.contains(&m.body.id)){return true;}
     false
 }
+// The live App passes all mobs as VillageSave input even though the
+// village encoder stores only its own kinds. Admit precisely the same
+// native parrot already projected into this dimension; reject duplicates
+// or a body from another dimension or with mismatched state.
+fn collision_live(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>)->bool{
+    if collision(w,&[],ids){return true;}
+    for m in mobs.iter().filter(|m|ids.contains(&m.id)){
+        if m.kind!=MobKind::Parrot||mobs.iter().filter(|x|x.id==m.id).count()!=1
+            ||!parrot_archive::can_snapshot(w.dimension,std::slice::from_ref(m)){return true;}
+        let row=parrot_archive::snapshot(std::slice::from_ref(m));
+        if row.len()!=1||!w.parrot_records().iter().any(|r|*r==row[0]){return true;}
+    }
+    false
+}
 pub(super) fn wrap(mut base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     if base.is_empty(){return base;}
     let mut seen=[false;3];let mut rows=Vec::new();
@@ -47,7 +61,7 @@ pub(super) fn wrap(mut base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&
     let mut ids=std::collections::HashSet::new();if rows.iter().any(|(_,r)|!ids.insert(r.body.id)){return Vec::new();}
     for(w,e)in std::iter::once((world,extras)).chain(others.iter().copied()){
         let mobs=e.village.as_ref().map(|v|v.mobs).unwrap_or(&[]);
-        if collision(w,mobs,&ids){return Vec::new();}
+        if collision_live(w,mobs,&ids){return Vec::new();}
     }
     let Some(inner)=save_version_of(&base)else{return Vec::new();};
     if inner==VERSION||!supported_disk_version(inner)||rows.len()>CAP{return Vec::new();}
@@ -121,4 +135,19 @@ fn parrot_archive_profile_exact_inner_two_dimensions_and_old_witness(){
     }
     if let Some(path)=std::env::var_os("TECHCRAFT_PARROT_ARCHIVE_WITNESS"){std::fs::write(path,&bytes).unwrap();}
     println!("PARROT_ARCHIVE_PROFILE_OK two_dimensions=1 exact_inner=1 reencode=1 malformed_valid_crc=3 duplicate_refused=1");
+}
+
+#[test]
+fn parrot_archive_profile_real_live_village_input_projection_not_collision(){
+    use crate::math::Vec3;
+    let mut w=World::new(123);let m=Mob::new_selected_parrot(Vec3::new(6.,140.,3.),912001,|_|Some(2)).unwrap();
+    assert!(w.set_parrot_records(&parrot_archive::snapshot(std::slice::from_ref(&m))));
+    let ids=std::collections::HashSet::from([m.id]);
+    assert!(!collision_live(&w,std::slice::from_ref(&m),&ids));
+    let mut different=Mob::new_selected_parrot(m.pos,m.id,|_|Some(2)).unwrap();different.health=3.;
+    assert!(collision_live(&w,&[different],&ids));
+    let duplicate=Mob::new_selected_parrot(m.pos,m.id,|_|Some(2)).unwrap();
+    let other=World::new(123);assert!(collision_live(&other,std::slice::from_ref(&m),&ids));
+    assert!(collision_live(&w,&[m,duplicate],&ids));
+    println!("PARROT_LIVE_PROFILE_BINDING_OK exact_native_self_projection=1 wrong_state_refused=1 duplicate_refused=1 wrong_dimension_refused=1");
 }
