@@ -148,13 +148,13 @@ def member_fact(rs,c):
     result={"calls":set(),"fields":set(),"keys":set()}
     for op,v in rs:
         if op.startswith("invoke"):
-            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\\w/$]+)\\.)?([\\w$]+):",v)
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",v)
             if a:
                 owner=rev.get(a.group(1),c) if a.group(1) else c
                 for x in [owner,"net.minecraft.world.entity.Entity","net.minecraft.world.entity.Mob","net.minecraft.world.entity.LivingEntity","net.minecraft.world.entity.ai.goal.TemptGoal","net.minecraft.world.entity.ai.goal.Goal"]:
                     result["calls"].update(x.rsplit(".",1)[-1]+"."+n for n,args,o in methods.get(x,[]) if o==a.group(2) and v.strip().split(":")[-1].startswith("("+ "".join(desc(a) for a in args.split(",") if a)+")"))
         if op in ("getfield","getstatic","putfield","putstatic"):
-            a=re.search(r"// Field (?:([\\w/$]+)\\.)?([\\w$]+):",v)
+            a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",v)
             if a:
                 owner=rev.get(a.group(1),c) if a.group(1) else c
                 for x in [owner,"net.minecraft.world.entity.Entity","net.minecraft.world.entity.Mob","net.minecraft.world.entity.LivingEntity"]:
