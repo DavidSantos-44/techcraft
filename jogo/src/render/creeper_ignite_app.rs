@@ -45,7 +45,7 @@ pub fn creeper_ignite_process_proof()->Result<(),String>{
     let mut stack=ItemStack::new(&a.items,crate::item::ITEM_FLINT_AND_STEEL,1);stack.durability=Some(3);
     a.survival.inventory.slots[0]=Some(stack);
     let mut m=Mob::new(MobKind::Creeper,Vec3::new(5.5,250.,4.5),913);
-    let mut rng=crate::slime_spawn::SchedulerRandom::direct_reference_seed(11);
+    let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(seed,11,ChunkPos::new(0,0));
     assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();
     a.mobs.push(m);
     let unlit=|a:&App|!a.mobs[0].native_creeper_fuse_state().unwrap().ignited;

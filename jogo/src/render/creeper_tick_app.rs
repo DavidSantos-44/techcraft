@@ -80,7 +80,7 @@ pub fn creeper_tick_process_proof()->Result<(),String>{
     }}
     let at=Vec3::new(5.,250.,4.5);
     let mut m=Mob::new(MobKind::Creeper,at,931);
-    let mut rng=crate::slime_spawn::SchedulerRandom::direct_reference_seed(11);
+    let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(199,11,ChunkPos::new(0,0));
     assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();m.creeper_charged=true;
     a.mobs.push(m);
     a.creeper_tick_probe=Some(Probe::default());

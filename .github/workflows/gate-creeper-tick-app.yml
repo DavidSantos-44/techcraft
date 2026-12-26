@@ -1,7 +1,7 @@
 name: Native Creeper actual completed clock dry-room proof
 on:
   push:
-    branches: ['dot/qa-creeper-tick-app']
+    branches: ['dot/qa-creeper-tick-app-r2']
   workflow_dispatch:
 permissions:
   contents: read
