@@ -664,3 +664,28 @@ for c in sorted(classes):
             if n not in ("process",):continue
             print("TRAP_DURABILITY_SOURCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(exact(c,n,args,alias),c),sort_keys=True,separators=(",",":")))
 print("TRAP_COLD_COMBAT_SOURCE_OK no_media=1")
+
+# Exact relevant gameplay effect metadata for the typed native weapon and
+# helmet. No assets or full data pack copied. Report selected factual fields.
+for c in [living,mob,"net.minecraft.world.entity.monster.Monster","net.minecraft.world.entity.monster.AbstractSkeleton","net.minecraft.world.entity.monster.Skeleton",h,sk]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("hurtArmor","hurtHelmet","hurt","dropCustomDeathLoot","dropEquipment","getEquipmentDropChance"):continue
+        if n=="hurt" and c==living:continue
+        rs=exact(c,n,args,alias);print("TRAP_EQUIPPED_DAMAGE_OVERRIDE_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+with zipfile.ZipFile(inner) as z:
+    for name in ("protection","fire_protection","blast_protection","projectile_protection","power","punch","flame","respiration","aqua_affinity","unbreaking","infinity"):
+        d=json.loads(z.read("data/minecraft/enchantment/"+name+".json"))
+        for key,rows in d.get("effects",{}).items():
+            if key not in ("minecraft:damage_protection","minecraft:damage","minecraft:knockback","minecraft:projectile_spawned","minecraft:ammo_use","minecraft:item_damage","minecraft:attributes","minecraft:location_changed","minecraft:tick"):continue
+            if isinstance(rows,list):
+                for row in rows:
+                    if not isinstance(row,dict):continue
+                    e=row.get("effect",{});cond=row.get("requirements",{})
+                    print("TRAP_GEAR_EFFECT_FACT",name,key,json.dumps({"type":e.get("type"),"value":e.get("value"),"duration":e.get("duration"),"requirements":cond},separators=(",",":")))
+arrow="net.minecraft.world.entity.projectile.AbstractArrow"
+for c in [arrow,"net.minecraft.world.entity.monster.AbstractSkeleton","net.minecraft.world.item.BowItem"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("onHitEntity","doKnockback","getArrow","performRangedAttack","releaseUsing"):continue
+        rs=exact(c,n,args,alias)
+        print("TRAP_ARROW_EFFECT_SOURCE_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("TRAP_GEAR_EFFECT_SOURCE_OK no_media=1")
