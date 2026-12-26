@@ -591,3 +591,17 @@ fn goat_source_horn_exact_tags_and_vector(){
     let n=w.chunk_count();assert_eq!(source_horn_contact(&w,Vec3::new(4000.,101.,4000.),v),None);assert_eq!(w.chunk_count(),n);
     println!("GOAT_SOURCE_HORN_GEOMETRY_OK mapped14_states=1 wrong_materials_refused=1 normalized_horizontal=1 candidate_and_above=1 negative_coord=1 no_load=1");
 }
+
+/// Stage one actual ground-item record before the selected goat loses
+/// a horn. Engine archive capacity is a safety guard, not a Java rule.
+#[cfg(feature="qa-goat-horn-atomic")]
+pub(crate) fn stage_source_horn_drop(world:&crate::world::World,pos:crate::math::Vec3,
+    drops:&mut Vec<crate::drops::DroppedItem>)->bool{
+    use crate::{drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive},item::{ItemRegistry,ItemStack,ITEM_GOAT_HORN},math::Vec3};
+    if drops.len()>=DROP_ARCHIVE_LIMIT||!crate::vehicle::finite(pos)||!world.is_resident(pos.block_pos()){return false;}
+    let registry=ItemRegistry::new();
+    if validate_archive(drops,&registry).is_err(){return false;}
+    let item=DroppedItem::new(ItemStack::new(&registry,ITEM_GOAT_HORN,1),pos,Vec3::new(0.,1.6,0.));
+    if validate_archive(std::slice::from_ref(&item),&registry).is_err(){return false;}
+    drops.push(item);true
+}

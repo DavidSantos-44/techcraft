@@ -1469,6 +1469,11 @@ impl Mob {
         if self.kind!=MobKind::Goat||self.eco_id.is_some()||self.id==0||!self.health.is_finite()||self.health<=0.{return false;}
         self.goat_source_horn_selected=true;true
     }
+    #[cfg(all(test,feature="qa-goat-horn-atomic"))]
+    pub(crate) fn arm_goat_ram_fixture(&mut self,dir:Vec3)->bool{
+        if !self.select_goat_source_horn_qa(){return false;}
+        self.goat_ram_left=1.4;self.goat_ram_dir=dir;self.goat_ram_hit=false;self.farm_kept=true;true
+    }
     pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
     pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}
@@ -6278,8 +6283,20 @@ fn update_mobs_full_impl(
                 #[cfg(not(feature="qa-goat-source-horn"))]
                 let drop_horn=crate::mobs_restantes::horn_drops_from_roll(mob.next_rand());
                 if drop_horn{
-                mob.goat_horns-=1;
-                outcome.horn_drops.push(mob.pos+Vec3::new(0.,0.8,0.));
+                    let pos=mob.pos+Vec3::new(0.,0.8,0.);
+                    #[cfg(feature="qa-goat-horn-atomic")]
+                    let directly=mob.goat_source_horn_selected;
+                    #[cfg(not(feature="qa-goat-horn-atomic"))]
+                    let directly=false;
+                    if directly{
+                        #[cfg(feature="qa-goat-horn-atomic")]
+                        if crate::mobs_restantes::stage_source_horn_drop(world,pos,ground_items){
+                            mob.goat_horns-=1;
+                        }
+                    }else{
+                        mob.goat_horns-=1;
+                        outcome.horn_drops.push(pos);
+                    }
                 }
             }
         }
@@ -7634,7 +7651,7 @@ fn goat_source_horn_real_ram_terminal_receipt(){
                 crate::golfinho::PlayerWater::Dry,false,|_|{});
             count+=out.horn_drops.len();
         }
-        (mobs[0].goat_horns(),count)
+        (mobs[0].goat_horns(),count+drops.len())
     }
     assert_eq!(case(block::STONE,block::AIR,2,false),(1,1));
     assert_eq!(case(block::AIR,block::STONE,2,false),(1,1));
@@ -7644,4 +7661,36 @@ fn goat_source_horn_real_ram_terminal_receipt(){
     assert_eq!(case(block::STONE,block::STONE,0,false),(0,0));
     assert_eq!(case(block::STONE,block::STONE,2,true),(2,0));
     println!("GOAT_SOURCE_HORN_RAM_OK actual_update=1 bottom_and_above=1 untagged_no_horn=3 no_horns_no_drop=1 juvenile_no_drop=1 once=1");
+}
+
+#[cfg(all(test,feature="qa-goat-horn-atomic"))]
+#[test]
+fn goat_source_horn_atomic_archive_refusal(){
+    use crate::{drops::{DroppedItem,DROP_ARCHIVE_LIMIT},math::Vec3,item::{ItemStack,ITEM_GOAT_HORN}};
+    let mut w=World::new(20);
+    for x in 5..=13{for z in 5..=13{
+        w.set_block_quiet(IVec3::new(x,100,z),crate::block::GRASS);
+        for y in 101..=104{w.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    w.set_block_quiet(IVec3::new(9,101,8),crate::block::STONE);
+    let stack=ItemStack::new(&ItemRegistry::new(),ITEM_GOAT_HORN,1);
+    let item=DroppedItem::new(stack,Vec3::new(6.5,101.,6.5),Vec3::ZERO);
+    let mut m=Mob::new(MobKind::Goat,Vec3::new(8.5,101.,8.5),21);
+    assert!(m.arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));let initial=m.goat_horns();
+    let mut mobs=vec![m];let mut drops=vec![item;DROP_ARCHIVE_LIMIT];
+    let player=Vec3::new(16.5,101.,8.5);
+    let out=update_mobs_full(&mut mobs,&w,player,false,0.5,0.05,false,None,None,None,None,&mut drops,
+        crate::golfinho::PlayerWater::Dry,false,|_|{});
+    assert_eq!(mobs[0].goat_horns(),initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);assert!(out.horn_drops.is_empty());
+    drops.clear();drops.push(DroppedItem{age:f32::NAN,..item});
+    mobs[0].pos=Vec3::new(8.5,101.,8.5);assert!(mobs[0].arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));
+    let out=update_mobs_full(&mut mobs,&w,player,false,0.5,0.05,false,None,None,None,None,&mut drops,
+        crate::golfinho::PlayerWater::Dry,false,|_|{});
+    assert_eq!(mobs[0].goat_horns(),initial);assert_eq!(drops.len(),1);assert!(out.horn_drops.is_empty());
+    drops.clear();mobs[0].pos=Vec3::new(8.5,101.,8.5);assert!(mobs[0].arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));
+    let out=update_mobs_full(&mut mobs,&w,player,false,0.5,0.05,false,None,None,None,None,&mut drops,
+        crate::golfinho::PlayerWater::Dry,false,|_|{});
+    assert_eq!(mobs[0].goat_horns(),initial-1);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);
+    assert!(out.horn_drops.is_empty());
+    println!("GOAT_HORN_ATOMIC_OK full_archive_refused=1 invalid_archive_refused=1 horn_and_drop_once=1 no_legacy_double_receipt=1");
 }
