@@ -7,15 +7,19 @@ pub(super) struct TerminalResult{
     pub destroyed:Vec<(IVec3,crate::block::BlockId)>,
     pub player:Option<damage::Receipt>,
     pub blocked:bool,
+    #[cfg(feature="qa-creeper-farm-terminal")]
+    pub farm:Option<crate::creeper_farm_loot::FarmCommitReceipt>,
 }
 pub(super) struct TerminalEffects{
     pub rule:TerrainRule,
     pub window:DamageWindow,
     pub receipts:Vec<Option<TerminalResult>>,
     pub loot:Option<(VanillaData,DropRule)>,
+    #[cfg(feature="qa-creeper-farm-terminal")]
+    pub farm:Option<super::creeper_farm_app::FarmScope>,
 }
 impl TerminalEffects{
-    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None}}
+    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,#[cfg(feature="qa-creeper-farm-terminal")]farm:None}}
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual
@@ -23,6 +27,12 @@ impl App{
     /// for unknown material or unloaded world.
     pub(super) fn apply_creeper_terminal_probe(&mut self,id:u64,pos:Vec3,game_power:u8,tick:u64,
         window:&mut DamageWindow,rule:TerrainRule,loot:Option<(&VanillaData,DropRule)>)->Option<TerminalResult>{
+        self.apply_creeper_terminal_inner(id,pos,game_power,tick,window,rule,loot,
+            #[cfg(feature="qa-creeper-farm-terminal")] None)
+    }
+    pub(super) fn apply_creeper_terminal_inner(&mut self,id:u64,pos:Vec3,game_power:u8,tick:u64,
+        window:&mut DamageWindow,rule:TerrainRule,loot:Option<(&VanillaData,DropRule)>,
+        #[cfg(feature="qa-creeper-farm-terminal")] mut farm:Option<&mut super::creeper_farm_app::FarmScope>)->Option<TerminalResult>{
         if self.world.dimension!=Dimension::Overworld||self.survival.mode!=GameMode::Survival||self.survival.is_dead()||!self.survival.health.is_finite(){return None;}
         let power=match game_power{3=>Power::Ordinary,6=>Power::Charged,_=>return None};
         let player=match geometry::classify_actual_geometry(&self.world,power,pos,self.player.pos,self.player.eye().y,self.player.aabb(),0.){
@@ -41,6 +51,11 @@ impl App{
             let receipt=damage::admit_player(g,&mut state,&self.items,&mut w,self.settings.difficulty,blocked)?;
             Some((state,held,w,result,receipt))
         }else{None};
+        // Signed farm bodies, item drops and XP are staged on snapshots
+        // before committing the terrain. No mutation to the real
+        // collections if the world plan or local catalog is refused.
+        #[cfg(feature="qa-creeper-farm-terminal")]
+        let mut farm_stage=match farm.as_deref_mut(){Some(scope)=>Some(scope.prepare(self,power,pos,id,tick)?),None=>None};
         let edit=if rule==TerrainRule::Keep{commit::Receipt::default()}else{
             let point=[f64::from(pos.x),f64::from(pos.y),f64::from(pos.z)];
             let at=pos.block_pos();
@@ -54,7 +69,11 @@ impl App{
                     let a=u64::from(rng.bounded(1<<21)?);let b=u64::from(rng.bounded(1<<21)?);let c=u64::from(rng.bounded(1<<22)?);
                     Some((a<<43)|(b<<22)|c)
                 })?;
-                prepared.commit(&mut self.world,&mut self.drops,&self.items)?
+                #[cfg(feature="qa-creeper-farm-terminal")]
+                let target=if let Some(staged)=farm_stage.as_mut(){&mut staged.ground}else{&mut self.drops};
+                #[cfg(not(feature="qa-creeper-farm-terminal"))]
+                let target=&mut self.drops;
+                prepared.commit(&mut self.world,target,&self.items)?
             }else{commit::commit_known(&mut self.world,&plan,rule)?}
         };
         // Receiver geometry is from intact cells, and a known outside
@@ -74,7 +93,16 @@ impl App{
         self.fluids.notify_external_voxel_light(&mut self.world,&edit.changed);
         self.queue_affected_many(&edit.changed);
         for p in edit.changed{self.redstone.notify(p);self.fluids.notify(p);}
-        Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked})
+        #[cfg(feature="qa-creeper-farm-terminal")]
+        let farm_receipt=farm_stage.map(|staged|{
+            // All publication after a successful terrain commit is
+            // infallible: these vectors already passed archive checks.
+            self.mobs=staged.bodies;self.drops=staged.ground;self.orbs=staged.orbs;
+            farm.as_mut().expect("farm scope exists").receivers=staged.receivers;
+            staged.receipt
+        });
+        Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked,
+            #[cfg(feature="qa-creeper-farm-terminal")]farm:farm_receipt})
     }
 }
 

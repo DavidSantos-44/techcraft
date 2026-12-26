@@ -90,3 +90,292 @@ fn creeper_game_damage_actual_armor_and_absorption_reduction(){
     assert_eq!(s.armor[0].unwrap().durability,Some(durability-2));
     println!("CREEPER_GAME_DAMAGE_GEARED_OK actual_armor=1 wear=2 actual_absorption=1 existing_reduction=1");
 }
+
+/// Staged receiver for the simple unarmored farm bodies. The caller
+/// must already have classified this body's collision geometry and must
+/// own its shared transient damage window. No player scaling, implicit
+/// attacker, XP, item drops or generic melee knockback are fabricated.
+/// A lethal stage is not a removal; the eventual death adapter must
+/// handle source attribution and loot before publishing it.
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct PassiveStage {
+    pub body:crate::mobs::Mob,
+    pub window:DamageWindow,
+    pub receipt:Receipt,
+}
+pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
+    window:DamageWindow)->Option<PassiveStage>{
+    use crate::{mobs::MobKind,math::Vec3,alchemy::EffectKind};
+    // Exclude equipment-bearing, ecological projection, mount and
+    // absorption-bearing bodies. Their state is not this contract.
+    if !matches!(original.kind,MobKind::Cow|MobKind::Sheep|MobKind::Pig|MobKind::Chicken|MobKind::Rabbit)
+        ||original.eco_id.is_some()||original.pig_saddled()||original.effects.has(EffectKind::Absorption)
+        ||!original.health.is_finite()||original.health<=0.||original.health>original.def().max_health
+        ||!crate::vehicle::finite(original.vel)
+        ||!geometry.raw_hp.is_finite()||geometry.raw_hp<=0.
+        ||!geometry.game_motion.into_iter().all(f64::is_finite){return None;}
+    let mut body=*original;let mut window=window;
+    let admission=window.admit(geometry.raw_hp,false);
+    let amount=match admission{Some(Admission::Full(n)|Admission::Difference(n))=>n,None=>0.};
+    // Java 1.21.1 LivingEntity.getDamageAfterMagicAbsorb: perform
+    // the multiplication before division in f32, not a rounded factor.
+    // This narrow receipt handles only unarmored farm bodies.
+    let reduced=match body.effects.amplifier(EffectKind::Resistance){
+        Some(level)=>(amount*(25-5*(i32::from(level)+1))as f32/25.).max(0.),
+        None=>amount,
+    };
+    if !reduced.is_finite()||reduced<0.{return None;}
+    body.health=(body.health-reduced).max(0.);
+    if matches!(admission,Some(Admission::Full(_))){
+        body.hurt_timer=0.35; // existing engine presentation, not Java ticks
+    }
+    // The engine stores motion per second. No generic Mob::hurt call:
+    // that would add a second, unrelated melee knockback and flash.
+    let move_by=geometry.game_motion.map(|v|(v*20.)as f32);
+    body.vel=body.vel+Vec3::new(move_by[0],move_by[1],move_by[2]);
+    if !crate::vehicle::finite(body.vel){return None;}
+    let receipt=Receipt{adjusted_raw:geometry.raw_hp,admission,reduced,absorbed:0.,
+        health_loss:original.health-body.health,died:body.health==0.,motion:geometry.game_motion};
+    Some(PassiveStage{body,window,receipt})
+}
+
+#[test]
+fn creeper_game_damage_farm_receivers_stage_actual_bodies(){
+    use crate::{mobs::{Mob,MobKind},math::Vec3,alchemy::EffectKind,creeper_game_effect::Coverage};
+    let g=|raw_hp|Geometry{coverage:Coverage{visible:45,total:45},distance_fraction:0.5,
+        raw_hp,game_motion:[0.25,0.125,-0.25]};
+    for kind in [MobKind::Cow,MobKind::Sheep,MobKind::Pig,MobKind::Chicken,MobKind::Rabbit]{
+        let original=Mob::new(kind,Vec3::new(7.,250.,8.),31);
+        let hp=original.health;
+        let first=stage_unarmored_farm(g(1.),&original,DamageWindow::default()).unwrap();
+        assert_eq!(first.body.id,original.id);assert_eq!(first.body.kind,kind);
+        assert_eq!(first.receipt.adjusted_raw,1.);assert_eq!(first.receipt.health_loss,1.);
+        assert_eq!(first.receipt.admission,Some(Admission::Full(1.)));
+        assert_eq!(first.body.health,hp-1.);
+        assert_eq!(first.body.vel,original.vel+Vec3::new(5.,2.5,-5.));
+        assert_eq!(original.health,hp);assert_eq!(original.vel,Vec3::ZERO);
+        assert_eq!(first.body.hurt_timer,0.35);
+        let mut body=first.body;body.hurt_timer=0.1;
+        let second=stage_unarmored_farm(g(1.),&body,first.window).unwrap();
+        assert_eq!(second.receipt.admission,None);assert_eq!(second.body.health,body.health);
+        assert_eq!(second.body.hurt_timer,0.1);assert_eq!(second.window,first.window);
+        assert_eq!(second.body.vel,body.vel+Vec3::new(5.,2.5,-5.));
+        let third=stage_unarmored_farm(g(2.),&body,first.window).unwrap();
+        assert_eq!(third.receipt.admission,Some(Admission::Difference(1.)));
+        assert_eq!(third.body.health,hp-2.);assert_eq!(third.body.hurt_timer,0.1);
+        let lethal=stage_unarmored_farm(g(100.),&original,DamageWindow::default()).unwrap();
+        assert!(lethal.receipt.died);assert_eq!(lethal.body.health,0.);assert_eq!(lethal.receipt.health_loss,hp);
+        assert_eq!(original.health,hp); // caller has not removed or attributed death
+    }
+    let mut cow=Mob::new(MobKind::Cow,Vec3::ZERO,32);
+    cow.effects.apply(EffectKind::Resistance,0,30.);
+    let result=stage_unarmored_farm(g(5.),&cow,DamageWindow::default()).unwrap();
+    assert_eq!(result.receipt.reduced,4.);assert_eq!(result.body.health,cow.health-4.);
+    cow.effects.apply(EffectKind::Absorption,0,30.);
+    assert!(stage_unarmored_farm(g(5.),&cow,DamageWindow::default()).is_none());
+    let zombie=Mob::new(MobKind::Zombie,Vec3::ZERO,33);
+    assert!(stage_unarmored_farm(g(5.),&zombie,DamageWindow::default()).is_none());
+    let mut pig=Mob::new(MobKind::Pig,Vec3::ZERO,34);assert!(pig.saddle_pig());
+    assert!(stage_unarmored_farm(g(5.),&pig,DamageWindow::default()).is_none());
+    let pig=Mob::new(MobKind::Pig,Vec3::ZERO,35);
+    assert!(stage_unarmored_farm(g(f32::NAN),&pig,DamageWindow::default()).is_none());
+    println!("CREEPER_GAME_FARM_STAGE_OK bodies=5 raw_unscaled=1 hurt_difference=1 motion_independent=1 no_duplicate_melee=1 resistance=1 lethal_not_removed=1 unsupported_refused=1");
+}
+
+/// Adult source dimensions from Java 1.21.1 EntityType registration.
+/// Never replace an engine body AABB just for a damage calculation:
+/// an unmatched collision shape or age is explicitly unsupported.
+pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
+    use crate::{mobs::MobKind,creeper_game_effect::{Admission as Geometric, classify_actual_geometry}};
+    let (width,height,eye):(f32,f32,f32)=match body.kind{
+        MobKind::Cow=>(0.9,1.4,1.3),
+        MobKind::Sheep=>(0.9,1.3,1.235),
+        MobKind::Pig=>(0.9,0.9,0.9f32*0.85),
+        MobKind::Chicken=>(0.4,0.7,0.644),
+        MobKind::Rabbit=>(0.4,0.5,0.5f32*0.85),
+        _=>return Geometric::Unknown,
+    };
+    let def=body.def();
+    if body.is_juvenile()||def.half_width!=width*0.5||def.height!=height{return Geometric::Unknown;}
+    // Default knockback-resistance is zero for the supported body kinds.
+    classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
+}
+#[test]
+fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
+    use crate::{mobs::{Mob,MobKind},math::{Vec3,IVec3},world::World,chunk::ChunkPos,
+        creeper_game_effect::{Power,Admission as Geometric},block::AIR};
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..13{for z in 3..13{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let feet=Vec3::new(8.5,250.,8.5);
+    for (kind,eye) in [(MobKind::Cow,1.3f32),(MobKind::Sheep,1.235),(MobKind::Pig,0.9*0.85),(MobKind::Chicken,0.644)]{
+        let mut body=Mob::new(kind,feet,101);
+        let Geometric::Known(r)=adult_farm_geometry(&w,Power::Ordinary,center,&body)else{panic!("actual adult body unmatched: {kind:?}")};
+        assert_eq!(r.coverage.visible,r.coverage.total);
+        assert_eq!(r.raw_hp,16.75);
+        let expected=crate::creeper_game_effect::from_coverage(Power::Ordinary,[5.5,250.,8.5],[8.5,250.,8.5],
+            [8.5,f64::from(250.+eye),8.5],0.,r.coverage).unwrap();
+        assert_eq!(r,expected);
+        body.make_juvenile();
+        assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&body),Geometric::Unknown);
+    }
+    // Rabbit's current collision width is 0.5, but source is 0.4.
+    // A fake narrower receipt must not masquerade as actual geometry.
+    let rabbit=Mob::new(MobKind::Rabbit,feet,102);
+    assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Unknown);
+    println!("CREEPER_GAME_FARM_GEOMETRY_OK adults=4 source_eye_height=1 actual_aabb=1 juvenile_mismatch_refused=4 rabbit_width_mismatch_refused=1");
+}
+
+/// One local-player attribution clock. It is deliberately transient:
+/// a loaded/legacy body is unknown until all possible recent credit
+/// has expired, or an admitted local-player source establishes it.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum RecentPlayer {
+    Unknown{ticks_left:u8},
+    Known{ticks_left:u8, has_local_player:bool},
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum AdmittedSource {
+    LocalPlayer,
+    LocalPlayerOwnedWolf,
+    OtherKnown,
+    Unknown,
+}
+impl RecentPlayer {
+    pub(crate) fn fresh_observed()->Self{Self::Known{ticks_left:0,has_local_player:false}}
+    pub(crate) fn from_unknown_history()->Self{Self::Unknown{ticks_left:100}}
+    pub(crate) fn observe(&mut self,admission:Option<Admission>,source:AdmittedSource){
+        if admission.is_none(){return;}
+        match source{
+            AdmittedSource::LocalPlayer|AdmittedSource::LocalPlayerOwnedWolf=>{
+                *self=Self::Known{ticks_left:100,has_local_player:true};
+            }
+            AdmittedSource::OtherKnown=>{}
+            AdmittedSource::Unknown=>*self=Self::from_unknown_history(),
+        }
+    }
+    /// Called only by the active entity world's completed tick. The
+    /// reference persists on the tick that decrements 1 to 0, but that
+    /// zero timer does not satisfy the loot or XP gate.
+    pub(crate) fn active_tick(&mut self){
+        match self{
+            Self::Known{ticks_left,has_local_player}=>{
+                if *ticks_left>0{*ticks_left-=1;}else{*has_local_player=false;}
+            }
+            Self::Unknown{ticks_left}=>{
+                if *ticks_left>0{*ticks_left-=1;}
+                if *ticks_left==0{*self=Self::fresh_observed();}
+            }
+        }
+    }
+    pub(crate) fn loot_player_credit(self)->Option<bool>{
+        match self{
+            Self::Unknown{..}=>None,
+            Self::Known{ticks_left:0,..}=>Some(false),
+            Self::Known{has_local_player:true,..}=>Some(true),
+            Self::Known{..}=>None,
+        }
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct FarmDeathAttribution{
+    pub cause:crate::vanilla_loot::LootDamageCause,
+    pub recent_player_loot:bool,
+    pub player_xp_credit_eligible:bool,
+    pub advancement_player_cause:bool,
+}
+impl FarmDeathAttribution{
+    fn creeper(history:RecentPlayer)->Option<Self>{
+        use crate::{vanilla_loot::{LootDamageCause,LootActor},mobs::MobKind};
+        let recent=history.loot_player_credit()?;
+        let actor=LootActor::Mob(MobKind::Creeper);
+        Some(Self{cause:LootDamageCause{attacker:Some(actor),direct:Some(actor)},
+            recent_player_loot:recent,player_xp_credit_eligible:recent,advancement_player_cause:false})
+    }
+}
+/// Actual body identity and shared window. Admission from other sources
+/// has to be observed by the caller on this same window; this type does
+/// not assume the legacy Mob::hurt path obeys that policy.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct FarmReceiver{
+    pub body_id:u64,
+    pub window:DamageWindow,
+    pub recent:RecentPlayer,
+}
+impl FarmReceiver{
+    pub(crate) fn fresh_observed(body:&crate::mobs::Mob)->Self{
+        Self{body_id:body.id,window:DamageWindow::default(),recent:RecentPlayer::fresh_observed()}
+    }
+    pub(crate) fn active_tick(&mut self){self.window.tick();self.recent.active_tick();}
+}
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct FarmExplosionStage{
+    pub hit:PassiveStage,
+    pub receiver:FarmReceiver,
+    pub death:Option<FarmDeathAttribution>,
+}
+#[derive(Clone,Copy,Debug)]
+pub(crate) enum FarmExplosionAdmission{Outside,Unknown,Known(FarmExplosionStage)}
+/// Actual collision, HP, motion, hurt window and source are staged
+/// together. A lethal result with unknown player history is withheld.
+/// A known death is a typed intent, not removal or a loot roll.
+pub(crate) fn stage_farm_explosion(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob,receiver:FarmReceiver)->FarmExplosionAdmission{
+    use crate::creeper_game_effect::Admission as Geo;
+    if body.id!=receiver.body_id{return FarmExplosionAdmission::Unknown;}
+    let g=match adult_farm_geometry(world,power,center,body){
+        Geo::Outside|Geo::CoincidentDirection=>return FarmExplosionAdmission::Outside,
+        Geo::Unknown=>return FarmExplosionAdmission::Unknown,
+        Geo::Known(g)=>g,
+    };
+    let Some(hit)=stage_unarmored_farm(g,body,receiver.window)else{return FarmExplosionAdmission::Unknown;};
+    let death=if hit.receipt.died{
+        let Some(attribution)=FarmDeathAttribution::creeper(receiver.recent)else{return FarmExplosionAdmission::Unknown;};
+        Some(attribution)
+    }else{None};
+    let receiver=FarmReceiver{window:hit.window,..receiver};
+    FarmExplosionAdmission::Known(FarmExplosionStage{hit,receiver,death})
+}
+#[test]
+fn creeper_game_damage_recent_player_clock_and_actual_death_attribution(){
+    use crate::{mobs::{Mob,MobKind},math::{Vec3,IVec3},world::World,chunk::ChunkPos,
+        creeper_game_effect::Power,block::AIR,vanilla_loot::LootActor};
+    let mut world=World::new(109);world.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..13{for z in 3..13{for y in 248..254{world.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let body=Mob::new(MobKind::Cow,Vec3::new(8.5,250.,8.5),101);
+    let mut seen=FarmReceiver::fresh_observed(&body);
+    let known=|state|match stage_farm_explosion(&world,Power::Ordinary,center,&body,state){
+        FarmExplosionAdmission::Known(s)=>s,_=>panic!("no actual stage"),
+    };
+    let fresh=known(seen);assert!(fresh.hit.receipt.died);assert_eq!(body.health,10.);
+    let death=fresh.death.unwrap();assert!(!death.recent_player_loot&&!death.player_xp_credit_eligible&&!death.advancement_player_cause);
+    assert_eq!(death.cause.attacker,Some(LootActor::Mob(MobKind::Creeper)));
+    assert_eq!(death.cause.direct,death.cause.attacker);
+    // Use the real common window admission for an observed player hit.
+    let admitted=seen.window.admit(2.,false);
+    seen.recent.observe(admitted,AdmittedSource::LocalPlayer);
+    for _ in 0..99{seen.active_tick();}
+    assert_eq!(seen.recent,RecentPlayer::Known{ticks_left:1,has_local_player:true});
+    let credited=known(seen).death.unwrap();
+    assert!(credited.recent_player_loot&&credited.player_xp_credit_eligible);
+    assert!(!credited.advancement_player_cause);assert_eq!(credited.cause,death.cause);
+    seen.recent.observe(None,AdmittedSource::LocalPlayer);
+    assert_eq!(seen.recent,RecentPlayer::Known{ticks_left:1,has_local_player:true});
+    seen.active_tick();assert_eq!(seen.recent,RecentPlayer::Known{ticks_left:0,has_local_player:true});
+    assert_eq!(known(seen).death,Some(death));seen.active_tick();
+    assert_eq!(seen.recent,RecentPlayer::fresh_observed());
+    let admitted=seen.window.admit(3.,false);
+    seen.recent.observe(admitted,AdmittedSource::LocalPlayerOwnedWolf);
+    assert_eq!(seen.recent.loot_player_credit(),Some(true));
+    let higher=seen.window.admit(4.,false);assert_eq!(higher,Some(Admission::Difference(1.)));
+    seen.recent.observe(higher,AdmittedSource::OtherKnown);assert_eq!(seen.recent.loot_player_credit(),Some(true));
+    let higher=seen.window.admit(5.,false);seen.recent.observe(higher,AdmittedSource::Unknown);
+    assert_eq!(seen.recent.loot_player_credit(),None);
+    assert!(matches!(stage_farm_explosion(&world,Power::Ordinary,center,&body,seen),FarmExplosionAdmission::Unknown));
+    for _ in 0..99{seen.active_tick();}
+    assert!(matches!(stage_farm_explosion(&world,Power::Ordinary,center,&body,seen),FarmExplosionAdmission::Unknown));
+    seen.active_tick();assert_eq!(known(seen).death,Some(death));
+    let wrong=FarmReceiver{body_id:103,..seen};
+    assert!(matches!(stage_farm_explosion(&world,Power::Ordinary,center,&body,wrong),FarmExplosionAdmission::Unknown));
+    println!("CREEPER_GAME_FARM_CREDIT_OK actual_body=1 active100=1 ref_lingers_zero=1 rejected_no_refresh=1 wolf_owner=1 unknown_hold=1 source_creeper=1 no_player_advancement=1 no_implicit_removal=1");
+}

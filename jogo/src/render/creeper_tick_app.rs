@@ -140,8 +140,13 @@ impl App{
         #[cfg(feature="qa-creeper-terminal-app")]
         if let Some(effects)=probe.effects.as_mut(){
             effects.window.tick();
+            #[cfg(feature="qa-creeper-farm-terminal")]
+            if let Some(scope)=effects.farm.as_mut(){scope.tick_active(self);}
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
                 let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
+                #[cfg(feature="qa-creeper-farm-terminal")]
+                let result=self.apply_creeper_terminal_inner(id,pos,power,t,&mut effects.window,effects.rule,loot,effects.farm.as_mut());
+                #[cfg(not(feature="qa-creeper-farm-terminal"))]
                 let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
                 #[cfg(feature="qa-creeper-native-visual-clock")]
                 if result.is_some(){let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::Explosion,listener,right,pos);}
