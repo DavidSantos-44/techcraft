@@ -262,3 +262,15 @@ for c,names in [(ageable,["getSpeedUpSecondsWhenFeeding","setBaby","ageUp"]),(br
             if op in ("idiv","imul","fmul","f2i","iadd","isub","ineg","iconst_0","iconst_1","ifge","ifgt","ifne","ifeq"):arith.append(op)
         print("OCELOT_GROWTH_DETAIL_FACT",c.rsplit(".",1)[-1],n,args,"numbers="+",".join(nums),"arith="+",".join(arith),json.dumps(facts,sort_keys=True))
 print("OCELOT_GROWTH_DETAIL_SOURCE_OK no_media=1")
+
+# Native baby dimensions and age-boundary timing, factual shape only.
+for c in [ocelot,animal,ageable,"net.minecraft.world.entity.Mob","net.minecraft.world.entity.LivingEntity"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getDefaultDimensions","getDimensions","getAgeScale","ageBoundaryReached"):continue
+        rs=exact(c,n,args,alias);numbers=[]
+        for op,v in rs:
+            if op.startswith("ldc"):
+                a=re.search(r"// (?:float|double|int) (-?[0-9.]+[dfl]?)$",v.strip())
+                if a:numbers.append(a.group(1))
+        print("OCELOT_BABY_DIMENSION_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(numbers),json.dumps(member_fact(rs,c),sort_keys=True))
+print("OCELOT_BABY_DIMENSION_SOURCE_OK no_media=1")
