@@ -79,6 +79,7 @@ pub enum EntitySheet {
     Evoker,Vindicator,Vex,
     #[cfg(feature="qa-bat-native")] BatLocal,
     #[cfg(feature="qa-endermite-native")] EndermiteLocal,
+    #[cfg(feature="qa-parrot-visual")] ParrotLocal,
 }
 
 pub const ENTITY_SHEET_COUNT: u32 = 61;
@@ -121,6 +122,7 @@ impl EntitySheet {
     pub fn size(self) -> (f32, f32) {
         use EntitySheet::*;
         match self {
+            #[cfg(feature="qa-parrot-visual")] ParrotLocal=>(32.,32.),
             #[cfg(feature="qa-bat-native")] BatLocal=>(32.,32.),
             #[cfg(feature="qa-endermite-native")] EndermiteLocal=>(64.,32.),
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
@@ -138,6 +140,7 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
+        #[cfg(feature="qa-parrot-visual")] if self==Self::ParrotLocal{return 0;}
         #[cfg(feature="qa-bat-native")] if self==Self::BatLocal{return 0;} // dedicated per-session optional layer; never general atlas
         #[cfg(feature="qa-endermite-native")] if self==Self::EndermiteLocal{return 0;} // dedicated per-session optional layer; never general atlas
         if self==Self::Slime {tex::TILE_SLIME_SHEET}
@@ -3602,4 +3605,45 @@ fn golem_crack_boundaries() {
         [100., 75.01, 75., 50.01, 50., 25.01, 25., 0.].map(golem_crack_stage),
         [0, 0, 1, 1, 2, 2, 3, 3]
     );
+}
+
+// Original small articulated parrot model; local 32x32 variant sheets
+// loaded only from the player's authorized installation. Final Java UV
+// calibration and on-screen approval are separate.
+#[cfg(feature="qa-parrot-visual")]
+pub(crate) fn parrot_local_parts(flying:bool,sitting:bool,age:f32)->Vec<MobPart>{
+    let sheet=EntitySheet::ParrotLocal;let blank=[255;3];
+    let body_y=if sitting{4.5}else{5.0};
+    let mut p=vec![
+        MobPart::bx(0.,body_y,0.,3.,6.,3.,0,0).sheet(sheet,[2.,8.],[3.,6.,3.],false,blank,Feature::None),
+        MobPart::bx(0.,10.,-1.,3.,3.,3.,0,0).sheet(sheet,[2.,2.],[3.,3.,3.],false,blank,Feature::Eyes),
+        MobPart::bx(0.,12.2,-0.4,1.,2.,2.,0,0).sheet(sheet,[2.,18.],[1.,2.,2.],false,blank,Feature::None),
+        MobPart::bx(0.,9.8,-3.,1.2,1.5,1.2,0,0).sheet(sheet,[11.,7.],[1.,2.,1.],false,blank,Feature::None),
+        MobPart::bx(0.,3.,2.,3.,4.,1.,0,0).sheet(sheet,[22.,1.],[3.,4.,1.],false,blank,Feature::None)
+            .rotated(Vec3::new(0.,5.*PX,1.5*PX),if flying{-0.75}else{-0.3},0.,0.),
+    ];
+    for side in [-1.,1.]{
+        let flap=if flying{side*(0.15+0.95*(age*18.).sin())}else if sitting{side*0.08}else{side*0.15};
+        p.push(MobPart::bx(side*2.,6.,0.,1.,5.,3.,0,0).sheet(sheet,[19.,8.],[1.,5.,3.],side<0.,blank,Feature::None)
+            .rotated(Vec3::new(side*1.5*PX,7.5*PX,0.),0.,0.,flap));
+        p.push(MobPart::bx(side*0.9,1.,0.,1.,2.,1.,0,0).sheet(sheet,[14.,18.],[1.,2.,1.],side<0.,blank,Feature::None));
+    }
+    p
+}
+#[cfg(all(test,feature="qa-parrot-visual"))]
+#[test]
+fn parrot_original_model_uv_and_wing_pose(){
+    let perched=parrot_local_parts(false,true,0.);
+    let wing=parrot_local_parts(true,false,0.1);
+    assert_eq!(perched.len(),9);assert_eq!(wing.len(),9);
+    for parts in [&perched,&wing]{
+        for p in parts{
+            for face in part_faces(p){
+                assert!(face.corners.iter().all(|c|crate::vehicle::finite(*c)));
+                assert!(face.uvs.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)));
+            }
+        }
+    }
+    assert_ne!(perched[5].roll,wing[5].roll);
+    println!("PARROT_MODEL_ORIGINAL_OK parts=9 uv_bounded=1 wing_pose=1 no_external_assets=1");
 }

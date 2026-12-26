@@ -5937,3 +5937,105 @@ fn hay_native_local_caps_and_sides(){
     }
     println!("HAY_NATIVE_LOCAL_ART_OK top=1 side=1 distinct=1 synthetic=1");
 }
+
+// Five authorized local variant sheets, all or none. No downloads or
+// archive extraction; never retain the original client art in the repo.
+#[cfg(feature="qa-parrot-visual")]
+pub(crate) const PARROT_SHEETS:[&str;5]=["parrot_red_blue","parrot_blue","parrot_green","parrot_yellow_blue","parrot_grey"];
+#[cfg(feature="qa-parrot-visual")]
+pub(crate) fn load_local_parrot_sheets(path:&Path)->Result<[Image;5],String>{
+    let source=Source::open(path)?;let mut rows=Vec::with_capacity(5);
+    for name in PARROT_SHEETS{
+        let key=format!("assets/minecraft/textures/entity/parrot/{name}.png");
+        let raw=source.read_exact_capped(&key,256*1024).ok_or_else(||format!("folha local de papagaio ausente: {name}"))?;
+        let img=decode_png_capped(&raw,128,64*1024)?;
+        if img.width!=img.height||!matches!(img.width,32|64){return Err(format!("folha papagaio incompatível: {name}"));}
+        let img=img.scaled_nearest(64,64);
+        if img.rgba.chunks_exact(4).filter(|p|p[3]>=128).count()<128{return Err(format!("folha papagaio vazia: {name}"));}
+        rows.push(img);
+    }
+    rows.try_into().map_err(|_|"cinco folhas obrigatórias".into())
+}
+#[cfg(feature="qa-parrot-visual")]
+pub(crate) fn fallback_parrot_sheets()->[Image;5]{
+    let palettes=[
+        ([172u8,55,43],[43u8,87,153]),([57,90,172],[51,145,183]),([54,146,70],[145,177,76]),
+        ([208,162,45],[45,119,158]),([128,130,136],[84,87,102]),
+    ];
+    std::array::from_fn(|i|{
+        let(main,accent)=palettes[i];let mut rgba=Vec::with_capacity(32*32*4);
+        for y in 0..32u32{for x in 0..32u32{
+            let wing=x>=19&&y>=8&&y<17;let tail=x>=22&&y<7;
+            let beak=(11..16).contains(&x)&&(7..10).contains(&y);
+            let feet=(14..19).contains(&x)&&(18..22).contains(&y);
+            let eye=(x==6||x==10)&&(y==4||y==5);
+            let color=if eye{[26,30,35]}else if beak{[58,50,45]}else if feet{[112,92,76]}else if wing||tail{accent}else{main};
+            let noise=((x*17^y*31^(i as u32*13))%13)as i16-6;
+            rgba.extend([0,1,2].map(|k|(i16::from(color[k])+noise).clamp(0,255)as u8));rgba.push(255);
+        }}
+        Image{width:32,height:32,rgba}.scaled_nearest(64,64)
+    })
+}
+#[cfg(all(test,feature="qa-parrot-visual"))]
+#[test]
+fn parrot_fallback_sheets_distinct_and_dimensional(){
+    let sheets=fallback_parrot_sheets();
+    for s in &sheets{assert_eq!((s.width,s.height,s.rgba.len()),(64,64,64*64*4));assert!(s.rgba.chunks_exact(4).all(|p|p[3]==255));}
+    for a in 0..5{for b in a+1..5{assert_ne!(sheets[a].rgba,sheets[b].rgba);}}
+    assert_eq!(PARROT_SHEETS.len(),5);
+    println!("PARROT_VISUAL_SHEETS_OK original_fallback5=1 exact64=1 variant_distinct=1 no_media_embedded=1");
+}
+
+#[cfg(all(test,feature="qa-parrot-visual"))]
+#[test]
+fn parrot_local_five_synthetic_sheets_strict(){
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+    struct Owned(std::path::PathBuf);impl Drop for Owned{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Owned(std::env::temp_dir().join(format!("tc-parrot-sheet-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let dir=root.0.join("assets/minecraft/textures/entity/parrot");std::fs::create_dir_all(&dir).unwrap();
+    for(i,name)in PARROT_SHEETS.iter().enumerate(){
+        let color=[(20+i*40)as u8,100,180,255];let im=Image{width:32,height:32,rgba:color.repeat(32*32)};
+        std::fs::write(dir.join(format!("{name}.png")),png_bytes(&im)).unwrap();
+    }
+    let sheets=load_local_parrot_sheets(&root.0).unwrap();
+    for(i,im)in sheets.iter().enumerate(){assert_eq!((im.width,im.height),(64,64));assert_eq!(im.pixel(0,0),[(20+i*40)as u8,100,180,255]);}
+    std::fs::remove_file(dir.join("parrot_grey.png")).unwrap();
+    assert!(load_local_parrot_sheets(&root.0).is_err());
+    let im=Image{width:32,height:16,rgba:vec![255;32*16*4]};
+    std::fs::write(dir.join("parrot_grey.png"),png_bytes(&im)).unwrap();assert!(load_local_parrot_sheets(&root.0).is_err());
+    println!("PARROT_LOCAL_SHEETS_OK synthetic5=1 exact_nearest=1 incomplete_refused=1 wrong_dimensions_refused=1");
+}
