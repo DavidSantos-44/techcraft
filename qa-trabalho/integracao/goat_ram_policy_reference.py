@@ -96,13 +96,19 @@ def exact_body(cls,name,predicate):
     entries=[(a,o) for n,a,o in methods[cls] if n==name and predicate(a)]
     assert len(entries)==1,(name,entries)
     args,obf=entries[0]
-    types=", ".join(classes.get(a,a) for a in args.split(",") if a)
-    header=r"\b"+re.escape(obf)+r"\("+re.escape(types)+r"\);$"
-    active=False;out=[]
-    for line in dump(cls,"-c").splitlines():
+    def desc(a):
+        if a.endswith("[]"):return "["+desc(a[:-2])
+        primitives={"long":"J","int":"I","boolean":"Z","double":"D","float":"F","byte":"B","short":"S","char":"C"}
+        return primitives[a] if a in primitives else "L"+classes.get(a,a).replace(".","/")+";"
+    prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    body=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[cls]],check=True,capture_output=True,text=True).stdout
+    pending=False;active=False;out=[]
+    for line in body.splitlines():
         if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
             if active:break
-            active=bool(re.search(header,line))
+            pending=bool(re.search(r"\b"+re.escape(obf)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            active=line.strip().split(" ",1)[1].startswith(prefix);pending=False
         elif active:
             m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
             if m:out.append(m.groups())
