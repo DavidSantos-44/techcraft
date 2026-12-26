@@ -194,3 +194,55 @@ assert any(op=="ineg" for op,_ in feed[max(0,grow[0]-5):grow[0]])
 # Armadillo delegates the non-brush, not-scared interaction to Animal.
 assert any(op=="invokespecial" and re.search(r"// Method "+re.escape(classes[animal])+r"\.",d) for op,d in interaction)
 print("ARMADILLO_GROWTH_SOURCE_OK inherited_age_feed=1 seconds_div20=1 float_fraction=0.1 truncate_after_mul=1 age_up_forced=1 audio=0")
+
+# Verify the creature category cap and server cadence independently of
+# the authored group fixture. No implementation or archive is emitted.
+category="net.minecraft.world.entity.MobCategory"
+lines=names.decode().splitlines()
+start=next(i for i,l in enumerate(lines) if l.startswith(category+" -> "))
+creature_field=None
+for line in lines[start+1:]:
+    if line and not line[0].isspace() and not line.startswith("#"):break
+    m=re.search(r"\bnet\.minecraft\.world\.entity\.MobCategory CREATURE -> (\w+)$",line)
+    if m:creature_field=m.group(1);break
+assert creature_field
+category_dis=disasm(category)
+ops_static=[];active=False
+for line in category_dis.splitlines():
+    if line.strip()=="static {};":active=True;continue
+    if active:
+        m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+        if m:ops_static.append(m.groups())
+assert ops_static
+put=next(i for i,(op,d) in enumerate(ops_static) if op=="putstatic" and re.search(r"(?:\.|Field\s+)"+re.escape(creature_field)+r":L"+classes[category]+r";$",d.strip()))
+constructor=next(i for i in range(put-1,-1,-1) if ops_static[i][0]=="invokespecial" and '"<init>"' in ops_static[i][1])
+begin=next(i for i in range(constructor-1,-1,-1) if ops_static[i][0]=="new")
+row=ops_static[begin:constructor]
+label=next(i for i,(op,d) in enumerate(row) if op=="ldc" and d.strip().endswith("String creature"))
+assert row[label+1][0]=="bipush" and row[label+1][1].strip()=="10"
+assert [op for op,d in row[label+2:label+4]]==["iconst_1","iconst_1"]
+print("CREATURE_CATEGORY_SOURCE_OK cap=10 friendly=1 persistent=1")
+cache="net.minecraft.server.level.ServerChunkCache"
+# Locate the actual game-time 400 tick cadence and spawn call in a
+# single mapped method, allowing method signature to vary by build.
+methods=[(name,args) for (owner,name),entries in rows.items() if owner==cache for args,_ in entries if name=="tickChunks"]
+assert methods
+success=False
+for name,args in methods:
+    try: rs=method(cache,name,args,"void")
+    except AssertionError: continue
+    hits=[i for i,(op,d) in enumerate(rs) if op=="ldc2_w" and re.search(r"// long 400l$",d.strip())]
+    if not hits:continue
+    assert len(hits)==1;h=hits[0]
+    assert rs[h+1][0]=="lrem"
+    assert any(op in ("ifeq","ifne") for op,d in rs[h+2:h+6])
+    level="net.minecraft.world.level.Level"
+    server_level="net.minecraft.server.level.ServerLevel"
+    getter=exact_call(rs,"getGameTime","","()J",[level,server_level])
+    assert any(i<h and h-i<8 for i in getter)
+    spawner="net.minecraft.world.level.NaturalSpawner"
+    spawner_class=classes[spawner]
+    assert any(i>h and op=="invokestatic" and re.search(r"// Method "+re.escape(spawner_class)+r"\.",d) for i,(op,d) in enumerate(rs))
+    success=True
+assert success
+print("CREATURE_CADENCE_SOURCE_OK game_time_mod400=1 natural_spawn_call=1 audio=0")

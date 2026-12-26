@@ -1,0 +1,34 @@
+name: Creature category cap and server cadence factual reference
+on:
+  push:
+    branches: ['dot/qa-creature-schedule-reference']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exact data only and bounded factual summaries
+        shell: bash
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/armadillo-facts.XXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar -o "$root/server.jar"
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/03f8985492bda0afc0898465341eb0acef35f570/server.txt -o "$root/server.txt"
+          python qa-trabalho/integracao/armadillo_spawn_scute_reference.py "$root/server.jar" "$root/server.txt" "$root/inner.jar" | tee "$RUNNER_TEMP/arm-source.log"
+          grep -q ARMADILLO_SOURCE_FACTS_OK "$RUNNER_TEMP/arm-source.log"
+          python qa-trabalho/integracao/armadillo_precise_rules_reference.py "$root/inner.jar" "$root/server.txt" | tee "$RUNNER_TEMP/arm-precise.log"
+          grep -q ARMADILLO_PRECISE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q ARMADILLO_BRUSH_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q ARMADILLO_GROWTH_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q CREATURE_CATEGORY_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q CREATURE_CADENCE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
