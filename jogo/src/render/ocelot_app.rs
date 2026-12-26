@@ -20,7 +20,11 @@ fn write_new(p:&Path,b:&[u8])->Result<(),String>{
     let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
-pub(super) fn visual_root_authenticated()->bool{crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))}
+pub(super) fn visual_root_authenticated()->bool{
+    #[cfg(feature="qa-ocelot-breed-app")] if ocelot_breed_app::visual_root_authenticated(){return true;}
+    #[cfg(feature="qa-ocelot-natural-app")] if ocelot_natural_app::visual_root_authenticated(){return true;}
+    crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))
+}
 fn signed(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false;};let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let slug=crate::shell::sanitize_world_name(NAME);
@@ -28,9 +32,12 @@ fn signed(path:&Path)->bool{
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
         &&path.file_name().and_then(|n|n.to_str())==Some(crate::shell::WORLD_SAVE_FILE)
         &&parent.canonicalize().ok()==root.join("mundos").join(slug).canonicalize().ok()
-        &&!["parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
+        &&!["parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg" ,"ocelot-breed-cena.cfg" ,"ocelot-natural-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-ocelot-breed-app")]
+    if ocelot_breed_app::claims_breed(path){return ocelot_breed_app::prepare_breed_open(path);}
+    #[cfg(feature="qa-ocelot-natural-app")] if ocelot_natural_app::claims_natural(path){return ocelot_natural_app::prepare_natural_open(path);}
     let claimed=path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::ocelot_profile_header(path);
     if !claimed{return Ok(false);}if !signed(path){return Err("OCA1 fora da bancada descartável assinada".into());}
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
@@ -49,16 +56,22 @@ impl App{
             &&self.ocelot_session.as_ref().is_some_and(|s|self.current_world.as_ref().is_some_and(|e|e.save_path==s.path))
     }
     pub(super) fn bind_ocelot_room(&mut self,path:&Path)->Result<(),String>{
+        #[cfg(feature="qa-ocelot-breed-app")]
+        if ocelot_breed_app::signed_breed(path){return self.bind_ocelot_breed(path);}
+        #[cfg(feature="qa-ocelot-natural-app")] if ocelot_natural_app::signed_natural(path){return self.bind_ocelot_natural(path);}
         if !signed(path)||self.world.dimension!=Dimension::Overworld||self.base_seed!=SEED||self.mobs.iter().any(|m|m.kind!=MobKind::Ocelot||m.id!=ID){return Err("jaguatirica não admitida".into());}
         let clock=self.native_clock.ok_or("relógio ausente")?;
         self.ocelot_session=Some(Session{path:path.to_path_buf(),state:ocelot_ground::Session::new(ID,clock.simulated_ticks(),12),nonce:0});
         self.eco=None;self.eco_texto=None;self.slime_scheduler=None;Ok(())
     }
-    fn ocelot_target(&self)->Target{
+    pub(super) fn ocelot_target(&self)->Target{
         Target{pos:self.player.pos,yaw_deg:self.player.yaw.to_degrees(),pitch_deg:self.player.pitch.to_degrees(),
             primary:self.held_stack().map(|s|s.item),secondary:self.survival.offhand().map(|s|s.item),targetable:!self.survival.is_dead()}
     }
     pub(super) fn use_selected_ocelot(&mut self,index:usize)->bool{
+        #[cfg(feature="qa-ocelot-breed-app")]
+        if self.ocelot_breed_active(){return self.use_breeding_ocelot(index);}
+        #[cfg(feature="qa-ocelot-natural-app")] if self.ocelot_natural_active(){return self.use_natural_ocelot(index);}
         if self.mobs.get(index).is_none_or(|m|m.kind!=MobKind::Ocelot){return false;}
         if !self.selected_ocelot_scope()||self.mobs[index].id!=ID{return true;}
         let target=self.ocelot_target();let s=self.ocelot_session.as_mut().unwrap();let m=&mut self.mobs[index];
@@ -74,6 +87,9 @@ impl App{
         true
     }
     pub(super) fn complete_ocelot_ticks(&mut self,before:u64,advanced:Clock){
+        #[cfg(feature="qa-ocelot-breed-app")]
+        if self.ocelot_breed_active(){self.complete_ocelot_breed_ticks(before,advanced);return;}
+        #[cfg(feature="qa-ocelot-natural-app")] if self.ocelot_natural_active(){self.complete_ocelot_natural_ticks(before,advanced);return;}
         if !self.selected_ocelot_scope(){return;}
         let target=self.ocelot_target();let Some(s)=self.ocelot_session.as_mut()else{return;};
         for tick in before+1..=advanced.simulated_ticks(){
@@ -84,6 +100,9 @@ impl App{
         }
     }
     pub(super) fn archive_selected_ocelot(&mut self,mixed:bool)->bool{
+        #[cfg(feature="qa-ocelot-breed-app")]
+        if self.ocelot_breed_active(){return self.archive_ocelot_breed(mixed);}
+        #[cfg(feature="qa-ocelot-natural-app")] if self.ocelot_natural_active(){return self.archive_ocelot_natural(mixed);}
         let live=self.mobs.iter().chain(self.inactive.iter().flat_map(|d|d.mobs.iter())).any(|m|m.kind==MobKind::Ocelot);
         let claim=!self.world.ocelot_records().is_empty()||self.inactive.iter().any(|d|!d.world.ocelot_records().is_empty());
         if !live&&!claim&&!self.selected_ocelot_scope(){return true;}

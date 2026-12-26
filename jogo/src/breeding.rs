@@ -231,7 +231,7 @@ fn segment_hits_box(a: Vec3, b: Vec3, bb: Aabb) -> bool {
     true
 }
 
-fn accessible(world: &World, a: &Mob, b: &Mob) -> bool {
+pub(crate) fn accessible(world: &World, a: &Mob, b: &Mob) -> bool {
     let a = center(a);
     let b = center(b);
     let lo = Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)).block_pos();

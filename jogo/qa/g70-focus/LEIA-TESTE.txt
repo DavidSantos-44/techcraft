@@ -1,0 +1,21 @@
+TECHCRAFT - PRÉVIA GERAL 70
+Extraia o ZIP inteiro em uma pasta nova. Coloque seu textures.zip pessoal ao lado do TechCraft.exe. Abra Jogar-Geral.cmd. Atualizador desligado. Use apenas os mundos de teste descartáveis; nunca substitua seus mundos pessoais.
+
+NOVOS (2)
+1. Jaguatiricas - filhote e crescimento: selecione o bacalhau e alimente os dois adultos. Aguarde a aproximação, corações, filhote menor e XP. Alimente o filhote novamente: deve acelerar o crescimento sem virar gato. Salve e reabra, confira os três animais.
+2. Jaguatirica - geracao natural: comece parado e aguarde o nascimento na selva. Veja JAGUATIRICA-NATURAL.txt para coordenadas e F3. Nenhum animal foi pré-colocado. Salve e reabra e confirme que não duplica.
+
+PENDENTES G69 (somente se ainda não testou):
+3. Jaguatirica - confianca e fuga: selecione o bacalhau e fique parado, olhando para o animal, para ele se aproximar. Evite súbitas mudanças de direção. Clique com o peixe quando estiver perto, até ganhar confiança. Tire o peixe da mão e confira que a jaguatirica confiante não foge, sem virar gato doméstico. Salve e reabra. Modelo/fidelidade da folha local também estão para teste.
+4. Papagaio - poleiros e festa: observe o papagaio selvagem escolher um poleiro e subir sem atravessar troncos. Aguarde alguns segundos; as escolhas são aleatórias. Escolha o disco da barra e coloque no toca-discos. Se o pássaro estiver próximo (3,46 blocos), deve reagir; retire o disco e confira que para. O toca-discos usa apenas sua instalação Minecraft local, se disponível. Não é distribuída música no ZIP.
+
+PENDENTES G66/G67/G68, somente se ainda não testou:
+5. Slimes naturais: aguarde na plataforma; confira nascimento e reabertura. Não desligue DADOS_MINECRAFT.
+6. Cabra - chifre na pedra: chifre cai sem duplicar.
+7. Cabra - parede de terra: não cai chifre.
+8. Cabra - investida no jogador: dano/empurrão; salve após investida.
+9. Cabra - escudo: direito segurado contra cabra, sem dano, empurrão menor.
+10. Papagaio - domar e seguir: sementes, sentar/levantar, seguir, ombro e retrato. Reabra e entre na água para descer.
+11. Cabra - novo ciclo da investida: confira nova investida após recarga, salve/reabra.
+12. Papagaio - geracao natural: comece parado, confira nascimento real na selva. Veja PAPAGAIO-NATURAL.txt e jogo.log; F3 aproximado X=-352 Y=69 Z=-900.
+Tudo já testado e aprovado deve ser pulado; os dez mundos anteriores estão no mesmo ZIP para evitar várias extrações.

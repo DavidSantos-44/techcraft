@@ -60,8 +60,13 @@ pub(super) fn collision(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>
 fn collision_live(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>)->bool{
     if collision(w,&[],ids){return true;}
     for m in mobs.iter().filter(|m|ids.contains(&m.id)){
-        if m.kind!=MobKind::Ocelot||mobs.iter().filter(|x|x.id==m.id).count()!=1
-            ||!ocelot_record::can_snapshot(w.dimension,std::slice::from_ref(m)){return true;}
+        if m.kind!=MobKind::Ocelot||mobs.iter().filter(|x|x.id==m.id).count()!=1{return true;}
+        let body_only=ocelot_record::can_snapshot(w.dimension,std::slice::from_ref(m));
+        #[cfg(feature="qa-ocelot-breed-profile")]
+        let body_only=body_only||(ocelot_record::can_snapshot_lifecycle(w.dimension,std::slice::from_ref(m))
+            &&crate::ocelot_lifecycle::snapshot(std::slice::from_ref(m)).iter().all(|x|w.ocelot_lifecycles().contains(x))
+            &&m.ocelot_reproduction.has_persistent_state());
+        if !body_only{return true;}
         let row=ocelot_record::snapshot(std::slice::from_ref(m));
         if row.len()!=1||!w.ocelot_records().iter().any(|r|*r==row[0]){return true;}
     }

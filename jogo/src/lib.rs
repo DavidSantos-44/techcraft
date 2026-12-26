@@ -452,3 +452,12 @@ pub mod slime_population;
 
 #[cfg(feature="qa-parrot-perch-core")] pub(crate) mod parrot_perch;
 #[cfg(feature="qa-parrot-wander-core")] pub(crate) mod parrot_wander;
+
+#[cfg(feature="qa-ocelot-breed-core")] pub(crate) mod ocelot_breed;
+
+#[cfg(feature="qa-ocelot-court-core")] pub(crate) mod ocelot_court;
+
+#[cfg(feature="qa-ocelot-breed-profile")] pub(crate) mod ocelot_lifecycle;
+
+#[cfg(feature="qa-ocelot-cross-admission")] pub(crate) mod ocelot_admission;
+#[cfg(feature="qa-ocelot-natural-core")] pub(crate) mod ocelot_natural;

@@ -135,6 +135,7 @@ pub struct World {
     #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
     #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec<crate::endermite_ordinary::Record>,
     #[cfg(feature="qa-ocelot-profile")] ocelot_records:Vec<crate::ocelot_record::Record>,
+    #[cfg(feature="qa-ocelot-breed-profile")] ocelot_lifecycles:Vec<crate::ocelot_lifecycle::Record>,
     #[cfg(feature="qa-parrot-archive")] parrot_archive:Vec<crate::parrot_archive::Record>,
     #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:Option<crate::pearl_ordinary_core::Snapshot>,
     slime_archive:Vec<crate::slime::Record>,
@@ -252,6 +253,7 @@ impl World {
             #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec::new(),
             #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec::new(),
             #[cfg(feature="qa-ocelot-profile")] ocelot_records:Vec::new(),
+            #[cfg(feature="qa-ocelot-breed-profile")] ocelot_lifecycles:Vec::new(),
             #[cfg(feature="qa-parrot-archive")] parrot_archive:Vec::new(),
             #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:None,
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
@@ -989,6 +991,15 @@ impl World {
     }
     #[cfg(feature="qa-ocelot-profile")]
     pub(crate) fn take_ocelot_records(&mut self)->Vec<crate::ocelot_record::Record>{std::mem::take(&mut self.ocelot_records)}
+    #[cfg(feature="qa-ocelot-breed-profile")]
+    pub(crate) fn ocelot_lifecycles(&self)->&[crate::ocelot_lifecycle::Record]{&self.ocelot_lifecycles}
+    #[cfg(feature="qa-ocelot-breed-profile")]
+    pub(crate) fn set_ocelot_lifecycles(&mut self,rows:&[crate::ocelot_lifecycle::Record])->bool{
+        if !crate::ocelot_lifecycle::valid(rows)||rows.iter().any(|r|!self.ocelot_records.iter().any(|b|b.body.id==r.id)){return false;}
+        self.ocelot_lifecycles=rows.to_vec();self.ocelot_lifecycles.sort_unstable_by_key(|r|r.id);true
+    }
+    #[cfg(feature="qa-ocelot-breed-profile")]
+    pub(crate) fn take_ocelot_lifecycles(&mut self)->Vec<crate::ocelot_lifecycle::Record>{std::mem::take(&mut self.ocelot_lifecycles)}
     #[cfg(feature="qa-parrot-archive")]
     pub(crate) fn parrot_records(&self)->&[crate::parrot_archive::Record]{&self.parrot_archive}
     #[cfg(feature="qa-parrot-archive")]

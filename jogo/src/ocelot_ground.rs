@@ -18,9 +18,9 @@ impl Session{
     }
     pub(crate) fn click_context(self,m:&Mob,p:Target,creative:bool)->Option<ocelot_contract::UseContext>{self.goal.click_context(m,p,creative)}
 }
-pub(crate) fn ground_check(w:&World,p:Vec3,mut active:impl FnMut(IVec3)->bool)->bool{
-    if !vehicle::finite(p){return false;}
-    let bounds=vehicle::body(p,0.30,0.70);let min=bounds.min.block_pos();let max=(bounds.max-Vec3::new(0.0001,0.0001,0.0001)).block_pos();
+pub(crate) fn ground_check_body(w:&World,p:Vec3,half:f32,height:f32,mut active:impl FnMut(IVec3)->bool)->bool{
+    if !vehicle::finite(p)||!half.is_finite()||!height.is_finite()||half<=0.||height<=0.{return false;}
+    let bounds=vehicle::body(p,half,height);let min=bounds.min.block_pos();let max=(bounds.max-Vec3::new(0.0001,0.0001,0.0001)).block_pos();
     let below=IVec3::new(p.x.floor()as i32,(p.y-0.05).floor()as i32,p.z.floor()as i32);
     if !active(below)||!w.is_resident(below)||!w.is_solid(below)||block::fluid_info(w.get_block(below)).is_some(){return false;}
     for y in min.y..=max.y{for z in min.z..=max.z{for x in min.x..=max.x{
