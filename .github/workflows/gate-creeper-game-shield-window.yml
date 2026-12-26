@@ -1,0 +1,41 @@
+name: Creeper virtual game shield and zero window
+on:
+  push:
+    branches: ['dot/qa-creeper-game-shield-window']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  damage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-game-effect
+      - name: Actual SurvivalState, source scaling and shared window contract
+        run: |
+          cargo test --locked --features main-consolidada,qa-creeper-game-shield --lib creeper_game_damage -- --nocapture | tee "$RUNNER_TEMP/game-damage.log"
+          grep -q "CREEPER_GAME_DAMAGE_WINDOW_OK .*shield_zero_window=1 shield_differential=1" "$RUNNER_TEMP/game-damage.log"
+          grep -q CREEPER_GAME_DAMAGE_GEARED_OK "$RUNNER_TEMP/game-damage.log"
+          cargo test --locked --features main-consolidada,qa-creeper-game-shield --lib damage_window -- --nocapture
+          cargo test --locked --features main-consolidada,qa-creeper-game-shield --lib creeper_game_shield -- --nocapture | tee "$RUNNER_TEMP/game-shield.log"
+          grep -q CREEPER_GAME_SHIELD_OK "$RUNNER_TEMP/game-shield.log"
+          cargo check --locked --features main-consolidada,qa-creeper-game-shield --bin jogo-voxel-david

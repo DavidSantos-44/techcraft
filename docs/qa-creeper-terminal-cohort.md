@@ -18,3 +18,12 @@ catálogo incompleto ou limite de arquivo de itens atingido recusam antes
 de qualquer efeito. Tabelas completas geram itens reais uma vez, mantidos
 no save e reabertura. RNG de fixture e regras explícitas não certificam
 RNG do jogo original nem autorização em mundo normal.
+
+R3 prepara o estado do escudo/vida/janela do corpo real em snapshot
+descartável antes de publicar qualquer alteração; catálogo/célula recusados
+não publicam desgaste. Segunda execução após reabrir, com uso real na mão
+secundária e relógio real, exige desgaste correto, zero HP, janela de
+20 ticks com último dano zero e movimento separado. Snapshot é somente
+bancada assinada, não desempenho aprovado nem hook comum. Ainda faltam
+atributos encantados equivalentes, outros receptores, regra e RNG do
+mundo e a janela compartilhada de todas as fontes.

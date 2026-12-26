@@ -6,6 +6,7 @@ use crate::{creeper_game_loot::{Prepared,DropRule},vanilla_data::VanillaData,cre
 pub(super) struct TerminalResult{
     pub destroyed:Vec<(IVec3,crate::block::BlockId)>,
     pub player:Option<damage::Receipt>,
+    pub blocked:bool,
 }
 pub(super) struct TerminalEffects{
     pub rule:TerrainRule,
@@ -18,7 +19,7 @@ impl TerminalEffects{
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual
-    /// shared window, other entities, shield and loot. No fallback sphere
+    /// shared window, other entities and exact loot rules. No fallback sphere
     /// for unknown material or unloaded world.
     pub(super) fn apply_creeper_terminal_probe(&mut self,id:u64,pos:Vec3,game_power:u8,tick:u64,
         window:&mut DamageWindow,rule:TerrainRule,loot:Option<(&VanillaData,DropRule)>)->Option<TerminalResult>{
@@ -27,6 +28,19 @@ impl App{
         let player=match geometry::classify_actual_geometry(&self.world,power,pos,self.player.pos,self.player.eye().y,self.player.aabb(),0.){
             Admission::Known(r)=>Some(r),Admission::Outside|Admission::CoincidentDirection=>None,Admission::Unknown=>return None,
         };
+        // Stage actual held/offhand and survival state on a disposable
+        // snapshot first. A stale/missing cell or loot table must not
+        // publish shield wear, health, or a new damage window.
+        let stage=if let Some(g)=player{
+            let mut state=self.survival.clone();let mut held=self.shield;let mut w=*window;
+            let adjusted=damage::scaled_player_hp(g.raw_hp,self.settings.difficulty)?;
+            let at=pos.block_pos();
+            let mut rng=SchedulerRandom::for_chunk(self.world.seed^id^0xa33108ef,tick,ChunkPos::from_world(at.x,at.z));
+            let result=held.block_game_explosion_in_hands(&mut state,self.player.yaw,self.player.pos,pos,adjusted,||rng.unit())?;
+            let blocked=matches!(result,crate::shield::ShieldBlock::Blocked{..});
+            let receipt=damage::admit_player(g,&mut state,&self.items,&mut w,self.settings.difficulty,blocked)?;
+            Some((state,held,w,result,receipt))
+        }else{None};
         let edit=if rule==TerrainRule::Keep{commit::Receipt::default()}else{
             let point=[f64::from(pos.x),f64::from(pos.y),f64::from(pos.z)];
             let at=pos.block_pos();
@@ -44,8 +58,13 @@ impl App{
         };
         // Receiver geometry is from intact cells, and a known outside
         // receiver does not veto the actual terrain transaction.
-        let r=if let Some(player)=player{
-            let r=damage::admit_player(player,&mut self.survival,&self.items,window,self.settings.difficulty,false)?;
+        let mut blocked=false;
+        let r=if let Some((state,held,w,shield_result,r))=stage{
+            self.survival=state;self.shield=held;*window=w;
+            blocked=matches!(shield_result,crate::shield::ShieldBlock::Blocked{..});
+            if let crate::shield::ShieldBlock::Blocked{broke}=shield_result{
+                self.audio.play(if broke{Sound::ShieldBreak}else{Sound::ShieldBlock},0.65);
+            }
             let impulse=Vec3::new((r.motion[0]*20.) as f32,(r.motion[1]*20.) as f32,(r.motion[2]*20.) as f32);
             self.player.knockback.x+=impulse.x;self.player.knockback.z+=impulse.z;
             if impulse.y>0.{self.player.knockback.y+=impulse.y;}else{self.player.vel.y+=impulse.y;}
@@ -54,7 +73,7 @@ impl App{
         self.fluids.notify_external_voxel_light(&mut self.world,&edit.changed);
         self.queue_affected_many(&edit.changed);
         for p in edit.changed{self.redstone.notify(p);self.fluids.notify(p);}
-        Some(TerminalResult{destroyed:edit.destroyed,player:r})
+        Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked})
     }
 }
 
@@ -158,6 +177,36 @@ pub fn creeper_terminal_process_proof()->Result<(),String>{
     assert_eq!(cold.world.get_block(glass),AIR);assert_eq!(cold.world.get_block(dirt),AIR);assert_eq!(cold.world.get_block(obsidian),OBSIDIAN);
     assert_eq!(cold.survival.health,hp);assert!(cold.mobs.iter().all(|m|m.id!=931));assert!(cold.creeper_tick_probe.is_none());
     assert_eq!(cold.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),drops);
+    // A second actual body and offhand raise after reopening. Keep
+    // preserves terrain; a raised frontal shield wears, receives the
+    // zero-hurt window and separate game motion, without receiving HP.
+    cold.eco=None;cold.eco_texto=None;cold.screen=ShellScreen::Playing;cold.settings.difficulty=crate::shell::Difficulty::Easy;
+    cold.survival=crate::survival::SurvivalState::new();cold.player=Player::new(feet);
+    cold.player.yaw=-std::f32::consts::FRAC_PI_2;cold.player.on_ground=true;cold.reset_streaming_around_player();cold.mobs.clear();
+    let mut m=Mob::new(MobKind::Creeper,at,932);
+    let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(199,12,ChunkPos::new(0,0));
+    assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();cold.mobs.push(m);
+    let mut probe=super::creeper_tick_app::Probe::default();probe.effects=Some(TerminalEffects::new(TerrainRule::Keep));cold.creeper_tick_probe=Some(probe);
+    cold.survival.inventory.selected=0;cold.survival.inventory.slots[0]=Some(ItemStack::new(&cold.items,crate::item::ITEM_FLINT_AND_STEEL,1));
+    cold.use_right(true);assert_eq!(cold.survival.inventory.held().unwrap().durability,Some(63));
+    let shield=ItemStack::new(&cold.items,crate::item::ITEM_SHIELD,1);
+    *cold.survival.offhand_slot_mut()=Some(shield);
+    cold.survival.inventory.selected=1;cold.player.pitch=1.2;
+    cold.use_right(true);assert_eq!(cold.shield.hand(),Some(crate::shield::ShieldHand::Off));
+    for _ in 0..5{cold.shield.advance_hands(&cold.survival,0.05);}
+    cold.player.pitch=0.;assert!(cold.shield.is_blocking_in_hands(&cold.survival));
+    let g=geometry::actual_geometry(&cold.world,Power::Ordinary,at,cold.player.pos,cold.player.eye().y,cold.player.aabb(),0.).unwrap();
+    let raw=damage::scaled_player_hp(g.raw_hp,cold.settings.difficulty).unwrap();let wear=raw.floor()as u16+1;
+    let hp=cold.survival.health;
+    for _ in 0..30{cold.advance_native_world_clock(0.05);}
+    let effects=cold.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap();
+    assert_eq!(effects.receipts.len(),1);let receipt=effects.receipts[0].as_ref().ok_or("Shield terminal refused")?;
+    assert!(receipt.blocked);let hit=receipt.player.as_ref().ok_or("Shield player missing")?;
+    assert_eq!(hit.admission,Some(crate::damage_window::Admission::Full(0.)));
+    assert_eq!(hit.health_loss,0.);assert_eq!(cold.survival.health,hp);assert_eq!(effects.window.remaining(),20);assert_eq!(effects.window.last_hurt(),0.);
+    assert_eq!(cold.survival.offhand().unwrap().durability,Some(shield.durability.unwrap()-wear));
+    assert!(cold.player.knockback.x<0.&&cold.player.knockback.y>0.);assert!(cold.mobs.iter().all(|m|m.id!=932));assert!(receipt.destroyed.is_empty());
+    println!("CREEPER_TERMINAL_SHIELD_APP_OK actual_offhand_raise=1 actual_clock=1 zero_hp=1 actual_wear=1 zero_window20=1 separate_motion=1");
     println!("CREEPER_TERMINAL_LOOT_APP_OK far_player_no_veto=1 missing_catalog_no_mutation=1 actual_drop_once=1 ground_cold=1");
     println!("CREEPER_TERMINAL_APP_OK actual_clock=1 actual_use=1 terrain_keep=1 unknown_no_mutation=1 actual_hp_motion=1 cell_edits_journal=1 relight_mesh_notify=1 no_replay=1 cold=1");
     Ok(())

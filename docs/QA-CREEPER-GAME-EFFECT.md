@@ -46,3 +46,27 @@ preservando o antigo retorno opcional por compatibilidade. Na fronteira
 inclusiva a cobertura é consultada; um alvo fora não exige carregar chunk.
 Origem/entrada inválida continua desconhecida. Não altera o caminho
 normal; prepara o futuro commit de terreno mesmo sem jogador no alcance.
+## Escudo: recibo isolado no item real
+Referência oficial Java 1.21.1, hash servidor 59353fb40c36d304f2035d51e7d6e6baa98dc05c,
+mapeamentos 03f8985492bda0afc0898465341eb0acef35f570, ZIP externo/interno
+sem áudio e temporários removidos. Os tipos explosion/player_explosion
+não estão nas tags de bypass de escudo/armadura; a rotina de bloqueio
+consulta ângulo horizontal por yaw com pitch zero, produto escalar
+estrito e normalização, além de escudo ativo. O caminho novo usa
+slot real de ambas as mãos, a ativação de cinco ticks já existente,
+dano ajustado por dificuldade, limiar de desgaste de 3 HP, piso+1,
+e sorteio por ponto (Unbreaking de item não-armadura, chance L/(L+1)
+a partir do JSON oficial). RNG explícito, geometria de yaw do motor;
+não se pretende igualdade trigonométrica na fronteira nem RNG global.
+Recebimento de valor inválido não modifica a pilha. Desgaste legado
+não foi alterado, não ativa o escudo na frente comum de Creeper.
+
+Auditoria bytecode adicional de LivingEntity.hurt (mesmo servidor oficial,
+sem áudio, temporário removido): um golpe positivo bloqueado pelo escudo
+primeiro gasta o item e vira zero antes da condição de invulnerabilidade.
+Se a janela atual está acima de 10, zero não supera lastHurt; a saúde
+não muda e a janela permanece. Se está a 10 ou menos, lastHurt=0
+e a janela reinicia em 20, mesmo sem perda de HP. O golpe desprotegido
+positivo subsequente entra como diferença mantendo a janela. Pacífico
+continua zero anterior à admissão. Correção isolada do helper de janela,
+não mudar a política de zeros de outros tipos de dano.
