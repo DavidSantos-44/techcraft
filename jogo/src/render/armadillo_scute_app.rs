@@ -50,7 +50,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     if !scoped(path)?{return Ok(false);}
     let loaded=save::load_game(path).map_err(|e|e.to_string())?;
     if loaded.base_seed!=SEED||loaded.world.seed!=SEED||loaded.world.dimension!=Dimension::Overworld
-        ||!loaded.others.is_empty()||loaded.world.native_clock.is_none()
+        ||loaded.others.iter().any(|o|o.world.chunk_count()!=0||!o.world.armadillo_records().is_empty()||!o.world.armadillo_scute_records().is_empty())||loaded.world.native_clock.is_none()
         ||loaded.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival)
         ||!loaded.village_mobs.is_empty(){return Err("estado de escamas inválido".into());}
     let arms=loaded.world.armadillo_records();let rows=loaded.world.armadillo_scute_records();
@@ -61,7 +61,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
 impl App{
     pub(super) fn bind_armadillo_scute_room(&mut self)->Result<(),String>{
         let last=self.native_clock.ok_or("relógio ausente")?.simulated_ticks();
-        if self.base_seed!=SEED||self.world.seed!=SEED||self.world.dimension!=Dimension::Overworld||!self.inactive.is_empty()
+        if self.base_seed!=SEED||self.world.seed!=SEED||self.world.dimension!=Dimension::Overworld||self.inactive.iter().any(|o|o.world.chunk_count()!=0||!o.world.armadillo_records().is_empty()||!o.world.armadillo_scute_records().is_empty())
             ||self.survival.mode!=GameMode::Survival{return Err("estado da bancada inválido".into());}
         let rows=self.world.take_armadillo_scute_records();
         if self.mobs.len()!=rows.len()||rows.len()>1{return Err("corpo/contador inválido".into());}
@@ -75,7 +75,7 @@ impl App{
     pub(super) fn complete_armadillo_scute_ticks(&mut self,before:u64,clock:Clock){
         let Some(mut scope)=self.armadillo_scute_room.take()else{return;};
         let end=clock.simulated_ticks();
-        if scope.invalid||scope.last!=before||end<before||end-before>2||self.world.dimension!=Dimension::Overworld||!self.inactive.is_empty(){
+        if scope.invalid||scope.last!=before||end<before||end-before>2||self.world.dimension!=Dimension::Overworld||self.inactive.iter().any(|o|o.world.chunk_count()!=0||!o.world.armadillo_records().is_empty()||!o.world.armadillo_scute_records().is_empty()){
             scope.invalid=true;self.armadillo_scute_room=Some(scope);return;
         }
         for tick in before.saturating_add(1)..=end{
@@ -100,7 +100,7 @@ impl App{
     }
     pub(super) fn archive_armadillo_scute_room(&mut self)->bool{
         let Some(scope)=self.armadillo_scute_room.as_mut()else{return self.world.armadillo_scute_records().is_empty();};
-        if scope.invalid||self.world.dimension!=Dimension::Overworld||!self.inactive.is_empty()
+        if scope.invalid||self.world.dimension!=Dimension::Overworld||self.inactive.iter().any(|o|o.world.chunk_count()!=0||!o.world.armadillo_records().is_empty()||!o.world.armadillo_scute_records().is_empty())
             ||self.native_clock.is_none_or(|c|c.simulated_ticks()!=scope.last){return false;}
         scope.rows.retain(|r|self.mobs.iter().any(|m|m.id==r.id&&m.health>0.));
         if self.world.armadillo_records().len()!=scope.rows.len(){return false;}

@@ -23,7 +23,10 @@ pub(super) fn wrap(mut base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_
     let rows=world.armadillo_scute_records();
     if others.iter().any(|(w,_)|!w.armadillo_scute_records().is_empty()){return Vec::new();}
     if rows.is_empty(){return base;}
-    if !others.is_empty()||!matching(world,rows){return Vec::new();}
+    // The historical single-world writer always includes two empty
+    // placeholder dimensions. Admit those exact placeholders, not
+    // another populated dimension or another armadillo carrier.
+    if others.iter().any(|(w,_)|w.chunk_count()!=0||!w.armadillo_records().is_empty())||!matching(world,rows){return Vec::new();}
     let Some(inner)=save_version_of(&base)else{return Vec::new();};
     if !allowed_inner(inner){return Vec::new();}
     let Some(payload)=crate::armadillo_scute::encode(rows)else{return Vec::new();};
@@ -47,7 +50,8 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     struct Reset;impl Drop for Reset{fn drop(&mut self){READING.with(|c|c.set(false));}}
     READING.with(|c|c.set(true));let _reset=Reset;
     let mut game=game_from_bytes(&base)?;
-    if !game.others.is_empty()||!game.world.armadillo_scute_records().is_empty()||!matching(&game.world,&rows)
+    if game.others.iter().any(|o|o.world.chunk_count()!=0||!o.world.armadillo_records().is_empty()||!o.world.armadillo_scute_records().is_empty())
+        ||!game.world.armadillo_scute_records().is_empty()||!matching(&game.world,&rows)
         ||!game.world.set_armadillo_scute_records(&rows){return Err(err());}
     game.versao=VERSION;Ok(game)
 }
@@ -64,6 +68,7 @@ fn armadillo_scute_profile_exact_inner_cold_and_reject(){
     let bytes=game_to_bytes(&w,None,&HashMap::new());assert_eq!(save_version_of(&bytes),Some(VERSION));
     let mut game=game_from_bytes(&bytes).unwrap();
     assert_eq!(game.world.armadillo_records(),&[r]);assert_eq!(game.world.armadillo_scute_records(),&rows);
+    assert_eq!(game.others.len(),2);assert!(game.others.iter().all(|o|o.world.chunk_count()==0));
     assert_eq!(game_to_bytes(&game.world,None,&HashMap::new()),bytes);
     let end=bytes.len()-4;let f=end-12;let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;let start=f-n;
     let mut bare=bytes[..start].to_vec();bare[4..8].copy_from_slice(&bytes[f+4..f+8]);bare.extend(crc32(&bare).to_le_bytes());
