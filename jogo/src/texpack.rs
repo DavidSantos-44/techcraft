@@ -5944,7 +5944,11 @@ fn hay_native_local_caps_and_sides(){
 pub(crate) const PARROT_SHEETS:[&str;5]=["parrot_red_blue","parrot_blue","parrot_green","parrot_yellow_blue","parrot_grey"];
 #[cfg(feature="qa-parrot-visual")]
 pub(crate) fn load_local_parrot_sheets(path:&Path)->Result<[Image;5],String>{
-    let source=Source::open(path)?;let mut rows=Vec::with_capacity(5);
+    let source=Source::open(path)?;parrot_sheets_from_source(&source)
+}
+#[cfg(feature="qa-parrot-visual")]
+fn parrot_sheets_from_source(source:&Source)->Result<[Image;5],String>{
+    let mut rows=Vec::with_capacity(5);
     for name in PARROT_SHEETS{
         let key=format!("assets/minecraft/textures/entity/parrot/{name}.png");
         let raw=source.read_exact_capped(&key,256*1024).ok_or_else(||format!("folha local de papagaio ausente: {name}"))?;

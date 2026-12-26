@@ -3178,9 +3178,18 @@ fn push_creative_tab(v:&mut Vec<HudVertex>,rect:Rect,label:&str,aspect:f32,hover
 
 fn push_inventory_portrait(v:&mut Vec<HudVertex>,rect:Rect,look_x:f32,look_y:f32,
     portrait:&crate::texpack::portrait::InventoryPortrait,equipment:&[SlotView;5],mouse_ndc:(f32,f32),
+    _shoulders:[Option<u8>;2],
 ) {
     let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/look_x;
     let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/look_y;
+    #[cfg(feature="qa-parrot-shoulder-portrait")]
+    if _shoulders.iter().any(Option::is_some){
+        let mut mask=0u8;
+        for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),(1,"peitoral de ferro"),(0,"capacete de ferro")]{
+            if equipment[i].name==Some(name)&&equipment[i].color.is_some(){mask|=1<<i;}
+        }
+        if let Some(sprite)=portrait.shoulder_sprite(x,y,_shoulders,mask){push_baked_hud_sprite(v,rect,&sprite);return;}
+    }
     push_baked_hud_sprite(v,rect,portrait.sprite(x,y));
     // A camada interna da calça vem antes das botas/peitoral.
     for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),
@@ -3208,6 +3217,15 @@ pub fn build_creative_personal_tabbed_ui(
     cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
     tabs: Option<CreativeTabStyle<'_>>,
 ) -> Vec<HudVertex> {
+    build_creative_personal_with_shoulders(aspect,layout,inventory,equipment,cursor,mouse,pack,tabs,[None;2])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_creative_personal_with_shoulders(
+    aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
+    tabs: Option<CreativeTabStyle<'_>>,shoulders:[Option<u8>;2],
+) -> Vec<HudVertex> {
     let mut v=Vec::with_capacity(4096);
     let items=&layout.items;
     let sprites=pack.map(|pack|pack.hud());
@@ -3229,7 +3247,7 @@ pub fn build_creative_personal_tabbed_ui(
     }
     if let Some(p)=sprites.and_then(|s|s.inventory_portrait.as_ref()) {
         let r=layout.portrait;
-        push_inventory_portrait(&mut v,r,(r.2-r.0)*0.36,(r.3-r.1)*0.35,p,equipment,mouse);
+        push_inventory_portrait(&mut v,r,(r.2-r.0)*0.36,(r.3-r.1)*0.35,p,equipment,mouse,shoulders);
     }
     let mut hovered=None;
     let mut slot = |r:Rect,view:SlotView,placeholder:Option<&crate::texpack::HudSpriteMesh>| {
@@ -3768,6 +3786,14 @@ pub fn build_java_inventory_ui_with_pack(
     craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
     cursor: Option<SlotView>, mouse_ndc: (f32, f32), pack: &crate::texpack::TexturePack,
 ) -> Option<Vec<HudVertex>> {
+    build_java_inventory_with_shoulders(aspect,layout,inventory,craft,output,equipment,cursor,mouse_ndc,pack,[None;2])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_java_inventory_with_shoulders(
+    aspect: f32,layout:&InventoryLayout,inventory:&[SlotView;36],craft:&[SlotView],output:SlotView,equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse_ndc:(f32,f32),pack:&crate::texpack::TexturePack,shoulders:[Option<u8>;2],
+)->Option<Vec<HudVertex>> {
     let sprites = pack.hud();
     let panel = if layout.java_crafting {
         sprites.crafting_panel.as_ref()?
@@ -3789,7 +3815,7 @@ pub fn build_java_inventory_ui_with_pack(
         let dx = (right-left)/176.;
         let dy = (top-bottom)/166.;
         let rect = (left+26.*dx, top-78.*dy, left+75.*dx, top-8.*dy);
-        push_inventory_portrait(&mut v,rect,18.*dx,23.*dy,portrait,equipment,mouse_ndc);
+        push_inventory_portrait(&mut v,rect,18.*dx,23.*dy,portrait,equipment,mouse_ndc,shoulders);
     }
     let mut hovered=None;
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {

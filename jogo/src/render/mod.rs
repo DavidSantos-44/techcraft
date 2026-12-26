@@ -19107,11 +19107,15 @@ impl ApplicationHandler for App {
                         } else {
                             self.survival.offhand()
                         }));
-                        crate::hud::build_creative_personal_tabbed_ui(
+                        #[cfg(feature="qa-parrot-shoulder-portrait")]
+                        let shoulders=self.parrot_shoulders.slots.map(|r|r.map(|r|r.variant as u8));
+                        #[cfg(not(feature="qa-parrot-shoulder-portrait"))]
+                        let shoulders=[None;2];
+                        crate::hud::build_creative_personal_with_shoulders(
                             aspect,&layout,&inventory,&equipment,
                             self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc,
                             crate::texpack::global(),
-                            Some((self.creative_tab, &self.creative_tab_icons())),
+                            Some((self.creative_tab, &self.creative_tab_icons())),shoulders,
                         )
                     } else if self.creative_inventory_open() {
                         let layout = creative_layout(aspect);
@@ -19178,10 +19182,13 @@ impl ApplicationHandler for App {
                         let covered=book.as_ref().is_some_and(|(_,b)|b.narrow && self.recipe_book.open);
                         let base_mouse=if covered { (-2.,-2.) } else { self.mouse_ndc };
                         let base_cursor=if covered { None } else { cursor };
-                        let mut vertices=crate::hud::build_java_inventory_ui(
-                            aspect, layout, &inventory_views, &craft_views, output,
-                            &equipment, base_cursor, base_mouse,
-                        ).unwrap_or_else(|| build_inventory_ui(
+                        #[cfg(feature="qa-parrot-shoulder-portrait")]
+                        let shoulders=self.parrot_shoulders.slots.map(|r|r.map(|r|r.variant as u8));
+                        #[cfg(not(feature="qa-parrot-shoulder-portrait"))]
+                        let shoulders=[None;2];
+                        let mut vertices=crate::texpack::global().and_then(|pack|crate::hud::build_java_inventory_with_shoulders(
+                            aspect,layout,&inventory_views,&craft_views,output,&equipment,base_cursor,base_mouse,pack,shoulders,
+                        )).unwrap_or_else(|| build_inventory_ui(
                             aspect, layout, &inventory_views, &craft_views, output, base_cursor, base_mouse,
                         ));
                         if let Some((_,book))=book {
