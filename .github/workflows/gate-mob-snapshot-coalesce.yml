@@ -1,0 +1,42 @@
+name: Paired entity snapshot and actual tick CPU gate
+on:
+  push:
+    branches: ['dot/qa-mob-snapshot-coalesce']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-mob-snapshot-coalesce'
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Raw witness, actual tick identity and paired CPU gate
+        run: |
+          cargo test --locked --features "$FEATURES" --lib mob_snapshot_exact_rows_and_real_tick -- --nocapture | tee "$RUNNER_TEMP/rows.log"
+          grep -q MOB_SNAPSHOT_EXACT_OK "$RUNNER_TEMP/rows.log"
+          cargo test --locked --features "$FEATURES" --lib mob_snapshot_paired_benchmark -- --ignored --nocapture | tee "$RUNNER_TEMP/bench.log"
+          grep -q 'MOB_SNAPSHOT_BENCH_RESULT decision=' "$RUNNER_TEMP/bench.log"

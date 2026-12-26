@@ -4819,7 +4819,8 @@ pub fn update_mobs_full(
 )->MobOutcome{
     update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
         precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,
-        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,plate_contact)
+        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,
+        #[cfg(feature="qa-mob-snapshot-coalesce")] step_snapshot::enabled(),plate_contact)
 }
 
 #[cfg(feature="qa-barter-escrow")]
@@ -4840,8 +4841,11 @@ pub(crate) fn update_mobs_barter_qa(
     }
     Some(update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
         precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,player_water,
-        player_wears_gold,Some(scope),plate_contact))
+        player_wears_gold,Some(scope),#[cfg(feature="qa-mob-snapshot-coalesce")] step_snapshot::enabled(),plate_contact))
 }
+
+#[cfg(feature="qa-mob-snapshot-coalesce")]
+mod step_snapshot;
 
 fn update_mobs_full_impl(
     mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
@@ -4853,6 +4857,7 @@ fn update_mobs_full_impl(
     player_water:crate::golfinho::PlayerWater,
     player_wears_gold:bool,
     #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
+    #[cfg(feature="qa-mob-snapshot-coalesce")] snapshot_mode:bool,
     mut plate_contact:impl FnMut(&Mob),
 )->MobOutcome{
     let dt = dt.min(0.05);
@@ -4867,6 +4872,9 @@ fn update_mobs_full_impl(
     let is_day = sun_elevation > 0.02;
     // Retrato do passo para IA que olha os outros (fuga, golem, zumbi):
     // posições/ids copiados antes do retain_mut, sem varrer o mundo.
+    #[cfg(feature="qa-mob-snapshot-coalesce")]
+    let step_snapshot::Rows{hostiles,vex_alive,fauna_snapshot,villagers,village_targets,prey,fox_prey,fox_wolves,bear_cubs,bear_adults,bear_foxes,bear_positions,panda_positions,pod}=if snapshot_mode{step_snapshot::coalesced(mobs)}else{step_snapshot::legacy(mobs)};
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let hostiles: Vec<_> = mobs
         .iter()
         .filter(|m| m.def().hostile || (m.def().neutral && m.aggro_timer > 0.0))
@@ -4877,15 +4885,18 @@ fn update_mobs_full_impl(
             { (m.id,m.pos) }
         })
         .collect();
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let vex_alive = mobs.iter().filter(|m| m.kind == MobKind::Vex && m.health > 0.0).count();
     // Retrato p/ a fauna infernal (zoglin ataca tudo, piglin
     // foge de zoglin e caça hoglin, filhotes seguem adultos).
     // Só monta se houver algum deles vivo.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let fauna_snapshot:Vec<(u64,MobKind,Vec3,bool)>=
         if mobs.iter().any(|m|m.kind.is_fauna_infernal()&&m.health>0.){
             mobs.iter().filter(|m|m.health>0.)
                 .map(|m|(m.id,m.kind,m.pos,m.is_juvenile())).collect()
         }else{Vec::new()};
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let villagers: Vec<(u64, Vec3)> = mobs
         .iter()
         .filter(|m| m.kind == MobKind::Villager)
@@ -4893,6 +4904,7 @@ fn update_mobs_full_impl(
         .collect();
     // Alvos da vila p/ invasor de onda: aldeoes e o golem
     // defensor (cerco.rs); zumbi segue mirando so aldeao.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let village_targets: Vec<(u64, Vec3)> = mobs
         .iter()
         .filter(|m| matches!(m.kind, MobKind::Villager | MobKind::Golem) && m.health > 0.0)
@@ -4900,6 +4912,7 @@ fn update_mobs_full_impl(
         .collect();
     // Retrato das presas aquáticas p/ o axolote caçar sem
     // emprestar a lista inteira dentro do retain_mut.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let prey: Vec<(u64, Vec3, MobKind, f32)> = mobs
         .iter()
         .filter(|m| crate::mobs_restantes::axolotl_prey(m.kind) && m.health > 0.0)
@@ -4908,6 +4921,7 @@ fn update_mobs_full_impl(
     // Retrato p/ a raposa: presas (galinha/coelho) e predadores
     // dos quais fugir (lobo e urso polar). Só monta se houver
     // raposa viva (custo zero no resto do jogo).
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let (fox_prey,fox_wolves):(Vec<(u64,Vec3)>,Vec<Vec3>)=
         if mobs.iter().any(|m|m.kind==MobKind::Fox&&m.health>0.){
             (mobs.iter()
@@ -4921,6 +4935,7 @@ fn update_mobs_full_impl(
     // Retrato p/ o urso polar: filhotes (defesa), adultos
     // (filhote segue), raposas (caça) e posições p/ resolver o
     // agressor mob. Só monta se houver urso vivo.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let (bear_cubs,bear_adults,bear_foxes,bear_positions):
         (Vec<(Vec3,Option<u64>,f32)>,Vec<Vec3>,Vec<(u64,Vec3)>,Vec<(u64,Vec3)>)=
         if mobs.iter().any(|m|m.kind==MobKind::PolarBear&&m.health>0.){
@@ -4936,12 +4951,14 @@ fn update_mobs_full_impl(
              mobs.iter().filter(|m|m.health>0.).map(|m|(m.id,m.pos)).collect())
         }else{(Vec::new(),Vec::new(),Vec::new(),Vec::new())};
     // Posições p/ o panda resolver o agressor mob.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let panda_positions:Vec<(u64,Vec3)>=
         if mobs.iter().any(|m|m.kind==MobKind::Panda&&m.health>0.){
             mobs.iter().filter(|m|m.health>0.).map(|m|(m.id,m.pos)).collect()
         }else{Vec::new()};
     // Retrato do grupo de golfinhos + revide coletivo: quem feriu
     // um deles apanha do grupo inteiro num raio clássico.
+    #[cfg(not(feature="qa-mob-snapshot-coalesce"))]
     let pod: Vec<(u64, Vec3)> = mobs
         .iter()
         .filter(|m| m.kind == MobKind::Dolphin && m.health > 0.0)
