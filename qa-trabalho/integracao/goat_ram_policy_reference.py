@@ -285,3 +285,15 @@ for n,args,_ in methods.get(count,[]):
             numeric=[v.strip() for o,v in rs[max(0,i-3):i] if o in ("bipush","sipush")]
             print("GOAT_COUNTDOWN_COMPARE_FACT",n,op,"preceding_integer_constants="+",".join(numeric))
 print("GOAT_COUNTDOWN_BRANCH_SOURCE_OK no_media=1")
+
+# Countdown is a Behavior: canStillUse gates tick, stop erases memory.
+# Examine these exact non-bridge methods to establish zero semantics.
+for n,args,_ in methods.get(count,[]):
+    if n not in ("canStillUse","checkExtraStartConditions","stop"):continue
+    if "LivingEntity" not in args:continue
+    rs=exact_body(count,n,lambda a:a==args)
+    ops=[op for op,t in rs]
+    print("GOAT_COUNTDOWN_LIFECYCLE_FACT",n,"comparators="+",".join(op for op in ops if op.startswith("if")),"const0="+str("iconst_0" in ops),"const1="+str("iconst_1" in ops),"erase="+str(call_owner(rs,"net.minecraft.world.entity.ai.Brain","eraseMemory")))
+    if n=="canStillUse":assert any(op.startswith("if") for op in ops)
+    if n=="stop":assert call_owner(rs,"net.minecraft.world.entity.ai.Brain","eraseMemory")
+print("GOAT_COUNTDOWN_LIFECYCLE_SOURCE_OK no_media=1")
