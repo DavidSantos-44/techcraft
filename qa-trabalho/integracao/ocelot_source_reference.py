@@ -1,0 +1,102 @@
+"""Ocelot Java 1.21.1 factual data; no media, no source reproduction."""
+import hashlib,json,re,subprocess,sys,zipfile
+from pathlib import Path
+inner,mapping=map(Path,sys.argv[1:3]);raw=mapping.read_bytes()
+assert hashlib.sha1(raw).hexdigest()=="03f8985492bda0afc0898465341eb0acef35f570"
+with zipfile.ZipFile(inner) as z:
+    assert not any(n.lower().endswith((".ogg",".mp3",".wav",".mid",".midi",".flac",".opus")) for n in z.namelist())
+    hits=[]
+    for n in sorted(z.namelist()):
+        if not(n.startswith("data/minecraft/worldgen/biome/") and n.endswith(".json")):continue
+        data=json.loads(z.read(n))
+        for cat,rows in data["spawners"].items():
+            total=sum(row["weight"] for row in rows);start=0
+            for row in rows:
+                if row["type"]=="minecraft:ocelot":
+                    hits.append((n.rsplit("/",1)[-1][:-5],cat,total,start,start+row["weight"],row["minCount"],row["maxCount"]))
+                start+=row["weight"]
+    assert hits
+    print("OCELOT_SPAWN_FACT",json.dumps(hits,separators=(",",":")))
+    for n in sorted(z.namelist()):
+        if n.startswith("data/minecraft/tags/item/") and ("ocelot" in n or "cat_food" in n) and n.endswith(".json"):
+            d=json.loads(z.read(n));print("OCELOT_FOOD_TAG_FACT",n.rsplit("/",1)[-1],json.dumps(d["values"]))
+    loot=json.loads(z.read("data/minecraft/loot_table/entities/ocelot.json"))
+    print("OCELOT_LOOT_FACT",len(loot.get("pools",[])))
+classes={};fields={};methods={};active=None
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):
+        a=re.match(r"(.+) -> (.+):$",line);active=a.group(1) if a else None
+        if a:classes[active]=a.group(2)
+    elif active:
+        a=re.match(r"    ([\w.$<>\[\]]+) ([\w$]+) -> (\w+)$",line)
+        if a:fields.setdefault(active,[]).append(a.groups())
+        a=re.search(r"\b([\w$]+)\(([^)]*)\).* -> (\w+)$",line)
+        if a:methods.setdefault(active,[]).append(a.groups())
+rev={v.replace(".","/"):k for k,v in classes.items()}
+ocelot="net.minecraft.world.entity.animal.Ocelot"
+def desc(a):
+    if a.endswith("[]"):return "["+desc(a[:-2])
+    p={"long":"J","int":"I","boolean":"Z","double":"D","float":"F","byte":"B","short":"S","char":"C","void":"V"}
+    return p[a] if a in p else "L"+classes.get(a,a).replace(".","/")+";"
+def exact(c,n,args):
+    entries=[o for name,a,o in methods[c] if name==n and a==args];assert len(entries)==1,(c,n,args,entries)
+    alias=entries[0];prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    body=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
+    pending=False;active=False;out=[]
+    for line in body.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if active:break
+            pending=bool(re.search(r"\b"+re.escape(alias)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            active=line.strip().split(" ",1)[1].startswith(prefix);pending=False
+        elif active:
+            a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if a:out.append(a.groups())
+    assert out,(c,n,args)
+    return out
+def facts(c,n,args,rs):
+    calls=set();fs=set();nums=set();new=set();branch=set()
+    for op,t in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                calls.update(owner.rsplit(".",1)[-1]+"."+k for k,_,o in methods.get(owner,[]) if o==a.group(2))
+        if op in ("getfield","getstatic","putfield","putstatic"):
+            a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                fs.update(owner.rsplit(".",1)[-1]+"."+k for _,k,o in fields.get(owner,[]) if o==a.group(2))
+        if op=="new":
+            a=re.search(r"// class ([\w/$]+)",t)
+            if a and a.group(1) in rev:new.add(rev[a.group(1)].rsplit(".",1)[-1])
+        if op in ("bipush","sipush"):nums.add(t.strip())
+        if op.startswith("ldc"):
+            a=re.search(r"// (?:float|double|int|long) (-?[0-9.]+[dfl]?)$",t.strip())
+            if a:nums.add(a.group(1))
+        if op.startswith("if"):branch.add(op)
+    keep=lambda v:any(z in v.lower() for z in ("trust","tame","food","tempt","avoid","distance","random","spawn","breed","age","grass","leaf","leaves","liquid","sea","target","goal","consume","shrink","player","navigation","sound","hurt"))
+    print("OCELOT_SOURCE_METHOD",c.rsplit(".",1)[-1],n,"numbers="+",".join(sorted(nums)),"calls="+",".join(sorted(x for x in calls if keep(x))),"fields="+",".join(sorted(x for x in fs if keep(x))),"new="+",".join(sorted(new)),"branches="+",".join(sorted(branch)))
+for c in [ocelot,ocelot+"$OcelotAvoidEntityGoal",ocelot+"$OcelotTemptGoal"]:
+    if c not in classes:continue
+    for n,args,_ in methods.get(c,[]):
+        if n not in ("mobInteract","isFood","isTrusting","setTrusting","reassessTrustingGoals","registerGoals","checkOcelotSpawnRules","checkSpawnObstruction","getBreedOffspring","canUse","canContinueToUse","canScare","removeWhenFarAway","customServerAiStep","calculateFallDamage"):continue
+        rs=exact(c,n,args);facts(c,n,args,rs)
+attrs="net.minecraft.world.entity.ai.attributes.Attributes"
+rows=exact(ocelot,"createAttributes","")
+fmap={o:n for _,n,o in fields[attrs]};values={}
+for i,(op,t) in enumerate(rows):
+    if op!="getstatic":continue
+    a=re.search(r"// Field "+re.escape(classes[attrs].replace(".","/"))+r"\.([\w$]+):",t)
+    if not a or a.group(1) not in fmap:continue
+    name=fmap[a.group(1)]
+    for o,v in rows[i+1:i+4]:
+        b=re.search(r"// double (-?[0-9.]+)d",v)
+        if b:values[name]=float(b.group(1));break
+print("OCELOT_ATTRIBUTE_FACT",json.dumps(values,sort_keys=True))
+assert values.get("MAX_HEALTH")==10.
+# Actual trust chance bound, not the alias of neighbouring methods.
+interact=exact(ocelot,"mobInteract","net.minecraft.world.entity.player.Player,net.minecraft.world.InteractionHand")
+random="net.minecraft.util.RandomSource";alias=next(o for n,a,o in methods[random] if n=="nextInt" and a=="int")
+assert any(op=="iconst_3" and i+1<len(interact) and interact[i+1][0].startswith("invoke") and re.search(r"\."+re.escape(alias)+r":\(I\)I",interact[i+1][1]) for i,(op,t) in enumerate(interact))
+print("OCELOT_SOURCE_FACTS_OK actual_trust_bound3=1 no_media=1")
