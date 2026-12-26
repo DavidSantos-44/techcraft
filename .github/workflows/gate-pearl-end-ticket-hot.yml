@@ -1,7 +1,7 @@
 name: Actual End portal ticket and hot owner transit
 on:
   push:
-    branches: ['dot/qa-pearl-end-ticket-hot']
+    branches: ['dot/qa-pearl-end-ticket-hot-r2']
   workflow_dispatch:
 permissions:
   contents: read

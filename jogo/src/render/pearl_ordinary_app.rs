@@ -532,12 +532,18 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
             assert_eq!(a.inactive.iter().find(|d|d.dimension==Dimension::Final).unwrap().world.native_pearl_archive().unwrap().flights.rows(),&[row]);
             a.travel_through_final_portal();assert_eq!(a.world.dimension,Dimension::Final);
             let at=v32(row.flight.position).block_pos()+IVec3::new(1,0,0);
+            // The preserved flight is already falling, so the ray may
+            // cross x+1 just below the integer arrival Y. A real two-high
+            // wall intersects either height; explicitly prove the kernel
+            // sees the collision before asserting the terminal receipt.
             a.world.set_block_quiet(at,STONE);
+            a.world.set_block_quiet(at+IVec3::new(0,-1,0),STONE);
+            assert!(matches!(crate::pearl_kinematics::resident_contact(&a.world,row.flight,&a.mobs),crate::pearl_kinematics::SegmentContact::Block(_)),"actual arrival wall must intersect preserved flight {:?}",row.flight);
             let previous_health=a.survival.health;a.tick_projectiles(0.05,false);
             assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
             assert_eq!(a.player.pos,v32(row.flight.position));assert_eq!(a.survival.health,previous_health);
             let arrived=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,arrived);
-            println!("PEARL_END_TRANSIT_APP_OK pre_move_contact=1 next_tick=1 same_id=1 motion=1 inactive_dormant=1 cold_reopen=1 owner_enters=1 terminal_once=1 genuine_platform=1 missing_border_refused=1 occupied_arrival_refused=1");
+            println!("PEARL_END_TRANSIT_APP_OK pre_move_contact=1 next_tick=1 same_id=1 motion=1 inactive_dormant=1 cold_reopen=1 owner_enters=1 terminal_once=1 genuine_platform=1 missing_border_refused=1 occupied_arrival_refused=1 two_height_ray=1");
             #[cfg(feature="qa-pearl-end-ticket-hot")]
             {
                 // Recently visited End, actual resident wall, genuine
@@ -556,6 +562,8 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
                 let remote=a.inactive.iter().find(|d|d.dimension==Dimension::Final).unwrap();
                 let flight=remote.world.native_pearl_archive().unwrap().flights.rows()[0];assert_eq!(flight.id,hot);
                 assert_eq!(v32(flight.flight.position),place);assert_eq!(remote.world.get_block(at),STONE);
+                assert_eq!(remote.world.get_block(at+IVec3::new(0,-1,0)),STONE);
+                assert!(matches!(crate::pearl_kinematics::resident_contact(&remote.world,flight.flight,&remote.mobs),crate::pearl_kinematics::SegmentContact::Block(_)),"actual resident remote wall must intersect preserved flight {:?}",flight.flight);
                 a.tick_projectiles(0.05,false);
                 assert_eq!(a.world.dimension,Dimension::Final);assert_eq!(a.player.pos,place);
                 assert_eq!(a.survival.health,15.);assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
