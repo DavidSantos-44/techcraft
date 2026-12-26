@@ -14237,7 +14237,12 @@ impl App {
         let stage_creeper_room=self.creeper_tick_probe.as_ref().is_some_and(|p|p.room_active());
         #[cfg(not(feature="qa-general58-stage"))]
         let stage_creeper_room=false;
-        if !stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+        // Selected signed Ocelot courtship fixture owns its live bodies.
+        // Do not mix the unrelated legacy spawner/structure materializers
+        // into this isolated test. Ordinary worlds are unchanged.
+        let stage_ocelot_isolated=false;
+        #[cfg(feature="qa-ocelot-breed-app")] let stage_ocelot_isolated=stage_ocelot_isolated||self.ocelot_breed_active();
+        if !stage_ocelot_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
                 #[cfg(feature="qa-creeper-scheduler-native")]
                 if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
@@ -14248,7 +14253,7 @@ impl App {
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
         self.village_timer -= dt;
-        if self.village_timer <= 0.0 {
+        if self.village_timer <= 0.0 && !stage_ocelot_isolated {
             self.village_timer = 1.0;
             // Ovo de farejador racha e eclode perto do jogador.
             if self.world.dimension == Dimension::Overworld {

@@ -169,7 +169,7 @@ pub fn ocelot_breed_open_proof()->Result<(),String>{
     aim(&mut a,A);a.use_right(true);aim(&mut a,B);a.use_right(true);
     assert!(a.mobs.iter().all(|m|m.ocelot_reproduction.in_love()));assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_COD),62);
     for _ in 0..125{a.update(0.05);if a.mobs.iter().any(|m|m.id==CHILD){break;}}
-    assert_eq!(a.mobs.len(),3);let child=a.mobs.iter().find(|m|m.id==CHILD).unwrap();
+    assert_eq!(a.mobs.len(),3,"signed court bodies: {:?}",a.mobs.iter().map(|m|(m.kind,m.id)).collect::<Vec<_>>());let child=a.mobs.iter().find(|m|m.id==CHILD).unwrap();
     assert!(!child.ocelot_trusting&&child.is_juvenile());assert_eq!(child.def().half_width,0.15);
     assert!(a.mobs.iter().filter(|m|m.id!=CHILD).all(|m|m.ocelot_reproduction.age>0&&m.ocelot_reproduction.love==0));
     let xp=a.survival.experience.total+a.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((1..=7).contains(&xp));
