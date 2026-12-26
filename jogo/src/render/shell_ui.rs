@@ -3350,3 +3350,46 @@ pub fn recovery_native_death_process_proof()->Result<(),String>{
     println!("RECOVERY_NATIVE_DEATH_ACTUAL_OK deaths=2 respawn=2 dimension=2 reopen=2 signed_coordinate=1 compass_drop=1 no_death_legacy=1");
     Ok(())
 }
+
+#[cfg(feature="qa-recovery-native-items")]
+pub fn recovery_native_items_process_proof()->Result<(),String>{
+    use crate::{recovery_native as n,compass::LastDeath,item::ITEM_COMPASS};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-items-process.txt");let expected=b"TECHCRAFT NATIVE RECOVERY ITEMS DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-items-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary recovery items",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;
+    a.world.ensure_chunk(ChunkPos::from_world(10,0));a.player.pos=Vec3::new(10.25,150.75,0.75);
+    a.survival.health=0.;a.on_player_death();a.respawn_player();
+    let death=LastDeath::new(Dimension::Overworld,IVec3::new(10,150,0));assert_eq!(a.survival.last_death,death);
+    // Material acquisition is represented separately in the local table.
+    // This disposable fixture supplies exactly eight genuine echo shards
+    // and a compass; no pseudo disc fragments and no free output.
+    a.open_ui(3,3);for i in 0..9{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,if i==4{ITEM_COMPASS}else{n::ECHO},1));}
+    let (x0,y0,x1,y1)=inventory_layout(16./9.,3,3).output;a.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+    a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.clear();a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(n::COMPASS),1);assert!(a.craft_grid.cells.iter().all(Option::is_none));assert_eq!(a.survival.inventory.count_item(n::ECHO),0);
+    let index=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==n::COMPASS)).unwrap();assert!(index<9);
+    a.survival.inventory.selected=index;a.player.pos=Vec3::new(0.5,150.,0.5);a.player.yaw=0.;
+    let slot=a.slot_view(a.held_stack());assert_eq!(slot.tile,8);assert_eq!(slot.name,Some(n::COMPASS_NAME));
+    let(held,_)=a.viewmodel_vertices(16./9.,0.);assert!(held.iter().any(|v|v.tile==u32::from(n::compass_tile(8))));
+    let mut off=Vec::new();a.push_secondary_viewmodel(&mut off,a.held_stack().unwrap(),[1.,1.]);assert!(off.iter().all(|v|v.tile==u32::from(n::compass_tile(8)))&&!off.is_empty());
+    a.player.yaw=std::f32::consts::FRAC_PI_2;
+    let reversed=a.slot_view(a.held_stack());assert_ne!(reversed.tile,8);a.player.yaw=0.;
+    assert!(a.save_game());let raw=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-items-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
+    assert_eq!(cold.survival.last_death,death);assert_eq!(cold.survival.inventory.count_item(n::COMPASS),1);assert_eq!(cold.slot_view(cold.held_stack()).tile,8);
+    cold.swap_to_dimension(Dimension::Infernal);
+    assert_eq!(crate::compass::recovery_frame(death,cold.world.dimension,cold.player.pos,Vec3::new(0.,0.,-1.)),None);
+    cold.survival.inventory.selected=index;cold.drop_selected(false);assert_eq!(cold.survival.inventory.count_item(n::COMPASS),0);
+    assert!(cold.drops.iter().any(|d|d.stack.item==n::COMPASS));assert!(cold.save_game());
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS"){fs::write(path,fs::read(&entry.save_path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;}
+    println!("RECOVERY_NATIVE_ITEMS_ACTUAL_OK recipe=8+1 output=1 death_target=1 held=1 offhand=1 frame_turn=1 reopen=1 wrong_dim=1 native_drop=1");
+    Ok(())
+}

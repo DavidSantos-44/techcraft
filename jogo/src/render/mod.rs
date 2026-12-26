@@ -183,6 +183,7 @@ use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
 #[cfg(feature="qa-recovery-death-native")] pub use shell_ui::recovery_native_death_process_proof;
+#[cfg(feature="qa-recovery-native-items")]pub use shell_ui::recovery_native_items_process_proof;
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub use shell_ui::{recovery_room_prepare,recovery_process_proof,recovery_echo_room_prepare,recovery_echo_process_proof};
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;
@@ -3028,6 +3029,8 @@ impl App {
                     recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);
                     recipes.push(crate::recovery_qa::recipe());
                 }
+                #[cfg(feature="qa-recovery-native-items")]
+                if crate::launch_root::ordinary_end_root().is_some(){let r=crate::recovery_native::recipe();recipes.retain(|x|x.output!=r.output);recipes.push(r);}
                 recipes
             },
             breaking: Breaking::default(),
@@ -15198,7 +15201,7 @@ impl App {
         }
     }
 
-    #[cfg(feature="qa-recovery-compass-runtime")]
+    #[cfg(any(feature="qa-recovery-compass-runtime",feature="qa-recovery-native-items"))]
     fn recovery_display_frame(&self)->u8{
         let (sy,cy)=self.player.yaw.sin_cos();
         crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy),self.base_seed,(self.compass_time*20.)as u64)
@@ -15223,6 +15226,12 @@ impl App {
                 if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
                     return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
                         tile:u16::from(self.recovery_display_frame()),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
+                #[cfg(feature="qa-recovery-native-items")]
+                if stack.item==crate::recovery_native::COMPASS&&crate::recovery_native::enabled(){
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:u16::from(self.recovery_display_frame()),name:Some(crate::recovery_native::COMPASS_NAME),
                         custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
                 }
                 if stack.item == crate::item::ITEM_COMPASS {
@@ -15492,6 +15501,10 @@ impl App {
                         .then(||self.recovery_display_frame());
                     #[cfg(feature="qa-recovery-compass-runtime")]
                     let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let native_frame=(crate::recovery_native::enabled()&&def.id==crate::recovery_native::COMPASS&&!crate::viewmodel::uv_debug_ligado()).then(||self.recovery_display_frame());
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let camada=native_frame.map_or(camada,|f|u32::from(crate::recovery_native::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -15540,6 +15553,8 @@ impl App {
                             let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                             #[cfg(not(feature="qa-recovery-compass-runtime"))]
                             let uv=quad.uv[i];
+                            #[cfg(feature="qa-recovery-native-items")]
+                            let uv=native_frame.map_or(uv,|f|crate::recovery_native::frame_uv(f,uv));
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
@@ -15590,6 +15605,10 @@ impl App {
                 .then(||self.recovery_display_frame());
             #[cfg(feature="qa-recovery-compass-runtime")]
             let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+            #[cfg(feature="qa-recovery-native-items")]
+            let native_frame=(crate::recovery_native::enabled()&&stack.item==crate::recovery_native::COMPASS).then(||self.recovery_display_frame());
+            #[cfg(feature="qa-recovery-native-items")]
+            let tile=native_frame.map_or(tile,|f|u32::from(crate::recovery_native::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
@@ -15597,6 +15616,8 @@ impl App {
                     let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                     #[cfg(not(feature="qa-recovery-compass-runtime"))]
                     let uv=quad.uv[i];
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let uv=native_frame.map_or(uv,|f|crate::recovery_native::frame_uv(f,uv));
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,
@@ -16124,6 +16145,14 @@ impl App {
                 ^ (drop.pos.z * 19349663.0) as i64 as u64;
             let (bob, angle) = drop_pose(drop.age, seed);
             let center = drop.pos + Vec3::new(0.0, bob, 0.0);
+            #[cfg(feature="qa-recovery-native-items")]
+            if drop.stack.item==crate::recovery_native::COMPASS&&crate::recovery_native::enabled(){
+                let(sin,cos)=angle.sin_cos();
+                let f=crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,drop.pos,Vec3::new(-sin,0.,-cos),self.base_seed,(self.compass_time*20.)as u64);
+                let start=out.len();push_flat_drop(&mut out,center,angle,crate::recovery_native::compass_tile(f),self.light_at(drop.pos));
+                for v in &mut out[start..]{v.uv=crate::recovery_native::frame_uv(f,v.uv);}
+                continue;
+            }
             push_dropped_item_bounded(&mut out, def, &self.world.registry, drop_models,
                 center, angle, self.light_at(drop.pos), drop_layer_limit);
         }

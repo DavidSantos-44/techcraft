@@ -255,7 +255,7 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     let blocks=BlockRegistry::new();let items=ItemRegistry::new();
     assert_eq!(blocks.len(),if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
     for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
-    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194));
+    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)));
     assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
@@ -315,7 +315,8 @@ pub mod aldeia_zumbi;
 
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub mod recovery_qa;
-#[cfg(feature="qa-recovery-compass-runtime")]
+#[cfg(feature="qa-recovery-native-items")]pub mod recovery_native;
+#[cfg(any(feature="qa-recovery-compass-runtime",feature="qa-recovery-native-items"))]
 mod recovery_echo_catalog;
 #[cfg(test)]
 #[test]

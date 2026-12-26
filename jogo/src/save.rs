@@ -3541,6 +3541,7 @@ impl<'a> Reader<'a> {
             if !allowed{return Err(SaveError::CorruptChunk);}
         }
         if item.0==4194&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
+        if (4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"){return Err(SaveError::CorruptChunk);}
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3602,7 +3603,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native")){return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3612,7 +3613,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native")){return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -9075,4 +9076,13 @@ fn recovery_native_death_old_reader_actual_witness(){
     assert!(!before.windows(4).any(|b|b==b"RCD1"));assert!(game_from_bytes(&before).is_ok());
     assert_eq!(after.windows(4).filter(|b|*b==b"RCD1").count(),1);assert!(game_from_bytes(&after).is_err());
     println!("RECOVERY_NATIVE_DEATH_OLD_READER_OK no_death_read=1 death_record_refused=1");
+}
+
+#[cfg(all(test,not(feature="qa-recovery-native-items")))]
+#[test]
+fn recovery_native_items_old_reader_refuses_actual_drop(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS"){
+        let raw=std::fs::read(path).unwrap();
+        assert!(game_from_bytes(&raw).is_err());println!("RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED");
+    }
 }

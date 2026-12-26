@@ -427,6 +427,7 @@ pub enum ChestLootKind {
     StrongholdLibrary,
     StrongholdCorridor,
     NetherBridge,
+    #[cfg(feature="qa-recovery-native-items")] AncientCity,
 }
 
 impl ChestLootKind {
@@ -445,6 +446,7 @@ impl ChestLootKind {
             ChestLootKind::StrongholdLibrary => "chests/stronghold_library",
             ChestLootKind::StrongholdCorridor => "chests/stronghold_corridor",
             ChestLootKind::NetherBridge => "chests/nether_bridge",
+            #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity=>"chests/ancient_city",
         }
     }
 
@@ -463,11 +465,12 @@ impl ChestLootKind {
             ChestLootKind::StrongholdLibrary => "fortaleza-biblioteca",
             ChestLootKind::StrongholdCorridor => "fortaleza-corredor",
             ChestLootKind::NetherBridge => "fortaleza-infernal",
+            #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity=>"cidade-ancestral",
         }
     }
 }
 
-pub const ALL_CHESTS: [ChestLootKind; 13] = [
+pub const ALL_CHESTS: [ChestLootKind; 13+cfg!(feature="qa-recovery-native-items")as usize] = [
     ChestLootKind::DesertTemple,
     ChestLootKind::ShipwreckSupply,
     ChestLootKind::ShipwreckTreasure,
@@ -481,6 +484,7 @@ pub const ALL_CHESTS: [ChestLootKind; 13] = [
     ChestLootKind::StrongholdLibrary,
     ChestLootKind::StrongholdCorridor,
     ChestLootKind::NetherBridge,
+    #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity,
 ];
 
 // ------------------------------------------------------------------

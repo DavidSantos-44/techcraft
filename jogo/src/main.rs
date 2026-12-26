@@ -171,6 +171,10 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-recovery-native-items")]
+    if args.len()==1&&args[0]=="--techcraft-native-recovery-items-proof"{
+        if let Err(e)=jogo_voxel::render::recovery_native_items_process_proof(){eprintln!("RECOVERY_NATIVE_ITEMS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-recovery-death-native")]
     if args.len()==1&&args[0]=="--techcraft-native-death-proof"{
         if let Err(e)=jogo_voxel::render::recovery_native_death_process_proof(){eprintln!("RECOVERY_NATIVE_DEATH_REFUSED {e}");std::process::exit(1);}return;

@@ -2141,6 +2141,8 @@ impl ItemRegistry {
         if let Some(def)=crate::chiseled_bookshelf_runtime::item_def(){defs.push(def);}
         #[cfg(feature="qa-stonecutter-native")]
         {assert!(defs.iter().all(|d|d.id!=crate::stonecutter_native::ITEM));defs.push(crate::stonecutter_native::item_def());}
+        #[cfg(feature="qa-recovery-native-items")]
+        if crate::recovery_native::enabled(){for d in crate::recovery_native::item_defs(){assert!(defs.iter().all(|old|old.id!=d.id));defs.push(d);}}
         Self { defs }
     }
 
