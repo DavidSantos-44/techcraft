@@ -419,6 +419,7 @@ pub mod slime_spawn;
 #[cfg(feature="qa-creeper-target-acquisition")] mod creeper_target_native;
 #[cfg(feature="qa-creeper-float-native")] mod creeper_float_native;
 #[cfg(feature="qa-creeper-materials")] mod creeper_materials;
+#[cfg(feature="qa-creeper-torch-support")] mod creeper_torch_support;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
