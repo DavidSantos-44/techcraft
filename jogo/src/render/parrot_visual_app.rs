@@ -15,7 +15,7 @@ pub(super) fn vertices(out:&mut Vec<GpuVertex>,mob:&Mob,start:u32,light:[f32;2])
         }
     }
 }
-#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+#[cfg(test)]
 #[test]
 #[ignore="actual software GPU render, not Acer perception"]
 fn parrot_actual_gpu_variants_and_pose(){

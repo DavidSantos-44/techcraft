@@ -218,7 +218,7 @@ mod ocaso;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
-#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
@@ -2858,7 +2858,7 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
-    #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<PathBuf>,
+    #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
