@@ -212,7 +212,13 @@ impl App {
             for birth in births{
                 if birth.xp>0{self.orbs.push(XpOrb::new(u32::from(birth.xp),birth.pos));}
                 self.particles.burst_hearts(birth.pos+Vec3::new(0.,0.6,0.),crate::anim::HeartBurst::Birth);
-                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:"minecraft:horse"});
+                let child="minecraft:horse";
+                #[cfg(feature="qa-equine-birth-native")] let child=match self.horses.equine(birth.id).map(|v|v.species()){
+                    Some(crate::equine_cargo::Species::Donkey)=>"minecraft:donkey",
+                    Some(crate::equine_cargo::Species::Mule)=>"minecraft:mule",
+                    _=>child,
+                };
+                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child});
             }
         }
 

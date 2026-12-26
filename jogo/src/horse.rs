@@ -740,3 +740,20 @@ impl HorseFleet{
     pub(crate) fn equine_stage_active(&self)->bool{self.equine_stage}
     pub(crate) fn has_equine_variants(&self)->bool{!self.equine_variants.is_empty()}
 }
+#[cfg(feature="qa-equine-birth-native")]
+impl HorseFleet{
+    /// None: rejected mating. Some(None): ordinary horse child.
+    /// Some(Some(kind)): distinct native variant; no coat lottery.
+    pub(crate) fn equine_child_kind(&self,a:HorseId,b:HorseId)->Option<Option<crate::equine_cargo::Species>>{
+        use crate::equine_cargo::Species;
+        if a==b||a==0||b==0{return None;}
+        let x=self.equine_variants.get(&a).map(|v|v.species());
+        let y=self.equine_variants.get(&b).map(|v|v.species());
+        match (x,y){
+            (None,None)=>Some(None),
+            (Some(Species::Donkey),Some(Species::Donkey))=>Some(Some(Species::Donkey)),
+            (Some(Species::Donkey),None)|(None,Some(Species::Donkey))=>Some(Some(Species::Mule)),
+            _=>None,
+        }
+    }
+}

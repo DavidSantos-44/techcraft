@@ -17,19 +17,25 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
     let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
-pub(super) fn signed(path:&Path)->bool{
+fn signed_cargo(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
     let slug=crate::shell::sanitize_world_name(NAME);
     marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),SCENE_SIGN)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
         &&path.file_name().and_then(|n|n.to_str())==Some(crate::shell::WORLD_SAVE_FILE)
         &&parent.canonicalize().ok()==root.join("mundos").join(slug).canonicalize().ok()
-        &&!["ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
+        &&!["equine-breed-cena.cfg","ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
+}
+pub(super) fn signed(path:&Path)->bool{
+    #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::signed(path){return true;}
+    signed_cargo(path)
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::claims(path){return super::equine_breed_app::prepare_open(path);}
+
     let claimed=path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::equine_cargo_header(path);
     if !claimed{return Ok(false)}
-    if !signed(path){return Err("EQC1 fora da bancada descartável assinada".into())}
+    if !signed_cargo(path){return Err("EQC1 fora da bancada descartável assinada".into())}
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|format!("EQC1: {e}"))?;
     let w=&g.world;
     if g.base_seed!=SEED||w.seed!=SEED||g.dimension!=Dimension::Overworld||w.native_clock.is_none()

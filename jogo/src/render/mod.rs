@@ -29122,3 +29122,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-equine-cargo-app")] mod equine_cargo_app;
 #[cfg(feature="qa-equine-cargo-app")] pub use equine_cargo_app::{prepare_equine_cargo_stage,equine_cargo_open_proof};
+
+#[cfg(feature="qa-equine-breed-app")] mod equine_breed_app;
+#[cfg(feature="qa-equine-breed-app")] pub use equine_breed_app::{prepare_equine_breed_stage,equine_breed_open_proof};
