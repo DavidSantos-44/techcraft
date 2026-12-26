@@ -11,8 +11,7 @@ fn destructible(id:BlockId)->bool{
     matches!(id,block::STONE|block::COBBLESTONE|block::DEEPSLATE|block::STONE_SLAB_BOTTOM|block::STONE_SLAB_TOP|block::STONE_SLAB_DOUBLE
         |block::DIRT|block::SAND|block::GRASS|block::GRAVEL|block::GLASS|block::PLANKS)
 }
-pub(crate) fn commit_known(world:&mut World,plan:&Plan,rule:TerrainRule)->Option<Receipt>{
-    if rule==TerrainRule::Keep{return Some(Receipt::default());}
+pub(crate) fn preflight_known(world:&World,plan:&Plan)->Option<()>{
     // The currently mapped simple materials and setter guarantee that
     // no block-entity callback can veto or replace the selected block.
     // No automatic edit in a Java-sync dimension or unknown holder.
@@ -24,6 +23,11 @@ pub(crate) fn commit_known(world:&mut World,plan:&Plan,rule:TerrainRule)->Option
             ||!matches!(actual_cell(world,p),Cell::Known{block,..} if block==id)
             ||(id!=block::AIR&&!destructible(id)){return None;}
     }
+    Some(())
+}
+pub(crate) fn commit_known(world:&mut World,plan:&Plan,rule:TerrainRule)->Option<Receipt>{
+    if rule==TerrainRule::Keep{return Some(Receipt::default());}
+    preflight_known(world,plan)?;
     let mut receipt=Receipt::default();
     for &(p,id) in plan.nonempty(){
         let prior=world.set_block_quiet(p,block::AIR);

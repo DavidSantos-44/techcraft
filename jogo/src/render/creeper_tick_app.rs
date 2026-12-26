@@ -64,7 +64,8 @@ impl App{
         if let Some(effects)=probe.effects.as_mut(){
             effects.window.tick();
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
-                let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule);
+                let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
+                let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
                 effects.receipts.push(result);
             }
         }

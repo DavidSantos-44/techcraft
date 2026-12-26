@@ -9,3 +9,12 @@ recebe as edições reais. O jogador usa o DamageWindow local da bancada.
 Não é prova de geração/IA completa, escudo, Blast Protection, outras entidades,
 loot, relógio global compartilhado nem efeito em jogo normal. A borda da
 geometria ainda é f32 do motor. Nenhum asset incluído.
+
+R2 mantém a prova anterior e acrescenta receptor distante: ausência
+comprovada de receptor ao alcance não veta terreno. Cobertura desconhecida
+continua recusada. A regra Keep não calcula plano de terreno desnecessário.
+O modo descartável usa tabelas JSON sintéticas locais (não yields Java);
+catálogo incompleto ou limite de arquivo de itens atingido recusam antes
+de qualquer efeito. Tabelas completas geram itens reais uma vez, mantidos
+no save e reabertura. RNG de fixture e regras explícitas não certificam
+RNG do jogo original nem autorização em mundo normal.

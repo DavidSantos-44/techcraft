@@ -26,3 +26,23 @@ O commit tem uma permissão de terreno explícita, valida todas as células cons
 Consulta adicional à distribuição oficial, mesmas SHA-1 verificadas, sem áudio e temporários removidos. Os tipos de dano explosion/player_explosion têm escala de dificuldade sempre e exaustão 0,1. O ajuste da entidade jogador é fácil min(bruto, bruto/2+1), normal bruto, difícil bruto×3/2 (ordem em f32), pacífico zero. O tipo não pula armadura, efeitos ou resistência e pertence à tag no_knockback: o movimento do efeito é calculado separadamente da admissão de HP. As tags não autorizam ignorar a janela de dano. Escudo continua uma decisão distinta de bloqueio, não é presumido nesta camada.
 
 O adaptador recebe um relógio transitório DamageWindow comum do futuro chamador e o resultado explícito do escudo. Aplica HP ao SurvivalState real com a redução, absorção e desgaste já disponíveis no motor; o helper compartilhado mantém a rotina anterior de flecha sem alteração de comportamento. Testes de dificuldade, dano fracionário, recusa, movimento separado, escudo, exaustão, armadura real e absorção. Encantamento específico de proteção contra explosão, a rolagem de desgaste completa, regra da direção do escudo, totem e integração efetivamente compartilhada da janela e do movimento ainda não foram validados. Não há ativação em jogo comum.
+
+
+## Transação de loot local (sem ativação normal)
+Candidato separado, usa a mesma pré-validação de células e exige tabela
+convertida para cada bloco que seria alterado. A escolha entre rendimento
+integral e redução por potência virtual, a presença da entidade causadora e
+o fluxo de seeds são parâmetros explícitos: não presume configuração Java
+nem substitui RNG global por coordenada fixa. O motor atual ainda usa seu
+conversor/RNG próprio. Sem tabela, recusa antes de consumir seeds. Prepara
+itens persistíveis em memória e só os insere após confirmar o commit real;
+plano antigo não cria drops. Fixture de duas tabelas JSON sintéticas, com
+16 unidades, verifica contexto e conversão, não os yields originais Java.
+Não altera o comportamento legado ou ativa a frente normal.
+## Admissão separada da cobertura
+Entidade comprovadamente fora do limite ou com vetor de direção nulo não
+é o mesmo que colisão desconhecida. O código diferencia esses estados,
+preservando o antigo retorno opcional por compatibilidade. Na fronteira
+inclusiva a cobertura é consultada; um alvo fora não exige carregar chunk.
+Origem/entrada inválida continua desconhecida. Não altera o caminho
+normal; prepara o futuro commit de terreno mesmo sem jogador no alcance.

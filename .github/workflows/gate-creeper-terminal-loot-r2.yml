@@ -1,0 +1,52 @@
+name: Creeper signed terminal, local loot and distant receiver
+on:
+  push:
+    branches: ['dot/qa-creeper-terminal-loot-r2']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general57-stage,qa-creeper-archive-native'
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native entity completed-count core and actual terminal process
+        run: |
+          cargo test --locked --features "$OLD,qa-creeper-terminal-app" --lib creeper_entity_native -- --nocapture | tee "$RUNNER_TEMP/entity.log"
+          grep -q CREEPER_ENTITY_TICK_CORE_OK "$RUNNER_TEMP/entity.log"
+          cargo build --locked --features "$OLD,qa-creeper-terminal-app" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/creeper_tick_process.py "$exe" | tee "$RUNNER_TEMP/clock.log"
+          grep -q CREEPER_TICK_APP_OK "$RUNNER_TEMP/clock.log"
+          python ../qa-trabalho/integracao/creeper_ignite_process.py "$exe" | tee "$RUNNER_TEMP/ignite.log"
+          grep -q CREEPER_IGNITE_APP_OK "$RUNNER_TEMP/ignite.log"
+          cargo test --locked --features "$OLD,qa-creeper-terminal-app" --lib creeper_game_ -- --nocapture | tee "$RUNNER_TEMP/effect.log"
+          grep -q CREEPER_GAME_BLOCK_COMMIT_OK "$RUNNER_TEMP/effect.log"
+          grep -q CREEPER_GAME_DAMAGE_WINDOW_OK "$RUNNER_TEMP/effect.log"
+          grep -q "CREEPER_GAME_LOOT_OK .*archive_full_refused=1" "$RUNNER_TEMP/effect.log"
+          grep -q CREEPER_GAME_ENTITY_ADMISSION_OK "$RUNNER_TEMP/effect.log"
+          python ../qa-trabalho/integracao/creeper_terminal_process.py "$exe" | tee "$RUNNER_TEMP/terminal.log"
+          grep -q CREEPER_TERMINAL_APP_OK "$RUNNER_TEMP/terminal.log"
+          grep -q CREEPER_TERMINAL_LOOT_APP_OK "$RUNNER_TEMP/terminal.log"
