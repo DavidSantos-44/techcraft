@@ -135,3 +135,28 @@ assert field_ref(prep_tick,prepare,"reachedRamPositionTimestamp") and field_ref(
 assert member_ref(prep_tick,prepare,"chooseRamPosition")
 print("GOAT_PREPARE_FACTS_OK reached_timestamp=1 prepare_duration=1 moving_target_replan_call=1 compare_lcmp="+str(int(any(op=="lcmp" for op,_ in prep_tick))))
 print("GOAT_RAM_EXACT_BODY_FACTS_OK audio=0 assets=0")
+
+# Isolate the actual RamTarget.tick method and its knockback facts.
+# Semantic names/constants only; no sound data or instructions are printed.
+rt=exact_body(ram,"tick",lambda a:"Goat" in a or "PathfinderMob" in a)
+flt=[]
+for op,t in rt:
+    m=re.search(r"// float (-?[0-9.]+)f$",t.strip())
+    if m:flt.append(float(m.group(1)))
+    elif op.startswith("fconst_"):flt.append(float(op.removeprefix("fconst_")))
+print("GOAT_RAM_HIT_NUMERIC_FACT",",".join(map(str,flt)))
+assert all(any(abs(x-v)<1.e-5 for x in flt) for v in [0.25,0.2,3.,0.5,1.65])
+def call_owner(rs,cls,name,extra=()):
+    obfs={o for n,a,o in methods[cls] if n==name}
+    owners=[classes[c].replace(".","/") for c in (cls,*extra) if c in classes]
+    return any(op.startswith("invoke") and any(re.search(r"// (?:Method|InterfaceMethod) (?:(?:"+"|".join(map(re.escape,owners))+r")\.)?"+re.escape(o)+r":",t) for o in obfs) for op,t in rs)
+living="net.minecraft.world.entity.LivingEntity"
+assert call_owner(rt,living,"knockback")
+assert call_owner(rt,living,"hurt",("net.minecraft.world.entity.Entity",))
+assert call_owner(rt,living,"isDamageSourceBlocked")
+assert call_owner(rt,"net.minecraft.util.Mth","clamp")
+assert field_ref(rt,"net.minecraft.world.effect.MobEffects","MOVEMENT_SPEED")
+assert field_ref(rt,"net.minecraft.world.effect.MobEffects","MOVEMENT_SLOWDOWN")
+# The contact attack and the source horn tag run on the actual tick method.
+assert member_ref(rt,ram,"hasRammedHornBreakingBlock") and member_ref(rt,ram,"finishRam")
+print("GOAT_RAM_HIT_FACTS_OK real_attack=1 block_shield=1 haste_slowness=1 clamped_speed_constants=1 terminal_horn=1")
