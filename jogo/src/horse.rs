@@ -649,3 +649,21 @@ fn equine_fleet_selected_existing_native_body_cargo_death_and_legacy(){
     assert_eq!(f.records().len(),4);assert_eq!(f.records()[0].health,0.);assert!(f.native_record(1).is_none());
     println!("EQUINE_FLEET_CARGO_OK same_native_id=1 exact_debit=1 actual_death=1 no_armor=1 legacy_armor=1 juvenile_refused=1 no_duplicate=1");
 }
+
+#[cfg(feature="qa-equine-birth-native")]
+impl HorseFleet{
+    /// None: rejected mating. Some(None): ordinary horse child.
+    /// Some(Some(kind)): distinct native variant; no coat lottery.
+    pub(crate) fn equine_child_kind(&self,a:HorseId,b:HorseId)->Option<Option<crate::equine_cargo::Species>>{
+        use crate::equine_cargo::Species;
+        if a==b||a==0||b==0{return None;}
+        let x=self.equine_variants.get(&a).map(|v|v.species());
+        let y=self.equine_variants.get(&b).map(|v|v.species());
+        match (x,y){
+            (None,None)=>Some(None),
+            (Some(Species::Donkey),Some(Species::Donkey))=>Some(Some(Species::Donkey)),
+            (Some(Species::Donkey),None)|(None,Some(Species::Donkey))=>Some(Some(Species::Mule)),
+            _=>None,
+        }
+    }
+}

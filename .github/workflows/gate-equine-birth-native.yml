@@ -1,0 +1,35 @@
+name: Native equine species mating on HorseFleet
+on:
+  push:
+    branches: ['dot/qa-equine-birth-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  birth:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Real native 60-tick contact, sterile refusals and ordinary horse
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-birth-native equine_species_native_birth -- --nocapture | tee "$RUNNER_TEMP/equine-birth.log"
+          grep -q EQUINE_BIRTH_NATIVE_OK "$RUNNER_TEMP/equine-birth.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-birth-native horse_native_birth_contact_transaction_atomic -- --nocapture
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-birth-native equine_fleet_selected_existing_native_body -- --nocapture
