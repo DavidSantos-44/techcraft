@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-horse-life-native")]
+    if args.len()==1&&args[0]=="--techcraft-horse-life-proof"{
+        if let Err(e)=jogo_voxel::render::horse_life_process_proof(){eprintln!("HORSE_LIFE_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-endermite-native")]
     if args.len()==1&&args[0]=="--techcraft-qa-endermite-native-probe"{
         if let Err(e)=jogo_voxel::render::endermite_native_process_probe(){eprintln!("ENDERMITE_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;

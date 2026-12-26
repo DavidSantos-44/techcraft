@@ -215,6 +215,9 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-creeper-astra")]mod brasa;
+#[cfg(feature="visual-aranha-astra")]mod trama;
+#[cfg(feature="visual-cavalo-astra")]mod alazao;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -875,6 +878,9 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
+    #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
+    #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1767,6 +1773,9 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1838,6 +1847,9 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-creeper-astra")]brasa,
+            #[cfg(feature="visual-aranha-astra")]trama,
+            #[cfg(feature="visual-cavalo-astra")]alazao,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2135,6 +2147,9 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
+        #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
+        #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2193,6 +2208,9 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
+        #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2378,6 +2396,9 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2876,6 +2897,9 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
+    #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
+    #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3273,6 +3297,9 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
+            #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
+            #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -4006,6 +4033,14 @@ impl App {
         #[cfg(feature="visual-golem-astra")]
         if kind==MobKind::Golem {
             self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-creeper-astra")]
+        if kind==MobKind::Creeper {
+            self.brasa.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-aranha-astra")]
+        if matches!(kind,MobKind::Spider|MobKind::CaveSpider) {
+            self.trama.get_mut().die(kind,pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
         }
         #[cfg(feature="qa-bat-native")]
         if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
@@ -10913,6 +10948,9 @@ impl App {
         *self.ocaso.get_mut()=Default::default();
         #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
         #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+        #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+        #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -11855,13 +11893,20 @@ impl App {
             );
             return false;
         }
+        #[cfg(feature="qa-horse-life-native")]
+        if (self.horses.native_archive().is_some()||self.inactive.iter().any(|d|d.horses.native_archive().is_some()))
+            &&!self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)){
+            self.show_error("CAVALO NATIVO","HLF1 fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         let archive_vehicles = |world: &mut World,
                                 boats: &crate::boat::BoatFleet,
                                 carts: &crate::minecart::CartFleet,
                                 horses: &crate::horse::HorseFleet| {
-            world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
+            let ok=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
                 && world.set_cart_records(&carts.records().collect::<Vec<_>>())
-                && world.set_horse_records(horses.records())
+                && world.set_horse_records(horses.records());
+            #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
+            #[cfg(not(feature="qa-horse-life-native"))] ok
         };
         if !archive_vehicles(&mut self.world, &self.boats, &self.carts, &self.horses)
             || self.inactive.iter_mut().any(|dim|
@@ -12494,6 +12539,13 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-horse-spawn-native")]
+                let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
+                #[cfg(feature="qa-horse-life-native")]
+                if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
+                    &&(profile.is_some()||shulker_session.is_some()||!horse_life_app::ordinary_path(path)){
+                    return Err("HLF1 exige mundo ordinário".into());
+                }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
                     ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
@@ -12645,6 +12697,10 @@ impl App {
                 self.horses = crate::horse::HorseFleet::new(self.base_seed);
                 let restored = self.horses.restore(&self.world.take_horse_records());
                 debug_assert!(restored, "o leitor de save já validou HOR1");
+                #[cfg(feature="qa-horse-life-native")]
+                assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
+                #[cfg(feature="qa-horse-spawn-native")]
+                self.horses.set_native_spawn(native_horses);
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
                 debug_assert!(restored, "o leitor de save já validou CFI1");
                 // The school graph is transient and cannot leak across saves.
@@ -12679,6 +12735,10 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou CRT1");
                         let restored = state.horses.restore(&state.world.take_horse_records());
                         debug_assert!(restored, "o leitor de save já validou HOR1");
+                        #[cfg(feature="qa-horse-life-native")]
+                        assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
                         debug_assert!(restored, "o leitor de save já validou CFI1");
                         let restored = state.cod.restore(&state.world.take_cod_records());
@@ -12728,6 +12788,8 @@ impl App {
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
                     {
                         let mut state=DimensionState::new(loaded.base_seed, dimension);
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         if dimension==Dimension::Final {
                             if let Some(profile)=&self.city_profile {
                                 let bound=profile.bind_end_world(&mut state.world);
@@ -12754,6 +12816,9 @@ impl App {
                 *self.ocaso.get_mut()=Default::default();
                 #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
                 #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+                #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+                #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+                #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -13447,6 +13512,11 @@ impl App {
         relit
     }
 
+    fn update_world_if_playing(&mut self, dt:f32)->bool{
+        if self.screen!=ShellScreen::Playing{return false;}
+        self.update(dt);true
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -13856,6 +13926,11 @@ impl App {
                         self.queue_affected_many(&changed);
                     }
                 }
+                #[cfg(feature="visual-creeper-astra")]
+                {
+                    let surface=self.world.surface_height(strike.x.floor() as i32,strike.z.floor() as i32);
+                    crate::mobs::charge_at_strike(&mut self.mobs,Vec3::new(strike.x,surface as f32,strike.z));
+                }
                 self.lightning_pos = Some(strike);
                 self.weather.flash = 1.0;
                 // Trovão com atraso pela distância (v11): ~343 m/s
@@ -14253,6 +14328,10 @@ impl App {
             self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
+            #[cfg(feature="visual-creeper-astra")]
+            for tile in [crate::texture::TILE_LEAVES,crate::texture::TILE_LAVA] {
+                self.particles.spawn_burst(center,tile,30,4.8,1.2,0.62);
+            }
             self.creeper_blast(center);
         }
         if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
@@ -14354,6 +14433,10 @@ impl App {
         {
             #[cfg(feature="visual-golem-astra")]
             if _kind==MobKind::Golem {self.forja.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-creeper-astra")]
+            if _kind==MobKind::Creeper {self.brasa.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-aranha-astra")]
+            if matches!(_kind,MobKind::Spider|MobKind::CaveSpider) {self.trama.get_mut().die(_kind,pos,0.,self.start.elapsed().as_secs_f32());}
             if let Some(eco_id) = eco_id {
                 if let Some(eco) = &self.eco {
                     eco.remover_animal(eco_id, EcoCause::Ambiente);
@@ -16046,6 +16129,9 @@ impl App {
             *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+            #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+            #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -16082,6 +16168,20 @@ impl App {
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
         }
+        #[cfg(feature="visual-creeper-astra")]{
+            let mut frame=self.brasa.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+        }
+        #[cfg(feature="visual-aranha-astra")]{
+            let mut frame=self.trama.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+        }
+        #[cfg(feature="visual-cavalo-astra")]{
+            let mut frame=self.alazao.borrow_mut();
+            frame.clear();
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -16113,7 +16213,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
-        self.horse_vertices(&mut out);
+        self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
@@ -16209,6 +16309,16 @@ impl App {
             if mob.kind==MobKind::Golem && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
                 if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
+            #[cfg(feature="visual-creeper-astra")]
+            if mob.kind==MobKind::Creeper && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
+                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
+            }
+            #[cfg(feature="visual-aranha-astra")]
+            if matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider) && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.5,0.),2.0)){continue;}
+                if self.trama.borrow_mut().add(mob,self.player.eye(),time,&self.world){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -18064,8 +18174,7 @@ impl ApplicationHandler for App {
                 // Tempos de CPU por etapa (F3): é o que separa gargalo
                 // de CPU de gargalo de GPU numa foto do David.
                 let t_update = Instant::now();
-                if self.screen == ShellScreen::Playing {
-                    self.update(dt);
+                if self.update_world_if_playing(dt) {
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                     #[cfg(feature = "experimental-mesh-sections-app")]
                     if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
@@ -19098,6 +19207,9 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
+                            #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
@@ -28522,3 +28634,5 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
     if let Some(p)=std::env::var_os("TECHCRAFT_HAY_ITEM_WITNESS"){std::fs::write(p,&inventory_bytes).unwrap();}
     println!("HAY_NATIVE_APP_OK placed=3 debit=3 mine_drop=1 fall_stone={stone} fall_hay={hay} block_reopen=1 inventory_reopen=1");
 }
+#[cfg(feature="qa-horse-life-native")] mod horse_life_app;
+#[cfg(feature="qa-horse-life-native")] pub use horse_life_app::horse_life_process_proof;

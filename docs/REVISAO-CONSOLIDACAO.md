@@ -187,3 +187,10 @@ A medição original do PR em Vulkan por software mostrou custo maior nos
 três LODs, especialmente próximo (3,92→16,03 ms). Isso não é medição
 no Acer; a meta de 180 FPS no jogo inteiro ainda precisa de evidência.
 As otimizações futuras devem preservar o visual aprovado.
+
+## Creeper Brasa (PR #170)
+David aprovou o teste visual da draft em 26/12 às 03h16 BRT. O porte preserva os seis modelos anteriores e o End procedural, incluindo as configurações da main. A implementação Brasa usa a mesma malha, modelo, shader, materiais e LOD aprovados; a carga elétrica é visualmente ativada pelo raio e persistida no envelope BRS1. Não altera o dano, alcance, pavio, drops ou IA anteriores; a regra de explosão ampliada do creeper carregado continua uma pendência funcional distinta.
+
+O carregamento BRS1 valida tamanho, CRC, versão anterior, ID, dimensão, vida e duplicatas antes de devolver o estado. Sem corpos carregados, a sequência de bytes do formato anterior é mantida. Nenhum save pessoal é modificado pelo teste. A captura do PR é própria; seu atlas é procedural, sem assets externos obrigatórios.
+
+O relatório original do PR mostrou regressão de desenho em Vulkan por software (50 creepers próximos: 6,20 ms para 80,89 ms, cena isolada). Isso **não** é medição na GTX 1650 do David. A aprovação visual não certifica os 180 FPS: os experimentos de desempenho continuam em branches separadas, sem reduzir qualidade, LOD ou substituir o visual aprovado. A integração requer validação técnica do pacote com os sete modelos e primeiro frame Windows.

@@ -902,6 +902,7 @@ pub struct Mob {
     /// Cooldown do tiro do blaze.
     pub shoot_cooldown: f32,
     creeper_fuse_secs: f32,
+    pub creeper_charged: bool,
     /// Efeitos de poção ativos (arremessável atinge mob também).
     pub effects: EffectSet,
     /// ID do registro ecológico quando este mob é projeção do
@@ -917,7 +918,7 @@ pub struct Mob {
     rng: u64,
     pub(crate) slime:crate::slime::State,
     pub(crate) husk:crate::husk::Conversion,
-    cave_climbing:bool,
+    pub(crate) cave_climbing:bool,
     pub(crate) witch: crate::witch::Runtime,
     witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
     /// Carga do raio do guardião (0..=BEAM_CHARGE_SECS).
@@ -1063,6 +1064,7 @@ impl Mob {
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
             creeper_fuse_secs: 0.0,
+            creeper_charged: false,
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
@@ -7349,4 +7351,16 @@ pub fn nearest_mob_hit(
         }
     }
     best
+}
+
+/// Visual charge only. A strike must intersect the body's horizontal footprint.
+pub fn charge_at_strike(mobs:&mut [Mob],strike:Vec3){
+    for m in mobs.iter_mut().filter(|m|m.kind==MobKind::Creeper&&m.health>0.){
+        let d=strike-m.pos;
+        let def=m.def();
+        if d.x.abs()<=def.half_width && d.z.abs()<=def.half_width
+            && (-1.0..=def.height).contains(&d.y) {
+            m.creeper_charged=true;
+        }
+    }
 }

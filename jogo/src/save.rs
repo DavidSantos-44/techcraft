@@ -374,11 +374,15 @@ mod masmorra;
 #[cfg(feature="qa-tridente")]
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
+mod brasa;
+#[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
+    #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
+    if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1271,6 +1275,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
+    let out=brasa::wrap(out,world,extras,others);
+    #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3751,6 +3757,8 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
+    if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
     // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
@@ -6106,6 +6114,8 @@ fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
+    if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
@@ -9099,4 +9109,12 @@ fn hay_native_old_reader_refuses_actual_block_and_item(){
             println!("HAY_NATIVE_OLD_READER_REFUSED {key}");
         }
     }
+}
+
+#[cfg(all(test,not(feature="qa-horse-life-native")))]
+#[test]
+fn horse_life_old_reader_refuses_witness(){
+    let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS")else{return;};
+    let bytes=std::fs::read(p).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("HORSE_LIFE_OLD_READER_REFUSED");
 }

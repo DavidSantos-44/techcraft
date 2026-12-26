@@ -88,6 +88,26 @@ impl App {
             return false;
         }
         let held = self.held_stack();
+        #[cfg(feature="qa-horse-life-native")]
+        if let Some(stack)=held{
+            use crate::{horse_breeding::Food,item::*};
+            let food=match stack.item{
+                ITEM_WHEAT=>Some(Food::Wheat),ITEM_SUGAR=>Some(Food::Sugar),ITEM_APPLE=>Some(Food::Apple),
+                ITEM_GOLDEN_CARROT=>Some(Food::GoldenCarrot),ITEM_GOLDEN_APPLE=>Some(Food::GoldenApple),
+                ITEM_ENCHANTED_GOLDEN_APPLE=>Some(Food::EnchantedGoldenApple),
+                #[cfg(feature="qa-hay-native")] crate::hay_native::ITEM=>Some(Food::Hay),
+                _=>None,
+            };
+            if let Some(food)=food{
+                if let Some(id)=self.horses.target(&self.world,eye,dir,4.){
+                    let creative=self.survival.mode.is_creative();let slot=self.survival.inventory.selected;
+                    let inventory=&mut self.survival.inventory;
+                    if self.horses.feed_native(id,food,||creative||inventory.consume_from(slot,1)){
+                        return true;
+                    }
+                }
+            }
+        }
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
         let sneaking = sneak_pressed(self.mod_keys());
@@ -149,6 +169,30 @@ impl App {
 
     pub(super) fn update_horses(&mut self, dt: f32) -> bool {
         use crate::horse::{RidingEvent, RidingInput};
+        #[cfg(all(feature="qa-horse-life-native",not(feature="qa-horse-birth-native")))]
+        {
+            let world=&self.world;let streamer=&self.streamer;
+            self.horses.advance_native_life(dt,|p|world.is_resident(p.block_pos())&&{
+                let pos=p.block_pos();streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+            });
+        }
+        #[cfg(feature="qa-horse-birth-native")]
+        {
+            let world=&self.world;let streamer=&self.streamer;
+            // At most CAP/2 births in two ticks. Current common game
+            // has the loot rule on; the core also models off.
+            let slots=crate::drops::XP_ORB_ARCHIVE_LIMIT.saturating_sub(self.orbs.len()).min(crate::horse::CAP/2);
+            let slots=if self.horses.native_love_pair_possible()&&self.orbs.try_reserve(slots).is_ok(){slots}else{0};
+            let births=self.horses.advance_native_births(dt,world,|p|world.is_resident(p.block_pos())&&{
+                let pos=p.block_pos();streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+            },true,slots);
+            for birth in births{
+                if birth.xp>0{self.orbs.push(XpOrb::new(u32::from(birth.xp),birth.pos));}
+                self.particles.burst_hearts(birth.pos+Vec3::new(0.,0.6,0.),crate::anim::HeartBurst::Birth);
+                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:"minecraft:horse"});
+            }
+        }
+
         if self.horses.ridden().is_none() { return false; }
         let steer = self.grabbed && !self.ui_open;
         if steer && sneak_pressed(self.mod_keys()) {
@@ -164,7 +208,14 @@ impl App {
             yaw: self.player.yaw,
             jump: steer && self.keys.contains(&KeyCode::Space),
         };
-        match self.horses.tick(&self.world,action,dt) {
+        #[cfg(feature="visual-cavalo-astra")]
+        let before=self.horses.ridden();
+        let event=self.horses.tick(&self.world,action,dt);
+        #[cfg(feature="visual-cavalo-astra")]
+        if !matches!(event,RidingEvent::None) {
+            self.alazao.get_mut().rear(before,self.start.elapsed().as_secs_f32());
+        }
+        match event {
             RidingEvent::Bucked(pos) => { self.leave_horse(pos); return true; }
             RidingEvent::Tamed => {
                 self.observe_qa_advancement(crate::advancement::Event::TamedAnimal);
@@ -191,17 +242,48 @@ impl App {
         self.fall_peak_y = pos.y;
     }
 
-    pub(super) fn horse_vertices(&self,out:&mut Vec<GpuVertex>) {
+    pub(super) fn horse_vertices(&self,out:&mut Vec<GpuVertex>,_time:f32,_view:Option<&Frustum>) {
+        #[cfg(feature="visual-cavalo-astra")]
+        if self.gfx.is_some(){
+            let mut frame=self.alazao.borrow_mut();
+            let gallery=cfg!(feature="qa-alazao-foal-gallery")&&self.base_seed==7
+                &&self.world.dimension==Dimension::Overworld
+                &&self.current_world.as_ref().is_some_and(|w|w.slug=="astra-cavalos");
+            for (i,h) in self.horses.records().iter().enumerate(){
+                let d=(self.player.pos-h.pos).length();
+                if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
+                if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
+                #[cfg(feature="qa-horse-body-native")]
+                let native=self.horses.native_visual(h.id);
+                #[cfg(not(feature="qa-horse-body-native"))]
+                let native=None;
+                frame.add_with_native(i,h,d,_time,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)),gallery,native);
+            }
+            return;
+        }
         for horse in self.horses.records() {
             if horse.health == 0. { continue; }
             let delta = horse.pos-self.player.pos;
             if delta.dot(delta) > 4096.0 || !self.world.is_resident(horse.pos.block_pos()) { continue; }
             let (stride,stride_amount) = self.horses.visual_stride(horse.id);
-            let pose = HorseDrawPose {
+            #[allow(unused_mut)] let mut pose = HorseDrawPose {
                 pos: horse.pos, yaw: horse.yaw, stride, stride_amount,
                 coat: (horse.id%7) as u8, markings: ((horse.id>>12)%5) as u8, saddled: horse.saddled, armor: horse.armor,
             };
+            #[cfg(feature="qa-horse-body-native")]
+            let native=self.horses.native_visual(horse.id);
+            #[cfg(feature="qa-horse-body-native")]
+            if let Some((_,coat,marks))=native {pose.coat=[0,1,2,3,6,5,4][usize::from(coat)];pose.markings=marks;}
+            #[cfg(feature="qa-horse-body-native")]
+            let start=out.len();
             draw_horse(out,pose,self.light_at(horse.pos+Vec3::new(0.0,1.1,0.0)));
+            #[cfg(feature="qa-horse-body-native")]
+            if let Some((scale,_,_))=native{
+                for v in &mut out[start..]{
+                    let p=Vec3::new(v.position[0],v.position[1],v.position[2]);
+                    let q=horse.pos+(p-horse.pos)*scale;v.position=[q.x,q.y,q.z];
+                }
+            }
         }
     }
 }
