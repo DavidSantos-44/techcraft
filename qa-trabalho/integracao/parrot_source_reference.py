@@ -408,3 +408,19 @@ for n,args,_ in methods[state]:
     print("PARROT_NATURAL_SHARED_CAP_FACT",json.dumps(facts,sort_keys=True),"constants="+",".join(consts))
     assert facts["multiplication"] and facts["division"] and facts["category_limit"]
 print("PARROT_RELEASE_POSITION_CAP_SOURCE_OK no_media=1")
+
+# Respawn delegates to a lambda. Resolve those bodies and true scalar
+# coordinates rather than assuming a literal in the outer method.
+hit=0
+for n,args,_ in methods[player]:
+    if "respawnEntityOnShoulder" not in n:continue
+    rs=bounded_facts(player,n,args)
+    nums=set()
+    for op,t in rs:
+        q=re.search(r"// (?:float|double) (-?[0-9.]+[df])$",t.strip()) if op.startswith("ldc") else None
+        if q:nums.add(q.group(1))
+    facts={k:bool(actual_call(rs,[entity,living,player],k,a)) for k,a in [("setPos","double,double,double"),("moveTo","double,double,double"),("moveTo","double,double,double,float,float"),("getX",""),("getY",""),("getZ","")]}
+    print("PARROT_RELEASE_LAMBDA_FACT",n,"coordinate_calls="+json.dumps(facts,sort_keys=True),"scalars="+",".join(sorted(nums)))
+    if any(facts[k] for k in ("setPos","moveTo")):hit+=1
+assert hit>0
+print("PARROT_RELEASE_LAMBDA_SOURCE_OK actual_placement_identified=1 no_media=1")
