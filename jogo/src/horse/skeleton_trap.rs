@@ -146,7 +146,7 @@ fn trap_body_blocked(w:&World,p:Vec3,passenger:bool)->bool{
 #[cfg(feature="qa-skeleton-trap-profile")]
 fn trap_axis(w:&World,p:&mut Vec3,d:Vec3,passenger:bool)->bool{
     let n=(d.length()/0.20).ceil().max(1.)as u32;
-    let step=d/n as f32;
+    let step=d*(1./n as f32);
     for _ in 0..n{
         if !trap_body_blocked(w,*p+step,passenger){*p=*p+step;continue}
         let(mut lo,mut hi)=(0.,1.);
