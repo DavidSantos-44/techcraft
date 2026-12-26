@@ -56,7 +56,7 @@ pub fn hud_sprite(frame:u8,pack:Option<&TexturePack>)->&HudSpriteMesh{
     &FALLBACK.get_or_init(||std::array::from_fn(|i|HudSpriteMesh::bake(&compass_image(i as u8))))[usize::from(frame.min(31))]
 }
 pub fn echo_hud(pack:Option<&TexturePack>)->&HudSpriteMesh{
-    if let Some(s)=pack.and_then(|p|p.inventory_model_sprite(ECHO_NAME)){return s;}
+    if let Some(s)=pack.and_then(|p|p.native_echo_sprite()){return s;}
     static FALLBACK:std::sync::OnceLock<HudSpriteMesh>=std::sync::OnceLock::new();
     FALLBACK.get_or_init(||HudSpriteMesh::bake(&echo_image()))
 }
@@ -125,6 +125,7 @@ fn native_recovery_local_frame_import_and_echo(){
         assert_eq!(page.pixel(x,y),q);assert_eq!(page.pixel(x-2,y-2),q);assert_eq!(page.pixel(x+17,y+17),q);
         assert_eq!(pack.native_recovery_sprite(frame).unwrap().rects[0].color,q);
     }
+    assert_eq!(echo_hud(Some(&pack)).rects[0].color,[14,88,92,255]);
     assert_eq!(pack.item_icon(COMPASS_NAME).unwrap().pixel(0,0),color(16));assert_eq!(pack.tile(echo_tile()).unwrap().pixel(0,0),[14,88,92,255]);
     std::fs::remove_file(dir.join("recovery_compass_19.png")).unwrap();
     let partial=crate::texpack::load_from_path(&root).unwrap();let(t,x,y)=frame_cell(3);

@@ -3276,6 +3276,7 @@ pub struct TexturePack {
     #[cfg(feature="qa-recovery-compass-runtime")]
     recovery_hud:Vec<HudSpriteMesh>,
     #[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec<HudSpriteMesh>,
+    #[cfg(feature="qa-recovery-native-items")] native_echo_hud:Option<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
     pub paintings: crate::painting::Catalog,
@@ -3322,6 +3323,8 @@ impl TexturePack {
     pub fn recovery_compass_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.recovery_hud.get(usize::from(frame))}
     #[cfg(feature="qa-recovery-native-items")]
     pub fn native_recovery_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.native_recovery_hud.get(usize::from(frame))}
+    #[cfg(feature="qa-recovery-native-items")]
+    pub fn native_echo_sprite(&self)->Option<&HudSpriteMesh>{self.native_echo_hud.as_ref()}
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
     }
@@ -4304,7 +4307,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
     #[cfg(feature="qa-recovery-native-items")]
-    let native_recovery_hud=if crate::recovery_native::enabled(){
+    let (native_recovery_hud,native_echo_hud)=if crate::recovery_native::enabled(){
         use crate::recovery_native as n;
         let frames:[Image;32]=std::array::from_fn(|f|{
             let path=format!("item/recovery_compass_{:02}",(f+16)%32);
@@ -4312,9 +4315,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         });
         let echo=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16).unwrap_or_else(n::echo_image);
         for (i,page) in n::pages(&frames,&echo).into_iter().enumerate(){tiles.insert(n::START+i as u16,page);}
+        let echo_hud=HudSpriteMesh::bake(&echo);
         item_icons.insert(n::COMPASS_NAME,frames[0].clone());item_icons.insert(n::ECHO_NAME,echo);
-        frames.iter().map(HudSpriteMesh::bake).collect()
-    }else{Vec::new()};
+        (frames.iter().map(HudSpriteMesh::bake).collect(),Some(echo_hud))
+    }else{(Vec::new(),None)};
     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
     if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
         let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
@@ -4518,7 +4522,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_recovery_hud, hud, sheets, paintings })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_echo_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -4958,7 +4962,7 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
     let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
         tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
         inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
-        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec::new(),hud:HudSprites::default(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_echo_hud:None,hud:HudSprites::default(),
         sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
     let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
     let mut after=before.clone();
