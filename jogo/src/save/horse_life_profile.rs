@@ -151,6 +151,23 @@ fn horse_hay_mixed_archive_preserves_horse_clock_compost_brasa_and_physical_hay(
             assert_eq!(ow.world.ordinary_endermite_records(),&mites);assert_eq!(ow.world.native_pearl_archive(),Some(&pearl));
             assert_eq!(ow.world.get_block(bale),crate::hay_native::block(2));assert_eq!(ow.world.common_composter_state(comp).unwrap().level(),1);
             assert!(ow.village_mobs[0].creeper_charged);assert_eq!(encode(&ow.world,&ow.village_mobs),all);
+            #[cfg(feature="qa-creeper-archive-native")]{
+                let mut native=Mob::new(MobKind::Creeper,Vec3::new(4.,91.,5.),1709);
+                let mut rng=crate::slime_spawn::SchedulerRandom::direct_reference_seed(7);
+                assert!(crate::creeper_finalize::apply(&mut native,&mut rng));native.positive_ordinary_spawn();native.creeper_charged=true;
+                let bodies=[mobs[0],native];let with_native=encode(&w,&bodies);
+                assert_eq!(save_version_of(&with_native),Some(u32::from_le_bytes(*b"PXT1")));
+                let g=game_from_bytes(&with_native).unwrap();let ow=&g.others[0];
+                assert_eq!(ow.village_mobs.len(),2);
+                let found=ow.village_mobs.iter().find(|m|crate::creeper_native_archive::confirmed(m)).unwrap();
+                assert!(found.creeper_charged);assert_eq!(found.native_creeper_traits(),native.native_creeper_traits());
+                assert_eq!(ow.world.horse_life_archive(),Some(&archive));assert_eq!(ow.world.native_clock,Some(clock));
+                assert_eq!(ow.world.engine_occupation,w.engine_occupation);assert_eq!(ow.world.slime_records(),records);
+                assert_eq!(ow.world.ordinary_endermite_records(),&mites);assert_eq!(ow.world.native_pearl_archive(),Some(&pearl));
+                assert_eq!(encode(&ow.world,&ow.village_mobs),with_native);assert_eq!(encode(&w,&mobs),all);
+                if let Some(p)=std::env::var_os("TECHCRAFT_CREEPER_COHORT_WITNESS"){std::fs::write(p,&with_native).unwrap();}
+                println!("CREEPER_NATIVE_COHORT_OK NCR1=1 PXT1=1 PON1=1 EMD1=1 HLF1=1 BRS1=1 SOP1=1 OCC1=1 NWC1=1 CMP1=1 prior_exact=1");
+            }
             assert!(w.set_native_pearl_archive(None));assert!(w.set_ordinary_endermite_records(&[]));assert_eq!(encode(&w,&mobs),mixed);
             if let Some(p)=std::env::var_os("TECHCRAFT_G57_PEARL_MIXED_WITNESS"){std::fs::write(p,&all).unwrap();}
             println!("HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK PXT1=1 PON1=1 EMD1=1 HLF1=1 BRS1=1 SOP1=1 OCC1=1 NWC1=1 CMP1=1 prior_exact=1 reencode=1");

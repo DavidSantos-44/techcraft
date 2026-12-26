@@ -1,0 +1,46 @@
+name: Native Creeper body archive and legacy compatibility
+on:
+  push:
+    branches: ['dot/qa-creeper-archive-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general57-stage'
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact native body, traits, charge, refusal and mixed envelope
+        run: |
+          export TECHCRAFT_NATIVE_CREEPER_WITNESS="$RUNNER_TEMP/ncr1.dvxl" TECHCRAFT_CREEPER_COHORT_WITNESS="$RUNNER_TEMP/ncr-mixed.dvxl"
+          cargo test --locked --features "$OLD,qa-creeper-archive-native" --lib creeper_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-native.log"
+          grep -q CREEPER_NATIVE_ARCHIVE_CORE_OK "$RUNNER_TEMP/creeper-native.log"
+          grep -q CREEPER_NATIVE_PROFILE_OK "$RUNNER_TEMP/creeper-native.log"
+          cargo test --locked --features "$OLD,qa-creeper-archive-native" --lib horse_hay_mixed_archive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-mixed.log"
+          grep -q CREEPER_NATIVE_COHORT_OK "$RUNNER_TEMP/creeper-mixed.log"
+          test -s "$TECHCRAFT_NATIVE_CREEPER_WITNESS";test -s "$TECHCRAFT_CREEPER_COHORT_WITNESS"
+          cargo test --locked --features "$OLD" --lib creeper_native_archive_old_reader_refuses_exact_witness -- --nocapture | tee "$RUNNER_TEMP/creeper-old.log"
+          grep -q CREEPER_NATIVE_ARCHIVE_OLD_REFUSED "$RUNNER_TEMP/creeper-old.log"
+          grep -q CREEPER_COHORT_OLD_REFUSED "$RUNNER_TEMP/creeper-old.log"
+          cargo check --locked --features "$OLD,qa-creeper-archive-native" --bin jogo-voxel-david

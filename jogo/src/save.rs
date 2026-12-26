@@ -375,6 +375,7 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
+#[cfg(feature="qa-creeper-archive-native")] mod creeper_native_profile;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-slime-origin-native")] if version==slime_origin_profile::VERSION{return true;}
@@ -388,6 +389,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
+    #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1283,6 +1285,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-slime-occupation-native")] let out=occupation_profile::wrap(out,world,others);
     #[cfg(feature="qa-slime-origin-native")] let out=slime_origin_profile::wrap(out,world,others);
     let out=brasa::wrap(out,world,extras,others);
+    #[cfg(feature="qa-creeper-archive-native")] let out=creeper_native_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
     #[cfg(feature="qa-endermite-ordinary")] let out=endermite_ordinary_profile::wrap(out,world,others);
     #[cfg(feature="qa-pearl-ordinary-archive")] let out=pearl_ordinary_profile::wrap(out,world,extras,others);
@@ -3779,6 +3782,16 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         return Err(SaveError::CorruptChunk); // an EMD1 body cannot be hidden inside older native wrappers
     }
 
+    #[cfg(feature="qa-creeper-archive-native")]
+    if game.village_mobs.iter().chain(game.others.iter().flat_map(|d|&d.village_mobs)).any(crate::creeper_native_archive::confirmed){
+        let v=save_version_of(data);
+        let mut outer=v==Some(creeper_native_profile::VERSION);
+        #[cfg(feature="qa-horse-life-native")] {outer|=v==Some(horse_life_profile::VERSION);}
+        #[cfg(feature="qa-endermite-ordinary")] {outer|=v==Some(endermite_ordinary_profile::VERSION);}
+        #[cfg(feature="qa-pearl-ordinary-archive")] {outer|=v==Some(pearl_ordinary_profile::VERSION);}
+        #[cfg(feature="qa-pearl-end-transit-native")] {outer|=v==Some(pearl_transit_profile::VERSION);}
+        if !outer{return Err(SaveError::CorruptChunk);}
+    }
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
@@ -3801,6 +3814,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-composter-common-native")]
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
+    #[cfg(feature="qa-creeper-archive-native")] if save_version_of(data)==Some(creeper_native_profile::VERSION){return creeper_native_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
@@ -6161,6 +6175,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-endermite-ordinary")] if save_version_of(bytes)==Some(endermite_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-pearl-end-transit-native")] if save_version_of(bytes)==Some(pearl_transit_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-pearl-ordinary-archive")] if save_version_of(bytes)==Some(pearl_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9222,4 +9237,21 @@ fn horse_slime_pearl_cohort_old_reader_refuses_outer_transit(){
     let Some(path)=std::env::var_os("TECHCRAFT_G57_PEARL_MIXED_WITNESS")else{return;};
     let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"PXT1")));
     assert!(game_from_bytes(&raw).is_err());println!("HORSE_SLIME_PEARL_COHORT_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-creeper-archive-native")))]
+#[test]
+fn creeper_native_archive_old_reader_refuses_exact_witness(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_CREEPER_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"NCR1")));
+        assert!(game_from_bytes(&bytes).is_err());
+        println!("CREEPER_NATIVE_ARCHIVE_OLD_REFUSED");
+    }
+    if let Some(path)=std::env::var_os("TECHCRAFT_CREEPER_COHORT_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"PXT1")));
+        assert!(game_from_bytes(&bytes).is_err());
+        println!("CREEPER_COHORT_OLD_REFUSED");
+    }
 }

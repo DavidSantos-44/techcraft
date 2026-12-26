@@ -1,0 +1,49 @@
+name: Native Creeper finalization and independent Java draws
+on:
+  push:
+    branches: ['dot/qa-creeper-finalize-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  light:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: slime-population
+      - name: Exact ordered light predicates and actual resident lamp edits
+        run: |
+          cargo test --locked --features main-consolidada,qa-creeper-finalize-native --lib monster_light_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-light.log"
+          grep -q MONSTER_LIGHT_NATIVE_DRAW_OK "$RUNNER_TEMP/monster-light.log"
+          grep -q MONSTER_LIGHT_NATIVE_WORLD_OK "$RUNNER_TEMP/monster-light.log"
+          cargo test --locked --features main-consolidada,qa-creeper-finalize-native --lib creeper_ground_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-ground.log"
+          grep -q CREEPER_GROUND_NATIVE_OK "$RUNNER_TEMP/creeper-ground.log"
+          java ../qa-trabalho/refs/CreeperFinalizeReference.java | tee "$RUNNER_TEMP/creeper-finalize-java.log"
+          grep -q 'JAVA_CREEPER_FINALIZE rows=16384 left=853 sha=338a36e78115f1993422fade4c521a24689e29792ce0ed7f6f97310067401cd8' "$RUNNER_TEMP/creeper-finalize-java.log"
+          cargo test --locked --features main-consolidada,qa-creeper-finalize-native --lib creeper_finalize_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-finalize.log"
+          grep -q CREEPER_FINALIZE_JAVA_OK "$RUNNER_TEMP/creeper-finalize.log"
+          grep -q CREEPER_FINALIZE_BODY_OK "$RUNNER_TEMP/creeper-finalize.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
