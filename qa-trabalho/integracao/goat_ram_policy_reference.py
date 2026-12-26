@@ -258,3 +258,17 @@ assert field_ref(initial,memory,"RAM_COOLDOWN_TICKS")
 activity=exact_body(goatai,"initRamActivity",lambda a:True)
 assert field_ref(activity,memory,"RAM_COOLDOWN_TICKS")
 print("GOAT_READMISSION_SOURCE_OK initial_memory=1 ram_activity_cooldown_gate=1 no_media=1")
+
+# Exact cooldown countdown erase boundary; the slot being present at
+# zero and erasing on the next tick must not be conflated.
+count="net.minecraft.world.entity.ai.behavior.CountDownCooldownTicks"
+for n,args,_ in methods.get(count,[]):
+    if n!="tick":continue
+    rs=exact_body(count,n,lambda a:a==args)
+    if call_owner(rs,"net.minecraft.world.entity.ai.Brain","eraseMemory") or call_owner(rs,"net.minecraft.world.entity.ai.Brain","setMemory"):
+        print("GOAT_COOLDOWN_COUNTDOWN_FACT",n,"int_sub="+str(any(op=="isub" for op,t in rs)),"erase="+str(call_owner(rs,"net.minecraft.world.entity.ai.Brain","eraseMemory")),"set="+str(call_owner(rs,"net.minecraft.world.entity.ai.Brain","setMemory")),"comparators="+",".join(op for op,t in rs if op.startswith("if")))
+        assert any(op=="isub" for op,t in rs)
+        assert call_owner(rs,"net.minecraft.world.entity.ai.Brain","eraseMemory") and call_owner(rs,"net.minecraft.world.entity.ai.Brain","setMemory")
+        print("GOAT_COOLDOWN_COUNTDOWN_SOURCE_OK actual_memory_operations=1 no_media=1")
+        break
+else:raise AssertionError("actual cooldown body missing")
