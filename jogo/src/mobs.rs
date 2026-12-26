@@ -918,7 +918,7 @@ pub struct Mob {
     rng: u64,
     pub(crate) slime:crate::slime::State,
     pub(crate) husk:crate::husk::Conversion,
-    cave_climbing:bool,
+    pub(crate) cave_climbing:bool,
     pub(crate) witch: crate::witch::Runtime,
     witch_seen:u8,witch_route:Option<crate::village_nav::RoutePrefix>,witch_retry:f32,
     /// Carga do raio do guardião (0..=BEAM_CHARGE_SECS).
