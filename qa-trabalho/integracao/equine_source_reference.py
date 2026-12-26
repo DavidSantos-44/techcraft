@@ -470,3 +470,35 @@ for n,args,alias in methods[helper]:
     if n not in ("selectEnchantment","getAvailableEnchantmentResults","filterCompatibleEnchantments"):continue
     rs=exact(helper,n,args,alias);print("TRAP_ENCHANT_SELECTOR_FACT",n,args,json.dumps(members(rs,helper),sort_keys=True,separators=(",",":")))
 print("TRAP_PROVIDER_SOURCE_OK no_media=1")
+
+# Resolve source facts for the native trap rider's initial movement and damage
+# state, and the actual selected provider implementation. No bytecode output.
+for c in sorted(classes):
+    if "enchant" in c.lower() and ("difficulty" in c.lower() or "bycost" in c.lower()):
+        for n,args,alias in methods.get(c,[]):
+            if n!="enchant":continue
+            rs=exact(c,n,args,alias)
+            print("TRAP_PROVIDER_COST_FACT",c.rsplit(".",1)[-1],args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+            print("TRAP_PROVIDER_CALL_FACT",json.dumps(calls_exact(rs,c),separators=(",",":")))
+            # Ordered operations around calls, only arithmetic and conversions.
+            print("TRAP_PROVIDER_ARITHMETIC_FACT",json.dumps([o for o,t in rs if o in ("imul","iadd","fmul","fadd","f2i","d2i","i2f","i2d","dmul","dadd")]))
+random="net.minecraft.util.RandomSource"
+for n,args,alias in methods[random]:
+    if n=="triangle":
+        rs=exact(random,n,args,alias)
+        print("TRAP_TRIANGLE_FACT",args,json.dumps(members(rs,random),sort_keys=True,separators=(",",":")),json.dumps([o for o,t in rs if o in ("dsub","dmul","dadd","fsub","fmul","fadd")]))
+living="net.minecraft.world.entity.LivingEntity"
+for n,args,alias in methods[living]:
+    if n not in ("hurt","baseTick","aiStep"):continue
+    rs=exact(living,n,args,alias);f=members(rs,living)
+    fl=[x for x in f["fields"] if any(k in x.lower() for k in ("hurt","invulner","damage"))]
+    print("TRAP_LIVING_DAMAGE_FACT",n,args,json.dumps({"fields":fl,"constants":f["constants"],"calls":[x for x in f["calls"] if any(k in x.lower() for k in ("hurt","invulner","damage"))]},sort_keys=True,separators=(",",":")))
+    if n=="hurt":
+        # Distinguish the timer compare from actual invulnerability by
+        # recording whether lastHurt is read before the damage call.
+        print("TRAP_LIVING_DAMAGE_ORDER_FACT",json.dumps({"has_last_hurt":any("lastHurt" in x for x in fl),"has_invulnerability_time":any("invulnerableTime" in x for x in fl),"has_damage_cooldown_bypass":any("BYPASSES_COOLDOWN" in x for x in fl),"comparison_count":sum(o in ("fcmpl","fcmpg","if_icmpge","if_icmple") for o,t in rs)}))
+for c in [x for x in classes if x.endswith(".AbstractSkeleton")]:
+    for n,args,alias in methods[c]:
+        if n not in ("aiStep","populateDefaultEquipmentSlots","populateDefaultEquipmentEnchantments","performRangedAttack"):continue
+        rs=exact(c,n,args,alias);print("TRAP_SKELETON_EQUIPMENT_FACT",n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("TRAP_MOVEMENT_DAMAGE_SOURCE_OK no_media=1")
