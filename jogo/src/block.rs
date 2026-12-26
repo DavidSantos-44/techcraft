@@ -540,6 +540,21 @@ pub fn oak_grain_uv(id:BlockId,face_axis:usize,p:[f32;3])->Option<[f32;2]>{
     if axis==1||axis==face_axis{return None;}
     let other=3-axis-face_axis;Some([p[other],-p[axis]])
 }
+pub fn hay_placement(id:BlockId,normal:crate::math::IVec3)->Option<BlockId>{
+    #[cfg(feature="qa-hay-native")]
+    if crate::hay_native::axis(id).is_some(){return oak_axis_from_normal(normal).map(crate::hay_native::block);}
+    let _=(id,normal);None
+}
+pub fn pillar_axis_tile(id:BlockId,face_axis:usize)->Option<u16>{
+    #[cfg(feature="qa-hay-native")]
+    if let Some(tile)=crate::hay_native::face_tile(id,face_axis){return Some(tile);}
+    oak_axis_tile(id,face_axis)
+}
+pub fn pillar_grain_uv(id:BlockId,face_axis:usize,p:[f32;3])->Option<[f32;2]>{
+    #[cfg(feature="qa-hay-native")]
+    if let Some(uv)=crate::hay_native::grain_uv(id,face_axis,p){return Some(uv);}
+    oak_grain_uv(id,face_axis,p)
+}
 /// Java 1.16.2 all orientations; ChainBlock 1.21.1 X/Y/Z shapes.
 pub fn chain_axis(id:BlockId)->Option<u8>{let n=id.0.checked_sub(CHAIN_X.0)?;(n<3).then_some(n as u8)}
 pub fn chain_block(axis:u8)->BlockId{BlockId(CHAIN_X.0+(axis.min(2)as u16))}
@@ -4280,6 +4295,8 @@ impl BlockRegistry {
         }
         #[cfg(feature="qa-stonecutter-native")]
         {assert_eq!(r.defs.len(),4194);r.defs.extend([crate::stonecutter_native::block_def();4]);}
+        #[cfg(feature="qa-hay-native")]
+        {assert_eq!(r.defs.len(),4198);r.defs.resize(4200,reserved);r.defs.extend([crate::hay_native::block_def();3]);}
         r
     }
 

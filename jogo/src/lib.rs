@@ -246,6 +246,7 @@ pub mod note_block;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_core;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_geometry;
 #[cfg(feature="qa-stonecutter-native")] pub mod stonecutter_native;
+#[cfg(feature="qa-hay-native")] pub mod hay_native;
 
 #[cfg(test)]
 #[test]

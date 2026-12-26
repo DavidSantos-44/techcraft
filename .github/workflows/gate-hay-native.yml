@@ -1,0 +1,56 @@
+name: Native hay axes recipes fall and archive
+on:
+  push:
+    branches: ['dot/qa-hay-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-native-items'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: hay-native
+          cache-on-failure: true
+      - name: Actual mesh, local art, crafting, App and archive
+        run: |
+          export TECHCRAFT_HAY_BLOCK_WITNESS="$RUNNER_TEMP/hay-block.dvxl"
+          export TECHCRAFT_HAY_ITEM_WITNESS="$RUNNER_TEMP/hay-item.dvxl"
+          cargo test --locked --features "$PRIOR,qa-hay-native" --lib hay_native -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/hay.log"
+          for key in CORE MESH LOCAL_ART APP; do grep -q "HAY_NATIVE_${key}_OK" "$RUNNER_TEMP/hay.log"; done
+          cargo test --locked --features "$PRIOR,qa-hay-native" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/hay-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/hay-atlas.log"; fi
+      - name: Prior reader rejects new actual blocks and inventory but accepts legacy
+        run: |
+          export TECHCRAFT_HAY_BLOCK_WITNESS="$RUNNER_TEMP/hay-block.dvxl"
+          export TECHCRAFT_HAY_ITEM_WITNESS="$RUNNER_TEMP/hay-item.dvxl"
+          cargo test --locked --features "$PRIOR" --lib hay_native_old_reader_refuses_actual_block_and_item -- --nocapture | tee "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_BLOCK_WITNESS' "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_ITEM_WITNESS' "$RUNNER_TEMP/hay-old.log"
+      - name: Full mixed regression against previous profile
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          cargo test --locked --features "$PRIOR,qa-hay-native" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/hay-full.log" 2>&1 || { grep -n -A12 -B4 -E "panicked at|FAILED|failures:" "$RUNNER_TEMP/hay-full.log" | tail -180; tail -300 "$RUNNER_TEMP/hay-full.log"; exit 1; }
+          grep -E 'HAY_NATIVE_|CONNECTIVITY_MAP_ACTUAL_APP_OK|test result:' "$RUNNER_TEMP/hay-full.log"
+          grep -q CONNECTIVITY_MAP_ACTUAL_APP_OK "$RUNNER_TEMP/hay-full.log"

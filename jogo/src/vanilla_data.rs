@@ -689,6 +689,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("silex", &["item.minecraft.flint"]),
     ("carvao vegetal", &["item.minecraft.charcoal"]),
     ("trigo", &["item.minecraft.wheat", "block.minecraft.wheat"]),
+    #[cfg(feature="qa-hay-native")]
+    ("fardo de feno", &["block.minecraft.hay_block"]),
     ("sementes", &["item.minecraft.wheat_seeds"]),
     ("tocha de redstone", &["block.minecraft.redstone_torch"]),
     ("alavanca", &["block.minecraft.lever"]),
@@ -1640,6 +1642,8 @@ impl IdResolver {
             by_vanilla_id.insert("echo_shard".into(),crate::recovery_native::ECHO_NAME);
             by_vanilla_id.insert("disc_fragment_5".into(),"Fragmento de disco");
         }
+        #[cfg(feature="qa-hay-native")]
+        {by_vanilla_id.insert("hay_block".into(),crate::hay_native::NAME);}
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id

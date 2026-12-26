@@ -265,6 +265,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     }
     #[cfg(feature="qa-stonecutter-native")]
     for (id,name) in crate::stonecutter_native::MAPPINGS {push(id,"stonecutter",vec![("facing",name)]);}
+    #[cfg(feature="qa-hay-native")]
+    for (id,name) in crate::hay_native::MAPPINGS {push(id,"hay_block",vec![("axis",name)]);}
     // Tochas, plantas e culturas (cross/crop do modelo real).
     push(TORCH, "torch", vec![]);
     push(REDSTONE_TORCH_ON, "redstone_torch", vec![("lit", "true")]);

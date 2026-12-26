@@ -8082,6 +8082,8 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if let Some(hay)=crate::block::hay_placement(block,hit.normal){
+                    hay
                 } else if let Some((stripped,_))=crate::block::oak_log_state(block){
                     let Some(axis)=crate::block::oak_axis_from_normal(hit.normal)else{return;};
                     crate::block::oak_log_block(stripped,axis).unwrap()
@@ -13756,6 +13758,14 @@ impl App {
                 } else {
                     fall_damage((distance - cushion).max(0.0))
                 };
+                #[cfg(feature="qa-hay-native")]
+                let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse&&!on_pig{
+                    let below=IVec3::new(self.player.pos.x.floor() as i32,
+                        (self.player.pos.y-0.5).floor() as i32,self.player.pos.z.floor() as i32);
+                    if crate::hay_native::axis(self.world.get_block(below)).is_some(){
+                        crate::hay_native::fall_damage((distance-cushion).max(0.))
+                    }else{damage}
+                }else{damage};
                 let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
                 // Ponta de estalagmite: dano dobrado do Java.
                 let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{
@@ -28466,4 +28476,49 @@ fn general55_ordinary_stage_actual_death_and_compass(){
     let a=open();assert_eq!(a.survival.last_death,death);assert_eq!(a.slot_view(a.held_stack()).tile,frame);
     assert!(a.chests[&chest].slots[0].is_none());assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
     println!("GENERAL55_STAGE_APP_OK ordinary_open=1 lava_target=1 respawn=1 turning=1 persisted=1 original_unchanged=1");
+}
+
+#[cfg(all(test,feature="qa-hay-native"))]
+#[test]
+fn hay_native_actual_app_place_mine_land_and_archive(){
+    use crate::{hay_native as h,item::ITEM_IRON_HOE};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(68102);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,h::ITEM,3));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[IVec3::new(1,0,0),IVec3::new(0,1,0),IVec3::new(0,0,1)];
+    for (i,n) in faces.into_iter().enumerate(){aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),h::block(i as u8));}
+    assert!(app.survival.inventory.held().is_none());
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    for (i,n) in faces.into_iter().enumerate(){assert_eq!(w.get_block(support+n),h::block(i as u8));}
+    if let Some(p)=std::env::var_os("TECHCRAFT_HAY_BLOCK_WITNESS"){std::fs::write(p,&bytes).unwrap();}
+    let p=support+faces[0];aim(&mut app,center+Vec3::new(1.,0.,0.),faces[0]);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_HOE,1));
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==h::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    // Exact raw fall damage for the new block, before legacy armor handling.
+    app.world.set_block_quiet(IVec3::new(5,160,8),STONE);
+    app.world.set_block_quiet(IVec3::new(12,160,8),h::block(2));
+    let land=|a:&mut App,x:f32|{
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(x,161.2,8.5));a.player.vel.y=-6.;
+        a.was_on_ground=false;a.fall_peak_y=171.;
+        a.update(0.05);assert!(a.player.on_ground);
+        20.-a.survival.health
+    };
+    let stone=land(&mut app,5.5);let hay=land(&mut app,12.5);
+    assert_eq!(hay,2.);assert!(stone>hay);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,h::ITEM,1));
+    let player=save::PlayerSave::new(app.player.pos,0.,0.,app.player.pos,app.survival.clone());
+    let inventory_bytes=save::game_to_bytes(&World::new(68102),Some(&player),&Default::default());
+    assert_eq!(save::game_from_bytes(&inventory_bytes).unwrap().player.unwrap().survival.inventory.slots[0].unwrap().item,h::ITEM);
+    if let Some(p)=std::env::var_os("TECHCRAFT_HAY_ITEM_WITNESS"){std::fs::write(p,&inventory_bytes).unwrap();}
+    println!("HAY_NATIVE_APP_OK placed=3 debit=3 mine_drop=1 fall_stone={stone} fall_hay={hay} block_reopen=1 inventory_reopen=1");
 }
