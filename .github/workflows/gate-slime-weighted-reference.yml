@@ -1,0 +1,42 @@
+name: Slime weighted interval factual reference (no media)
+on:
+  push:
+    branches: ['dot/qa-slime-weighted-reference']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Factual numeric intervals, no assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/slime-facts.XXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar -o "$root/server.jar"
+          echo "59353fb40c36d304f2035d51e7d6e6baa98dc05c  $root/server.jar" | sha1sum -c -
+          python - "$root/server.jar" <<'PY'
+          import sys,zipfile,io,json
+          def no_media(z):
+              assert not any(n.lower().endswith(('.ogg','.mp3','.wav','.mid','.midi','.flac','.aac','.opus')) for n in z.namelist())
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              no_media(z)
+              paths=[p for p in z.namelist() if p.startswith("META-INF/versions/") and p.endswith("/server-1.21.1.jar")]
+              assert len(paths)==1,paths
+              with zipfile.ZipFile(io.BytesIO(z.read(paths[0]))) as inner:
+                  no_media(inner)
+                  keys="plains forest desert snowy_taiga jungle savanna ocean deep_ocean beach river dark_forest swamp lush_caves dripstone_caves deep_dark".split()
+                  for k in keys:
+                      d=json.loads(inner.read(f"data/minecraft/worldgen/biome/{k}.json"))
+                      total=0;ranges=[]
+                      for row in d['spawners']['monster']:
+                          w=row['weight'];assert isinstance(w,int) and w>0
+                          if row['type']=='minecraft:slime':
+                              ranges.append([total,total+w,row['minCount'],row['maxCount'],int('minecraft:slime' in d['spawn_costs'])])
+                          total+=w
+                      print("SLIME_FACT",k,total,json.dumps(ranges,separators=(',',':')))
+                  print("SLIME_FACTS_OK keys=15 audio=0 assets=0")
+          PY
