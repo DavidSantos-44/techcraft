@@ -605,3 +605,328 @@ pub(crate) fn stage_source_horn_drop(world:&crate::world::World,pos:crate::math:
     if validate_archive(std::slice::from_ref(&item),&registry).is_err(){return false;}
     drops.push(item);true
 }
+
+// Source-backed numerical ram policy; the current generic movement and
+// legacy goat state stay untouched until the corresponding App gate.
+// Evidence: 51986385570 and 51986976497 (numeric source facts only).
+#[cfg(feature="qa-goat-ram-timing")]
+pub(crate) mod ram_policy{
+    pub const MIN_RUNUP:i32=4;
+    pub const MAX_RUNUP:i32=7;
+    pub const PREPARE_TICKS:u16=20;
+    pub const PREPARE_TIMEOUT:u16=160;
+    pub const RAM_TIMEOUT:u16=200;
+    pub const PREPARE_SPEED_MULTIPLIER:f32=1.25;
+    pub const RAM_SPEED_MULTIPLIER:f32=3.0;
+    pub const ADULT_KNOCKBACK_FORCE:f32=2.5;
+    pub const BABY_KNOCKBACK_FORCE:f32=1.0;
+    pub const SPEED_FORCE_FACTOR:f32=1.65;
+    pub fn cooldown_bounds(screaming:bool)->(u16,u16){if screaming{(100,300)}else{(600,6000)}}
+    pub fn sample_cooldown(screaming:bool,mut bounded:impl FnMut(u32)->Option<u32>)->Option<u16>{
+        let(lo,hi)=cooldown_bounds(screaming);
+        let size=u32::from(hi-lo)+1;
+        let n=bounded(size)?;
+        if n>=size{return None;}Some(lo+n as u16)
+    }
+    /// Engine adapter contract: accept each actual completed tick once.
+    /// Save remaining delay with the engine clock, never wall time or RNG.
+    /// No implicit skipping of missing game ticks.
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Delay{last:u64,remaining:u16}
+    impl Delay{
+        pub fn restore(last:u64,remaining:u16)->Option<Self>{
+            (remaining<=6000).then_some(Self{last,remaining})
+        }
+        pub fn remaining(self)->u16{self.remaining}
+        pub fn last(self)->u64{self.last}
+        pub fn tick(&mut self,tick:u64)->Option<bool>{
+            if self.last.checked_add(1)!=Some(tick){return None;}
+            self.last=tick;self.remaining=self.remaining.saturating_sub(1);Some(self.remaining==0)
+        }
+    }
+    /// Wind-up timestamp only after navigation has reached its validated
+    /// starting block. A caller must clear/replan on target movement;
+    /// no claim about Java's pathfinder or selection is made here.
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Windup{reached:u64}
+    impl Windup{
+        pub fn at_validated_start(tick:u64)->Self{Self{reached:tick}}
+        pub fn ready(self,tick:u64)->Option<bool>{Some(tick.checked_sub(self.reached)?>=u64::from(PREPARE_TICKS))}
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-timing"))]
+#[test]
+fn goat_ram_timing_source_numeric_and_completed_clock(){
+    use ram_policy::*;
+    let mut n=0;
+    for screaming in [false,true]{
+        let(lo,hi)=cooldown_bounds(screaming);
+        assert_eq!((lo,hi),if screaming{(100,300)}else{(600,6000)});
+        for pick in 0..=u32::from(hi-lo){
+            let mut calls=0;
+            let delay=sample_cooldown(screaming,|bound|{calls+=1;assert_eq!(bound,u32::from(hi-lo)+1);Some(pick)});
+            assert_eq!(delay,Some(lo+pick as u16));assert_eq!(calls,1);n+=1;
+        }
+        assert!(sample_cooldown(screaming,|bound|Some(bound)).is_none());
+        assert!(sample_cooldown(screaming,|_|None).is_none());
+    }
+    let mut clock=Delay::restore(200,600).unwrap();
+    assert_eq!(clock.tick(200),None);assert_eq!(clock.tick(202),None);
+    for t in 201..=500{assert_eq!(clock.tick(t),Some(false));}
+    assert_eq!(clock.remaining(),300);
+    let mut restored=Delay::restore(clock.last(),clock.remaining()).unwrap();
+    assert_eq!(restored,clock);
+    for t in 501..800{assert_eq!(restored.tick(t),Some(false));}
+    assert_eq!(restored.remaining(),1);assert_eq!(restored.tick(800),Some(true));
+    assert_eq!(restored.tick(800),None);assert_eq!(restored.tick(801),Some(true));
+    assert!(Delay::restore(0,6001).is_none());assert_eq!(Delay::restore(u64::MAX,1).unwrap().tick(0),None);
+    let w=Windup::at_validated_start(1000);
+    assert_eq!(w.ready(999),None);
+    for t in 1000..1020{assert_eq!(w.ready(t),Some(false));}
+    assert_eq!(w.ready(1020),Some(true));assert_eq!(w.ready(1021),Some(true));
+    assert_eq!((MIN_RUNUP,MAX_RUNUP,PREPARE_TIMEOUT,RAM_TIMEOUT),(4,7,160,200));
+    assert_eq!((PREPARE_SPEED_MULTIPLIER,RAM_SPEED_MULTIPLIER,ADULT_KNOCKBACK_FORCE,BABY_KNOCKBACK_FORCE,SPEED_FORCE_FACTOR),(1.25,3.,2.5,1.,1.65));
+    println!("GOAT_RAM_TIMING_CORE_OK exact_draws={n} duplicate_tick_refused=1 skipped_tick_refused=1 exact_restore=1 source_prepare20=1 source_timeouts160_200=1 no_runtime_activation=1");
+}
+
+// Original bounded flat-terrain adapter for the source run-up contract:
+// cardinal candidate lengths 4..7, stable reachable path, nearest
+// candidate first. It deliberately refuses other elevations and unknown
+// chunks. No Java pathfinder parity or normal AI activation is claimed.
+#[cfg(feature="qa-goat-runup-geometry")]
+pub(crate) mod goat_runup_geometry{
+    use super::ram_policy::{MIN_RUNUP,MAX_RUNUP};
+    use crate::{math::{IVec3,Vec3},world::World,vehicle,mobs::{mob_def,MobKind}};
+    use std::collections::VecDeque;
+    const R:i32=12;const SIDE:usize=(R*2+1)as usize;const N:usize=SIDE*SIDE;
+    const MAX_EXPANDED:usize=256;
+    const DIRS:[(i32,i32);4]=[(0,-1),(1,0),(0,1),(-1,0)];
+    #[derive(Clone,Debug,PartialEq)]
+    pub struct Plan{pub target:IVec3,pub start:IVec3,pub route:Vec<Vec3>}
+    fn center(p:IVec3)->Vec3{Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)}
+    fn walkable(w:&World,p:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        let def=mob_def(MobKind::Goat);
+        let foot=p-Vec3::new(0.,0.03,0.);
+        if !p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()||!active(p.block_pos())||!active(foot.block_pos())
+            ||!w.is_resident(foot.block_pos())||!w.is_resident(p.block_pos())||crate::block::is_water(w.get_block(p.block_pos()))
+            ||vehicle::blocked(w,vehicle::body(p,def.half_width,def.height),true){return false;}
+        let support=vehicle::body(foot,0.15,0.03);
+        w.collision_boxes(foot.block_pos()).into_iter().any(|b|b.intersects(support))
+    }
+    fn sweep(w:&World,a:Vec3,b:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        let n=((b-a).length()*8.).ceil().max(1.)as usize;
+        (1..=n).all(|i|walkable(w,a+(b-a)*(i as f32/n as f32),active))
+    }
+    fn reachable(w:&World,goat:Vec3,dest:IVec3,active:&mut impl FnMut(IVec3)->bool)->Option<Vec<Vec3>>{
+        let origin=goat.block_pos();if origin.y!=dest.y||(goat.y-origin.y as f32).abs()>0.05{return None;}
+        let start=center(origin);
+        if !walkable(w,goat,active)||!sweep(w,goat,start,active){return None;}
+        let idx=|x:i32,z:i32|((z+R)as usize)*SIDE+(x+R)as usize;
+        let p=|x:i32,z:i32|start+Vec3::new(x as f32,0.,z as f32);
+        let root=idx(0,0);let mut parents=[usize::MAX;N];parents[root]=root;
+        let mut queue=VecDeque::from([(0,0)]);let mut expanded=0;
+        while let Some((x,z))=queue.pop_front(){
+            if expanded>=MAX_EXPANDED{return None;}expanded+=1;
+            let at=p(x,z);let node=idx(x,z);
+            if at.block_pos()==dest{
+                let mut path=VecDeque::new();let mut k=node;
+                while k!=root{path.push_front(p((k%SIDE)as i32-R,(k/SIDE)as i32-R));k=parents[k];}
+                if (goat-start).length()>0.001{path.push_front(start);}
+                return Some(path.into_iter().collect());
+            }
+            for (dx,dz) in DIRS{
+                let xx=x+dx;let zz=z+dz;if xx.abs()>R||zz.abs()>R{continue;}
+                let i=idx(xx,zz);if parents[i]!=usize::MAX||!sweep(w,at,p(xx,zz),active){continue;}
+                parents[i]=node;queue.push_back((xx,zz));
+            }
+        }
+        None
+    }
+    #[cfg(feature="qa-goat-runup-movement")]
+    pub(crate) fn checked_step(w:&World,a:Vec3,b:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        walkable(w,a,active)&&sweep(w,a,b,active)
+    }
+    pub fn plan(w:&World,goat:Vec3,target:IVec3,mut active:impl FnMut(IVec3)->bool)->Option<Plan>{
+        if goat.block_pos().y!=target.y||!walkable(w,center(target),&mut active){return None;}
+        let mut candidates=Vec::with_capacity(4);
+        for (dx,dz) in DIRS{
+            let mut last=None;let mut prev=center(target);
+            for d in 1..=MAX_RUNUP{
+                let p=IVec3::new(target.x.checked_add(dx*d)?,target.y,target.z.checked_add(dz*d)?);
+                let now=center(p);
+                if !sweep(w,prev,now,&mut active){break;}
+                last=Some((d,p));prev=now;
+            }
+            if let Some((d,p))=last{if d>=MIN_RUNUP{candidates.push(p);}}
+        }
+        // Stable order on equal distance, original engine navigation tie.
+        candidates.sort_by(|a,b|((center(*a)-goat).length()).total_cmp(&(center(*b)-goat).length()));
+        for start in candidates{
+            if let Some(route)=reachable(w,goat,start,&mut active){return Some(Plan{target,start,route});}
+        }
+        None
+    }
+}
+#[cfg(all(test,feature="qa-goat-runup-geometry"))]
+#[test]
+fn goat_runup_actual_flat_ground_and_reachability(){
+    use crate::{world::World,math::{Vec3,IVec3},chunk::ChunkPos,block::{AIR,STONE}};
+    use goat_runup_geometry::plan;
+    let mut w=World::new(73);w.generate_area(ChunkPos::new(0,0),1);
+    for x in -6..=22{for z in -6..=22{for y in 219..224{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});
+    }}}
+    let target=IVec3::new(8,220,8);let goat=Vec3::new(2.5,220.,10.5);
+    let count=w.chunk_count();
+    let west=plan(&w,goat,target,|_|true).unwrap();
+    assert_eq!(west.start,IVec3::new(1,220,8));assert_eq!(west.route.last().unwrap().block_pos(),west.start);
+    // West has only two valid approach cells, below source minimum.
+    for y in 220..222{w.set_block_quiet(IVec3::new(5,y,8),STONE);}
+    let next=plan(&w,goat,target,|_|true).unwrap();assert_ne!(next.start,west.start);
+    let d=IVec3::new(next.start.x-target.x,next.start.y-target.y,next.start.z-target.z);assert!(d.x==0||d.z==0);assert_eq!(d.x.abs()+d.z.abs(),7);
+    // Restrict resident active area to a single center area; no
+    // manufactured candidates or paths outside that area.
+    assert!(plan(&w,goat,target,|p|(6..=10).contains(&p.x)&&(6..=10).contains(&p.z)).is_none());
+    assert!(plan(&w,Vec3::new(2.5,221.,10.5),target,|_|true).is_none());
+    assert_eq!(w.chunk_count(),count);
+    println!("GOAT_RUNUP_GEOMETRY_OK cardinal4_to7=1 nearest_reachable=1 obstructed_short_refused=1 active_boundary=1 altitude_refused=1 no_chunk_load=1 engine_flat_only=1");
+}
+
+// External selected-body session: keep the bounded route off every Mob
+// record. No new ordinary save field or automatic scheduler here.
+#[cfg(feature="qa-goat-runup-movement")]
+pub(crate) mod goat_runup_movement{
+    use super::{goat_runup_geometry::Plan,ram_policy::Windup};
+    use crate::math::Vec3;
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Event{Approaching,Preparing,Replanned,Ready(Vec3),Refused,ClockGap}
+    #[derive(Debug)]
+    pub struct Session{
+        pub(crate) id:u64,pub(crate) plan:Plan,pub(crate) next:usize,
+        pub(crate) started:u64,pub(crate) last:u64,
+        pub(crate) windup:Option<Windup>,pub(crate) done:bool,
+        #[cfg(feature="qa-goat-ram-terminal")] pub(crate) ready_dir:Option<Vec3>,
+        pub(crate) replans:u8,
+    }
+    impl Session{
+        pub(crate) fn new(id:u64,plan:Plan,tick:u64)->Self{
+            Self{id,plan,next:0,started:tick,last:tick,windup:None,done:false,replans:0,#[cfg(feature="qa-goat-ram-terminal")] ready_dir:None}
+        }
+    }
+}
+
+// Native selected ram movement and one-shot terminal outcome. The future
+// App must admit hit damage/defense and retain cooldown; no ordinary AI
+// scheduling or source Java trajectory parity is claimed.
+#[cfg(feature="qa-goat-ram-terminal")]
+pub(crate) mod goat_ram_terminal{
+    use crate::math::Vec3;
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Reason{Hit{raw_damage:f32,dir:Vec3},Horn{dropped:bool},Blocked,Reached,Timeout}
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Event{Running,Finished{reason:Reason,cooldown:u16},ClockGap,Refused}
+    #[derive(Debug)]
+    pub struct Ram{
+        pub(crate) id:u64,pub(crate) dir:Vec3,pub(crate) goal:Vec3,
+        pub(crate) started:u64,pub(crate) last:u64,pub(crate) done:bool,
+    }
+}
+
+#[cfg(feature="qa-goat-native-ram-app")]
+pub(crate) mod goat_ram_force{
+    pub const SOURCE_MOVE_ATTRIBUTE:f32=0.2;
+    /// Source scalar arithmetic in native movement units, independent
+    /// of our engine's subsequent movement/drag solver.
+    pub fn force(speed:f32,haste:Option<u8>,slow:Option<u8>,shield:bool,baby:bool)->Option<f64>{
+        if !speed.is_finite()||speed<0.{return None;}
+        let count=|a:Option<u8>|a.map(|x|i32::from(x)+1).unwrap_or(0);
+        let modifier=(count(haste)-count(slow))as f32*0.25;
+        let base=(speed*1.65).clamp(0.2,3.0)+modifier;
+        let shield_factor=if shield{0.5}else{1.0};
+        Some(f64::from(base*shield_factor)*if baby{1.0}else{2.5})
+    }
+    /// Initial source impulse expressed as blocks per tick. Forward is
+    /// the ram travel direction, away from the attacking body.
+    pub fn initial(old:crate::math::Vec3,forward:crate::math::Vec3,force:f64,resistance:f64,grounded:bool)->Option<crate::math::Vec3>{
+        use crate::math::Vec3;
+        if !crate::vehicle::finite(old)||!crate::vehicle::finite(forward)||!force.is_finite()||!resistance.is_finite()||!(0.0..=1.0).contains(&resistance){return None;}
+        let strength=force*(1.-resistance);if strength<=0.{return Some(old);}
+        let dir=Vec3::new(forward.x,0.,forward.z).normalized();if dir.length()<0.99{return None;}
+        let y=if grounded{(f64::from(old.y)*0.5+strength).min(0.4)as f32}else{old.y};
+        Some(Vec3::new((f64::from(old.x)*0.5+f64::from(dir.x)*strength)as f32,y,(f64::from(old.z)*0.5+f64::from(dir.z)*strength)as f32))
+    }
+}
+#[cfg(all(test,feature="qa-goat-native-ram-app"))]
+#[test]
+fn goat_ram_force_source_scalar_and_receiving_impulse(){
+    use crate::math::Vec3;use goat_ram_force::*;
+    let base=force(0.6,None,None,false,false).unwrap();
+    assert!((base-f64::from(0.6f32*1.65)*2.5).abs()<1.0e-7);
+    assert_eq!(force(0.6,None,None,true,false),Some(base*0.5));
+    assert!((force(0.6,Some(1),Some(0),false,false).unwrap()-base-0.625).abs()<1.0e-6);
+    assert_eq!(force(100.,None,None,false,false),Some(7.5));assert!(force(f32::NAN,None,None,false,false).is_none());
+    let old=Vec3::new(0.4,0.2,-0.2);let d=Vec3::new(1.,0.,0.);
+    let g=initial(old,d,0.5,0.,true).unwrap();assert!((g.x-0.7).abs()<1.0e-6&&(g.z+0.1).abs()<1.0e-6&&g.y==0.4);
+    let a=initial(old,d,0.5,0.5,false).unwrap();assert!((a.x-0.45).abs()<1.0e-6&&a.y==old.y);
+    assert_eq!(initial(old,d,0.5,1.,true),Some(old));assert!(initial(old,Vec3::ZERO,0.5,0.,true).is_none());
+    println!("GOAT_FORCE_RECEIVER_CORE_OK source_scalar=1 shield_half=1 amplifier_difference=1 clamp=1 receiving_ground_cap=1 airborne_y=1 resistance=1");
+}
+
+// Private typed cooldown payload for selected native goat state.
+// Persistent remaining ticks are separate from transient run-up/ram
+// movement. Integration into the signed save root is a later gate.
+#[cfg(feature="qa-goat-cooldown-archive")]
+pub(crate) mod goat_cooldown_archive{
+    use super::ram_policy::{self,Delay};
+    const CAP:usize=256;const ROW:usize=19;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Record{pub id:u64,pub last:u64,pub remaining:u16,pub screaming:bool}
+    impl Record{
+        pub fn valid(self)->bool{
+            self.id!=0&&self.id&1==1&&self.id&(1u64<<63)==0&&self.remaining<=ram_policy::cooldown_bounds(self.screaming).1
+        }
+        pub fn restore(self,id:u64,clock:u64,screaming:bool)->Option<Delay>{
+            if !self.valid()||self.id!=id||self.last!=clock||self.screaming!=screaming{return None;}
+            Delay::restore(clock,self.remaining)
+        }
+    }
+    pub fn encode(rows:&[Record])->Option<Vec<u8>>{
+        if rows.len()>CAP{return None;}
+        let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
+        if rows.iter().any(|r|!r.valid())||rows.windows(2).any(|r|r[0].id==r[1].id){return None;}
+        let mut out=b"GRC1".to_vec();out.extend((rows.len()as u16).to_le_bytes());
+        for r in rows{out.extend(r.id.to_le_bytes());out.extend(r.last.to_le_bytes());out.extend(r.remaining.to_le_bytes());out.push(u8::from(r.screaming));}
+        out.extend(crate::texpack::crc32(&out).to_le_bytes());Some(out)
+    }
+    pub fn decode(bytes:&[u8])->Option<Vec<Record>>{
+        if bytes.len()<10||&bytes[..4]!=b"GRC1"{return None;}
+        let n=u16::from_le_bytes(bytes[4..6].try_into().ok()?)as usize;
+        let len=6+n*ROW;
+        if n>CAP||bytes.len()!=len+4||crate::texpack::crc32(&bytes[..len])!=u32::from_le_bytes(bytes[len..].try_into().ok()?){return None;}
+        let mut prior=0;let mut out=Vec::with_capacity(n);
+        for b in bytes[6..len].chunks_exact(ROW){
+            let screaming=match b[18]{0=>false,1=>true,_=>return None};
+            let r=Record{id:u64::from_le_bytes(b[..8].try_into().ok()?),last:u64::from_le_bytes(b[8..16].try_into().ok()?),
+                remaining:u16::from_le_bytes(b[16..18].try_into().ok()?),screaming};
+            if !r.valid()||r.id<=prior{return None;}prior=r.id;out.push(r);
+        }
+        Some(out)
+    }
+}
+#[cfg(all(test,feature="qa-goat-cooldown-archive"))]
+#[test]
+fn goat_cooldown_archive_private_exact_resume(){
+    use goat_cooldown_archive::*;
+    let a=Record{id:21,last:500,remaining:600,screaming:false};
+    let b=Record{id:23,last:500,remaining:150,screaming:true};
+    let bytes=encode(&[b,a]).unwrap();assert_eq!(decode(&bytes),Some(vec![a,b]));assert_eq!(encode(&decode(&bytes).unwrap()),Some(bytes.clone()));
+    assert!(encode(&[a,a]).is_none());assert!(encode(&[Record{remaining:301,..b}]).is_none());
+    assert!(a.restore(21,501,false).is_none());assert!(a.restore(23,500,false).is_none());assert!(a.restore(21,500,true).is_none());
+    let mut delay=a.restore(21,500,false).unwrap();assert_eq!(delay.remaining(),600);assert_eq!(delay.tick(501),Some(false));assert_eq!(delay.remaining(),599);
+    assert_eq!(delay.tick(501),None);assert_eq!(delay.tick(503),None);
+    for cut in 0..bytes.len(){assert!(decode(&bytes[..cut]).is_none());}
+    let mut bad=bytes.clone();bad[24]=9;
+    let end=bad.len()-4;let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);
+    assert!(decode(&bad).is_none());
+    println!("GOAT_COOLDOWN_ARCHIVE_CORE_OK exact_remaining=1 cold_tick=1 wrong_identity_variant_clock_refused=1 crc_valid_bad_flag=1 no_save_activation=1");
+}

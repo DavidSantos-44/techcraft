@@ -1,0 +1,13 @@
+TECHCRAFT - PRÉVIA GERAL 67 (somente testes novos)
+Extraia todo o ZIP em uma pasta nova. Copie seu textures.zip pessoal para o lado de TechCraft.exe, como nas prévias anteriores. Abra Jogar-Geral.cmd. Atualizador desligado.
+Não copie os mundos desta bancada por cima dos seus saves.
+
+1. Cabra - investida no jogador
+Fique na posição inicial. A cabra vai se preparar, correr e atingir você (2 HP, um coração, sem armadura), empurrando. Depois da investida sair para o menu e entrar novamente: não deve repetir o golpe imediatamente. Nesta bancada a gravação só é liberada depois da investida terminar; se estiver em andamento, espere acabar.
+
+2. Cabra - bloqueio com escudo
+Segure o botão direito com o escudo na mão, mirando a cabra. A investida deve ser bloqueada, sem perder vida e com empurrão menor. Salve depois que terminar e reabra a sala.
+
+3. Papagaio - domar e seguir
+Use as sementes na mão e clique direito no papagaio até domesticá-lo. Com a mão vazia, clique direito para sentar/levantar. Afaste-se mais de cinco blocos e veja se segue. Depois de pelo menos cinco segundos, encoste nele; ele pode subir no ombro. Abra o inventário pessoal (E) para ver o pássaro no retrato, salvo se você estiver usando um pacote sem a skin do personagem. Saia e entre novamente, confira que permanece no ombro, depois entre na água da bancada para o pássaro descer. Confira se não duplica.
+A sala é selecionada e descartável, não é teste de geração natural, que continua em desenvolvimento. Os testes anteriores não precisam ser repetidos.

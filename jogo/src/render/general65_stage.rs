@@ -105,7 +105,8 @@ pub fn general65_open_proof()->Result<(),String>{
     let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
     if !marker(&root.join("qa-general65-open-proof.txt"),b"TECHCRAFT GENERAL65 DISPOSABLE PROCESS 1\n"){return Err("disposable marker required".into());}
     let worlds=crate::shell::list_worlds(&root.join("mundos"));
-    if worlds.len()!=2{return Err("unexpected worlds".into());}
+    let combined=cfg!(feature="qa-general66-stage")&&worlds.len()==3&&worlds.iter().any(|w|w.name=="Slimes naturais");
+    if worlds.len()!=2&&!combined{return Err("unexpected worlds".into());}
     let open=|entry:&crate::shell::WorldEntry|->Result<Box<App>,String>{
         let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("g65-audio.cfg"))));
         a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;

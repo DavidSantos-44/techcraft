@@ -1,0 +1,22 @@
+TECHCRAFT - GERAL 66 - CENAS DESCARTAVEIS
+Extraia em pasta nova. Nao use em mundos pessoais.
+Mantenha textures.zip local se usava. Atualizador desligado.
+Abra Jogar-Geral.cmd. Nenhuma instalacao Java 1.21.1 e exigida para o slime.
+Nao execute com DADOS_MINECRAFT=off, que desliga explicitamente o agendador.
+
+1. Slimes naturais (unica correcao da Geral 57)
+   Fique na plataforma de observacao e aguarde por ate dois minutos.
+   Deve nascer slime natural na caverna a frente, sem mob pre-colocado.
+   Nao use Pacifico nem se aproxime a menos de 24 blocos dos pontos
+   de nascimento. Se nascer, salve e reabra para conferir a persistencia.
+
+2. Cabra - chifre na pedra
+   A cabra comeca a investir na parede de pedra. Deve perder um dos
+   dois chifres e soltar um item. Salve e reabra antes de coletar:
+   o chifre nao volta e o item permanece sem duplicar.
+
+3. Cabra - parede de terra
+   Observe a mesma investida contra terra. Deve manter dois chifres,
+   sem item no chao.
+
+Nao repita nenhum dos testes das Gerais 51 a 64 ja aprovados.

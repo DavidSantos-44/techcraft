@@ -1,0 +1,169 @@
+name: General 67 consolidated goat contact and parrot native shoulders
+on:
+  push:
+    branches: ['dot/qa-general67-package']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general67-stage'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Full exact G66 feature mix with new signed scopes
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g67-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g67-full.log" | tail -200; tail -250 "$RUNNER_TEMP/g67-full.log"; exit 1; }
+          grep -E 'GOAT_NATIVE_APP_OK|GOAT_COOLDOWN_PROFILE_OK|PARROT_LIVE_PROFILE_BINDING_OK|PARROT_NATIVE_SHOULDER_OK|PARROT_SHOULDER_PROFILE_OK|PARROT_SHOULDER_PORTRAIT_OK|GENERAL67_SCOPES_OK|CONNECTIVITY_MAP_ACTUAL_APP_OK|test result:' "$RUNNER_TEMP/g67-full.log"
+          for marker in GOAT_NATIVE_APP_OK GOAT_COOLDOWN_PROFILE_OK PARROT_LIVE_PROFILE_BINDING_OK PARROT_NATIVE_SHOULDER_OK PARROT_SHOULDER_PROFILE_OK PARROT_SHOULDER_PORTRAIT_OK GENERAL67_SCOPES_OK CONNECTIVITY_MAP_ACTUAL_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/g67-full.log" || exit 1; done
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g67-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g67-atlas.log"; fi
+      - name: Real native App in disposable stage on both OS, two separate test copies
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_goat_native_ram_stage --example qa_parrot_native_stage
+          exe=target/debug/jogo-voxel-david; goat=target/debug/examples/qa_goat_native_ram_stage; bird=target/debug/examples/qa_parrot_native_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; goat="$goat.exe"; bird="$bird.exe"; fi
+          "$goat" "$RUNNER_TEMP/g67-goat"
+          "$bird" "$RUNNER_TEMP/g67-parrot"
+          python ../qa-trabalho/integracao/goat_ram_stage_process.py "$exe" "$RUNNER_TEMP/g67-goat" | tee "$RUNNER_TEMP/g67-goat.log"
+          grep -q GOAT_RAM_OPEN_OK "$RUNNER_TEMP/g67-goat.log"
+          python ../qa-trabalho/integracao/parrot_stage_process.py "$exe" "$RUNNER_TEMP/g67-parrot" | tee "$RUNNER_TEMP/g67-parrot.log"
+          grep -q PARROT_APP_OPEN_OK "$RUNNER_TEMP/g67-parrot.log"
+          grep -q PARROT_SHOULDER_APP_OK "$RUNNER_TEMP/g67-parrot.log"
+      - name: Actual world GPU parrot variant and wing pose
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features "$FEATURES" --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g67-gpu.log"
+          grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/g67-gpu.log"
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 61
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general61-creeper-package
+      - name: Three new disposable rooms with one executable, no external assets
+        id: package
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-67'
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE){throw 'Windows release build'}
+            cargo build --locked --features $env:FEATURES --example qa_general67_stage
+            if($LASTEXITCODE){throw 'Stage build'}
+            & target/debug/examples/qa_general67_stage.exe $root
+            if($LASTEXITCODE){throw 'Disposable stage'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            Copy-Item qa/g65-focus/Jogar-Geral.cmd,qa/g67-focus/LEIA-TESTE.txt $root
+          }finally{Pop-Location}
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-67';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=3;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral67.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Actual release process on the combined package copy
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g67-open-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          [IO.File]::WriteAllText((Join-Path $root 'qa-goat-ram-open-proof.txt'),"TECHCRAFT GOAT RAM DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-parrot-open-proof.txt'),"TECHCRAFT PARROT DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          Push-Location $root
+          try{
+            & .\TechCraft.exe --techcraft-goat-ram-open-proof | Tee-Object -FilePath (Join-Path $root 'goat.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'goat.log') -Pattern 'GOAT_RAM_OPEN_OK' -Quiet)){throw 'Goat real open failed'}
+            & .\TechCraft.exe --techcraft-parrot-open-proof | Tee-Object -FilePath (Join-Path $root 'parrot.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'parrot.log') -Pattern 'PARROT_APP_OPEN_OK' -Quiet) -or !(Select-String -Path (Join-Path $root 'parrot.log') -Pattern 'PARROT_SHOULDER_APP_OK' -Quiet)){throw 'Parrot real open failed'}
+          }finally{Pop-Location}
+      - name: Actual Windows launcher first frame without installed assets
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g67-smoke-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'G67 first frame failed'}
+            Write-Output 'GENERAL67_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+      - name: Zip only new worlds and verified launcher
+        id: zip
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $files=Get-ChildItem $root -Recurse -File
+          $manifest=Get-Content (Join-Path $root 'versao-geral67.json') -Raw|ConvertFrom-Json
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($manifest.tipo -ne 'previa-geral-67' -or $manifest.fonte -ne $env:GITHUB_SHA -or $manifest.sha256 -ne $exeSha -or $manifest.atualizador -ne 'off' -or $manifest.mundos -ne 3 -or $manifest.executaveis -ne 1){throw 'G67 manifest mismatch'}
+          if(@($files|Where-Object Name -eq 'goat-ram-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'parrot-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 3 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'jogo.log|\.jar$|textures\.zip$|java-local\.json$|\.ogg$|\.mp3$'}).Count){throw 'Unexpected or external package file'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-67.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "GENERAL67_PACKAGE_OK worlds=3 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-67
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

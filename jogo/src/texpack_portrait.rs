@@ -82,7 +82,7 @@ pub(super) fn load(source: &Source) -> Option<InventoryPortrait> {
         }
     }
     poses.iter().any(|m| !m.rects.is_empty()).then_some(InventoryPortrait { poses,iron:overlays,
-        #[cfg(feature="qa-parrot-shoulder-portrait")] shoulders:std::sync::Arc::new(ShoulderArtwork::new(skin,iron,super::parrot_sheets_from_source(source).unwrap_or_else(|_|super::fallback_parrot_sheets()))),
+        #[cfg(feature="qa-parrot-shoulder-portrait")] shoulders:std::sync::Arc::new(ShoulderArtwork::new(skin,iron,super::parrot_sheets_from_source(source).ok().or_else(||super::java_data_reference().and_then(|p|super::load_local_parrot_sheets(&p).ok())).unwrap_or_else(super::fallback_parrot_sheets))),
     })
 }
 
