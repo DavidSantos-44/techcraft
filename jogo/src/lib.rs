@@ -83,6 +83,7 @@ pub mod armadillo;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;
+#[cfg(feature="qa-horse-breeding-core")] pub mod horse_breeding;
 pub mod cake;
 pub mod campfire;
 pub mod chunk;

@@ -1,0 +1,38 @@
+name: Java 1.21.1 horse feeding, age and inherited phenotype
+on:
+  push:
+    branches: ['dot/qa-horse-breeding-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: horse-breeding-core
+      - name: Pure food, growth, love, selection and exact parent receipt
+        run: |
+          cargo test --locked --features main-consolidada,qa-horse-breeding-core --lib horse_breeding -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-breeding.log"
+          grep -q HORSE_FEED_AGE_OK "$RUNNER_TEMP/horse-breeding.log"
+          grep -q HORSE_INHERITANCE_OK "$RUNNER_TEMP/horse-breeding.log"
+          cargo test --locked --features main-consolidada --test dot_cavalo --test dot_cavalo_equipamento -- --test-threads=1
