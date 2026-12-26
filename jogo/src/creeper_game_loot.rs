@@ -2,7 +2,7 @@
 //! Caller owns rule/power/context and randomness. Existing local converted
 //! loot tables and engine ground-item type; no silent invented drops.
 use crate::{creeper_game_block_commit::{self as mutation,TerrainRule},creeper_game_block_effect::Plan,
-    creeper_game_effect::Power,drops::DroppedItem,item::{ItemRegistry,persistable_stack},
+    creeper_game_effect::Power,drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive},item::{ItemRegistry,persistable_stack},
     vanilla_data::VanillaData,vanilla_loot::{LootContext,block_state_props},world::World};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum DropRule { Full,Decay(Power) }
@@ -28,11 +28,14 @@ impl Prepared {
                 drops.push(DroppedItem::from_block(stack,pos));
             }
         }
+        validate_archive(&drops,items).ok()?;
         Some(Self{plan:plan.clone(),drops})
     }
     /// Consume the prepared transaction only after the second world
     /// validation, then insert real ground drops once. No replay if stale.
-    pub(crate) fn commit(self,world:&mut World,output:&mut Vec<DroppedItem>)->Option<mutation::Receipt>{
+    pub(crate) fn commit(self,world:&mut World,output:&mut Vec<DroppedItem>,items:&ItemRegistry)->Option<mutation::Receipt>{
+        if output.len().checked_add(self.drops.len())?>DROP_ARCHIVE_LIMIT{return None;}
+        validate_archive(output,items).ok()?;
         let receipt=mutation::commit_known(world,&self.plan,TerrainRule::Change)?;
         output.extend(self.drops);
         Some(receipt)
@@ -69,15 +72,21 @@ fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
     assert!(decay.drops.iter().all(|d|persistable_stack(d.stack,&items)));
     let mut output=Vec::new();let _=w.drenar_mudancas();
     w.set_block_quiet(obsidian,AIR);let _=w.drenar_mudancas();
-    assert!(full.commit(&mut w,&mut output).is_none());assert!(output.is_empty());assert!(w.drenar_mudancas().0.is_empty());
+    assert!(full.commit(&mut w,&mut output,&items).is_none());assert!(output.is_empty());assert!(w.drenar_mudancas().0.is_empty());
     assert_eq!(w.get_block(dirt),DIRT);assert_eq!(w.get_block(sand),SAND);
     w.set_block_quiet(obsidian,OBSIDIAN);let _=w.drenar_mudancas();
+    let capacity=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
+    let filler=DroppedItem::from_block(crate::item::ItemStack::new(&items,ITEM_DIRT,1),dirt);
+    let mut full_archive=vec![filler;DROP_ARCHIVE_LIMIT-1];
+    assert!(capacity.commit(&mut w,&mut full_archive,&items).is_none());
+    assert_eq!(full_archive.len(),DROP_ARCHIVE_LIMIT-1);assert_eq!(w.get_block(dirt),DIRT);
+    assert!(w.drenar_mudancas().0.is_empty());
     let full=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
     let replay=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
-    let receipt=full.commit(&mut w,&mut output).unwrap();assert_eq!(receipt.changed.len(),2);
+    let receipt=full.commit(&mut w,&mut output,&items).unwrap();assert_eq!(receipt.changed.len(),2);
     assert_eq!(output.len(),2);assert_eq!(output[0].stack.item,ITEM_DIRT);assert_eq!(output[1].stack.item,ITEM_SAND);
     assert!(output.iter().all(|d|d.stack.count==16&&d.age==0.&&d.pickup_delay>0.));
     assert_eq!(w.get_block(dirt),AIR);assert_eq!(w.get_block(sand),AIR);assert_eq!(w.get_block(obsidian),OBSIDIAN);
-    assert!(replay.commit(&mut w,&mut output).is_none());assert_eq!(output.len(),2);
-    println!("CREEPER_GAME_LOOT_OK converted_fixture=2 missing_no_draw=1 full=32 decay_less=1 real_drops=2 stale_no_mutation=1 replay_no_duplicate=1");
+    assert!(replay.commit(&mut w,&mut output,&items).is_none());assert_eq!(output.len(),2);
+    println!("CREEPER_GAME_LOOT_OK converted_fixture=2 missing_no_draw=1 full=32 decay_less=1 real_drops=2 stale_no_mutation=1 replay_no_duplicate=1 archive_full_refused=1");
 }

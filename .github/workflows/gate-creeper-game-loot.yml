@@ -45,5 +45,5 @@ jobs:
           grep -q CREEPER_GAME_BLOCK_EFFECT_WORLD_OK "$RUNNER_TEMP/game-block.log"
           grep -q CREEPER_GAME_BLOCK_COMMIT_OK "$RUNNER_TEMP/game-block.log"
           cargo test --locked --features main-consolidada,qa-creeper-game-loot --lib creeper_game_loot -- --nocapture | tee "$RUNNER_TEMP/loot-game.log"
-          grep -q CREEPER_GAME_LOOT_OK "$RUNNER_TEMP/loot-game.log"
+          grep -q "CREEPER_GAME_LOOT_OK .*archive_full_refused=1" "$RUNNER_TEMP/loot-game.log"
           cargo check --locked --features main-consolidada,qa-creeper-game-loot --bin jogo-voxel-david
