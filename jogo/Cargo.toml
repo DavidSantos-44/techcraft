@@ -156,6 +156,7 @@ qa-slime-weighted-admission = ["qa-slime-census-carriers","qa-slime-structure-ca
 qa-slime-origin-native = ["qa-slime-weighted-admission"]
 qa-slime-scheduler-native = ["qa-slime-origin-native"]
 qa-monster-light-native = ["qa-slime-scheduler-native"]
+qa-creeper-ground-native = ["qa-monster-light-native"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

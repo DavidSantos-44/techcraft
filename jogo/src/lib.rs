@@ -391,6 +391,7 @@ pub mod native_world_clock;
 #[cfg(feature="qa-slime-spawn-core")]
 pub mod slime_spawn;
 #[cfg(feature="qa-monster-light-native")] mod monster_spawn_light;
+#[cfg(feature="qa-creeper-ground-native")] mod creeper_ground;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
