@@ -128,11 +128,17 @@ fn equine_cargo_profile_real_fleet_cold_exact_hlf_inner_and_dead_drop(){
     assert!(restored.hurt(11,100.,true).is_some());assert!(restored.equine_archive(&reg).is_err());
     let dropped=restored.collect_equine_dead_cargo(11,&reg).unwrap();
     assert_eq!(dropped,vec![ItemStack::new(&reg,ITEM_CHEST,1),ItemStack::new(&reg,ITEM_DIAMOND,13),tool]);
-    assert_eq!(restored.equine_archive(&reg).unwrap().len(),2);
+    let remaining=restored.equine_archive(&reg).unwrap();assert_eq!(remaining.len(),2);
+    let before=game_to_bytes(&world,None,&HashMap::new());
+    assert!(!world.replace_equine_fleet_archives(restored.records(),restored.native_archive(),&archive,&reg));
+    assert_eq!(game_to_bytes(&world,None,&HashMap::new()),before);
+    assert!(world.replace_equine_fleet_archives(restored.records(),restored.native_archive(),&remaining,&reg));
+    let changed=game_from_bytes(&game_to_bytes(&world,None,&HashMap::new())).unwrap();
+    assert_eq!(changed.world.horse_records()[0].health,0.);assert_eq!(changed.world.equine_archive(),&remaining);
     let mut duplicate=World::new_dimension(77,Dimension::Infernal);assert!(duplicate.set_horse_records(&rows));assert!(duplicate.set_horse_life_archive(f.native_archive()));assert!(duplicate.set_equine_archive(&archive,&reg));
     let (a,b,c,d,e)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let ex=SaveExtras{furnaces:&a,chests:&b,button_timers:&c,enchanting:&d,anvils:&e,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
     assert!(game_to_bytes_dimensions(77,&world,None,&ex,&[(&duplicate,&ex)]).is_empty());
     if let Some(p)=std::env::var_os("TECHCRAFT_EQC_WITNESS"){std::fs::write(p,&bytes).unwrap();}
-    println!("EQC_PROFILE_OK native_fleet=1 cold_slots=15 exact_hlf_inner=1 species=3 metadata=1 corrupt=4 unknown_body_refused=1 cross_dimension_duplicate_refused=1 actual_death=1");
+    println!("EQC_PROFILE_OK native_fleet=1 cold_slots=15 exact_hlf_inner=1 species=3 metadata=1 corrupt=4 unknown_body_refused=1 cross_dimension_duplicate_refused=1 actual_death=1 atomic_world_replacement=1");
 }

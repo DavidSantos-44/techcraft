@@ -859,6 +859,14 @@ impl World {
         if !crate::equine_cargo::valid_archive(rows,&self.horse_archive,self.horse_life_archive.as_ref(),reg){return false}
         self.equine_archive=rows.to_vec();true
     }
+    /// One actual vehicle snapshot, committed only after all three carriers
+    /// agree. Replacing a post-death body cannot strand yesterday's cargo.
+    #[cfg(feature="qa-equine-cargo-profile")]
+    pub(crate) fn replace_equine_fleet_archives(&mut self,bodies:&[crate::horse::HorseRecord],life:Option<crate::horse_breeding::Archive>,rows:&[crate::equine_cargo::Record],reg:&crate::item::ItemRegistry)->bool{
+        if !crate::horse::validate_records(bodies)||life.as_ref().is_some_and(|s|!s.valid(bodies))
+            ||!crate::equine_cargo::valid_archive(rows,bodies,life.as_ref(),reg){return false}
+        self.horse_archive=bodies.to_vec();self.horse_life_archive=life;self.equine_archive=rows.to_vec();true
+    }
     #[cfg(feature="qa-equine-cargo-profile")]
     pub(crate) fn take_equine_archive(&mut self)->Vec<crate::equine_cargo::Record>{std::mem::take(&mut self.equine_archive)}
     pub fn take_horse_records(&mut self) -> Vec<crate::horse::HorseRecord> {
