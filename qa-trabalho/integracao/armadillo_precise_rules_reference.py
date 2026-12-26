@@ -437,18 +437,41 @@ factory=method(random_src,"create","long",classes[random_src])
 legacy="net.minecraft.world.level.levelgen.LegacyRandomSource"
 assert legacy in classes
 assert any(op=="new" and re.search(r"// class "+re.escape(classes[legacy])+r"$",t.strip()) for op,t in factory)
+# Generic holder/list signatures are erased in the actual descriptor.
+# Resolve exact descriptor lines rather than matching generic javap headers.
+def erased_descriptor(t):
+    primitive={"void":"V","boolean":"Z","byte":"B","short":"S","int":"I","long":"J","float":"F","double":"D","char":"C"}
+    if t.endswith("[]"):return "["+erased_descriptor(t[:-2])
+    if t in primitive:return primitive[t]
+    return "L"+classes.get(t,t).replace(".","/")+";"
+def method_erased(cls,name,args,returns):
+    obf=next(o for a,o in rows[(cls,name)] if a==args)
+    expected="("+"".join(erased_descriptor(a) for a in args.split(",") if a)+")"+erased_descriptor(returns)
+    dis=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[cls]],check=True,capture_output=True,text=True).stdout
+    found=False;pending=False;result=[]
+    for line in dis.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if found:break
+            pending=bool(re.search(r"\b"+re.escape(obf)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            found=line.strip().removeprefix("descriptor:").strip()==expected;pending=False
+        elif found:
+            m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if m:result.append(m.groups())
+    assert result,(cls,name,expected)
+    return result
 holder="net.minecraft.core.HolderSet$ListBacked"
 util="net.minecraft.Util"
 holder_args=next(a for a,_ in rows[(holder,"getRandomElement")])
-holder_code=method(holder,"getRandomElement",holder_args,"java.util.Optional")
+holder_code=method_erased(holder,"getRandomElement",holder_args,"java.util.Optional")
 # The holder selection invokes the safe list helper; identify exact
 # RandomSource bound at the final nonempty list draw.
 safe_args=[a for a,_ in rows[(util,"getRandomSafe")] if "java.util.List" in a and random_src in a]
 assert len(safe_args)==1
-safe=method(util,"getRandomSafe",safe_args[0],"java.util.Optional")
+safe=method_erased(util,"getRandomSafe",safe_args[0],"java.util.Optional")
 get_args=[a for a,_ in rows[(util,"getRandom")] if "java.util.List" in a and random_src in a]
 assert len(get_args)==1
-get=method(util,"getRandom",get_args[0],"java.lang.Object")
+get=method_erased(util,"getRandom",get_args[0],"java.lang.Object")
 safe_alias=next(o for a,o in rows[(util,"getRandomSafe")] if a==safe_args[0])
 get_alias=next(o for a,o in rows[(util,"getRandom")] if a==get_args[0])
 assert any(op=="invokestatic" and re.search(re.escape(classes[util])+r"\."+re.escape(safe_alias)+r":",t) for op,t in holder_code)
