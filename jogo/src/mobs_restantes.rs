@@ -834,7 +834,7 @@ fn goat_runup_actual_flat_ground_and_reachability(){
     // West has only two valid approach cells, below source minimum.
     for y in 220..222{w.set_block_quiet(IVec3::new(5,y,8),STONE);}
     let next=plan(&w,goat,target,|_|true).unwrap();assert_ne!(next.start,west.start);
-    let d=next.start-target;assert!(d.x==0||d.z==0);assert_eq!(d.x.abs()+d.z.abs(),7);
+    let d=IVec3::new(next.start.x-target.x,next.start.y-target.y,next.start.z-target.z);assert!(d.x==0||d.z==0);assert_eq!(d.x.abs()+d.z.abs(),7);
     // Restrict resident active area to a single center area; no
     // manufactured candidates or paths outside that area.
     assert!(plan(&w,goat,target,|p|(6..=10).contains(&p.x)&&(6..=10).contains(&p.z)).is_none());
