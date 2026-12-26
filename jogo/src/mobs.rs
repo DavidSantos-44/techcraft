@@ -1358,6 +1358,41 @@ impl Mob {
         }
         result
     }
+    #[cfg(feature="qa-parrot-flight")]
+    pub(crate) fn tick_selected_parrot_follow(&mut self,w:&World,f:&mut crate::parrot_contract::flight::Flight,
+        tick:u64,owner:Vec3,owner_valid:bool,mut active:impl FnMut(IVec3)->bool)->crate::parrot_contract::flight::Event{
+        use crate::parrot_contract::{self,flight::Event};
+        if self.kind!=MobKind::Parrot||self.id!=f.id||self.health<=0.||!self.health.is_finite()||!crate::vehicle::finite(owner){return Event::Refused;}
+        if f.last.checked_add(1)!=Some(tick){return Event::ClockGap;}
+        f.last=tick;self.parrot_ride_ticks=self.parrot_ride_ticks.saturating_add(1).min(101);
+        if !owner_valid||!self.parrot_tamed||self.parrot_sitting{
+            f.following=false;self.vel=Vec3::ZERO;return Event::Idle;
+        }
+        let delta=owner-self.pos;let d=delta.length();
+        if !d.is_finite()||!active(self.pos.block_pos())||!w.is_resident(self.pos.block_pos()){return Event::Refused;}
+        if f.following&&d<=1.{f.following=false;self.vel=Vec3::ZERO;return Event::NearOwner;}
+        if !f.following&&d<5.{self.vel=Vec3::ZERO;return Event::Idle;}
+        if d>=12.{f.following=false;self.vel=Vec3::ZERO;return Event::Remote;}
+        f.following=true;
+        // Source goal speed multiplier 1, original engine flight
+        // conversion of the factual flying attribute, direct resident
+        // collision only (not Java flying pathfinder/teleport parity).
+        let speed=10.*parrot_contract::FLYING_ATTRIBUTE as f32*self.effects.speed_multiplier();
+        let step=delta.normalized()*(speed*0.05).min(d.max(0.));
+        let next=self.pos+step;let def=self.def();
+        if !active(next.block_pos())||!w.is_resident(next.block_pos())||crate::block::is_water(w.get_block(next.block_pos()))
+            ||crate::vehicle::blocked(w,crate::vehicle::body(next,def.half_width,def.height),true){
+            self.vel=Vec3::ZERO;return Event::Blocked;
+        }
+        let(old,vel)=(self.pos,step*20.0);
+        let(pos,vel,_,wall)=move_aabb(w,self.pos,vel,def.half_width,def.height,0.05,0.);
+        self.pos=pos;self.vel=vel;
+        if wall||(pos-next).length()>0.02{self.vel=Vec3::ZERO;return Event::Blocked;}
+        if (self.pos-old).length()>0.0001{
+            self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(self.pos-old).length()*4.;
+        }
+        self.state=MobState::FollowOwner;Event::Moved
+    }
     pub fn aabb(&self) -> Aabb {
         let def = self.def();
         Aabb {
@@ -7767,4 +7802,35 @@ fn parrot_native_selected_body_interacts_with_real_effects(){
     inv.slots[0]=Some(ItemStack::new(&reg,ITEM_SEEDS,1));let before=inv.clone();
     assert_eq!(cow.parrot_held_interact(&mut inv,&reg,ctx,|_|panic!("wrong entity")),UseResult::Refused);assert_eq!(inv,before);
     println!("PARROT_NATIVE_BODY_OK source_width_height=1 variant=1 mob_health=1 actual_inventory=1 actual_poison900=1 actual_hurt=1 no_spawn_or_save=1");
+}
+
+#[cfg(all(test,feature="qa-parrot-flight"))]
+#[test]
+fn parrot_selected_native_flight_follow_hysteresis_and_collision(){
+    use crate::{parrot_contract::flight::{Flight,Event},block::{AIR,STONE}};
+    let mut w=World::new(73);w.generate_area(crate::chunk::ChunkPos::new(0,0),1);
+    for x in -6..22{for z in -6..22{for y in 220..225{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let p=Vec3::new(2.5,221.,8.5);let mut m=Mob::new_selected_parrot(p,914001,|_|Some(2)).unwrap();
+    m.parrot_tamed=true;let mut f=Flight::new(m.id,0);
+    let close=p+Vec3::new(4.9,0.,0.);
+    assert_eq!(m.tick_selected_parrot_follow(&w,&mut f,1,close,true,|_|true),Event::Idle);
+    let target=p+Vec3::new(6.,0.,0.);
+    assert_eq!(m.tick_selected_parrot_follow(&w,&mut f,1,target,true,|_|true),Event::ClockGap);
+    let mut near=false;let mut t=1;
+    while t<70{t+=1;let old=m.pos;let e=m.tick_selected_parrot_follow(&w,&mut f,t,target,true,|_|true);
+        assert!((m.pos-old).length()<=0.201);
+        match e{Event::Moved=>{},Event::NearOwner=>{near=true;break;},other=>panic!("unexpected {other:?}")}
+    }
+    assert!(near);assert!((m.pos-target).length()<=1.0);
+    let old=m.pos;m.parrot_sitting=true;t+=1;
+    assert_eq!(m.tick_selected_parrot_follow(&w,&mut f,t,target+Vec3::new(6.,0.,0.),true,|_|true),Event::Idle);assert_eq!(m.pos,old);
+    m.parrot_sitting=false;
+    let target=m.pos+Vec3::new(-6.,0.,0.);
+    let near_wall=(m.pos+Vec3::new(-0.6,0.,0.)).block_pos();
+    for y in near_wall.y..=near_wall.y+1{w.set_block_quiet(IVec3::new(near_wall.x,y,near_wall.z),STONE);}
+    let mut blocked=false;for _ in 0..8{t+=1;if m.tick_selected_parrot_follow(&w,&mut f,t,target,true,|_|true)==Event::Blocked{blocked=true;break;}}
+    assert!(blocked);
+    let old=m.pos;t+=1;
+    assert_eq!(m.tick_selected_parrot_follow(&w,&mut f,t,old+Vec3::new(20.,0.,0.),true,|_|true),Event::Remote);assert_eq!(m.pos,old);
+    assert!(m.parrot_ride_ticks>20);println!("PARROT_FLIGHT_SELECTED_OK actual_body=1 start5_stop1=1 max_step=1 sit_stop=1 collision=1 remote_no_teleport=1 tick_once=1 no_default=1");
 }

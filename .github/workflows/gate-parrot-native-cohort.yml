@@ -1,0 +1,65 @@
+name: Native parrot selected integrated cohort
+on:
+  push:
+    branches: ['dot/qa-parrot-native-cohort']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  cohort:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native body, shoulder, flight, archive, generated site, sheets
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-cohort.log"
+          for marker in PARROT_SHOULDER_CORE_OK PARROT_FLIGHT_SELECTED_OK PARROT_ARCHIVE_PROFILE_OK PARROT_SPAWN_SITE_OK; do grep -q "$marker" "$RUNNER_TEMP/parrot-cohort.log" || exit 1; done
+          cargo check --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --bin jogo-voxel-david
+      - name: Full mixed library regression without rerunning user screen checks
+        run: cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib -- --test-threads=4
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Actual GPU world parrot variants with all features
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-gpu.log"
+          grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/parrot-gpu.log"

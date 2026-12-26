@@ -860,6 +860,7 @@ struct Gfx {
     phantom_tile: Option<u32>,
     #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
     #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
+    #[cfg(feature="qa-parrot-visual")] parrot_atlas_start:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1324,6 +1325,20 @@ impl Gfx {
             }else{
                 crate::diag::warn("atlas do novo lobo sem margem: modelo anterior preservado, sem reduzir outros recursos");
                 (total_layers,None)
+            }
+        };
+        #[cfg(feature="qa-parrot-visual")]
+        let (total_layers,parrot_atlas_start)={
+            if total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(5)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                let local=if std::env::var("TEXTURAS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){None}else{
+                    crate::texpack::global().and_then(|pack|crate::texpack::load_local_parrot_sheets(&pack.source_path).ok())
+                        .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_parrot_sheets(&p).ok()))
+                };
+                let sheets=local.unwrap_or_else(crate::texpack::fallback_parrot_sheets);
+                for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
+                (total_layers+5,Some(total_layers))
+            }else{
+                crate::diag::warn("Papagaio QA: cinco camadas nao cabem sem deslocar o atlas");(total_layers,None)
             }
         };
         crate::diag::info(&format!(
@@ -1842,6 +1857,7 @@ impl Gfx {
             phantom_tile,
             #[cfg(feature="qa-bat-native")] bat_tile,
             #[cfg(feature="qa-endermite-native")] endermite_tile,
+            #[cfg(feature="qa-parrot-visual")] parrot_atlas_start,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -17144,6 +17160,13 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
+        #[cfg(feature="qa-parrot-visual")]
+        if mob.kind==MobKind::Parrot{
+            let Some(start)=self.gfx.as_ref().and_then(|g|g.parrot_atlas_start)else{return;};
+            parrot_visual_app::vertices(out,mob,start,self.light_at(mob.pos));
+            return;
+        }
+
         #[cfg(feature="qa-bat-native")]
         if mob.kind==MobKind::Bat{
             let Some(tile)=self.gfx.as_ref().and_then(|g|g.bat_tile)else{return;};
@@ -28941,3 +28964,5 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-general65-stage")] mod general65_stage;
 #[cfg(feature="qa-general65-stage")] pub use general65_stage::{prepare_general65_stage,general65_open_proof};
 #[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
+
+#[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
