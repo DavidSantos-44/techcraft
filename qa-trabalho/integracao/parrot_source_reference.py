@@ -246,3 +246,31 @@ for name,args,_ in methods[follow]:
 print("PARROT_FOLLOW_THRESHOLD_FACT",json.dumps({f:sorted(v) for f,v in thresholds.items()},sort_keys=True))
 assert thresholds.get("startDistance") and thresholds.get("stopDistance")
 print("PARROT_FOLLOW_FACTS_OK start5_stop1_multiplier1=1 exact_threshold_owners=1 no_media=1")
+
+# Actual spawn registration and Animal brightness predicate.
+animal="net.minecraft.world.entity.animal.Animal"
+spawn="net.minecraft.world.entity.SpawnPlacements"
+bright=exact(animal,"isBrightEnoughToSpawn")
+assert any(op=="bipush" and t.strip()=="8" for op,t in bright)
+assert any(op.startswith("if_icmp") for op,_ in bright)
+assert call(bright,"net.minecraft.world.level.LevelReader","getRawBrightness") or call(bright,"net.minecraft.world.level.Level","getRawBrightness") or any(":(L" in t and ";I)I" in t for op,t in bright if op.startswith("invoke"))
+print("PARROT_BRIGHTNESS_FACT threshold8 comparator_gt_candidate=1")
+# Find the exact PARROT static field and following registration operands.
+etype="net.minecraft.world.entity.EntityType"
+alias=next(o for _,n,o in fields[etype] if n=="PARROT")
+lines=dump(spawn,"-c").splitlines();ops=[]
+for line in lines:
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if a:ops.append(a.groups())
+start=next(i for i,(op,t) in enumerate(ops) if op=="getstatic" and re.search(r"// Field "+re.escape(classes[etype].replace(".","/"))+r"\."+re.escape(alias)+r":",t))
+segment=ops[start:start+12]
+found=[]
+for op,t in segment:
+    if op!="getstatic":continue
+    a=re.search(r"// Field ([\w/$]+)\.([\w$]+):",t)
+    if not a:continue
+    own=rev.get(a.group(1))
+    if own:found.extend(own.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(own,[]) if o==a.group(2))
+assert any("PARROT" in x for x in found)
+print("PARROT_SPAWN_PLACEMENT_FACT",",".join(found))
+print("PARROT_SPAWN_SOURCE_FACTS_OK no_media=1")
