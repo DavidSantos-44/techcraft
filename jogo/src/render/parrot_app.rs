@@ -113,7 +113,7 @@ impl App{
                         // Selected near-player source no-action subset.
                         // Outside the known reset radius, do not invent
                         // a noActionTime value or choose another target.
-                        let no_action=if owner_valid&&(owner-m.pos).length_squared()<32.*32.{Some(0)}else{None};
+                        let no_action=if owner_valid&&(owner-m.pos).length()<32.{Some(0)}else{None};
                         let at=m.pos.block_pos();let mut rng=SchedulerRandom::for_chunk(self.world.seed^m.id,tick,ChunkPos::from_world(at.x,at.z));
                         let mut s=m.parrot_wander.unwrap_or_else(||crate::parrot_wander::Wander::new(m.id,tick-1,(m.id&1)as i32+12));
                         let _=s.tick(m,&self.world,tick,no_action,false,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)),|n|rng.bounded(n));
