@@ -45,6 +45,11 @@ fn simple_direct(id:BlockId)->bool{
         |b::PLANKS|b::SANDSTONE|b::STONE_BRICKS|b::TORCH)
 }
 fn safe_neighbor(id:BlockId)->bool{
+    // Only a water source neighboring a removed dry block is admitted.
+    // Direct fluid destruction, flowing/lava cells, waterlogging and
+    // submerged attachment survival remain separate and are refused.
+    #[cfg(feature="qa-creeper-water-bank")]
+    if id==b::WATER{return true;}
     simple_direct(id)||matches!(id,b::AIR|b::OBSIDIAN|b::BEDROCK)
 }
 #[cfg(not(feature="qa-creeper-ladder-support"))]
@@ -666,4 +671,50 @@ fn creeper_torch_support_dry_falling_direct_and_still_supported_notice(){
     assert_eq!(world.get_block(lateral),b::GRAVEL);assert_eq!(world.get_block(floor),b::BEDROCK);
     assert!(runtime.active().is_empty()&&runtime.saved_records(&world).unwrap().is_empty());
     println!("CREEPER_DRY_FALL_DIRECT_OK selected_direct=1 never_scheduled=1 old_simple_refused=1 lateral_notice=1 still_supported_no_fall=1");
+}
+
+#[cfg(all(test,feature="qa-creeper-water-bank"))]
+#[test]
+fn creeper_source_water_bank_wakes_existing_fluid_runtime(){
+    use crate::{creeper_game_block_effect::{self as select,Cell},fluid::FluidSystem};
+    use crate::block::{WATER,OBSIDIAN,DIRT,AIR};
+    let mut w=source_world();
+    let bank=IVec3::new(8,248,8);let source=IVec3::new(9,248,8);
+    // Stable solid basin; only the dry bank face will open.
+    for x in 7..=11{for z in 6..=10{
+        w.set_block_quiet(IVec3::new(x,247,z),OBSIDIAN);
+    }}
+    for p in [IVec3::new(10,248,8),IVec3::new(9,248,7),IVec3::new(9,248,9)]{
+        w.set_block_quiet(p,OBSIDIAN);
+    }
+    w.set_block_quiet(bank,DIRT);w.set_block_quiet(source,WATER);
+    assert_eq!(select::actual_cell(&w,source),Cell::Known{block:WATER,resistance:Some(100.)});
+    let plan=select::select(Power::Ordinary,[8.5,248.5,8.5],|p|select::actual_cell(&w,p),||Some(0.5)).unwrap();
+    assert!(plan.nonempty().any(|(p,_)|*p==bank));
+    assert!(plan.cells.iter().all(|(p,_)|*p!=source));
+    // Water is an observation, never part of the direct-removal allowlist.
+    assert!(!simple_direct(WATER));assert!(!safe_neighbor(b::WATER_FLOWING));assert!(!safe_neighbor(b::LAVA));
+    let order=ordered(&plan,bank);
+    let stale=SupportPlan::prepare(&w,&plan,&order).unwrap();
+    w.set_block_quiet(source,b::WATER_FLOWING);
+    assert!(stale.validate(&w).is_none());assert!(stale.commit(&mut w).is_none());
+    assert_eq!(w.get_block(bank),DIRT);
+    w.set_block_quiet(source,WATER);
+    let current=SupportPlan::prepare(&w,&plan,&order).unwrap();
+    assert_eq!(current.removals().len(),1);
+    let result=current.commit(&mut w).unwrap();
+    assert_eq!(result.changed,vec![bank]);
+    assert_eq!(w.get_block(bank),AIR);assert_eq!(w.get_block(source),WATER);
+    let mut fluids=FluidSystem::new();
+    fluids.notify_external_voxel_light(&mut w,&result.changed);
+    for p in result.changed{fluids.notify(p);}
+    // The existing approved water runtime wakes from the committed dry
+    // edit, rather than altering the source instantaneously.
+    assert!(fluids.tick(&mut w,0.05).iter().all(|p|*p!=bank));
+    assert_eq!(w.get_block(bank),AIR);
+    for _ in 0..4{let _=fluids.tick(&mut w,0.05);}
+    assert_eq!(w.get_block(bank),AIR);
+    for _ in 0..20{let _=fluids.tick(&mut w,0.05);}
+    assert!(b::is_water(w.get_block(bank)));assert_eq!(w.get_block(source),WATER);
+    println!("CREEPER_WATER_BANK_OK source_preserved=1 no_direct_fluid=1 stale_atomic=1 native_fluid_wake=1 initial_delay=1");
 }

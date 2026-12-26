@@ -1,0 +1,55 @@
+name: Signed General 62 water and armadillo stage preflight
+on:
+  push:
+    branches: ['dot/qa-general62-stage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general62-stage'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual signed water and armadillo with G61 regression
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_game_ -- --nocapture | tee "$RUNNER_TEMP/g62-old-loot.log"
+          grep -q CREEPER_GAME_LOOT_OLD_FALL_REFUSED "$RUNNER_TEMP/g62-old-loot.log"
+          cargo test --locked --features "$FEATURES" --test dot_armadillo -- --nocapture | tee "$RUNNER_TEMP/g62-arm.log"
+          grep -q 'ARMADILLO_THREAT_CONTRACT_OK.*ordinary_unchanged=1.*cold_marker_clear=1' "$RUNNER_TEMP/g62-arm.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general62_stage --example qa_general61_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general62_stage
+          old=target/debug/examples/qa_general61_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; old="$old.exe"; fi
+          "$ex" "$RUNNER_TEMP/g62-stage" | tee "$RUNNER_TEMP/g62-stage.log"
+          grep -q GENERAL62_STAGE_OK "$RUNNER_TEMP/g62-stage.log"
+          python ../qa-trabalho/integracao/general62_stage_process.py "$exe" "$RUNNER_TEMP/g62-stage" | tee "$RUNNER_TEMP/g62-open.log"
+          grep -q GENERAL62_OPEN_OK "$RUNNER_TEMP/g62-open.log"
+          "$old" "$RUNNER_TEMP/g61-regression" | tee "$RUNNER_TEMP/g61-stage.log"
+          grep -q GENERAL61_STAGE_OK "$RUNNER_TEMP/g61-stage.log"
+          python ../qa-trabalho/integracao/general61_stage_process.py "$exe" "$RUNNER_TEMP/g61-regression" | tee "$RUNNER_TEMP/g61-open.log"
+          grep -q GENERAL61_OPEN_OK "$RUNNER_TEMP/g61-open.log"

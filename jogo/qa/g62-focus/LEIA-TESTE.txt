@@ -1,0 +1,20 @@
+TECHCRAFT - GERAL 62 - CENAS DESCARTAVEIS
+Extraia em pasta nova; nao copie sobre seus mundos pessoais.
+Mantenha textures.zip local ao lado do executavel, se usava.
+Atualizador desligado. Nenhum arquivo do Minecraft foi incluido.
+Abra Jogar-Geral.cmd. Apenas duas frentes novas.
+
+1. Creeper - margem de agua (Java 1.21.1 local para loot)
+   Provoque a explosao (isqueiro slot 2, escudo slot 1).
+   A terra da margem deve desaparecer, a fonte deve ficar e,
+   apos pequeno atraso, a agua deve preencher o espaco aberto.
+   Observe apos salvar e reabrir. Nao precisa testar novamente rios.
+
+2. Tatu - ameacas e trela (sem catalogo local)
+   Com o zumbi do deserto perto, o tatu deve se enrolar.
+   Amarre a trela (slot 1): o tatu deve se desenrolar.
+   Salve e reabra; a trela e os animais devem estar presentes.
+   Solte com a mao vazia (slot 9): o tatu deve voltar a se enrolar
+   se o zumbi ainda estiver perto. A trela deve retornar uma vez.
+
+Cenas assinadas; nao trocam comportamento de mundos pessoais.

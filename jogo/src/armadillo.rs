@@ -67,8 +67,19 @@ pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3
 /// Keep the existing QA scan radius and cadence; no new numeric claims.
 pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
-    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
-        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).chain(extra).collect();
+    #[cfg(not(feature="qa-armadillo-threat-contract"))]
+    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&legacy_undead(m.kind)).map(|m|m.pos).chain(extra).collect();
+    #[cfg(feature="qa-armadillo-threat-contract")]
+    let (undead,source_undead)={
+        let selected=mobs.iter().any(Mob::armadillo_source_threat_selected);
+        let mut old=Vec::new();let mut source=Vec::new();
+        for m in mobs.iter().filter(|m|m.health>0.){
+            if legacy_undead(m.kind){old.push(m.pos);}
+            if selected&&source_undead_kind(m.kind)&&world.is_resident(m.pos.block_pos()){source.push(m.pos);}
+        }
+        for p in extra{old.push(p);if selected{source.push(p);}}
+        (old,source)
+    };
     for mob in mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.){
         if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
         let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);
@@ -77,7 +88,25 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
             // the cell containing the center of its feet; no flow computed.
             &&!crate::fluid::water_contact(world,bb,false).0;
         let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
-        let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
+        #[cfg(feature="qa-armadillo-threat-contract")]
+        let nearby=if mob.armadillo_source_threat_selected(){&source_undead}else{&undead};
+        #[cfg(not(feature="qa-armadillo-threat-contract"))]
+        let nearby=&undead;
+        let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||nearby.iter().any(|&p|near(p));
+        #[cfg(feature="qa-armadillo-threat-contract")]
+        let grounded=grounded&&(!mob.armadillo_source_threat_selected()||
+            mob.leash.is_none()&&mob.state!=crate::mobs::MobState::Flee);
         mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
     }
+}
+
+// Factual Java 1.21.1 tag membership, not the generic damage predicate.
+// Separate legacy and selected lists so unmarked bodies remain unchanged.
+fn legacy_undead(kind:MobKind)->bool{
+    matches!(kind,MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)
+}
+#[cfg(feature="qa-armadillo-threat-contract")]
+fn source_undead_kind(kind:MobKind)->bool{
+    legacy_undead(kind)||matches!(kind,MobKind::Husk|MobKind::Drowned|MobKind::ZombieVillager
+        |MobKind::Stray|MobKind::Bogged|MobKind::Zoglin)
 }

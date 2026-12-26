@@ -154,3 +154,57 @@ fn tatu_breed_prepared_app_and_reload(){
     assert_eq!(after,before);assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),6);
     println!("GENERAL_ARMADILLO_BREED_APP_OK adults=2 baby=1 eyes=2 cooldown=2 reopened=1 source_before_save_unchanged=1 far_duplicates=0");
 }
+
+#[cfg(all(test,feature="qa-armadillo-threat-contract"))]
+#[test]
+fn tatu_app_undead_threat_lead_actual_input_and_cold(){
+    use crate::{item::ITEM_LEAD,vela_corda::LeashAnchor};
+    let mut app=Box::new(App::build(AudioEngine::silent_for_test));app.world=World::new(119);
+    for x in 1..=14{for z in 1..=14{
+        app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        for y in 150..155{app.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);
+    app.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Husk,p+Vec3::new(2.,0.,0.),903)];
+    assert!(app.mobs[0].select_armadillo_source_threat_qa());
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.player=Player::new(p+Vec3::new(0.,0.,2.5));
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_LEAD,1));
+    app.survival.inventory.selected=0;
+    let index=|a:&App|a.mobs.iter().position(|m|m.id==901).unwrap();
+    let aim=|a:&mut App|{
+        let p=a.mobs[index(a)].pos;
+        a.player=Player::new(p+Vec3::new(0.,0.,2.5));
+        let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut app);
+    app.update_armadillo_threats_qa(0.05);
+    assert!(app.mobs[index(&app)].armadillo_rolled());
+    app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_LEAD),0);
+    assert_eq!(app.mobs[index(&app)].leash,Some(LeashAnchor::Player));
+    app.update_armadillo_threats_qa(0.05);
+    assert!(!app.mobs[index(&app)].armadillo_rolled());
+    let dir=std::env::temp_dir().join(format!("techcraft-tatu-threat-lead-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA tatu trela".into(),slug:"qa-tatu-trela".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game(),"{}",app.error_message);
+    app.load_save_from(&path).unwrap();
+    assert_eq!(app.mobs.iter().filter(|m|m.id==901).count(),1);
+    assert_eq!(app.mobs[index(&app)].leash,Some(LeashAnchor::Player));assert!(!app.mobs[index(&app)].armadillo_rolled());
+    assert!(!app.mobs[index(&app)].armadillo_source_threat_selected());
+    let ix=index(&app);assert!(app.mobs[ix].select_armadillo_source_threat_qa());
+    assert_eq!(app.survival.inventory.count_item(ITEM_LEAD),0);
+    // Only the armadillo and its leash are under test. A new authored
+    // threat after cold load exercises type classification again.
+    app.mobs.retain(|m|m.id==901);
+    let p=app.mobs[0].pos;app.mobs.push(Mob::new(MobKind::Bogged,p+Vec3::new(2.,0.,0.),905));
+    aim(&mut app);app.update_armadillo_threats_qa(0.05);assert!(!app.mobs[index(&app)].armadillo_rolled());
+    app.survival.inventory.selected=8;app.use_right(true);
+    assert!(app.mobs[index(&app)].leash.is_none());assert_eq!(app.survival.inventory.count_item(ITEM_LEAD),1);
+    app.update_armadillo_threats_qa(0.05);assert!(app.mobs[index(&app)].armadillo_rolled());
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMADILLO_THREAT_APP_OK actual_husk=1 actual_bogged=1 lead_click=1 unroll=1 cold_single_body=1 leash_restore=1 detach_once=1 threat_reacquired=1");
+}

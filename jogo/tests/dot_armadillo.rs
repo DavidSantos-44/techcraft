@@ -76,3 +76,61 @@ fn armadillos_in_love_do_not_birth_while_rolled(){
     assert_eq!(breeding::tick(&mut mobs,&world,141),0);
     println!("ARMADILLO_BREED_THREAT_OK rolled_births=0 clear_births=1 duplicates=0");
 }
+
+#[cfg(feature="qa-armadillo-threat-contract")]
+#[test]
+fn armadillo_undead_families_and_roll_eligibility(){
+    use jogo_voxel::{mobs::{Mob,MobKind,MobState},math::IVec3,block::GRASS,vela_corda::LeashAnchor};
+    let mut world=World::new(118);
+    for x in 2..=13{for z in 2..=13{
+        world.set_block_quiet(IVec3::new(x,149,z),GRASS);
+        for y in 150..155{world.set_block_quiet(IVec3::new(x,y,z),jogo_voxel::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);let near=p+Vec3::new(2.,0.,0.);
+    let fresh=||{let mut m=Mob::new(MobKind::Armadillo,p,901);assert!(m.select_armadillo_source_threat_qa());m};
+    for kind in [MobKind::Zombie,MobKind::PigZombie,MobKind::Skeleton,MobKind::WitherSkeleton,
+        MobKind::Husk,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Stray,MobKind::Bogged,MobKind::Zoglin]{
+        let mut mobs=vec![fresh(),Mob::new(kind,near,903)];
+        armadillo::update_threats(&mut mobs,&world,p,false,0.05);
+        assert!(mobs[0].armadillo_rolled(),"{kind:?}");
+        mobs.pop();
+        for _ in 0..79{armadillo::update_threats(&mut mobs,&world,p,false,0.05);}
+        assert!(mobs[0].armadillo_rolled(),"{kind:?} clear tick79");
+        armadillo::update_threats(&mut mobs,&world,p,false,0.05);
+        assert!(!mobs[0].armadillo_rolled(),"{kind:?} clear tick80");
+    }
+    for kind in [MobKind::Creeper,MobKind::Spider,MobKind::CaveSpider,MobKind::Piglin,MobKind::Cow]{
+        let mut mobs=vec![fresh(),Mob::new(kind,near,903)];
+        armadillo::update_threats(&mut mobs,&world,p,false,0.05);
+        assert!(!mobs[0].armadillo_rolled(),"{kind:?}");
+    }
+    let mut mobs=vec![fresh(),Mob::new(MobKind::Husk,near,903)];
+    armadillo::update_threats(&mut mobs,&world,p,false,0.05);
+    assert!(mobs[0].armadillo_rolled());
+    mobs[0].leash=Some(LeashAnchor::Player);
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(!mobs[0].armadillo_rolled());assert!(mobs[0].leash.is_some());
+    mobs[0].leash=None;mobs[0].state=MobState::Flee;
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(!mobs[0].armadillo_rolled());assert_eq!(mobs[0].state,MobState::Flee);
+    mobs[0].state=MobState::Idle;mobs[0].pos.y+=2.;
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(!mobs[0].armadillo_rolled());
+    mobs[0].pos=p;world.set_block_quiet(p.block_pos(),jogo_voxel::block::WATER);
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(!mobs[0].armadillo_rolled());
+    world.set_block_quiet(p.block_pos(),jogo_voxel::block::AIR);
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(mobs[0].armadillo_rolled());
+    let r=armadillo::snapshot(&mobs,0);let encoded=armadillo::encode(&r).unwrap();
+    assert_eq!(&encoded[..4],b"ARD1");assert_eq!(encoded.len(),46);
+    let mut cold=vec![];assert!(armadillo::restore(&mut cold,&armadillo::decode(&encoded).unwrap(),0));
+    assert!(cold[0].armadillo_rolled());assert_eq!(armadillo::snapshot(&cold,0),r);
+    assert!(!cold[0].armadillo_source_threat_selected());
+    let mut unmarked=vec![Mob::new(MobKind::Armadillo,p,909),Mob::new(MobKind::Husk,near,911)];
+    armadillo::update_threats(&mut unmarked,&world,p,false,0.05);assert!(!unmarked[0].armadillo_rolled());
+    assert!(!unmarked[1].select_armadillo_source_threat_qa());
+    assert!(unmarked[0].select_armadillo_source_threat_qa());
+    armadillo::update_threats(&mut unmarked,&world,p,false,0.05);assert!(unmarked[0].armadillo_rolled());
+    println!("ARMADILLO_THREAT_CONTRACT_OK represented_undead=10 non_undead=5 clear_ticks=80 lead_refused=1 flee_refused=1 air_refused=1 water_refused=1 cold_codec_same=1 ordinary_unchanged=1 cold_marker_clear=1");
+}

@@ -159,6 +159,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-creeper-plant-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_plant_process_proof(){eprintln!("CREEPER_PLANT_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-creeper-water-bank-app")]
+    if args.len()==1&&args[0]=="--techcraft-creeper-water-bank-proof"{
+        if let Err(e)=jogo_voxel::render::creeper_water_bank_process_proof(){eprintln!("CREEPER_WATER_BANK_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-creeper-falling-app")]
     if args.len()==1&&args[0]=="--techcraft-creeper-falling-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_falling_process_proof(){eprintln!("CREEPER_FALLING_APP_REFUSED {e}");std::process::exit(1);}return;
@@ -170,6 +174,10 @@ fn main() {
     #[cfg(feature="qa-creeper-farm-terminal")]
     if args.len()==1&&args[0]=="--techcraft-creeper-farm-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_farm_process_proof(){eprintln!("CREEPER_FARM_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-general62-stage")]
+    if args.len()==1&&args[0]=="--techcraft-general62-open-proof"{
+        if let Err(e)=jogo_voxel::render::general62_open_proof(){eprintln!("GENERAL62_OPEN_REFUSED {e}");std::process::exit(1);}return;
     }
     #[cfg(feature="qa-general61-stage")]
     if args.len()==1&&args[0]=="--techcraft-general61-open-proof"{

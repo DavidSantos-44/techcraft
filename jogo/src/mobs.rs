@@ -848,6 +848,7 @@ pub struct Mob {
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
+    #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:bool,
     #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
     // Positive admission witness only. A generic constructor or cold
     // archive restoration must not manufacture a persistence decision.
@@ -1065,6 +1066,7 @@ impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
+            #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
@@ -1669,6 +1671,15 @@ impl Mob {
         self.pos=pos;self.vel=vel;
         let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
     }
+    /// Transient explicit selection for a disposable signed room.
+    /// Generic construction and ARD1/ARD2 restore never select it.
+    #[cfg(feature="qa-armadillo-threat-contract")]
+    pub fn select_armadillo_source_threat_qa(&mut self)->bool{
+        if self.kind!=MobKind::Armadillo||self.eco_id.is_some()||self.id==0||!self.health.is_finite()||self.health<=0.{return false;}
+        self.armadillo_source_threat_selected=true;true
+    }
+    #[cfg(feature="qa-armadillo-threat-contract")]
+    pub fn armadillo_source_threat_selected(&self)->bool{self.armadillo_source_threat_selected}
     pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
     pub(crate) fn armadillo_record(&self,now:u64)->Option<crate::armadillo::ArmadilloRecord>{
         let left=|until:u64|until.saturating_sub(now).min(u16::MAX as u64)as u16;

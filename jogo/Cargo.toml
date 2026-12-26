@@ -209,13 +209,17 @@ qa-general59-stage = ["qa-creeper-torch-terminal-app"]
 qa-general60-cohort = ["qa-general59-stage","qa-creeper-ladder-support","qa-creeper-juvenile-farm-death","qa-player-contact-app"]
 qa-general60-stage = ["qa-general60-cohort","qa-contact-hostile-archive"]
 qa-general61-stage = ["qa-general60-stage","qa-creeper-plant-app","qa-creeper-falling-app"]
+qa-general62-stage = ["qa-general61-stage","qa-creeper-water-bank-app","qa-armadillo-threat-contract"]
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]
 qa-creeper-ladder-support = ["qa-creeper-torch-support"]
 qa-creeper-plant-support = ["qa-creeper-ladder-support"]
 qa-creeper-plant-app = ["qa-creeper-plant-support","qa-general60-cohort"]
 qa-creeper-falling-support = ["qa-creeper-ladder-support"]
+qa-creeper-water-bank = ["qa-creeper-torch-support"]
+qa-creeper-water-bank-app = ["qa-creeper-water-bank","qa-general61-stage"]
 qa-creeper-falling-app = ["qa-creeper-falling-support","qa-general60-cohort"]
+qa-armadillo-threat-contract = []
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
@@ -533,3 +537,8 @@ required-features = ["main-consolidada","qa-general60-stage"]
 name = "qa_general61_stage"
 path = "examples/qa_general61_stage.rs"
 required-features = ["main-consolidada","qa-general61-stage"]
+
+[[example]]
+name = "qa_general62_stage"
+path = "examples/qa_general62_stage.rs"
+required-features = ["main-consolidada","qa-general62-stage"]

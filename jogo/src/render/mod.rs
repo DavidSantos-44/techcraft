@@ -12404,6 +12404,8 @@ impl App {
         let general60=general60_stage::prepare_open(path)?;
         #[cfg(feature="qa-general61-stage")]
         let general61=general61_stage::prepare_open(path)?;
+        #[cfg(feature="qa-general62-stage")]
+        let general62=general62_stage::prepare_open(path)?;
         #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
@@ -12419,6 +12421,8 @@ impl App {
         if let Some(room)=general60{self.bind_general60_room(room)?;}
         #[cfg(feature="qa-general61-stage")]
         if let Some(room)=general61{self.bind_general61_room(room)?;}
+        #[cfg(feature="qa-general62-stage")]
+        if let Some(room)=general62{self.bind_general62_room(room)?;}
         Ok(())
     }
 
@@ -28822,6 +28826,8 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-torch-terminal-app")] pub use creeper_torch_app::creeper_torch_process_proof;
 #[cfg(feature="qa-creeper-plant-app")] mod creeper_plant_app;
 #[cfg(feature="qa-creeper-plant-app")] pub use creeper_plant_app::creeper_plant_process_proof;
+#[cfg(feature="qa-creeper-water-bank-app")] mod creeper_water_bank_app;
+#[cfg(feature="qa-creeper-water-bank-app")] pub use creeper_water_bank_app::creeper_water_bank_process_proof;
 #[cfg(feature="qa-creeper-falling-app")] mod creeper_falling_app;
 #[cfg(feature="qa-creeper-falling-app")] pub use creeper_falling_app::creeper_falling_process_proof;
 #[cfg(feature="qa-player-contact-app")] mod player_contact_app;
@@ -28849,5 +28855,7 @@ impl App{
 #[cfg(feature="qa-general59-stage")] pub use general59_stage::{prepare_general59_stage,general59_open_proof};
 #[cfg(feature="qa-general60-stage")] mod general60_stage;
 #[cfg(feature="qa-general60-stage")] pub use general60_stage::{prepare_general60_stage,general60_open_proof};
+#[cfg(feature="qa-general62-stage")] mod general62_stage;
+#[cfg(feature="qa-general62-stage")] pub use general62_stage::{prepare_general62_stage,general62_open_proof};
 #[cfg(feature="qa-general61-stage")] mod general61_stage;
 #[cfg(feature="qa-general61-stage")] pub use general61_stage::{prepare_general61_stage,general61_open_proof};

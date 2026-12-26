@@ -4604,6 +4604,10 @@ pub(crate) fn verify_local_creeper_plant_loot(path:&Path)->Result<(),String>{
         ("data/minecraft/loot_table/blocks/short_grass.json","42fb3dc22af8f27da0465428ea966a2b2a385e98247b08e955ad0f56f2cb3ec4"),
     ];verify_local_support_loot(path,&EXPECTED)
 }
+#[cfg(feature="qa-general62-stage")]
+pub(crate) fn verify_local_creeper_water_bank_loot(path:&Path)->Result<(),String>{
+    verify_local_support_loot(path,&SOURCE_SUPPORT_BASE[1..2])
+}
 #[cfg(feature="qa-general61-stage")]
 pub(crate) fn verify_local_creeper_falling_loot(path:&Path)->Result<(),String>{
     const EXPECTED:[(&str,&str);4]=[
