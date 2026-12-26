@@ -1,0 +1,124 @@
+//! Isolated fictional voxel-game effect: source-backed Java 1.21.1 raw
+//! entity health-point and motion receipt with real engine collision
+//! geometry. No application to player, mobs, terrain or inventory yet.
+//! Java uses a double-coordinate collider ray; the actual adapter here
+//! uses TechCraft f32 world geometry and is not a claim of exact edge rays.
+use crate::math::{Aabb,Vec3};
+use crate::world::World;
+pub(crate) type Point=[f64;3];
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Power{Ordinary,Charged}
+impl Power{fn diameter(self)->f64{match self{Self::Ordinary=>6.,Self::Charged=>12.}}}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Coverage{pub visible:u32,pub total:u32}
+impl Coverage{
+    pub(crate) fn fraction(self)->f32{self.visible as f32/self.total as f32}
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Receipt{pub coverage:Coverage,pub distance_fraction:f64,pub raw_hp:f32,pub game_motion:Point}
+fn finite(p:Point)->bool{p.into_iter().all(f64::is_finite)}
+fn vec64(v:Vec3)->Point{[f64::from(v.x),f64::from(v.y),f64::from(v.z)]}
+fn sub(a:Point,b:Point)->Point{std::array::from_fn(|i|a[i]-b[i])}
+fn norm(a:Point)->f64{(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]).sqrt()}
+/// The sample grid uses the actual entity bounding box. Iterate original
+/// floating steps (do not use an integer endpoint approximation). Missing
+/// collision evidence is distinct from a known blocked sample.
+pub(crate) fn sample_coverage(min:Point,max:Point,mut visible:impl FnMut(Point)->Option<bool>)->Option<Coverage>{
+    if !finite(min)||!finite(max){return None;}
+    let span=sub(max,min);
+    // The current game's supported entities are small. Reject malformed
+    // inputs rather than allow unbounded sample work in a voxel frame.
+    if span.into_iter().any(|d|!(0.0..=16.).contains(&d)){return None;}
+    let step=span.map(|d|1./(d*2.+1.));
+    let offset=step.map(|d|(1.-(1./d).floor()*d)/2.);
+    let mut out=Coverage{visible:0,total:0};
+    let mut x=0.;
+    while x<=1. {
+        let mut y=0.;
+        while y<=1. {
+            let mut z=0.;
+            while z<=1. {
+                let p=[min[0]+x*span[0]+offset[0],min[1]+y*span[1],min[2]+z*span[2]+offset[2]];
+                out.visible+=u32::from(visible(p)?);out.total+=1;z+=step[2];
+            }
+            y+=step[1];
+        }
+        x+=step[0];
+    }
+    (out.total>0).then_some(out)
+}
+/// The source damage calculator returns fractional f32 health points,
+/// not an integer-truncated value. The entity loop admits distance<=1
+/// and nonzero eye-direction; resistance affects motion only.
+pub(crate) fn from_coverage(power:Power,center:Point,feet:Point,eye:Point,resistance:f64,coverage:Coverage)->Option<Receipt>{
+    if !finite(center)||!finite(feet)||!finite(eye)||!resistance.is_finite()||!(0.0..=1.0).contains(&resistance)
+        ||coverage.total==0||coverage.visible>coverage.total{return None;}
+    let distance=norm(sub(feet,center))/power.diameter();
+    let vector=sub(eye,center);let len=norm(vector);
+    if !distance.is_finite()||distance>1.||len==0.||!len.is_finite(){return None;}
+    let factor=(1.-distance)*f64::from(coverage.fraction());
+    let raw=((factor*factor+factor)/2.*7.*power.diameter()+1.) as f32;
+    Some(Receipt{coverage,distance_fraction:distance,raw_hp:raw,
+        game_motion:vector.map(|v|v/len*factor*(1.-resistance))})
+}
+pub(crate) fn actual_geometry(world:&World,power:Power,center:Vec3,feet:Vec3,eye_y:f32,bounds:Aabb,resistance:f64)->Option<Receipt>{
+    if !crate::vehicle::finite(center)||!crate::vehicle::finite(feet)||!eye_y.is_finite(){return None;}
+    let center64=vec64(center);let feet64=vec64(feet);let eye=vec64(Vec3::new(feet.x,eye_y,feet.z));
+    if norm(sub(feet64,center64))>power.diameter()||!world.is_resident(center.block_pos()){return None;}
+    let coverage=sample_coverage(vec64(bounds.min),vec64(bounds.max),|p|{
+        let point=Vec3::new(p[0]as f32,p[1]as f32,p[2]as f32);
+        if !world.is_resident(point.block_pos()){return None;}
+        let delta=center-point;let distance=delta.length();
+        if distance==0.{return Some(true);}
+        match crate::raycast::raycast_collision(world,point,delta,distance){
+            Some(hit) if !world.is_resident(hit.block)=>None,
+            Some(_)=>Some(false),
+            None=>Some(true)
+        }
+    })?;
+    from_coverage(power,center64,feet64,eye,resistance,coverage)
+}
+
+#[test]
+fn creeper_game_effect_grid_and_raw_fractional_hp(){
+    let mut points=Vec::new();
+    let coverage=sample_coverage([-0.3,0.,-0.3],[0.3,1.8,0.3],|p|{points.push(p);Some(true)}).unwrap();
+    assert_eq!(coverage,Coverage{visible:45,total:45});
+    assert!(points[0][0]>-0.3&&points[0][1]==0.&&points[0][2]>-0.3);
+    let center=[0.,0.,0.];let feet=[3.,0.,0.];let eye=[3.,1.62,0.];
+    let r=from_coverage(Power::Ordinary,center,feet,eye,0.,coverage).unwrap();
+    assert_eq!(r.raw_hp,16.75);assert_eq!(r.distance_fraction,0.5);
+    assert!((norm(r.game_motion)-0.5).abs()<1e-10);
+    let r=from_coverage(Power::Charged,center,feet,eye,0.5,coverage).unwrap();
+    assert_eq!(r.raw_hp,56.125);assert!((norm(r.game_motion)-0.375).abs()<1e-10);
+    let blocked=Coverage{visible:0,total:45};
+    let r=from_coverage(Power::Ordinary,center,feet,eye,0.,blocked).unwrap();assert_eq!(r.raw_hp,1.);assert_eq!(r.game_motion,[0.;3]);
+    assert!(from_coverage(Power::Ordinary,center,[6.01,0.,0.],eye,0.,coverage).is_none());
+    assert_eq!(from_coverage(Power::Ordinary,center,[6.,0.,0.],[6.,1.,0.],0.,coverage).unwrap().raw_hp,1.);
+    assert!(from_coverage(Power::Ordinary,center,feet,center,0.,coverage).is_none());
+    assert!(sample_coverage([0.;3],[1.;3],|_|None).is_none());
+    println!("CREEPER_GAME_EFFECT_GRID_OK samples45=1 source_f32_fractional=1 distance_feet=1 eye_direction=1 resistance_motion_only=1 boundary=1");
+}
+#[test]
+fn creeper_game_effect_actual_collision_cover_and_missing(){
+    use crate::{block::{AIR,STONE,STONE_SLAB_BOTTOM},chunk::ChunkPos,math::IVec3};
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..11{for z in 2..8{for y in 249..254{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==249{STONE}else{AIR});
+    }}}
+    let center=Vec3::new(5.5,250.1,4.5);let feet=Vec3::new(8.5,250.,4.5);
+    let bounds=Aabb{min:feet-Vec3::new(0.3,0.,0.3),max:feet+Vec3::new(0.3,1.8,0.3)};
+    let clear=actual_geometry(&w,Power::Ordinary,center,feet,251.62,bounds,0.).unwrap();assert_eq!(clear.coverage.visible,clear.coverage.total);
+    for z in 3..=5{w.set_block_quiet(IVec3::new(7,250,z),STONE_SLAB_BOTTOM);}
+    let partial=actual_geometry(&w,Power::Ordinary,center,feet,251.62,bounds,0.).unwrap();
+    assert!(partial.coverage.visible>0&&partial.coverage.visible<clear.coverage.visible);
+    for z in 3..=5{for y in 250..=252{w.set_block_quiet(IVec3::new(7,y,z),STONE);}}
+    let blocked=actual_geometry(&w,Power::Ordinary,center,feet,251.62,bounds,0.).unwrap();
+    assert_eq!(blocked.coverage.visible,0);assert_eq!(blocked.raw_hp,1.);
+    assert!(partial.raw_hp>blocked.raw_hp&&partial.raw_hp<clear.raw_hp);
+    // Cached world coverage: a missing target chunk cannot be assumed clear.
+    let far=Vec3::new(17.5,250.,4.5);
+    let bounds=Aabb{min:far-Vec3::new(0.3,0.,0.3),max:far+Vec3::new(0.3,1.8,0.3)};
+    assert!(actual_geometry(&w,Power::Charged,Vec3::new(12.5,250.,4.5),far,251.62,bounds,0.).is_none());
+    println!("CREEPER_GAME_EFFECT_WORLD_OK actual_clear={} partial={} full={} missing_refused=1 no_terrain_write_by_calculator=1",clear.coverage.visible,partial.coverage.visible,blocked.coverage.visible);
+}
