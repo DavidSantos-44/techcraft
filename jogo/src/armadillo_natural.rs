@@ -278,3 +278,86 @@ fn creature_completed_clock_cadence_exact_and_no_replay(){
     end.advance_completed_frame(0.05).unwrap();assert_eq!(bound.complete(u64::MAX-1,end),Some(None));
     println!("CREATURE_CADENCE_CORE_OK fps20_60_180=1 exact400=1 two_tick_crossing=1 daylight_sleep_independent=1 cold_no_replay=1 gap_refused=1 overflow_safe=1");
 }
+
+/// Shared Java natural-spawn lower-distance gate. The creature type's
+/// far-spawn/despawn predicate is deliberately not asserted here.
+/// Coordinates are measured from the candidate feet point and from the
+/// center of the supplied shared world-spawn block, never the player's
+/// respawn bed. The caller supplies real crossing eligibility.
+#[cfg(feature="qa-creature-shared-distance")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct SharedOrigin{
+    pub(crate) player:Vec3,
+    pub(crate) spawn:IVec3,
+    pub(crate) origin:crate::chunk::ChunkPos,
+}
+#[cfg(feature="qa-creature-shared-distance")]
+impl SharedOrigin{
+    pub(crate) fn admits(self,at:IVec3,crossing_allowed:impl Fn(crate::chunk::ChunkPos)->bool)->bool{
+        if !crate::vehicle::finite(self.player)||at.y<=0||at.y>=WORLD_HEIGHT{return false;}
+        let feet=[f64::from(at.x)+0.5,f64::from(at.y),f64::from(at.z)+0.5];
+        let p=[f64::from(self.player.x),f64::from(self.player.y),f64::from(self.player.z)];
+        let center=[f64::from(self.spawn.x)+0.5,f64::from(self.spawn.y)+0.5,f64::from(self.spawn.z)+0.5];
+        let squared=|q:[f64;3]|(feet[0]-q[0]).powi(2)+(feet[1]-q[1]).powi(2)+(feet[2]-q[2]).powi(2);
+        if squared(p)<=576.||squared(center)<576.{return false;}
+        let cp=crate::chunk::ChunkPos::from_world(at.x,at.z);
+        cp==self.origin||crossing_allowed(cp)
+    }
+}
+#[cfg(feature="qa-creature-shared-distance")]
+pub(crate) fn plan_distance_group(world:&World,mobs:&[Mob],choice:Choice,budget:usize,sites:&[(IVec3,u64)],
+    origin:SharedOrigin,active:impl Fn(crate::chunk::ChunkPos)->bool,crossing_allowed:impl Fn(crate::chunk::ChunkPos)->bool)->Option<GroupPlan>{
+    if sites.len()>16{return None;}
+    let filtered:Vec<_>=sites.iter().copied().filter(|(at,_)|origin.admits(*at,&crossing_allowed)).collect();
+    plan_group(world,mobs,choice,budget,&filtered,active)
+}
+#[cfg(feature="qa-creature-shared-distance")]
+impl GroupPlan{
+    pub(crate) fn commit_with_distance(self,world:&World,mobs:&mut Vec<Mob>,origin:SharedOrigin,
+        active:impl Fn(crate::chunk::ChunkPos)->bool,crossing_allowed:impl Fn(crate::chunk::ChunkPos)->bool)->Option<Vec<u64>>{
+        if self.sites.iter().any(|(at,_)|!origin.admits(*at,&crossing_allowed)){return None;}
+        self.commit(world,mobs,active)
+    }
+}
+
+#[cfg(all(test,feature="qa-creature-shared-distance"))]
+#[test]
+fn creature_shared_distance_boundaries_actual_generated_revalidation(){
+    use crate::chunk::ChunkPos;
+    let at=IVec3::new(0,64,0);let start=ChunkPos::new(0,0);
+    let mut witness=SharedOrigin{player:Vec3::new(24.5,64.,0.5),spawn:IVec3::new(24,64,0),origin:start};
+    assert!(!witness.admits(at,|_|true));witness.player.x=24.5001;
+    assert!(witness.admits(at,|_|panic!("same chunk must not query crossing")));
+    witness.spawn=IVec3::new(23,64,0);assert!(!witness.admits(at,|_|true));
+    witness.spawn=IVec3::new(24,64,0);witness.player=Vec3::new(0.5,88.,0.5);
+    assert!(!witness.admits(at,|_|true));witness.player.y=88.0001;assert!(witness.admits(at,|_|true));
+    witness.player=Vec3::new(f32::NAN,0.,0.);assert!(!witness.admits(at,|_|true));
+    let neg=IVec3::new(-1,64,-1);
+    witness.player=Vec3::new(40.,64.,0.);witness.spawn=IVec3::new(40,64,0);
+    assert!(!witness.admits(neg,|_|false));
+    assert!(witness.admits(neg,|p|p==ChunkPos::new(-1,-1)));
+
+    let seed=73;
+    let cp=(-64..=64).find_map(|z|(-64..=64).find_map(|x|{
+        let p=ChunkPos::new(x,z);let(bx,bz)=p.origin();
+        (biome::biome_at(seed,bx+8,bz+8)==Biome::Savanna).then_some(p)
+    })).unwrap();
+    let(x,z)=cp.origin();let mut w=World::new(seed);w.generate_area(cp,2);
+    let mut sites=Vec::new();
+    for xx in x..x+16{for zz in z..z+16{
+        let p=IVec3::new(xx,w.surface_height(xx,zz)+1,zz);let id=901+2*sites.len()as u64;
+        if candidate_at(&w,&[],p,id).is_some(){sites.push((p,id));if sites.len()>=6{break;}}
+    }if sites.len()>=6{break;}}
+    let first=sites[0].0;
+    let far=SharedOrigin{player:Vec3::new((x+50)as f32,first.y as f32,z as f32),spawn:IVec3::new(x-50,first.y,z),origin:cp};
+    let near=SharedOrigin{player:Vec3::new(first.x as f32+0.5,first.y as f32,first.z as f32+0.5),..far};
+    let choice=Choice::Armadillo{requested:3};let mut bodies=Vec::new();let count=w.chunk_count();
+    assert!(plan_distance_group(&w,&bodies,choice,3,&sites[..1],near,|p|p==cp,|_|false).is_none());
+    let plan=plan_distance_group(&w,&bodies,choice,3,&sites,far,|p|p==cp,|_|false).unwrap();
+    assert_eq!(plan.len(),3);
+    assert!(plan.clone().commit_with_distance(&w,&mut bodies,near,|p|p==cp,|_|false).is_none());
+    assert!(bodies.is_empty());assert_eq!(w.chunk_count(),count);
+    assert_eq!(plan.commit_with_distance(&w,&mut bodies,far,|p|p==cp,|_|false).unwrap().len(),3);
+    assert_eq!(bodies.len(),3);assert_eq!(w.chunk_count(),count);
+    println!("CREATURE_SHARED_DISTANCE_OK strict_player24=1 spawn_center=1 vertical=1 nonfinite_refused=1 negative_crossing=1 real_generated_group3=1 stale_distance_atomic=1 no_load=1 no_far_range_claim=1");
+}
