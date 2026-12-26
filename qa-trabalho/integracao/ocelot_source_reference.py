@@ -167,3 +167,19 @@ for n,args,_ in methods[ocelot]:
     print("OCELOT_LIFECYCLE_SOURCE_FACT",n,json.dumps(found,sort_keys=True))
     if n in ("addAdditionalSaveData","readAdditionalSaveData"):assert "Trusting" in found["keys"]
 print("OCELOT_LIFECYCLE_SOURCE_OK no_media=1")
+
+# Temptation and avoidance goal facts. No pathfinder source copied.
+for c in ["net.minecraft.world.entity.ai.goal.TemptGoal","net.minecraft.world.entity.ai.goal.AvoidEntityGoal",ocelot+"$OcelotTemptGoal",ocelot+"$OcelotAvoidEntityGoal"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("<init>","canUse","canContinueToUse","start","stop","tick","isRunning","canScare"):continue
+        rs=exact(c,n,args,alias)
+        members=member_fact(rs,c)
+        constants=set()
+        for op,v in rs:
+            if op in ("bipush","sipush"):constants.add(v.strip())
+            if op.startswith("ldc"):
+                a=re.search(r"// (?:float|double|int|long) (-?[0-9.]+[dfl]?)$",v.strip())
+                if a:constants.add(a.group(1))
+        relevant=lambda k:any(s in k.lower() for s in ("distance","running","calm","scare","tempt","food","cooldown","target","navigation","move","stop","start","rot","xyz","player","delay","look","speed"))
+        print("OCELOT_GOAL_FACT",c.rsplit(".",1)[-1],n,"constants="+",".join(sorted(constants)),json.dumps({k:[x for x in v if relevant(x)] for k,v in members.items()},sort_keys=True))
+print("OCELOT_GOAL_SOURCE_OK no_media=1")
