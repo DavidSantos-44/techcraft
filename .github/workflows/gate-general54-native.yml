@@ -60,7 +60,7 @@ jobs:
             cargo test --locked --features "$PRIOR_FEATURES" --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g53-$test.log"
             grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g53-$test.log"
           done
-          cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+          cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos --test cidade_ancestral --test wither_farol_voo -- --test-threads=1
       - name: Actual executable and ordinary world builder
         run: |
           cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general53_native_hut_clock_stage --example qa_general54_native_stations_stage

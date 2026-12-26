@@ -210,6 +210,9 @@ mod wolf_ui;
 mod carving;
 mod prisma;
 mod linho;
+mod ocaso;
+#[cfg(feature="qa-cidade-ancestral")]mod eco;
+#[cfg(feature="visual-golem-astra")]mod forja;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -867,6 +870,9 @@ struct Gfx {
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     prisma:prisma::Renderer,
     linho:linho::Renderer,
+    ocaso:ocaso::Renderer,
+    #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
+    #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1756,6 +1762,9 @@ impl Gfx {
         });
         let prisma=prisma::Renderer::new(&device,&queue,format,&bind_layout);
         let linho=linho::Renderer::new(&device,format,&pipeline_layout);
+        let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1824,6 +1833,9 @@ impl Gfx {
             hud_backdrop: None,
             prisma,
             linho,
+            ocaso,
+            #[cfg(feature="qa-cidade-ancestral")]resonance,
+            #[cfg(feature="visual-golem-astra")]forja,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2118,6 +2130,9 @@ impl Gfx {
         entities: &[GpuVertex],
         wings:&prisma::Frame,
         tailored:&linho::Frame,
+        specter:&ocaso::Frame,
+        #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
+        #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2173,6 +2188,9 @@ impl Gfx {
         stats.entity_vertices = entity_count;
         {stats.entity_vertices+=self.prisma.upload(&self.queue,wings);}
         {stats.entity_vertices+=self.linho.upload(&self.queue,tailored);}
+        {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
+        #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
+        #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2355,6 +2373,9 @@ impl Gfx {
 
             self.prisma.draw(&mut pass,&self.bind_group);
             self.linho.draw(&mut pass,&self.bind_group);
+            self.ocaso.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2850,6 +2871,9 @@ struct App {
     last_frame: Instant,
     prisma:std::cell::RefCell<prisma::Frame>,
     linen:std::cell::RefCell<linho::Frame>,
+    ocaso:std::cell::RefCell<ocaso::Frame>,
+    #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
+    #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3242,6 +3266,9 @@ impl App {
             last_frame: Instant::now(),
             prisma:Default::default(),
             linen:Default::default(),
+            ocaso:Default::default(),
+            #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
+            #[cfg(feature="visual-golem-astra")]forja:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -3972,6 +3999,10 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="visual-golem-astra")]
+        if kind==MobKind::Golem {
+            self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
         #[cfg(feature="qa-bat-native")]
         if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
         #[cfg(feature="qa-camaras")]
@@ -4228,6 +4259,7 @@ impl App {
     fn on_wither_death(&mut self, death_pos: Vec3) {
         self.audio.play(Sound::Boss, 1.0);
         self.audio.play(Sound::Explosion, 0.7);
+        self.ocaso.get_mut().die(self.wither,self.start.elapsed().as_secs_f32());
         self.wither = None;
         let star = ItemStack::new(&self.items, ITEM_NETHER_STAR, 1);
         self.drops.push(DroppedItem::new(star, death_pos, Vec3::new(0.0, 2.0, 0.0)));
@@ -4330,6 +4362,7 @@ impl App {
             self.redstone.notify(cell);
             self.fluids.notify(cell);
         }
+        *self.ocaso.get_mut()=Default::default();
         self.wither = Some(WitherBoss::new(spawn));
         self.audio.play(Sound::Boss, 1.0);
         println!("O chefe wither despertou! Afaste-se: ele carrega invencivel e explode ao terminar.");
@@ -6730,8 +6763,17 @@ impl App {
                 #[cfg(feature="qa-golem-repair")]
                 if !block_closer && self.mobs[index].kind==MobKind::Golem
                     && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
-                    && (self.golem_repair_scope()||created_scope) {
-                    let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
+                    && (self.golem_repair_scope()||created_scope||
+                        (cfg!(feature="visual-golem-astra") && self.eco.is_none() &&
+                        self.current_world.as_ref().is_some_and(|entry| !entry.slug.starts_with("qa-")))) {
+                    let stage = crate::mob_model::golem_crack_stage(self.mobs[index].health);
+                    if crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items) {
+                        let body = &self.mobs[index];
+                        let center = body.pos + Vec3::new(0., body.def().height * 0.55, 0.);
+                        let count = if crate::mob_model::golem_crack_stage(body.health) < stage { 12 } else { 5 };
+                        self.particles.spawn_burst(center, crate::texture::TILE_IRON_BLOCK, count, 1.4, 0., 0.35);
+                        self.play_at_block(Sound::NoteBlock(crate::note_block::Instrument::IronXylophone, 9), center.block_pos());
+                    }
                     return;
                 }
                 #[cfg(all(feature="qa-endermite-native",feature="qa-masmorra"))]
@@ -10862,6 +10904,9 @@ impl App {
         std::mem::swap(&mut self.village, &mut inactive.village);
         std::mem::swap(&mut self.endgame, &mut inactive.endgame);
         std::mem::swap(&mut self.structures, &mut inactive.structures);
+        *self.ocaso.get_mut()=Default::default();
+        #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
+        #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12700,6 +12745,9 @@ impl App {
                 self.village = loaded.village_state;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
+                *self.ocaso.get_mut()=Default::default();
+                #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
+                #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -12940,6 +12988,17 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    // The bow step already shortened the segment at its first obstacle.
+                    if !matches!(event,ArrowEvent::Expired) {
+                        if let Some(boss)=self.wither.as_mut(){
+                            let path=projectile.pos-inicio_flecha;
+                            if path.length()>0. && ray_hit_aabb(boss.aabb(),inicio_flecha,path.normalized(),path.length()).is_some(){
+                                let hit=boss.pos;
+                                if boss.hurt(projectile.damage,true){self.on_wither_death(hit);}
+                                continue;
+                            }
+                        }
+                    }
                     #[cfg(feature="qa-cidade-ancestral")]
                     if self.flecha_guardiao(inicio_flecha,projectile.pos,projectile.damage) { continue; }
                     #[cfg(feature="qa-cidade-ancestral")]
@@ -14279,6 +14338,8 @@ impl App {
         for (eco_id, _kind, pos, stacks, xp) in
             apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
         {
+            #[cfg(feature="visual-golem-astra")]
+            if _kind==MobKind::Golem {self.forja.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
             if let Some(eco_id) = eco_id {
                 if let Some(eco) = &self.eco {
                     eco.remover_animal(eco_id, EcoCause::Ambiente);
@@ -14380,7 +14441,11 @@ impl App {
                 }
             }
             let target = pick_target(boss.pos, &candidates);
-            let outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            let mut outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            self.ocaso.get_mut().ground(&self.world,&boss);
+            if self.ocaso.get_mut().step(&boss,target,&candidates,dt,outcome.projectile.as_mut()){
+                self.audio.play(Sound::Boss,1.0);
+            }
             let boss_pos = boss.pos;
             self.wither = Some(boss);
             if let Some(radius) = outcome.initial_blast_radius {
@@ -15367,7 +15432,13 @@ impl App {
                     let shelf=false;
                     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
                     if shelf{push_exact_shelf_item(&mut out,Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]),[rot[0]+p.rot[0],rot[1]+p.rot[1],rot[2]+p.rot[2]],p.tamanho,light,u32::MAX);}
-                    if !shelf{
+                    #[cfg(feature="qa-stonecutter-native")]
+                    let stonecutter=def.id==crate::stonecutter_native::ITEM;
+                    #[cfg(not(feature="qa-stonecutter-native"))]
+                    let stonecutter=false;
+                    #[cfg(feature="qa-stonecutter-native")]
+                    if stonecutter{push_native_stonecutter_item(&mut out,&self.world.registry,crate::meshing::global_models(),Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]),[rot[0]+p.rot[0],rot[1]+p.rot[1],rot[2]+p.rot[2]],p.tamanho,light);}
+                    if !shelf&&!stonecutter{
                     let half = Vec3::new(p.tamanho / 2.0, p.tamanho / 2.0, p.tamanho / 2.0);
                     let block_def = def.places.map(|b| self.world.registry.get(b));
                     let tiles = match block_def {
@@ -15938,6 +16009,9 @@ impl App {
         if self.in_title_background() {
             *self.prisma.get_mut()=Default::default();
             self.linen.get_mut().reset();
+            *self.ocaso.get_mut()=Default::default();
+            #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
+            #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15967,6 +16041,13 @@ impl App {
         self.prisma.borrow_mut().active=false;
         self.linen.borrow_mut().clear();
         self.linen_gallery(time);
+        self.ocaso.borrow_mut().clear();
+        #[cfg(feature="qa-cidade-ancestral")]self.resonance.borrow_mut().clear();
+        #[cfg(feature="visual-golem-astra")]{
+            let mut frame=self.forja.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time,&mut out);
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -16082,13 +16163,22 @@ impl App {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.75,0.),3.5)){continue;}
                 if self.umbra_instance(mob,time,&mut out){continue;}
             }
+            #[cfg(feature="visual-golem-astra")]
+            if mob.kind==MobKind::Golem && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
+                if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
             self.mob_vertices(&mut out, mob);
         }
         #[cfg(feature="qa-golem-creation-app")]
         if let Some(session)=&self.golem_creation_session{
             for golem in session.created(){
                 let mob=golem.display_mob();
-                if (mob.pos-self.player.pos).length()<=80.{self.mob_vertices(&mut out,mob);}
+                if (mob.pos-self.player.pos).length()<=80.{
+                    #[cfg(feature="visual-golem-astra")]
+                    if self.gfx.is_some() && self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+                    self.mob_vertices(&mut out,mob);
+                }
             }
         }
         // Corda: linha com barriga do pescoco do mob ate a ancora
@@ -16192,6 +16282,7 @@ impl App {
             } else if projectile.kind == ProjectileKind::GhastFireball {
                 0.30
             } else if projectile.kind == ProjectileKind::WitherSkull {
+                ocaso::trail(&mut out,projectile);
                 0.28
             } else {
                 0.16
@@ -16271,11 +16362,7 @@ impl App {
             }
         }
         #[cfg(feature="qa-cidade-ancestral")]
-        if let Some(g)=&self.world.cidade.guardiao {
-            let base=g.pos-Vec3::new(0.,2.85*(1.-g.altura()),0.);
-            let tint=if g.ferido>0 {[1.,0.4,0.35]}else{[1.;3]};
-            self.boss_vertices(&mut out,&crate::mob_model::sentinela(time,g.espera),base,g.yaw,tint,self.light_at(g.pos));
-        }
+        self.resonance.borrow_mut().render(self.world.cidade.guardiao.as_ref(),time,self.player.eye(),&mut out);
         #[cfg(feature="qa-masmorra")]
         self.modelo_masmorra(&mut out,time);
         #[cfg(feature="qa-tridente")]
@@ -16283,7 +16370,9 @@ impl App {
         #[cfg(feature="qa-aldeia")] self.desenhar_aldeia(&mut out);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
-        if let Some(boss) = &self.wither {
+        if self.gfx.is_some(){
+            self.ocaso_frame(time,&mut out);
+        }else if let Some(boss) = &self.wither {
             self.wither_vertices(&mut out, boss, time);
         }
         // Teto de feixes desenhados: os 16 faróis mais próximos.
@@ -16949,6 +17038,28 @@ fn push_exact_shelf_item(out:&mut Vec<GpuVertex>,origin:Vec3,rotation:[f32;3],si
             out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});}
     }
 }
+#[cfg(feature="qa-stonecutter-native")]
+fn push_native_stonecutter_item(out:&mut Vec<GpuVertex>,blocks:&crate::block::BlockRegistry,models:Option<&crate::vanilla_model::ModelBake>,origin:Vec3,rotation:[f32;3],size:f32,light:[f32;2]){
+    let id=crate::block::BlockId(4194);
+    let rotate=|v:Vec3|crate::mob_model::rotate(v,rotation[0],rotation[1],rotation[2]);
+    if let Some(quads)=models.and_then(|m|m.quads(id)).filter(|q|!q.is_empty()&&q.len()<=12){
+        for q in quads{
+            let n=rotate(Vec3::new(q.normal[0],q.normal[1],q.normal[2]));
+            for i in [0usize,1,2,0,2,3]{let v=q.corners[i];let p=origin+rotate(Vec3::new(v[0]-0.5,v[1]-0.5,v[2]-0.5)*size);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});
+            }
+        }
+        return;
+    }
+    static FALLBACK:std::sync::OnceLock<crate::meshing::Mesh>=std::sync::OnceLock::new();
+    let mesh=FALLBACK.get_or_init(||crate::meshing::mesh_inventory_block(id,blocks));
+    assert!(mesh.indices.len()<=72);
+    for &i in &mesh.indices{let v=mesh.vertices[i as usize];
+        let p=origin+rotate(Vec3::new(v.position[0]-0.5,v.position[1]-0.5,v.position[2]-0.5)*size);
+        let n=rotate(Vec3::new(v.normal[0],v.normal[1],v.normal[2]));
+        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:v.color,uv:v.uv,tile:v.tile,light});
+    }
+}
 #[cfg(test)]
 fn push_dropped_item(
     out: &mut Vec<GpuVertex>,
@@ -17017,6 +17128,11 @@ fn push_dropped_item_bounded(
             }
             return;
         }
+    }
+    #[cfg(feature="qa-stonecutter-native")]
+    if item.is_some_and(|d|d.id==crate::stonecutter_native::ITEM){
+        push_native_stonecutter_item(out,blocks,models,center,[0.,yaw,0.],0.28,light);
+        return;
     }
     let flat_tile = item.and_then(|def| match def.id {
         #[cfg(feature="qa-vine-native")]
@@ -18937,6 +19053,9 @@ impl ApplicationHandler for App {
                             &entities,
                             &self.prisma.borrow(),
                             &self.linen.borrow(),
+                            &self.ocaso.borrow(),
+                            #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
+                            #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),

@@ -505,7 +505,9 @@ fn native_stonecutter_local_exact_art_and_catalog(){
     // Asymmetric synthetic model validates all four dispatches without
     // sharing or embedding any original game texture/model bytes.
     write("assets/minecraft/models/block/stonecutter.json",br##"{"textures":{"top":"minecraft:block/stonecutter_top","side":"minecraft:block/stonecutter_side","bottom":"minecraft:block/stonecutter_bottom","saw":"minecraft:block/stonecutter_saw"},"elements":[{"from":[0,0,0],"to":[16,9,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[2,9,4],"to":[6,12,12],"faces":{"east":{"texture":"#saw"},"west":{"texture":"#saw"}}}]}"##);
+    write("assets/minecraft/models/item/stonecutter.json",br#"{"parent":"minecraft:block/stonecutter"}"#);
     let pack=crate::texpack::load_from_path(&root).unwrap();assert!(pack.hud().stonecutter_panel.is_some());
+    assert!(pack.inventory_model_sprite("cortador de pedra").is_some());
     for (t,name) in n::TILES{assert_eq!(crate::texpack::tile_for_texture_path(name),Some(t));assert!(pack.tile(t).is_some());}
     let data=crate::vanilla_data::load_from_path(&root).unwrap();
     let items=ItemRegistry::new();let input=ItemStack::new(&items,ITEM_PURPUR_BLOCK,1);
@@ -516,5 +518,10 @@ fn native_stonecutter_local_exact_art_and_catalog(){
         orientations.push(saw.corners);
     }
     for i in 0..4{for j in i+1..4{assert_ne!(orientations[i],orientations[j]);}}
-    println!("STONECUTTER_NATIVE_LOCAL_ART_OK models=4 exact_tiles=4 panel=1 compact_recipe=1 authored_fixture=1");
+    let blocks=crate::block::BlockRegistry::new();
+    let mut local=Vec::new();push_native_stonecutter_item(&mut local,&blocks,Some(&data.models),Vec3::ZERO,[0.;3],1.,[1.,1.]);
+    assert_eq!(local.len(),48);assert!(local.iter().any(|v|v.tile==u32::from(n::TILES[3].0)));
+    let mut fallback=Vec::new();push_native_stonecutter_item(&mut fallback,&blocks,None,Vec3::ZERO,[0.;3],1.,[1.,1.]);
+    assert!(!fallback.is_empty()&&fallback.len()<=72);assert!(fallback.iter().any(|v|v.tile==u32::from(n::TILES[3].0)));
+    println!("STONECUTTER_NATIVE_LOCAL_ART_OK models=4 exact_tiles=4 panel=1 compact_recipe=1 icon=1 item_local=1 item_fallback=1 authored_fixture=1");
 }
