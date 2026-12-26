@@ -67,8 +67,8 @@ pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3
 /// Keep the existing QA scan radius and cadence; no new numeric claims.
 pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
-    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
-        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).chain(extra).collect();
+    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&undead_threat(m.kind)
+        &&resident_threat(world,m)).map(|m|m.pos).chain(extra).collect();
     for mob in mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.){
         if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
         let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);
@@ -78,6 +78,25 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
             &&!crate::fluid::water_contact(world,bb,false).0;
         let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
         let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
+        #[cfg(feature="qa-armadillo-threat-contract")]
+        let grounded=grounded&&mob.leash.is_none()&&mob.state!=crate::mobs::MobState::Flee;
         mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
     }
+}
+
+// Java 1.21.1 undead-tag subset already represented by this engine.
+// The source gate separately verifies the selected kinds and emits the
+// full resolved set, including unimplemented entities. This is not the
+// generic MobKind::is_undead combat predicate (which has another meaning).
+fn undead_threat(kind:MobKind)->bool{
+    if matches!(kind,MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton){return true;}
+    #[cfg(feature="qa-armadillo-threat-contract")]
+    if matches!(kind,MobKind::Husk|MobKind::Drowned|MobKind::ZombieVillager|MobKind::Stray|MobKind::Bogged){return true;}
+    false
+}
+fn resident_threat(_world:&crate::world::World,_m:&Mob)->bool{
+    #[cfg(feature="qa-armadillo-threat-contract")]
+    {return _world.is_resident(_m.pos.block_pos());}
+    #[cfg(not(feature="qa-armadillo-threat-contract"))]
+    {true}
 }

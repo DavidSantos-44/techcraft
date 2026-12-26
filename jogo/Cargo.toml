@@ -216,6 +216,7 @@ qa-creeper-plant-support = ["qa-creeper-ladder-support"]
 qa-creeper-plant-app = ["qa-creeper-plant-support","qa-general60-cohort"]
 qa-creeper-falling-support = ["qa-creeper-ladder-support"]
 qa-creeper-falling-app = ["qa-creeper-falling-support","qa-general60-cohort"]
+qa-armadillo-threat-contract = []
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
