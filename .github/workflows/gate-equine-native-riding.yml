@@ -1,0 +1,34 @@
+name: Native equine mounted geometry and source passenger attachment
+on:
+  push:
+    branches: ['dot/qa-equine-native-riding']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  ride:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual source variant seat and low-ceiling native motion
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-equine-native-riding equine_native_riding_attachment -- --nocapture | tee "$RUNNER_TEMP/equine-ride.log"
+          grep -q EQUINE_RIDING_GEOMETRY_OK "$RUNNER_TEMP/equine-ride.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-equine-native-riding horse_native_motion_actual_mounted_traits -- --nocapture

@@ -20,13 +20,7 @@ fn acceleration(speed:f64,ground:bool,friction:f32)->f64{
     f64::from(if ground{speed as f32*(0.21600002_f32/(friction*friction*friction))}else{speed as f32*0.1})
 }
 fn horizontal_drag(ground:bool,friction:f32)->f64{f64::from(if ground{friction*0.91_f32}else{0.91_f32})}
-fn native_box(p:Vec3)->crate::math::Aabb{vehicle::body(p,1.396484375_f32*0.5,1.6)}
-fn blocked_here(w:&World,p:Vec3)->bool{
-    vehicle::blocked(w,native_box(p),true)||vehicle::blocked(w,vehicle::player_box(seat(p)),true)
-}
-fn on_ground(w:&World,p:Vec3)->bool{
-    w.is_resident(p.block_pos())&&vehicle::blocked(w,native_box(p-Vec3::new(0.,0.03,0.)),false)
-}
+
 fn friction(w:&World,p:Vec3)->f32{
     // Existing normal solids, ordinary and packed ice. Other special
     // material movement factors are not claimed by this isolated stage.
@@ -38,22 +32,23 @@ fn friction(w:&World,p:Vec3)->f32{
 fn jump_factor(w:&World,p:Vec3)->f32{
     if w.get_block((p-Vec3::new(0.,0.05,0.)).block_pos())==crate::block::HONEY_BLOCK{0.5}else{1.}
 }
-fn move_axis(w:&World,p:&mut Vec3,delta:Vec3)->bool{
+fn move_axis(w:&World,p:&mut Vec3,delta:Vec3,g:RideGeometry)->bool{
     if delta==Vec3::ZERO{return true;}
-    if !blocked_here(w,*p+delta){*p=*p+delta;return true;}
+    if !g.blocked(w,*p+delta){*p=*p+delta;return true;}
     // Exact local geometry with the engine's existing swept endpoint
     // binary contact adapter, not a reproduction of the original solver.
     let (mut lo,mut hi)=(0.,1.);
-    for _ in 0..10{let mid=(lo+hi)*0.5;if blocked_here(w,*p+delta*mid){hi=mid;}else{lo=mid;}}
+    for _ in 0..10{let mid=(lo+hi)*0.5;if g.blocked(w,*p+delta*mid){hi=mid;}else{lo=mid;}}
     *p=*p+delta*lo;false
 }
 impl HorseFleet{
     pub(super) fn tick_native_ride(&mut self,world:&World,index:usize,input:RidingInput,dt:f32,attributes:Attributes)->RidingEvent{
+        let g=self.ride_geometry(self.rows[index].id,true);
         let r=&mut self.native_ride;let h=&mut self.rows[index];let start=h.pos;
         r.phase+=f64::from(dt.min(0.1));let mut due=0;
         while r.phase+1e-8>=TICK{r.phase=(r.phase-TICK).max(0.);due+=1;}
         for _ in 0..due{
-            let ground=on_ground(world,h.pos);let floor_friction=friction(world,h.pos);
+            let ground=g.grounded(world,h.pos);let floor_friction=friction(world,h.pos);
             for v in &mut r.vel{if v.abs()<0.003{*v=0.;}}
             let (s,f)=ridden_axes(input);let (sin,cos)=h.yaw.sin_cos();
             if ground{
@@ -71,15 +66,15 @@ impl HorseFleet{
             let a=acceleration(attributes.movement_speed,ground,floor_friction);
             r.vel[0]+=f64::from(cos*s-sin*f)*a;r.vel[2]+=f64::from(-cos*f-sin*s)*a;
             // One completed source tick, in blocks (not seconds).
-            if !move_axis(world,&mut h.pos,Vec3::new(0.,r.vel[1]as f32,0.)){r.vel[1]=0.;}
+            if !move_axis(world,&mut h.pos,Vec3::new(0.,r.vel[1]as f32,0.),g){r.vel[1]=0.;}
             for k in [0,2]{
                 let delta=if k==0{Vec3::new(r.vel[k]as f32,0.,0.)}else{Vec3::new(0.,0.,r.vel[k]as f32)};
                 let before=h.pos;
-                if !move_axis(world,&mut h.pos,delta){
+                if !move_axis(world,&mut h.pos,delta,g){
                     // Preserve the engine's one-block step-up behavior.
                     let raised=before+Vec3::new(0.,1.,0.);
-                    if on_ground(world,before)&&!blocked_here(world,before+Vec3::new(0.,0.5,0.))
-                        &&!blocked_here(world,raised)&&!blocked_here(world,raised+delta){h.pos=raised+delta;}
+                    if g.grounded(world,before)&&!g.blocked(world,before+Vec3::new(0.,0.5,0.))
+                        &&!g.blocked(world,raised)&&!g.blocked(world,raised+delta){h.pos=raised+delta;}
                     else{r.vel[k]=0.;}
                 }
             }
