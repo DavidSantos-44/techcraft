@@ -32,3 +32,5 @@ jobs:
           cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-core skeleton_trap::tests -- --nocapture | tee "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_CLOCK_OK "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_GROUP_OK "$RUNNER_TEMP/trap.log"
+
+          grep -q SKELETON_TRAP_NATIVE_ID_OK "$RUNNER_TEMP/trap.log"

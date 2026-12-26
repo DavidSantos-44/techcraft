@@ -63,13 +63,19 @@ impl HorseFleet{
         let body=vehicle::body(pos,1.396484375_f32*0.5,1.6);
         let riding=pos+Vec3::new(0.,RIDER_Y,0.);
         if !w.is_resident(pos.block_pos())||vehicle::blocked(w,body,true)||vehicle::blocked(w,vehicle::body(riding,0.30,1.8),true){return None}
-        let max_h=self.rows.iter().map(|b|b.id).max()?;let max_m=mobs.iter().map(|m|m.id).max().unwrap_or(0);
-        max_h.checked_add(3)?;max_m.checked_add(4)?;
+        let max_h=self.rows.iter().map(|b|b.id).max()?;
+        // Mob::new masks the upper bit and forces the lower bit to one.
+        // Allocate in its actual native identity domain, not sequential
+        // raw seeds (which would alias 2 and 3, 4 and 5).
+        const MAX_NATIVE:u64=u64::MAX>>1;
+        let max_m=mobs.iter().filter(|m|m.id<=MAX_NATIVE).map(|m|m.id).max().unwrap_or(0);
+        let first=max_m.checked_add(1)?|1;
+        max_h.checked_add(3)?;if first.checked_add(6)?>MAX_NATIVE{return None;}
         let mut additions=Vec::with_capacity(3);let mut life_rows=Vec::with_capacity(3);let mut variants=Vec::with_capacity(3);
         let mut new_mobs=Vec::with_capacity(4);
         let mut links=[RiderLink{horse:id,skeleton:0,invulnerable_ticks:60,origin:riding};4];
         for i in 0..4usize{
-            let horse=if i==0{id}else{max_h+i as u32};let rider=max_m+i as u64+1;
+            let horse=if i==0{id}else{max_h+i as u32};let rider=first+2*i as u64;
             if i>0{
                 let attributes=Attributes{health:15.,jump_strength:life::generate_jump(&mut unit)?,movement_speed:0.20000000298023224};
                 let row=HorseRecord{id:horse,pos,yaw:original.yaw,temper:0,tamed:true,saddled:false,health:15.,armor:None};
@@ -115,6 +121,19 @@ mod tests{
         assert!(!PlayerObservation{pos:p,alive:false,spectator:false}.near(p));assert!(!PlayerObservation{pos:p,alive:true,spectator:true}.near(p));
         println!("SKELETON_TRAP_CLOCK_OK active18000=1 next_expiry=1 remote_frozen=1 strict10=1 alive_nonspectator=1 no_replay=1");
     }
+    #[test]fn skeleton_trap_native_identity_collision_and_exhaustion(){
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..12{for z in 5..12{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let mut f=HorseFleet::new(11);f.arm_selected_skeleton_trap(81,p,rec(81),0).unwrap();
+        let mut mobs=vec![Mob::new(MobKind::Skeleton,p,9),Mob::new(MobKind::Skeleton,p,u64::MAX>>1)];
+        assert!(f.commit_selected_skeleton_trap(81,&w,&mut mobs,6,||0.5).is_none());
+        assert_eq!(f.records().len(),1);assert!(!f.records()[0].tamed);assert_eq!(mobs.len(),2);
+        mobs.pop();let receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,5,||0.5).unwrap();
+        let expected=[11,13,15,17];
+        for (i,r) in receipt.riders.iter().enumerate(){assert_eq!(r.skeleton,expected[i]);assert_eq!(mobs[i+1].id,expected[i]);}
+        assert_eq!(mobs.iter().map(|m|m.id).collect::<std::collections::BTreeSet<_>>().len(),5);
+        println!("SKELETON_TRAP_NATIVE_ID_OK unique=5 overflow_atomic=1 receipt_matches_body=1");
+    }
     #[test]fn skeleton_trap_actual_four_native_mounts_and_skeletons(){
         let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
         for x in 5..12{for z in 5..12{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
@@ -124,11 +143,12 @@ mod tests{
         let mut receipt=None;assert_eq!(clock.complete(2,true,true,||{receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5);receipt.is_some()}),TrapTick::Triggered);
         let r=receipt.unwrap();assert!(r.lightning_visual_only);assert_eq!(r.original,81);assert_eq!(f.records().len(),4);assert_eq!(mobs.len(),4);
         for (i,link) in r.riders.iter().enumerate(){
-            assert_eq!(link.horse,81+i as u32);assert_eq!(link.skeleton,1+i as u64);assert_eq!(link.invulnerable_ticks,60);
+            assert_eq!(link.horse,81+i as u32);assert_eq!(link.skeleton,1+2*i as u64);assert_eq!(mobs[i].id,link.skeleton);assert_eq!(link.invulnerable_ticks,60);
             assert_eq!(f.equine(link.horse).unwrap().species(),Species::Skeleton);
             assert!(f.records().iter().find(|b|b.id==link.horse).unwrap().tamed);
             assert_eq!(mobs[i].kind,MobKind::Skeleton);assert_eq!(mobs[i].pos,link.origin);
         }
+        assert_eq!(mobs.iter().map(|m|m.id).collect::<std::collections::BTreeSet<_>>().len(),4);
         assert!(f.native_archive().unwrap().valid(f.records()));assert_eq!(clock.complete(3,true,true,||panic!("triggered twice")),TrapTick::Idle);
         assert!(f.commit_selected_skeleton_trap(81,&w,&mut mobs,20,||0.5).is_none());
         let mut gone=HorseFleet::new(11);gone.arm_selected_skeleton_trap(82,p,rec(82),0).unwrap();
