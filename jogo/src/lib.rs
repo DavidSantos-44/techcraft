@@ -416,6 +416,8 @@ pub mod slime_spawn;
 #[cfg(feature="qa-creeper-game-block-commit")] mod creeper_game_block_commit;
 #[cfg(feature="qa-creeper-game-damage-admission")] mod creeper_game_damage;
 #[cfg(feature="qa-creeper-game-loot")] mod creeper_game_loot;
+#[cfg(feature="qa-creeper-target-acquisition")] mod creeper_target_native;
+#[cfg(feature="qa-creeper-float-native")] mod creeper_float_native;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;

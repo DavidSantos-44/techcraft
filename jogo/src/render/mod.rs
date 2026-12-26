@@ -28759,3 +28759,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-terminal-app")] pub use creeper_terminal_app::creeper_terminal_process_proof;
 #[cfg(feature="qa-creeper-tick-app")] mod creeper_tick_app;
 #[cfg(feature="qa-creeper-tick-app")] pub use creeper_tick_app::creeper_tick_process_proof;
+
+#[cfg(feature="qa-creeper-ai-app")] mod creeper_ai_app;
+#[cfg(feature="qa-creeper-ai-app")] pub use creeper_ai_app::creeper_ai_process_proof;

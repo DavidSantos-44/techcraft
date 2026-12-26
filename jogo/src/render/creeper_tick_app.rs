@@ -7,8 +7,17 @@ use crate::creeper_fuse_native::{Observation,Event};
 pub(super) struct Probe{
     next_id:i32,primed:u32,stopped_navigation:u32,terminal:Vec<(u64,Vec3,u8)>,
     completed:u64,
+    #[cfg(feature="qa-creeper-ai-app")]
+    pub(super) ai:Option<AiProbe>,
+
     #[cfg(feature="qa-creeper-terminal-app")]
     pub(super) effects:Option<super::creeper_terminal_app::TerminalEffects>,
+}
+#[cfg(feature="qa-creeper-ai-app")]
+#[derive(Default)]
+pub(super) struct AiProbe{
+    pub records:Vec<(u64,crate::creeper_entity_native::AiReceipt)>,
+    pub unknown:u32,
 }
 impl App{
     pub(super) fn complete_creeper_probe_tick(&mut self,t:u64){
@@ -18,6 +27,16 @@ impl App{
         let first_new_terminal=probe.terminal.len();
         let targetable=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
         let player_pos=self.player.pos;let player_eye=self.player.eye();
+        #[cfg(feature="qa-creeper-ai-app")]
+        let ai_targetable=targetable&&self.settings.difficulty!=crate::shell::Difficulty::Peaceful;
+        #[cfg(feature="qa-creeper-ai-app")]
+        let ai_sneaking=self.player.sneaking;
+        #[cfg(feature="qa-creeper-ai-app")]
+        let ai_armor=self.survival.armor.iter().flatten().count()as u8;
+        #[cfg(feature="qa-creeper-ai-app")]
+        let signed_ai=probe.ai.is_some();
+        #[cfg(not(feature="qa-creeper-ai-app"))]
+        let signed_ai=false;
         // One local player identity for this one signed process. Mob IDs
         // are distinct transient runtime allocation ordinals, not seeds.
         let world=&self.world;let streamer=&self.streamer;
@@ -30,7 +49,7 @@ impl App{
             // source-backed integration, not an asserted result here.
             let dry=!crate::fluid::water_contact(world,bb,false).0
                 &&!crate::block::is_lava(world.get_block(m.pos.block_pos()));
-            if !dry{return true;}
+            if !signed_ai&&!dry{return true;}
             if !m.native_creeper_entity_attached(){
                 probe.next_id=probe.next_id.checked_add(1).expect("bounded disposable runtime IDs");
                 if !m.attach_native_creeper_entity(probe.next_id){return true;}
@@ -39,13 +58,33 @@ impl App{
             let ds=f64::from(delta.x).powi(2)+f64::from(delta.y).powi(2)+f64::from(delta.z).powi(2);
             let mob_eye=m.pos+Vec3::new(0.,m.def().height*0.85,0.);
             let sight=player_eye-mob_eye;
-            let visible=crate::raycast::raycast_collision(world,mob_eye,sight,sight.length()).is_none();
+            let hit=crate::raycast::raycast_collision(world,mob_eye,sight,sight.length());
+            let visible=hit.is_none();
             let observed=targetable.then_some(Observation{identity:1,distance_sq:ds,visible});
             // Current selection uses the existing actual positive native
             // follow range, while the cached goal retains the old target.
             // This is not the final Java acquisition selector.
             let current=observed.filter(|o|o.distance_sq<=f64::from(m.def().aggro_range).powi(2));
-            let Some(receipt)=m.native_creeper_entity_step(t,current,observed,true,true)else{return true;};
+            #[cfg(feature="qa-creeper-ai-app")]
+            let received=if let Some(ai)=probe.ai.as_mut(){
+                use crate::{creeper_target_native::{Candidate,Observation as ActualTarget},creeper_entity_native::AiInput};
+                let contact=crate::creeper_float_native::actual_simple_contact(world,bb);
+                if contact.is_none(){ai.unknown+=1;return true;}
+                let candidate=if !world.is_resident(mob_eye.block_pos())||!world.is_resident(player_eye.block_pos())
+                    ||hit.as_ref().is_some_and(|h|!world.is_resident(h.block)){Candidate::Unknown}
+                else{Candidate::Known(ActualTarget{identity:1,can_attack:ai_targetable,distance_sq:ds,visible,
+                    visibility:crate::creeper_target_native::visibility(ai_sneaking,false,ai_armor,false).unwrap()})};
+                // Signed local deterministic stream, not a claim about
+                // Java's global/per-entity RNG state in ordinary worlds.
+                let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(world.seed^m.id^0x2ac734e1,t,ChunkPos::from_world(m.pos.block_pos().x,m.pos.block_pos().z));
+                let input=AiInput{candidate,contact,current_follow:m.native_creeper_traits().unwrap().follow_range(),
+                    eye_height:f64::from(m.def().height*0.85),target_control:true,move_control:true,jump_control:true};
+                let Some(r)=m.native_creeper_ai_step(t,input,&mut rng)else{ai.unknown+=1;return true;};
+                ai.records.push((m.id,r));Some(r.base)
+            }else{m.native_creeper_entity_step(t,current,observed,true,true)};
+            #[cfg(not(feature="qa-creeper-ai-app"))]
+            let received=m.native_creeper_entity_step(t,current,observed,true,true);
+            let Some(receipt)=received else{return true;};
             if receipt.goal.halt_navigation{probe.stopped_navigation+=1;}
             match receipt.event{
                 Event::Primed=>probe.primed+=1,

@@ -27,3 +27,17 @@ secundária e relógio real, exige desgaste correto, zero HP, janela de
 bancada assinada, não desempenho aprovado nem hook comum. Ainda faltam
 atributos encantados equivalentes, outros receptores, regra e RNG do
 mundo e a janela compartilhada de todas as fontes.
+
+R4 mantém as três provas e inclui a aquisição real do alvo jogador,
+retenção com parede e soltura no 31º passe sem visada. Float JUMP
+concorre com Swell MOVE: ambos podem correr, o recibo de pulo em
+líquido profundo soma 0,04f32 promovido a f64 no eixo vertical em
+blocks/tick (motor usa blocks/s). Referência factual confirmada em
+LivingEntity.jumpInLiquid e JumpControl, sem áudio, temporários
+removidos. Prova mede apenas o impulso real do relógio, não uma
+trajetória de física de fluidos. Nível de lava comprimido desconhecido
+não publica tick parcial; no seco solta Float. Reabertura preserva
+corpo confirmado e reinicia seletores transitórios. Não é ativação
+comum: pathfinding, HurtByTarget, gato/jaguatirica, prioridade,
+relógio de física real, efeitos globais e política desconhecida
+continuam em aberto.

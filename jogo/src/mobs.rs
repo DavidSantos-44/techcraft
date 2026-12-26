@@ -1235,6 +1235,19 @@ impl Mob {
         if !crate::creeper_native_archive::confirmed(self)||self.health<=0.||!self.health.is_finite(){return None;}
         self.creeper_native_entity.as_mut()?.step(&mut self.creeper_native_fuse,self.creeper_charged,completed_tick,current,cached,move_enabled,can_claim)
     }
+    #[cfg(feature="qa-creeper-ai-app")]
+    pub(crate) fn native_creeper_ai_step(&mut self,tick:u64,input:crate::creeper_entity_native::AiInput,
+        draws:&mut impl crate::slime_spawn::NaturalDraws)->Option<crate::creeper_entity_native::AiReceipt>{
+        if !crate::creeper_native_archive::confirmed(self)||!self.health.is_finite()||self.health<=0.
+            ||!crate::vehicle::finite(self.vel){return None;}
+        let receipt=self.creeper_native_entity.as_mut()?.step_native_ai(&mut self.creeper_native_fuse,self.creeper_charged,tick,input,draws)?;
+        if receipt.liquid_jump{
+            // Java jumpInLiquid adds f32 0.04 promoted to f64, in
+            // blocks/tick; the engine's velocity is blocks/second.
+            self.vel.y=((f64::from(self.vel.y)/20.+f64::from(0.04f32))*20.)as f32;
+        }
+        Some(receipt)
+    }
     #[cfg(feature="qa-creeper-tick-app")]
     pub(crate) fn native_creeper_entity_snapshot(&self)->Option<(i32,i32,u8,bool)>{
         self.creeper_native_entity.map(|e|(e.runtime_id(),e.entity_tick(),self.creeper_native_fuse.ticks(),e.movement_owned()))
