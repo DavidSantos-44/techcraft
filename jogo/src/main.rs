@@ -171,6 +171,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-creeper-farm-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_farm_process_proof(){eprintln!("CREEPER_FARM_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-armadillo-brush-atomic")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-brush-clock-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_brush_clock_process_proof(){eprintln!("ARMADILLO_BRUSH_CLOCK_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-armadillo-scute-app")]
     if args.len()==1&&args[0]=="--techcraft-armadillo-scute-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_scute_process_proof(){eprintln!("ARMADILLO_SCUTE_APP_REFUSED {e}");std::process::exit(1);}return;

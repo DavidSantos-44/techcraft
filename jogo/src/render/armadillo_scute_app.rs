@@ -163,3 +163,40 @@ pub fn armadillo_scute_process_proof()->Result<(),String>{
     println!("ARMADILLO_SCUTE_APP_OK signed=1 active_ticks=30 paused_no_tick=1 pending_cold=1 due_once=1 reset_cold=1 no_replay=1 foreign_refused=1");
     Ok(())
 }
+
+// Isolated actual signed brush + timed shedding transaction. The
+// periodic counter is independent of the player-triggered brushing.
+#[cfg(feature="qa-armadillo-brush-atomic")]
+pub fn armadillo_brush_clock_process_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    if !marker(&root.join("qa-armadillo-brush-clock-proof.txt"),b"TECHCRAFT ARMADILLO BRUSH CLOCK DISPOSABLE PROCESS 1\n")
+        ||!std::fs::read_dir(root.join("mundos")).is_ok_and(|mut d|d.next().is_none()){return Err("disposable proof required".into());}
+    let entry=prepare_stage(root)?;
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arm-brush-clock-audio.cfg"))));
+        a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.player.on_ground=true;a.ui_open=false;
+        a.reset_streaming_around_player();Ok(a)
+    };
+    let clock=|a:&App|a.armadillo_scute_room.as_ref().unwrap().rows[0].remaining;
+    let mut a=open()?;
+    for _ in 0..usize::from(INITIAL-1){a.advance_native_world_clock(0.05);}
+    assert_eq!(clock(&a),1);assert!(a.drops.is_empty());
+    let p=a.mobs[0].pos;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BRUSH,1));
+    a.use_right(true);
+    assert_eq!(clock(&a),1);assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack.item,crate::item::ITEM_ARMADILLO_SCUTE);
+    let brushed=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open()?;assert_eq!(clock(&a),1);assert_eq!(a.drops,brushed);assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    a.advance_native_world_clock(0.05);let reset=clock(&a);assert!((6000..=11999).contains(&reset));
+    assert_eq!(a.drops.len(),2);assert_eq!(a.drops[0],brushed[0]);assert_eq!(a.drops[1].stack.item,crate::item::ITEM_ARMADILLO_SCUTE);
+    assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    let both=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open()?;assert_eq!(clock(&a),reset);assert_eq!(a.drops,both);
+    a.advance_native_world_clock(0.05);assert_eq!(clock(&a),reset-1);assert_eq!(a.drops,both);
+    println!("ARMADILLO_BRUSH_CLOCK_APP_OK real_brush=1 wear16=1 near_due_unchanged=1 brush_cold=1 subsequent_timed_scute=1 two_cold=1 replay_refused=1");
+    Ok(())
+}

@@ -229,6 +229,7 @@ mod entity_atlas;
 mod armadillo_ui;
 #[cfg(feature="qa-armadillo-scute-app")] mod armadillo_scute_app;
 #[cfg(feature="qa-armadillo-scute-app")] pub use armadillo_scute_app::armadillo_scute_process_proof;
+#[cfg(feature="qa-armadillo-brush-atomic")] pub use armadillo_scute_app::armadillo_brush_clock_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
