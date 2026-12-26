@@ -1,0 +1,17 @@
+TECHCRAFT - GERAL 55
+Mundo descartavel "Bussola de recuperacao" (Sobrevivencia).
+Abra Jogar-Geral.cmd. Coloque seu textures.zip ao lado do executavel,
+caso queira conferir a arte local. Nenhum arquivo externo foi incluido.
+
+1) Pegue a bussola de recuperacao no bau. Antes de morrer, a agulha
+   deve girar sem apontar para um lugar fixo. Guarde-a no bau.
+2) Entre na pequena piscina de lava a leste. Renasca. Agora pegue a
+   bussola no bau e gire o personagem: ela deve apontar para o local
+   da morte, nao para o ponto de nascimento.
+3) Use os oito fragmentos de eco e a bussola comum do bau na bancada:
+   a bussola comum vai no centro, os oito fragmentos nas bordas.
+   Confirme a nova bussola e a direcao. Salve e reabra; confira a
+   mesma direcao novamente.
+Os fragmentos foram fornecidos para o teste; o saque natural foi
+validado separadamente com uma tabela local de teste.
+Nao e necessario repetir os outros testes aprovados.

@@ -1,0 +1,147 @@
+name: General 55 recovery compass Windows package
+on:
+  push:
+    branches: ['dot/qa-general55-recovery-package']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items'
+jobs:
+  entity-gpu:
+    # The approved Linho/Umbra/Prisma benchmark harness is explicitly
+    # cfg(not(qa-wolf-entity-atlas)), unlike the full desktop profile.
+    # Run that exact approved harness on the same source tree in parallel.
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    env:
+      WGPU_BACKEND: vulkan
+      ASTRA_PORTRAIT: '1'
+      RIG_FEATURES: 'render,visual-enderman-astra'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general55-approved-rig
+          cache-on-failure: true
+      - name: Actual approved entity GPU tests, reject zero-test execution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/g55-linho-stage"
+          cargo run --locked --features "$RIG_FEATURES" --example astra_linho -- "$ASTRA_STAGE"
+          for test in linho_offscreen umbra_offscreen; do
+            cargo test --locked --features "$RIG_FEATURES" --lib "$test" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g55-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g55-$test.log"
+          done
+          export ASTRA_STAGE="$RUNNER_TEMP/g55-prisma-stage"
+          cargo run --locked --features "$RIG_FEATURES" --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
+          for pose in side flight perch-front perch; do
+            export ASTRA_RGBA="$RUNNER_TEMP/g55-prisma-$pose.rgba"
+            cargo test --locked --features "$RIG_FEATURES" --lib prisma_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g55-prisma-$pose.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g55-prisma-$pose.log"
+            test -s "$ASTRA_RGBA"
+          done
+          unset ASTRA_RGBA
+          cargo test --locked --features "$FEATURES" --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g55-end-gpu.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g55-end-gpu.log"
+          for rig in ocaso eco forja; do
+            export ASTRA_STAGE="$RUNNER_TEMP/g55-$rig-stage"
+            export ASTRA_RGBA="$RUNNER_TEMP/g55-$rig-front.rgba"
+            features=render,visual-enderman-astra,qa-cidade-ancestral,visual-golem-astra
+            cargo run --locked --features "$features" --example "astra_$rig" -- "$ASTRA_STAGE"
+            cargo test --locked --features "$features" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g55-$rig.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g55-$rig.log"
+            test -s "$ASTRA_RGBA"
+          done
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general55-recovery-package
+      - name: One ordinary test world, one executable, no external assets
+        id: package
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-55'
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE){throw 'Windows release build'}
+            cargo build --locked --features $env:FEATURES --example qa_general55_recovery_stage
+            if($LASTEXITCODE){throw 'Stage build'}
+            & target/debug/examples/qa_general55_recovery_stage.exe $root
+            if($LASTEXITCODE){throw 'Disposable stage'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            Copy-Item qa/g55-focus/Jogar-Geral.cmd,qa/g55-focus/LEIA-TESTE.txt $root
+          }finally{Pop-Location}
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-55';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=1;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral55.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Actual Windows launcher first frame with no installed assets
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g55-smoke-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'G55 first frame failed'}
+            Write-Output 'GENERAL55_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+      - name: Zip only the executable, guide and new normal test world
+        id: zip
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $files=Get-ChildItem $root -Recurse -File
+          if(@($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 1 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'jogo.log|\.jar$|textures\.zip$|java-local\.json$'}).Count){throw 'Unexpected or external package file'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-55.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "GENERAL55_PACKAGE_OK worlds=1 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-55
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,70 @@
+name: General 55 mixed ordinary recovery regression
+on:
+  push:
+    branches: ['dot/qa-general55-recovery']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general55-mixed
+          cache-on-failure: true
+      - name: Full mixed profile and exact archive witnesses
+        run: |
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g55-full.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g55-full.log"; exit 1; }
+          grep -E 'RECOVERY_NATIVE_|STONECUTTER_NATIVE_|GENERAL51_ORIGINAL_MAIN_ATLAS|test result:' "$RUNNER_TEMP/g55-full.log"
+          grep -q RECOVERY_NATIVE_ITEMS_CORE_OK "$RUNNER_TEMP/g55-full.log"
+          grep -q STONECUTTER_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g55-full.log"
+      - name: Native exact assets, local loot projection and fallback HUD
+        run: |
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib native_recovery_registry_recipe_local_projection_and_atlas -- --nocapture | tee "$RUNNER_TEMP/recovery-native-items.log"
+          grep -q RECOVERY_NATIVE_ITEMS_CORE_OK "$RUNNER_TEMP/recovery-native-items.log"
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib recovery_native_hud_fallback_dynamic -- --nocapture | tee "$RUNNER_TEMP/recovery-native-hud.log"
+          grep -q RECOVERY_NATIVE_HUD_FALLBACK_OK "$RUNNER_TEMP/recovery-native-hud.log"
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/recovery-native-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/recovery-native-atlas.log"; fi
+      - name: Actual native recipe and death target, render and persistence
+        run: |
+          export TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS="$RUNNER_TEMP/recovery-native-item.dvxl"
+          cargo build --locked --features "$PRIOR,qa-recovery-native-items" --bin jogo-voxel-david --example qa_general55_recovery_stage
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/recovery_native_items_process.py "$exe"
+          cargo test --locked --features "$PRIOR" --lib recovery_native_items_old_reader_refuses_actual_drop -- --nocapture | tee "$RUNNER_TEMP/recovery-native-old-reader.log"
+          grep -q RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED "$RUNNER_TEMP/recovery-native-old-reader.log"
+      - name: Local authored art, city receipts, actual package stage
+        run: |
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib native_recovery_local_frame_import_and_echo -- --nocapture | tee "$RUNNER_TEMP/g55-art.log"
+          grep -q RECOVERY_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g55-art.log"
+          exe=target/debug/jogo-voxel-david
+          stage=target/debug/examples/qa_general55_recovery_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/recovery_native_city_process.py "$exe"
+          "$stage" "$RUNNER_TEMP/g55-stage"
+          TECHCRAFT_GENERAL55_STAGE="$RUNNER_TEMP/g55-stage" cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib general55_ordinary_stage_actual_death_and_compass -- --nocapture | tee "$RUNNER_TEMP/g55-stage.log"
+          grep -q GENERAL55_STAGE_APP_OK "$RUNNER_TEMP/g55-stage.log"

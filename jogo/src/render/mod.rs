@@ -15594,6 +15594,8 @@ impl App {
                   else { Vec3::new(-0.51, -0.55, -0.96) };
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if def.id==crate::chiseled_bookshelf_runtime::ITEM{push_exact_shelf_item(out,pos,[0.,-0.32,0.],0.24,light,u32::MAX);return;}
+        #[cfg(feature="qa-stonecutter-native")]
+        if def.id==crate::stonecutter_native::ITEM{push_native_stonecutter_item(out,&self.world.registry,crate::meshing::global_models(),pos,[0.,-0.32,0.],0.24,light);return;}
         if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
             let tile = if stack.item == crate::item::ITEM_COMPASS {
                 u32::from(crate::compass::tile(self.compass_display_frame()))
@@ -28431,4 +28433,37 @@ fn general53_ordinary_stage_actual_app_open_and_bed(){
     let a=open();assert_eq!(a.native_clock,Some(time));assert_eq!(a.mobs.iter().filter(|m|m.id==cat_id).count(),1);
     assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
     println!("GENERAL53_STAGE_APP_OK ordinary_open=1 bed_sleep=1 native_hut_activation=1 cat_reopen=1 clock_reopen=1 original_unchanged=1");
+}
+
+#[cfg(all(test,feature="qa-recovery-native-items",feature="qa-native-clock-new-world"))]
+#[test]
+fn general55_ordinary_stage_actual_death_and_compass(){
+    let Some(root)=std::env::var_os("TECHCRAFT_GENERAL55_STAGE")else{return;};
+    let root=std::path::PathBuf::from(root);
+    let entries=crate::shell::list_worlds(&root.join("mundos"));assert_eq!(entries.len(),1);
+    let source=&entries[0];let original=std::fs::read(&source.save_path).unwrap();
+    let fresh=std::env::temp_dir().join(format!("g55-stage-app-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(fresh.clone());
+    let dir=fresh.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");std::fs::write(&path,&original).unwrap();
+    let entry=crate::shell::WorldEntry{name:source.name.clone(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:source.seed,mode:source.mode.clone(),size_bytes:source.size_bytes,modified_unix:source.modified_unix};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();let feet=a.player.pos.block_pos();
+    let chest=IVec3::new(feet.x-2,feet.y,feet.z-4);
+    let lava=IVec3::new(feet.x+6,feet.y-1,feet.z-2);
+    assert!(a.survival.last_death.is_none());
+    assert_eq!(a.world.get_block(lava),crate::block::LAVA);
+    assert_eq!(a.chests[&chest].slots[0].unwrap().item,crate::recovery_native::COMPASS);
+    assert_eq!(a.chests[&chest].slots[1].unwrap().count,8);
+    a.player.pos=Vec3::new(lava.x as f32+0.5,lava.y as f32+0.5,lava.z as f32+0.5);
+    a.survival.health=0.;a.on_player_death();
+    let death=crate::compass::LastDeath::new(Dimension::Overworld,lava);
+    assert_eq!(a.survival.last_death,death);a.respawn_player();assert_eq!(a.player.pos.block_pos(),feet);
+    a.survival.inventory.slots[0]=a.chests.get_mut(&chest).unwrap().slots[0].take();
+    a.survival.inventory.selected=0;a.player.yaw=0.;
+    let frame=a.slot_view(a.held_stack()).tile;assert_eq!(a.slot_view(a.held_stack()).name,Some(crate::recovery_native::COMPASS_NAME));
+    a.player.yaw=std::f32::consts::FRAC_PI_2;assert_ne!(a.slot_view(a.held_stack()).tile,frame);
+    a.player.yaw=0.;assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let a=open();assert_eq!(a.survival.last_death,death);assert_eq!(a.slot_view(a.held_stack()).tile,frame);
+    assert!(a.chests[&chest].slots[0].is_none());assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL55_STAGE_APP_OK ordinary_open=1 lava_target=1 respawn=1 turning=1 persisted=1 original_unchanged=1");
 }

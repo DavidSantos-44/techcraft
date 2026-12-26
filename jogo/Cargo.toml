@@ -15,6 +15,11 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [[example]]
+name = "qa_general55_recovery_stage"
+path = "examples/qa_general55_recovery_stage.rs"
+required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-recovery-native-items"]
+
+[[example]]
 name = "qa_general54_native_stations_stage"
 path = "examples/qa_general54_native_stations_stage.rs"
 required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-grindstone-native", "qa-stonecutter-native"]

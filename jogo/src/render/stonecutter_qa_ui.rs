@@ -508,6 +508,7 @@ fn native_stonecutter_local_exact_art_and_catalog(){
     write("assets/minecraft/models/item/stonecutter.json",br#"{"parent":"minecraft:block/stonecutter"}"#);
     let pack=crate::texpack::load_from_path(&root).unwrap();assert!(pack.hud().stonecutter_panel.is_some());
     assert!(pack.inventory_model_sprite("cortador de pedra").is_some());
+    assert_eq!(crate::viewmodel::categoria(ItemRegistry::new().get(n::ITEM).unwrap()),crate::viewmodel::Categoria::Bloco);
     for (t,name) in n::TILES{assert_eq!(crate::texpack::tile_for_texture_path(name),Some(t));assert!(pack.tile(t).is_some());}
     let data=crate::vanilla_data::load_from_path(&root).unwrap();
     let items=ItemRegistry::new();let input=ItemStack::new(&items,ITEM_PURPUR_BLOCK,1);
@@ -523,5 +524,15 @@ fn native_stonecutter_local_exact_art_and_catalog(){
     assert_eq!(local.len(),48);assert!(local.iter().any(|v|v.tile==u32::from(n::TILES[3].0)));
     let mut fallback=Vec::new();push_native_stonecutter_item(&mut fallback,&blocks,None,Vec3::ZERO,[0.;3],1.,[1.,1.]);
     assert!(!fallback.is_empty()&&fallback.len()<=72);assert!(fallback.iter().any(|v|v.tile==u32::from(n::TILES[3].0)));
+    // Actual first-person and ground entry points, not only the helper.
+    let mut a=App::build(AudioEngine::silent_for_test);
+    let stack=ItemStack::new(&a.items,n::ITEM,1);a.survival.inventory.slots[0]=Some(stack);
+    a.survival.inventory.selected=0;
+    let (held,_)=a.viewmodel_vertices(16./9.,0.);
+    assert!(held.iter().any(|v|v.tile==u32::from(n::TILES[3].0)),"held blade");
+    let mut off=Vec::new();a.push_secondary_viewmodel(&mut off,stack,[1.,1.]);
+    assert!(off.iter().any(|v|v.tile==u32::from(n::TILES[3].0)),"offhand blade");
+    let mut drop=Vec::new();push_dropped_item(&mut drop,a.items.get(n::ITEM),&a.world.registry,Some(&data.models),Vec3::ZERO,0.,[1.,1.]);
+    assert!(drop.iter().any(|v|v.tile==u32::from(n::TILES[3].0)),"dropped blade");
     println!("STONECUTTER_NATIVE_LOCAL_ART_OK models=4 exact_tiles=4 panel=1 compact_recipe=1 icon=1 item_local=1 item_fallback=1 authored_fixture=1");
 }
