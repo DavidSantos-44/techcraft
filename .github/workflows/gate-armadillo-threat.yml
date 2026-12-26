@@ -7,6 +7,7 @@ permissions:
   contents: read
 env:
   CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_DEV_OPT_LEVEL: '1'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -38,15 +39,16 @@ jobs:
           cargo test --locked --features "$FEATURES" --test dot_armadillo -- --nocapture | tee "$RUNNER_TEMP/armadillo.log"
           grep -q ARMADILLO_THREAT_CONTRACT_OK "$RUNNER_TEMP/armadillo.log"
           grep -q ARMADILLO_BREED_CODEC_OK "$RUNNER_TEMP/armadillo.log"
-          cargo test --locked --features "$FEATURES" --bin jogo-voxel-david tatu_app -- --nocapture | tee "$RUNNER_TEMP/armadillo-app.log"
+          cargo test --locked --features "$FEATURES" --lib tatu_app -- --nocapture | tee "$RUNNER_TEMP/armadillo-app.log"
           grep -q ARMADILLO_BREED_APP_OK "$RUNNER_TEMP/armadillo-app.log"
+          grep -q ARMADILLO_THREAT_APP_OK "$RUNNER_TEMP/armadillo-app.log"
       - uses: actions/setup-java@v4
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         with:
           distribution: temurin
           java-version: '21'
       - name: Source tag and numeric factual reference, no audio or retained assets
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         run: |
           root=$(mktemp -d "$RUNNER_TEMP/armadillo-source.XXXXXX")
           trap 'rm -rf "$root"' EXIT
