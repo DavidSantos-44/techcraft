@@ -1,0 +1,39 @@
+name: Creeper game entity target admission
+on:
+  push:
+    branches: ['dot/qa-creeper-game-target-admission']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  geometry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-game-effect
+      - name: Actual AABB samples and engine collider geometry
+        run: |
+          cargo test --locked --features main-consolidada,qa-creeper-game-effect-geometry --lib creeper_game_effect -- --nocapture | tee "$RUNNER_TEMP/game-effect.log"
+          grep -q CREEPER_GAME_EFFECT_GRID_OK "$RUNNER_TEMP/game-effect.log"
+          grep -q CREEPER_GAME_EFFECT_WORLD_OK "$RUNNER_TEMP/game-effect.log"
+          grep -q CREEPER_GAME_ENTITY_ADMISSION_OK "$RUNNER_TEMP/game-effect.log"
+          cargo check --locked --features main-consolidada,qa-creeper-game-effect-geometry --bin jogo-voxel-david

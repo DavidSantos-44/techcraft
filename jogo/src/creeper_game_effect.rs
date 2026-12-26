@@ -61,11 +61,20 @@ pub(crate) fn from_coverage(power:Power,center:Point,feet:Point,eye:Point,resist
     Some(Receipt{coverage,distance_fraction:distance,raw_hp:raw,
         game_motion:vector.map(|v|v/len*factor*(1.-resistance))})
 }
-pub(crate) fn actual_geometry(world:&World,power:Power,center:Vec3,feet:Vec3,eye_y:f32,bounds:Aabb,resistance:f64)->Option<Receipt>{
-    if !crate::vehicle::finite(center)||!crate::vehicle::finite(feet)||!eye_y.is_finite(){return None;}
+/// Distinguish an entity definitively outside the fictional game effect
+/// from unknown collision evidence. The former must not veto terrain
+/// processing or another entity's receipt.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) enum Admission { Outside, CoincidentDirection, Known(Receipt), Unknown }
+pub(crate) fn classify_actual_geometry(world:&World,power:Power,center:Vec3,feet:Vec3,eye_y:f32,bounds:Aabb,resistance:f64)->Admission{
+    if !crate::vehicle::finite(center)||!crate::vehicle::finite(feet)||!eye_y.is_finite()
+        ||!resistance.is_finite()||!(0.0..=1.).contains(&resistance)||!world.is_resident(center.block_pos()){return Admission::Unknown;}
+    let min=vec64(bounds.min);let max=vec64(bounds.max);
+    if !finite(min)||!finite(max)||sub(max,min).into_iter().any(|d|!(0.0..=16.).contains(&d)){return Admission::Unknown;}
     let center64=vec64(center);let feet64=vec64(feet);let eye=vec64(Vec3::new(feet.x,eye_y,feet.z));
-    if norm(sub(feet64,center64))>power.diameter()||!world.is_resident(center.block_pos()){return None;}
-    let coverage=sample_coverage(vec64(bounds.min),vec64(bounds.max),|p|{
+    if norm(sub(feet64,center64))>power.diameter(){return Admission::Outside;}
+    if norm(sub(eye,center64))==0.{return Admission::CoincidentDirection;}
+    let Some(coverage)=sample_coverage(min,max,|p|{
         let point=Vec3::new(p[0]as f32,p[1]as f32,p[2]as f32);
         if !world.is_resident(point.block_pos()){return None;}
         let delta=center-point;let distance=delta.length();
@@ -75,8 +84,13 @@ pub(crate) fn actual_geometry(world:&World,power:Power,center:Vec3,feet:Vec3,eye
             Some(_)=>Some(false),
             None=>Some(true)
         }
-    })?;
-    from_coverage(power,center64,feet64,eye,resistance,coverage)
+    })else{return Admission::Unknown;};
+    match from_coverage(power,center64,feet64,eye,resistance,coverage){
+        Some(r)=>Admission::Known(r),None=>Admission::Unknown,
+    }
+}
+pub(crate) fn actual_geometry(world:&World,power:Power,center:Vec3,feet:Vec3,eye_y:f32,bounds:Aabb,resistance:f64)->Option<Receipt>{
+    match classify_actual_geometry(world,power,center,feet,eye_y,bounds,resistance){Admission::Known(r)=>Some(r),_=>None}
 }
 
 #[test]
@@ -121,4 +135,24 @@ fn creeper_game_effect_actual_collision_cover_and_missing(){
     let bounds=Aabb{min:far-Vec3::new(0.3,0.,0.3),max:far+Vec3::new(0.3,1.8,0.3)};
     assert!(actual_geometry(&w,Power::Charged,Vec3::new(12.5,250.,4.5),far,251.62,bounds,0.).is_none());
     println!("CREEPER_GAME_EFFECT_WORLD_OK actual_clear={} partial={} full={} missing_refused=1 no_terrain_write_by_calculator=1",clear.coverage.visible,partial.coverage.visible,blocked.coverage.visible);
+}
+
+#[test]
+fn creeper_game_effect_actual_entity_admission_distinguishes_outside_and_unknown(){
+    use crate::{block::AIR,chunk::ChunkPos,math::IVec3};
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 0..16{for z in 0..16{for y in 249..253{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(8.5,250.,8.5);
+    let box_at=|feet:Vec3|Aabb{min:feet-Vec3::new(0.3,0.,0.3),max:feet+Vec3::new(0.3,1.8,0.3)};
+    let boundary=Vec3::new(14.5,250.,8.5);
+    let Admission::Known(on)=classify_actual_geometry(&w,Power::Ordinary,center,boundary,251.62,box_at(boundary),0.)else{panic!("boundary not admitted")};
+    assert_eq!(on.raw_hp,1.);assert_eq!(on.game_motion,[0.;3]);
+    let outside=Vec3::new(20.5,250.,8.5);
+    assert_eq!(classify_actual_geometry(&w,Power::Ordinary,center,outside,251.62,box_at(outside),0.),Admission::Outside);
+    // Same actual body is inside charged radius, but its chunk is absent.
+    assert_eq!(classify_actual_geometry(&w,Power::Charged,center,outside,251.62,box_at(outside),0.),Admission::Unknown);
+    assert_eq!(classify_actual_geometry(&w,Power::Ordinary,center,center,250.,box_at(center),0.),Admission::CoincidentDirection);
+    assert_eq!(classify_actual_geometry(&w,Power::Ordinary,outside,center,251.62,box_at(center),0.),Admission::Unknown);
+    assert_eq!(classify_actual_geometry(&w,Power::Ordinary,center,boundary,251.62,box_at(boundary),f64::NAN),Admission::Unknown);
+    println!("CREEPER_GAME_ENTITY_ADMISSION_OK boundary_hp1=1 outside_no_query=1 charged_unknown=1 coincident_no_effect=1 missing_center_unknown=1");
 }

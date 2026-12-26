@@ -9,3 +9,11 @@ A inspeção de Explosion e ExplosionDamageCalculator confirmou:
 * Fora do limite da potência virtual, ou direção nula, a consulta da entidade não gera recibo.
 
 O módulo calcula a grade em f64 original, usa as caixas e raios reais do motor em f32, rejeita chunk ausente em vez de inventar cobertura. Os testes distinguem ar livre, laje e parede inteira, além de valores fracionários e limites. Isso não prova identidade de raios na fronteira numérica Java, dano efetivamente admitido, encantamentos, dificuldade, aplicação de movimento, destruição de blocos, itens, nuvem ou cabeças. Nenhum desses efeitos foi habilitado ou alterado. A rotina legada continua intacta.
+
+## Admissão separada da cobertura
+Entidade comprovadamente fora do limite ou com vetor de direção nulo não
+é o mesmo que colisão desconhecida. O código diferencia esses estados,
+preservando o antigo retorno opcional por compatibilidade. Na fronteira
+inclusiva a cobertura é consultada; um alvo fora não exige carregar chunk.
+Origem/entrada inválida continua desconhecida. Não altera o caminho
+normal; prepara o futuro commit de terreno mesmo sem jogador no alcance.
