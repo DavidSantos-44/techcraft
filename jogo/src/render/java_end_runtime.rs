@@ -749,12 +749,40 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
         #[cfg(feature="qa-native-clock-new-world")]
         {
             use crate::native_world_clock::Clock;
-            if app.native_clock!=Some(Clock::fresh())||crate::save::save_version_of(&b)!=Some(u32::from_le_bytes(*b"NWC1")){return Err("Criação fallback não iniciou o relógio nativo".into());}
+            // New ordinary carriers wrap NWC1 (OCC1 and possibly HLF1
+            // for actual naturally generated horses). The old process
+            // probe demanded NWC1 as the outermost version even when the
+            // new known-history envelope was correctly present.
+            let initial=crate::save::game_from_bytes(&b).map_err(|e|e.to_string())?;
+            if app.native_clock!=Some(Clock::fresh())||initial.world.native_clock!=Some(Clock::fresh()){
+                return Err("Criação fallback não iniciou o relógio nativo".into());
+            }
+            #[allow(unused_mut)] let mut expected=u32::from_le_bytes(*b"NWC1");
+            #[cfg(feature="qa-slime-occupation-native")] {
+                let fresh=crate::slime_population::EngineOccupation::new(Clock::fresh()).ok_or("Ocupação inicial inválida")?;
+                if initial.world.engine_occupation.as_ref()!=Some(&fresh)||app.world.engine_occupation.as_ref()!=Some(&fresh){
+                    return Err("Criação fallback perdeu ocupação nativa conhecida".into());
+                }
+                expected=u32::from_le_bytes(*b"OCC1");
+            }
+            #[cfg(feature="qa-horse-life-native")] if initial.world.horse_life_archive().is_some()
+                ||initial.others.iter().any(|d|d.world.horse_life_archive().is_some()){
+                expected=u32::from_le_bytes(*b"HLF1");
+            }
+            if crate::save::save_version_of(&b)!=Some(expected){return Err(format!("Envelope fallback inesperado: {:?}",crate::save::save_version_of(&b)));}
+            #[cfg(feature="qa-slime-scheduler-native")] if app.slime_scheduler.is_some(){return Err("Fallback ativou catálogo sem dados locais".into());}
             let saved=entry.clone();app.screen=ShellScreen::Playing;app.update(0.05);
             let elapsed=app.native_clock.ok_or("Relógio ausente")?;
             if elapsed.simulated_ticks()!=1||elapsed.day_ticks()!=1||!app.save_game(){return Err("Primeiro tick fallback não persistiu".into());}
             let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));cold.current_world=Some(saved.clone());cold.load_save_from(&saved.save_path)?;
             if cold.native_clock!=Some(elapsed){return Err("Relógio fallback não reabriu".into());}
+            #[cfg(feature="qa-slime-occupation-native")] {
+                let active=app.world.engine_occupation.as_ref().ok_or("Ocupação após primeiro tick ausente")?;
+                if !active.known()||active.sampled_ticks()!=1||cold.world.engine_occupation.as_ref()!=Some(active){
+                    return Err("Ocupação fallback não reabriu o primeiro tick conhecido".into());
+                }
+                println!("NATIVE_CLOCK_FALLBACK_OCC1_OK fresh=1 sampled_tick=1 cold=1 outer={expected:#x}");
+            }
             let interrupted=crate::shell::create_world_entry(&worlds,"Incomplete ordinary control",base,GameMode::Creative.name()).map_err(|e|e.to_string())?;
             cold.open_world(interrupted.clone());
             if cold.native_clock!=Some(Clock::fresh())||!interrupted.save_path.is_file(){return Err("Pasta comum sem save não iniciou o relógio".into());}

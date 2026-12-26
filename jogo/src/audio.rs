@@ -1419,6 +1419,8 @@ impl AudioEngine {
         }
     }
 
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    pub(crate) fn native_creeper_sfx_counter(&self)->u64{self.counter}
     /// Toca um som numa posição do mundo, com atenuação e pan.
     pub fn play_at(&mut self, sound: Sound, listener: Vec3, right: Vec3, pos: Vec3) {
         if let Some((gain, pan)) = spatialize(listener, right, pos) {

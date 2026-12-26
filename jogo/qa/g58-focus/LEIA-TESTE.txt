@@ -1,0 +1,30 @@
+TECHCRAFT - GERAL 58 - CENAS DESCARTAVEIS
+Extraia o ZIP em uma pasta nova; nao copie sobre um mundo pessoal.
+Se usa textures.zip local, mantenha-o ao lado do TechCraft.exe.
+Abra Jogar-Geral.cmd e escolha um dos dois mundos abaixo.
+Atualizador desligado. Nenhum arquivo de Minecraft foi incluido.
+
+1. Creeper - IA e escudo (funciona sem catalogo Java local)
+   - Veja o Creeper adquirir o jogador, aproximar-se e parar para a
+     animacao do pavio. Contorne a coluna para cortar a visada.
+   - Segure o botao direito com o escudo olhando para o Creeper.
+     A explosao bloqueada na frente nao deve tirar vida; o escudo
+     deve gastar durabilidade. A reacão de empurrao e separada.
+   - Esta sala usa Keep (sem destruir blocos) DE PROPOSITO.
+     O Creeper nativo e o escudo persistem corretamente no save.
+   - O pequeno trecho com agua e para observar o salto no liquido.
+
+2. Creeper - terreno e drops
+   - Requer instalacao local Minecraft Java 1.21.1 (catalogo de loot).
+     Se a janela informar que nao encontrou os dados, teste a sala 1.
+   - Mire no Creeper com o isqueiro (slot 2), clique direito de perto.
+     Troque para o escudo (slot 1) se quiser bloquear.
+   - Observe os blocos de terra/arenito atingidos e os itens no chao.
+     A obsidiana nao deve quebrar. Salve e reabra; nao duplique o mob
+     nem os drops. Se o jogo recusar um bloco nao validado, o corpo
+     permanece intacto e a sala pausa: isso nao e uma explosao normal.
+   - Para repetir do comeco, extraia outra copia do ZIP.
+
+Nao e preciso repetir a previa anterior ou modelos ja aprovados.
+As duas salas isolam a nova implementacao. O comportamento comum
+fora dessas salas nao foi promovido como paridade completa.

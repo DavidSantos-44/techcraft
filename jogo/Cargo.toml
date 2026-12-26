@@ -190,12 +190,15 @@ qa-creeper-game-block-effect = ["qa-creeper-game-effect-geometry","qa-creeper-fi
 qa-creeper-game-block-commit = ["qa-creeper-game-block-effect"]
 qa-creeper-game-damage-admission = ["qa-creeper-game-effect-geometry"]
 qa-creeper-terminal-app = ["qa-creeper-tick-app","qa-creeper-game-loot","qa-creeper-game-shield"]
+qa-creeper-native-visual-clock = ["qa-creeper-terminal-app"]
 qa-creeper-game-loot = ["qa-creeper-game-block-commit"]
 qa-creeper-game-shield = ["qa-creeper-game-damage-admission"]
 qa-creeper-target-acquisition = ["qa-creeper-tick-app"]
 qa-creeper-float-native = ["qa-creeper-tick-app"]
 qa-creeper-ai-app = ["qa-creeper-target-acquisition","qa-creeper-float-native","qa-creeper-terminal-app"]
 qa-creeper-native-pursuit = ["qa-creeper-ai-app"]
+qa-general58-stage = ["qa-general57-stage","qa-creeper-native-pursuit","qa-creeper-native-visual-clock","qa-creeper-materials"]
+qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
@@ -493,3 +496,8 @@ required-features = ["qa-cidade-ancestral"]
 name = "qa_general57_stage"
 path = "examples/qa_general57_stage.rs"
 required-features = ["main-consolidada","qa-general57-stage"]
+
+[[example]]
+name = "qa_general58_stage"
+path = "examples/qa_general58_stage.rs"
+required-features = ["main-consolidada","qa-general58-stage"]

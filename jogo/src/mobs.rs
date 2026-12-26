@@ -1175,6 +1175,12 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    pub(crate) fn native_creeper_visual_fraction(&self,partial:f32)->Option<f32>{
+        if self.kind!=MobKind::Creeper||!self.native_creeper_entity_attached(){return None;}
+        self.creeper_native_fuse.render_fraction(partial)
+    }
+
     /// Inspeção do relógio de postura; None para outras espécies.
     pub fn egg_remaining_secs(&self) -> Option<f64> {
         (self.kind == MobKind::Chicken).then_some(self.egg_left_secs)
@@ -1247,6 +1253,12 @@ impl Mob {
             self.vel.y=((f64::from(self.vel.y)/20.+f64::from(0.04f32))*20.)as f32;
         }
         Some(receipt)
+    }
+    #[cfg(feature="qa-general58-stage")]
+    pub(crate) fn begin_native_creeper_room(&mut self,runtime_id:i32)->bool{
+        if !self.native_creeper_entity_attached()&&!self.attach_native_creeper_entity(runtime_id){return false;}
+        let Some(entity)=self.creeper_native_entity.as_mut()else{return false;};
+        entity.begin_room_target_gate();true
     }
     #[cfg(feature="qa-creeper-tick-app")]
     pub(crate) fn native_creeper_entity_snapshot(&self)->Option<(i32,i32,u8,bool)>{

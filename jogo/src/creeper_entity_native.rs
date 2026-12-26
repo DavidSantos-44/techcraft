@@ -22,6 +22,8 @@ impl EntityTicks{
     pub(crate) fn movement_owned(self)->bool{self.goal.running()}
     #[cfg(feature="qa-creeper-native-pursuit")]
     pub(crate) fn native_ai_selected(self)->Option<Option<u64>>{self.native_ai_selected}
+    #[cfg(feature="qa-general58-stage")]
+    pub(crate) fn begin_room_target_gate(&mut self){self.native_ai_selected=Some(None);}
     pub(crate) fn step(&mut self,fuse:&mut Fuse,powered:bool,completed_tick:u64,current:Option<Observation>,cached:Option<Observation>,
         move_enabled:bool,can_claim:bool)->Option<Receipt>{
         // A resident entity may be absent for many world ticks; never

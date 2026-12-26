@@ -7,6 +7,7 @@
 //! independent of global Java RNG; destination must be actively simulated
 //! and the selected local biome row retains its identity.
 use super::*;
+use std::path::PathBuf;
 use crate::{native_world_clock::Clock,slime_population::{self as pop,Population},
     slime_biome_catalog::{Catalog,structure::StructureCatalog},
     slime_biome_projection::ProjectionChunk,slime_spawn::{self,NaturalDraws,SchedulerRandom,SiteInput}};
@@ -24,7 +25,29 @@ pub(super) struct Runtime{
     // or output per tick. Nothing is serialized or used for spawn rate.
     completed:u64,sampled:u64,admitted:u64,crossed:u64,
 }
+/// Restrict fallback to the same authorized installation roots and the
+/// exact 1.21.1 sibling of a local pin. No recursive scan or download.
+pub(super) fn local_catalog_candidates(pin:Option<PathBuf>,roots:&[PathBuf])->Vec<PathBuf>{
+    let mut out=Vec::new();
+    let mut push=|path:PathBuf|{
+        if path.is_absolute()&&path.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("jar"))
+            &&path.is_file()&&!out.contains(&path){out.push(path);}
+    };
+    if let Some(pin)=pin{
+        push(pin.clone());
+        if let Some(root)=crate::texpack::java_root_for_pin(&pin){push(root.join("versions").join("1.21.1").join("1.21.1.jar"));}
+    }
+    for root in roots{push(root.join("versions").join("1.21.1").join("1.21.1.jar"));}
+    out
+}
 impl Runtime{
+    fn load_first(candidates:Vec<PathBuf>,tick:u64)->Result<Self,String>{
+        let mut last=None;
+        for path in candidates{
+            match Self::load(&path,tick){Ok(runtime)=>return Ok(runtime),Err(error)=>last=Some(error)}
+        }
+        Err(last.unwrap_or_else(||"Minecraft Java local 1.21.1 nao encontrado".into()))
+    }
     fn load(path:&Path,tick:u64)->Result<Self,String>{
         let(catalog,structures)=crate::vanilla_data::slime_spawn_catalogs_from_local_jar(path)?;
         if catalog.count()!=64||structures.count()!=6{return Err("catalogo 1.21.1 local incompleto".into());}
@@ -207,8 +230,12 @@ impl App{
         let history=if self.world.dimension==Dimension::Overworld{self.world.engine_occupation.as_ref()}
             else{self.inactive.iter().find(|d|d.dimension==Dimension::Overworld).and_then(|d|d.world.engine_occupation.as_ref())};
         if !history.is_some_and(|h|h.known()&&h.sampled_ticks()==clock.simulated_ticks()){return;}
-        let Some(reference)=java_end_runtime::normal_reference()else{return;};
-        match Runtime::load(&reference,clock.simulated_ticks()){
+        // An explicitly disabled data source stays disabled. A texture
+        // pin may be 1.21.8; do not silently abandon an installed exact
+        // 1.21.1 data catalogue in the same conventional game root.
+        if std::env::var("DADOS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){return;}
+        let candidates=local_catalog_candidates(crate::texpack::java_data_reference(),&crate::texpack::java_roots());
+        match Runtime::load_first(candidates,clock.simulated_ticks()){
             Ok(runtime)=>{self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
             Err(e)=>crate::diag::warn(&format!("Spawn de slime nativo desativado: {e}")),
         }
@@ -600,4 +627,47 @@ fn creeper_scheduler_native_radius6_cost_witness(){
     }}
     old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
     println!("CREEPER_SCHEDULER_COST_OK active=169 ticks=560 samples=240_each authored_rare=1 actual_bodies=0 no_load=1 baseline_p50_ms={:.6} baseline_p95_ms={:.6} native_p50_ms={:.6} native_p95_ms={:.6} no_acer_claim=1",old[120],old[228],new[120],new[228]);
+}
+
+#[cfg(test)]
+#[test]
+fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
+    // Authored valid ZIP container, intentionally no sound/texture and no
+    // third-party data. Strict catalogue reader still inspects 64+6 rows.
+    fn zip(rows:&[(String,Vec<u8>)])->Vec<u8>{
+        fn w16(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
+        fn w32(b:&mut Vec<u8>,n:u32){b.extend(n.to_le_bytes());}
+        let mut out=Vec::new();let mut central=Vec::new();
+        for (name,data) in rows{
+            let offset=out.len()as u32;let crc=crate::texpack::crc32(data);let n=data.len()as u32;
+            w32(&mut out,0x04034b50);w16(&mut out,20);for _ in 0..4{w16(&mut out,0);}
+            w32(&mut out,crc);w32(&mut out,n);w32(&mut out,n);w16(&mut out,name.len()as u16);w16(&mut out,0);out.extend(name.as_bytes());out.extend(data);
+            w32(&mut central,0x02014b50);w16(&mut central,20);w16(&mut central,20);for _ in 0..4{w16(&mut central,0);}
+            w32(&mut central,crc);w32(&mut central,n);w32(&mut central,n);w16(&mut central,name.len()as u16);for _ in 0..4{w16(&mut central,0);}
+            w32(&mut central,0);w32(&mut central,offset);central.extend(name.as_bytes());
+        }
+        let start=out.len()as u32;let len=central.len()as u32;out.extend(&central);w32(&mut out,0x06054b50);w16(&mut out,0);w16(&mut out,0);
+        w16(&mut out,rows.len()as u16);w16(&mut out,rows.len()as u16);w32(&mut out,len);w32(&mut out,start);w16(&mut out,0);out
+    }
+    fn jar(version:&str)->Vec<u8>{
+        let mut rows=vec![("version.json".into(),format!(r#"{{"id":"{version}"}}"#).into_bytes())];
+        for i in 0..64{rows.push((format!("data/minecraft/worldgen/biome/qa_{i}.json"),br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.to_vec()));}
+        for key in crate::slime_biome_catalog::structure::KEYS{
+            rows.push((format!("data/minecraft/worldgen/structure/{key}.json"),br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#.to_vec()));
+        }
+        zip(&rows)
+    }
+    struct Scratch(PathBuf);impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=std::env::temp_dir().join(format!("tc-slime-local-exact-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let _scratch=Scratch(root.clone());let install=root.join("curseforge").join("minecraft").join("Install");
+    let wrong=install.join("versions/1.21.8/1.21.8.jar");let right=install.join("versions/1.21.1/1.21.1.jar");
+    std::fs::create_dir_all(wrong.parent().unwrap()).unwrap();std::fs::create_dir_all(right.parent().unwrap()).unwrap();
+    let bad=jar("1.21.8");let exact=jar("1.21.1");std::fs::write(&wrong,&bad).unwrap();std::fs::write(&right,&exact).unwrap();
+    let candidates=local_catalog_candidates(Some(wrong.clone()),&[install.clone(),install.clone()]);
+    assert_eq!(candidates,vec![wrong.clone(),right.clone()]);assert!(Runtime::load(&wrong,0).is_err());
+    let r=Runtime::load_first(candidates,721).unwrap();assert_eq!(r.catalog.count(),64);assert_eq!(r._structures.count(),6);assert_eq!(r.last_tick,721);
+    assert_eq!(std::fs::read(&wrong).unwrap(),bad);assert_eq!(std::fs::read(&right).unwrap(),exact);
+    assert_eq!(local_catalog_candidates(None,&[install.clone()]),vec![right.clone()]);
+    std::fs::remove_file(&right).unwrap();assert!(Runtime::load_first(local_catalog_candidates(Some(wrong.clone()),&[install]),0).is_err());
+    println!("SLIME_EXACT_LOCAL_REF_OK wrong_pin_refused=1 exact_sibling=1 duplicate_roots=1 no_download=1 sources_unchanged=1");
 }

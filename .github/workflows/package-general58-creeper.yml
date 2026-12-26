@@ -1,0 +1,209 @@
+name: General 58 native Creeper Windows preview
+on:
+  push:
+    branches: ['dot/qa-general58-creeper-package']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general56-horse-stage,qa-slime-height-summary'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general58-stage'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact mixed native inner bytes and old-reader refusal
+        run: |
+          export TECHCRAFT_G57_PEARL_MIXED_WITNESS="$RUNNER_TEMP/g57-all.dvxl"
+          cargo test --locked --features "$FEATURES" --lib horse_hay_mixed_archive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g57-mixed.log"
+          for key in HORSE_HAY_ARCHIVE_OK HORSE_SLIME_COHORT_ARCHIVE_OK HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK; do grep -q "$key" "$RUNNER_TEMP/g57-mixed.log"; done
+          test -s "$TECHCRAFT_G57_PEARL_MIXED_WITNESS"
+          cargo test --locked --features "$OLD" --lib horse_slime_pearl_cohort_old_reader_refuses_outer_transit -- --nocapture | tee "$RUNNER_TEMP/g57-old.log"
+          grep -q HORSE_SLIME_PEARL_COHORT_OLD_READER_REFUSED "$RUNNER_TEMP/g57-old.log"
+      - name: Real ordinary two-world stage and input on Linux
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general57_stage
+          target/debug/examples/qa_general57_stage "$RUNNER_TEMP/g57-linux-stage" | tee "$RUNNER_TEMP/g57-stage.log"
+          grep -q 'GENERAL57_STAGE_OK worlds=2 ordinary=1' "$RUNNER_TEMP/g57-stage.log"
+          python ../qa-trabalho/integracao/general57_stage_process.py target/debug/jogo-voxel-david "$RUNNER_TEMP/g57-linux-stage" | tee "$RUNNER_TEMP/g57-open.log"
+          grep -q GENERAL57_OPEN_OK "$RUNNER_TEMP/g57-open.log"
+      - name: Actual native pearl hot transit and ordinary horse lifecycle in mixed executable
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          export TECHCRAFT_EXPECT_PEARL_TICKETS=1 TECHCRAFT_EXPECT_PEARL_TRANSIT=1 TECHCRAFT_EXPECT_PEARL_REMOTE=1
+          python ../qa-trabalho/integracao/pearl_ordinary_process.py "$exe" | tee "$RUNNER_TEMP/g57-pearl.log"
+          grep -q PEARL_REMOTE_END_APP_OK "$RUNNER_TEMP/g57-pearl.log"
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/g57-horse.log"
+          grep -q HORSE_SLIME_COHORT_APP_OK "$RUNNER_TEMP/g57-horse.log"
+          export TECHCRAFT_EXPECT_PEARL_EJN1=1
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/g57-ejn1.log"
+          grep -q PEARL_EJN1_GATEWAY_APP_OK "$RUNNER_TEMP/g57-ejn1.log"
+          grep -q NATIVE_CLOCK_FALLBACK_OCC1_OK "$RUNNER_TEMP/g57-ejn1.log"
+      - name: Actual census of the coexisting ordinary EMD1 carrier and slime scheduler
+        run: |
+          cargo test --locked --features "$FEATURES" --lib slime_census_ordinary_endermite_archive_and_name -- --nocapture | tee "$RUNNER_TEMP/g57-mite.log"
+          grep -q SLIME_CENSUS_EMD1_COEXISTENCE_OK "$RUNNER_TEMP/g57-mite.log"
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g57-slime.log"
+          for key in SLIME_SCHEDULE_CROSS_CHUNK_OK SLIME_HEIGHT_SUMMARY_EXACT_OK SLIME_HEIGHT_SUMMARY_AB_OK; do grep -q "$key" "$RUNNER_TEMP/g57-slime.log"; done
+      - name: Actual signed native Creeper core, body and presentation
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_game_ -- --nocapture | tee "$RUNNER_TEMP/g58-effects.log"
+          for key in CREEPER_GAME_BLOCK_COMMIT_OK CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_LOOT_OK CREEPER_GAME_SHIELD_OK; do grep -q "$key" "$RUNNER_TEMP/g58-effects.log"; done
+          cargo test --locked --features "$FEATURES" --lib creeper_materials -- --nocapture | tee "$RUNNER_TEMP/g58-materials.log"
+          grep -q CREEPER_MATERIALS_OK "$RUNNER_TEMP/g58-materials.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_native_pursuit -- --nocapture | tee "$RUNNER_TEMP/g58-pursuit.log"
+          grep -q CREEPER_NATIVE_PURSUIT_OK "$RUNNER_TEMP/g58-pursuit.log"
+          cargo test --locked --features "$FEATURES" --lib native_creeper_approved_rig -- --nocapture | tee "$RUNNER_TEMP/g58-rig.log"
+          grep -q CREEPER_NATIVE_RIG_CLOCK_OK "$RUNNER_TEMP/g58-rig.log"
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/creeper_terminal_process.py "$exe" | tee "$RUNNER_TEMP/g58-terminal.log"
+          for key in CREEPER_TERMINAL_APP_OK CREEPER_TERMINAL_LOOT_APP_OK CREEPER_TERMINAL_SHIELD_APP_OK CREEPER_NATIVE_TERMINAL_SFX_OK; do grep -q "$key" "$RUNNER_TEMP/g58-terminal.log"; done
+          python ../qa-trabalho/integracao/creeper_ai_process.py "$exe" | tee "$RUNNER_TEMP/g58-ai.log"
+          grep -q CREEPER_AI_APP_OK "$RUNNER_TEMP/g58-ai.log"
+          cargo build --locked --features "$FEATURES" --example qa_general58_stage
+          ex=target/debug/examples/qa_general58_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then ex="$ex.exe"; fi
+          "$ex" "$RUNNER_TEMP/g58-stage" | tee "$RUNNER_TEMP/g58-stage.log"
+          grep -q GENERAL58_STAGE_OK "$RUNNER_TEMP/g58-stage.log"
+          python ../qa-trabalho/integracao/general58_stage_process.py "$exe" "$RUNNER_TEMP/g58-stage" | tee "$RUNNER_TEMP/g58-open.log"
+          grep -q GENERAL58_OPEN_OK "$RUNNER_TEMP/g58-open.log"
+      - name: Full combined regressions and exact original atlas
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g57-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g57-full.log" | tail -200; tail -250 "$RUNNER_TEMP/g57-full.log"; exit 1; }
+          grep -E 'HORSE_SLIME_PEARL_COHORT|SLIME_SCHEDULE_|CONNECTIVITY_MAP_ACTUAL_APP_OK|test result:' "$RUNNER_TEMP/g57-full.log"
+          grep -q CONNECTIVITY_MAP_ACTUAL_APP_OK "$RUNNER_TEMP/g57-full.log"
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g57-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g57-atlas.log"; fi
+      - name: Actual End sky GPU regression
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features "$FEATURES" --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g57-end-gpu.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g57-end-gpu.log"
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general58-creeper-package
+      - name: Two ordinary worlds, one executable, no external assets
+        id: package
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-58'
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE){throw 'Windows release build'}
+            cargo build --locked --features $env:FEATURES --example qa_general58_stage
+            if($LASTEXITCODE){throw 'Stage build'}
+            & target/debug/examples/qa_general58_stage.exe $root
+            if($LASTEXITCODE){throw 'Disposable stage'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            Copy-Item qa/g58-focus/Jogar-Geral.cmd,qa/g58-focus/LEIA-TESTE.txt $root
+          }finally{Pop-Location}
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-57';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=2;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral58.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+
+      - name: Actual interactive Creeper rooms, damage and cold save
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g58-open-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          [IO.File]::WriteAllText((Join-Path $root 'qa-general58-open-proof.txt'),"TECHCRAFT GENERAL58 DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          Push-Location $root
+          try{
+            & .\TechCraft.exe --techcraft-general58-open-proof | Tee-Object -FilePath (Join-Path $root 'probe.log')
+            if($LASTEXITCODE){throw 'G58 actual stage open failed'}
+            if(!(Select-String -Path (Join-Path $root 'probe.log') -Pattern 'GENERAL58_OPEN_OK' -Quiet)){throw 'Missing real stage witness'}
+          }finally{Pop-Location}
+      - name: Actual Windows launcher first frame with no installed assets
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g58-smoke-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'G58 first frame failed'}
+            Write-Output 'GENERAL58_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+      - name: Zip executable, guide, and two marked disposable Creeper worlds
+        id: zip
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $files=Get-ChildItem $root -Recurse -File
+          if(@($files|Where-Object Name -eq 'geral58-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 2 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'jogo.log|\.jar$|textures\.zip$|java-local\.json$'}).Count){throw 'Unexpected or external package file'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-58.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "GENERAL58_PACKAGE_OK worlds=2 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-58
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

@@ -7,6 +7,9 @@ use crate::creeper_fuse_native::{Observation,Event};
 pub(super) struct Probe{
     next_id:i32,primed:u32,stopped_navigation:u32,terminal:Vec<(u64,Vec3,u8)>,
     completed:u64,
+    #[cfg(feature="qa-general58-stage")]
+    pub(super) room:Option<RoomSession>,
+
     #[cfg(feature="qa-creeper-ai-app")]
     pub(super) ai:Option<AiProbe>,
 
@@ -19,10 +22,31 @@ pub(super) struct AiProbe{
     pub records:Vec<(u64,crate::creeper_entity_native::AiReceipt)>,
     pub unknown:u32,
 }
+#[cfg(feature="qa-general58-stage")]
+pub(super) struct RoomSession{pub body_id:u64,pub failed:bool}
+#[cfg(feature="qa-general58-stage")]
+impl Probe{
+    pub(super) fn room_active(&self)->bool{self.room.is_some()}
+    pub(super) fn for_room(body_id:u64,effects:super::creeper_terminal_app::TerminalEffects)->Self{
+        Self{next_id:1,room:Some(RoomSession{body_id,failed:false}),ai:Some(AiProbe::default()),effects:Some(effects),..Default::default()}
+    }
+}
 impl App{
     pub(super) fn complete_creeper_probe_tick(&mut self,t:u64){
         let Some(mut probe)=self.creeper_tick_probe.take()else{return;};
+        #[cfg(feature="qa-general58-stage")]
+        if probe.room.as_ref().is_some_and(|r|r.failed)||probe.room.is_some()&&self.world.dimension!=Dimension::Overworld{
+            self.creeper_tick_probe=Some(probe);return;
+        }
         probe.completed+=1;
+        #[cfg(feature="qa-general58-stage")]
+        let room_body=probe.room.as_ref().map(|r|r.body_id);
+        #[cfg(feature="qa-general58-stage")]
+        let mut room_before=Vec::new();
+        #[cfg(feature="qa-general58-stage")]
+        let mut room_failed=false;
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        let mut primed_at=Vec::new();
         #[cfg(feature="qa-creeper-terminal-app")]
         let first_new_terminal=probe.terminal.len();
         let targetable=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
@@ -41,8 +65,12 @@ impl App{
         // are distinct transient runtime allocation ordinals, not seeds.
         let world=&self.world;let streamer=&self.streamer;
         self.mobs.retain_mut(|m|{
+            #[cfg(feature="qa-general58-stage")]
+            if room_body.is_some_and(|id|id!=m.id){return true;}
             if !crate::creeper_native_archive::confirmed(m)||m.health<=0.||!m.health.is_finite()
                 ||!world.is_resident(m.pos.block_pos())||!streamer.is_active(ChunkPos::from_world(m.pos.block_pos().x,m.pos.block_pos().z)){return true;}
+            #[cfg(feature="qa-general58-stage")]
+            let rollback=room_body.map(|_|*m);
             let bb=m.aabb();
             // Disallow high-priority floating movement in this dry-room
             // slice. Exact liquid depth and float-selection need a separate
@@ -80,6 +108,8 @@ impl App{
                 let input=AiInput{candidate,contact,current_follow:m.native_creeper_traits().unwrap().follow_range(),
                     eye_height:f64::from(m.def().height*0.85),target_control:true,move_control:true,jump_control:true};
                 let Some(r)=m.native_creeper_ai_step(t,input,&mut rng)else{ai.unknown+=1;return true;};
+                #[cfg(feature="qa-general58-stage")]
+                if room_body.is_some()&&ai.records.len()>=64{ai.records.remove(0);}
                 ai.records.push((m.id,r));Some(r.base)
             }else{m.native_creeper_entity_step(t,current,observed,true,true)};
             #[cfg(not(feature="qa-creeper-ai-app"))]
@@ -87,9 +117,15 @@ impl App{
             let Some(receipt)=received else{return true;};
             if receipt.goal.halt_navigation{probe.stopped_navigation+=1;}
             match receipt.event{
-                Event::Primed=>probe.primed+=1,
+                Event::Primed=>{
+                    probe.primed+=1;
+                    #[cfg(feature="qa-creeper-native-visual-clock")]
+                    primed_at.push(m.pos);
+                },
                 Event::Terminal{game_power}=>{
                     probe.terminal.push((m.id,m.pos,game_power));
+                    #[cfg(feature="qa-general58-stage")]
+                    if let Some(prev)=rollback{room_before.push(prev);return true;}
                     // Discard this actual body once, with no normal death/
                     // loot. No destructive world operation in this proof.
                     return false;
@@ -99,14 +135,36 @@ impl App{
             }
             true
         });
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        for pos in primed_at{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::CreeperFuse,listener,right,pos);}
         #[cfg(feature="qa-creeper-terminal-app")]
         if let Some(effects)=probe.effects.as_mut(){
             effects.window.tick();
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
                 let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
                 let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
+                #[cfg(feature="qa-creeper-native-visual-clock")]
+                if result.is_some(){let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::Explosion,listener,right,pos);}
+                #[cfg(feature="qa-general58-stage")]
+                if room_body==Some(id){
+                    if result.is_some(){self.mobs.retain(|m|m.id!=id);}
+                    else if let Some(prev)=room_before.iter().find(|m|m.id==id){
+                        // The terminal was staged; a refused effect leaves
+                        // the real body at its pre-terminal snapshot. No
+                        // terrain/HP/drop publication and no hidden death.
+                        if let Some(body)=self.mobs.iter_mut().find(|m|m.id==id){*body=*prev;}
+                        room_failed=true;
+                    }
+                }
                 effects.receipts.push(result);
             }
+        }
+        #[cfg(feature="qa-general58-stage")]
+        if room_failed{
+            if let Some(room)=probe.room.as_mut(){room.failed=true;}
+            self.show_error("CREEPER: TESTE INTERROMPIDO",
+                "Celula, receptor ou tabela local fora do subconjunto validado. O Creeper ficou intacto; reabra a copia de teste.".into(),ShellScreen::Paused);
+            self.settings_from_pause=true;
         }
         self.creeper_tick_probe=Some(probe);
     }
@@ -137,14 +195,29 @@ pub fn creeper_tick_process_proof()->Result<(),String>{
     a.mobs.push(m);
     a.creeper_tick_probe=Some(Probe::default());
     let state=|a:&App|a.mobs.iter().find(|m|m.id==931).unwrap().native_creeper_entity_snapshot();
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    let sfx=a.audio.native_creeper_sfx_counter();
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),None);
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,1,0,true)));
     assert_eq!(a.creeper_tick_probe.as_ref().unwrap().stopped_navigation,1);
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,1,0,true)));
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,2,1,true)));
     assert_eq!(a.creeper_tick_probe.as_ref().unwrap().primed,1);
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    {
+        assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+1);
+        a.advance_native_world_clock(0.025);
+        let mob=a.mobs.iter().find(|m|m.id==931).unwrap();
+        assert!((a.creeper_native_visual(mob).unwrap()-0.5/28.).abs()<0.000001);
+        assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+1);
+        println!("CREEPER_NATIVE_PRESENTATION_OK actual_clock_half_fraction=1 actual_prime_sfx_once=1");
+    }
     let wall=IVec3::new(4,251,4);a.world.set_block_quiet(wall,crate::block::STONE);
-    a.advance_native_world_clock(0.05);assert_eq!(state(&a).unwrap().2,2);
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    a.advance_native_world_clock(0.025);
+    #[cfg(not(feature="qa-creeper-native-visual-clock"))]
+    a.advance_native_world_clock(0.05);
+    assert_eq!(state(&a).unwrap().2,2);
     a.advance_native_world_clock(0.05);assert_eq!(state(&a).unwrap().2,1); // prior direction leads one tick
     a.player.pos.x=-3.5;
     for _ in 0..3{a.advance_native_world_clock(0.05);}assert_eq!(state(&a).unwrap().2,0);assert!(!state(&a).unwrap().3);

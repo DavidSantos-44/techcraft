@@ -12375,13 +12375,18 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-general58-stage")]
+        let general58=general58_stage::prepare_open(path)?;
         #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
         let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
         let has_visual=self.gfx.as_ref().is_some_and(|g|g.phantom_tile.is_some());
         self.load_save_with_phantom_scope(path,root.as_deref().map(Path::new),
-            shulker_root.as_deref().map(Path::new),phantom_root.as_deref().map(Path::new),has_visual)
+            shulker_root.as_deref().map(Path::new),phantom_root.as_deref().map(Path::new),has_visual)?;
+        #[cfg(feature="qa-general58-stage")]
+        if let Some(room)=general58{self.bind_general58_room(room)?;}
+        Ok(())
     }
 
     #[cfg(test)]
@@ -14044,7 +14049,11 @@ impl App {
         let stonecutter_spawn_allowed=true;
         #[cfg(feature="qa-player-snowball-runtime")] let snow_spawn=self.snowball_trial.is_none();
         #[cfg(not(feature="qa-player-snowball-runtime"))] let snow_spawn=true;
-        if stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+        #[cfg(feature="qa-general58-stage")]
+        let stage_creeper_room=self.creeper_tick_probe.as_ref().is_some_and(|p|p.room_active());
+        #[cfg(not(feature="qa-general58-stage"))]
+        let stage_creeper_room=false;
+        if !stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
                 #[cfg(feature="qa-creeper-scheduler-native")]
                 if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
@@ -16405,7 +16414,11 @@ impl App {
             #[cfg(feature="visual-creeper-astra")]
             if mob.kind==MobKind::Creeper && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
-                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
+                #[cfg(feature="qa-creeper-native-visual-clock")]
+                let accepted=self.brasa.borrow_mut().add_at(mob,self.player.eye(),time,self.creeper_native_visual(mob));
+                #[cfg(not(feature="qa-creeper-native-visual-clock"))]
+                let accepted=self.brasa.borrow_mut().add(mob,self.player.eye(),time);
+                if accepted{continue;}
             }
             #[cfg(feature="visual-aranha-astra")]
             if matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider) && self.gfx.is_some() {
@@ -17099,6 +17112,9 @@ impl App {
         if mob.brilho_left()>0.{
             light=[light[0].max(0.95),light[1].max(0.95)];
         }
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        let fuse=self.creeper_native_visual(mob).unwrap_or_else(||mob.creeper_fuse_progress());
+        #[cfg(not(feature="qa-creeper-native-visual-clock"))]
         let fuse = mob.creeper_fuse_progress();
         let tint = if mob.cerco.brilho > 0.0 && mob.hurt_timer <= 0.0 {
             [2.0, 1.7, 0.45]
@@ -28757,8 +28773,20 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(feature="qa-creeper-terminal-app")] mod creeper_terminal_app;
 #[cfg(feature="qa-creeper-terminal-app")] pub use creeper_terminal_app::creeper_terminal_process_proof;
+#[cfg(feature="qa-creeper-native-visual-clock")]
+impl App{
+    fn creeper_native_visual(&self,mob:&Mob)->Option<f32>{
+        let fraction=self.native_clock?.remainder()as f32/1_000_000_000.;
+        // Preserve the approved visual rig's normalized range. The
+        // source raw interpolation remains available on the entity.
+        mob.native_creeper_visual_fraction(fraction).map(|f|f.clamp(0.,1.))
+    }
+}
 #[cfg(feature="qa-creeper-tick-app")] mod creeper_tick_app;
 #[cfg(feature="qa-creeper-tick-app")] pub use creeper_tick_app::creeper_tick_process_proof;
 
 #[cfg(feature="qa-creeper-ai-app")] mod creeper_ai_app;
 #[cfg(feature="qa-creeper-ai-app")] pub use creeper_ai_app::creeper_ai_process_proof;
+
+#[cfg(feature="qa-general58-stage")] mod general58_stage;
+#[cfg(feature="qa-general58-stage")] pub use general58_stage::{prepare_general58_stage,general58_open_proof};

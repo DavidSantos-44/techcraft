@@ -15,7 +15,7 @@ pub(super) struct TerminalEffects{
     pub loot:Option<(VanillaData,DropRule)>,
 }
 impl TerminalEffects{
-    fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None}}
+    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None}}
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual
@@ -49,6 +49,7 @@ impl App{
             if let Some((catalog,drop_rule))=loot{
                 // Signed fixture stream; the final Java world RNG and
                 // damage context are still outside this isolated path.
+                let drop_rule=match drop_rule{DropRule::Decay(_)=>DropRule::Decay(power),other=>other};
                 let prepared=Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,||{
                     let a=u64::from(rng.bounded(1<<21)?);let b=u64::from(rng.bounded(1<<21)?);let c=u64::from(rng.bounded(1<<22)?);
                     Some((a<<43)|(b<<22)|c)
@@ -147,10 +148,12 @@ pub fn creeper_terminal_process_proof()->Result<(),String>{
     let _=a.world.drenar_mudancas();
     a.mesh_queue.clear();a.mesh_queued.clear();
     let light=a.world.external_light_revision(ChunkPos::new(0,0)).unwrap();
+    #[cfg(feature="qa-creeper-native-visual-clock")] let sfx=a.audio.native_creeper_sfx_counter();
     for _ in 0..29{a.advance_native_world_clock(0.05);}
     assert_eq!(a.survival.health,hp);assert_eq!(a.world.get_block(glass),GLASS);
     assert!(a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().receipts.is_empty());
     a.advance_native_world_clock(0.05);
+    #[cfg(feature="qa-creeper-native-visual-clock")] assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+2);
     let got=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap();
     assert_eq!(got.receipts.len(),1);let r=got.receipts[0].as_ref().ok_or("Actual terminal effect refused")?;
     let hit=r.player.as_ref().ok_or("No player effect")?;
@@ -170,6 +173,7 @@ pub fn creeper_terminal_process_proof()->Result<(),String>{
     assert!(drops.contains(&(crate::item::ITEM_GLASS,1)));
     let hp=a.survival.health;
     a.advance_native_world_clock(0.1);assert_eq!(a.survival.health,hp);
+    #[cfg(feature="qa-creeper-native-visual-clock")] {assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+2);println!("CREEPER_NATIVE_TERMINAL_SFX_OK prime1=1 terminal1=1 no_replay=1");}
     assert_eq!(a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().receipts.len(),1);
     assert_eq!(a.drops.len(),drops.len());
     assert!(a.save_game(),"{}",a.error_message);drop(a);
