@@ -178,3 +178,27 @@ idx=next(i for i,op in enumerate(body_c) if op in ("if_icmple","if_icmpgt"))
 assert body_c[idx+1] in ("iconst_0","iconst_1")
 assert ((body_c[idx]=="if_icmple" and body_c[idx+1]=="iconst_1") or (body_c[idx]=="if_icmpgt" and body_c[idx+1]=="iconst_0"))
 print("PARROT_BRANCH_FACTS_OK tame10=1 no_breed=1 cookie_poison900=1 lethal_request=1 creative_or_not_invulnerable_call=1 shoulder_strict_gt100=1 owner_sit_call=1")
+
+# Entity registry builder source facts for the actual parrot body.
+etype="net.minecraft.world.entity.EntityType"
+builder=etype+"$Builder"
+parrot_field=next(o for _,n,o in fields[etype] if n=="PARROT")
+rs=[];window=[]
+for line in dump(etype,"-c").splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not a:continue
+    op,t=a.groups();window.append((op,t));window=window[-55:]
+    if op=="putstatic" and re.search(r"// Field "+re.escape(parrot_field)+r":",t):
+        rs=window.copy();break
+assert rs
+sized=next(o for n,a,o in methods[builder] if n=="sized" and a=="float,float")
+sized_index=next(i for i,(op,t) in enumerate(rs) if op.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(sized)+r":\(FF\)",t))
+def number(op,t):
+    if op.startswith("fconst_"):return float(op.removeprefix("fconst_"))
+    a=re.search(r"// float (-?[0-9.]+)f$",t.strip())
+    return float(a.group(1)) if a else None
+width=number(*rs[sized_index-2]);height=number(*rs[sized_index-1])
+assert width is not None and height is not None
+print("PARROT_ENTITY_SIZE_FACT width",width,"height",height)
+assert width==0.5 and abs(height-0.9)<1e-5
+print("PARROT_BODY_FACTS_OK audio=0 assets=0")
