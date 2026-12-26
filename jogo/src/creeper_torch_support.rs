@@ -1,0 +1,270 @@
+//! Source-backed, isolated standing-torch support closure for fictional
+//! game terrain. The caller supplies the complete selected-cell order;
+//! the projection is not an assertion about Java's global shuffle RNG.
+//! Direct and indirect destruction have different loot context. All
+//! support observations and archive capacity precede any real edit.
+use crate::{block::{self as b,BlockId},math::IVec3,world::World,
+    creeper_game_block_effect::Plan,creeper_game_block_commit::{self as mutation,Receipt},
+    creeper_game_loot::DropRule,creeper_game_effect::Power,vanilla_data::VanillaData,
+    vanilla_loot::{LootContext,block_state_props},item::{ItemRegistry,persistable_stack},
+    drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive}};
+use std::collections::{BTreeMap,BTreeSet,HashSet};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum RemovalKind{Direct,LostSupport}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct Removal{pub pos:IVec3,pub block:BlockId,pub kind:RemovalKind}
+type Key=(i32,i32,i32);
+fn key(p:IVec3)->Key{(p.x,p.y,p.z)}
+fn pos(k:Key)->IVec3{IVec3::new(k.0,k.1,k.2)}
+fn simple_direct(id:BlockId)->bool{
+    // Only these stable floor/support materials are proved by this
+    // narrow candidate. Falling blocks and callback-bearing blocks
+    // are not admitted, even if another old isolated commit did.
+    matches!(id,b::STONE|b::COBBLESTONE|b::DEEPSLATE|b::DIRT|b::GRASS|b::GLASS
+        |b::PLANKS|b::SANDSTONE|b::STONE_BRICKS|b::TORCH)
+}
+fn safe_neighbor(id:BlockId)->bool{
+    simple_direct(id)||matches!(id,b::AIR|b::OBSIDIAN|b::BEDROCK)
+}
+const NEIGHBORS:[IVec3;6]=[IVec3{x:0,y:1,z:0},IVec3{x:0,y:-1,z:0},IVec3{x:1,y:0,z:0},
+    IVec3{x:-1,y:0,z:0},IVec3{x:0,y:0,z:1},IVec3{x:0,y:0,z:-1}];
+const UP:IVec3=IVec3{x:0,y:1,z:0};
+/// Source 1.21.1 Util.shuffle uses descending Fisher–Yates with
+/// nextInt(i) and the exchange at i-1. The caller explicitly owns
+/// the original order and bounded random stream; this does NOT assert
+/// that TechCraft's canonical ray set is Java's HashSet iteration order.
+pub(crate) fn source_shuffle_order(plan:&Plan,mut draw:impl FnMut(u32)->Option<u32>)->Option<Vec<IVec3>>{
+    if plan.cells.len()>32768||plan.cells.windows(2).any(|w|key(w[0].0)>=key(w[1].0)){return None;}
+    let mut order:Vec<_>=plan.cells.iter().map(|&(p,_)|p).collect();
+    for i in (2..=order.len()).rev(){
+        let j=usize::try_from(draw(i as u32)?).ok()?;
+        if j>=i{return None;}
+        order.swap(i-1,j);
+    }
+    Some(order)
+}
+
+#[derive(Clone,Debug)]
+pub(crate) struct SupportPlan{
+    original:Plan,
+    observed:BTreeMap<Key,BlockId>,
+    removals:Vec<Removal>,
+}
+impl SupportPlan{
+    pub(crate) fn removals(&self)->&[Removal]{&self.removals}
+    pub(crate) fn prepare(world:&World,plan:&Plan,order:&[IVec3])->Option<Self>{
+        mutation::preflight_with(world,plan,simple_direct)?;
+        // Require a permutation including selected air. This lets a
+        // later precise shuffle provide its full order, not a guessed
+        // hash order or mutable post-drop iteration.
+        if order.len()!=plan.cells.len()||order.len()>32768{return None;}
+        let all:BTreeSet<Key>=plan.cells.iter().map(|(p,_)|key(*p)).collect();
+        let given:BTreeSet<Key>=order.iter().map(|p|key(*p)).collect();
+        if all!=given||given.len()!=order.len(){return None;}
+        let mut seen=BTreeMap::new();let mut removed=HashSet::new();let mut result=Vec::new();
+        for &p in order{
+            let id=plan.cells[plan.cells.binary_search_by_key(&key(p),|r|key(r.0)).ok()?].1;
+            if id==b::AIR||removed.contains(&p){continue;}
+            let mut pending=Some(Removal{pos:p,block:id,kind:RemovalKind::Direct});
+            // Source updateShape runs when the support is changed to
+            // air, before the next selected block's explosion hit.
+            while let Some(r)=pending.take(){
+                if !removed.insert(r.pos){return None;}
+                result.push(r);
+                for d in NEIGHBORS{
+                    let q=r.pos+d;
+                    if !(0..crate::chunk::WORLD_HEIGHT).contains(&q.y){continue;}
+                    if !world.is_resident(q){return None;}
+                    let original=world.get_block(q);
+                    if seen.insert(key(q),original).is_some_and(|prior|prior!=original){return None;}
+                    if removed.contains(&q){continue;}
+                    if !safe_neighbor(original){return None;}
+                    if d==UP&&original==b::TORCH{
+                        // Standing torch has exactly this floor support.
+                        // An invalid stacked torch is outside this proof.
+                        if r.block==b::TORCH{return None;}
+                        pending=Some(Removal{pos:q,block:original,kind:RemovalKind::LostSupport});
+                    }
+                }
+                if result.len()>32768||seen.len()>196608{return None;}
+            }
+        }
+        Some(Self{original:plan.clone(),observed:seen,removals:result})
+    }
+    fn validate(&self,world:&World)->Option<()>{
+        mutation::preflight_with(world,&self.original,simple_direct)?;
+        if self.observed.iter().any(|(&k,&id)|!world.is_resident(pos(k))||world.get_block(pos(k))!=id){return None;}
+        for r in &self.removals{
+            if !world.is_resident(r.pos)||world.get_block(r.pos)!=r.block{return None;}
+        }
+        Some(())
+    }
+    fn commit(self,world:&mut World)->Option<Receipt>{
+        self.validate(world)?;
+        let mut out=Receipt::default();
+        for r in self.removals{
+            assert_eq!(world.set_block_quiet(r.pos,b::AIR),r.block);
+            assert_eq!(world.get_block(r.pos),b::AIR);
+            out.changed.push(r.pos);out.destroyed.push((r.pos,r.block));
+        }
+        Some(out)
+    }
+}
+pub(crate) struct PreparedSupportLoot{support:SupportPlan,drops:Vec<DroppedItem>}
+impl PreparedSupportLoot{
+    pub(crate) fn removals(&self)->&[Removal]{self.support.removals()}
+    pub(crate) fn prepare(world:&World,plan:&Plan,order:&[IVec3],items:&ItemRegistry,data:&VanillaData,
+        rule:DropRule,mut seed:impl FnMut()->Option<u64>)->Option<Self>{
+        let support=SupportPlan::prepare(world,plan,order)?;
+        for r in support.removals(){data.block_loot(r.block)?;}
+        let mut drops=Vec::new();
+        for r in support.removals(){
+            let mut ctx=LootContext::new(seed()?);
+            ctx.has_entity=r.kind==RemovalKind::Direct;
+            ctx.block_props=block_state_props(r.block);
+            ctx.explosion_radius=match (r.kind,rule){
+                (RemovalKind::Direct,DropRule::Decay(Power::Ordinary))=>Some(3.),
+                (RemovalKind::Direct,DropRule::Decay(Power::Charged))=>Some(6.),
+                _=>None,
+            };
+            for stack in data.roll_loot(data.block_loot(r.block)?,&ctx,items){
+                if !persistable_stack(stack,items){return None;}
+                drops.push(DroppedItem::from_block(stack,r.pos));
+            }
+        }
+        validate_archive(&drops,items).ok()?;
+        Some(Self{support,drops})
+    }
+    pub(crate) fn commit(self,world:&mut World,items:&ItemRegistry,output:&mut Vec<DroppedItem>)->Option<Receipt>{
+        if output.len().checked_add(self.drops.len())?>DROP_ARCHIVE_LIMIT{return None;}
+        validate_archive(output,items).ok()?;
+        let result=self.support.commit(world)?;
+        output.extend(self.drops);
+        Some(result)
+    }
+}
+
+#[cfg(test)]
+fn source_world()->World{
+    let mut w=World::new(91);w.ensure_chunk(crate::chunk::ChunkPos::new(0,0));
+    for x in 0..16{for z in 0..16{for y in 236..256{w.set_block_quiet(IVec3::new(x,y,z),b::AIR);}}}
+    w
+}
+#[cfg(test)]
+fn ordered(plan:&Plan,first:IVec3)->Vec<IVec3>{
+    let mut order:Vec<_>=plan.cells.iter().map(|&(p,_)|p).collect();
+    let i=order.iter().position(|p|*p==first).unwrap();order.swap(0,i);order
+}
+#[test]
+fn creeper_torch_support_source_selected_order_and_stale_closure(){
+    use crate::creeper_game_block_effect::{self as select,Cell};
+    let mut world=source_world();
+    let base=IVec3::new(8,247,8);let torch=base+UP;
+    world.set_block_quiet(base,b::STONE);world.set_block_quiet(torch,b::TORCH);
+    assert_eq!(select::actual_cell(&world,torch),Cell::Known{block:b::TORCH,resistance:Some(0.)});
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    assert_eq!(plan.nonempty().count(),2);
+    assert!(mutation::preflight_known(&world,&plan).is_none(),"old simple commit must still refuse torch");
+    let _=world.drenar_mudancas();
+    let order1=ordered(&plan,base);let order2=ordered(&plan,torch);
+    let a=SupportPlan::prepare(&world,&plan,&order1).unwrap();
+    let b=SupportPlan::prepare(&world,&plan,&order2).unwrap();
+    assert_eq!(a.removals(),&[Removal{pos:base,block:crate::block::STONE,kind:RemovalKind::Direct},
+        Removal{pos:torch,block:crate::block::TORCH,kind:RemovalKind::LostSupport}]);
+    assert_eq!(b.removals(),&[Removal{pos:torch,block:crate::block::TORCH,kind:RemovalKind::Direct},
+        Removal{pos:base,block:crate::block::STONE,kind:RemovalKind::Direct}]);
+    let mut wrong=order1.clone();wrong[1]=wrong[0];
+    assert!(SupportPlan::prepare(&world,&plan,&wrong).is_none());
+    assert!(world.drenar_mudancas().0.is_empty());
+    let got=a.commit(&mut world).unwrap();
+    assert_eq!(got.changed,vec![base,torch]);
+    assert_eq!(world.get_block(base),crate::block::AIR);assert_eq!(world.get_block(torch),crate::block::AIR);
+    let (journal,overflow)=world.drenar_mudancas();assert!(!overflow);
+    assert_eq!(journal.into_iter().filter_map(|m|if let crate::world::MudancaMundo::Edicao(p)=m{Some(p)}else{None}).collect::<Vec<_>>(),got.changed);
+    assert!(b.commit(&mut world).is_none());assert!(world.drenar_mudancas().0.is_empty());
+
+    // Find a real ray plan at the edge that reaches soil but never
+    // visits the torch above. The attachment must be tracked anyway.
+    world.set_block_quiet(base,crate::block::DIRT);world.set_block_quiet(torch,crate::block::TORCH);
+    let plan=(0..=40).find_map(|i|{
+        let y=244.0+0.05*f64::from(i);
+        let p=select::select(Power::Ordinary,[8.5,y,8.5],|v|select::actual_cell(&world,v),||Some(0.)).unwrap();
+        (p.nonempty().any(|&(v,_)|v==base)&&!p.observed.iter().any(|&(v,_)|v==torch)).then_some(p)
+    }).expect("real edge support-only ray witness");
+    let order:Vec<_>=plan.cells.iter().map(|&(p,_)|p).collect();
+    let indirect=SupportPlan::prepare(&world,&plan,&order).unwrap();
+    assert_eq!(indirect.removals().len(),2);assert_eq!(indirect.removals()[1].kind,RemovalKind::LostSupport);
+    let stale=indirect.clone();let _=world.drenar_mudancas();
+    world.set_block_quiet(torch,crate::block::AIR);let _=world.drenar_mudancas();
+    assert!(plan.still_current(&world),"torch wasn't a source ray observation");
+    assert!(stale.commit(&mut world).is_none());assert_eq!(world.get_block(base),crate::block::DIRT);
+    assert!(world.drenar_mudancas().0.is_empty());
+    world.set_block_quiet(torch,crate::block::TORCH);let _=world.drenar_mudancas();
+    assert_eq!(indirect.commit(&mut world).unwrap().changed,vec![base,torch]);
+    println!("CREEPER_TORCH_SUPPORT_ORDER_OK source_resistance0=1 old_commit_refuses=1 support_first_indirect=1 direct_first=1 no_duplicate=1 actual_unselected=1 stale_neighbor_refused=1 real_journal=1");
+}
+#[test]
+fn creeper_torch_support_loot_context_and_archive_transaction(){
+    use crate::{creeper_game_block_effect as select,item::{ITEM_TORCH,ITEM_DIRT,ItemStack}};
+    let mut world=source_world();let base=IVec3::new(8,247,8);let torch=base+UP;
+    world.set_block_quiet(base,b::DIRT);world.set_block_quiet(torch,b::TORCH);
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    assert_eq!(plan.nonempty().count(),2);
+    let first=ordered(&plan,base);let direct=ordered(&plan,torch);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-torch-support-{}-{nonce}",std::process::id()));
+    let dir=root.join("data/minecraft/loot_table/blocks");std::fs::create_dir_all(&dir).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    // Authored synthetic fixture counts expose the context distinction;
+    // no original Java loot table is embedded.
+    let table=|name:&str,count:u8|format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{{"function":"minecraft:set_count","count":{count}}},{{"function":"minecraft:explosion_decay"}}]}}]}}]}}"#);
+    std::fs::write(dir.join("dirt.json"),table("dirt",1)).unwrap();
+    let items=ItemRegistry::new();
+    let partial=crate::vanilla_data::load_from_path(&root).unwrap();let mut draws=0;
+    assert!(PreparedSupportLoot::prepare(&world,&plan,&first,&items,&partial,DropRule::Decay(Power::Ordinary),||{draws+=1;Some(7)}).is_none());assert_eq!(draws,0);
+    std::fs::write(dir.join("torch.json"),table("torch",16)).unwrap();
+    let catalog=crate::vanilla_data::load_from_path(&root).unwrap();
+    let support=PreparedSupportLoot::prepare(&world,&plan,&first,&items,&catalog,DropRule::Decay(Power::Ordinary),||Some(7)).unwrap();
+    let blast=PreparedSupportLoot::prepare(&world,&plan,&direct,&items,&catalog,DropRule::Decay(Power::Ordinary),||Some(7)).unwrap();
+    let count=|r:&PreparedSupportLoot|r.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(count(&support),16);assert!(count(&blast)<16);
+    let mut ground=vec![DroppedItem::from_block(ItemStack::new(&items,ITEM_DIRT,1),base);DROP_ARCHIVE_LIMIT];
+    let _=world.drenar_mudancas();
+    assert!(PreparedSupportLoot::prepare(&world,&plan,&first,&items,&catalog,DropRule::Decay(Power::Ordinary),||Some(7)).unwrap().commit(&mut world,&items,&mut ground).is_none());
+    assert_eq!(world.get_block(base),b::DIRT);assert_eq!(world.get_block(torch),b::TORCH);
+    assert_eq!(ground.len(),DROP_ARCHIVE_LIMIT);assert!(world.drenar_mudancas().0.is_empty());
+    ground.clear();support.commit(&mut world,&items,&mut ground).unwrap();
+    assert_eq!(ground.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),16);
+    let n=ground.len();assert!(blast.commit(&mut world,&items,&mut ground).is_none());assert_eq!(ground.len(),n);
+    println!("CREEPER_TORCH_SUPPORT_LOOT_OK actual_local_fixture=1 support_no_decay=16 direct_decay_less=1 missing_no_draw=1 archive_atomic=1 no_replay=1");
+}
+
+#[test]
+fn creeper_torch_support_source_shuffle_all_selected_air_and_bounds(){
+    use crate::creeper_game_block_effect as select;
+    use crate::slime_spawn::{NaturalDraws,SchedulerRandom};
+    let cells=(0..5).map(|x|(IVec3::new(x,10,0),if x==2{b::TORCH}else{b::AIR})).collect();
+    let p=Plan{cells,observed:Vec::new(),draws:1352};
+    let mut bounds=Vec::new();let mut values=[0,1,0,1].into_iter();
+    let ordered=source_shuffle_order(&p,|n|{bounds.push(n);values.next()}).unwrap();
+    assert_eq!(bounds,vec![5,4,3,2]);assert_eq!(ordered.iter().map(|p|p.x).collect::<Vec<_>>(),vec![2,3,4,1,0]);
+    assert!(source_shuffle_order(&p,|n|Some(n)).is_none());
+    let empty=Plan{cells:vec![],observed:Vec::new(),draws:1352};
+    assert!(source_shuffle_order(&empty,|_|panic!("no draw for zero")).unwrap().is_empty());
+    let single=Plan{cells:vec![(IVec3::new(0,0,0),b::AIR)],observed:Vec::new(),draws:1352};
+    assert_eq!(source_shuffle_order(&single,|_|panic!("no draw for one")).unwrap().len(),1);
+    let mut world=source_world();let base=IVec3::new(8,247,8);let torch=base+UP;
+    world.set_block_quiet(base,b::STONE);world.set_block_quiet(torch,b::TORCH);
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    let mut support_first=false;let mut torch_first=false;
+    for seed in 0..32{
+        let mut rng=SchedulerRandom::direct_reference_seed(seed);
+        let order=source_shuffle_order(&plan,|n|rng.bounded(n)).unwrap();
+        let effect=SupportPlan::prepare(&world,&plan,&order).unwrap();
+        let kind=effect.removals().iter().find(|r|r.pos==torch).unwrap().kind;
+        support_first|=kind==RemovalKind::LostSupport;torch_first|=kind==RemovalKind::Direct;
+        if support_first&&torch_first{break;}
+    }
+    assert!(support_first&&torch_first);
+    println!("CREEPER_TORCH_SUPPORT_SHUFFLE_OK source_descending_bounds=1 selected_air_included=1 no_draw_zero_one=1 invalid_refused=1 actual_both_orders=1 canonical_initial_not_java_hashset=1");
+}

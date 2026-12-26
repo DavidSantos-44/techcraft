@@ -1201,6 +1201,8 @@ impl Mob {
         if self.kind.is_slime(){return self.slime.size as f32;}
         if self.is_juvenile() {
             // Filhote de tartaruga é bem menor (0,36 x 0,12).
+            #[cfg(feature="qa-farm-source-dimensions")]
+            if crate::creeper_game_damage::source_farm_dimensions(self.kind,true).is_some(){return 0.5;}
             if self.kind==MobKind::Turtle{crate::tartaruga::BABY_SCALE}else{0.55}
         } else { 1.0 }
     }
@@ -1290,6 +1292,10 @@ impl Mob {
         if self.kind==MobKind::Panda
             &&self.panda_personalidade()==crate::panda::Personalidade::Fraco{
             def.max_health=crate::panda::WEAK_HEALTH;
+        }
+        #[cfg(feature="qa-farm-source-dimensions")]
+        if let Some((width,height,_))=crate::creeper_game_damage::source_farm_dimensions(self.kind,self.is_juvenile()){
+            def.half_width=width*0.5;def.height=height;return def;
         }
         let scale = self.visual_scale();
         def.half_width *= scale;

@@ -204,20 +204,30 @@ fn creeper_game_damage_farm_receivers_stage_actual_bodies(){
     println!("CREEPER_GAME_FARM_STAGE_OK bodies=5 raw_unscaled=1 hurt_difference=1 motion_independent=1 no_duplicate_melee=1 resistance=1 lethal_not_removed=1 unsupported_refused=1");
 }
 
-/// Adult source dimensions from Java 1.21.1 EntityType registration.
-/// Never replace an engine body AABB just for a damage calculation:
-/// an unmatched collision shape or age is explicitly unsupported.
-pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
-    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
-    use crate::{mobs::MobKind,creeper_game_effect::{Admission as Geometric, classify_actual_geometry}};
-    let (width,height,eye):(f32,f32,f32)=match body.kind{
+/// Source facts from actual Java 1.21.1 EntityType registry and the
+/// Cow/Chicken juvenile overrides. Width/height scale by 0.5 for young
+/// animals, while these two eye-height overrides are not adult*0.5.
+pub(crate) fn source_farm_dimensions(kind:crate::mobs::MobKind,juvenile:bool)->Option<(f32,f32,f32)>{
+    use crate::mobs::MobKind;
+    let (width,height,eye):(f32,f32,f32)=match kind{
         MobKind::Cow=>(0.9,1.4,1.3),
         MobKind::Sheep=>(0.9,1.3,1.235),
         MobKind::Pig=>(0.9,0.9,0.9f32*0.85),
         MobKind::Chicken=>(0.4,0.7,0.644),
         MobKind::Rabbit=>(0.4,0.5,0.5f32*0.85),
-        _=>return Geometric::Unknown,
+        _=>return None,
     };
+    Some(if juvenile{(width*0.5,height*0.5,match kind{MobKind::Cow=>0.665,MobKind::Chicken=>0.2975,_=>eye*0.5})}
+        else{(width,height,eye)})
+}
+
+/// Adult source dimensions from Java 1.21.1 EntityType registration.
+/// Never replace an engine body AABB just for a damage calculation:
+/// an unmatched collision shape or age is explicitly unsupported.
+pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
+    use crate::creeper_game_effect::{Admission as Geometric, classify_actual_geometry};
+    let Some((width,height,eye))=source_farm_dimensions(body.kind,false)else{return Geometric::Unknown;};
     let def=body.def();
     if body.is_juvenile()||def.half_width!=width*0.5||def.height!=height{return Geometric::Unknown;}
     // Default knockback-resistance is zero for the supported body kinds.
@@ -241,11 +251,14 @@ fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
         body.make_juvenile();
         assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&body),Geometric::Unknown);
     }
-    // Rabbit's current collision width is 0.5, but source is 0.4.
-    // A fake narrower receipt must not masquerade as actual geometry.
+    // The legacy rabbit has width 0.5; the separate native collision
+    // candidate makes its real width 0.4. No fabricated AABB is used.
     let rabbit=Mob::new(MobKind::Rabbit,feet,102);
+    #[cfg(not(feature="qa-farm-source-dimensions"))]
     assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Unknown);
-    println!("CREEPER_GAME_FARM_GEOMETRY_OK adults=4 source_eye_height=1 actual_aabb=1 juvenile_mismatch_refused=4 rabbit_width_mismatch_refused=1");
+    #[cfg(feature="qa-farm-source-dimensions")]
+    assert!(matches!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Known(_)));
+    println!("CREEPER_GAME_FARM_GEOMETRY_OK source_eye_height=1 actual_aabb=1 juvenile_death_scope_refused=4 native_rabbit={}",u8::from(cfg!(feature="qa-farm-source-dimensions")));
 }
 
 /// One local-player attribution clock. It is deliberately transient:
@@ -421,4 +434,30 @@ fn creeper_game_damage_farm_melee_shared_receiver_window(){
     assert_eq!(after.body.vel,higher.body.vel+Vec3::new(0.,0.,5.));
     assert_eq!(original.health,10.);
     println!("CREEPER_GAME_FARM_MELEE_WINDOW_OK real_body=1 rejected_no_motion=1 differential_no_repeat_contact=1 same_explosion_window=1 source_motion_separate=1");
+}
+
+#[cfg(feature="qa-farm-source-dimensions")]
+#[test]
+fn creeper_game_damage_farm_source_dimensions_actual_collision_and_presentation(){
+    use crate::{mobs::{Mob,MobKind},math::Vec3};
+    let points=[
+        (MobKind::Cow,0.9f32,1.4f32,1.3f32,0.665f32),
+        (MobKind::Pig,0.9,0.9,0.9f32*0.85,0.9f32*0.85*0.5),
+        (MobKind::Sheep,0.9,1.3,1.235,1.235f32*0.5),
+        (MobKind::Chicken,0.4,0.7,0.644,0.2975),
+        (MobKind::Rabbit,0.4,0.5,0.425,0.2125),
+    ];
+    for(kind,width,height,eye,baby_eye)in points{
+        let mut m=Mob::new(kind,Vec3::ZERO,231);
+        assert_eq!(source_farm_dimensions(kind,false),Some((width,height,eye)));
+        assert_eq!(m.def().half_width,width*0.5);assert_eq!(m.def().height,height);assert_eq!(m.visual_scale(),1.);
+        let b=m.aabb();assert_eq!(b.min.x,-width*0.5);assert_eq!(b.max.x,width*0.5);assert_eq!(b.max.y,height);
+        m.make_juvenile();
+        assert_eq!(source_farm_dimensions(kind,true),Some((width*0.5,height*0.5,baby_eye)));
+        assert_eq!(m.def().half_width,width*0.25);assert_eq!(m.def().height,height*0.5);assert_eq!(m.visual_scale(),0.5);
+        let b=m.aabb();assert_eq!(b.max.x,width*0.25);assert_eq!(b.max.y,height*0.5);
+    }
+    let mut wolf=Mob::new(MobKind::Wolf,Vec3::ZERO,233);let def=wolf.def();wolf.make_juvenile();
+    assert_eq!(wolf.visual_scale(),0.55);assert_eq!(wolf.def().height,def.height*0.55);
+    println!("CREEPER_GAME_FARM_SOURCE_DIMENSIONS_OK adults=5 juveniles=5 actual_aabb=10 visual_scale=1 explicit_baby_eyes=2 unrelated_wolf_unchanged=1");
 }

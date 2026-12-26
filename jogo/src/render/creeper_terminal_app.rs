@@ -9,6 +9,8 @@ pub(super) struct TerminalResult{
     pub blocked:bool,
     #[cfg(feature="qa-creeper-farm-terminal")]
     pub farm:Option<crate::creeper_farm_loot::FarmCommitReceipt>,
+    #[cfg(feature="qa-creeper-torch-terminal-app")]
+    pub support:Option<Vec<crate::creeper_torch_support::Removal>>,
 }
 pub(super) struct TerminalEffects{
     pub rule:TerrainRule,
@@ -17,9 +19,11 @@ pub(super) struct TerminalEffects{
     pub loot:Option<(VanillaData,DropRule)>,
     #[cfg(feature="qa-creeper-farm-terminal")]
     pub farm:Option<super::creeper_farm_app::FarmScope>,
+    #[cfg(feature="qa-creeper-torch-terminal-app")]
+    pub torch_support:bool,
 }
 impl TerminalEffects{
-    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,#[cfg(feature="qa-creeper-farm-terminal")]farm:None}}
+    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,#[cfg(feature="qa-creeper-farm-terminal")]farm:None,#[cfg(feature="qa-creeper-torch-terminal-app")]torch_support:false}}
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual
@@ -28,11 +32,13 @@ impl App{
     pub(super) fn apply_creeper_terminal_probe(&mut self,id:u64,pos:Vec3,game_power:u8,tick:u64,
         window:&mut DamageWindow,rule:TerrainRule,loot:Option<(&VanillaData,DropRule)>)->Option<TerminalResult>{
         self.apply_creeper_terminal_inner(id,pos,game_power,tick,window,rule,loot,
-            #[cfg(feature="qa-creeper-farm-terminal")] None)
+            #[cfg(feature="qa-creeper-farm-terminal")] None,
+            #[cfg(feature="qa-creeper-torch-terminal-app")] false)
     }
     pub(super) fn apply_creeper_terminal_inner(&mut self,id:u64,pos:Vec3,game_power:u8,tick:u64,
         window:&mut DamageWindow,rule:TerrainRule,loot:Option<(&VanillaData,DropRule)>,
-        #[cfg(feature="qa-creeper-farm-terminal")] mut farm:Option<&mut super::creeper_farm_app::FarmScope>)->Option<TerminalResult>{
+        #[cfg(feature="qa-creeper-farm-terminal")] mut farm:Option<&mut super::creeper_farm_app::FarmScope>,
+        #[cfg(feature="qa-creeper-torch-terminal-app")] torch_support:bool)->Option<TerminalResult>{
         if self.world.dimension!=Dimension::Overworld||self.survival.mode!=GameMode::Survival||self.survival.is_dead()||!self.survival.health.is_finite(){return None;}
         let power=match game_power{3=>Power::Ordinary,6=>Power::Charged,_=>return None};
         let player=match geometry::classify_actual_geometry(&self.world,power,pos,self.player.pos,self.player.eye().y,self.player.aabb(),0.){
@@ -56,6 +62,10 @@ impl App{
         // collections if the world plan or local catalog is refused.
         #[cfg(feature="qa-creeper-farm-terminal")]
         let mut farm_stage=match farm.as_deref_mut(){Some(scope)=>Some(scope.prepare(self,power,pos,id,tick)?),None=>None};
+        #[cfg(feature="qa-creeper-torch-terminal-app")]
+        let mut support_removals=None;
+        #[cfg(feature="qa-creeper-torch-terminal-app")]
+        if torch_support&&(rule!=TerrainRule::Change||loot.is_none()){return None;}
         let edit=if rule==TerrainRule::Keep{commit::Receipt::default()}else{
             let point=[f64::from(pos.x),f64::from(pos.y),f64::from(pos.z)];
             let at=pos.block_pos();
@@ -65,15 +75,25 @@ impl App{
                 // Signed fixture stream; the final Java world RNG and
                 // damage context are still outside this isolated path.
                 let drop_rule=match drop_rule{DropRule::Decay(_)=>DropRule::Decay(power),other=>other};
-                let prepared=Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,||{
+                #[cfg(feature="qa-creeper-torch-terminal-app")]
+                let ordered=if torch_support{Some(crate::creeper_torch_support::source_shuffle_order(&plan,|n|rng.bounded(n))?)}else{None};
+                let mut seed=||{
                     let a=u64::from(rng.bounded(1<<21)?);let b=u64::from(rng.bounded(1<<21)?);let c=u64::from(rng.bounded(1<<22)?);
                     Some((a<<43)|(b<<22)|c)
-                })?;
+                };
                 #[cfg(feature="qa-creeper-farm-terminal")]
                 let target=if let Some(staged)=farm_stage.as_mut(){&mut staged.ground}else{&mut self.drops};
                 #[cfg(not(feature="qa-creeper-farm-terminal"))]
                 let target=&mut self.drops;
-                prepared.commit(&mut self.world,target,&self.items)?
+                #[cfg(feature="qa-creeper-torch-terminal-app")]
+                let result=if let Some(order)=ordered{
+                    let prepared=crate::creeper_torch_support::PreparedSupportLoot::prepare(&self.world,&plan,&order,&self.items,catalog,drop_rule,&mut seed)?;
+                    support_removals=Some(prepared.removals().to_vec());
+                    prepared.commit(&mut self.world,&self.items,target)?
+                }else{Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,&mut seed)?.commit(&mut self.world,target,&self.items)?};
+                #[cfg(not(feature="qa-creeper-torch-terminal-app"))]
+                let result=Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,&mut seed)?.commit(&mut self.world,target,&self.items)?;
+                result
             }else{commit::commit_known(&mut self.world,&plan,rule)?}
         };
         // Receiver geometry is from intact cells, and a known outside
@@ -102,7 +122,8 @@ impl App{
             staged.receipt
         });
         Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked,
-            #[cfg(feature="qa-creeper-farm-terminal")]farm:farm_receipt})
+            #[cfg(feature="qa-creeper-farm-terminal")]farm:farm_receipt,
+            #[cfg(feature="qa-creeper-torch-terminal-app")]support:support_removals})
     }
 }
 

@@ -7,6 +7,10 @@ use crate::{block::{self as b,BlockId},betula,cavernas,bastiao,estruturas_menore
 pub(crate) struct Material{pub resistance:f32,pub simple_commit:bool}
 pub(crate) fn known(id:BlockId)->Option<Material>{
     let (resistance,simple_commit)=match id{
+        // Source standing torch uses instabreak strength 0. Never
+        // allow the old simple commit: the support closure owns it.
+        #[cfg(feature="qa-creeper-torch-support")]
+        b::TORCH=>(0.,false),
         b::SAPLING|b::TALL_GRASS|b::FLOWER|b::DANDELION|b::DEAD_BUSH|b::SUGAR_CANE
         |betula::SAPLING|cavernas::AZALEA|cavernas::FLOWERING_AZALEA
         |cavernas::HANGING_ROOTS|cavernas::SPORE_BLOSSOM=>(0.,false),
@@ -65,7 +69,10 @@ fn creeper_materials_actual_source_bits_and_strict_commit(){
         let m=known(id).unwrap();assert_eq!(m.resistance.to_bits(),bits);assert_eq!(m.simple_commit,simple);
         w.set_block_quiet(p,id);assert_eq!(plan::actual_cell(&w,p),Cell::Known{block:id,resistance:Some(m.resistance)});
     }
+    #[cfg(not(feature="qa-creeper-torch-support"))]
     assert_eq!(known(b::TORCH),None);
+    #[cfg(feature="qa-creeper-torch-support")]
+    assert_eq!(known(b::TORCH),Some(Material{resistance:0.,simple_commit:false}));
     let ore=IVec3::new(8,247,8);let leaf=IVec3::new(9,248,8);let obs=IVec3::new(7,248,8);
     w.set_block_quiet(p,b::AIR);w.set_block_quiet(ore,b::COAL_ORE);w.set_block_quiet(leaf,b::LEAVES);w.set_block_quiet(obs,b::OBSIDIAN);
     let blocked=plan::select(Power::Ordinary,[8.25,248.75,8.125],|v|plan::actual_cell(&w,v),||Some(0.5)).unwrap();

@@ -164,7 +164,8 @@ pub fn creeper_farm_process_proof()->Result<(),String>{
     assert!(scope.prepare(&a,Power::Ordinary,center,931,11).is_none());
     a.mobs[0].health=prior;
     let unknown=center.block_pos();a.world.set_block_quiet(unknown,TORCH);
-    assert!(a.apply_creeper_terminal_inner(931,center,3,11,&mut window,TerrainRule::Change,None,Some(&mut *scope)).is_none());
+    assert!(a.apply_creeper_terminal_inner(931,center,3,11,&mut window,TerrainRule::Change,None,Some(&mut *scope),
+        #[cfg(feature="qa-creeper-torch-terminal-app")] false).is_none());
     assert_eq!(a.mobs.iter().map(|m|(m.id,m.health,m.vel)).collect::<Vec<_>>(),before);
     assert_eq!(scope.receivers,before_receivers);assert_eq!(a.survival.health,hp);
     assert!(a.drops.is_empty()&&a.orbs.is_empty());assert_eq!(a.world.get_block(unknown),TORCH);assert_eq!(window,DamageWindow::default());

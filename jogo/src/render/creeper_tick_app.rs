@@ -145,7 +145,8 @@ impl App{
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
                 let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
                 #[cfg(feature="qa-creeper-farm-terminal")]
-                let result=self.apply_creeper_terminal_inner(id,pos,power,t,&mut effects.window,effects.rule,loot,effects.farm.as_mut());
+                let result=self.apply_creeper_terminal_inner(id,pos,power,t,&mut effects.window,effects.rule,loot,effects.farm.as_mut(),
+                    #[cfg(feature="qa-creeper-torch-terminal-app")] effects.torch_support);
                 #[cfg(not(feature="qa-creeper-farm-terminal"))]
                 let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
                 #[cfg(feature="qa-creeper-native-visual-clock")]

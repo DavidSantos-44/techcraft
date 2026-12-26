@@ -14,6 +14,9 @@ fn destructible(id:BlockId)->bool{
         |block::DIRT|block::SAND|block::GRASS|block::GRAVEL|block::GLASS|block::PLANKS)
 }
 pub(crate) fn preflight_known(world:&World,plan:&Plan)->Option<()>{
+    preflight_with(world,plan,destructible)
+}
+pub(crate) fn preflight_with(world:&World,plan:&Plan,mut allowed:impl FnMut(BlockId)->bool)->Option<()>{
     // The currently mapped simple materials and setter guarantee that
     // no block-entity callback can veto or replace the selected block.
     // No automatic edit in a Java-sync dimension or unknown holder.
@@ -23,7 +26,7 @@ pub(crate) fn preflight_known(world:&World,plan:&Plan)->Option<()>{
     for &(p,id) in &plan.cells{
         if plan.observed.binary_search_by_key(&key(p),|r|key(r.0)).ok().is_none_or(|i|plan.observed[i].1!=id)
             ||!matches!(actual_cell(world,p),Cell::Known{block,..} if block==id)
-            ||(id!=block::AIR&&!destructible(id)){return None;}
+            ||(id!=block::AIR&&!allowed(id)){return None;}
     }
     Some(())
 }

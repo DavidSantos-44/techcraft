@@ -28777,6 +28777,8 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-terminal-app")] pub use creeper_terminal_app::creeper_terminal_process_proof;
 #[cfg(feature="qa-creeper-farm-terminal")] mod creeper_farm_app;
 #[cfg(feature="qa-creeper-farm-terminal")] pub use creeper_farm_app::creeper_farm_process_proof;
+#[cfg(feature="qa-creeper-torch-terminal-app")] mod creeper_torch_app;
+#[cfg(feature="qa-creeper-torch-terminal-app")] pub use creeper_torch_app::creeper_torch_process_proof;
 #[cfg(feature="qa-creeper-native-visual-clock")]
 impl App{
     fn creeper_native_visual(&self,mob:&Mob)->Option<f32>{

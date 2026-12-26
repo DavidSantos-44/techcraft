@@ -117,7 +117,14 @@ fn creeper_game_block_effect_actual_world_and_unknown_refusal(){
     let fluid=select(Power::Ordinary,c,|p|actual_cell(&w,p),||Some(0.5)).unwrap();
     assert_eq!(fluid.cells.len(),0); // center in verified high-resistance fluid
     w.set_block_quiet(at,block::TORCH);
+    #[cfg(not(feature="qa-creeper-torch-support"))]
     assert!(select(Power::Ordinary,c,|p|actual_cell(&w,p),||Some(0.5)).is_none());
+    #[cfg(feature="qa-creeper-torch-support")]
+    {
+        let torch=select(Power::Ordinary,c,|p|actual_cell(&w,p),||Some(0.5)).unwrap();
+        assert!(torch.nonempty().any(|&(p,id)|p==at&&id==block::TORCH));
+        assert!(crate::creeper_game_block_commit::preflight_known(&w,&torch).is_none());
+    }
     assert!(select(Power::Ordinary,[100.25,248.75,100.125],|p|actual_cell(&w,p),||Some(0.5)).is_none());
     println!("CREEPER_GAME_BLOCK_EFFECT_WORLD_OK actual_glass=1 actual_dirt=1 obsidian_preserved=1 fluid=1 stale_refused=1 unknown_refused=1 missing_refused=1 no_mutation=1");
 }
