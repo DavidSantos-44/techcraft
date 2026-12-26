@@ -6526,6 +6526,8 @@ impl App {
         if self.use_item_frame(eye,dir,initial_click){return;}
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
         if self.use_armor_stand_qa(eye,dir,initial_click){return;}
+        #[cfg(feature="qa-creeper-ignite-app")]
+        if initial_click && self.use_native_creeper_flint(eye, dir) { return; }
         let hit = raycast(&self.world, eye, dir, 6.0);
         #[cfg(feature="qa-composter-common-app")]
         if self.use_common_composter(hit){return;}
@@ -14041,6 +14043,9 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] let snow_spawn=true;
         if stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+                #[cfg(feature="qa-creeper-scheduler-native")]
+                if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
+                #[cfg(not(feature="qa-creeper-scheduler-native"))]
                 self.mobs.push(mob);
             }
         }
@@ -28743,3 +28748,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(feature="qa-general57-stage")] mod general57_stage;
 #[cfg(feature="qa-general57-stage")] pub use general57_stage::{prepare_general57_stage,general57_open_proof};
+
+#[cfg(feature="qa-creeper-ignite-app")] mod creeper_ignite_app;
+#[cfg(feature="qa-creeper-ignite-app")] pub use creeper_ignite_app::creeper_ignite_process_proof;

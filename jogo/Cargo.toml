@@ -182,6 +182,8 @@ qa-creeper-archive-native = ["qa-creeper-finalize-native","visual-creeper-astra"
 qa-creeper-fuse-core = ["qa-creeper-archive-native"]
 qa-creeper-ignite-archive = ["qa-creeper-fuse-core"]
 qa-creeper-ignite-held = ["qa-creeper-ignite-archive"]
+qa-creeper-scheduler-native = ["qa-creeper-archive-native"]
+qa-creeper-ignite-app = ["qa-creeper-ignite-held","qa-creeper-scheduler-native","qa-endermite-ordinary"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

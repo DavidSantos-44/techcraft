@@ -398,7 +398,7 @@ impl HorseFleet {
         let r=self.native_record(id)?;
         Some((if r.life.age<0{0.5}else{1.},r.phenotype.color,r.phenotype.markings))
     }
-    fn body_for(&self,h:&HorseRecord)->crate::math::Aabb{
+    pub(crate) fn body_for(&self,h:&HorseRecord)->crate::math::Aabb{
         #[cfg(feature="qa-horse-body-native")]
         if let Some((scale,_,_))=self.native_visual(h.id){
             // EntityType.HORSE dimensions: 1.396484375f × 1.6f;

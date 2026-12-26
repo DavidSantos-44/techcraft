@@ -2,7 +2,7 @@
 //! worlds. Native 1.21.1 source shape: WORLD_SURFACE+1 inclusive, 3 groups,
 //! ceil(unit*4) initial attempts, +/- difference of two bounded(6) draws,
 //! weighted entry once then min..max attempts, max 4 successful per chunk.
-//! This is the Slime slice only: unsupported species/structure/charged
+//! Slime and opt-in Creeper slices: unsupported species/structure/costed
 //! tables remain excluded, legacy other spawns unchanged. Per-chunk stream
 //! independent of global Java RNG; destination must be actively simulated
 //! and the selected local biome row retains its identity.
@@ -14,6 +14,8 @@ use crate::{native_world_clock::Clock,slime_population::{self as pop,Population}
 pub(super) struct Runtime{
     catalog:Catalog,
     _structures:StructureCatalog,
+    #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:bool,
+    #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec<crate::math::Aabb>,
     last_tick:u64,
     projections:std::collections::HashMap<ChunkPos,ProjectionChunk>,
     projection_bakes:u64,projection_hits:u64,
@@ -29,7 +31,11 @@ impl Runtime{
         Ok(Self::new(catalog,structures,tick))
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
-        Self{catalog,_structures:structures,last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
+        #[cfg(feature="qa-creeper-scheduler-native")] let creeper_enabled=catalog.has_uncosted_creeper();
+        Self{catalog,_structures:structures,
+            #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled,
+            #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
+            last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
     }
     fn tick(&mut self,a:&mut App,clock:Clock){
         let t=clock.simulated_ticks();
@@ -51,6 +57,10 @@ impl Runtime{
         let thunder=if a.weather.kind==crate::weather::WeatherKind::Thunder{rain}else{0.};
         let Some(sky)=crate::phantom_attempt::java_overworld_sky_darken(clock.day_ticks(),rain,thunder)else{return;};
         let player=a.player.pos;let spawn=a.world_spawn;
+        #[cfg(feature="qa-creeper-scheduler-native")] let mut collected_obstacles=false;
+        #[cfg(feature="qa-creeper-scheduler-native")] self.creeper_obstacles.clear();
+        #[cfg(feature="qa-creeper-scheduler-native")] let high_allowed=self.creeper_enabled;
+        #[cfg(not(feature="qa-creeper-scheduler-native"))] let high_allowed=false;
         // Full eligible chunk sweep (maximum 289). Cheap column/Y and
         // habitat rejection before costly biome/structure projection.
         for cp in eligible.chunks(){
@@ -67,7 +77,7 @@ impl Runtime{
             // Walk keeps Y but may enter another eligible chunk. The
             // slime-chunk rule belongs to the actual destination, not
             // the starting column; only the impossible Y ranges skip.
-            if start.y>=104&&!(115..=133).contains(&start.y){continue;}
+            if !high_allowed&&start.y>=104&&!(115..=133).contains(&start.y){continue;}
             let id=world.get_block(start);let def=world.registry.get(id);
             if def.solid&&def.opaque&&crate::block::is_full_cube(id){continue;}
             let Some(mut permit)=population.begin(cp,4)else{continue;};
@@ -98,13 +108,18 @@ impl Runtime{
                         let Some((_,entry))=rng.bounded(b.total_weight()).and_then(|draw|b.choose(draw))else{break;};
                         let Some(draw)=rng.bounded(u32::from(entry.max-entry.min)+1)else{break;};
                         attempts=usize::from(entry.min)+draw as usize;
-                        if entry.id!="slime"||b.has_cost(&entry.id){break;}
-                        chosen=Some(kind);
+                        if b.has_cost(&entry.id){break;}
+                        let species=match entry.id.as_str(){
+                            "slime"=>MobKind::Slime,
+                            #[cfg(feature="qa-creeper-scheduler-native")] "creeper" if self.creeper_enabled=>MobKind::Creeper,
+                            _=>break,
+                        };
+                        chosen=Some((kind,species));
                     }
                     // Java rechecks membership of the exact selected
                     // SpawnerData object in the current list. Separate
                     // local biome rows retain separate identity.
-                    if chosen!=Some(kind){continue;}
+                    let Some((selected_kind,species))=chosen else{continue;};if selected_kind!=kind{continue;}
                     let Some(inhabited)=history.at(dst,world,streamer)else{continue;};
                     let effective=crate::phantom_attempt::java_regional_difficulty_at(a.settings.difficulty,clock.day_ticks(),Some(inhabited));
                     let k=world.seed^t.rotate_left(13)^(at.x as i64 as u64).rotate_left(7)^
@@ -112,7 +127,23 @@ impl Runtime{
                     let mut seed=k.wrapping_mul(0xbf58476d1ce4e5b9);seed^=seed>>31;
                     let input=SiteInput{at,player,spawn,moon_phase:clock.phase(),sky_darken:sky,hostile_cap:70,size:1,mob_seed:seed,
                         surface_coin:0.,moon_draw:0.,light_draw:0,underground_draw:0};
-                    if permit.try_scheduled(world,&mut a.mobs,input,kind,effective,&mut rng).is_some(){
+                    let admitted=match species{
+                        MobKind::Slime=>permit.try_scheduled(world,&mut a.mobs,input,kind,effective,&mut rng).is_some(),
+                        #[cfg(feature="qa-creeper-scheduler-native")]
+                        MobKind::Creeper=>{
+                            if !collected_obstacles{
+                                // Actual non-Mob body carriers, collected once lazily per tick,
+                                // reusing storage. Mob bodies are checked live per admission.
+                                collect_creeper_obstacles(a,&mut self.creeper_obstacles);
+                                collected_obstacles=true;
+                            }
+                            let c=crate::creeper_ground::Context{at,player,spawn,sky_darken:sky,
+                                thunder:thunder>0.9,peaceful:false,seed};
+                            permit.try_creeper(world,&mut a.mobs,&self.creeper_obstacles,c,&mut rng)
+                        },
+                        _=>false,
+                    };
+                    if admitted{
                         successes+=1;self.admitted=self.admitted.saturating_add(1);
                         if dst!=cp{self.crossed=self.crossed.saturating_add(1);}
                     }
@@ -145,7 +176,29 @@ fn walk(at:IVec3,rng:&mut impl NaturalDraws)->Option<IVec3>{
     if dx.abs()>5||dz.abs()>5{return None;}
     Some(at+IVec3::new(dx,0,dz))
 }
+#[cfg(feature="qa-creeper-scheduler-native")]
+fn collect_creeper_obstacles(a:&App,out:&mut Vec<crate::math::Aabb>){
+    use crate::vehicle::body;
+    out.push(a.player.aabb());
+    out.extend(a.horses.records().iter().filter(|h|h.health>0.).map(|h|a.horses.body_for(h)));
+    out.extend(a.boats.records().map(|r|body(r.pos,crate::boat::HALF_WIDTH,crate::boat::HEIGHT)));
+    out.extend(a.carts.records().map(|r|body(r.pos,crate::minecart::HALF_WIDTH,crate::minecart::HEIGHT)));
+    out.extend(a.cod.records().filter(|r|r.health>0).map(|r|{let(h,y)=r.species.body_for(r.puff);body(r.pos,h,y)}));
+    out.extend(a.world.armor_stands().iter().map(|r|r.aabb()));
+    out.extend(a.wither.iter().filter(|r|r.health>0.).map(|r|r.aabb()));
+    #[cfg(feature="qa-cidade-ancestral")]
+    out.extend(a.world.cidade.guardiao.iter().filter(|r|r.vida>0.).map(|r|r.caixa()));
+    #[cfg(feature="qa-masmorra")]
+    out.extend(a.world.masmorra.peixes.iter().filter(|r|r.vida>0.).map(|r|r.caixa()));
+    out.extend(a.phantom_qa.iter().flat_map(|e|e.visible_flights(&a.world)).map(|f|f.bounds()));
+}
 impl App{
+    #[cfg(feature="qa-creeper-scheduler-native")]
+    pub(super) fn native_creeper_owns_legacy(&self,mob:&Mob)->bool{
+        self.world.dimension==Dimension::Overworld&&self.slime_scheduler.as_ref().is_some_and(|r|r.creeper_enabled)
+            &&mob.kind==MobKind::Creeper&&mob.native_census_persistence()==pop::Persistence::No
+            &&mob.native_creeper_traits().is_none()
+    }
     pub(super) fn prepare_slime_scheduler(&mut self){
         self.slime_scheduler=None;
         let Some(clock)=self.native_clock else{return;};
@@ -446,4 +499,104 @@ impl App{
         if !self.mobs.iter().any(in_room){return Err(format!("authored proof: no natural slime in actual viewing room after {ticks} ticks, admitted={admitted}"));}
         println!("GENERAL57_ROOM_NATIVE_SLIME_OK ticks={ticks} admitted={admitted} local_user_catalog_not_bundled=1");Ok(())
     }
+}
+
+#[cfg(all(test,feature="qa-creeper-scheduler-native"))]
+#[test]
+fn creeper_scheduler_native_actual_high_y_weighted_shared_cap(){
+    use crate::{block::{AIR,STONE},chunk::Chunk,slime_population::EngineOccupation,horse::HorseRecord};
+    let seed=73;let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(seed);a.mobs.clear();
+    let cp=ChunkPos::new(-3,4);let(x,z)=cp.origin();
+    a.world.insert_generated_chunk(crate::generation::generate_chunk(seed,cp));
+    let projection=ProjectionChunk::capture(&a.world,cp).unwrap();
+    // Above cave-slime range and outside swamp Y. Actual projected biome,
+    // natural top, real seed stream, and actual monster-light draws.
+    let (tick,start,site,kind)=(1..50_000).find_map(|t|{
+        let mut r=SchedulerRandom::for_chunk(seed,t,cp);
+        let start=sample_start(&a.world,cp,&mut r)?;
+        if !(105..=114).contains(&start.y){return None;}
+        let c=a.world.chunk(cp)?;
+        let top=(0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|!c.get(start.x-x,y,start.z-z).is_air()).unwrap_or(-1);
+        if top<start.y+6||(r.unit()?*4.).ceil()<1.{return None;}
+        let site=walk(start,&mut r)?;
+        if !(4..=11).contains(&(site.x-x))||!(4..=11).contains(&(site.z-z)){return None;}
+        let k=projection.at(&a.world,site).ok()?;
+        r.bounded(1)?;r.bounded(1)?;
+        if r.bounded(32)?<15||r.bounded(8)?<7{return None;}
+        Some((t,start,site,k))
+    }).expect("known non-slime-height actual Creeper position");
+    for dx in 0..16{for dz in 0..16{for dy in -1..=4{
+        a.world.set_block_quiet(IVec3::new(x+dx,start.y+dy,z+dz),if dy==-1||dy==4{STONE}else{AIR});
+    }}}
+    a.world.relight_area(cp);
+    assert_eq!(sample_start(&a.world,cp,&mut SchedulerRandom::for_chunk(seed,tick,cp)),Some(start));
+    let target=Vec3::new(site.x as f32+0.5,site.y as f32,site.z as f32+0.5);
+    a.player=Player::new(target+Vec3::new(-35.,0.,0.));a.world_spawn=target+Vec3::new(0.,0.,35.);
+    a.spawn=a.player.pos;a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    let p=a.player.pos.block_pos();let center=ChunkPos::from_world(p.x,p.z);
+    a.streamer=ChunkStreamer::new(StreamConfig::default());
+    for q in [center,center.offset(0,1),center.offset(0,-1),center.offset(-1,0)]{
+        assert_ne!(q,cp);a.world.insert_chunk(Chunk::new(q));a.streamer.prime(&mut a.world,q,0);
+    }
+    a.streamer.prime(&mut a.world,cp,0);
+    let version=br#"{"id":"1.21.1"}"#;
+    let data=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{}}"#;
+    let other=br#"{"spawners":{"monster":[{"type":"minecraft:qa_unsupported","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{}}"#;
+    let catalog=|bytes:&[u8]|Catalog::bake(version,[(format!("data/minecraft/worldgen/biome/{}.json",kind.local_key()),bytes.to_vec()),("data/minecraft/worldgen/biome/qa_unmapped.json".into(),data.to_vec())]).unwrap();
+    let clock=Clock::from_parts(18_000,tick-1,0,false).unwrap();
+    let reset=|a:&mut App,data:&[u8]|{
+        a.mobs.clear();a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::restore(clock,true,tick-1,&[]);
+        a.slime_scheduler=Some(Runtime::new(catalog(data),StructureCatalog::bake(version,[]).unwrap(),tick-1));
+    };
+    reset(&mut a,other);a.advance_native_world_clock(0.05);
+    assert!(a.mobs.is_empty());assert!(a.slime_scheduler.as_ref().unwrap().creeper_enabled); // selected unsupported, no reroll
+    reset(&mut a,data);
+    assert!(a.horses.restore(&[HorseRecord{id:101,pos:target,yaw:0.,temper:0,tamed:false,saddled:false,health:20.,armor:None}]));
+    a.advance_native_world_clock(0.05);
+    assert!(a.mobs.iter().all(|m|m.pos!=target),"real horse occupancy must forbid the first site");
+    assert!(a.horses.restore(&[]));reset(&mut a,data);
+    a.advance_native_world_clock(0.02);assert!(a.mobs.is_empty());
+    a.advance_native_world_clock(0.03);
+    let r=a.slime_scheduler.as_ref().unwrap();assert_eq!(r.completed,1);assert!(r.admitted>=1);
+    let spawned=a.mobs.iter().find(|m|m.pos==target).expect("real completed-tick native body");
+    assert!(crate::creeper_native_archive::confirmed(spawned));
+    assert!(spawned.native_creeper_traits().is_some());assert_eq!(spawned.kind,MobKind::Creeper);
+    assert_eq!(a.ordinary_monster_counts().unwrap().global,a.mobs.len()as u32);
+    let before=a.mobs.len();assert!((1..=4).contains(&before));a.advance_native_world_clock(0.05);assert_eq!(a.mobs.len(),before);
+    let mut legacy=Mob::new(MobKind::Creeper,target,919);legacy.positive_ordinary_spawn();
+    let mut zombie=Mob::new(MobKind::Zombie,target,921);zombie.positive_ordinary_spawn();
+    assert!(a.native_creeper_owns_legacy(&legacy));assert!(!a.native_creeper_owns_legacy(&zombie));assert!(!a.native_creeper_owns_legacy(&a.mobs[0]));
+    a.slime_scheduler=None;assert!(!a.native_creeper_owns_legacy(&legacy));
+    println!("CREEPER_SCHEDULER_NATIVE_OK actual_y={} weighted_no_reroll=1 horse_collision=1 shared_cap=1 split_tick=1 finalized=1 selective_legacy=1 fallback=1",site.y);
+}
+
+#[cfg(all(test,feature="qa-creeper-scheduler-native",feature="qa-slime-height-summary"))]
+#[test]
+fn creeper_scheduler_native_radius6_cost_witness(){
+    use crate::{slime_biome_catalog::structure::StructureCatalog,slime_population::EngineOccupation};
+    let base:&[u8]=br#"{"spawners":{"monster":[{"type":"minecraft:qa_other","weight":1000000,"minCount":1,"maxCount":1}]}, "spawn_costs":{}}"#;
+    let extra:&[u8]=br#"{"spawners":{"monster":[{"type":"minecraft:qa_other","weight":1000000,"minCount":1,"maxCount":1},{"type":"minecraft:creeper","weight":1,"minCount":1,"maxCount":1}]}, "spawn_costs":{}}"#;
+    let v=br#"{"id":"1.21.1"}"#;
+    let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(73);a.mobs.clear();
+    a.player=Player::new(Vec3::new(8.5,130.,8.5));a.world_spawn=Vec3::new(0.5,130.,0.5);
+    a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,ChunkPos::new(0,0),6);
+    let chunks=a.world.chunk_count();let mut old=Vec::new();let mut new=Vec::new();
+    for round in 0..4{for enabled in if round%2==0{[false,true]}else{[true,false]}{
+        let bytes=if enabled{extra}else{base};
+        let catalog=Catalog::bake(v,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),bytes.to_vec()))).unwrap();
+        let clock=Clock::fresh();a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::new(clock);a.mobs.clear();
+        a.slime_scheduler=Some(Runtime::new(catalog,StructureCatalog::bake(v,[]).unwrap(),0));
+        for _ in 0..10{a.advance_native_world_clock(0.05);}
+        let samples=if enabled{&mut new}else{&mut old};
+        for _ in 0..60{let t=std::time::Instant::now();a.advance_native_world_clock(0.05);samples.push(t.elapsed().as_secs_f64()*1000.);}
+        let r=a.slime_scheduler.as_ref().unwrap();assert_eq!(r.completed,70);assert_eq!(r.sampled,169*70);assert_eq!(a.world.chunk_count(),chunks);
+        assert_eq!(r.creeper_enabled,enabled);
+        // Authored rare row and fixed daylight, intentionally no body
+        // throughput claim; actual positive admission is a separate test.
+        assert_eq!(r.admitted,0);assert!(a.mobs.is_empty());assert!(r.projections.len()<=169);
+    }}
+    old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+    println!("CREEPER_SCHEDULER_COST_OK active=169 ticks=560 samples=240_each authored_rare=1 actual_bodies=0 no_load=1 baseline_p50_ms={:.6} baseline_p95_ms={:.6} native_p50_ms={:.6} native_p95_ms={:.6} no_acer_claim=1",old[120],old[228],new[120],new[228]);
 }
