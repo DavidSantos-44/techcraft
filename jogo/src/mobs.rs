@@ -1462,6 +1462,24 @@ impl Mob {
         if (pos-old).length()>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(pos-old).length()*4.;}
         self.state=if out==Event::Tempted{MobState::FollowFood}else{MobState::Flee};out
     }
+    #[cfg(feature="qa-ocelot-breed-app")]
+    pub(crate) fn tick_selected_ocelot_court_motion(&mut self,w:&World,partner:Vec3,mut active:impl FnMut(IVec3)->bool)->crate::ocelot_ground::Event{
+        use crate::ocelot_ground::{self,Event};
+        if self.kind!=MobKind::Ocelot||!self.ocelot_reproduction.in_love()||self.health<=0.||!self.health.is_finite()||!crate::vehicle::finite(partner){return Event::Refused;}
+        let delta=partner-self.pos;let flat=Vec3::new(delta.x,0.,delta.z);let distance=flat.length();
+        if !distance.is_finite()||delta.length()>8.||distance<=1.3{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;}
+        // Source BreedGoal speed modifier .8 (52013886415). A bounded
+        // direct ground path here, not claimed as the full Java navigator.
+        let def=self.def();let speed=10.*crate::ocelot_contract::MOVEMENT_ATTRIBUTE as f32*0.8*self.effects.speed_multiplier();
+        let step=flat.normalized()*(speed*0.05).min(distance-1.3);let desired=self.pos+step;
+        if !ocelot_ground::ground_check_body(w,self.pos,def.half_width,def.height,&mut active)
+            ||!ocelot_ground::ground_check_body(w,desired,def.half_width,def.height,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
+        let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,Vec3::new(step.x*20.,-0.1,step.z*20.),def.half_width,def.height,0.05,0.);
+        self.pos=pos;self.vel=vel;
+        if wall||(pos-desired).length()>0.02{self.vel=Vec3::ZERO;return Event::Blocked;}
+        if (pos-old).length()>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(pos-old).length()*4.;}
+        self.state=MobState::Courtship;Event::Tempted
+    }
     pub fn aabb(&self) -> Aabb {
         let def = self.def();
         Aabb {
@@ -8169,4 +8187,20 @@ fn ocelot_baby_source_dimensions_follow_native_age_boundary(){
     m.ocelot_reproduction.age=-1;assert!(m.ocelot_reproduction.tick());assert!(!m.is_juvenile());
     assert_eq!((m.def().half_width,m.def().height,m.visual_scale()),(0.30,0.70,1.));
     println!("OCELOT_BABY_DIMENSIONS_OK source_age_scale_half=1 native_aabb=1 age_boundary=1 adult_restored=1");
+}
+
+#[cfg(all(test,feature="qa-ocelot-breed-app"))]
+#[test]
+fn ocelot_court_motion_source_speed_real_wall_no_teleport(){
+    use crate::chunk::ChunkPos;use crate::ocelot_ground::Event;use crate::block::{AIR,STONE};
+    let mut w=World::new(936);w.generate_area(ChunkPos::new(0,0),1);
+    for z in 1..=15{for x in 1..=15{for y in 219..223{w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});}}}
+    let origin=Vec3::new(5.5,220.,5.5);let partner=Vec3::new(11.5,220.,5.5);
+    let mut m=Mob::new_selected_ocelot(origin,931101).unwrap();m.ocelot_reproduction.love=600;
+    for _ in 0..20{let old=m.pos;assert_eq!(m.tick_selected_ocelot_court_motion(&w,partner,|_|true),Event::Tempted);assert!((m.pos-old).length()<=0.121);}
+    assert!((m.pos.x-origin.x-2.4).abs()<0.02);
+    let mut b=Mob::new_selected_ocelot(origin,931103).unwrap();b.ocelot_reproduction.love=600;
+    for y in 220..223{w.set_block_quiet(IVec3::new(7,y,5),STONE);}
+    let mut stopped=false;for _ in 0..40{if b.tick_selected_ocelot_court_motion(&w,partner,|_|true)==Event::Blocked{stopped=true;break;}}
+    assert!(stopped&&b.pos.x<7.);println!("OCELOT_COURT_MOTION_OK source08=1 actual_ground=1 wall_refused=1 no_teleport=1");
 }

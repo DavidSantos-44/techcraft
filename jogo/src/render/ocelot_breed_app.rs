@@ -88,6 +88,9 @@ impl App{
             let both=self.mobs.iter().any(|m|m.id==A&&m.ocelot_reproduction.in_love()&&m.health>0.)
                 &&self.mobs.iter().any(|m|m.id==B&&m.ocelot_reproduction.in_love()&&m.health>0.)
                 &&!self.mobs.iter().any(|m|m.id==CHILD);
+            let partner_a=self.mobs.iter().find(|m|m.id==A&&m.health>0.).map(|m|m.pos);
+            let partner_b=self.mobs.iter().find(|m|m.id==B&&m.health>0.).map(|m|m.pos);
+            let mating=both&&partner_a.zip(partner_b).is_some_and(|(a,b)|(a-b).length()<=8.);
             let mut a_eval=false;
             for m in self.mobs.iter_mut().filter(|m|m.kind==MobKind::Ocelot&&known_id(m.id)&&m.health>0.){
                 if !streamer.is_active(ChunkPos::from_world(m.pos.block_pos().x,m.pos.block_pos().z)){continue;}
@@ -96,12 +99,14 @@ impl App{
                 // In this selected close-contact room the pair is
                 // already within source partner range. BreedGoal owns
                 // their movement instead of the held-food temptation.
-                if both&&(m.id==A||m.id==B){
-                    let previous=state.evaluations;let _=state.tick_goal(m,tick,None);m.vel=Vec3::ZERO;
+                if mating&&(m.id==A||m.id==B){
+                    let previous=state.evaluations;let _=state.tick_goal(m,tick,None);
+                    let partner=if m.id==A{partner_b}else{partner_a};
+                    if let Some(partner)=partner{let _=m.tick_selected_ocelot_court_motion(&self.world,partner,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));}
                     if m.id==A&&state.evaluations!=previous{a_eval=true;}
                 }else{let _=m.tick_selected_ocelot_ground(&self.world,state,tick,Some(target),|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));}
             }
-            if !both{s.court=None;continue;}
+            if !mating{s.court=None;continue;}
             if !a_eval{continue;}
             let eval=s.moves.get(&A).unwrap().evaluations;
             let (Some(a),Some(b))=(self.mobs.iter().find(|m|m.id==A),self.mobs.iter().find(|m|m.id==B))else{continue;};
