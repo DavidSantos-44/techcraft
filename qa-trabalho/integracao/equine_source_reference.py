@@ -335,3 +335,35 @@ for c in ["net.minecraft.world.entity.EntityAttachment","net.minecraft.world.ent
         rs=exact(c,n,args,alias)
         print("EQUINE_MOUNT_METHOD_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("EQUINE_MOUNT_SOURCE_OK no_media=1")
+
+# The passengerAttachments float[] is built immediately before the call.
+# Distinguish its values from unrelated name tag/eye offsets nearby.
+window=[];precise={}
+pass_alias=next(o for n,a,o in methods[builder] if n=="passengerAttachments" and a=="float[]")
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[etype]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not a:continue
+    op,t=a.groups();window.append((op,t));window=window[-100:]
+    if op!="putstatic":continue
+    a=re.search(r"// Field (\w+):",t)
+    if a and a.group(1) in aliases:
+        calls=[i for i,(o,v) in enumerate(window) if o.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(pass_alias)+r":\(\[F\)",v)]
+        assert len(calls)==1,(aliases[a.group(1)],calls)
+        i=calls[0];arr=max(j for j in range(i) if window[j][0]=="newarray" and "float" in window[j][1])
+        values=[]
+        for j in range(arr+1,i):
+            if window[j][0]=="fastore":
+                v=number(*window[j-1]);assert v is not None
+                values.append(v)
+        assert len(values)==1,(aliases[a.group(1)],values)
+        precise[aliases[a.group(1)]]=values[0]
+    window=[]
+assert len(precise)==5
+print("EQUINE_PRECISE_PASSENGER_Y_FACT",json.dumps(precise,sort_keys=True))
+for c in ["net.minecraft.world.entity.EntityAttachment","net.minecraft.world.entity.EntityAttachment$Fallback","net.minecraft.world.entity.EntityAttachments","net.minecraft.world.entity.EntityDimensions","net.minecraft.world.entity.Entity","net.minecraft.world.entity.player.Player"]:
+    if c not in classes:continue
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getDefaultPassengerAttachmentPoint","getVehicleAttachmentPoint","getPassengerRidingPosition","getPassengerAttachmentPoint","createDefault","getDefaultDimensions") and not n.startswith("lambda$static$"):continue
+        rs=exact(c,n,args,alias)
+        print("EQUINE_RIDER_OFFSET_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("EQUINE_PRECISE_MOUNT_SOURCE_OK no_media=1")
