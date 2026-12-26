@@ -271,6 +271,7 @@ qa-pearl-ordinary-runtime = ["qa-pearl-ordinary-archive","qa-endermite-ordinary"
 qa-pearl-stream-tickets = ["qa-pearl-ordinary-runtime"]
 qa-pearl-ejn1-proof = ["qa-pearl-stream-tickets"]
 qa-pearl-end-transit-native = ["qa-pearl-ejn1-proof"]
+qa-pearl-end-ticket-hot = ["qa-pearl-end-transit-native"]
 # Test-only independent envelope, no DVXL version allocated.
 qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
 # Signed, disposable T scene only. Never enabled by the ordinary build.

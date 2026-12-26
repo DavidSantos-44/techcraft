@@ -83,8 +83,12 @@ impl Collection{
     /// block/mob collision removes its row before publishing its receipt,
     /// whereas special contacts retain ownership until explicitly resolved.
     pub fn step(&mut self,world:&World,mobs:&[Mob],owner_alive:bool,vanish_on_death:bool,out:&mut Vec<Notice>){
+        self.step_where(world,mobs,owner_alive,vanish_on_death,out,|_|true);
+    }
+    pub(crate) fn step_where(&mut self,world:&World,mobs:&[Mob],owner_alive:bool,vanish_on_death:bool,out:&mut Vec<Notice>,mut eligible:impl FnMut(&Row)->bool){
         #[cfg(feature="qa-pearl-end-transit-native")] let global=&self.global;
         self.rows.retain_mut(|row|{
+            if !eligible(row){return true;}
             if !owner_alive&&vanish_on_death{out.push(Notice::Discarded(row.id));return false;}
             match pearl_kinematics::resident_contact(world,row.flight,mobs){
                 SegmentContact::Clear(next)=>{let changed=Row{id:row.id,flight:next};if !valid(world.dimension,changed){out.push(Notice::Discarded(row.id));false}else{
@@ -145,6 +149,62 @@ impl Clock{
         while self.phase+1e-8>=0.05{self.phase=(self.phase-0.05).max(0.);n+=1;}n
     }
 }
+/// Transient Java 1.21.1 End portal ticket witness. The portal creates
+/// a level-30 ticket, allowing entity ticking within Chebyshev radius 1,
+/// until age >300. A dimension without player/forced chunks independently
+/// stops entity ticks after 300 empty ticks. This engine has no forced
+/// chunk API; the sole tracked dimension is End and no cold owner cache.
+#[cfg(feature="qa-pearl-end-ticket-hot")]
+#[derive(Default)]
+pub(crate) struct RemoteEnd{
+    tick:u64,empty_ticks:u16,awake:bool,
+    ticket:Option<(crate::chunk::ChunkPos,u64)>,hot:Vec<u64>,
+}
+#[cfg(feature="qa-pearl-end-ticket-hot")]
+impl RemoteEnd{
+    pub(crate) fn completed_tick(&mut self,active:Dimension){
+        self.tick=self.tick.saturating_add(1);
+        self.awake=active==Dimension::Final||self.empty_ticks<300;
+        if active==Dimension::Final{self.empty_ticks=0;}else{self.empty_ticks=self.empty_ticks.saturating_add(1).min(300);}
+        if self.ticket.is_some_and(|(_,issued)|self.tick.saturating_sub(issued)>300){self.ticket=None;}
+    }
+    pub(crate) fn issue(&mut self,cp:crate::chunk::ChunkPos){self.ticket=Some((cp,self.tick));}
+    pub(crate) fn allows(&self,row:&Row)->bool{
+        let Some((cp,issued))=self.ticket else{return false;};
+        if !self.awake||self.tick<=issued||self.tick-issued>300{return false;}
+        let p=crate::chunk::ChunkPos::from_world(row.flight.position[0].floor()as i32,row.flight.position[2].floor()as i32);
+        (i64::from(p.x)-i64::from(cp.x)).abs()<=1&&(i64::from(p.z)-i64::from(cp.z)).abs()<=1
+    }
+    pub(crate) fn remember(&mut self,id:u64){
+        if id!=0&&!self.hot.contains(&id)&&self.hot.len()<3*MAX_LIVE{self.hot.push(id);}
+    }
+    pub(crate) fn hot(&self,id:u64)->bool{self.hot.contains(&id)}
+    pub(crate) fn forget(&mut self,id:u64){self.hot.retain(|v|*v!=id);}
+    pub(crate) fn retain_hot(&mut self,mut f:impl FnMut(u64)->bool){self.hot.retain(|id|f(*id));}
+    pub(crate) fn discard_owner(&mut self){self.hot.clear();}
+}
+#[cfg(all(test,feature="qa-pearl-end-ticket-hot"))]
+#[test]
+fn pearl_ordinary_remote_end_ticket_boundaries(){
+    use crate::chunk::ChunkPos;
+    let pos=|x,z|Row{id:7,flight:Flight::new([x,162.,z],[0.,0.,0.]).unwrap()};
+    let cp=ChunkPos::new(3,0);let mut r=RemoteEnd::default();
+    r.completed_tick(Dimension::Final);r.issue(cp);r.remember(7);
+    assert!(!r.allows(&pos(48.5,0.5))); // distinct completed tick after transfer
+    r.completed_tick(Dimension::Overworld);
+    assert!(r.allows(&pos(32.,-16.)));assert!(r.allows(&pos(79.99,31.99)));assert!(!r.allows(&pos(79.99,32.)));
+    assert!(r.allows(&pos(79.99,15.99)));assert!(!r.allows(&pos(80.,0.)));assert!(!r.allows(&pos(48.,-16.01)));
+    assert!(r.hot(7));r.forget(7);assert!(!r.hot(7));r.remember(7);
+    for _ in 1..300{r.completed_tick(Dimension::Overworld);}
+    assert!(r.allows(&pos(48.5,0.5))); // 300th empty tick
+    r.completed_tick(Dimension::Overworld);assert!(!r.allows(&pos(48.5,0.5)));assert!(r.ticket.is_none());
+    r.issue(cp);r.completed_tick(Dimension::Overworld);assert!(!r.allows(&pos(48.5,0.5))); // cold idle dimension stays asleep
+    r.completed_tick(Dimension::Final);r.completed_tick(Dimension::Overworld);assert!(r.allows(&pos(48.5,0.5)));
+    r.discard_owner();assert!(!r.hot(7));assert!(r.allows(&pos(48.5,0.5)));
+    let fresh=RemoteEnd::default();assert!(!fresh.hot(7)&&!fresh.allows(&pos(48.5,0.5)));
+    println!("PEARL_REMOTE_TICKET_BOUNDS_OK level30=1 entity_radius1=1 timeout300=1 empty300=1 cold_cache_absent=1");
+}
+
 #[test]
 fn pearl_ordinary_collection_actual_contact_pending_and_gateway(){
     use crate::{block::{AIR,STONE,END_GATEWAY},chunk::ChunkPos};
