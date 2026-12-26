@@ -534,3 +534,31 @@ if water in classes:
     d=dump(water,"-c")
     print("PARROT_TREE_PROBABILITY_FACT default001="+str("0.001f" in d))
 print("PARROT_TREE_PERCH_SOURCE_OK no_media=1")
+
+# Factual party geometry and event provenance, without reading any song audio.
+blockpos="net.minecraft.core.BlockPos"
+vec3i="net.minecraft.core.Vec3i"
+pos="net.minecraft.world.phys.Vec3"
+level="net.minecraft.world.level.Level"
+block="net.minecraft.world.level.block.Blocks"
+step=exact(parrot,"aiStep")
+print("PARROT_PARTY_GEOMETRY_FACT",json.dumps({
+    "closerToCenterThan": any(call(step,c,"closerToCenterThan") for c in [blockpos,vec3i] if c in classes),
+    "jukebox_block":field(step,block,"JUKEBOX"),
+    "jukebox_position":field(step,parrot,"jukebox"),
+    "getBlockState":call(step,level,"getBlockState"),
+    "radius_346":any(re.search(r"// double 3\\.46d$",v.strip()) for op,v in step)
+},sort_keys=True))
+for c in [parrot,player,level,"net.minecraft.world.level.block.entity.JukeboxBlockEntity","net.minecraft.world.item.JukeboxSongPlayer","net.minecraft.world.level.block.JukeboxBlock"]:
+    for n,args,_ in methods.get(c,[]):
+        if n not in ("setRecordPlayingNearby","getRecordPlayingNearby","tick","play","stop","notifyNearbyEntities","setSong","setSongWithoutPlaying","spawnMusicParticles","isPlaying","onSongChanged"):continue
+        rs=exact(c,n,lambda a:a==args)
+        names=set()
+        for op,v in rs:
+            if not op.startswith("invoke"):continue
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\\w/$]+)\\.)?([\\w$]+):",v)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                names.update(owner.rsplit(".",1)[-1]+"."+k for k,_,o in methods.get(owner,[]) if o==a.group(2))
+        print("PARROT_PARTY_EVENT_FACT",c.rsplit(".",1)[-1],n,",".join(sorted(v for v in names if any(k in v.lower() for k in ["record","song","play","stop","entit","event","box","particle","nearby"]))))
+print("PARROT_PARTY_EVENT_SOURCE_OK no_audio=1 no_media=1")
