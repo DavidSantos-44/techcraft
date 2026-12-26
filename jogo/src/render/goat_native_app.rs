@@ -109,6 +109,8 @@ fn goat_native_ram_app_actual_completed_body_hit_shield_and_pause(){
         a.player=Player::new(Vec3::new(8.5,220.,8.5));a.player.on_ground=true;
         a.player.yaw=std::f32::consts::FRAC_PI_2;
         a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        // Keep natural food regeneration outside this isolated hit/receipt witness.
+        a.survival.hunger=17.;a.survival.saturation=0.;
         a.settings.difficulty=Difficulty::Normal;a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();
         a.mobs.push(Mob::new(MobKind::Goat,Vec3::new(2.5,220.,10.5),21));
         a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.loading=None;
