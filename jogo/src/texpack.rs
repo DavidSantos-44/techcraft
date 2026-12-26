@@ -6043,3 +6043,41 @@ fn parrot_local_five_synthetic_sheets_strict(){
     std::fs::write(dir.join("parrot_grey.png"),png_bytes(&im)).unwrap();assert!(load_local_parrot_sheets(&root.0).is_err());
     println!("PARROT_LOCAL_SHEETS_OK synthetic5=1 exact_nearest=1 incomplete_refused=1 wrong_dimensions_refused=1");
 }
+
+// Local ocelot sheet only, never download or retain user assets.
+// The atlas is square; nearest height expansion preserves normalized UV.
+#[cfg(feature="qa-ocelot-visual")]
+pub(crate) fn load_local_ocelot_sheet(path:&Path)->Result<Image,String>{
+    let source=Source::open(path)?;
+    let raw=source.read_exact_capped("assets/minecraft/textures/entity/cat/ocelot.png",256*1024)
+        .ok_or("folha local da jaguatirica ausente")?;
+    let img=decode_png_capped(&raw,128,64*1024)?;
+    if !matches!((img.width,img.height),(64,32)|(128,64)){return Err("folha da jaguatirica deve ter grade 64x32".into());}
+    let img=img.scaled_nearest(64,32);
+    for (x0,y0,x1,y1) in [(5,5,10,9),(26,6,30,22),(42,2,44,12),(10,15,12,21)]{
+        if !(y0..y1).any(|y|(x0..x1).any(|x|img.pixel(x,y)[3]>=128)){return Err("região visível da folha local vazia".into());}
+    }
+    Ok(img.scaled_nearest(64,64))
+}
+#[cfg(feature="qa-ocelot-visual")]
+pub(crate) fn fallback_ocelot_sheet()->Image{
+    let mut rgba=Vec::with_capacity(64*32*4);
+    for y in 0..32u32{for x in 0..64u32{
+        let seed=(x/4).wrapping_mul(73856093)^(y/4).wrapping_mul(19349663);
+        let spot=(x.wrapping_add(seed&3)%4==1)&&(y.wrapping_add((seed>>4)&3)%4<=1);
+        let eye=y>=6&&y<=7&&(x==6||x==9);let muzzle=y>=26&&x<8;
+        let color=if eye{[75u8,136,56]}else if muzzle{[198,171,113]}else if spot{[80,55,36]}else{[199,153,66]};
+        let jitter=((x*13^y*23)%11)as i16-5;
+        rgba.extend(color.map(|v|(i16::from(v)+jitter).clamp(0,255)as u8));rgba.push(255);
+    }}
+    Image{width:64,height:32,rgba}.scaled_nearest(64,64)
+}
+#[cfg(all(test,feature="qa-ocelot-visual"))]
+#[test]
+fn ocelot_original_sheet_fallback_no_media(){
+    let img=fallback_ocelot_sheet();assert_eq!((img.width,img.height,img.rgba.len()),(64,64,64*64*4));
+    assert!(img.rgba.chunks_exact(4).all(|p|p[3]==255));
+    assert!(img.rgba.chunks_exact(4).any(|p|p[0]<100));assert!(img.rgba.chunks_exact(4).any(|p|p[0]>180));
+    assert_eq!(img.rgba,fallback_ocelot_sheet().rgba);
+    println!("OCELOT_VISUAL_SHEET_OK original_fallback=1 deterministic=1 square_atlas=1 no_assets_embedded=1");
+}

@@ -3840,7 +3840,6 @@ impl App {
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
             #[cfg(feature="qa-parrot-body")] MobKind::Parrot=>return Sound::Silence,
-            #[cfg(feature="qa-ocelot-body")] MobKind::Ocelot=>return Sound::Silence,
             #[cfg(feature="qa-bat-native")] MobKind::Bat=>return Sound::Silence,
             #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
@@ -29031,6 +29030,7 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-goat-native-ram-stage")] pub use goat_ram_stage::{prepare_goat_ram_stage,goat_ram_open_proof};
 
 #[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
+#[cfg(feature="qa-ocelot-visual")] mod ocelot_visual_app;
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};
