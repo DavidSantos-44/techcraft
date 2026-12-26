@@ -660,3 +660,86 @@ fn goat_instrument_metadata_java_reference(){
     }
     println!("GOAT_INSTRUMENT_METADATA_OK eight_ids=1 stable=1 disjoint=1 invalid_rejected=248 no_registry_change=1");
 }
+
+// Source-backed numerical ram policy; the current generic movement and
+// legacy goat state stay untouched until the corresponding App gate.
+// Evidence: 51986385570 and 51986976497 (numeric source facts only).
+#[cfg(feature="qa-goat-ram-timing")]
+pub(crate) mod ram_policy{
+    pub const MIN_RUNUP:i32=4;
+    pub const MAX_RUNUP:i32=7;
+    pub const PREPARE_TICKS:u16=20;
+    pub const PREPARE_TIMEOUT:u16=160;
+    pub const RAM_TIMEOUT:u16=200;
+    pub const PREPARE_SPEED_MULTIPLIER:f32=1.25;
+    pub const RAM_SPEED_MULTIPLIER:f32=3.0;
+    pub const ADULT_KNOCKBACK_FORCE:f32=2.5;
+    pub const BABY_KNOCKBACK_FORCE:f32=1.0;
+    pub const SPEED_FORCE_FACTOR:f32=1.65;
+    pub fn cooldown_bounds(screaming:bool)->(u16,u16){if screaming{(100,300)}else{(600,6000)}}
+    pub fn sample_cooldown(screaming:bool,mut bounded:impl FnMut(u32)->Option<u32>)->Option<u16>{
+        let(lo,hi)=cooldown_bounds(screaming);
+        let size=u32::from(hi-lo)+1;
+        let n=bounded(size)?;
+        if n>=size{return None;}Some(lo+n as u16)
+    }
+    /// Engine adapter contract: accept each actual completed tick once.
+    /// Save remaining delay with the engine clock, never wall time or RNG.
+    /// No implicit skipping of missing game ticks.
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Delay{last:u64,remaining:u16}
+    impl Delay{
+        pub fn restore(last:u64,remaining:u16)->Option<Self>{
+            (remaining<=6000).then_some(Self{last,remaining})
+        }
+        pub fn remaining(self)->u16{self.remaining}
+        pub fn last(self)->u64{self.last}
+        pub fn tick(&mut self,tick:u64)->Option<bool>{
+            if self.last.checked_add(1)!=Some(tick){return None;}
+            self.last=tick;self.remaining=self.remaining.saturating_sub(1);Some(self.remaining==0)
+        }
+    }
+    /// Wind-up timestamp only after navigation has reached its validated
+    /// starting block. A caller must clear/replan on target movement;
+    /// no claim about Java's pathfinder or selection is made here.
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Windup{reached:u64}
+    impl Windup{
+        pub fn at_validated_start(tick:u64)->Self{Self{reached:tick}}
+        pub fn ready(self,tick:u64)->Option<bool>{Some(tick.checked_sub(self.reached)?>=u64::from(PREPARE_TICKS))}
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-timing"))]
+#[test]
+fn goat_ram_timing_source_numeric_and_completed_clock(){
+    use ram_policy::*;
+    let mut n=0;
+    for screaming in [false,true]{
+        let(lo,hi)=cooldown_bounds(screaming);
+        assert_eq!((lo,hi),if screaming{(100,300)}else{(600,6000)});
+        for pick in 0..=u32::from(hi-lo){
+            let mut calls=0;
+            let delay=sample_cooldown(screaming,|bound|{calls+=1;assert_eq!(bound,u32::from(hi-lo)+1);Some(pick)});
+            assert_eq!(delay,Some(lo+pick as u16));assert_eq!(calls,1);n+=1;
+        }
+        assert!(sample_cooldown(screaming,|bound|Some(bound)).is_none());
+        assert!(sample_cooldown(screaming,|_|None).is_none());
+    }
+    let mut clock=Delay::restore(200,600).unwrap();
+    assert_eq!(clock.tick(200),None);assert_eq!(clock.tick(202),None);
+    for t in 201..=500{assert_eq!(clock.tick(t),Some(false));}
+    assert_eq!(clock.remaining(),300);
+    let mut restored=Delay::restore(clock.last(),clock.remaining()).unwrap();
+    assert_eq!(restored,clock);
+    for t in 501..800{assert_eq!(restored.tick(t),Some(false));}
+    assert_eq!(restored.remaining(),1);assert_eq!(restored.tick(800),Some(true));
+    assert_eq!(restored.tick(800),None);assert_eq!(restored.tick(801),Some(true));
+    assert!(Delay::restore(0,6001).is_none());assert_eq!(Delay::restore(u64::MAX,1).unwrap().tick(0),None);
+    let w=Windup::at_validated_start(1000);
+    assert_eq!(w.ready(999),None);
+    for t in 1000..1020{assert_eq!(w.ready(t),Some(false));}
+    assert_eq!(w.ready(1020),Some(true));assert_eq!(w.ready(1021),Some(true));
+    assert_eq!((MIN_RUNUP,MAX_RUNUP,PREPARE_TIMEOUT,RAM_TIMEOUT),(4,7,160,200));
+    assert_eq!((PREPARE_SPEED_MULTIPLIER,RAM_SPEED_MULTIPLIER,ADULT_KNOCKBACK_FORCE,BABY_KNOCKBACK_FORCE,SPEED_FORCE_FACTOR),(1.25,3.,2.5,1.,1.65));
+    println!("GOAT_RAM_TIMING_CORE_OK exact_draws={n} duplicate_tick_refused=1 skipped_tick_refused=1 exact_restore=1 source_prepare20=1 source_timeouts160_200=1 no_runtime_activation=1");
+}

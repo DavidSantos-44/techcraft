@@ -1,0 +1,39 @@
+name: Goat exact ram numeric timing and completed clock core
+on:
+  push:
+    branches: ['dot/qa-goat-ram-timing']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  timing:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact inclusive delay draws and completed tick preservation
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-goat-ram-timing,qa-goat-instrument-metadata,qa-goat-horn-atomic --lib goat_ram_timing -- --nocapture | tee "$RUNNER_TEMP/goat-timing.log"
+          grep -q GOAT_RAM_TIMING_CORE_OK "$RUNNER_TEMP/goat-timing.log"
+          cargo test --locked --features main-consolidada,qa-goat-ram-timing,qa-goat-instrument-metadata,qa-goat-horn-atomic --lib goat_source_horn -- --nocapture
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
