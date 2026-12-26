@@ -439,3 +439,5 @@ pub mod slime_population;
 #[cfg(feature="qa-ocelot-trust-core")] pub(crate) mod ocelot_contract;
 
 #[cfg(feature="qa-ocelot-spawn-site")] pub(crate) mod ocelot_site;
+
+#[cfg(feature="qa-ocelot-cross-admission")] pub(crate) mod ocelot_admission;
