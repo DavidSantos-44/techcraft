@@ -236,3 +236,26 @@ for n,args,alias in methods[menu]:
     rows=exact(menu,n,args,alias)
     print("EQUINE_MENU_TRANSFER_FACT",n,json.dumps(members(rows,menu),sort_keys=True,separators=(",",":")))
 print("EQUINE_MENU_SOURCE_OK no_media=1")
+
+# Verify actual move direction booleans on the real native menu.
+abstract_menu="net.minecraft.world.inventory.AbstractContainerMenu"
+quick_args=next(a for n,a,o in methods[menu] if n=="quickMoveStack")
+quick=exact(menu,"quickMoveStack",quick_args)
+calls=call_to(quick,abstract_menu,"moveItemStackTo","net.minecraft.world.item.ItemStack,int,int,boolean")
+assert calls
+directions=[]
+for i,_,_ in calls:
+    prev=quick[i-1][0]
+    assert prev in ("iconst_0","iconst_1"),prev
+    directions.append(prev=="iconst_1")
+assert directions[0] and any(not x for x in directions[1:]),directions
+print("EQUINE_MENU_MOVE_DIRECTIONS_FACT",json.dumps(directions),"first_animal_to_player_reverse=1")
+# Active armor slot belongs to its own container and checks the horse type;
+# report slot subclass methods only, no implementation.
+for c in sorted(classes):
+    if not c.startswith(menu+"$"):continue
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("isActive","mayPlace","getMaxStackSize"):continue
+        rs=exact(c,n,args,alias)
+        print("EQUINE_MENU_SLOT_ELIGIBILITY_FACT",c.rsplit("$",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("EQUINE_MENU_PRECISE_OK no_media=1")
