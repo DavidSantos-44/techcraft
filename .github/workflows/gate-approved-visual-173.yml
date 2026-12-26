@@ -79,9 +79,9 @@ jobs:
           WGPU_BACKEND: vulkan
         run: |
           export ASTRA_STAGE="$RUNNER_TEMP/marfim-stage"
-          cargo run --locked --features main-consolidada --example astra_esqueleto -- "$ASTRA_STAGE"
+          cargo run --locked --features visual-esqueleto-astra --example astra_esqueleto -- "$ASTRA_STAGE"
           unset ASTRA_PORTRAIT ASTRA_RGBA
-          cargo test --locked --features main-consolidada --lib marfim_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/marfim.log"
+          cargo test --locked --features visual-esqueleto-astra --lib marfim_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/marfim.log"
           grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/marfim.log"
       - name: Standalone normal End compatibility
         run: |
