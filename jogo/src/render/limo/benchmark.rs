@@ -5,6 +5,9 @@ fn limo_offscreen() {
     use wgpu::*;
     let mut u = Uniforms::zeroed();
     let portrait = std::env::var_os("ASTRA_PORTRAIT").is_some();
+    let profile=std::env::var_os("ASTRA_RIG_PROFILE").is_some();
+    assert!(!profile||!portrait,"profile is not portrait mode");
+    let mut profile_rows=0usize;
     u.fog_color = [0.09, 0.055, 0.15, 300.];
     u.light_color = [1.; 4];
     u.sun_dir = [-0.5, 0.77, 0.39, 0.];
@@ -106,8 +109,10 @@ fn limo_offscreen() {
             u.light_mvp = u.mvp;
             u.camera_pos = [eye.x, eye.y, eye.z, 160.];
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-            for run in if portrait { 1..2 } else { 0..8 } {
-                let new = run % 2 == 1;
+            let mut measured=[Vec::new(),Vec::new(),Vec::new()];
+            for run in if profile{0..12}else if portrait { 1..2 } else { 0..8 } {
+                let mode=run%3;
+                let new=profile||run%2==1;
                 let start = Instant::now();
                 for frame in 0..if portrait { 1 } else { 16 } {
                     vertices.clear();
@@ -189,8 +194,10 @@ fn limo_offscreen() {
                             timestamp_writes: None,
                             occlusion_query_set: None,
                         });
-                        if new {
-                            rig.draw(&mut pass, &ib);
+                        if new&&(!profile||mode!=2){
+                            if profile&&mode==1{pass.set_scissor_rect(width/2,height/2,1,1);}
+                            rig.draw(&mut pass,&ib);
+                            if profile&&mode==1{pass.set_scissor_rect(0,0,width,height);}
                         }
                         if !vertices.is_empty() {
                             pass.set_pipeline(&opaque);
@@ -208,13 +215,21 @@ fn limo_offscreen() {
                         "count {count} LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
                         1000. / ms
                     );
+                    if profile&&run>=3{measured[mode].push(ms);}
                 }
+            }
+            if profile{
+                for m in &mut measured{m.sort_by(f64::total_cmp);assert_eq!(m.len(),3);}
+                let full=measured[0][1];let clipped=measured[1][1];let frame_only=measured[2][1];
+                println!("RIG_PROFILE_LIMO_OK count={count} lod={lod} full_ms={full:.5} clip1_ms={clipped:.5} upload_floor_ms={frame_only:.5} full_tail_ms={:.5} clip1_tail_ms={:.5} upload_floor_tail_ms={:.5}",measured[0][2],measured[1][2],measured[2][2]);
+                profile_rows+=1;
             }
         }
         if !portrait {
             continue;
         }
     }
+    if profile{assert_eq!(profile_rows,9);println!("RIG_PROFILE_LIMO_FINAL scenes=9 same_pose_upload_geometry=1 diagnostic_only=1 no_acer_claim=1");return;}
     let read = device.create_buffer(&BufferDescriptor {
         label: None,
         size: u64::from(width * height * 4),

@@ -1,0 +1,49 @@
+name: Marfim and Limo software GPU stage cost diagnostic
+on:
+  push:
+    branches: ['dot/qa-rig-render-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Actual same approved meshes, normal render vs 1-pixel scissor vs upload only
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_RIG_PROFILE: '1'
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          unset ASTRA_RGBA ASTRA_PORTRAIT
+          export ASTRA_STAGE="$RUNNER_TEMP/marfim-profile-stage"
+          cargo run --locked --features visual-esqueleto-astra,visual-zumbi-astra --example astra_esqueleto -- "$ASTRA_STAGE"
+          cargo test --locked --features visual-esqueleto-astra,visual-zumbi-astra --lib marfim_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/marfim-profile.log"
+          test "$(grep -c RIG_PROFILE_MARFIM_OK "$RUNNER_TEMP/marfim-profile.log")" -eq 9
+          grep -q RIG_PROFILE_MARFIM_FINAL "$RUNNER_TEMP/marfim-profile.log"
+          export ASTRA_STAGE="$RUNNER_TEMP/limo-profile-stage"
+          cargo run --locked --features visual-esqueleto-astra,visual-zumbi-astra --example astra_zumbi -- "$ASTRA_STAGE"
+          cargo test --locked --features visual-esqueleto-astra,visual-zumbi-astra --lib limo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-profile.log"
+          test "$(grep -c RIG_PROFILE_LIMO_OK "$RUNNER_TEMP/limo-profile.log")" -eq 9
+          grep -q RIG_PROFILE_LIMO_FINAL "$RUNNER_TEMP/limo-profile.log"
