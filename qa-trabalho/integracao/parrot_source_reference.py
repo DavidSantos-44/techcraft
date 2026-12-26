@@ -219,3 +219,20 @@ mount=exact(shoulder,"setEntityOnShoulder")
 assert call(mount,player,"setEntityOnShoulder",("net.minecraft.server.level.ServerPlayer",))
 assert call(mount,entity,"discard",(shoulder,))
 print("PARROT_SHOULDER_ENTRY_FACTS_OK real_overlap=1 owner_not_water_flying_spectator=1 not_ordered_sit=1 delay_gt100=1 successful_transfer_then_discard=1")
+
+# Exact source follow-owner constructor facts and goal gates.
+follow="net.minecraft.world.entity.ai.goal.FollowOwnerGoal"
+rs=exact(parrot,"registerGoals")
+constructor=next(i for i,(op,t) in enumerate(rs) if op=="invokespecial" and re.search(r"// Method "+re.escape(classes[follow].replace(".","/"))+r'\."<init>":',t))
+window=rs[max(0,constructor-10):constructor]
+nums=[]
+for op,t in window:
+    if op.startswith(("fconst_","dconst_","iconst_")):nums.append(op)
+    elif op in ("bipush","sipush"):nums.append(t.strip())
+    elif op.startswith("ldc") and re.search(r"// (?:float|double) [-0-9.]+[fd]$",t.strip()):nums.append(t.strip().split()[-1])
+print("PARROT_FOLLOW_ARGUMENT_FACT",",".join(nums))
+assert "dconst_1" in nums and "5.0f" in nums and "fconst_1" in nums
+start=exact(follow,"canUse");cont=exact(follow,"canContinueToUse")
+assert field(start,follow,"startDistance") and field(cont,follow,"stopDistance")
+assert call(start,tameable,"isOrderedToSit") or call(cont,tameable,"isOrderedToSit")
+print("PARROT_FOLLOW_FACTS_OK start5_stop1_multiplier1=1 owner_goal_fields=1 no_media=1")
