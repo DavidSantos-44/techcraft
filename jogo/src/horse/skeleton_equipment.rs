@@ -93,6 +93,65 @@ pub(crate) fn roll(gear:Gear,effective:f32,draw:&mut impl NaturalDraws)->Option<
     }
     levels.valid(gear).then_some(Roll{gear,cost,modified,levels})
 }
+
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct NativeGear{
+    bow:ItemStack,bow_levels:Levels,
+    helmet:Option<ItemStack>,helmet_levels:Levels,
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum HelmetTick{NotSun,Absent,Protected,Broke}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+impl NativeGear{
+    fn new(items:&ItemRegistry,effective:f32,order:[Gear;2],draw:&mut impl NaturalDraws)->Option<Self>{
+        // Caller supplies the audited slot order. Each provider consumes
+        // its own source sequence; both distinct slots must be present.
+        if order[0]==order[1]{return None}
+        let first=roll(order[0],effective,draw)?;let second=roll(order[1],effective,draw)?;
+        let (bow,helmet)=if first.gear==Gear::Bow{(first,second)}else{(second,first)};
+        Some(Self{bow:bow.base_stack(items),bow_levels:bow.levels,
+            helmet:Some(helmet.base_stack(items)),helmet_levels:helmet.levels})
+    }
+    pub(crate) fn bow(&self)->(ItemStack,Levels){(self.bow,self.bow_levels)}
+    pub(crate) fn helmet(&self)->Option<(ItemStack,Levels)>{self.helmet.map(|h|(h,self.helmet_levels))}
+    /// Actual helmet stack loses 0 or 1 durability on a positive
+    /// source sunlight candidate. Java's direct damage-value write does
+    /// not run the ordinary tool Unbreaking event. The breaking tick
+    /// still blocks ignition because the slot was occupied at its start.
+    fn sunlight(&mut self,source_sun:bool,draw:&mut impl NaturalDraws)->Option<HelmetTick>{
+        if !source_sun{return Some(HelmetTick::NotSun)}
+        let Some(mut h)=self.helmet else{return Some(HelmetTick::Absent)};
+        let wear=bounded(draw,2)? as u16;let d=h.durability?;
+        if h.item!=ITEM_IRON_HELMET||h.count!=1||d==0||d>165{return None}
+        if wear>=d{self.helmet=None;self.helmet_levels=Levels::default();Some(HelmetTick::Broke)}
+        else{h.durability=Some(d-wear);self.helmet=Some(h);Some(HelmetTick::Protected)}
+    }
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn equip_native_trap_riders(receipt:&super::TrapReceipt,mobs:&mut [crate::mobs::Mob],items:&ItemRegistry,
+    effective:f32,order:[Gear;2],draw:&mut impl NaturalDraws)->bool{
+    let mut rows=Vec::with_capacity(4);let mut seen=std::collections::HashSet::new();
+    for link in &receipt.riders{
+        if !seen.insert(link.skeleton){return false}
+        let Some(index)=mobs.iter().position(|m|m.id==link.skeleton&&m.kind==crate::mobs::MobKind::Skeleton&&m.health>0.
+            &&m.trap_rider&&m.trap_mount==Some(link.horse)&&m.trap_equipment.is_none())else{return false};
+        if mobs.iter().filter(|m|m.id==link.skeleton).count()!=1{return false}
+        rows.push(index);
+    }
+    let mut generated=Vec::with_capacity(rows.len());
+    for _ in &rows{let Some(gear)=NativeGear::new(items,effective,order,draw)else{return false};generated.push(gear);}
+    for (index,gear)in rows.into_iter().zip(generated){mobs[index].trap_equipment=Some(gear);}
+    true
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+impl crate::mobs::Mob{
+    pub(crate) fn selected_trap_helmet_tick(&mut self,source_sun:bool,draw:&mut impl NaturalDraws)->Option<HelmetTick>{
+        if !self.trap_rider||self.kind!=crate::mobs::MobKind::Skeleton||self.health<=0.{return None}
+        self.trap_equipment.as_mut()?.sunlight(source_sun,draw)
+    }
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -130,6 +189,34 @@ mod tests{
         // RNG order, ordered tag and numeric entry metadata.
         assert_eq!(rows,12288);assert_eq!(digest,0xcc34c2eee9ff9b93);assert_eq!(counts,[2369,632,484,1245,540,856,4631,4410,381,92,52]);
         println!("SKELETON_TRAP_EQUIPMENT_MATRIX_OK rows={rows} digest={digest:016x} counts={counts:?}");
+    }
+
+    #[cfg(feature="qa-skeleton-trap-gear-native")]
+    #[test]fn skeleton_trap_equipment_actual_native_mob_ownership_and_helmet_durability(){
+        use crate::{horse::HorseFleet,world::World,math::{Vec3,IVec3},horse_breeding::{Record,Life,Phenotype,Attributes},slime_spawn::SchedulerRandom};
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..14{for z in 5..14{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let reg=ItemRegistry::new();let mut f=HorseFleet::new(11);
+        let rec=Record{id:81,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.6,movement_speed:0.20000000298023224}};
+        f.arm_selected_skeleton_trap(81,p,rec,0).unwrap();let mut mobs=Vec::new();let receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5).unwrap();
+        let mut r=SchedulerRandom::direct_reference_seed(73);
+        assert!(equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut r));
+        assert!(mobs.iter().all(|m|{let g=m.trap_equipment.as_ref().unwrap();g.bow().0.item==ITEM_BOW&&g.bow().1.valid(Gear::Bow)&&g.helmet().unwrap().0.item==ITEM_IRON_HELMET&&g.helmet().unwrap().1.valid(Gear::IronHelmet)}));
+        let before=mobs[0].trap_equipment.clone();assert!(!equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,&mut r));assert_eq!(mobs[0].trap_equipment,before);
+        // Deliberately no gear owner codec yet: the legacy rider archive
+        // must reject a positive equipment owner, never lose the levels.
+        assert!(f.skeleton_trap_archive(&[],&mobs,&reg).is_none());
+        let mut none=Script::new(&[],&[]);assert_eq!(mobs[0].selected_trap_helmet_tick(false,&mut none),Some(HelmetTick::NotSun));
+        let mut zero=Script::new(&[(2,0)],&[]);assert_eq!(mobs[0].selected_trap_helmet_tick(true,&mut zero),Some(HelmetTick::Protected));
+        assert_eq!(mobs[0].trap_equipment.as_ref().unwrap().helmet().unwrap().0.durability,Some(165));
+        for n in (1..=165u16).rev(){
+            let mut one=Script::new(&[(2,1)],&[]);
+            assert_eq!(mobs[0].selected_trap_helmet_tick(true,&mut one),Some(if n==1{HelmetTick::Broke}else{HelmetTick::Protected}));
+            if n>1{assert_eq!(mobs[0].trap_equipment.as_ref().unwrap().helmet().unwrap().0.durability,Some(n-1));}
+        }
+        assert!(mobs[0].trap_equipment.as_ref().unwrap().helmet().is_none());
+        assert_eq!(mobs[0].selected_trap_helmet_tick(true,&mut none),Some(HelmetTick::Absent));
+        println!("SKELETON_TRAP_NATIVE_GEAR_OK four_real_skeletons=1 actual_bow_helmet=1 full_levels=1 debit_once=1 sunlight_0_1=1 breaks_exact165=1 old_archive_refuses=1");
     }
 
 }

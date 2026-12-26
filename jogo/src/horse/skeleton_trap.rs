@@ -231,6 +231,9 @@ impl HorseFleet{
             if !seen.insert(m.id){return None}
             if !m.trap_rider{if m.trap_mount.is_some(){return None}continue;}
             if m.kind!=MobKind::Skeleton||m.health<=0.{return None}
+            // Native gear carries enchantment kinds not represented by the
+            // former STQ1 body profile. Refuse rather than drop ownership.
+            #[cfg(feature="qa-skeleton-trap-gear-native")] if m.trap_equipment.is_some(){return None;}
             #[cfg(feature="qa-contact-hostile-archive")] if m.contact_hostile_archive_marked(){return None}
             if let Some(id)=m.trap_mount{if live_links.insert(id,m.id).is_some(){return None}}
             riders.push(TrapRiderRecord{body:m.registro_corpo(),mount:m.trap_mount,state:m.state,aggro:m.aggro_timer,shoot:m.shoot_cooldown});
