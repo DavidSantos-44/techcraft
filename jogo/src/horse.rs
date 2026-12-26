@@ -113,6 +113,7 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
 
 #[derive(Default)]
 pub struct HorseFleet {
+    #[cfg(feature="qa-skeleton-trap-links")] trap_mounts:std::collections::BTreeMap<HorseId,u64>,
     rows: Vec<HorseRecord>,
     #[cfg(feature="qa-equine-cargo-fleet")] equine_variants:std::collections::BTreeMap<HorseId,crate::equine_cargo::Variant>,
     ridden: Option<HorseId>,
@@ -209,6 +210,7 @@ impl HorseFleet {
             .map(|h| seat(h.pos))
     }
     pub fn restore(&mut self, rows: &[HorseRecord]) -> bool {
+        #[cfg(feature="qa-skeleton-trap-links")] if !self.trap_mounts.is_empty(){return false;}
         #[cfg(feature="qa-equine-cargo-fleet")] if !self.equine_variants.is_empty(){return false;}
         if !validate_records(rows) {
             return false;
@@ -430,6 +432,7 @@ impl HorseFleet {
     }
     /// Chamador filtra mão vazia e interações de outras montarias.
     pub fn board(&mut self, world: &World, id: HorseId, player: Vec3) -> bool {
+        #[cfg(feature="qa-skeleton-trap-links")] if self.trap_mounts.contains_key(&id){return false;}
         if self.juvenile_native(id){return false;}
         if self.ridden.is_some() {
             return false;

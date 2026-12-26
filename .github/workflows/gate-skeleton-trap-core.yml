@@ -1,7 +1,7 @@
-name: Selected skeleton trap clock and native linked group
+name: Selected skeleton trap native rider lifecycle
 on:
   push:
-    branches: ['dot/qa-skeleton-trap-core']
+    branches: ['dot/qa-skeleton-trap-links']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,8 +29,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-core skeleton_trap::tests -- --nocapture | tee "$RUNNER_TEMP/trap.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-links skeleton_trap::tests -- --nocapture | tee "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_CLOCK_OK "$RUNNER_TEMP/trap.log"
           grep -q SKELETON_TRAP_GROUP_OK "$RUNNER_TEMP/trap.log"
 
           grep -q SKELETON_TRAP_NATIVE_ID_OK "$RUNNER_TEMP/trap.log"
+          grep -q SKELETON_TRAP_MOUNT_LINK_OK "$RUNNER_TEMP/trap.log"

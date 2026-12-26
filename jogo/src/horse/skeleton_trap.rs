@@ -91,8 +91,19 @@ impl HorseFleet{
         let original=self.rows.iter_mut().find(|b|b.id==id)?;original.tamed=true;
         self.rows.extend(additions);s.records.extend(life_rows);
         for variant in variants{self.equine_variants.insert(variant.id(),variant);}
+        #[cfg(feature="qa-skeleton-trap-links")]
+        for (i,link) in links.iter().enumerate(){new_mobs[i].trap_rider=true;new_mobs[i].trap_mount=Some(link.horse);self.trap_mounts.insert(link.horse,link.skeleton);}
         mobs.extend(new_mobs);
         Some(TrapReceipt{original:id,riders:links,lightning_visual_only:true})
+    }
+    #[cfg(feature="qa-skeleton-trap-links")]
+    pub(crate) fn sync_selected_skeleton_mounts(&mut self,mobs:&mut [Mob]){
+        let rows=&self.rows;
+        self.trap_mounts.retain(|id,rider|{
+            let Some(m)=mobs.iter_mut().find(|m|m.id==*rider&&m.trap_rider&&m.trap_mount==Some(*id))else{return false};
+            let horse=rows.iter().find(|h|h.id==*id&&h.health>0.);
+            if let Some(h)=horse.filter(|_|m.health>0.){m.pos=h.pos+Vec3::new(0.,RIDER_Y,0.);m.vel=Vec3::ZERO;true}else{m.trap_mount=None;false}
+        });
     }
     /// Source discard emits no loot. Retain the native dead ID tombstone
     /// and remove life/cargo so it cannot resurrect or drop twice.
@@ -155,4 +166,26 @@ mod tests{
         assert!(gone.discard_expired_skeleton_trap(82,&ItemRegistry::new()));assert_eq!(gone.records()[0].health,0.);assert!(!gone.discard_expired_skeleton_trap(82,&ItemRegistry::new()));
         println!("SKELETON_TRAP_GROUP_OK native_four_horses=1 native_four_skeletons=1 links=4 cap_atomic=1 visual_only=1 expires_without_loot=1 no_duplicate=1");
     }
+    #[cfg(feature="qa-skeleton-trap-links")]
+    #[test]fn skeleton_trap_native_link_lifecycle(){
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..14{for z in 5..14{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let mut f=HorseFleet::new(11);f.arm_selected_skeleton_trap(81,p,rec(81),0).unwrap();let mut mobs=Vec::new();
+        f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5).unwrap();
+        assert_eq!(f.trap_mounts.len(),4);assert!(!f.board(&w,81,p));
+        f.rows[0].pos=p+Vec3::new(1.,0.,0.);f.sync_selected_skeleton_mounts(&mut mobs);
+        let anchor=f.rows[0].pos+Vec3::new(0.,RIDER_Y,0.);assert_eq!(mobs[0].pos,anchor);
+        crate::mobs::update_mobs(&mut mobs,&w,p,false,-1.,0.05);
+        assert_eq!(mobs[0].pos,anchor);assert_eq!(mobs[0].vel,Vec3::ZERO);
+        crate::mobs::update_mobs(&mut mobs,&w,p+Vec3::new(1000.,0.,0.),false,-1.,0.05);
+        assert_eq!(mobs.len(),4);
+        mobs[0].health=0.;f.sync_selected_skeleton_mounts(&mut mobs);
+        assert_eq!(f.trap_mounts.len(),3);assert_eq!(mobs[0].trap_mount,None);assert!(f.board(&w,81,p));
+        assert!(f.hurt(82,100.,true).is_some());f.sync_selected_skeleton_mounts(&mut mobs);
+        assert_eq!(f.trap_mounts.len(),2);assert_eq!(mobs[1].trap_mount,None);assert!(mobs[1].trap_rider&&mobs[1].health>0.);
+        let before=mobs[1].pos;crate::mobs::update_mobs(&mut mobs,&w,p,false,-1.,0.05);
+        let rider=mobs.iter().find(|m|m.id==3).unwrap();assert!(rider.pos.y<before.y);
+        println!("SKELETON_TRAP_MOUNT_LINK_OK native_anchor=1 passenger_no_gravity=1 remote_retained=1 rider_death_release=1 horse_death_fall=1");
+    }
+
 }
