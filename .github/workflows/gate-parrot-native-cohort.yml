@@ -33,11 +33,13 @@ jobs:
       - name: Native body, shoulder, flight, archive, generated site, sheets
         run: |
           set -o pipefail
-          cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-cohort.log"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage,qa-parrot-native-cohort --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-cohort.log"
           for marker in PARROT_SHOULDER_CORE_OK PARROT_FLIGHT_SELECTED_OK PARROT_ARCHIVE_PROFILE_OK PARROT_SPAWN_SITE_OK; do grep -q "$marker" "$RUNNER_TEMP/parrot-cohort.log" || exit 1; done
-          cargo check --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --bin jogo-voxel-david
+          cargo check --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage,qa-parrot-native-cohort --bin jogo-voxel-david
       - name: Full mixed library regression without rerunning user screen checks
-        run: cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib -- --test-threads=4
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage,qa-parrot-native-cohort --lib -- --test-threads=1
   gpu:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -61,5 +63,5 @@ jobs:
           set -o pipefail
           sudo apt-get update -qq
           sudo apt-get install -y mesa-vulkan-drivers
-          cargo test --locked --features main-consolidada,qa-general66-stage,qa-parrot-native-cohort --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-gpu.log"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage,qa-parrot-native-cohort --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-gpu.log"
           grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/parrot-gpu.log"
