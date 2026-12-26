@@ -1,0 +1,35 @@
+name: Native donkey creature due sweep and selected native site
+on:
+  push:
+    branches: ['dot/qa-donkey-natural-due']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  site:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact group and actual generated site native shared category
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-donkey-natural-site donkey_natural -- --nocapture | tee "$RUNNER_TEMP/donkey-site.log"
+          grep -q DONKEY_GENERATED_SITE_OK "$RUNNER_TEMP/donkey-site.log"
+          grep -q DONKEY_GROUP_SOURCE_OK "$RUNNER_TEMP/donkey-site.log"
+          grep -q DONKEY_NATURAL_DUE_OK "$RUNNER_TEMP/donkey-site.log"
