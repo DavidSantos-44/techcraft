@@ -1,7 +1,7 @@
 //! Signed ordinary-App proof for the standing torch support transaction.
 //! All loot fixtures here are authored solely for disposable validation.
 use super::*;
-use crate::{block::{AIR,STONE,TORCH},creeper_game_block_commit::TerrainRule,
+use crate::{block::{AIR,STONE,DIRT,TORCH},creeper_game_block_commit::TerrainRule,
     creeper_game_effect::Power,creeper_game_loot::DropRule,
     creeper_torch_support::RemovalKind,slime_spawn::SchedulerRandom};
 use super::{creeper_tick_app::Probe,creeper_terminal_app::TerminalEffects};
@@ -18,6 +18,7 @@ pub fn creeper_torch_process_proof()->Result<(),String>{
     std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
     let table=|name:&str,count:u8|format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{{"function":"minecraft:set_count","count":{count}}},{{"function":"minecraft:explosion_decay"}}]}}]}}]}}"#);
     std::fs::write(dir.join("stone.json"),table("cobblestone",1)).map_err(|e|e.to_string())?;
+    std::fs::write(dir.join("dirt.json"),table("dirt",1)).map_err(|e|e.to_string())?;
     std::fs::write(dir.join("torch.json"),table("torch",16)).map_err(|e|e.to_string())?;
     let data=crate::vanilla_data::load_from_path(&data_root)?;
     let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("torch-terminal-audio.cfg"))));
@@ -31,6 +32,10 @@ pub fn creeper_torch_process_proof()->Result<(),String>{
     assert!(a.streamer.is_active(ChunkPos::new(0,0)));
     let center=Vec3::new(8.5,250.,8.5);
     let torches=[(7,7),(8,7),(9,7),(7,9),(8,9),(9,9),(9,8),(8,6),(8,10)];
+    // A lower-resistance floor patch makes both the attachments and
+    // their actual supports eligible in the same ordinary plan. The
+    // stone-only fixture selected only the central support, without a torch.
+    for x in 6..=10{for z in 6..=10{a.world.set_block_quiet(IVec3::new(x,249,z),DIRT);}}
     for (x,z) in torches{a.world.set_block_quiet(IVec3::new(x,250,z),TORCH);}
     let mut source=Mob::new(MobKind::Creeper,center,931);
     let mut rng=SchedulerRandom::for_chunk(201,12,ChunkPos::new(0,0));assert!(crate::creeper_finalize::apply(&mut source,&mut rng));
@@ -54,7 +59,7 @@ pub fn creeper_torch_process_proof()->Result<(),String>{
     for r in removals{assert_eq!(a.world.get_block(r.pos),AIR);}
     let count=a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_TORCH).map(|d|usize::from(d.stack.count)).sum::<usize>();
     assert!(count>=16*indirect);
-    for (x,z) in torches{let p=IVec3::new(x,250,z);if a.world.get_block(p)==TORCH{assert_eq!(a.world.get_block(IVec3::new(x,249,z)),STONE);}}
+    for (x,z) in torches{let p=IVec3::new(x,250,z);if a.world.get_block(p)==TORCH{assert_eq!(a.world.get_block(IVec3::new(x,249,z)),DIRT);}}
     let removed=result.destroyed.clone();let drops=a.drops.clone();
     assert!(result.blocked);assert!(!a.mobs.iter().any(|m|m.id==931));
     a.advance_native_world_clock(0.10);assert_eq!(a.drops,drops);
