@@ -105,6 +105,10 @@ pub(crate) struct PassiveStage {
 }
 pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
     window:DamageWindow)->Option<PassiveStage>{
+    stage_unarmored_raw(geometry.raw_hp,geometry.game_motion,original,window)
+}
+fn stage_unarmored_raw(raw_hp:f32,game_motion:Point,original:&crate::mobs::Mob,
+    window:DamageWindow)->Option<PassiveStage>{
     use crate::{mobs::MobKind,math::Vec3,alchemy::EffectKind};
     // Exclude equipment-bearing, ecological projection, mount and
     // absorption-bearing bodies. Their state is not this contract.
@@ -112,10 +116,10 @@ pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
         ||original.eco_id.is_some()||original.pig_saddled()||original.effects.has(EffectKind::Absorption)
         ||!original.health.is_finite()||original.health<=0.||original.health>original.def().max_health
         ||!crate::vehicle::finite(original.vel)
-        ||!geometry.raw_hp.is_finite()||geometry.raw_hp<=0.
-        ||!geometry.game_motion.into_iter().all(f64::is_finite){return None;}
+        ||!raw_hp.is_finite()||raw_hp<=0.
+        ||!game_motion.into_iter().all(f64::is_finite){return None;}
     let mut body=*original;let mut window=window;
-    let admission=window.admit(geometry.raw_hp,false);
+    let admission=window.admit(raw_hp,false);
     let amount=match admission{Some(Admission::Full(n)|Admission::Difference(n))=>n,None=>0.};
     // Java 1.21.1 LivingEntity.getDamageAfterMagicAbsorb: perform
     // the multiplication before division in f32, not a rounded factor.
@@ -131,12 +135,30 @@ pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
     }
     // The engine stores motion per second. No generic Mob::hurt call:
     // that would add a second, unrelated melee knockback and flash.
-    let move_by=geometry.game_motion.map(|v|(v*20.)as f32);
+    let move_by=game_motion.map(|v|(v*20.)as f32);
     body.vel=body.vel+Vec3::new(move_by[0],move_by[1],move_by[2]);
     if !crate::vehicle::finite(body.vel){return None;}
-    let receipt=Receipt{adjusted_raw:geometry.raw_hp,admission,reduced,absorbed:0.,
-        health_loss:original.health-body.health,died:body.health==0.,motion:geometry.game_motion};
+    let receipt=Receipt{adjusted_raw:raw_hp,admission,reduced,absorbed:0.,
+        health_loss:original.health-body.health,died:body.health==0.,motion:game_motion};
     Some(PassiveStage{body,window,receipt})
+}
+
+/// Signed ordinary melee input against a registered farm receiver.
+/// The same window handles admission and Resistance as the explosion.
+/// On a full positive hit preserve the existing engine's contact
+/// knockback exactly once; differential hits do not reapply it.
+/// Java contact-motion parity and other sources remain separate.
+#[cfg(feature="qa-creeper-farm-terminal")]
+pub(crate) fn stage_farm_player_contact(raw_hp:f32,original:&crate::mobs::Mob,
+    window:DamageWindow,dir:crate::math::Vec3)->Option<PassiveStage>{
+    if !crate::vehicle::finite(dir){return None;}
+    let mut staged=stage_unarmored_raw(raw_hp,[0.;3],original,window)?;
+    if matches!(staged.receipt.admission,Some(Admission::Full(_)))&&staged.receipt.reduced>0.{
+        let mut legacy=*original;
+        legacy.hurt_physical(staged.receipt.reduced,dir);
+        staged.body.vel=legacy.vel;
+    }
+    crate::vehicle::finite(staged.body.vel).then_some(staged)
 }
 
 #[test]
@@ -378,4 +400,25 @@ fn creeper_game_damage_recent_player_clock_and_actual_death_attribution(){
     let wrong=FarmReceiver{body_id:103,..seen};
     assert!(matches!(stage_farm_explosion(&world,Power::Ordinary,center,&body,wrong),FarmExplosionAdmission::Unknown));
     println!("CREEPER_GAME_FARM_CREDIT_OK actual_body=1 active100=1 ref_lingers_zero=1 rejected_no_refresh=1 wolf_owner=1 unknown_hold=1 source_creeper=1 no_player_advancement=1 no_implicit_removal=1");
+}
+
+#[cfg(feature="qa-creeper-farm-terminal")]
+#[test]
+fn creeper_game_damage_farm_melee_shared_receiver_window(){
+    use crate::{mobs::{Mob,MobKind},math::Vec3};
+    let original=Mob::new(MobKind::Cow,Vec3::ZERO,101);
+    let first=stage_farm_player_contact(4.,&original,DamageWindow::default(),Vec3::new(1.,0.,0.)).unwrap();
+    assert_eq!(first.receipt.admission,Some(Admission::Full(4.)));assert_eq!(first.body.health,6.);
+    let weaker=stage_farm_player_contact(2.,&first.body,first.window,Vec3::new(0.,0.,1.)).unwrap();
+    assert_eq!(weaker.receipt.admission,None);assert_eq!(weaker.body.health,6.);
+    assert_eq!(weaker.body.vel,first.body.vel);assert_eq!(weaker.body.hurt_timer,first.body.hurt_timer);
+    let higher=stage_farm_player_contact(6.,&first.body,first.window,Vec3::new(0.,0.,1.)).unwrap();
+    assert_eq!(higher.receipt.admission,Some(Admission::Difference(2.)));assert_eq!(higher.body.health,4.);
+    assert_eq!(higher.body.vel,first.body.vel);assert_eq!(higher.body.hurt_timer,first.body.hurt_timer);
+    let geometry=Geometry{coverage:crate::creeper_game_effect::Coverage{visible:45,total:45},distance_fraction:0.5,raw_hp:6.,game_motion:[0.,0.,0.25]};
+    let after=stage_unarmored_farm(geometry,&higher.body,higher.window).unwrap();
+    assert_eq!(after.receipt.admission,None);assert_eq!(after.body.health,4.);
+    assert_eq!(after.body.vel,higher.body.vel+Vec3::new(0.,0.,5.));
+    assert_eq!(original.health,10.);
+    println!("CREEPER_GAME_FARM_MELEE_WINDOW_OK real_body=1 rejected_no_motion=1 differential_no_repeat_contact=1 same_explosion_window=1 source_motion_separate=1");
 }

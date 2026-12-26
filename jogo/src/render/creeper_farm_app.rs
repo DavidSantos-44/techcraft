@@ -3,7 +3,7 @@
 //! player effects and terrain. It is not a general Mob::hurt migration.
 use super::*;
 use crate::{creeper_farm_loot::{Catalog,DeathDraws,FarmCommitReceipt,commit_farm_receivers},
-    creeper_game_damage::{FarmReceiver,FarmExplosionAdmission,stage_farm_explosion},
+    creeper_game_damage::{FarmReceiver,FarmExplosionAdmission,stage_farm_explosion,stage_farm_player_contact,AdmittedSource},
     creeper_game_effect::Power,slime_spawn::{SchedulerRandom,NaturalDraws}};
 use std::collections::BTreeMap;
 
@@ -12,6 +12,8 @@ pub(super) struct FarmScope{
     pub catalog:Option<Catalog>,
     pub do_mob_loot:bool,
     pub observed_fire:BTreeMap<u64,bool>,
+    pub health_witness:BTreeMap<u64,u32>,
+    pub invalidated:bool,
 }
 pub(super) struct StagedFarm{
     pub bodies:Vec<Mob>,pub receivers:BTreeMap<u64,FarmReceiver>,
@@ -20,19 +22,31 @@ pub(super) struct StagedFarm{
 impl FarmScope{
     pub(super) fn tick_active(&mut self,app:&App){
         for(&id,r)in self.receivers.iter_mut(){
-            if app.mobs.iter().find(|m|m.id==id).is_some_and(|m|{
-                let p=m.pos.block_pos();app.world.is_resident(p)&&app.streamer.is_active(ChunkPos::from_world(p.x,p.z))
-            }){r.active_tick();}
+            let Some(m)=app.mobs.iter().find(|m|m.id==id)else{self.invalidated=true;continue;};
+            if self.health_witness.get(&id).copied()!=Some(m.health.to_bits())||m.burn_timer>0.{
+                // A source outside the admitted scope changed this body.
+                // Do not guess its shared damage history or fire state.
+                self.invalidated=true;continue;
+            }
+            let p=m.pos.block_pos();
+            if app.world.is_resident(p)&&app.streamer.is_active(ChunkPos::from_world(p.x,p.z)){r.active_tick();}
         }
+    }
+    pub(super) fn publish(&mut self,receivers:BTreeMap<u64,FarmReceiver>,bodies:&[Mob]){
+        self.receivers=receivers;
+        self.health_witness=bodies.iter().filter(|m|self.receivers.contains_key(&m.id))
+            .map(|m|(m.id,m.health.to_bits())).collect();
+        self.observed_fire.retain(|id,_|self.receivers.contains_key(id));
     }
     pub(super) fn prepare(&self,app:&App,power:Power,center:Vec3,source:u64,tick:u64)->Option<StagedFarm>{
         let mut draws=BTreeMap::new();
         // Signed bounded receiver subset only; compute the required
         // immutable draws from actual lethal candidates. Production
         // global sequence ownership is deliberately not inferred.
-        if self.receivers.len()>64{return None;}
+        if self.invalidated||self.receivers.len()>64{return None;}
         for(&id,&r)in &self.receivers{
             let body=app.mobs.iter().find(|m|m.id==id)?;
+            if self.health_witness.get(&id).copied()!=Some(body.health.to_bits())||body.burn_timer>0.{return None;}
             let stage=match stage_farm_explosion(&app.world,power,center,body,r){
                 FarmExplosionAdmission::Outside=>continue,
                 FarmExplosionAdmission::Unknown=>return None,
@@ -53,8 +67,54 @@ impl FarmScope{
     }
 }
 
+impl App{
+    /// Called after the real melee ray/reach and raw damage calculation,
+    /// before any legacy generic hit. Only a signed registered receiver
+    /// is intercepted. Other ordinary attacks keep their current path.
+    pub(super) fn try_farm_player_melee(&mut self,index:usize,raw:f32,dir:Vec3)->Option<bool>{
+        let body=*self.mobs.get(index)?;
+        let mode=self.survival.mode;
+        let stage={
+            let scope=self.creeper_tick_probe.as_mut()?.effects.as_mut()?.farm.as_mut()?;
+            let mut receiver=*scope.receivers.get(&body.id)?;
+            if scope.invalidated||mode!=GameMode::Survival
+                ||scope.health_witness.get(&body.id).copied()!=Some(body.health.to_bits())||body.burn_timer>0.{
+                scope.invalidated=true;return Some(true);
+            }
+            let Some(stage)=stage_farm_player_contact(raw,&body,receiver.window,dir)else{
+                scope.invalidated=true;return Some(true);
+            };
+            if stage.receipt.admission.is_some(){
+                receiver.window=stage.window;
+                receiver.recent.observe(stage.receipt.admission,AdmittedSource::LocalPlayer);
+                if stage.receipt.died{
+                    scope.receivers.remove(&body.id);scope.health_witness.remove(&body.id);scope.observed_fire.remove(&body.id);
+                }else{
+                    scope.receivers.insert(body.id,receiver);
+                    scope.health_witness.insert(body.id,stage.body.health.to_bits());
+                }
+            }
+            stage
+        };
+        self.attack_cooldown=0.4;self.breaking.reset();
+        if stage.receipt.admission.is_none(){return Some(true);}
+        self.mobs[index]=stage.body;
+        let kind=body.kind;let pos=body.pos;
+        self.particles.burst_hit(pos+Vec3::new(0.,0.9,0.),crate::texture::TILE_WOOL);
+        self.play_mob_hit_voice(kind,pos,stage.receipt.died);
+        crate::survival::damage_held_on_melee_hit(&mut self.survival,&self.items);
+        self.survival.add_exhaustion(0.1);
+        if stage.receipt.died{
+            // Direct player kill remains the existing player loot path,
+            // not the Creeper-only source catalog.
+            let dead=self.mobs.remove(index);self.mob_loot(kind,pos,Some(dead),true);
+        }
+        Some(true)
+    }
+}
+
 pub fn creeper_farm_process_proof()->Result<(),String>{
-    use crate::{block::{AIR,STONE,TORCH},creeper_game_block_commit::TerrainRule,creeper_game_damage::AdmittedSource,
+    use crate::{block::{AIR,STONE,TORCH},creeper_game_block_commit::TerrainRule,
         damage_window::DamageWindow};
     use super::{creeper_tick_app::Probe,creeper_terminal_app::TerminalEffects};
     let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
@@ -78,27 +138,33 @@ pub fn creeper_farm_process_proof()->Result<(),String>{
     let mut cow=Mob::new(MobKind::Cow,Vec3::new(11.5,250.,8.5),101);cow.farm_kept=true;
     let mut sheep=Mob::new(MobKind::Sheep,Vec3::new(8.5,250.,11.5),103);sheep.farm_kept=true;sheep.restore_sheared(true);
     let mut pig=Mob::new(MobKind::Pig,Vec3::new(14.3,250.,8.5),105);pig.farm_kept=true;
-    let mut receiver=FarmReceiver::fresh_observed(&cow);
     a.mobs.extend([cow,sheep,pig]);
-    // Actual App melee ray, not a synthetic health reduction. This
-    // disposable proof owns the fresh window and records that one
-    // verified admitted hit. The normal melee loop is not migrated yet.
+    let scope=FarmScope{receivers:[cow,sheep,pig].iter().map(|m|(m.id,FarmReceiver::fresh_observed(m))).collect(),
+        catalog:Some(crate::creeper_farm_loot::signed_process_fixture()?),do_mob_loot:true,
+        observed_fire:BTreeMap::from([(cow.id,false),(sheep.id,false),(pig.id,false)]),
+        health_witness:[cow,sheep,pig].iter().map(|m|(m.id,m.health.to_bits())).collect(),invalidated:false};
+    let mut effects=TerminalEffects::new(TerrainRule::Keep);effects.farm=Some(scope);
+    a.creeper_tick_probe=Some(Probe::for_room(931,effects));
+    // Actual App melee ray and native scoped receiver bridge.
     a.survival.inventory.selected=8;a.survival.inventory.slots[8]=None;
     assert!(a.attack_tick());let wounded=a.mobs.iter().find(|m|m.id==cow.id).unwrap();
     assert_eq!(wounded.health,cow.health-1.);
-    let hit=receiver.window.admit(cow.health-wounded.health,false);
-    receiver.recent.observe(hit,AdmittedSource::LocalPlayer);
+    let mut probe=a.creeper_tick_probe.take().unwrap();
+    let scope=probe.effects.as_mut().unwrap().farm.as_mut().unwrap();
+    let receiver=scope.receivers.get(&cow.id).unwrap();
+    assert_eq!(receiver.window.last_hurt(),1.);
     assert_eq!(receiver.recent.loot_player_credit(),Some(true));
-    let mut scope=FarmScope{
-        receivers:BTreeMap::from([(cow.id,receiver),(sheep.id,FarmReceiver::fresh_observed(&sheep)),(pig.id,FarmReceiver::fresh_observed(&pig))]),
-        catalog:Some(crate::creeper_farm_loot::signed_process_fixture()?),do_mob_loot:true,
-        observed_fire:BTreeMap::from([(cow.id,false),(sheep.id,false),(pig.id,false)]),
-    };
+    assert_eq!(scope.health_witness.get(&cow.id).copied(),Some(wounded.health.to_bits()));
     a.player=Player::new(Vec3::new(6.5,250.,8.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.on_ground=true;
     let before:Vec<_>=a.mobs.iter().map(|m|(m.id,m.health,m.vel)).collect();let before_receivers=scope.receivers.clone();
     let hp=a.survival.health;let mut window=DamageWindow::default();
+    // An unattributed body change cannot silently inherit the recorded
+    // player credit. Restore only the disposable proof's snapshot.
+    let prior=a.mobs[0].health;a.mobs[0].health-=1.;
+    assert!(scope.prepare(&a,Power::Ordinary,center,931,11).is_none());
+    a.mobs[0].health=prior;
     let unknown=center.block_pos();a.world.set_block_quiet(unknown,TORCH);
-    assert!(a.apply_creeper_terminal_inner(931,center,3,11,&mut window,TerrainRule::Change,None,Some(&mut scope)).is_none());
+    assert!(a.apply_creeper_terminal_inner(931,center,3,11,&mut window,TerrainRule::Change,None,Some(&mut *scope)).is_none());
     assert_eq!(a.mobs.iter().map(|m|(m.id,m.health,m.vel)).collect::<Vec<_>>(),before);
     assert_eq!(scope.receivers,before_receivers);assert_eq!(a.survival.health,hp);
     assert!(a.drops.is_empty()&&a.orbs.is_empty());assert_eq!(a.world.get_block(unknown),TORCH);assert_eq!(window,DamageWindow::default());
@@ -107,8 +173,7 @@ pub fn creeper_farm_process_proof()->Result<(),String>{
     let mut source=Mob::new(MobKind::Creeper,center,931);
     let mut rng=SchedulerRandom::for_chunk(201,12,ChunkPos::new(0,0));assert!(crate::creeper_finalize::apply(&mut source,&mut rng));
     source.positive_ordinary_spawn();assert!(source.begin_native_creeper_room(1));a.mobs.push(source);
-    let mut effects=TerminalEffects::new(TerrainRule::Keep);effects.farm=Some(scope);
-    a.creeper_tick_probe=Some(Probe::for_room(931,effects));
+    a.creeper_tick_probe=Some(probe);
     a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_SHIELD,1));
     a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,crate::item::ITEM_FLINT_AND_STEEL,1));
     a.survival.inventory.selected=1;a.use_right(true);assert_eq!(a.survival.inventory.held().unwrap().durability,Some(63));
@@ -133,6 +198,6 @@ pub fn creeper_farm_process_proof()->Result<(),String>{
     assert!(cold.mobs.iter().all(|m|!matches!(m.id,101|103|931)));
     assert_eq!(cold.mobs.iter().find(|m|m.id==105).ok_or("cold pig missing")?.health,remaining);
     assert!(cold.creeper_tick_probe.is_none());
-    println!("CREEPER_FARM_APP_OK actual_melee=1 native_latch_terminal=1 two_deaths=1 one_survivor=1 player_shield=1 actual_ground=1 credited_xp_only=1 terrain_unknown_atomic=1 no_replay=1 cold_save=1 signed_only=1");
+    println!("CREEPER_FARM_APP_OK actual_melee=1 automatic_shared_window=1 external_hp_refused=1 native_latch_terminal=1 two_deaths=1 one_survivor=1 player_shield=1 actual_ground=1 credited_xp_only=1 terrain_unknown_atomic=1 no_replay=1 cold_save=1 signed_only=1");
     Ok(())
 }

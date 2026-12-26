@@ -36,7 +36,7 @@ jobs:
       - name: Shared farm contracts and real App terminal transaction
         run: |
           cargo test --locked --features "$FEATURES" --lib creeper_game_damage -- --nocapture | tee "$RUNNER_TEMP/farm-core.log"
-          for key in CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_FARM_STAGE_OK CREEPER_GAME_FARM_GEOMETRY_OK CREEPER_GAME_FARM_CREDIT_OK CREEPER_GAME_FARM_LOOT_OK CREEPER_GAME_FARM_JAR_OK CREEPER_GAME_FARM_TRANSACTION_OK; do grep -q "$key" "$RUNNER_TEMP/farm-core.log"; done
+          for key in CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_FARM_STAGE_OK CREEPER_GAME_FARM_GEOMETRY_OK CREEPER_GAME_FARM_CREDIT_OK CREEPER_GAME_FARM_LOOT_OK CREEPER_GAME_FARM_JAR_OK CREEPER_GAME_FARM_TRANSACTION_OK CREEPER_GAME_FARM_MELEE_WINDOW_OK; do grep -q "$key" "$RUNNER_TEMP/farm-core.log"; done
           cargo test --locked --features "$FEATURES" --lib creeper_game_effect -- --nocapture | tee "$RUNNER_TEMP/farm-exposure.log"
           grep -q CREEPER_GAME_EFFECT_ENDPOINT_OK "$RUNNER_TEMP/farm-exposure.log"
           cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general58_stage

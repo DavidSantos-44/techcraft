@@ -4733,6 +4733,8 @@ impl App {
                 + self.survival.effects.attack_bonus())
                 .max(0.0)
         };
+        #[cfg(feature="qa-creeper-farm-terminal")]
+        if let Some(handled)=self.try_farm_player_melee(index,damage,dir){return handled;}
         // Only the signed wolf room and ordinary Survival melee admit
         // the verified non-bypassing body-armor branch. Other sources
         // (including Creative's synthetic 100 HP) remain unchanged.

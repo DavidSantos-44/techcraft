@@ -98,7 +98,7 @@ impl App{
             // All publication after a successful terrain commit is
             // infallible: these vectors already passed archive checks.
             self.mobs=staged.bodies;self.drops=staged.ground;self.orbs=staged.orbs;
-            farm.as_mut().expect("farm scope exists").receivers=staged.receivers;
+            farm.as_mut().expect("farm scope exists").publish(staged.receivers,&self.mobs);
             staged.receipt
         });
         Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked,
