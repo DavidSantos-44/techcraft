@@ -95,7 +95,7 @@ pub(crate) fn roll(gear:Gear,effective:f32,draw:&mut impl NaturalDraws)->Option<
 }
 
 #[cfg(feature="qa-skeleton-trap-gear-native")]
-#[derive(Clone,Debug,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct NativeGear{
     bow:ItemStack,bow_levels:Levels,
     helmet:Option<ItemStack>,helmet_levels:Levels,
@@ -281,7 +281,7 @@ mod tests{
         let mut r=SchedulerRandom::direct_reference_seed(73);
         assert!(equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut r));
         assert!(mobs.iter().all(|m|{let g=m.trap_equipment.as_ref().unwrap();g.bow().0.item==ITEM_BOW&&g.bow().1.valid(Gear::Bow)&&g.helmet().unwrap().0.item==ITEM_IRON_HELMET&&g.helmet().unwrap().1.valid(Gear::IronHelmet)}));
-        let before=mobs[0].trap_equipment.clone();assert!(!equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,&mut r));assert_eq!(mobs[0].trap_equipment,before);
+        let before=mobs[0].trap_equipment.clone();assert!(!equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut r));assert_eq!(mobs[0].trap_equipment,before);
         // Deliberately no gear owner codec yet: the legacy rider archive
         // must reject a positive equipment owner, never lose the levels.
         assert!(f.skeleton_trap_archive(&[],&mobs,&reg).is_none());
