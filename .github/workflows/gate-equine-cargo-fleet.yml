@@ -1,0 +1,35 @@
+name: Equine cargo on actual existing HorseFleet body
+on:
+  push:
+    branches: ['dot/qa-equine-cargo-fleet']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  fleet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Real native fleet cargo death and ordinary horse equipment
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-fleet equine_fleet_selected_existing_native_body -- --nocapture | tee "$RUNNER_TEMP/fleet.log"
+          grep -q EQUINE_FLEET_CARGO_OK "$RUNNER_TEMP/fleet.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-fleet equine_cargo::tests
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features horse::tests
