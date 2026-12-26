@@ -199,6 +199,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-parrot-natural-proof"{
         if let Err(e)=jogo_voxel::render::parrot_natural_process_proof(){eprintln!("PARROT_NATURAL_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-parrot-wander-app")]
+    if args.len()==1&&args[0]=="--techcraft-parrot-wander-proof"{
+        if let Err(e)=jogo_voxel::render::parrot_wander_open_proof(){eprintln!("PARROT_WANDER_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-parrot-native-app")]
     if args.len()==1&&args[0]=="--techcraft-parrot-open-proof"{
         if let Err(e)=jogo_voxel::render::parrot_open_proof(){eprintln!("PARROT_OPEN_REFUSED {e}");std::process::exit(1);}return;

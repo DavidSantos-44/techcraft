@@ -29012,6 +29012,8 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};
+#[cfg(feature="qa-parrot-wander-app")] mod parrot_wander_app;
+#[cfg(feature="qa-parrot-wander-app")] pub use parrot_wander_app::{prepare_wander_stage,parrot_wander_open_proof};
 
 #[cfg(feature="qa-parrot-natural-app")] mod parrot_natural_app;
 #[cfg(feature="qa-parrot-natural-app")] pub use parrot_natural_app::parrot_natural_process_proof;

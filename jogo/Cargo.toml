@@ -240,6 +240,9 @@ qa-parrot-party-core = ["qa-parrot-body","experimental-jukebox"]
 qa-parrot-party-app = ["qa-parrot-party-core","qa-parrot-natural-app","qa-parrot-visual"]
 qa-parrot-archive = ["qa-parrot-body"]
 qa-parrot-flight = ["qa-parrot-body"]
+qa-parrot-perch-core = ["qa-parrot-flight"]
+qa-parrot-wander-core = ["qa-parrot-perch-core"]
+qa-parrot-wander-app = ["qa-parrot-wander-core","qa-parrot-party-app","qa-parrot-natural-user-stage"]
 qa-parrot-shoulder-contract = ["qa-parrot-contract"]
 qa-parrot-spawn-site = ["qa-parrot-body"]
 qa-parrot-visual = ["qa-parrot-body","render"]
@@ -609,3 +612,7 @@ required-features = ["main-consolidada","qa-parrot-native-app"]
 name = "qa_parrot_natural_stage"
 path = "examples/qa_parrot_natural_stage.rs"
 required-features = ["main-consolidada","qa-parrot-natural-user-stage"]
+
+[[example]]
+name = "qa_parrot_wander_stage"
+required-features = ["qa-parrot-wander-app"]

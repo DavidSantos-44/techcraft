@@ -439,3 +439,6 @@ pub mod slime_population;
 #[cfg(feature="qa-parrot-natural-scheduler")] pub(crate) mod parrot_natural;
 
 #[cfg(feature="qa-parrot-party-core")] pub(crate) mod parrot_party;
+
+#[cfg(feature="qa-parrot-perch-core")] pub(crate) mod parrot_perch;
+#[cfg(feature="qa-parrot-wander-core")] pub(crate) mod parrot_wander;
