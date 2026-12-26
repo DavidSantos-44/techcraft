@@ -1,0 +1,34 @@
+name: Actual equine cargo shift, drop, and species body
+on:
+  push:
+    branches: ['dot/qa-equine-cargo-controls']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  controls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Real inventory transfer, native body, canonical cold save
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-controls equine_controls_native_shift -- --nocapture | tee "$RUNNER_TEMP/equine-controls.log"
+          grep -q EQUINE_CONTROLS_OK "$RUNNER_TEMP/equine-controls.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-controls equine_cargo_profile_real_fleet -- --nocapture

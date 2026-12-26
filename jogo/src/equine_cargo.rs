@@ -198,3 +198,46 @@ pub(crate) fn valid_archive(rows:&[Record],bodies:&[HorseRecord],life:Option<&cr
             &&slots.iter().flatten().all(|s|stack_ok(*s,reg)))
     })
 }
+
+#[cfg(feature="qa-equine-cargo-controls")]
+impl Variant{
+    /// Shift transfer from the actual player stack. The caller handles the
+    /// saddle priority; cargo receives only a valid ordinary item.
+    pub(crate) fn shift_in(&mut self,b:&HorseRecord,adult:bool,source:&mut Option<ItemStack>,r:&ItemRegistry)->Result<u8,Rejected>{
+        self.accessible(b,adult)?;
+        let Some(s)=*source else{return Ok(0)};
+        if !stack_ok(s,r){return Err(Rejected::InvalidStack)}
+        let slots=self.cargo.as_mut().ok_or(Rejected::NotAttached)?;
+        if slots.iter().flatten().any(|s|!stack_ok(*s,r)){return Err(Rejected::InvalidStack)}
+        let mut next=slots.clone();
+        let left=item::add_to_slots(next.as_mut(),s,r);
+        let moved=s.count-left.map_or(0,|s|s.count);
+        *source=left;*slots=next;Ok(moved)
+    }
+    /// Container player order is main inventory then hotbar. Reverse transfer
+    /// is hotbar right-to-left, then main right-to-left. Native Inventory
+    /// stores hotbar first, so translate indices rather than invent a second bag.
+    pub(crate) fn shift_out(&mut self,b:&HorseRecord,adult:bool,index:usize,player:&mut item::Inventory,r:&ItemRegistry)->Result<u8,Rejected>{
+        self.accessible(b,adult)?;
+        let slots=self.cargo.as_mut().ok_or(Rejected::NotAttached)?;
+        let src=slots.get_mut(index).ok_or(Rejected::Slot)?;
+        let Some(s)=*src else{return Ok(0)};
+        if !stack_ok(s,r){return Err(Rejected::InvalidStack)}
+        let order: [usize;item::INVENTORY_SLOTS]=std::array::from_fn(|i|if i<9{8-i}else{44-i});
+        let mut ordered=order.map(|i|player.slots[i]);
+        let left=item::add_to_slots(&mut ordered,s,r);
+        let moved=s.count-left.map_or(0,|s|s.count);
+        for (i,v) in order.into_iter().zip(ordered){player.slots[i]=v;}
+        *src=left;Ok(moved)
+    }
+    pub(crate) fn take_drop(&mut self,b:&HorseRecord,adult:bool,index:usize,all:bool,r:&ItemRegistry)->Result<Option<ItemStack>,Rejected>{
+        self.accessible(b,adult)?;
+        let slots=self.cargo.as_mut().ok_or(Rejected::NotAttached)?;
+        let slot=slots.get_mut(index).ok_or(Rejected::Slot)?;
+        let Some(s)=*slot else{return Ok(None)};
+        if !stack_ok(s,r){return Err(Rejected::InvalidStack)}
+        let count=if all{s.count}else{1};
+        *slot=if count==s.count{None}else{Some(ItemStack{count:s.count-count,..s})};
+        Ok(Some(ItemStack{count,..s}))
+    }
+}

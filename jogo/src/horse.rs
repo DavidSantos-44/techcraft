@@ -404,6 +404,8 @@ impl HorseFleet {
         Some((if r.life.age<0{0.5}else{1.},r.phenotype.color,r.phenotype.markings))
     }
     pub(crate) fn body_for(&self,h:&HorseRecord)->crate::math::Aabb{
+        #[cfg(feature="qa-equine-cargo-controls")]
+        if let Some(v)=self.equine_variants.get(&h.id){let scale=if self.juvenile_native(h.id){0.5}else{1.};return vehicle::body(h.pos,v.species().width()*0.5*scale,v.species().height()*scale);}
         #[cfg(feature="qa-horse-body-native")]
         if let Some((scale,_,_))=self.native_visual(h.id){
             // EntityType.HORSE dimensions: 1.396484375f × 1.6f;
@@ -448,7 +450,7 @@ impl HorseFleet {
     /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
     pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {
         self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed&&!self.juvenile_native(h.id)
-            &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>h.armor.is_none()})
+            &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>{let ok=h.armor.is_none();#[cfg(feature="qa-equine-cargo-controls")] let ok=ok&&!self.equine_variants.contains_key(&h.id);ok}})
             &&self.body_for(h).intersects(area))
     }
     /// Retorna true uma vez: chamador só então consome a sela.
@@ -673,4 +675,58 @@ impl HorseFleet{
         }
         self.equine_variants=next;true
     }
+}
+
+#[cfg(feature="qa-equine-cargo-controls")]
+impl HorseFleet{
+    pub(crate) fn shift_equine_in(&mut self,id:HorseId,source:&mut Option<ItemStack>,r:&ItemRegistry)->Result<u8,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.shift_in(b,adult,source,r)
+    }
+    pub(crate) fn shift_equine_out(&mut self,id:HorseId,index:usize,player:&mut item::Inventory,r:&ItemRegistry)->Result<u8,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.shift_out(b,adult,index,player,r)
+    }
+    pub(crate) fn drop_equine_slot(&mut self,id:HorseId,index:usize,all:bool,r:&ItemRegistry)->Result<Option<ItemStack>,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.take_drop(b,adult,index,all,r)
+    }
+}
+#[cfg(all(test,feature="qa-equine-cargo-controls"))]
+#[test]
+fn equine_controls_native_shift_partial_reverse_drop_and_body(){
+    use crate::{equine_cargo::Species,horse_breeding::{Archive,Attributes,Life,Phenotype,Record}};
+    let r=ItemRegistry::new();let mut f=HorseFleet::new(77);
+    let b=|id,x|HorseRecord{id,pos:Vec3::new(x,80.,8.5),yaw:0.,temper:100,tamed:true,saddled:false,health:15.,armor:None};
+    let rows=[b(1,6.5),b(2,9.5),b(3,12.5)];
+    assert!(f.restore(&rows));let rec=|id,life|Record{id,life,phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.5,movement_speed:0.175}};
+    assert!(f.restore_native(Some(Archive{records:vec![rec(1,Life::default()),rec(2,Life::baby()),rec(3,Life::default())],phase:0.})));
+    f.bind_equine(1,Species::Donkey).unwrap();f.bind_equine(2,Species::Mule).unwrap();
+    let mut hand=Some(ItemStack::new(&r,item::ITEM_CHEST,1));f.attach_equine_chest(1,&mut hand,false,&r).unwrap();
+    let mut cursor=Some(ItemStack::new(&r,item::ITEM_DIAMOND,63));f.click_equine_cargo(1,0,&mut cursor,false,&r).unwrap();
+    let mut src=Some(ItemStack::new(&r,item::ITEM_DIAMOND,5));assert_eq!(f.shift_equine_in(1,&mut src,&r),Ok(5));assert!(src.is_none());
+    assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,64);
+    assert_eq!(f.equine(1).unwrap().slots().unwrap()[1].unwrap().count,4);
+    let mut player=item::Inventory::new();player.slots.fill(Some(ItemStack::new(&r,item::ITEM_STONE,64)));
+    assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(0));assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,64);
+    player.slots[8]=Some(ItemStack::new(&r,item::ITEM_DIAMOND,63));assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(1));
+    assert_eq!(player.slots[8].unwrap().count,64);assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,63);
+    player.slots[7]=None;player.slots[35]=None;assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(63));
+    assert_eq!(player.slots[7],Some(ItemStack::new(&r,item::ITEM_DIAMOND,63)));assert!(player.slots[35].is_none());
+    assert_eq!(f.drop_equine_slot(1,1,false,&r),Ok(Some(ItemStack::new(&r,item::ITEM_DIAMOND,1))));
+    assert_eq!(f.drop_equine_slot(1,1,true,&r),Ok(Some(ItemStack::new(&r,item::ITEM_DIAMOND,3))));
+    let w=World::new(77);let _=w;
+    let a=f.body_for(&rows[0]);let baby=f.body_for(&rows[1]);let normal=f.body_for(&rows[2]);
+    assert!((a.max.y-a.min.y-1.5).abs()<1e-5);
+    assert!((baby.max.y-baby.min.y-0.8).abs()<1e-5);
+    assert!(normal.max.y-normal.min.y>1.5);
+    assert_eq!(f.equipment_candidates(a,HorseEquipmentSlot::Armor).count(),0);
+    assert_eq!(f.equipment_candidates(normal,HorseEquipmentSlot::Armor).count(),1);
+    println!("EQUINE_CONTROLS_OK native_shift=1 partial=1 reverse_order=1 no_loss=1 drop_one_all=1 donkey_adult_height=1 mule_baby_height=1 armor_dispenser_refused=1 ordinary_same=1");
 }
