@@ -219,6 +219,14 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-equine-breed-proof"{
         if let Err(e)=jogo_voxel::render::equine_breed_open_proof(){eprintln!("EQUINE_BREED_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-donkey-natural-app")]
+    if args.len()==1&&args[0]=="--techcraft-donkey-natural-proof"{
+        if let Err(e)=jogo_voxel::render::donkey_natural_open_proof(){eprintln!("DONKEY_NATURAL_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-equine-ride-app")]
+    if args.len()==1&&args[0]=="--techcraft-equine-ride-proof"{
+        if let Err(e)=jogo_voxel::render::equine_ride_open_proof(){eprintln!("EQUINE_RIDE_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-equine-cargo-app")]
     if args.len()==1&&args[0]=="--techcraft-equine-cargo-proof"{
         if let Err(e)=jogo_voxel::render::equine_cargo_open_proof(){eprintln!("EQUINE_CARGO_REFUSED {e}");std::process::exit(1);}return;

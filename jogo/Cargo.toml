@@ -144,6 +144,10 @@ qa-equine-cargo-app = ["qa-equine-cargo-controls","qa-native-clock-new-world"]
 qa-equine-visual = ["qa-equine-cargo-app"]
 qa-equine-birth-native = ["qa-equine-cargo-fleet","qa-horse-birth-native"]
 qa-equine-breed-app = ["qa-equine-cargo-app","qa-equine-birth-native"]
+qa-donkey-natural-site = ["qa-equine-cargo-controls","qa-parrot-natural-scheduler","qa-slime-height-summary"]
+qa-donkey-natural-app = ["qa-donkey-natural-site","qa-equine-cargo-app"]
+qa-equine-native-riding = ["qa-equine-cargo-controls","qa-horse-motion-native"]
+qa-equine-ride-app = ["qa-equine-cargo-app","qa-equine-native-riding"]
 qa-horse-breeding-core = []
 qa-horse-life-native = ["qa-horse-breeding-core","qa-end-normal-world"]
 qa-horse-body-native = ["qa-horse-life-native","visual-cavalo-astra"]
@@ -277,6 +281,7 @@ qa-general68-stage = ["qa-general67-stage","qa-goat-repeat-app","qa-parrot-natur
 qa-general69-stage = ["qa-general68-stage","qa-ocelot-app","qa-parrot-wander-app"]
 qa-general70-stage = ["qa-general69-stage","qa-ocelot-breed-app","qa-ocelot-natural-app"]
 qa-general71-stage = ["qa-general70-stage","qa-equine-visual","qa-equine-breed-app"]
+qa-general72-stage = ["qa-general71-stage","qa-donkey-natural-app","qa-equine-ride-app"]
 qa-parrot-natural-scheduler = ["qa-parrot-native-cohort","qa-general66-stage","qa-creature-shared-distance-app"]
 qa-parrot-natural-app = ["qa-parrot-natural-scheduler","qa-parrot-shoulder-app"]
 qa-parrot-natural-user-stage = ["qa-parrot-natural-app"]
@@ -712,3 +717,15 @@ required-features = ["qa-equine-breed-app"]
 [[example]]
 name = "qa_general71_stage"
 required-features = ["main-consolidada","qa-general71-stage"]
+
+[[example]]
+name = "qa_donkey_natural_stage"
+required-features = ["qa-donkey-natural-app"]
+
+[[example]]
+name = "qa_equine_ride_stage"
+required-features = ["qa-equine-ride-app"]
+
+[[example]]
+name = "qa_general72_stage"
+required-features = ["main-consolidada","qa-general72-stage"]

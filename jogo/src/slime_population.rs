@@ -88,6 +88,21 @@ impl Permit<'_>{
         let Some(local)=self.budget.local.checked_add(1)else{return false;};
         mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;true
     }
+
+    #[cfg(feature="qa-donkey-natural-site")]
+    pub(crate) fn try_donkey(&mut self,w:&World,mobs:&[Mob],fleet:&mut crate::horse::HorseFleet,at:crate::math::IVec3,sky:u8,id:u32,
+        origin:crate::armadillo_natural::SharedOrigin,extra:&[crate::math::Aabb],group:&mut crate::donkey_natural::Group,draw:&mut impl crate::slime_spawn::NaturalDraws)->bool{
+        use crate::{donkey_natural,vehicle};
+        if self.left==0||group.left()==0||!self.budget.eligible.contains(ChunkPos::from_world(at.x,at.z))||
+            !origin.admits(at,|p|self.budget.eligible.contains(p))||fleet.records().iter().any(|h|h.id==id){return false}
+        let Some(pos)=donkey_natural::site(w,at,sky,group.habitat,|p|self.budget.eligible.contains(ChunkPos::from_world(p.x,p.z)))else{return false};
+        let body=vehicle::body(pos,1.396484375_f32*0.5,1.5);
+        if mobs.iter().any(|m|m.health>0.&&body.intersects(m.aabb()))||extra.iter().any(|b|body.intersects(*b))||fleet.has_live_body_intersection(body){return false}
+        let Some(global)=self.budget.global.checked_add(1)else{return false};let Some(local)=self.budget.local.checked_add(1)else{return false};
+        let Some(row)=group.next(id,draw)else{return false};
+        if !fleet.admit_selected_donkey(id,pos,row){return false}
+        group.committed();self.budget.global=global;self.budget.local=local;self.left-=1;true
+    }
     /// Category admission reuses the existing cap witness. This is an
     /// explicitly supplied creature census, not an assertion that every
     /// production entity carrier has been classified.

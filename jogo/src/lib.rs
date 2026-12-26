@@ -85,6 +85,7 @@ pub mod armadillo;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;
+#[cfg(feature="qa-donkey-natural-site")] pub(crate) mod donkey_natural;
 #[cfg(feature="qa-equine-cargo-core")] pub mod equine_cargo;
 #[cfg(feature="qa-horse-breeding-core")] pub mod horse_breeding;
 pub mod cake;

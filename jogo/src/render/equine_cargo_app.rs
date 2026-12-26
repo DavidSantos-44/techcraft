@@ -20,6 +20,8 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
 #[cfg(feature="qa-equine-visual")]
 pub(super) fn visual_root_authenticated()->bool{
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::visual_root_authenticated(){return true;}
+    #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::visual_root_authenticated(){return true;}
+    #[cfg(feature="qa-equine-ride-app")] if super::equine_ride_app::visual_root_authenticated(){return true;}
     crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))
 }
 fn signed_cargo(path:&Path)->bool{
@@ -29,14 +31,18 @@ fn signed_cargo(path:&Path)->bool{
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
         &&path.file_name().and_then(|n|n.to_str())==Some(crate::shell::WORLD_SAVE_FILE)
         &&parent.canonicalize().ok()==root.join("mundos").join(slug).canonicalize().ok()
-        &&!["equine-breed-cena.cfg","ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
+        &&!["donkey-natural-cena.cfg","equine-ride-cena.cfg","equine-breed-cena.cfg","ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn signed(path:&Path)->bool{
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::signed(path){return true;}
+    #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::signed(path){return true;}
+    #[cfg(feature="qa-equine-ride-app")] if super::equine_ride_app::signed(path){return true;}
     signed_cargo(path)
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::claims(path){return super::equine_breed_app::prepare_open(path);}
+    #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::claims(path){return super::donkey_natural_app::prepare_open(path);}
+    #[cfg(feature="qa-equine-ride-app")] if super::equine_ride_app::claims(path){return super::equine_ride_app::prepare_open(path);}
 
     let claimed=path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::equine_cargo_header(path);
     if !claimed{return Ok(false)}

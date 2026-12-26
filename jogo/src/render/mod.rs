@@ -2896,6 +2896,7 @@ struct App {
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:f32,
     #[cfg(feature="qa-parrot-natural-app")] parrot_natural:Option<parrot_natural_app::Runtime>,
+    #[cfg(feature="qa-donkey-natural-app")] donkey_natural:Option<donkey_natural_app::Runtime>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3323,6 +3324,7 @@ impl App {
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:20.,
             #[cfg(feature="qa-parrot-natural-app")] parrot_natural:None,
+            #[cfg(feature="qa-donkey-natural-app")] donkey_natural:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -8626,6 +8628,7 @@ impl App {
                 #[cfg(feature="qa-goat-native-ram-app")] self.complete_goat_native_ticks(before,advanced);
                 #[cfg(feature="qa-parrot-native-app")] self.complete_parrot_ticks(before,advanced);
                 #[cfg(feature="qa-ocelot-app")] self.complete_ocelot_ticks(before,advanced);
+                #[cfg(feature="qa-donkey-natural-app")] self.complete_donkey_natural_ticks(before,advanced);
             }
         }
     }
@@ -12582,6 +12585,7 @@ impl App {
             #[cfg(feature="qa-ocelot-breed-app")] {self.ocelot_breed_session=None;}
             #[cfg(feature="qa-ocelot-natural-app")] {self.ocelot_natural_session=None;}
             if ocelot_room{self.bind_ocelot_room(path)?;}}
+        #[cfg(feature="qa-donkey-natural-app")] {self.donkey_natural=None;if donkey_natural_app::claims(path){self.bind_donkey_natural(path)?;}}
         Ok(())
     }
 
@@ -29161,3 +29165,9 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-equine-breed-app")] mod equine_breed_app;
 #[cfg(feature="qa-equine-breed-app")] pub use equine_breed_app::{prepare_equine_breed_stage,equine_breed_open_proof};
+
+#[cfg(feature="qa-donkey-natural-app")] mod donkey_natural_app;
+#[cfg(feature="qa-donkey-natural-app")] pub use donkey_natural_app::{prepare_donkey_natural_stage,donkey_natural_open_proof};
+
+#[cfg(feature="qa-equine-ride-app")] mod equine_ride_app;
+#[cfg(feature="qa-equine-ride-app")] pub use equine_ride_app::{prepare_equine_ride_stage,equine_ride_open_proof};
