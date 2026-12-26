@@ -219,6 +219,14 @@ pub fn is_frontal(look: Vec3, incoming: Vec3) -> bool {
 #[cfg(feature="qa-creeper-game-shield")]
 impl ShieldUse{
     pub(crate) fn block_game_explosion_in_hands(&mut self,state:&mut SurvivalState,yaw:f32,feet:Vec3,source:Vec3,
+        adjusted_hp:f32,draw:impl FnMut()->Option<f32>)->Option<ShieldBlock>{
+        self.block_game_frontal_in_hands(state,yaw,feet,source,adjusted_hp,draw)
+    }
+    /// Call only for a verified damage type without bypass-shield and
+    /// without piercing. Contact attack, nonpiercing arrow and the
+    /// explosion use the same source-position/frontal/equipment test.
+    #[cfg(feature="qa-creeper-game-shield")]
+    pub(crate) fn block_game_frontal_in_hands(&mut self,state:&mut SurvivalState,yaw:f32,feet:Vec3,source:Vec3,
         adjusted_hp:f32,mut draw:impl FnMut()->Option<f32>)->Option<ShieldBlock>{
         if !yaw.is_finite()||!crate::vehicle::finite(feet)||!crate::vehicle::finite(source)
             ||!adjusted_hp.is_finite()||!(0.0..=128.).contains(&adjusted_hp){return None;}

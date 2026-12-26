@@ -18,9 +18,20 @@ pub(crate) fn scaled_player_hp(raw:f32,difficulty:Difficulty)->Option<f32>{
 }
 pub(crate) fn admit_player(geometry:Geometry,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
     difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
-    if player.is_dead()||!player.health.is_finite()||player.mode.is_creative()||!geometry.game_motion.into_iter().all(f64::is_finite){return None;}
-    let adjusted=scaled_player_hp(geometry.raw_hp,difficulty)?;
-    let mut receipt=Receipt{adjusted_raw:adjusted,admission:None,reduced:0.,absorbed:0.,health_loss:0.,died:false,motion:geometry.game_motion};
+    admit_player_raw(geometry.raw_hp,geometry.game_motion,player,items,window,difficulty,shield_blocked)
+}
+/// Same generic LivingEntity.hurt admission used by the verified
+/// non-bypassing contact sources. No fabricated explosion geometry.
+#[cfg(feature="qa-player-shared-contact-damage")]
+pub(crate) fn admit_player_contact(raw_hp:f32,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
+    difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
+    admit_player_raw(raw_hp,[0.;3],player,items,window,difficulty,shield_blocked)
+}
+fn admit_player_raw(raw_hp:f32,motion:Point,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
+    difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
+    if player.is_dead()||!player.health.is_finite()||player.mode.is_creative()||!motion.into_iter().all(f64::is_finite){return None;}
+    let adjusted=scaled_player_hp(raw_hp,difficulty)?;
+    let mut receipt=Receipt{adjusted_raw:adjusted,admission:None,reduced:0.,absorbed:0.,health_loss:0.,died:false,motion};
     // Separate explosion motion is returned even when generic damage is
     // shield-blocked or fails the shared hurt-admission window.
     if adjusted<=0.{return Some(receipt);}
@@ -35,7 +46,7 @@ pub(crate) fn admit_player(geometry:Geometry,player:&mut SurvivalState,items:&It
     receipt.admission=Some(admission);
     let amount=match admission{Admission::Full(n)|Admission::Difference(n)=>n};
     let hp=player.health;let absorb=player.absorption();
-    let (reduced,died)=player.damage_reduced_game_explosion(amount,items);
+    let (reduced,died)=player.damage_reduced_game_accepted(amount,items);
     let absorbed=absorb.min(reduced);
     if reduced>absorbed{player.add_exhaustion(0.1);}
     receipt.reduced=reduced;receipt.absorbed=absorbed;
@@ -233,6 +244,19 @@ pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creepe
     // Default knockback-resistance is zero for the supported body kinds.
     classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
 }
+/// The juvenile carrier requires the actual opt-in collision/visual
+/// dimensions, not an invented smaller sampling box.
+#[cfg(feature="qa-creeper-juvenile-farm-death")]
+fn farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
+    use crate::creeper_game_effect::{Admission as Geometric,classify_actual_geometry};
+    if !body.is_juvenile(){return adult_farm_geometry(world,power,center,body);}
+    if !body.source_farm_dimensions_selected(){return Geometric::Unknown;}
+    let Some((width,height,eye))=source_farm_dimensions(body.kind,true)else{return Geometric::Unknown;};
+    let def=body.def();
+    if def.half_width!=width*0.5||def.height!=height{return Geometric::Unknown;}
+    classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
+}
 #[test]
 fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
     use crate::{mobs::{Mob,MobKind},math::{Vec3,IVec3},world::World,chunk::ChunkPos,
@@ -254,10 +278,14 @@ fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
     // The legacy rabbit has width 0.5; the separate native collision
     // candidate makes its real width 0.4. No fabricated AABB is used.
     let rabbit=Mob::new(MobKind::Rabbit,feet,102);
-    #[cfg(not(feature="qa-farm-source-dimensions"))]
     assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Unknown);
     #[cfg(feature="qa-farm-source-dimensions")]
-    assert!(matches!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Known(_)));
+    {
+        let mut selected=rabbit;
+        assert!(selected.select_source_farm_dimensions());
+        assert!(matches!(adult_farm_geometry(&w,Power::Ordinary,center,&selected),Geometric::Known(_)));
+        assert!(!rabbit.source_farm_dimensions_selected());
+    }
     println!("CREEPER_GAME_FARM_GEOMETRY_OK source_eye_height=1 actual_aabb=1 juvenile_death_scope_refused=4 native_rabbit={}",u8::from(cfg!(feature="qa-farm-source-dimensions")));
 }
 
@@ -316,16 +344,28 @@ impl RecentPlayer {
 pub(crate) struct FarmDeathAttribution{
     pub cause:crate::vanilla_loot::LootDamageCause,
     pub recent_player_loot:bool,
+    pub loot_eligible:bool,
     pub player_xp_credit_eligible:bool,
     pub advancement_player_cause:bool,
 }
 impl FarmDeathAttribution{
+    #[cfg(feature="qa-creeper-juvenile-farm-death")]
+    fn juvenile_creeper()->Self{
+        // Java LivingEntity.shouldDropLoot and shouldDropExperience
+        // both return !isBaby(). The ageable farm kinds have no override
+        // granting unconditional experience. No loot context or XP draw
+        // is needed, even with recent player credit.
+        use crate::{vanilla_loot::{LootDamageCause,LootActor},mobs::MobKind};
+        let actor=LootActor::Mob(MobKind::Creeper);
+        Self{cause:LootDamageCause{attacker:Some(actor),direct:Some(actor)},recent_player_loot:false,
+            loot_eligible:false,player_xp_credit_eligible:false,advancement_player_cause:false}
+    }
     fn creeper(history:RecentPlayer)->Option<Self>{
         use crate::{vanilla_loot::{LootDamageCause,LootActor},mobs::MobKind};
         let recent=history.loot_player_credit()?;
         let actor=LootActor::Mob(MobKind::Creeper);
         Some(Self{cause:LootDamageCause{attacker:Some(actor),direct:Some(actor)},
-            recent_player_loot:recent,player_xp_credit_eligible:recent,advancement_player_cause:false})
+            recent_player_loot:recent,loot_eligible:true,player_xp_credit_eligible:recent,advancement_player_cause:false})
     }
 }
 /// Actual body identity and shared window. Admission from other sources
@@ -358,14 +398,22 @@ pub(crate) fn stage_farm_explosion(world:&crate::world::World,power:crate::creep
     center:crate::math::Vec3,body:&crate::mobs::Mob,receiver:FarmReceiver)->FarmExplosionAdmission{
     use crate::creeper_game_effect::Admission as Geo;
     if body.id!=receiver.body_id{return FarmExplosionAdmission::Unknown;}
-    let g=match adult_farm_geometry(world,power,center,body){
+    #[cfg(feature="qa-creeper-juvenile-farm-death")]
+    let geo=farm_geometry(world,power,center,body);
+    #[cfg(not(feature="qa-creeper-juvenile-farm-death"))]
+    let geo=adult_farm_geometry(world,power,center,body);
+    let g=match geo{
         Geo::Outside|Geo::CoincidentDirection=>return FarmExplosionAdmission::Outside,
         Geo::Unknown=>return FarmExplosionAdmission::Unknown,
         Geo::Known(g)=>g,
     };
     let Some(hit)=stage_unarmored_farm(g,body,receiver.window)else{return FarmExplosionAdmission::Unknown;};
     let death=if hit.receipt.died{
-        let Some(attribution)=FarmDeathAttribution::creeper(receiver.recent)else{return FarmExplosionAdmission::Unknown;};
+        #[cfg(feature="qa-creeper-juvenile-farm-death")]
+        let attribution=if body.is_juvenile(){Some(FarmDeathAttribution::juvenile_creeper())}else{FarmDeathAttribution::creeper(receiver.recent)};
+        #[cfg(not(feature="qa-creeper-juvenile-farm-death"))]
+        let attribution=FarmDeathAttribution::creeper(receiver.recent);
+        let Some(attribution)=attribution else{return FarmExplosionAdmission::Unknown;};
         Some(attribution)
     }else{None};
     let receiver=FarmReceiver{window:hit.window,..receiver};
@@ -449,6 +497,9 @@ fn creeper_game_damage_farm_source_dimensions_actual_collision_and_presentation(
     ];
     for(kind,width,height,eye,baby_eye)in points{
         let mut m=Mob::new(kind,Vec3::ZERO,231);
+        assert!(!m.source_farm_dimensions_selected());
+        let mut legacy_baby=m;legacy_baby.make_juvenile();assert_eq!(legacy_baby.visual_scale(),0.55);
+        assert!(m.select_source_farm_dimensions());
         assert_eq!(source_farm_dimensions(kind,false),Some((width,height,eye)));
         assert_eq!(m.def().half_width,width*0.5);assert_eq!(m.def().height,height);assert_eq!(m.visual_scale(),1.);
         let b=m.aabb();assert_eq!(b.min.x,-width*0.5);assert_eq!(b.max.x,width*0.5);assert_eq!(b.max.y,height);
@@ -459,5 +510,5 @@ fn creeper_game_damage_farm_source_dimensions_actual_collision_and_presentation(
     }
     let mut wolf=Mob::new(MobKind::Wolf,Vec3::ZERO,233);let def=wolf.def();wolf.make_juvenile();
     assert_eq!(wolf.visual_scale(),0.55);assert_eq!(wolf.def().height,def.height*0.55);
-    println!("CREEPER_GAME_FARM_SOURCE_DIMENSIONS_OK adults=5 juveniles=5 actual_aabb=10 visual_scale=1 explicit_baby_eyes=2 unrelated_wolf_unchanged=1");
+    println!("CREEPER_GAME_FARM_SOURCE_DIMENSIONS_OK adults=5 juveniles=5 actual_aabb=10 visual_scale=1 explicit_baby_eyes=2 unrelated_wolf_unchanged=1 ordinary_babies_unchanged=5");
 }

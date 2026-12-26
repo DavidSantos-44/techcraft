@@ -1,0 +1,65 @@
+name: Signed combined contact farm and dry support cohort
+on:
+  push:
+    branches: ['dot/qa-general60-cohort']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general60-cohort'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Scoped native geometry, contact, and attachment closure
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_game_damage -- --nocapture | tee "$RUNNER_TEMP/g60-farm.log"
+          grep -q CREEPER_JUVENILE_FARM_DEATH_OK "$RUNNER_TEMP/g60-farm.log"
+          grep -q 'CREEPER_GAME_FARM_SOURCE_DIMENSIONS_OK.*ordinary_babies_unchanged=5' "$RUNNER_TEMP/g60-farm.log"
+          grep -q CREEPER_GAME_DAMAGE_WINDOW_OK "$RUNNER_TEMP/g60-farm.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/g60-ladders.log"
+          grep -q CREEPER_DRY_LADDER_SUPPORT_OK "$RUNNER_TEMP/g60-ladders.log"
+          grep -q CREEPER_DRY_LADDER_LOOT_OK "$RUNNER_TEMP/g60-ladders.log"
+          cargo test --locked --features "$FEATURES" --lib player_shared_contact_damage -- --nocapture | tee "$RUNNER_TEMP/g60-contact.log"
+          grep -q PLAYER_SHARED_CONTACT_WINDOW_OK "$RUNNER_TEMP/g60-contact.log"
+          grep -q PLAYER_SHARED_CONTACT_EQUIPMENT_OK "$RUNNER_TEMP/g60-contact.log"
+      - name: Actual mixed terminal transaction and ordinary cold save
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general59_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general59_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/creeper_mixed_support_farm_process.py "$exe" | tee "$RUNNER_TEMP/g60-app.log"
+          grep -q CREEPER_MIXED_SUPPORT_FARM_APP_OK "$RUNNER_TEMP/g60-app.log"
+          python ../qa-trabalho/integracao/player_contact_process.py "$exe" | tee "$RUNNER_TEMP/g60-contact-app.log"
+          grep -q PLAYER_CONTACT_APP_OK "$RUNNER_TEMP/g60-contact-app.log"
+          python ../qa-trabalho/integracao/creeper_farm_terminal_process.py "$exe" | tee "$RUNNER_TEMP/g60-adult-app.log"
+          grep -q CREEPER_FARM_APP_OK "$RUNNER_TEMP/g60-adult-app.log"
+          python ../qa-trabalho/integracao/creeper_torch_terminal_process.py "$exe" | tee "$RUNNER_TEMP/g60-torch-app.log"
+          grep -q CREEPER_TORCH_APP_OK "$RUNNER_TEMP/g60-torch-app.log"
+          "$ex" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-stage.log"
+          grep -q GENERAL59_STAGE_OK "$RUNNER_TEMP/g59-stage.log"
+          python ../qa-trabalho/integracao/general59_stage_process.py "$exe" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-app.log"
+          grep -q 'GENERAL59_OPEN_OK.*cold_wounded_history_reset=1' "$RUNNER_TEMP/g59-app.log"

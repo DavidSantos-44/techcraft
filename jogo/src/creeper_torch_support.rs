@@ -17,6 +17,8 @@ type Key=(i32,i32,i32);
 fn key(p:IVec3)->Key{(p.x,p.y,p.z)}
 fn pos(k:Key)->IVec3{IVec3::new(k.0,k.1,k.2)}
 fn simple_direct(id:BlockId)->bool{
+    #[cfg(feature="qa-creeper-ladder-support")]
+    if b::ladder_facing(id).is_some(){return true;}
     // Only these stable floor/support materials are proved by this
     // narrow candidate. Falling blocks and callback-bearing blocks
     // are not admitted, even if another old isolated commit did.
@@ -26,9 +28,31 @@ fn simple_direct(id:BlockId)->bool{
 fn safe_neighbor(id:BlockId)->bool{
     simple_direct(id)||matches!(id,b::AIR|b::OBSIDIAN|b::BEDROCK)
 }
+#[cfg(not(feature="qa-creeper-ladder-support"))]
 const NEIGHBORS:[IVec3;6]=[IVec3{x:0,y:1,z:0},IVec3{x:0,y:-1,z:0},IVec3{x:1,y:0,z:0},
     IVec3{x:-1,y:0,z:0},IVec3{x:0,y:0,z:1},IVec3{x:0,y:0,z:-1}];
+// Source BlockBehaviour.UPDATE_SHAPE_ORDER: W,E,N,S,D,U.
+// Under the narrow dry attachment feature, leaf closures use this
+// identified order; no claim about a complete Level neighbor queue.
+#[cfg(feature="qa-creeper-ladder-support")]
+const NEIGHBORS:[IVec3;6]=[IVec3{x:-1,y:0,z:0},IVec3{x:1,y:0,z:0},IVec3{x:0,y:0,z:-1},
+    IVec3{x:0,y:0,z:1},IVec3{x:0,y:-1,z:0},IVec3{x:0,y:1,z:0}];
 const UP:IVec3=IVec3{x:0,y:1,z:0};
+fn supported_by_delta(id:BlockId,d:IVec3)->bool{
+    if d==UP&&id==b::TORCH{return true;}
+    #[cfg(feature="qa-creeper-ladder-support")]
+    if let Some(facing)=b::ladder_facing(id){
+        let(dx,dz)=b::facing_offset(facing);
+        return d==IVec3::new(dx,0,dz);
+    }
+    false
+}
+fn attachment(id:BlockId)->bool{
+    #[cfg(feature="qa-creeper-ladder-support")]
+    if b::ladder_facing(id).is_some(){return true;}
+    id==b::TORCH
+}
+
 /// Source 1.21.1 Util.shuffle uses descending Fisher–Yates with
 /// nextInt(i) and the exchange at i-1. The caller explicitly owns
 /// the original order and bounded random stream; this does NOT assert
@@ -65,12 +89,15 @@ impl SupportPlan{
         for &p in order{
             let id=plan.cells[plan.cells.binary_search_by_key(&key(p),|r|key(r.0)).ok()?].1;
             if id==b::AIR||removed.contains(&p){continue;}
-            let mut pending=Some(Removal{pos:p,block:id,kind:RemovalKind::Direct});
+            let mut pending=[None;7];pending[0]=Some(Removal{pos:p,block:id,kind:RemovalKind::Direct});let mut pending_len=1;
             // Source updateShape runs when the support is changed to
             // air, before the next selected block's explosion hit.
-            while let Some(r)=pending.take(){
+            while pending_len>0{
+                pending_len-=1;let r=pending[pending_len].take()?;
                 if !removed.insert(r.pos){return None;}
-                result.push(r);
+                #[cfg(feature="qa-creeper-ladder-support")]
+                if b::ladder_facing(r.block).is_some()&&!crate::building::ladder_supported(world,r.pos){return None;}
+                result.push(r);let mut attached=[None;6];let mut attached_len=0;
                 for d in NEIGHBORS{
                     let q=r.pos+d;
                     if !(0..crate::chunk::WORLD_HEIGHT).contains(&q.y){continue;}
@@ -79,13 +106,15 @@ impl SupportPlan{
                     if seen.insert(key(q),original).is_some_and(|prior|prior!=original){return None;}
                     if removed.contains(&q){continue;}
                     if !safe_neighbor(original){return None;}
-                    if d==UP&&original==b::TORCH{
-                        // Standing torch has exactly this floor support.
-                        // An invalid stacked torch is outside this proof.
-                        if r.block==b::TORCH{return None;}
-                        pending=Some(Removal{pos:q,block:original,kind:RemovalKind::LostSupport});
+                    if supported_by_delta(original,d){
+                        // Dry standing torches and directional ladders
+                        // are leaf attachments, not supports themselves.
+                        if attachment(r.block){return None;}
+                        attached[attached_len]=Some(Removal{pos:q,block:original,kind:RemovalKind::LostSupport});attached_len+=1;
                     }
                 }
+                if pending_len+attached_len>pending.len(){return None;}
+                for next in attached[..attached_len].iter().rev(){pending[pending_len]=*next;pending_len+=1;}
                 if result.len()>32768||seen.len()>196608{return None;}
             }
         }
@@ -267,4 +296,84 @@ fn creeper_torch_support_source_shuffle_all_selected_air_and_bounds(){
     }
     assert!(support_first&&torch_first);
     println!("CREEPER_TORCH_SUPPORT_SHUFFLE_OK source_descending_bounds=1 selected_air_included=1 no_draw_zero_one=1 invalid_refused=1 actual_both_orders=1 canonical_initial_not_java_hashset=1");
+}
+
+#[cfg(all(test,feature="qa-creeper-ladder-support"))]
+#[test]
+fn creeper_torch_support_source_dry_ladders_all_four_faces_and_leaf_order(){
+    use crate::creeper_game_block_effect::{self as select,Cell};
+    let mut world=source_world();let base=IVec3::new(8,247,8);
+    let west=base+IVec3::new(-1,0,0);let east=base+IVec3::new(1,0,0);
+    let north=base+IVec3::new(0,0,-1);let south=base+IVec3::new(0,0,1);let torch=base+UP;
+    let attachments=[(west,b::LADDER_WEST),(east,b::LADDER_EAST),(north,b::LADDER_NORTH),(south,b::LADDER_SOUTH),(torch,b::TORCH)];
+    world.set_block_quiet(base,b::DIRT);
+    for(p,id)in attachments{
+        world.set_block_quiet(p,id);
+        if b::ladder_facing(id).is_some(){
+            assert!(crate::building::ladder_supported(&world,p));
+            assert_eq!(select::actual_cell(&world,p),Cell::Known{block:id,resistance:Some(0.4)});
+            assert_eq!(crate::creeper_materials::known(id).unwrap().resistance.to_bits(),0x3ecccccd);
+            assert!(!crate::creeper_materials::known(id).unwrap().simple_commit);
+        }
+    }
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    assert!(plan.nonempty().any(|&(p,_)|p==base));assert!(plan.nonempty().any(|&(p,_)|p==west));
+    assert!(mutation::preflight_known(&world,&plan).is_none());
+    let first=ordered(&plan,base);let direct=ordered(&plan,west);
+    let support=SupportPlan::prepare(&world,&plan,&first).unwrap();
+    let expected=std::iter::once(Removal{pos:base,block:b::DIRT,kind:RemovalKind::Direct})
+        .chain(attachments.into_iter().map(|(p,id)|Removal{pos:p,block:id,kind:RemovalKind::LostSupport})).collect::<Vec<_>>();
+    assert_eq!(support.removals(),expected.as_slice());
+    let direct_first=SupportPlan::prepare(&world,&plan,&direct).unwrap();
+    assert_eq!(direct_first.removals()[0],Removal{pos:west,block:b::LADDER_WEST,kind:RemovalKind::Direct});
+    assert_eq!(direct_first.removals().len(),6);
+    assert_eq!(direct_first.removals().iter().filter(|r|r.pos==west).count(),1);
+    // Actual selected support can reach an outer attachment that was
+    // not itself selected. The support closure still owns it.
+    let edge=(0..=60).find_map(|i|{
+        let x=4.5+0.05*f64::from(i);
+        let p=select::select(Power::Ordinary,[x,247.5,8.5],|p|select::actual_cell(&world,p),||Some(0.5))?;
+        (p.nonempty().any(|&(p,_)|p==base)&&!p.cells.iter().any(|&(p,_)|p==east)).then_some(p)
+    }).expect("actual selected support, unselected far ladder");
+    let edged=SupportPlan::prepare(&world,&edge,&ordered(&edge,base)).unwrap();
+    assert!(edged.removals().contains(&Removal{pos:east,block:b::LADDER_EAST,kind:RemovalKind::LostSupport}));
+    let _=world.drenar_mudancas();
+    world.set_block_quiet(east,b::LADDER_NORTH);
+    let _=world.drenar_mudancas();assert!(support.commit(&mut world).is_none());assert!(world.drenar_mudancas().0.is_empty());
+    world.set_block_quiet(east,b::LADDER_EAST);
+    let _=world.drenar_mudancas();
+    assert_eq!(direct_first.commit(&mut world).unwrap().destroyed.len(),6);
+    for(p,_)in attachments{assert_eq!(world.get_block(p),b::AIR);}
+    assert_eq!(world.get_block(base),b::AIR);
+    println!("CREEPER_DRY_LADDER_SUPPORT_OK faces=4 source_shape_order=1 actual_unselected=1 direct_once=1 stale_atomic=1 no_orphan=1");
+}
+
+#[cfg(all(test,feature="qa-creeper-ladder-support"))]
+#[test]
+fn creeper_torch_support_dry_ladder_loot_and_unverified_support_refusal(){
+    use crate::{creeper_game_block_effect as select,item::{ITEM_LADDER,ITEM_TORCH}};
+    let mut world=source_world();let base=IVec3::new(8,247,8);let north=base+IVec3::new(0,0,-1);let torch=base+UP;
+    world.set_block_quiet(base,b::DIRT);world.set_block_quiet(north,b::LADDER_NORTH);world.set_block_quiet(torch,b::TORCH);
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    let first=ordered(&plan,base);let direct=ordered(&plan,north);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-ladder-support-{}-{nonce}",std::process::id()));
+    let dir=root.join("data/minecraft/loot_table/blocks");std::fs::create_dir_all(&dir).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let table=|name:&str,count:u8|format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{{"function":"minecraft:set_count","count":{count}}},{{"function":"minecraft:explosion_decay"}}]}}]}}]}}"#);
+    for(name,n)in [("dirt",1),("torch",16),("ladder",16)]{std::fs::write(dir.join(format!("{name}.json")),table(name,n)).unwrap();}
+    let items=ItemRegistry::new();let catalog=crate::vanilla_data::load_from_path(&root).unwrap();
+    let support=PreparedSupportLoot::prepare(&world,&plan,&first,&items,&catalog,DropRule::Decay(Power::Ordinary),||Some(7)).unwrap();
+    let direct=PreparedSupportLoot::prepare(&world,&plan,&direct,&items,&catalog,DropRule::Decay(Power::Ordinary),||Some(7)).unwrap();
+    let count=|r:&PreparedSupportLoot,item|r.drops.iter().filter(|d|d.stack.item==item).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(count(&support,ITEM_LADDER),16);assert_eq!(count(&support,ITEM_TORCH),16);
+    assert!(count(&direct,ITEM_LADDER)<16);assert_eq!(count(&direct,ITEM_TORCH),16);
+    let mut output=Vec::new();
+    world.set_block_quiet(base,b::WATER);let _=world.drenar_mudancas();
+    assert!(support.commit(&mut world,&items,&mut output).is_none());assert!(output.is_empty()&&world.drenar_mudancas().0.is_empty());
+    let bad=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    assert!(bad.nonempty().any(|&(p,_)|p==north));
+    assert!(SupportPlan::prepare(&world,&bad,&ordered(&bad,north)).is_none());
+    assert_eq!(world.get_block(north),b::LADDER_NORTH);
+    println!("CREEPER_DRY_LADDER_LOOT_OK direct_decay=1 indirect_full=16 torch_full=16 unverified_water_refused=1 stale_no_mutation=1");
 }

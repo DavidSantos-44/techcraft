@@ -13502,6 +13502,14 @@ impl App {
                         println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
+                        #[cfg(feature="qa-player-contact-app")]
+                        if let Some(blocked)=self.try_shared_skeleton_arrow(&projectile,before){
+                            if blocked{
+                                self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
+                                if projectile.deflect_skeleton_arrow(){self.endgame.projectiles.push(projectile);}
+                            }
+                            continue;
+                        }
                         if self.try_shield_block(before-self.player.pos, self.hostile_damage(projectile.damage)) {
                             self.observe_qa_advancement(crate::advancement::Event::ShieldProjectileBlocked);
                             if projectile.deflect_skeleton_arrow() {
@@ -14445,6 +14453,8 @@ impl App {
             }
             self.creeper_blast(center);
         }
+        #[cfg(feature="qa-player-contact-app")]
+        self.apply_shared_zombie_strikes(&mut outcome);
         if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
             outcome.filter_player_strikes(|hit| self.try_shield_block(
                 hit.source - self.player.pos,
@@ -28787,6 +28797,10 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-farm-terminal")] pub use creeper_farm_app::creeper_farm_process_proof;
 #[cfg(feature="qa-creeper-torch-terminal-app")] mod creeper_torch_app;
 #[cfg(feature="qa-creeper-torch-terminal-app")] pub use creeper_torch_app::creeper_torch_process_proof;
+#[cfg(feature="qa-player-contact-app")] mod player_contact_app;
+#[cfg(feature="qa-player-contact-app")] pub use player_contact_app::player_contact_process_proof;
+#[cfg(feature="qa-general60-cohort")] mod creeper_mixed_support_farm_app;
+#[cfg(feature="qa-general60-cohort")] pub use creeper_mixed_support_farm_app::creeper_mixed_support_farm_process_proof;
 #[cfg(feature="qa-creeper-native-visual-clock")]
 impl App{
     fn creeper_native_visual(&self,mob:&Mob)->Option<f32>{

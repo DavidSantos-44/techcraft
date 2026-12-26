@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general60-cohort")]
+    if args.len()==1&&args[0]=="--techcraft-creeper-mixed-support-farm-proof"{
+        if let Err(e)=jogo_voxel::render::creeper_mixed_support_farm_process_proof(){eprintln!("CREEPER_MIXED_SUPPORT_FARM_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-creeper-torch-terminal-app")]
     if args.len()==1&&args[0]=="--techcraft-creeper-torch-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_torch_process_proof(){eprintln!("CREEPER_TORCH_APP_REFUSED {e}");std::process::exit(1);}return;
@@ -178,6 +182,10 @@ fn main() {
     #[cfg(feature="qa-creeper-ai-app")]
     if args.len()==1&&args[0]=="--techcraft-creeper-ai-proof"{
         if let Err(e)=jogo_voxel::render::creeper_ai_process_proof(){eprintln!("CREEPER_AI_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-player-contact-app")]
+    if args.len()==1&&args[0]=="--techcraft-player-contact-proof"{
+        if let Err(e)=jogo_voxel::render::player_contact_process_proof(){eprintln!("PLAYER_CONTACT_APP_REFUSED {e}");std::process::exit(1);}return;
     }
     #[cfg(feature="qa-creeper-terminal-app")]
     if args.len()==1&&args[0]=="--techcraft-creeper-terminal-proof"{

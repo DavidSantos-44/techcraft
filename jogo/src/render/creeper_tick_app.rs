@@ -144,11 +144,20 @@ impl App{
             if let Some(scope)=effects.farm.as_mut(){scope.tick_active(self);}
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
                 let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
-                #[cfg(feature="qa-creeper-farm-terminal")]
-                let result=self.apply_creeper_terminal_inner(id,pos,power,t,&mut effects.window,effects.rule,loot,effects.farm.as_mut(),
-                    #[cfg(feature="qa-creeper-torch-terminal-app")] effects.torch_support);
-                #[cfg(not(feature="qa-creeper-farm-terminal"))]
-                let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
+                #[cfg(feature="qa-player-contact-app")]
+                let admitted=effects.contact.as_mut().is_none_or(|scope|scope.check(&self.survival));
+                #[cfg(not(feature="qa-player-contact-app"))]
+                let admitted=true;
+                let result=if admitted{
+                    #[cfg(feature="qa-creeper-farm-terminal")]
+                    let value=self.apply_creeper_terminal_inner(id,pos,power,t,&mut effects.window,effects.rule,loot,effects.farm.as_mut(),
+                        #[cfg(feature="qa-creeper-torch-terminal-app")] effects.torch_support);
+                    #[cfg(not(feature="qa-creeper-farm-terminal"))]
+                    let value=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
+                    value
+                }else{None};
+                #[cfg(feature="qa-player-contact-app")]
+                if result.is_some(){if let Some(scope)=effects.contact.as_mut(){scope.witness(&self.survival);}}
                 #[cfg(feature="qa-creeper-native-visual-clock")]
                 if result.is_some(){let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::Explosion,listener,right,pos);}
                 #[cfg(feature="qa-general58-stage")]

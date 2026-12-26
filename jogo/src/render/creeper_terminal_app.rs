@@ -21,9 +21,14 @@ pub(super) struct TerminalEffects{
     pub farm:Option<super::creeper_farm_app::FarmScope>,
     #[cfg(feature="qa-creeper-torch-terminal-app")]
     pub torch_support:bool,
+    #[cfg(feature="qa-player-contact-app")]
+    pub contact:Option<super::player_contact_app::Scope>,
 }
 impl TerminalEffects{
-    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,#[cfg(feature="qa-creeper-farm-terminal")]farm:None,#[cfg(feature="qa-creeper-torch-terminal-app")]torch_support:false}}
+    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,
+        #[cfg(feature="qa-creeper-farm-terminal")]farm:None,
+        #[cfg(feature="qa-creeper-torch-terminal-app")]torch_support:false,
+        #[cfg(feature="qa-player-contact-app")]contact:None}}
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual

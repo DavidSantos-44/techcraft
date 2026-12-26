@@ -473,7 +473,7 @@ impl SurvivalState {
         self.damage_reduced_accepted_source(amount,registry)
     }
     #[cfg(feature="qa-creeper-game-damage-admission")]
-    pub(crate) fn damage_reduced_game_explosion(&mut self,amount:f32,registry:&ItemRegistry)->(f32,bool){
+    pub(crate) fn damage_reduced_game_accepted(&mut self,amount:f32,registry:&ItemRegistry)->(f32,bool){
         self.damage_reduced_accepted_source(amount,registry)
     }
     fn damage_reduced_accepted_source(&mut self, amount:f32, registry:&ItemRegistry)->(f32,bool){
