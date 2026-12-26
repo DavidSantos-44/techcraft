@@ -1,7 +1,7 @@
 name: Native weighted slime group with actual census and biome metadata
 on:
   push:
-    branches: ['dot/qa-slime-weighted-admission']
+    branches: ['dot/qa-slime-weighted-admission','dot/qa-slime-weighted-admission-r2']
   workflow_dispatch:
 permissions:
   contents: read

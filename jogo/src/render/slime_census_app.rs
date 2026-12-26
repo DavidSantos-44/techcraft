@@ -5,6 +5,7 @@
 //! normal/infected silverfish and Warden summon do not mark persistence;
 //! these engine carriers have no name/equipment/passenger transition.
 use super::*;
+#[cfg(test)] use crate::block::AIR;
 use crate::slime_population::{self as pop,Counts,ExternalBody,Persistence};
 impl App{
     pub(in crate::render) fn ordinary_monster_counts(&self)->Option<Counts>{
