@@ -32,11 +32,12 @@ jobs:
         with:
           workspaces: jogo -> target
           shared-key: general57-mixed
-      - name: Parrot cohort library tests
+      - name: Native ocelot cohort library tests
         run: |
           set -o pipefail
           cargo test --locked --features "$FEATURES" --lib ocelot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/ocelot-app.log"
           grep -q OCELOT_PROFILE_OK "$RUNNER_TEMP/ocelot-app.log"
+          grep -q OCELOT_LOCAL_SHEET_OK "$RUNNER_TEMP/ocelot-app.log"
       - name: Real executable, actual ray click and save/reopen
         run: |
           set -o pipefail
