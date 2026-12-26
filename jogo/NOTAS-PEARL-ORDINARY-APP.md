@@ -55,3 +55,15 @@ Prova fallback End: gateway move a pérola sozinha, cooldown de 40 ticks,
 salvar/reabrir antes do impacto, confirmar um impacto no piso.
 Não afirma paridade completa dos tickets Java, do End procedural
 local (EJN1), nem transferência de jogador entre dimensões.
+
+## EJN1 End ordinário com catálogo local
+Candidato de validação separado: usa o processo EJN1 normal existente,
+com catálogo artificial de teste (nenhum JAR do jogador ou asset
+redistribuído). O gateway de vitória real transfere só o voo, guarda
+as relações do gateway e PON1 dentro do carrier EJN1, reabre com dono
+ainda no ponto de origem, solicita chunk de colisão pelo worker se
+necessário e confirma impacto único no piso, dano bruto5 e débito.
+As provas de moldura do navio/elytra e retorno para Overworld continuam
+ativas; controlador legado permanece byte-identical. Sem afirmar
+paridade de tickets de outra dimensão, portais Nether, RNG ou
+atribuições de dano compartilhado.

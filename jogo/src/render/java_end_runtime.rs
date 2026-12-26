@@ -791,7 +791,51 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
     app.on_dragon_death(app.player.pos);
     let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).ok_or("Portal interior")?+IVec3::new(0,96,0);
     if app.world.get_block(inner)!=END_GATEWAY{return Err("Gateway de vitória ausente".into());}
-    app.try_end_gateway(inner);let session=app.java_session().ok_or("Sessão normal ausente")?;
+    #[cfg(not(feature="qa-pearl-ejn1-proof"))]
+    app.try_end_gateway(inner);
+    #[cfg(feature="qa-pearl-ejn1-proof")]
+    {
+        let stand=Vec3::new(inner.x as f32-3.5,inner.y as f32+0.5-(app.player.eye().y-app.player.pos.y),inner.z as f32+0.5);
+        app.player=Player::new(stand);app.player.yaw=-std::f32::consts::FRAC_PI_2;app.player.on_ground=true;
+        app.reset_streaming_around_player();app.mobs.clear();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ENDER_PEARL,2));app.survival.inventory.selected=0;
+        let owner=app.player.pos;let health=app.survival.health;
+        app.use_right(true);assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+        let mut moved=None;
+        for _ in 0..8{
+            app.tick_projectiles(0.05,false);
+            assert_eq!(app.player.pos,owner,"End gateway transfers pearl, not player");
+            let row=app.world.native_pearl_archive().unwrap().flights.rows()[0];
+            if row.flight.motion==[0.,-1.,0.]{moved=Some(row);break;}
+        }
+        let moved=moved.expect("actual EJN1 pearl gateway transfer");
+        assert_eq!(app.endgame.gateway_cooldown,2.);assert_eq!(app.survival.health,health);
+        let destination=Vec3::new(moved.flight.position[0]as f32,moved.flight.position[1]as f32,moved.flight.position[2]as f32);
+        assert!(destination.x*destination.x+destination.z*destination.z>700.*700.);
+        let original_state=app.world.native_pearl_archive().unwrap().clone();
+        let links=app.java_session().unwrap().gateway_links();assert_eq!(links.len(),1);
+        if !app.save_game(){return Err(app.error_message.clone());}
+        drop(app);
+        let mut reopened=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));
+        reopened.eco=None;reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path)?;reopened.screen=ShellScreen::Playing;
+        assert!(reopened.java_end_active());assert_eq!(reopened.player.pos,owner);
+        assert_eq!(reopened.world.native_pearl_archive(),Some(&original_state));
+        assert_eq!(reopened.java_session().unwrap().gateway_links(),links);
+        let p=destination.block_pos();let chunk=ChunkPos::from_world(p.x,p.z);
+        let deadline=Instant::now()+std::time::Duration::from_secs(30);
+        while !reopened.world.contains_chunk(chunk){
+            reopened.plan_streaming();reopened.insert_ready(&mut FrameBudget::new([true,false,false],crate::streaming::STREAM_EST_FLOOR_MS));
+            assert!(Instant::now()<deadline);std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        reopened.tick_projectiles(0.05,false);
+        assert!(reopened.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+        assert_eq!(reopened.player.pos,destination);assert_eq!(reopened.survival.health,health-5.);
+        reopened.tick_projectiles(0.2,false);assert_eq!(reopened.survival.health,health-5.);assert_eq!(reopened.player.pos,destination);
+        assert_eq!(reopened.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+        app=reopened;
+        println!("PEARL_EJN1_GATEWAY_APP_OK ordinary_local_fixture=1 native_archive=1 transferred_flight=1 owner_stayed=1 actual_route=1 cold_reopen=1 terminal_once=1 raw_fall5=1");
+    }
+    let session=app.java_session().ok_or("Sessão normal ausente")?;
     let pair=session.gateway_links().into_iter().find(|p|p.0==inner).ok_or("Gateway exterior ausente")?;
     let center=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
     let(_,plan)=session.resolver().locate_city(center,true).map_err(|e|format!("{e:?}"))?;
