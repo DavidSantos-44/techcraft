@@ -1,0 +1,34 @@
+name: Selected source mob equipment enchant provider and typed levels
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-equipment']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  provider:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual source pool, weights and 12288 RNG selections
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-equipment skeleton_trap_equipment -- --nocapture | tee "$RUNNER_TEMP/gear.log"
+          grep -q SKELETON_TRAP_EQUIPMENT_PROVIDER_OK "$RUNNER_TEMP/gear.log"
+          grep -q SKELETON_TRAP_EQUIPMENT_MATRIX_OK "$RUNNER_TEMP/gear.log"
