@@ -6081,3 +6081,54 @@ fn ocelot_original_sheet_fallback_no_media(){
     assert_eq!(img.rgba,fallback_ocelot_sheet().rgba);
     println!("OCELOT_VISUAL_SHEET_OK original_fallback=1 deterministic=1 square_atlas=1 no_assets_embedded=1");
 }
+
+#[cfg(all(test,feature="qa-ocelot-visual"))]
+#[test]
+fn ocelot_local_sheet_synthetic_exact_path_and_rejections(){
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+    struct Owned(std::path::PathBuf);impl Drop for Owned{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Owned(std::env::temp_dir().join(format!("tc-ocelot-sheet-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let dir=root.0.join("assets/minecraft/textures/entity/cat");std::fs::create_dir_all(&dir).unwrap();
+    let path=dir.join("ocelot.png");
+    assert!(load_local_ocelot_sheet(&root.0).is_err());
+    let rgba=(0..32u32).flat_map(|y|(0..64u32).flat_map(move|x|[x as u8,y as u8,75,255])).collect();
+    let img=Image{width:64,height:32,rgba};std::fs::write(&path,png_bytes(&img)).unwrap();
+    let got=load_local_ocelot_sheet(&root.0).unwrap();assert_eq!(got.rgba,img.scaled_nearest(64,64).rgba);
+    let bad=Image{width:32,height:32,rgba:vec![255;32*32*4]};std::fs::write(&path,png_bytes(&bad)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
+    let transparent=Image{width:64,height:32,rgba:vec![0;64*32*4]};std::fs::write(&path,png_bytes(&transparent)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
+    println!("OCELOT_LOCAL_SHEET_OK exact_path=1 nearest_bytes=1 wrong_dimensions_refused=1 alpha_refused=1 missing_refused=1 synthetic_only=1");
+}
