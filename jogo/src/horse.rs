@@ -152,8 +152,18 @@ fn mix(mut n: u64) -> u64 {
     n = n.wrapping_mul(0x94d049bb133111eb);
     n ^ (n >> 31)
 }
+#[derive(Clone,Copy,Debug,PartialEq)]
+struct RideGeometry{half:f32,height:f32,seat:f32}
+const LEGACY_GEOMETRY:RideGeometry=RideGeometry{half:HALF,height:HEIGHT,seat:SEAT};
+const NATIVE_GEOMETRY:RideGeometry=RideGeometry{half:1.396484375_f32*0.5,height:1.6,seat:SEAT};
+impl RideGeometry{
+    fn seat_at(self,pos:Vec3)->Vec3{pos+Vec3::new(0.,self.seat,0.)}
+    fn blocked(self,w:&World,p:Vec3)->bool{vehicle::blocked(w,vehicle::body(p,self.half,self.height),true)||vehicle::blocked(w,vehicle::player_box(self.seat_at(p)),true)}
+    fn grounded(self,w:&World,p:Vec3)->bool{w.is_resident(p.block_pos())&&vehicle::blocked(w,vehicle::body(p-Vec3::new(0.,0.03,0.),self.half,self.height),false)}
+    fn exit(self,w:&World,p:Vec3)->Option<Vec3>{let s=self.seat;vehicle::dismount(w,self.seat_at(p),&[-s,0.5-s,1.-s,-0.5-s,-1.-s],|_|false)}
+}
 fn seat(pos: Vec3) -> Vec3 {
-    pos + Vec3::new(0., SEAT, 0.)
+    LEGACY_GEOMETRY.seat_at(pos)
 }
 fn blocked(world: &World, p: Vec3) -> bool {
     vehicle::blocked(world, vehicle::body(p, HALF, HEIGHT), true)
@@ -200,12 +210,22 @@ impl HorseFleet {
     pub fn ridden(&self) -> Option<HorseId> {
         self.ridden
     }
+    fn ride_geometry(&self,id:HorseId,native:bool)->RideGeometry{
+        #[cfg(feature="qa-equine-native-riding")]
+        if let Some(v)=self.equine_variants.get(&id){
+            use crate::equine_cargo::Species;
+            let s=v.species();
+            let seat=match s{Species::Donkey=>1.1125_f32,Species::Mule=>1.2125_f32,Species::Skeleton|Species::Zombie=>1.31875_f32};
+            return RideGeometry{half:s.width()*0.5,height:s.height(),seat}
+        }
+        let _=id;if native{NATIVE_GEOMETRY}else{LEGACY_GEOMETRY}
+    }
     pub fn rider_position(&self) -> Option<Vec3> {
         let id = self.ridden?;
         self.rows
             .iter()
             .find(|h| h.id == id && h.health > 0.)
-            .map(|h| seat(h.pos))
+            .map(|h| self.ride_geometry(id,false).seat_at(h.pos))
     }
     pub fn restore(&mut self, rows: &[HorseRecord]) -> bool {
         #[cfg(feature="qa-equine-cargo-fleet")] if !self.equine_variants.is_empty(){return false;}
@@ -438,7 +458,9 @@ impl HorseFleet {
         let Some(h) = self.rows.iter().find(|h| h.id == id && h.health > 0.) else {
             return false;
         };
-        if !vehicle::can_board(world, seat(h.pos), player, 4.) {
+        #[cfg(feature="qa-equine-native-riding")]
+        if !h.tamed&&self.equine_variants.get(&id).is_some_and(|v|matches!(v.species(),crate::equine_cargo::Species::Skeleton|crate::equine_cargo::Species::Zombie)){return false}
+        if !vehicle::can_board(world, self.ride_geometry(id,false).seat_at(h.pos), player, 4.) {
             return false;
         }
         self.ridden = Some(id);
@@ -471,7 +493,7 @@ impl HorseFleet {
     pub fn disembark(&mut self, world: &World) -> Option<Vec3> {
         let id = self.ridden?;
         let p = self.rows.iter().find(|h| h.id == id)?.pos;
-        let dest = exit(world, p)?;
+        let dest = self.ride_geometry(id,false).exit(world,p)?;
         self.detach();
         Some(dest)
     }
@@ -486,6 +508,7 @@ impl HorseFleet {
             return RidingEvent::None;
         };
         let dt = dt.min(0.1);
+        let geometry=self.ride_geometry(id,false);
         #[cfg(feature="qa-horse-motion-native")]
         let native=self.native_record(id).copied();
         let h = &mut self.rows[i];
@@ -499,7 +522,7 @@ impl HorseFleet {
                     h.tamed = true;
                     return RidingEvent::Tamed;
                 }
-                if let Some(p) = exit(world, h.pos) {
+                if let Some(p) = geometry.exit(world,h.pos) {
                     h.temper = h.temper.saturating_add(5).min(100);
                     self.detach();
                     return RidingEvent::Bucked(p);
@@ -531,7 +554,7 @@ impl HorseFleet {
             Vec3::ZERO
         };
         let speed = 4.8 + (mix(u64::from(id)) % 950) as f32 / 100.;
-        if grounded(world, h.pos) && controlled {
+        if geometry.grounded(world,h.pos) && controlled {
             if input.jump {
                 self.jump_charge = (self.jump_charge + dt).min(0.5);
             } else if self.jump_was_held {
@@ -549,14 +572,14 @@ impl HorseFleet {
         for _ in 0..steps {
             self.vy = (self.vy - GRAVITY * step).max(-32.);
             let vert = h.pos + Vec3::new(0., self.vy * step, 0.);
-            if blocked(world, vert) {
+            if geometry.blocked(world, vert) {
                 // Encontre o contato sem deixar o animal pairando
                 // uma fração de bloco acima do chão após a descida.
                 if (vert.y - h.pos.y).abs() > 0.015 {
                     let (mut lo, mut hi) = (0., 1.);
                     for _ in 0..6 {
                         let m = (lo + hi) * 0.5;
-                        if blocked(world, h.pos + (vert - h.pos) * m) {
+                        if geometry.blocked(world, h.pos + (vert - h.pos) * m) {
                             hi = m;
                         } else {
                             lo = m;
@@ -571,13 +594,13 @@ impl HorseFleet {
             for delta in [Vec3::new(wish.x, 0., 0.), Vec3::new(0., 0., wish.z)] {
                 let delta = delta * (speed * step);
                 let p = h.pos + delta;
-                if !blocked(world, p) {
+                if !geometry.blocked(world, p) {
                     h.pos = p;
-                } else if grounded(world, h.pos) {
+                } else if geometry.grounded(world,h.pos) {
                     let raised = h.pos + Vec3::new(0., 1., 0.);
-                    if !blocked(world, h.pos + Vec3::new(0., 0.5, 0.))
-                        && !blocked(world, raised)
-                        && !blocked(world, raised + delta)
+                    if !geometry.blocked(world, h.pos + Vec3::new(0., 0.5, 0.))
+                        && !geometry.blocked(world, raised)
+                        && !geometry.blocked(world, raised + delta)
                     {
                         h.pos = raised + delta;
                     }
@@ -739,4 +762,38 @@ impl HorseFleet{
     pub(crate) fn set_equine_stage_active(&mut self,on:bool){self.equine_stage=on;}
     pub(crate) fn equine_stage_active(&self)->bool{self.equine_stage}
     pub(crate) fn has_equine_variants(&self)->bool{!self.equine_variants.is_empty()}
+}
+
+#[cfg(all(test,feature="qa-equine-native-riding"))]
+#[test]
+fn equine_native_riding_attachment_and_clearance_real_fleet(){
+    use crate::{equine_cargo::Species,horse_breeding::{Archive,Attributes,Life,Phenotype,Record}};
+    let mut w=World::new(7);
+    for x in 5..=12{for z in 1..=30{
+        w.set_block_quiet(IVec3::new(x,210,z),crate::block::STONE);
+        for y in 211..=218{w.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+        w.set_block_quiet(IVec3::new(x,214,z),crate::block::STONE);
+    }}
+    let make=|kind:Option<Species>,tamed:bool,saddled:bool|{
+        let mut f=HorseFleet::new(7);let b=HorseRecord{id:1,pos:Vec3::new(8.5,211.,22.5),yaw:0.,temper:100,tamed,saddled,health:15.,armor:None};
+        assert!(f.restore(&[b]));assert!(f.restore_native(Some(Archive{records:vec![Record{id:1,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.5,movement_speed:0.17499999701976776}}],phase:0.})));
+        if let Some(k)=kind{f.bind_equine(1,k).unwrap();}f
+    };
+    let player=Vec3::new(8.5,211.,24.5);
+    let mut d=make(Some(Species::Donkey),true,true);
+    assert_eq!(d.ride_geometry(1,true).seat,1.1125);assert_eq!(d.ride_geometry(1,true).height,1.5);
+    assert!(d.board(&w,1,player));assert!((d.rider_position().unwrap().y-(211.+1.1125)).abs()<1e-5);
+    for _ in 0..20{d.tick(&w,RidingInput{forward:1.,..Default::default()},0.05);}
+    assert!(d.records()[0].pos.z<19.);assert_eq!(d.records()[0].pos.y,211.);
+    assert!(!d.ride_geometry(1,true).blocked(&w,d.records()[0].pos));
+    let mut h=make(None,true,true);assert_eq!(h.ride_geometry(1,true).seat,SEAT);assert!(!h.board(&w,1,player));
+    let mule=make(Some(Species::Mule),true,true);assert_eq!(mule.ride_geometry(1,true).seat,1.2125);
+    for sp in [Species::Skeleton,Species::Zombie]{
+        let mut f=make(Some(sp),false,false);assert_eq!(f.ride_geometry(1,true).seat,1.31875);assert!(!f.board(&w,1,player));
+        let mut f=make(Some(sp),true,true);
+        for x in 5..=12{for z in 1..=30{w.set_block_quiet(IVec3::new(x,214,z),crate::block::AIR);}}
+        assert!(f.board(&w,1,player));assert!((f.rider_position().unwrap().y-(211.+1.31875)).abs()<1e-5);
+        assert!(f.disembark(&w).is_some());assert!(f.ridden().is_none());
+    }
+    println!("EQUINE_RIDING_GEOMETRY_OK donkey_source_seat=1 mule_seat=1 undead_seat=1 low_ceiling_actual=1 native_motion=1 ordinary_rider_unchanged=1 wild_undead_refused=1");
 }

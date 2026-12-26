@@ -1,0 +1,46 @@
+name: Actual native equine mount, low passage, jump and cold
+on:
+  push:
+    branches: ['dot/qa-equine-ride-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-equine-ride-app'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native geometry and old motion assertions
+        shell: bash
+        run: |
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" equine_native_riding_attachment -- --nocapture
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" horse_native_motion_actual_mounted_traits -- --nocapture
+      - name: Actual App controls and cold native save
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_equine_ride_stage
+          exe=target/debug/jogo-voxel-david; gen=target/debug/examples/qa_equine_ride_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; gen="$gen.exe"; fi
+          "$gen" "$RUNNER_TEMP/equine-ride" | tee "$RUNNER_TEMP/equine-ride-gen.log"
+          grep -q EQUINE_RIDE_STAGE_OK "$RUNNER_TEMP/equine-ride-gen.log"
+          python ../qa-trabalho/integracao/equine_ride_stage_process.py "$exe" "$RUNNER_TEMP/equine-ride" | tee "$RUNNER_TEMP/equine-ride-open.log"
+          grep -q EQUINE_RIDE_APP_OK "$RUNNER_TEMP/equine-ride-open.log"
