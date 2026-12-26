@@ -247,3 +247,18 @@ for c,names in [(animal,["mobInteract","setInLove","canFallInLove","canMate","sp
         keep=lambda x:any(t in x.lower() for t in ["love","age","baby","breed","food","useplayer","distance","particle","offspring","cooldown","create","addfresh","xp","award","experience","trust"])
         print("OCELOT_BREED_SOURCE_FACT",c.rsplit(".",1)[-1],n,"numbers="+",".join(sorted(nums)),"branches="+",".join(branches),json.dumps({k:([x for x in v if keep(x)] if k!="keys" else v) for k,v in fact.items()},sort_keys=True))
 print("OCELOT_BREED_SOURCE_OK no_media=1")
+
+# Resolve growth calculation, child age and actual adjusted courtship
+# evaluation, plus trust initialization (not a cat owner field).
+for c,names in [(ageable,["getSpeedUpSecondsWhenFeeding","setBaby","ageUp"]),(breed,["canContinueToUse","tick","requiresUpdateEveryTick"]),(ocelot,["getBreedOffspring","defineSynchedData"]),(animal,["mobInteract","finalizeSpawnChildFromBreeding"])]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in names:continue
+        rs=exact(c,n,args,alias);facts=member_fact(rs,c);nums=[];arith=[]
+        for op,v in rs:
+            if op in ("bipush","sipush"):nums.append(v.strip())
+            if op.startswith("ldc"):
+                a=re.search(r"// (?:double|float|int|long) (-?[0-9.]+[dfl]?)$",v.strip())
+                if a:nums.append(a.group(1))
+            if op in ("idiv","imul","fmul","f2i","iadd","isub","ineg","iconst_0","iconst_1","ifge","ifgt","ifne","ifeq"):arith.append(op)
+        print("OCELOT_GROWTH_DETAIL_FACT",c.rsplit(".",1)[-1],n,args,"numbers="+",".join(nums),"arith="+",".join(arith),json.dumps(facts,sort_keys=True))
+print("OCELOT_GROWTH_DETAIL_SOURCE_OK no_media=1")
