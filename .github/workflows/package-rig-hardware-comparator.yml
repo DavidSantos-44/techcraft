@@ -43,12 +43,18 @@ jobs:
           if($LASTEXITCODE){throw 'Stage build'}
           & target/release/examples/astra_esqueleto.exe (Join-Path $root 'marfim')
           if($LASTEXITCODE){throw 'Marfim disposable stage'}
+          # The existing Marfim builder emits its separate combat arena as well.
+          # This isolated comparator only reads the gallery; remove the unused
+          # generated disposable arena under this freshly created package root.
+          $unused=Join-Path $root 'marfim/mundos/marfim-arena'
+          if(!(Test-Path -LiteralPath (Join-Path $unused 'mundo.dvxl'))){throw 'Expected unused Marfim arena missing'}
+          Remove-Item -LiteralPath $unused -Recurse -Force
           & target/release/examples/astra_zumbi.exe (Join-Path $root 'limo')
           if($LASTEXITCODE){throw 'Limo disposable stage'}
           Copy-Item qa/rig-hardware/Comparar-Rigs.cmd,qa/rig-hardware/Comparar-Rigs.ps1,qa/rig-hardware/LEIA-TESTE.txt $root
           [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
           $files=Get-ChildItem $root -Recurse -File
-          if(@($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 2 -or @($files|Where-Object {$_.Name -match '\.jar$|textures\.zip$|sons\.zip$|jogo\.log$'}).Count){throw 'Unexpected package files'}
+          if(@($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 2 -or @($files|Where-Object {$_.Name -match '\.jar$|textures\.zip$|sons\.zip$|jogo\.log$'}).Count){$files|Select-Object FullName|Format-Table|Out-String|Write-Output;throw 'Unexpected package files'}
           $hash=(Get-FileHash (Join-Path $root 'TechCraft-Rig-Perf.exe')).Hash.ToLowerInvariant()
           [ordered]@{source=$env:GITHUB_SHA;exe_sha256=$hash;worlds=2;hardware_required=$true;ci_hardware_result=$false}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'manifest.json')
           Write-Output 'RIG_HARDWARE_PACKAGE_STAGE_OK tests=2 worlds=2 hardware_unmeasured=1'
