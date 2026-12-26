@@ -187,6 +187,7 @@ qa-creeper-ignite-app = ["qa-creeper-ignite-held","qa-creeper-scheduler-native",
 qa-creeper-game-effect-geometry = []
 qa-creeper-game-block-effect = ["qa-creeper-game-effect-geometry","qa-creeper-finalize-native"]
 qa-creeper-game-block-commit = ["qa-creeper-game-block-effect"]
+qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

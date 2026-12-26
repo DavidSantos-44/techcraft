@@ -1,0 +1,49 @@
+name: Creeper audited material resistance and simple commits
+on:
+  push:
+    branches: ['dot/qa-creeper-materials']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  cells:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: main-game-effect
+      - name: Independent Java fixture, actual voxel cell plan, refusal
+        run: |
+          java ../qa-trabalho/reference/CreeperVoxelGameReference.java | tee "$RUNNER_TEMP/java-game.log"
+          grep -q 'power=3 draws=1352 cells=562 sha=31662fce8e9d443303c258bd33c930935ebf2122c0fa90fe14334e0348cf67e2' "$RUNNER_TEMP/java-game.log"
+          grep -q 'power=6 draws=1352 cells=3003 sha=1fdb2c16438b2fba3f6ca5a9eaa9e9df597e31f873ff6c227a35751c6cdff209' "$RUNNER_TEMP/java-game.log"
+          cargo test --locked --features main-consolidada,qa-creeper-materials --lib creeper_game_block -- --nocapture | tee "$RUNNER_TEMP/game-block.log"
+          grep -q 'CREEPER_GAME_BLOCK_EFFECT_REFERENCE_OK power=Ordinary' "$RUNNER_TEMP/game-block.log"
+          grep -q 'CREEPER_GAME_BLOCK_EFFECT_REFERENCE_OK power=Charged' "$RUNNER_TEMP/game-block.log"
+          grep -q CREEPER_GAME_BLOCK_EFFECT_WORLD_OK "$RUNNER_TEMP/game-block.log"
+          grep -q CREEPER_GAME_BLOCK_COMMIT_OK "$RUNNER_TEMP/game-block.log"
+          cargo test --locked --features main-consolidada,qa-creeper-materials --lib creeper_materials -- --nocapture | tee "$RUNNER_TEMP/materials.log"
+          grep -q CREEPER_MATERIALS_OK "$RUNNER_TEMP/materials.log"
+          cargo check --locked --features main-consolidada,qa-creeper-materials --bin jogo-voxel-david

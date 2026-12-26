@@ -70,7 +70,12 @@ pub(crate) fn actual_cell(world:&World,p:IVec3)->Cell{
         block::OBSIDIAN=>Some(1200.),
         block::BEDROCK=>Some(3_600_000.),
         _ if block::is_fluid(id)=>Some(100.),
-        _=>return Cell::Unknown,
+        _=>{
+            #[cfg(feature="qa-creeper-materials")]
+            {match crate::creeper_materials::known(id){Some(m)=>Some(m.resistance),None=>return Cell::Unknown}}
+            #[cfg(not(feature="qa-creeper-materials"))]
+            {return Cell::Unknown;}
+        },
     };
     Cell::Known{block:id,resistance}
 }

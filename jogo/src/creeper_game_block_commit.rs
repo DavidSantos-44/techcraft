@@ -8,6 +8,8 @@ pub(crate) enum TerrainRule{Keep,Change}
 pub(crate) struct Receipt{pub changed:Vec<IVec3>,pub destroyed:Vec<(IVec3,BlockId)>}
 fn key(p:IVec3)->(i32,i32,i32){(p.x,p.y,p.z)}
 fn destructible(id:BlockId)->bool{
+    #[cfg(feature="qa-creeper-materials")]
+    if let Some(m)=crate::creeper_materials::known(id){return m.simple_commit;}
     matches!(id,block::STONE|block::COBBLESTONE|block::DEEPSLATE|block::STONE_SLAB_BOTTOM|block::STONE_SLAB_TOP|block::STONE_SLAB_DOUBLE
         |block::DIRT|block::SAND|block::GRASS|block::GRAVEL|block::GLASS|block::PLANKS)
 }
