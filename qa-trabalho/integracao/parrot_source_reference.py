@@ -424,3 +424,45 @@ for n,args,_ in methods[player]:
     if any(facts[k] for k in ("setPos","moveTo")):hit+=1
 assert hit>0
 print("PARROT_RELEASE_LAMBDA_SOURCE_OK actual_placement_identified=1 no_media=1")
+
+# Factual category mapping for real runtime bodies. Use field ownership,
+# not the order of the other entity builders.
+etype="net.minecraft.world.entity.EntityType"
+fieldnames={o:n for _,n,o in fields[etype]}
+catfields={o:n for _,n,o in fields[category]}
+owner=classes[category].replace(".","/")
+entowner=classes[etype].replace(".","/")
+known={}
+category_seen=None
+for line in dump(etype,"-c").splitlines():
+    x=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not x:continue
+    op,t=x.groups()
+    if op=="getstatic":
+        f=re.search(r"// Field "+re.escape(owner)+r"\.([\w$]+):",t)
+        if f:category_seen=catfields.get(f.group(1))
+    if op=="putstatic":
+        f=re.search(r"// Field (?:"+re.escape(entowner)+r"\.)?([\w$]+):",t)
+        if f and f.group(1) in fieldnames:
+            if category_seen:known[fieldnames[f.group(1)]]=category_seen
+            category_seen=None
+print("PARROT_CREATURE_CATEGORY_MEMBERS_FACT",",".join(sorted(n for n,c in known.items() if c=="CREATURE")))
+assert known.get("PARROT")=="CREATURE" and known.get("COW")=="CREATURE" and known.get("ZOMBIE")=="MONSTER"
+for n,args,_ in methods[spawner]:
+    if n not in ("createState","getRandomPosWithin","isRightDistanceToPlayerAndSpawnPoint","isValidPositionForMob"):
+        continue
+    rs=exact(spawner,n,lambda a:a==args)
+    facts={}
+    for c,k,a in [("net.minecraft.world.entity.Mob","isPersistenceRequired",""),("net.minecraft.world.entity.Mob","requiresCustomPersistence",""),("net.minecraft.world.entity.Entity","distanceToSqr","double,double,double"),("net.minecraft.world.level.chunk.ChunkAccess","getHeight","net.minecraft.world.level.levelgen.Heightmap$Types,int,int")]:
+        facts[k]=bool(actual_call(rs,[c,entity,player,living],k,a))
+    nums=[]
+    for op,t in rs:
+        if op in ("bipush","sipush"):nums.append(t.strip())
+        if op.startswith("ldc"):
+            x=re.search(r"// (?:int|double|float|long) (-?[0-9.]+[dfl]?)$",t.strip())
+            if x:nums.append(x.group(1))
+    heightmap="net.minecraft.world.level.levelgen.Heightmap$Types"
+    facts["world_surface"]=field(rs,heightmap,"WORLD_SURFACE")
+    facts["motion_blocking"]=field(rs,heightmap,"MOTION_BLOCKING")
+    print("PARROT_NATURAL_METHOD_FACT",n,json.dumps(facts,sort_keys=True),"constants="+",".join(nums))
+print("PARROT_CREATURE_CENSUS_SOURCE_OK category_mapping=1 no_media=1")
