@@ -314,7 +314,16 @@ pub(crate) mod spawn_site{
             w.registry.get(id).solid||block::fluid_info(id).is_some()
         })
     }
-    pub fn site(w:&World,at:IVec3,sky_darken:u8,mut active:impl FnMut(IVec3)->bool)->Option<Vec3>{
+    pub fn site(w:&World,at:IVec3,sky_darken:u8,active:impl FnMut(IVec3)->bool)->Option<Vec3>{
+        site_inner(w,at,sky_darken,true,active)
+    }
+    // Source NaturalSpawner samples WORLD_SURFACE starting height then
+    // walks the group at that Y. Placement itself is not a top equality.
+    #[cfg(feature="qa-parrot-natural-scheduler")]
+    pub fn natural_site(w:&World,at:IVec3,sky_darken:u8,active:impl FnMut(IVec3)->bool)->Option<Vec3>{
+        site_inner(w,at,sky_darken,false,active)
+    }
+    fn site_inner(w:&World,at:IVec3,sky_darken:u8,require_motion_top:bool,mut active:impl FnMut(IVec3)->bool)->Option<Vec3>{
         if w.dimension!=Dimension::Overworld||sky_darken>15||at.y<=0||at.y>=WORLD_HEIGHT-1
             ||biome::biome_at(w.seed,at.x,at.z)!=Biome::Jungle{return None;}
         let below=at+IVec3::new(0,-1,0);
@@ -323,7 +332,7 @@ pub(crate) mod spawn_site{
         // The tag alone includes air. The source placement is ON_GROUND,
         // so an air tag cannot substitute for actual supporting geometry.
         if !tagged_support(id)||!w.is_solid(below)||w.get_block(at)!=block::AIR{return None;}
-        if motion_top(w,at)?!=at.y-1{return None;}
+        if require_motion_top&&motion_top(w,at)?!=at.y-1{return None;}
         let(sky,block)=w.get_light(at);let raw=sky.saturating_sub(sky_darken).max(block);
         if raw<=8{return None;}
         let pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);

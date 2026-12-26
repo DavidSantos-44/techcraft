@@ -74,6 +74,20 @@ impl Permit<'_>{
         let mob={let mut mob=mob;mob.positive_ordinary_spawn();mob};
         mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
     }
+    #[cfg(feature="qa-parrot-natural-scheduler")]
+    pub(crate) fn try_parrot(&mut self,world:&World,mobs:&mut Vec<Mob>,at:crate::math::IVec3,sky:u8,id:u64,pick:u32,
+        origin:crate::armadillo_natural::SharedOrigin,extra:&[crate::math::Aabb],mut bounded:impl FnMut(u32)->Option<u32>)->bool{
+        use crate::{parrot_contract::{Habitat,spawn_site},vehicle};
+        if self.left==0||!Habitat::Jungle.selected(pick)||mobs.iter().any(|m|m.id==id)||!self.budget.eligible.contains(ChunkPos::from_world(at.x,at.z))
+            ||!origin.admits(at,|p|self.budget.eligible.contains(p)){return false;}
+        let Some(pos)=spawn_site::natural_site(world,at,sky,|p|self.budget.eligible.contains(ChunkPos::from_world(p.x,p.z)))else{return false;};
+        let body=vehicle::body(pos,0.25,0.9);
+        if mobs.iter().any(|m|m.health>0.&&body.intersects(m.aabb()))||extra.iter().any(|b|body.intersects(*b)){return false;}
+        let Some(mob)=Mob::new_selected_parrot(pos,id,|n|bounded(n))else{return false;};
+        let Some(global)=self.budget.global.checked_add(1)else{return false;};
+        let Some(local)=self.budget.local.checked_add(1)else{return false;};
+        mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;true
+    }
     /// Category admission reuses the existing cap witness. This is an
     /// explicitly supplied creature census, not an assertion that every
     /// production entity carrier has been classified.

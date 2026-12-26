@@ -435,3 +435,5 @@ pub mod slime_population;
 #[cfg(feature="qa-parrot-archive")] pub(crate) mod parrot_archive;
 
 #[cfg(feature="qa-parrot-native-shoulders")] pub(crate) mod parrot_shoulders;
+
+#[cfg(feature="qa-parrot-natural-scheduler")] pub(crate) mod parrot_natural;
