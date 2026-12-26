@@ -104,4 +104,33 @@ ops=[op for op,_ in r]
 assert any(op=="bipush" and d.strip()=="8" for op,d in r)
 assert "iconst_0" in ops and any(op in ("if_icmple","if_icmpgt") for op in ops)
 print("ARMADILLO_BRIGHTNESS_SOURCE raw_boundary=8 strict_greater=1 sky_darken_arg=0")
+# Verify the actual timer admission, decrement, item emission/reset,
+# and save key. Obfuscated inherited method aliases are disambiguated
+# by the declaring family and no-argument signature.
+r=method(arm,"customServerAiStep","","void")
+ops=[op for op,_ in r]
+def aliases(name,owners):
+    return {obf for owner in owners for args,obf in rows.get((owner,name),[]) if args==""}
+entity="net.minecraft.world.entity.Entity"
+living="net.minecraft.world.entity.LivingEntity"
+ageable="net.minecraft.world.entity.AgeableMob"
+family=[entity,living,ageable,animal,arm]
+alive=aliases("isAlive",family);baby=aliases("isBaby",family)
+assert alive and baby
+def has_call(before,aliases):
+    return any(op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(name)+r":\(\)Z",d) for name in aliases) for op,d in r[:before])
+# countdown field access and subtraction, then strict-positive branch.
+decrement=next(i for i in range(len(ops)-1) if ops[i:i+2]==["iconst_1","isub"])
+assert has_call(decrement,alive) and has_call(decrement,baby)
+assert any(op=="ifgt" for op in ops[decrement:decrement+6])
+reset=next(obf for args,obf in rows[(arm,"pickNextScuteDropTime")] if args=="")
+assert any(i>decrement and op.startswith("invoke") and re.search(r"(?:\.|Method\s+)"+re.escape(reset)+r":\(\)I",d) for i,(op,d) in enumerate(r))
+# Item and sound fields already identified by the factual reference.
+assert any(op=="getstatic" and "L"+classes["net.minecraft.world.item.Item"]+";" in d for op,d in r[decrement:])
+save_key="scute_time"
+for method_name in ("addAdditionalSaveData","readAdditionalSaveData"):
+    args=next(a for a,_ in rows[(arm,method_name)])
+    saved=method(arm,method_name,args,"void")
+    assert any(op.startswith("ldc") and save_key in d for op,d in saved)
+print("ARMADILLO_SCUTE_TIMER_SOURCE alive_guard=1 adult_guard=1 decrement=1 strict_positive_skip=1 item=1 reset=1 persisted_int_key=scute_time")
 print("ARMADILLO_PRECISE_SOURCE_OK rows=6 interval=6000 brightness=1 audio=0")
