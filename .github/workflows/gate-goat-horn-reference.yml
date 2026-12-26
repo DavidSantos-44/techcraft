@@ -36,3 +36,5 @@ jobs:
           grep -q GOAT_HORN_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q GOAT_HORN_GEOMETRY_AUDIT_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q GOAT_RAM_VECTOR_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q GOAT_INSTRUMENT_TAG_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q GOAT_INSTRUMENT_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"

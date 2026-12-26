@@ -397,3 +397,28 @@ assert len(tag_hits)==2 and tag_hits[0]>add[0] and tag_hits[1]>above[0]
 left=exact_call(drop,"hasLeftHorn","","()Z",[goat]);right=exact_call(drop,"hasRightHorn","","()Z",[goat])
 assert left and right
 print("GOAT_RAM_VECTOR_SOURCE_OK horizontal_mask_101=1 unit_direction=1 position_plus_direction=1 candidate_and_above=1 exact_tag_queries2=1 horn_presence_checks=1 audio=0")
+
+# Instrument selection facts are identifier/category only. Never
+# retrieve, generate or print audio from a Minecraft installation.
+with zipfile.ZipFile(inner) as z:
+    def instrument_tag(name):
+        # Registry tag path is version-specific; fail if absent.
+        values=json.loads(z.read(f"data/minecraft/tags/instrument/{name}.json"))["values"]
+        assert all(isinstance(x,str) and x.startswith("minecraft:") for x in values)
+        return [v.removeprefix("minecraft:") for v in values]
+    regular=instrument_tag("regular_goat_horns")
+    screaming=instrument_tag("screaming_goat_horns")
+    assert len(regular)==len(screaming)==4 and not set(regular)&set(screaming)
+    print("GOAT_INSTRUMENT_TAG_OK regular="+",".join(regular)+" screaming="+",".join(screaming)+" audio=0")
+item_stack="net.minecraft.world.item.ItemStack"
+create=method(goat,"createHorn","",classes[item_stack])
+random_src="net.minecraft.util.RandomSource"
+uuid_owners=["java.util.UUID"]
+# Identify literal JDK call and exact semantic tag choice. No code is emitted.
+uuid_bits=[i for i,(op,t) in enumerate(create) if op.startswith("invoke") and "java/util/UUID.getLeastSignificantBits:()J" in t]
+assert len(uuid_bits)==1
+scream=exact_call(create,"isScreamingGoat","","()Z",[goat])
+assert scream
+c,n,b=facts_for(create)
+print("GOAT_INSTRUMENT_SELECTION_FACT stable_uuid_low_bits=1 screaming_branch=1 calls="+c+" numeric="+n+" branch_classes="+b)
+print("GOAT_INSTRUMENT_SOURCE_OK audio=0")
