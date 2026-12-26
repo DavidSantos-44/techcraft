@@ -152,6 +152,85 @@ impl crate::mobs::Mob{
         self.trap_equipment.as_mut()?.sunlight(source_sun,draw)
     }
 }
+
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct GearRecord{pub owner:u64,bow_dur:u16,bow_levels:Levels,helmet_dur:Option<u16>,helmet_levels:Levels}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+impl GearRecord{
+    fn valid(self)->bool{
+        self.owner>0&&self.owner&1==1&&self.owner<=u64::MAX>>1&&(1..=384).contains(&self.bow_dur)&&self.bow_levels.valid(Gear::Bow)
+            &&match self.helmet_dur{Some(d)=>(1..=165).contains(&d)&&self.helmet_levels.valid(Gear::IronHelmet),
+                None=>self.helmet_levels==Levels::default()}
+    }
+    fn native(self,items:&ItemRegistry)->Option<NativeGear>{
+        if !self.valid(){return None}
+        let mut bow=ItemStack::new(items,ITEM_BOW,1);bow.durability=Some(self.bow_dur);
+        let helmet=self.helmet_dur.map(|d|{let mut h=ItemStack::new(items,ITEM_IRON_HELMET,1);h.durability=Some(d);h});
+        Some(NativeGear{bow,bow_levels:self.bow_levels,helmet,helmet_levels:self.helmet_levels})
+    }
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+impl NativeGear{
+    fn record(&self,owner:u64,items:&ItemRegistry)->Option<GearRecord>{
+        let r=GearRecord{owner,bow_dur:self.bow.durability?,bow_levels:self.bow_levels,helmet_dur:self.helmet.map(|h|h.durability).flatten(),helmet_levels:self.helmet_levels};
+        // Every real ItemStack field must round-trip, not just the
+        // item id or its typed enchantment data.
+        (r.native(items).as_ref()==Some(self)).then_some(r)
+    }
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn gear_records(mobs:&[crate::mobs::Mob],items:&ItemRegistry)->Option<Vec<GearRecord>>{
+    let mut rows=Vec::new();let mut seen=std::collections::HashSet::new();
+    for m in mobs{
+        if !seen.insert(m.id){return None;}
+        if let Some(g)=&m.trap_equipment{
+            if !m.trap_rider||m.kind!=crate::mobs::MobKind::Skeleton||m.health<=0.{return None;}
+            rows.push(g.record(m.id,items)?);
+        }
+    }
+    rows.sort_unstable_by_key(|r|r.owner);(rows.len()<=256).then_some(rows)
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn restore_gear_records(mobs:&mut [crate::mobs::Mob],rows:&[GearRecord],items:&ItemRegistry)->bool{
+    if rows.len()>256||rows.windows(2).any(|p|p[0].owner>=p[1].owner)||mobs.iter().any(|m|m.trap_equipment.is_some()){return false;}
+    let mut staged=Vec::with_capacity(rows.len());
+    for r in rows{
+        let Some(i)=mobs.iter().position(|m|m.id==r.owner&&m.trap_rider&&m.kind==crate::mobs::MobKind::Skeleton&&m.health>0.)else{return false;};
+        if mobs.iter().filter(|m|m.id==r.owner).count()!=1{return false;}
+        let Some(gear)=r.native(items)else{return false};staged.push((i,gear));
+    }
+    for(i,g)in staged{mobs[i].trap_equipment=Some(g);}true
+}
+/// Selected standalone owner codec; not yet a world-save version.
+/// Four known base item identities are not inferred from an arbitrary
+/// legacy item, and a detached living rider retains the same owner id.
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn encode_gear_records(rows:&[GearRecord])->Option<Vec<u8>>{
+    if rows.len()>256||rows.windows(2).any(|p|p[0].owner>=p[1].owner)||rows.iter().any(|r|!r.valid()){return None;}
+    let mut out=Vec::with_capacity(6+35*rows.len());out.extend(b"SGO1");out.extend((rows.len()as u16).to_le_bytes());
+    for r in rows{
+        out.extend(r.owner.to_le_bytes());out.extend(r.bow_dur.to_le_bytes());out.extend(r.bow_levels.bytes());
+        out.push(u8::from(r.helmet_dur.is_some()));out.extend(r.helmet_dur.unwrap_or(0).to_le_bytes());out.extend(r.helmet_levels.bytes());
+    }
+    Some(out)
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn decode_gear_records(bytes:&[u8])->Option<Vec<GearRecord>>{
+    if bytes.get(..4)!=Some(&b"SGO1"[..]){return None}
+    let n=u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?)as usize;if n>256||bytes.len()!=6+35*n{return None}
+    let mut out=Vec::with_capacity(n);
+    for row in bytes[6..].chunks_exact(35){
+        let owner=u64::from_le_bytes(row[..8].try_into().ok()?);
+        let bow_dur=u16::from_le_bytes(row[8..10].try_into().ok()?);
+        let bow_levels=Levels::from_bytes(Gear::Bow,row[10..21].try_into().ok()?)?;
+        let d=u16::from_le_bytes(row[22..24].try_into().ok()?);
+        let helmet_dur=match row[21]{0 if d==0=>None,1 if d>0=>Some(d),_=>return None};
+        let helmet_levels=Levels::from_bytes(Gear::IronHelmet,row[24..35].try_into().ok()?)?;
+        out.push(GearRecord{owner,bow_dur,bow_levels,helmet_dur,helmet_levels});
+    }
+    (encode_gear_records(&out)?.as_slice()==bytes).then_some(out)
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -217,6 +296,31 @@ mod tests{
         assert!(mobs[0].trap_equipment.as_ref().unwrap().helmet().is_none());
         assert_eq!(mobs[0].selected_trap_helmet_tick(true,&mut none),Some(HelmetTick::Absent));
         println!("SKELETON_TRAP_NATIVE_GEAR_OK four_real_skeletons=1 actual_bow_helmet=1 full_levels=1 debit_once=1 sunlight_0_1=1 breaks_exact165=1 old_archive_refuses=1");
+    }
+
+    #[cfg(feature="qa-skeleton-trap-gear-native")]
+    #[test]fn skeleton_trap_equipment_native_owner_record_cold_and_malformed(){
+        use crate::{horse::HorseFleet,world::World,math::{Vec3,IVec3},horse_breeding::{Record,Life,Phenotype,Attributes},slime_spawn::SchedulerRandom};
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..14{for z in 5..14{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let reg=ItemRegistry::new();let mut f=HorseFleet::new(11);
+        let rec=Record{id:81,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.6,movement_speed:0.20000000298023224}};
+        f.arm_selected_skeleton_trap(81,p,rec,0).unwrap();let mut mobs=Vec::new();let receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5).unwrap();
+        let base=f.skeleton_trap_archive(&[],&mobs,&reg).unwrap();
+        let mut r=SchedulerRandom::direct_reference_seed(73);
+        assert!(equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut r));
+        let mut one=Script::new(&[(2,1)],&[]);assert_eq!(mobs[0].selected_trap_helmet_tick(true,&mut one),Some(HelmetTick::Protected));
+        let rows=gear_records(&mobs,&reg).unwrap();let bytes=encode_gear_records(&rows).unwrap();
+        assert_eq!(bytes.len(),146);assert_eq!(decode_gear_records(&bytes),Some(rows.clone()));
+        let mut cold=HorseFleet::new(11);assert!(cold.restore(f.records()));assert!(cold.restore_native(f.native_archive()));assert!(cold.restore_equine_archive(&f.equine_archive(&reg).unwrap(),&reg));
+        let mut bodies=Vec::new();assert!(cold.restore_skeleton_trap_archive(&mut bodies,&base,&reg).is_some());
+        assert!(restore_gear_records(&mut bodies,&rows,&reg));assert_eq!(gear_records(&bodies,&reg),Some(rows.clone()));assert!(!restore_gear_records(&mut bodies,&rows,&reg));
+        assert_eq!(bodies[0].trap_equipment.as_ref().unwrap().helmet().unwrap().0.durability,Some(164));
+        for (i,v) in [(6,0),(6+9,255),(6+10,1),(6+21,2),(6+35,1)]{
+            let mut bad=bytes.clone();bad[i]=v;assert!(decode_gear_records(&bad).is_none(),"malformed byte {i}");
+        }
+        assert!(decode_gear_records(&bytes[..bytes.len()-1]).is_none());
+        println!("SKELETON_TRAP_GEAR_OWNER_CODEC_OK four_native_owners=1 exact_typed_levels=1 worn_helmet=1 cold_attach=1 no_duplicate=1 malformed=6");
     }
 
 }

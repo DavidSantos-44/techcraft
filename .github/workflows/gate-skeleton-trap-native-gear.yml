@@ -1,7 +1,7 @@
-name: Selected actual native skeleton gear ownership and helmet durability
+name: Selected native skeletal gear owner codec and actual cold attachment
 on:
   push:
-    branches: ['dot/qa-skeleton-trap-native-gear']
+    branches: ['dot/qa-skeleton-trap-gear-owner']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,3 +33,4 @@ jobs:
           grep -q SKELETON_TRAP_EQUIPMENT_PROVIDER_OK "$RUNNER_TEMP/gear.log"
           grep -q SKELETON_TRAP_EQUIPMENT_MATRIX_OK "$RUNNER_TEMP/gear.log"
           grep -q SKELETON_TRAP_NATIVE_GEAR_OK "$RUNNER_TEMP/gear.log"
+          grep -q SKELETON_TRAP_GEAR_OWNER_CODEC_OK "$RUNNER_TEMP/gear.log"
