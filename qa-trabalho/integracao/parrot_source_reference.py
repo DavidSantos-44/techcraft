@@ -562,3 +562,22 @@ for c in [parrot,player,level,"net.minecraft.world.level.block.entity.JukeboxBlo
                 names.update(owner.rsplit(".",1)[-1]+"."+k for k,_,o in methods.get(owner,[]) if o==a.group(2))
         print("PARROT_PARTY_EVENT_FACT",c.rsplit(".",1)[-1],n,",".join(sorted(v for v in names if any(k in v.lower() for k in ["record","song","play","stop","entit","event","box","particle","nearby"]))))
 print("PARROT_PARTY_EVENT_SOURCE_OK no_audio=1 no_media=1")
+
+# Resolve specific mapped geometry calls for candidate validation. Emit facts only.
+for c,n,args in [(parrot+"$ParrotWanderGoal","getTreePos",""),(parrot+"$ParrotWanderGoal","getPosition",""),("net.minecraft.world.entity.ai.goal.RandomStrollGoal","canUse",""),("net.minecraft.world.entity.ai.goal.Goal","adjustedTickDelay","int")]:
+    if not any(m==n and a==args for m,a,_ in methods.get(c,[])):continue
+    rs=exact(c,n,lambda a:a==args)
+    facts=set();numbers=set()
+    for op,v in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(.+)$",v)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                for x in [owner,"net.minecraft.core.BlockPos","net.minecraft.core.Vec3i","net.minecraft.world.entity.Mob","net.minecraft.world.entity.Entity","net.minecraft.world.level.Level","net.minecraft.world.entity.ai.goal.Goal"]:
+                    facts.update(x.rsplit(".",1)[-1]+"."+k for k,args,o in methods.get(x,[]) if o==a.group(2) and a.group(3).startswith("("+ "".join(desc(t) for t in args.split(",") if t)+")"))
+        if op in ("bipush","sipush","dconst_0","dconst_1","iconst_0","iconst_1","iconst_2","iconst_3","iconst_4","iconst_5"):numbers.add(op+":"+v.strip())
+        if op.startswith("ldc"):
+            a=re.search(r"// (?:double|float|int) (-?[0-9.]+[dfl]?)$",v.strip())
+            if a:numbers.add(a.group(1))
+    print("PARROT_PERCH_DETAIL_FACT",c.rsplit(".",1)[-1],n,"constants="+",".join(sorted(numbers)),"calls="+",".join(sorted(facts)))
+print("PARROT_PERCH_DETAIL_SOURCE_OK media=0")
