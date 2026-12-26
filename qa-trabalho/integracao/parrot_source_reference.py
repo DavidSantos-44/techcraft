@@ -475,3 +475,35 @@ for c in ["net.minecraft.world.entity.TamableAnimal","net.minecraft.world.entity
         facts={k:bool(actual_call(rs,[c,tameable,entity,living,"net.minecraft.world.entity.Mob","net.minecraft.world.entity.animal.horse.AbstractHorse"],k,"")) for k in ["isTame","requiresCustomPersistence","isPersistenceRequired","isPassenger","isVehicle","isLeashed"]}
         print("PARROT_CREATURE_PERSISTENCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(facts,sort_keys=True),"const_false="+str(len(rs)==2 and rs[0][0]=="iconst_0"),"const_true="+str(len(rs)==2 and rs[0][0]=="iconst_1"))
 print("PARROT_CREATURE_PERSISTENCE_SOURCE_OK no_media=1")
+
+# Exact factual ambient behavior: registered goal types, wild perch
+# selection and source record-distance condition. No sound data read.
+goals=exact(parrot,"registerGoals")
+names=[]
+for op,t in goals:
+    if op=="new":
+        a=re.search(r"// class ([\w/$]+)",t)
+        if a and a.group(1) in rev:names.append(rev[a.group(1)].rsplit(".",1)[-1])
+print("PARROT_REGISTERED_GOAL_FACT",",".join(names))
+assert any("ParrotWanderGoal" in n for n in names)
+for cls in [parrot+"$ParrotWanderGoal","net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal","net.minecraft.world.entity.ai.goal.RandomStrollGoal"]:
+    if cls not in classes:continue
+    for n,args,_ in methods.get(cls,[]):
+        if n not in ("getPosition","getTreePos","canUse","canContinueToUse","trigger","start","setInterval"):continue
+        rs=exact(cls,n,lambda a:a==args)
+        facts=set();nums=set()
+        for op,t in rs:
+            if op.startswith("invoke"):
+                a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+                if a:
+                    owner=rev.get(a.group(1),cls) if a.group(1) else cls
+                    facts.update(owner.rsplit(".",1)[-1]+"."+k for k,_,o in methods.get(owner,[]) if o==a.group(2))
+            if op in ("bipush","sipush"):nums.add(t.strip())
+            if op.startswith("ldc"):
+                a=re.search(r"// (?:float|double|int|long) (-?[0-9.]+[dfl]?)$",t.strip())
+                if a:nums.add(a.group(1))
+        keep=lambda v:any(z in v.lower() for z in ("water","fly","stroll","random","getpos","tree","leav","log","isair","navigation","canmove","vehicle","passenger","nextint","nextfloat","land","hover","position","walk"))
+        print("PARROT_WILD_GOAL_FACT",cls.rsplit(".",1)[-1],n,"nums="+",".join(sorted(nums)),"calls="+",".join(sorted(v for v in facts if keep(v))))
+step=exact(parrot,"aiStep")
+print("PARROT_PARTY_DISTANCE_FACT", "distance3.46="+str(any(re.search(r"// double 3\.46d$",v.strip()) for op,v in step)), "jukebox_field="+str(field(step,parrot,"jukebox")))
+print("PARROT_WILD_GOAL_SOURCE_OK no_audio=1 no_media=1")
