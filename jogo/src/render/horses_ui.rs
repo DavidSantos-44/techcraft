@@ -235,7 +235,11 @@ impl App {
                 let d=(self.player.pos-h.pos).length();
                 if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
                 if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
-                frame.add(i,h,d,_time,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)),gallery);
+                #[cfg(feature="qa-horse-body-native")]
+                let native=self.horses.native_visual(h.id);
+                #[cfg(not(feature="qa-horse-body-native"))]
+                let native=None;
+                frame.add_with_native(i,h,d,_time,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)),gallery,native);
             }
             return;
         }
@@ -244,11 +248,24 @@ impl App {
             let delta = horse.pos-self.player.pos;
             if delta.dot(delta) > 4096.0 || !self.world.is_resident(horse.pos.block_pos()) { continue; }
             let (stride,stride_amount) = self.horses.visual_stride(horse.id);
-            let pose = HorseDrawPose {
+            #[allow(unused_mut)] let mut pose = HorseDrawPose {
                 pos: horse.pos, yaw: horse.yaw, stride, stride_amount,
                 coat: (horse.id%7) as u8, markings: ((horse.id>>12)%5) as u8, saddled: horse.saddled, armor: horse.armor,
             };
+            #[cfg(feature="qa-horse-body-native")]
+            let native=self.horses.native_visual(horse.id);
+            #[cfg(feature="qa-horse-body-native")]
+            if let Some((_,coat,marks))=native {pose.coat=[0,1,2,3,6,5,4][usize::from(coat)];pose.markings=marks;}
+            #[cfg(feature="qa-horse-body-native")]
+            let start=out.len();
             draw_horse(out,pose,self.light_at(horse.pos+Vec3::new(0.0,1.1,0.0)));
+            #[cfg(feature="qa-horse-body-native")]
+            if let Some((scale,_,_))=native{
+                for v in &mut out[start..]{
+                    let p=Vec3::new(v.position[0],v.position[1],v.position[2]);
+                    let q=horse.pos+(p-horse.pos)*scale;v.position=[q.x,q.y,q.z];
+                }
+            }
         }
     }
 }

@@ -60,6 +60,14 @@ fn dye(id:u32)->vec3f{
  case 4u:{skinColor=0xdfa94eu;hair=0xf0e2c0u;muzzle=0xc98f3au;}
  case 5u:{skinColor=0x8a4a22u;hair=0xe8e2d4u;muzzle=0x6e3a18u;}
  case 6u:{skinColor=0x7c421eu;hair=0x1d1712u;muzzle=0x4a2a14u;}
+ // Native phenotype ordinal (white, creamy, chestnut, brown, black, gray, dark brown).
+ case 8u:{skinColor=0xe8e4dau;hair=0xf2eee4u;muzzle=0xd8cfc2u;}
+ case 9u:{skinColor=0xdfbe85u;hair=0xf1dfbeu;muzzle=0xb59467u;}
+ case 10u:{skinColor=0xa45e35u;hair=0x774426u;muzzle=0x7c4426u;}
+ case 11u:{skinColor=0x80502eu;hair=0x2c2017u;muzzle=0x5b3625u;}
+ case 12u:{skinColor=0x2b2b30u;hair=0x17171bu;muzzle=0x1d1d21u;}
+ case 13u:{skinColor=0x9aa0a4u;hair=0x555960u;muzzle=0x7e858bu;}
+ case 14u:{skinColor=0x4a3024u;hair=0x201814u;muzzle=0x37251cu;}
  default:{}
  }
  let p=floor(s.local*32.)/32.;
@@ -90,7 +98,15 @@ fn dye(id:u32)->vec3f{
  }}
  default:{}
  }
- if ((marks&1u)!=0u&&(s.mat&64u)!=0u)||((marks&2u)!=0u&&(s.mat&16u)!=0u)||((marks&4u)!=0u&&(s.mat&32u)!=0u){c=0xf9f6efu;}
+ if marks<8u {
+  if ((marks&1u)!=0u&&(s.mat&64u)!=0u)||((marks&2u)!=0u&&(s.mat&16u)!=0u)||((marks&4u)!=0u&&(s.mat&32u)!=0u){c=0xf9f6efu;}
+ } else if kind==1u || kind==3u {
+  let spot=sin(p.x*22.+p.z*13.)+cos(p.y*17.-p.z*9.);
+  if marks==9u&&((s.mat&64u)!=0u||(s.mat&16u)!=0u){c=0xf9f6efu;}
+  if marks==10u&&((s.mat&32u)!=0u||(part==0u&&spot> -0.30)){c=0xf9f6efu;}
+  if marks==11u&&spot>1.30{c=0xf9f6efu;}
+  if marks==12u&&spot>1.30{c=0x30251fu;}
+ }
  let sun=max(0.,dot(s.normal,scene.sun.xyz));
  let light=(0.67+sun*0.51+s.normal.y*0.14)*(0.18+0.82*s.haze.y);
  let rgba=dye(c)*light*mix(vec3f(1.),tint,0.77);

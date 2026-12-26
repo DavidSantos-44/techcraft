@@ -68,6 +68,7 @@ struct Motion {
     hit: f32,
     fall: f32,
     demo_foal: bool,
+    native_visual:Option<(f32,u8,u8)>,
 }
 fn smooth(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
@@ -203,7 +204,7 @@ fn pose(h: &HorseRecord, m: Motion) -> [Joint; N] {
     a[13] = a[2];
     a[14] = a[0];
     a[15] = a[2];
-    let scale = size(h,m.demo_foal);
+    let scale = m.native_visual.map_or_else(||size(h,m.demo_foal),|v|v.0);
     let world = facing(h.yaw).chain(Basis::rotate(0., m.fall * PI * 0.5, 0.));
     for joint in &mut a {
         joint.offset = h.pos + world.map(joint.offset * scale) + V(0., 0.32 * m.fall * scale, 0.);
@@ -262,6 +263,9 @@ impl Frame {
         light: [f32; 2],
         demo_foal:bool,
     ) {
+        self.add_with_native(i,h,d,t,ridden,light,demo_foal,None);
+    }
+    pub(super) fn add_with_native(&mut self,i:usize,h:&HorseRecord,d:f32,t:f32,ridden:bool,light:[f32;2],demo_foal:bool,native_visual:Option<(f32,u8,u8)>){
         let s = &mut self.tracks[i];
         let dt = t - s.last;
         if s.id != h.id || dt < 0. || dt > 0.55 {
@@ -319,6 +323,7 @@ impl Frame {
         let m = Motion {
             time: clock,
             demo_foal,
+            native_visual,
             phase: s.phase,
             speed: s.speed,
             extended,
@@ -347,7 +352,10 @@ impl Frame {
                     row(p.axes.2, light[1]),
                 ],
                 origin: row(p.offset, m.time),
-                style: style(h, m.hit),
+                style: if let Some((_,coat,marks))=m.native_visual{
+                    // Distinct style range; original approved rig's seven legacy palettes stay byte-identical.
+                    [f32::from(coat)+8.,f32::from(marks)+8.,h.armor.map_or(0,|a|a as u8) as f32,m.hit]
+                }else{style(h,m.hit)},
             };
             *n += 1;
         }
@@ -524,4 +532,23 @@ mod tests {
             assert_eq!(style(r, 0.), style(h, 0.));
         }
     }
+}
+
+#[cfg(all(test,feature="qa-horse-body-native"))]
+#[test]
+fn horse_native_body_rig_explicit_style_and_scale(){
+    let mut frame=Frame::default();
+    let h=HorseRecord{id:0xF0A1_0001,pos:Vec3::ZERO,yaw:0.,temper:0,tamed:false,saddled:false,health:20.,armor:None};
+    let adult=pose(&h,Motion{native_visual:Some((1.,4,2)),demo_foal:true,..Default::default()});
+    let baby=pose(&h,Motion{native_visual:Some((0.5,4,2)),demo_foal:false,..Default::default()});
+    for i in 0..N{
+        assert!((baby[i].offset-adult[i].offset*0.5).length()<1e-5);
+        assert!((baby[i].axes.0-adult[i].axes.0*0.5).length()<1e-5);
+    }
+    for coat in 0..7u8{for mark in 0..5u8{
+        frame.clear();frame.pack(0,&h,Motion{native_visual:Some((0.5,coat,mark)),..Default::default()},[1.,0.]);
+        assert_eq!(frame.items[0].style,[8.+f32::from(coat),8.+f32::from(mark),0.,0.]);
+    }}
+    frame.clear();frame.pack(0,&h,Motion::default(),[1.,0.]);assert_eq!(frame.items[0].style,style(&h,0.));
+    println!("HORSE_NATIVE_BODY_RIG_OK joints=16 half_scale=1 phenotype_pairs=35 legacy_style=1");
 }

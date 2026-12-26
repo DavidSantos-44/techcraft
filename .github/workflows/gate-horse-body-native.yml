@@ -1,0 +1,83 @@
+name: Native horse body dimensions and explicit phenotype
+on:
+  push:
+    branches: ['dot/qa-horse-body-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada'
+jobs:
+  life:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-horse-body
+      - name: Exact inheritance, feeding and native archive
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-body-native" --lib horse_breeding -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-rule.log"
+          grep -q HORSE_ATTRIBUTE_REFERENCE_OK "$RUNNER_TEMP/horse-rule.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-core.dvxl"
+          cargo test --locked --features "$PRIOR,qa-horse-body-native" --lib horse_life_profile -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-life.log"
+          grep -q HORSE_LIFE_PROFILE_OK "$RUNNER_TEMP/horse-life.log"
+      - name: Exact native rig transform and legacy style
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-body-native" --lib horse_native_body_rig_explicit_style_and_scale -- --nocapture | tee "$RUNNER_TEMP/horse-rig.log"
+          grep -q HORSE_NATIVE_BODY_RIG_OK "$RUNNER_TEMP/horse-rig.log"
+      - name: Real ordinary inventory feeding and two cold reopens
+        run: |
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-horse-body-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/horse-app.log"
+          grep -q HORSE_NATIVE_BODY_APP_OK "$RUNNER_TEMP/horse-app.log"
+          cargo test --locked --features "$PRIOR" --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-life-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-life-old.log"
+          cargo test --locked --features "$PRIOR,qa-horse-body-native" --test dot_cavalo --test dot_cavalo_equipamento -- --test-threads=1
+      - name: Actual GPU native palettes and half size
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_PORTRAIT: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/horse-body-stage"
+          features=render,visual-enderman-astra,qa-alazao-foal-gallery
+          cargo run --locked --features "$features" --example astra_cavalo -- "$ASTRA_STAGE"
+          for pose in adult-white adult-black baby-white; do
+            export ASTRA_NATIVE_HORSE="$pose"
+            export ASTRA_RGBA="$RUNNER_TEMP/$pose-0.rgba"
+            cargo test --locked --features "$features" --lib alazao_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$pose.log"
+            test -s "$ASTRA_RGBA"
+          done
+          python - <<'PY'
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          frames=[(root/(name+"-0.rgba")).read_bytes() for name in ["adult-white","adult-black","baby-white"]]
+          assert all(len(f)==1152*1152*4 for f in frames)
+          hashes=[hashlib.sha256(f).hexdigest() for f in frames]
+          assert len(set(hashes))==3
+          print("HORSE_NATIVE_BODY_GPU_OK distinct=3",*hashes)
+          PY

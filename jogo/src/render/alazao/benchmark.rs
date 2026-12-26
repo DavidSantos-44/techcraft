@@ -160,7 +160,11 @@ fn alazao_offscreen() {
                                     graze: path.contains("graze") as u8 as f32,
                                     ..Default::default()
                                 };
-                                f.pack(lod, h, super::Motion{demo_foal:true,..m}, [1., 0.]);
+                                let native_visual=std::env::var("ASTRA_NATIVE_HORSE").ok().map(|v|match v.as_str(){
+                                    "adult-white"=>(1.,0,0),"adult-black"=>(1.,4,4),"baby-white"=>(0.5,0,0),
+                                    _=>panic!("unknown native horse witness"),
+                                });
+                                f.pack(lod, h, super::Motion{demo_foal:true,native_visual,..m}, [1., 0.]);
                             } else {
                                 f.add(i, h, (eye - h.pos).length(), t, false, [1., 0.],true);
                             }

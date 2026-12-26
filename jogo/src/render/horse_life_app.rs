@@ -43,10 +43,25 @@ pub fn horse_life_process_proof()->Result<(),String>{
     };
     drop(a);let mut a=open()?;assert_eq!(a.horses.native_archive(),Some(partial));a.update(0.03);
     assert_eq!(a.horses.native_record(51).unwrap().life.age,-40);
-    aim(&mut a,2.5);a.use_right(true);
+    aim(&mut a,2.5);
+    #[cfg(feature="qa-horse-body-native")]
+    {
+        assert_eq!(a.horses.native_visual(51),Some((0.5,4,2)));
+        assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),None);
+        a.player.pitch=-0.40;
+        assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(51));
+    }
+    a.use_right(true);
     assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),2);
     assert_eq!(a.horses.native_record(51).unwrap().life.age,0);
     let body=a.horses.records().iter().find(|h|h.id==51).unwrap();assert_eq!((body.health,body.temper),(22.,6));
+    #[cfg(feature="qa-horse-body-native")]
+    {
+        aim(&mut a,2.5);
+        assert_eq!(a.horses.native_visual(51),Some((1.,4,2)));
+        assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(51));
+        println!("HORSE_NATIVE_BODY_APP_OK baby_high_miss=1 low_hit=1 mature_high_hit=1 phenotype_retained=1");
+    }
     // A real golden carrot first heals and enters love, then a second
     // full-health in-love use cannot duplicate/reset it or spend food.
     aim(&mut a,7.5);a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_GOLDEN_CARROT,3));

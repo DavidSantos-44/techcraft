@@ -359,6 +359,20 @@ impl HorseFleet {
         }
         added
     }
+    #[cfg(feature="qa-horse-body-native")]
+    pub(crate) fn native_visual(&self,id:HorseId)->Option<(f32,u8,u8)>{
+        let r=self.native_record(id)?;
+        Some((if r.life.age<0{0.5}else{1.},r.phenotype.color,r.phenotype.markings))
+    }
+    fn body_for(&self,h:&HorseRecord)->crate::math::Aabb{
+        #[cfg(feature="qa-horse-body-native")]
+        if let Some((scale,_,_))=self.native_visual(h.id){
+            // EntityType.HORSE dimensions: 1.396484375f × 1.6f;
+            // Horse.BABY_DIMENSIONS is the same base scaled by 0.5f.
+            return vehicle::body(h.pos,1.396484375_f32*0.5*scale,1.6_f32*scale);
+        }
+        vehicle::body(h.pos,HALF,HEIGHT)
+    }
     pub fn target(&self, world: &World, eye: Vec3, dir: Vec3, reach: f32) -> Option<HorseId> {
         vehicle::target(
             world,
@@ -368,7 +382,7 @@ impl HorseFleet {
             self.rows
                 .iter()
                 .filter(|h| h.health > 0.)
-                .map(|h| (h.id, h.pos, vehicle::body(h.pos, HALF, HEIGHT))),
+                .map(|h| (h.id, h.pos, self.body_for(h))),
         )
     }
     /// Chamador filtra mão vazia e interações de outras montarias.
@@ -389,14 +403,14 @@ impl HorseFleet {
     /// Teste conservador de ocupação por corpo vivo para uma máquina
     /// cujo slot/elegibilidade do cavalo ainda não está representado.
     pub(crate) fn has_live_body_intersection(&self,area:crate::math::Aabb)->bool{
-        self.rows.iter().any(|h|h.health>0.&&vehicle::body(h.pos,HALF,HEIGHT).intersects(area))
+        self.rows.iter().any(|h|h.health>0.&&self.body_for(h).intersects(area))
     }
     /// Usa a caixa de interação existente e seleciona apenas um slot
     /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
     pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {
         self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed&&!self.juvenile_native(h.id)
             &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>h.armor.is_none()})
-            &&vehicle::body(h.pos, HALF, HEIGHT).intersects(area))
+            &&self.body_for(h).intersects(area))
     }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
