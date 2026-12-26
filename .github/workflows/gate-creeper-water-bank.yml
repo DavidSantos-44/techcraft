@@ -1,0 +1,41 @@
+name: Signed water bank observation and native wake
+on:
+  push:
+    branches: ['dot/qa-creeper-water-bank']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general61-stage,qa-creeper-water-bank'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source neighbor only, refusal and real native wake
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/water-bank.log"
+          grep -q CREEPER_WATER_BANK_OK "$RUNNER_TEMP/water-bank.log"
+          grep -q CREEPER_DRY_FALL_NOTICE_OK "$RUNNER_TEMP/water-bank.log"
+          grep -q CREEPER_SINGLE_PLANT_SUPPORT_OK "$RUNNER_TEMP/water-bank.log"
