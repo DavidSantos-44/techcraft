@@ -387,3 +387,24 @@ for n,args,alias in methods[level]:
     f=members(rs,level)
     print("SKELETON_TRAP_WEATHER_FACT",json.dumps({"fields":[x for x in f["fields"] if any(k in x.lower() for k in ("skeleton","lightning","trap","weather","mob","thunder"))],"constants":f["constants"],"calls":[x for x in f["calls"] if any(k in x.lower() for k in ("difficulty","trap","lightning","thunder","spawn","random","create","rule"))]},sort_keys=True,separators=(",",":")))
 print("SKELETON_TRAP_SOURCE_OK no_media=1")
+
+# Resolve expiry post-increment, exact nearby predicate and rider equipment
+# factual transfer without printing bytecode or external media.
+ai=exact(sk,"aiStep","")
+expiry=[(i,op) for i,(op,v) in enumerate(ai) if op=="sipush" and v.strip()=="18000"]
+assert len(expiry)==1
+i=expiry[0][0];print("SKELETON_TRAP_EXPIRY_FACT",json.dumps({"next_compare":ai[i+1][0],"increment_before":any(o=="iadd" for o,v in ai[:i]),"writes_counter_before":any(o=="putfield" for o,v in ai[:i])}))
+near=exact(trap,"canUse","")
+# Level inherits EntityGetter hasNearbyAlivePlayer; check exact owner candidates.
+for c in ["net.minecraft.world.level.EntityGetter","net.minecraft.world.level.Level","net.minecraft.server.level.ServerLevel"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("hasNearbyAlivePlayer","getNearestPlayer"):continue
+        rs=exact(c,n,args,alias)
+        comparisons=[o for o,v in rs if o.startswith("if") or o in ("dcmpg","dcmpl")]
+        print("SKELETON_NEARBY_SOURCE_FACT",c.rsplit(".",1)[-1],n,args,json.dumps({"constants":members(rs,c)["constants"],"calls":members(rs,c)["calls"],"comparisons":comparisons},separators=(",",":")))
+for n,args,alias in methods[trap]:
+    if n!="enchant":continue
+    rs=exact(trap,n,args,alias)
+    print("SKELETON_TRAP_ENCHANT_FACT",json.dumps(members(rs,trap),sort_keys=True,separators=(",",":")))
+    print("SKELETON_TRAP_ENCHANT_CALL_FACT",json.dumps(calls_exact(rs,trap),separators=(",",":")))
+print("SKELETON_TRAP_PRECISE_OK no_media=1")
