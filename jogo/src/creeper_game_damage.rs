@@ -90,3 +90,90 @@ fn creeper_game_damage_actual_armor_and_absorption_reduction(){
     assert_eq!(s.armor[0].unwrap().durability,Some(durability-2));
     println!("CREEPER_GAME_DAMAGE_GEARED_OK actual_armor=1 wear=2 actual_absorption=1 existing_reduction=1");
 }
+
+/// Staged receiver for the simple unarmored farm bodies. The caller
+/// must already have classified this body's collision geometry and must
+/// own its shared transient damage window. No player scaling, implicit
+/// attacker, XP, item drops or generic melee knockback are fabricated.
+/// A lethal stage is not a removal; the eventual death adapter must
+/// handle source attribution and loot before publishing it.
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct PassiveStage {
+    pub body:crate::mobs::Mob,
+    pub window:DamageWindow,
+    pub receipt:Receipt,
+}
+pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
+    window:DamageWindow)->Option<PassiveStage>{
+    use crate::{mobs::MobKind,math::Vec3,alchemy::EffectKind};
+    // Exclude equipment-bearing, ecological projection, mount and
+    // absorption-bearing bodies. Their state is not this contract.
+    if !matches!(original.kind,MobKind::Cow|MobKind::Sheep|MobKind::Pig|MobKind::Chicken|MobKind::Rabbit)
+        ||original.eco_id.is_some()||original.pig_saddled()||original.effects.has(EffectKind::Absorption)
+        ||!original.health.is_finite()||original.health<=0.||original.health>original.def().max_health
+        ||!crate::vehicle::finite(original.vel)
+        ||!geometry.raw_hp.is_finite()||geometry.raw_hp<=0.
+        ||!geometry.game_motion.into_iter().all(f64::is_finite){return None;}
+    let mut body=*original;let mut window=window;
+    let admission=window.admit(geometry.raw_hp,false);
+    let amount=match admission{Some(Admission::Full(n)|Admission::Difference(n))=>n,None=>0.};
+    // Same resistance reduction already used for the engine's player
+    // health path. Attribution and other effects are not guessed here.
+    let reduced=amount*body.effects.resistance_factor();
+    if !reduced.is_finite()||reduced<0.{return None;}
+    body.health=(body.health-reduced).max(0.);
+    if matches!(admission,Some(Admission::Full(_))){
+        body.hurt_timer=0.35; // existing engine presentation, not Java ticks
+    }
+    // The engine stores motion per second. No generic Mob::hurt call:
+    // that would add a second, unrelated melee knockback and flash.
+    let move_by=geometry.game_motion.map(|v|(v*20.)as f32);
+    body.vel=body.vel+Vec3::new(move_by[0],move_by[1],move_by[2]);
+    if !crate::vehicle::finite(body.vel){return None;}
+    let receipt=Receipt{adjusted_raw:geometry.raw_hp,admission,reduced,absorbed:0.,
+        health_loss:original.health-body.health,died:body.health==0.,motion:geometry.game_motion};
+    Some(PassiveStage{body,window,receipt})
+}
+
+#[test]
+fn creeper_game_damage_farm_receivers_stage_actual_bodies(){
+    use crate::{mobs::{Mob,MobKind},math::Vec3,alchemy::EffectKind,creeper_game_effect::Coverage};
+    let g=|raw_hp|Geometry{coverage:Coverage{visible:45,total:45},distance_fraction:0.5,
+        raw_hp,game_motion:[0.25,0.125,-0.25]};
+    for kind in [MobKind::Cow,MobKind::Sheep,MobKind::Pig,MobKind::Chicken,MobKind::Rabbit]{
+        let original=Mob::new(kind,Vec3::new(7.,250.,8.),31);
+        let hp=original.health;
+        let first=stage_unarmored_farm(g(1.),&original,DamageWindow::default()).unwrap();
+        assert_eq!(first.body.id,original.id);assert_eq!(first.body.kind,kind);
+        assert_eq!(first.receipt.adjusted_raw,1.);assert_eq!(first.receipt.health_loss,1.);
+        assert_eq!(first.receipt.admission,Some(Admission::Full(1.)));
+        assert_eq!(first.body.health,hp-1.);
+        assert_eq!(first.body.vel,original.vel+Vec3::new(5.,2.5,-5.));
+        assert_eq!(original.health,hp);assert_eq!(original.vel,Vec3::ZERO);
+        assert_eq!(first.body.hurt_timer,0.35);
+        let mut body=first.body;body.hurt_timer=0.1;
+        let second=stage_unarmored_farm(g(1.),&body,first.window).unwrap();
+        assert_eq!(second.receipt.admission,None);assert_eq!(second.body.health,body.health);
+        assert_eq!(second.body.hurt_timer,0.1);assert_eq!(second.window,first.window);
+        assert_eq!(second.body.vel,body.vel+Vec3::new(5.,2.5,-5.));
+        let third=stage_unarmored_farm(g(2.),&body,first.window).unwrap();
+        assert_eq!(third.receipt.admission,Some(Admission::Difference(1.)));
+        assert_eq!(third.body.health,hp-2.);assert_eq!(third.body.hurt_timer,0.1);
+        let lethal=stage_unarmored_farm(g(100.),&original,DamageWindow::default()).unwrap();
+        assert!(lethal.receipt.died);assert_eq!(lethal.body.health,0.);assert_eq!(lethal.receipt.health_loss,hp);
+        assert_eq!(original.health,hp); // caller has not removed or attributed death
+    }
+    let mut cow=Mob::new(MobKind::Cow,Vec3::ZERO,32);
+    cow.effects.apply(EffectKind::Resistance,0,30.);
+    let result=stage_unarmored_farm(g(5.),&cow,DamageWindow::default()).unwrap();
+    assert_eq!(result.receipt.reduced,4.);assert_eq!(result.body.health,cow.health-4.);
+    cow.effects.apply(EffectKind::Absorption,0,30.);
+    assert!(stage_unarmored_farm(g(5.),&cow,DamageWindow::default()).is_none());
+    let zombie=Mob::new(MobKind::Zombie,Vec3::ZERO,33);
+    assert!(stage_unarmored_farm(g(5.),&zombie,DamageWindow::default()).is_none());
+    let mut pig=Mob::new(MobKind::Pig,Vec3::ZERO,34);assert!(pig.saddle_pig());
+    assert!(stage_unarmored_farm(g(5.),&pig,DamageWindow::default()).is_none());
+    let pig=Mob::new(MobKind::Pig,Vec3::ZERO,35);
+    assert!(stage_unarmored_farm(g(f32::NAN),&pig,DamageWindow::default()).is_none());
+    println!("CREEPER_GAME_FARM_STAGE_OK bodies=5 raw_unscaled=1 hurt_difference=1 motion_independent=1 no_duplicate_melee=1 resistance=1 lethal_not_removed=1 unsupported_refused=1");
+}
