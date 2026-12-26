@@ -581,3 +581,17 @@ for c,n,args in [(parrot+"$ParrotWanderGoal","getTreePos",""),(parrot+"$ParrotWa
             if a:numbers.add(a.group(1))
     print("PARROT_PERCH_DETAIL_FACT",c.rsplit(".",1)[-1],n,"constants="+",".join(sorted(numbers)),"calls="+",".join(sorted(facts)))
 print("PARROT_PERCH_DETAIL_SOURCE_OK media=0")
+
+# Candidate branch probability polarity and evaluation interval ownership.
+for c,n,args in [(parrot+"$ParrotWanderGoal","getPosition",""),("net.minecraft.world.entity.ai.goal.RandomStrollGoal","canUse",""),("net.minecraft.world.entity.ai.goal.Goal","reducedTickDelay","int")]:
+    rs=exact(c,n,lambda a:a==args)
+    comparisons=[]
+    for i,(op,v) in enumerate(rs):
+        if op in ("dcmpg","dcmpl","fcmpg","fcmpl") and i+1<len(rs):
+            comparisons.append((op,rs[i+1][0]))
+    props={}
+    for cls in [c,"net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal","net.minecraft.world.entity.ai.goal.RandomStrollGoal"]:
+        for k in ("probability","interval","forceTrigger","checkNoActionTime"):
+            if any(name==k for _,name,_ in fields.get(cls,[])):props[cls.rsplit(".",1)[-1]+"."+k]=field(rs,cls,k)
+    print("PARROT_WANDER_BRANCH_FACT",c.rsplit(".",1)[-1],n,json.dumps(comparisons),json.dumps(props,sort_keys=True),"divisor2="+str(any(op=="iconst_2" for op,v in rs)))
+print("PARROT_WANDER_BRANCH_SOURCE_OK media=0")
