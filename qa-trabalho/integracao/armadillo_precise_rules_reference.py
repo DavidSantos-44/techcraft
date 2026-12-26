@@ -424,3 +424,36 @@ assert scream
 c,n,b=facts_for(create)
 print("GOAT_INSTRUMENT_SELECTION_FACT stable_uuid_method="+uuid_bits[0]+" screaming_branch=1 calls="+c+" numeric="+n+" branch_classes="+b)
 print("GOAT_INSTRUMENT_SOURCE_OK audio=0")
+
+# Confirm stable UUID.hashCode is converted to the seed of this
+# version's legacy RandomSource, and tag choice uses one bounded index.
+random_ret="L"+classes[random_src].replace(".","/")+";"
+seed_factory=exact_call(create,"create","long","(J)"+random_ret,[random_src])
+assert len(seed_factory)==1
+assert uuid_bits==["hashCode"]
+uuid_at=next(i for i,(op,t) in enumerate(create) if op.startswith("invoke") and "java/util/UUID.hashCode:()I" in t)
+assert create[uuid_at+1][0]=="i2l" and seed_factory[0]>uuid_at
+factory=method(random_src,"create","long",classes[random_src])
+legacy="net.minecraft.world.level.levelgen.LegacyRandomSource"
+assert legacy in classes
+assert any(op=="new" and re.search(r"// class "+re.escape(classes[legacy])+r"$",t.strip()) for op,t in factory)
+holder="net.minecraft.core.HolderSet$ListBacked"
+util="net.minecraft.Util"
+holder_args=next(a for a,_ in rows[(holder,"getRandomElement")])
+holder_code=method(holder,"getRandomElement",holder_args,"java.util.Optional")
+# The holder selection invokes the safe list helper; identify exact
+# RandomSource bound at the final nonempty list draw.
+safe_args=[a for a,_ in rows[(util,"getRandomSafe")] if "java.util.List" in a and random_src in a]
+assert len(safe_args)==1
+safe=method(util,"getRandomSafe",safe_args[0],"java.util.Optional")
+get_args=[a for a,_ in rows[(util,"getRandom")] if "java.util.List" in a and random_src in a]
+assert len(get_args)==1
+get=method(util,"getRandom",get_args[0],"java.lang.Object")
+safe_alias=next(o for a,o in rows[(util,"getRandomSafe")] if a==safe_args[0])
+get_alias=next(o for a,o in rows[(util,"getRandom")] if a==get_args[0])
+assert any(op=="invokestatic" and re.search(re.escape(classes[util])+r"\."+re.escape(safe_alias)+r":",t) for op,t in holder_code)
+assert any(op=="invokestatic" and re.search(r"(?:\.|Method\s+)"+re.escape(get_alias)+r":",t) for op,t in safe)
+bound=exact_call(get,"nextInt","int","(I)I",[random_src])
+assert len(bound)==1
+assert any(op=="invokeinterface" and "java/util/List.size:()I" in t for op,t in get[:bound[0]])
+print("GOAT_INSTRUMENT_DRAW_SOURCE_OK uuid_hash_signed_i2l=1 legacy_random=1 one_list_bound=1 order4=1 audio=0")
