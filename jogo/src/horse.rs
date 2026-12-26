@@ -81,6 +81,7 @@ mod native_approach;
 #[cfg(feature="qa-skeleton-trap-core")] pub(crate) use skeleton_trap::{TrapClock,TrapTick,PlayerObservation,TrapReceipt,RiderLink};
 #[cfg(feature="qa-skeleton-trap-profile")] pub(crate) use skeleton_trap::{TrapArchive,ArmedRecord,TrapRiderRecord,TrapMotionRecord};
 #[cfg(feature="qa-skeleton-trap-equipment")] pub(crate) mod skeleton_equipment;
+#[cfg(feature="qa-skeleton-trap-damage")] pub(crate) mod skeleton_damage;
 
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +118,7 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
 pub struct HorseFleet {
     #[cfg(feature="qa-skeleton-trap-links")] trap_mounts:std::collections::BTreeMap<HorseId,u64>,
     #[cfg(feature="qa-skeleton-trap-profile")] trap_motion:std::collections::BTreeMap<HorseId,[f64;3]>,
+    #[cfg(feature="qa-skeleton-trap-damage")] trap_damage:std::collections::BTreeMap<HorseId,skeleton_damage::DamageWindow>,
     rows: Vec<HorseRecord>,
     #[cfg(feature="qa-equine-cargo-app")] equine_stage:bool,
     #[cfg(feature="qa-equine-cargo-fleet")] equine_variants:std::collections::BTreeMap<HorseId,crate::equine_cargo::Variant>,
@@ -236,6 +238,7 @@ impl HorseFleet {
     pub fn restore(&mut self, rows: &[HorseRecord]) -> bool {
         #[cfg(feature="qa-skeleton-trap-links")] if !self.trap_mounts.is_empty(){return false;}
         #[cfg(feature="qa-skeleton-trap-profile")] if !self.trap_motion.is_empty(){return false;}
+        #[cfg(feature="qa-skeleton-trap-damage")] if !self.trap_damage.is_empty(){return false;}
         #[cfg(feature="qa-equine-cargo-fleet")] if !self.equine_variants.is_empty(){return false;}
         if !validate_records(rows) {
             return false;
@@ -313,10 +316,13 @@ impl HorseFleet {
     pub fn hurt(&mut self, id: HorseId, damage: f32, ignore_armor: bool) -> Option<HorseDeath> {
         if !damage.is_finite() || damage <= 0. { return None; }
         let horse = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.)?;
+        #[cfg(feature="qa-skeleton-trap-damage")]
+        let selected_damage=if let Some(window)=self.trap_damage.get_mut(&id){Some(window.hit(damage,false)?.amount)}else{None};
         let actual = match horse.armor {
             Some(armor) if !ignore_armor => armor.damage_after(damage),
             _ => damage.ceil(), // mantém o dano do cavalo sem armadura da versão anterior
         };
+        #[cfg(feature="qa-skeleton-trap-damage")] let actual=selected_damage.unwrap_or(actual);
         horse.health = (horse.health - actual).max(0.);
         if horse.health > 0. { return None; }
         let death = HorseDeath {
@@ -325,6 +331,7 @@ impl HorseFleet {
             armor: horse.armor.take(),
         };
         if self.ridden == Some(id) { self.detach(); }
+        #[cfg(feature="qa-skeleton-trap-damage")] self.trap_damage.remove(&id);
         #[cfg(feature="qa-horse-life-native")]
         if let Some(s)=self.native_life.as_mut(){s.records.retain(|r|r.id!=id);if s.records.is_empty(){self.native_life=None;}}
         Some(death)

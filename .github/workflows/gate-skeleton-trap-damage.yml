@@ -1,0 +1,33 @@
+name: Selected native skeleton trap initial damage cooldown
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-damage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  damage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native mounted creature actual health delta and source window
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-damage skeleton_trap -- --nocapture | tee "$RUNNER_TEMP/damage.log"
+          for marker in SKELETON_TRAP_DAMAGE_WINDOW_OK SKELETON_TRAP_DAMAGE_NATIVE_OK SKELETON_TRAP_GEAR_PROFILE_OK SKELETON_TRAP_GEAR_OWNER_CODEC_OK; do grep -q "$marker" "$RUNNER_TEMP/damage.log"; done

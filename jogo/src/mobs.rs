@@ -863,6 +863,7 @@ pub struct Mob {
     #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_rider:bool,
     #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_mount:Option<crate::horse::HorseId>,
     #[cfg(feature="qa-skeleton-trap-gear-native")] pub(crate) trap_equipment:Option<crate::horse::skeleton_equipment::NativeGear>,
+    #[cfg(feature="qa-skeleton-trap-damage")] pub(crate) trap_damage:Option<crate::horse::skeleton_damage::DamageWindow>,
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
@@ -1098,6 +1099,7 @@ impl Mob {
             #[cfg(feature="qa-skeleton-trap-links")] trap_rider:false,
             #[cfg(feature="qa-skeleton-trap-links")] trap_mount:None,
             #[cfg(feature="qa-skeleton-trap-gear-native")] trap_equipment:None,
+            #[cfg(feature="qa-skeleton-trap-damage")] trap_damage:None,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
@@ -2382,6 +2384,14 @@ impl Mob {
         if damage <= 0.0 || self.health <= 0.0 {
             return false;
         }
+        // Selected native trap bodies use the actual source cooldown
+        // difference, not unconditional immunity during the initial 60.
+        #[cfg(feature="qa-skeleton-trap-damage")]
+        let damage=if let Some(window)=&mut self.trap_damage{
+            let Some(hit)=window.hit(damage,false)else{return false};
+            if !hit.full{self.health-=hit.amount;return self.health<=0.}
+            hit.amount
+        }else{damage};
         if self.kind == MobKind::Creaking && self.creaking_heart.is_some() {
             // O dano é desviado para o coração: bater no creaking
             // não adianta, tem que quebrar o coração no tronco. A

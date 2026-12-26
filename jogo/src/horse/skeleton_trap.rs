@@ -51,7 +51,9 @@ impl HorseFleet{
         let archive=self.native_life.get_or_insert_with(||Archive{records:Vec::new(),phase:0.});
         if archive.records.try_reserve(1).is_err(){if archive.records.is_empty(){self.native_life=None;}return None}
         let index=archive.records.binary_search_by_key(&id,|r|r.id).err()?;
-        self.rows.push(b);archive.records.insert(index,record);self.equine_variants.insert(id,variant);Some(trap)
+        self.rows.push(b);archive.records.insert(index,record);self.equine_variants.insert(id,variant);
+        #[cfg(feature="qa-skeleton-trap-damage")] self.trap_damage.insert(id,super::skeleton_damage::DamageWindow::ready());
+        Some(trap)
     }
     /// Selected group admission. Vanilla creates all four at the trap
     /// origin and visually strikes lightning. The actual native bodies
@@ -106,6 +108,8 @@ impl HorseFleet{
         #[cfg(feature="qa-skeleton-trap-links")]
         for (i,link) in links.iter().enumerate(){new_mobs[i].trap_rider=true;new_mobs[i].trap_mount=Some(link.horse);self.trap_mounts.insert(link.horse,link.skeleton);}
         #[cfg(feature="qa-skeleton-trap-profile")] for(id,velocity) in impulses{self.trap_motion.insert(id,velocity);}
+        #[cfg(feature="qa-skeleton-trap-damage")]
+        for (i,link) in links.iter().enumerate(){new_mobs[i].trap_damage=Some(super::skeleton_damage::DamageWindow::initial());if i>0{self.trap_damage.insert(link.horse,super::skeleton_damage::DamageWindow::initial());}}
         mobs.extend(new_mobs);
         Some(TrapReceipt{original:id,riders:links,lightning_visual_only:true})
     }
@@ -124,6 +128,7 @@ impl HorseFleet{
     pub(crate) fn discard_expired_skeleton_trap(&mut self,id:HorseId,reg:&ItemRegistry)->bool{
         let Some(b)=self.rows.iter().find(|b|b.id==id)else{return false};
         if b.tamed||b.health<=0.||self.ridden==Some(id)||self.equine(id).is_none_or(|v|v.species()!=Species::Skeleton||v.slots().is_some()){return false}
+        #[cfg(feature="qa-skeleton-trap-damage")] self.trap_damage.remove(&id); // discard is not a damage-source event
         if self.hurt(id,100.,true).is_none(){return false}
         self.collect_equine_dead_cargo(id,reg).is_ok_and(|items|items.is_empty())
     }
@@ -262,10 +267,14 @@ impl HorseFleet{
         for r in &a.riders{
             let mut m=Mob::de_registro_corpo(MobKind::Skeleton,r.body);
             m.trap_rider=true;m.trap_mount=r.mount;m.state=r.state;m.aggro_timer=r.aggro;m.shoot_cooldown=r.shoot;
+            #[cfg(feature="qa-skeleton-trap-damage")] {m.trap_damage=Some(super::skeleton_damage::DamageWindow::ready());}
             if let Some(id)=r.mount{self.trap_mounts.insert(id,m.id);}
             mobs.push(m);
         }
         for m in &a.motion{self.trap_motion.insert(m.horse,m.velocity);}
+        // Source entity save persists hurt animation, not the transient
+        // damage window/last-hit amount. Cold selected bodies start ready.
+        #[cfg(feature="qa-skeleton-trap-damage")] for b in &v{if b.species==Species::Skeleton{self.trap_damage.insert(b.id,super::skeleton_damage::DamageWindow::ready());}}
         Some(clocks)
     }
 }
