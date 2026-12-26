@@ -2827,6 +2827,7 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
+    #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3240,6 +3241,7 @@ impl App {
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
+            #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -8497,6 +8499,9 @@ impl App {
             ||self.native_clock.is_some()||self.world.native_clock.is_some()||self.world.dimension!=Dimension::Overworld{return false;}
         let clock=crate::native_world_clock::Clock::fresh();
         self.native_clock=Some(clock);clock.project(&mut self.day);
+        #[cfg(feature="qa-slime-occupation-native")]
+        {self.world.engine_occupation=crate::slime_population::EngineOccupation::new(clock);}
+        #[cfg(feature="qa-slime-scheduler-native")] self.prepare_slime_scheduler();
         self.eco_hora_anterior=self.day.time_of_day;
         crate::diag::info("Relogio nativo de mundo novo: 24000 ticks por dia");
         true
@@ -8506,8 +8511,29 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
-            if clock.advance_completed_frame(dt.min(0.1)).is_ok(){clock.project(&mut self.day);}
+            #[cfg(feature="qa-slime-scheduler-native")] let before=clock.simulated_ticks();
+            if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
+                clock.project(&mut self.day);
+                #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] {
+                    let advanced=*clock;self.sample_engine_occupation(advanced);
+                }
+                #[cfg(feature="qa-slime-scheduler-native")] {
+                    let advanced=*clock;self.complete_slime_scheduler_ticks(before,advanced);
+                }
+            }
         }
+    }
+    #[cfg(feature="qa-slime-occupation-native")]
+    fn sample_engine_occupation(&mut self,clock:crate::native_world_clock::Clock){
+        let dim=self.world.dimension;
+        let ledger=if dim==Dimension::Overworld{self.world.engine_occupation.take()}
+            else{self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld).and_then(|d|d.world.engine_occupation.take())};
+        let Some(mut ledger)=ledger else{return;};
+        if !ledger.completed(&self.world,&self.streamer,self.player.pos,clock){
+            ledger.invalidate(clock); // lost evidence remains unknown after save
+        }
+        if dim==Dimension::Overworld{self.world.engine_occupation=Some(ledger);}
+        else if let Some(d)=self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld){d.world.engine_occupation=Some(ledger);}
     }
     #[cfg(feature="qa-native-world-clock")]
     fn archive_native_world_clock(&mut self)->bool{
@@ -11825,6 +11851,11 @@ impl App {
             self.beacons.retain(|p,_|!self.world.is_resident(*p)||self.world.get_block(*p)==crate::block::BEACON);
             for d in &mut self.inactive {d.beacons.retain(|p,_|!d.world.is_resident(*p)||d.world.get_block(*p)==crate::block::BEACON);}
         }
+        #[cfg(feature="qa-slime-occupation-native")]
+        if (self.world.engine_occupation.is_some()||self.inactive.iter().any(|d|d.world.engine_occupation.is_some()))
+            &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|java_end_runtime::ordinary_path(&e.save_path))){
+            self.show_error("OCUPAÇÃO NATIVA","Arquivo de histórico fora do mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-native-world-clock")]
         if !self.archive_native_world_clock(){
             self.show_error("NÃO DEU PARA SALVAR","Relógio do mundo principal ausente. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
@@ -12545,6 +12576,11 @@ impl App {
                 if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
                     &&(profile.is_some()||shulker_session.is_some()||!horse_life_app::ordinary_path(path)){
                     return Err("HLF1 exige mundo ordinário".into());
+                }
+                #[cfg(feature="qa-slime-occupation-native")]
+                if (loaded.world.engine_occupation.is_some()||loaded.others.iter().any(|d|d.world.engine_occupation.is_some()))
+                    &&(profile.is_some()||shulker_session.is_some()||!java_end_runtime::ordinary_path(path)){
+                    return Err("OCC1 exige mundo ordinário novo com histórico próprio.".into());
                 }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
@@ -14405,7 +14441,7 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = morte.slime.and_then(|(size,rng)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                let ghost = morte.slime.and_then(|(size,rng,ordinary)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng,ordinary)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
                     mob.restore_sheared(morte.sheared);
@@ -28639,3 +28675,8 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(feature="qa-general56-horse-stage")] mod general56_horse_stage;
 #[cfg(feature="qa-general56-horse-stage")] pub use general56_horse_stage::{prepare_general56_horse_stage,general56_horse_open_proof};
+
+#[cfg(feature="qa-slime-occupation-native")] mod slime_occupation_app;
+#[cfg(feature="qa-slime-occupation-native")] pub use slime_occupation_app::occupation_process_proof;
+
+#[cfg(feature="qa-slime-scheduler-native")] mod slime_schedule_app;

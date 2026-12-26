@@ -123,4 +123,21 @@ fn horse_hay_mixed_archive_preserves_horse_clock_compost_brasa_and_physical_hay(
     assert_eq!(encode(&ow.world,&ow.village_mobs),bytes);
     if let Some(p)=std::env::var_os("TECHCRAFT_HORSE_HAY_MIXED_WITNESS"){std::fs::write(p,&bytes).unwrap();}
     println!("HORSE_HAY_ARCHIVE_OK HLF1=1 BRS1=1 NWC1=1 CMP1=1 axis=1 inactive=1 exact_reencode=1");
+    #[cfg(feature="qa-slime-origin-native")]
+    {
+        use crate::{chunk::ChunkPos,slime_population::EngineOccupation};
+        let history=EngineOccupation::restore(clock,true,clock.simulated_ticks(),&[(ChunkPos::new(0,0),197)]).unwrap();
+        w.engine_occupation=Some(history.clone());
+        let mut slime=Mob::new_slime(MobKind::Slime,Vec3::new(10.,88.,3.),807,2).unwrap();slime.positive_ordinary_spawn();
+        let records=crate::slime::snapshot(&[slime]);assert!(w.set_slime_records(&records));
+        let mixed=encode(&w,&mobs);assert_eq!(save_version_of(&mixed),Some(VERSION));
+        let g=game_from_bytes(&mixed).unwrap();let ow=&g.others[0];
+        assert_eq!(ow.world.horse_life_archive(),Some(&archive));assert_eq!(ow.world.native_clock,Some(clock));
+        assert_eq!(ow.world.engine_occupation,Some(history));assert_eq!(ow.world.slime_records(),records);
+        assert_eq!(ow.world.get_block(bale),crate::hay_native::block(2));assert_eq!(ow.world.common_composter_state(comp).unwrap().level(),1);
+        assert!(ow.village_mobs[0].creeper_charged);assert_eq!(encode(&ow.world,&ow.village_mobs),mixed);
+        w.engine_occupation=None;assert!(w.set_slime_records(&[]));assert_eq!(encode(&w,&mobs),bytes);
+        if let Some(p)=std::env::var_os("TECHCRAFT_G57_MIXED_WITNESS"){std::fs::write(p,&mixed).unwrap();}
+        println!("HORSE_SLIME_COHORT_ARCHIVE_OK HLF1=1 BRS1=1 SOP1=1 OCC1=1 NWC1=1 CMP1=1 exact_g56_without_new=1 mixed_reencode=1");
+    }
 }

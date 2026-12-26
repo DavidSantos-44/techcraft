@@ -377,6 +377,8 @@ mod tridente;
 mod brasa;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-slime-origin-native")] if version==slime_origin_profile::VERSION{return true;}
+    #[cfg(feature="qa-slime-occupation-native")] if version==occupation_profile::VERSION{return true;}
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
@@ -1275,6 +1277,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
+    #[cfg(feature="qa-slime-occupation-native")] let out=occupation_profile::wrap(out,world,others);
+    #[cfg(feature="qa-slime-origin-native")] let out=slime_origin_profile::wrap(out,world,others);
     let out=brasa::wrap(out,world,extras,others);
     #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
     out
@@ -3742,6 +3746,8 @@ mod common_hopper_profile;
 mod hut_cat_profile;
 #[cfg(feature="qa-native-world-clock")]
 mod native_clock_profile;
+#[cfg(feature="qa-slime-occupation-native")] mod occupation_profile;
+#[cfg(feature="qa-slime-origin-native")] mod slime_origin_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -3749,6 +3755,9 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-slime-origin-native")] if save_version_of(data)==Some(slime_origin_profile::VERSION){return slime_origin_profile::open(data);}
+    #[cfg(feature="qa-slime-occupation-native")]
+    if save_version_of(data)==Some(occupation_profile::VERSION){return occupation_profile::open(data);}
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
     #[cfg(feature="qa-hut-cat-native")]
@@ -6112,6 +6121,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-slime-origin-native")] if save_version_of(bytes)==Some(slime_origin_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-slime-occupation-native")] if save_version_of(bytes)==Some(occupation_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9117,4 +9128,28 @@ fn horse_life_old_reader_refuses_witness(){
     let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS")else{return;};
     let bytes=std::fs::read(p).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
     assert!(game_from_bytes(&bytes).is_err());println!("HORSE_LIFE_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-slime-occupation-native")))]
+#[test]
+fn occupation_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_OCCUPATION_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"OCC1")));
+    assert!(game_from_bytes(&raw).is_err());println!("OCC1_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-slime-origin-native")))]
+#[test]
+fn slime_origin_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_SLIME_ORIGIN_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"SOP1")));
+    assert!(game_from_bytes(&raw).is_err());println!("SLIME_ORIGIN_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,feature="qa-horse-life-native",not(feature="qa-slime-origin-native")))]
+#[test]
+fn horse_slime_cohort_old_g56_refuses_nested_slime_archive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_G57_MIXED_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"HLF1")));
+    assert!(game_from_bytes(&raw).is_err());println!("HORSE_SLIME_COHORT_G56_OLD_READER_REFUSED");
 }

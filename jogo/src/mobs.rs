@@ -845,6 +845,9 @@ pub enum MobState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    // Positive admission witness only. A generic constructor or cold
+    // archive restoration must not manufacture a persistence decision.
+    #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     // Explicit transient origin only while a GQA1 body is borrowed by the
     // existing App mob step; never inferred from ID or sent to DVXL.
@@ -1021,8 +1024,27 @@ pub struct Mob {
 }
 
 impl Mob {
+    #[cfg(feature="qa-slime-census-native")]
+    pub(crate) fn positive_ordinary_spawn(&mut self){
+        use MobKind::*;
+        if matches!(self.kind,Zombie|Spider|Skeleton|Creeper|Enderman|Slime){
+            self.ordinary_spawn_kind=Some(self.kind);
+        }
+    }
+    #[cfg(feature="qa-slime-census-native")]
+    pub(crate) fn native_census_persistence(&self)->crate::slime_population::Persistence{
+        use crate::slime_population::Persistence;
+        // Mansion materialization/restoration carries an actual validated
+        // structure post; the reference explicitly makes these residents persistent.
+        if self.mansion_post.is_some()&&matches!(self.kind,MobKind::Evoker|MobKind::Vindicator){return Persistence::Yes;}
+        // Refuse a changed kind, retained farm or special origin rather
+        // than guessing from a generic ID or location.
+        #[cfg(feature="qa-masmorra")] if self.de_gerador{return Persistence::Unknown;}
+        if self.ordinary_spawn_kind==Some(self.kind)&&!self.farm_kept&&self.eco_id.is_none(){Persistence::No}else{Persistence::Unknown}
+    }
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
+            #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
             #[cfg(feature="qa-golem-created-live")]
@@ -1694,9 +1716,17 @@ impl Mob {
         let mut m=Self::new(kind,pos,seed);m.slime.size=size;m.health=crate::slime::max_health(size);Some(m)
     }
     pub fn slime_size(&self)->Option<u8>{self.kind.is_slime().then_some(self.slime.size)}
-    pub(crate) fn dead_slime(kind:MobKind,pos:Vec3,id:u64,size:u8,rng:u64)->Option<Self>{
-        let mut m=Self::new_slime(kind,pos,rng,size)?;m.id=id;m.rng=rng;m.health=0.;Some(m)
+    pub(crate) fn slime_origin_known(&self)->bool{
+        #[cfg(feature="qa-slime-origin-native")] {self.kind==MobKind::Slime&&self.native_census_persistence()==crate::slime_population::Persistence::No}
+        #[cfg(not(feature="qa-slime-origin-native"))] {false}
     }
+    pub(crate) fn dead_slime(kind:MobKind,pos:Vec3,id:u64,size:u8,rng:u64,ordinary:bool)->Option<Self>{
+        let mut m=Self::new_slime(kind,pos,rng,size)?;m.id=id;m.rng=rng;m.health=0.;
+        #[cfg(feature="qa-slime-origin-native")] if ordinary&&kind==MobKind::Slime{m.positive_ordinary_spawn();}
+        #[cfg(not(feature="qa-slime-origin-native"))] let _=ordinary;
+        Some(m)
+    }
+    fn slime_death_receipt(&self)->Option<(u8,u64,bool)>{self.slime_size().map(|n|(n,self.rng,self.slime_origin_known()))}
     pub(crate) fn split_slime(&mut self,existing:&[Mob])->Vec<Mob>{
         if !self.kind.is_slime()||self.health>0.||self.slime.size<=1{return Vec::new();}
         let count=crate::slime::split_count(self.slime.size,self.next_rand()as u32);
@@ -1707,6 +1737,7 @@ impl Mob {
                 if id!=self.id&&!existing.iter().chain(&children).any(|m:&Mob|m.id==id){break seed;}};
             let mut child=Self::new_slime(self.kind,pos,seed,self.slime.size/2).unwrap();
             child.yaw=self.rand_f32()*std::f32::consts::TAU;
+            #[cfg(feature="qa-slime-origin-native")] if self.slime_origin_known(){child.positive_ordinary_spawn();}
             children.push(child);
         }
         children
@@ -1721,6 +1752,7 @@ impl Mob {
 
     pub(crate) fn slime_record(&self)->Option<crate::slime::Record>{
         (self.kind.is_slime()&&self.health>0.).then_some(crate::slime::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.slime,effects:self.effects,
+            #[cfg(feature="qa-slime-origin-native")] ordinary:self.slime_origin_known(),
             floats:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,self.yaw,self.health,
                 self.hurt_timer,self.burn_timer,self.age,self.walk_phase,self.think_timer,self.attack_cooldown,self.wander_dir.x,self.wander_dir.z]})
     }
@@ -1728,7 +1760,9 @@ impl Mob {
         let a=r.floats;let mut m=Self::new_slime(r.kind,Vec3::new(a[0],a[1],a[2]),r.rng,r.state.size).unwrap();
         m.id=r.id;m.rng=r.rng;m.slime=r.state;m.effects=r.effects;m.vel=Vec3::new(a[3],a[4],a[5]);m.yaw=a[6];m.health=a[7];
         m.hurt_timer=a[8];m.burn_timer=a[9];m.age=a[10];m.walk_phase=a[11];m.think_timer=a[12];m.attack_cooldown=a[13];
-        m.wander_dir=Vec3::new(a[14],0.,a[15]);m
+        m.wander_dir=Vec3::new(a[14],0.,a[15]);
+        #[cfg(feature="qa-slime-origin-native")] if r.ordinary&&r.kind==MobKind::Slime{m.positive_ordinary_spawn();}
+        m
     }
     pub(crate) fn husk_record(&self)->Option<crate::husk::Record>{
         ((self.kind==MobKind::Husk||self.husk.converted)&&self.health>0.).then_some(crate::husk::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.husk,effects:self.effects,
@@ -4107,7 +4141,7 @@ impl Mob {
 pub struct MorteMob {
     /// Morreu amarrado: a casca dropa a trela.
     pub leashed:bool,
-    pub slime:Option<(u8,u64)>,
+    pub slime:Option<(u8,u64,bool)>,
     pub pig_saddled:bool,
     pub wool_color: crate::dye_palette::DyeColor,
     pub sheared: bool,
@@ -4934,7 +4968,7 @@ fn update_mobs_full_impl(
             }
             outcome.deaths.push(MorteMob {
                 leashed:mob.leash.is_some(),
-                slime:mob.slime_size().map(|n|(n,mob.rng)),                pig_saddled:mob.pig_saddled(),
+                slime:mob.slime_death_receipt(),                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),
@@ -5216,7 +5250,7 @@ fn update_mobs_full_impl(
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
                             leashed:mob.leash.is_some(),
-                            slime:mob.slime_size().map(|n|(n,mob.rng)),
+                            slime:mob.slime_death_receipt(),
                 pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
@@ -7290,11 +7324,10 @@ impl Spawner {
             // biomas ainda não existem no gerador; não converta Skeleton
             // em outro mob nem gaste um roll extra no spawner comum.
             let seed = self.next_rand();
-            return Some(Mob::new(
-                kind,
-                Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5),
-                seed,
-            ));
+            let mob=Mob::new(kind,Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5),seed);
+            #[cfg(feature="qa-slime-census-native")]
+            let mob={let mut mob=mob;if want_hostile{mob.positive_ordinary_spawn();}mob};
+            return Some(mob);
         }
         None
     }

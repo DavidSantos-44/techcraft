@@ -1,0 +1,39 @@
+name: Strict local Java slime biome weighted catalog
+on:
+  push:
+    branches: ['dot/qa-slime-biome-catalog']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-slime-biome-catalog'
+jobs:
+  catalog:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: slime-biome-catalog
+      - name: Exact weighted rows, duplicate IDs and local archive CRC
+        run: |
+          cargo test --locked --features "$FEATURES" --lib slime_biome_catalog -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-biome.log"
+          grep -q SLIME_BIOME_CATALOG_OK "$RUNNER_TEMP/slime-biome.log"
+          grep -q SLIME_BIOME_LOCAL_JAR_OK "$RUNNER_TEMP/slime-biome.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

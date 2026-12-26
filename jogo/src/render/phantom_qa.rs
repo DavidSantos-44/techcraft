@@ -154,6 +154,12 @@ impl Encounter {
     pub(super) fn undead_threat_positions<'a>(&'a self,world:&'a World)->impl Iterator<Item=Vec3>+'a{
         self.members.iter().filter_map(move|m|(m.health>0.&&self.matches(world)&&world.is_resident(m.flight.center.block_pos())).then_some(m.flight.center))
     }
+    #[cfg(feature="qa-slime-census-carriers")]
+    pub(super) fn census_bodies<'a>(&'a self,world:&'a World)->impl Iterator<Item=crate::slime_population::ExternalBody>+'a{
+        use crate::slime_population::{ExternalBody,Persistence};
+        let source=if self.is_natural(){Persistence::No}else{Persistence::Unknown};
+        self.members.iter().filter(move |_|self.matches(world)).map(move |m|ExternalBody{pos:m.flight.center,health:m.health,evidence:source})
+    }
     pub(super) fn is_natural(&self) -> bool {
         matches!(self.scope, EncounterScope::NaturalPreview)
     }
