@@ -27,7 +27,7 @@ pub struct Variant{
 fn stack_ok(s:ItemStack,registry:&ItemRegistry)->bool{
     // These are global, independently persisted carrier identities. No
     // selected cargo can claim ownership before the owner graph is wired.
-    s.shulker_box.is_none()&&s.hive_payload.is_none()&&item::persistable_stack(s,registry)
+    crate::save::equine_cargo_slot_valid(s,registry)
 }
 impl Variant{
     pub fn bind(body:&HorseRecord,species:Species)->Result<Self,Rejected>{
@@ -154,4 +154,47 @@ mod tests{
         assert_eq!(drops,vec![ItemStack::new(&r,item::ITEM_CHEST,1),ItemStack::new(&r,item::ITEM_DIAMOND,12)]);
         assert_eq!(v.collect_dead_cargo(&dead,&r),Err(Rejected::Collected));assert!(v.slots().is_none());
     }
+}
+
+#[cfg(feature="qa-equine-cargo-profile")]
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct Record {
+    pub id:HorseId,
+    pub species:Species,
+    pub cargo:Option<Box<[Option<ItemStack>;CARGO]>>,
+}
+#[cfg(feature="qa-equine-cargo-profile")]
+impl Species{
+    pub(crate) fn code(self)->u8{match self{Self::Donkey=>1,Self::Mule=>2,Self::Skeleton=>3,Self::Zombie=>4}}
+    pub(crate) fn from_code(c:u8)->Option<Self>{Some(match c{1=>Self::Donkey,2=>Self::Mule,3=>Self::Skeleton,4=>Self::Zombie,_=>return None})}
+}
+#[cfg(feature="qa-equine-cargo-profile")]
+impl Variant{
+    pub(crate) fn archive(&self,b:&HorseRecord)->Result<Option<Record>,Rejected>{
+        if self.id!=b.id{return Err(Rejected::WrongBody)}
+        if b.health==0.{
+            if self.collected&&self.cargo.is_none(){return Ok(None)}
+            return Err(Rejected::NotDead) // native death receipt not consumed: refuse silent loss
+        }
+        self.living(b)?;
+        Ok(Some(Record{id:self.id,species:self.species,cargo:self.cargo.clone()}))
+    }
+    pub(crate) fn restore_record(r:&Record,b:&HorseRecord)->Result<Self,Rejected>{
+        let mut v=Self::bind(b,r.species)?;
+        if r.id!=b.id{return Err(Rejected::WrongBody)}
+        v.cargo=r.cargo.clone();Ok(v)
+    }
+}
+#[cfg(feature="qa-equine-cargo-profile")]
+pub(crate) fn valid_archive(rows:&[Record],bodies:&[HorseRecord],life:Option<&crate::horse_breeding::Archive>,reg:&ItemRegistry)->bool{
+    if rows.is_empty(){return true}
+    let Some(life)=life else{return false};
+    if rows.len()>crate::horse::CAP||!life.valid(bodies)||rows.windows(2).any(|a|a[0].id>=a[1].id){return false;}
+    rows.iter().all(|r|{
+        let Some(b)=bodies.iter().find(|b|b.id==r.id)else{return false};
+        let Some(l)=life.records.iter().find(|l|l.id==r.id)else{return false};
+        b.health>0.&&b.armor.is_none()&&r.id!=0
+        &&r.cargo.as_ref().is_none_or(|slots|r.species.supports_chest()&&b.tamed&&l.life.age>=0
+            &&slots.iter().flatten().all(|s|stack_ok(*s,reg)))
+    })
 }

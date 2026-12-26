@@ -1,0 +1,38 @@
+name: Native equine cargo save and cold exact HLF1 boundary
+on:
+  push:
+    branches: ['dot/qa-equine-cargo-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual native fleet and save cold, exact HLF1 bytes
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_EQC_WITNESS="$RUNNER_TEMP/equine-positive.dvxl"
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-profile equine_cargo_profile_real_fleet -- --nocapture | tee "$RUNNER_TEMP/eqc.log"
+          grep -q EQC_PROFILE_OK "$RUNNER_TEMP/eqc.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-profile equine_cargo::tests
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-profile equine_fleet_selected_existing_native_body
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-horse-life-native equine_cargo_old_reader_refuses_actual_positive -- --nocapture | tee "$RUNNER_TEMP/eqc-old.log"
+          grep -q EQC_OLD_READER_REFUSED "$RUNNER_TEMP/eqc-old.log"

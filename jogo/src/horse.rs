@@ -649,3 +649,28 @@ fn equine_fleet_selected_existing_native_body_cargo_death_and_legacy(){
     assert_eq!(f.records().len(),4);assert_eq!(f.records()[0].health,0.);assert!(f.native_record(1).is_none());
     println!("EQUINE_FLEET_CARGO_OK same_native_id=1 exact_debit=1 actual_death=1 no_armor=1 legacy_armor=1 juvenile_refused=1 no_duplicate=1");
 }
+
+#[cfg(feature="qa-equine-cargo-profile")]
+impl HorseFleet{
+    pub(crate) fn equine_archive(&self,reg:&ItemRegistry)->Result<Vec<crate::equine_cargo::Record>,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::{self,Rejected};
+        let mut rows=Vec::new();
+        for (id,v) in &self.equine_variants {
+            let b=self.rows.iter().find(|b|b.id==*id).ok_or(Rejected::WrongBody)?;
+            if let Some(r)=v.archive(b)?{rows.push(r)}
+        }
+        if !equine_cargo::valid_archive(&rows,&self.rows,self.native_life.as_ref(),reg){return Err(Rejected::InvalidStack)}
+        Ok(rows)
+    }
+    pub(crate) fn restore_equine_archive(&mut self,rows:&[crate::equine_cargo::Record],reg:&ItemRegistry)->bool{
+        use crate::equine_cargo::{self,Variant};
+        if !self.equine_variants.is_empty()||!equine_cargo::valid_archive(rows,&self.rows,self.native_life.as_ref(),reg){return false}
+        let mut next=std::collections::BTreeMap::new();
+        for row in rows{
+            let Some(b)=self.rows.iter().find(|b|b.id==row.id)else{return false};
+            let Ok(v)=Variant::restore_record(row,b)else{return false};
+            next.insert(row.id,v);
+        }
+        self.equine_variants=next;true
+    }
+}

@@ -147,6 +147,7 @@ pub struct World {
     boat_archive: Vec<crate::boat::BoatRecord>,
     horse_archive: Vec<crate::horse::HorseRecord>,
     #[cfg(feature="qa-horse-life-native")] horse_life_archive:Option<crate::horse_breeding::Archive>,
+    #[cfg(feature="qa-equine-cargo-profile")] equine_archive:Vec<crate::equine_cargo::Record>,
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
     squid_archive:Vec<crate::squid::SquidRecord>,
@@ -260,6 +261,7 @@ impl World {
             boat_archive: Vec::new(),
             horse_archive: Vec::new(),
             #[cfg(feature="qa-horse-life-native")] horse_life_archive:None,
+            #[cfg(feature="qa-equine-cargo-profile")] equine_archive:Vec::new(),
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
             squid_archive:Vec::new(),
@@ -831,6 +833,7 @@ impl World {
 
     pub fn set_horse_records(&mut self, rows: &[crate::horse::HorseRecord]) -> bool {
         if !crate::horse::validate_records(rows) { return false; }
+        #[cfg(feature="qa-equine-cargo-profile")] if !self.equine_archive.is_empty()&&!crate::equine_cargo::valid_archive(&self.equine_archive,rows,self.horse_life_archive.as_ref(),&crate::item::ItemRegistry::new()){return false;}
         self.horse_archive.clear();
         self.horse_archive.extend_from_slice(rows);
         true
@@ -842,12 +845,22 @@ impl World {
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn set_horse_life_archive(&mut self,s:Option<crate::horse_breeding::Archive>)->bool{
         if s.as_ref().is_some_and(|s|!s.valid(&self.horse_archive)){return false;}
+        #[cfg(feature="qa-equine-cargo-profile")] if !self.equine_archive.is_empty()&&!crate::equine_cargo::valid_archive(&self.equine_archive,&self.horse_archive,s.as_ref(),&crate::item::ItemRegistry::new()){return false;}
         self.horse_life_archive=s;true
     }
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn take_horse_life_archive(&mut self)->Option<crate::horse_breeding::Archive>{self.horse_life_archive.take()}
 
 
+    #[cfg(feature="qa-equine-cargo-profile")]
+    pub(crate) fn equine_archive(&self)->&[crate::equine_cargo::Record]{&self.equine_archive}
+    #[cfg(feature="qa-equine-cargo-profile")]
+    pub(crate) fn set_equine_archive(&mut self,rows:&[crate::equine_cargo::Record],reg:&crate::item::ItemRegistry)->bool{
+        if !crate::equine_cargo::valid_archive(rows,&self.horse_archive,self.horse_life_archive.as_ref(),reg){return false}
+        self.equine_archive=rows.to_vec();true
+    }
+    #[cfg(feature="qa-equine-cargo-profile")]
+    pub(crate) fn take_equine_archive(&mut self)->Vec<crate::equine_cargo::Record>{std::mem::take(&mut self.equine_archive)}
     pub fn take_horse_records(&mut self) -> Vec<crate::horse::HorseRecord> {
         std::mem::take(&mut self.horse_archive)
     }

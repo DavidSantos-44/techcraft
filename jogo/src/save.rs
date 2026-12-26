@@ -378,6 +378,7 @@ mod brasa;
 #[cfg(feature="qa-creeper-archive-native")] mod creeper_native_profile;
 #[cfg(feature="qa-creeper-ignite-archive")] mod creeper_ignite_profile;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
+#[cfg(feature="qa-equine-cargo-profile")] mod equine_cargo_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
@@ -403,6 +404,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
+    #[cfg(feature="qa-equine-cargo-profile")] if version==equine_cargo_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
     #[cfg(feature="qa-creeper-ignite-archive")] if version==creeper_ignite_profile::VERSION{return true;}
@@ -835,6 +837,17 @@ fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
     }
 }
 
+#[cfg(feature="qa-equine-cargo-core")]
+pub(crate) fn equine_cargo_slot_valid(s:ItemStack,items:&crate::item::ItemRegistry)->bool{
+    // This selected carrier supports only stacks with an exact native slot
+    // representation and no external owner ID. Fish health is encoded in
+    // the slot itself and is retained only when the exact roundtrip matches.
+    if !crate::item::persistable_stack(s,items)||s.hive_payload.is_some()||s.shulker_box.is_some()
+        ||matches!(s.item.0,3700|3800|4100|4101){return false;}
+    let mut bytes=Vec::with_capacity(34);write_slot(&mut bytes,Some(s));
+    let mut r=Reader{data:&bytes,at:0};
+    r.slot(5).ok().flatten()==Some(s)&&r.at==bytes.len()
+}
 /// ALZ1 cargo uses legacy v5 slots and no auxiliary item claims.
 #[cfg(feature="qa-aldeia")]
 pub(crate) fn alz1_cargo_stack(s:ItemStack,items:&crate::item::ItemRegistry)->bool{
@@ -1344,6 +1357,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-parrot-shoulder-profile")] let out=parrot_shoulder_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-goat-ram-memory-profile")] let out=goat_ram_memory_profile::wrap(out,world,others);
     #[cfg(feature="qa-ocelot-profile")] let out=ocelot_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-equine-cargo-profile")] let out=equine_cargo_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3817,6 +3831,7 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(data)!=Some(equine_cargo_profile::VERSION)&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")]
     if save_version_of(data)!=Some(ocelot_profile::VERSION)&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
     #[cfg(all(feature="qa-goat-cooldown-profile",feature="qa-parrot-archive"))]
@@ -3920,6 +3935,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-composter-common-native")]
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
+    #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(data)==Some(equine_cargo_profile::VERSION){return equine_cargo_profile::open(data);}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(data)==Some(creeper_ignite_profile::VERSION){return creeper_ignite_profile::open(data);}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(data)==Some(creeper_native_profile::VERSION){return creeper_native_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
@@ -6288,6 +6304,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(bytes)==Some(equine_cargo_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(bytes)==Some(creeper_ignite_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9469,4 +9486,12 @@ fn general69_ocelot_cannot_borrow_goat_or_parrot_scope(){
     let bird=Mob::new_selected_parrot(Vec3::new(6.,220.,5.),23,|_|Some(2)).unwrap();
     assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[bird])));assert!(game_to_bytes(&w,None,&HashMap::new()).is_empty());
     println!("GENERAL69_SCOPES_OK isolated_oca=1 mixed_grm_refused=1 mixed_parrot_refused=1 no_cross_ownership=1");
+}
+
+#[cfg(all(test,not(feature="qa-equine-cargo-profile")))]
+#[test]
+fn equine_cargo_old_reader_refuses_actual_positive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_EQC_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"EQC1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("EQC_OLD_READER_REFUSED");
 }
