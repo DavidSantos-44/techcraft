@@ -1,0 +1,55 @@
+name: Source juvenile farm damage and no death drops
+on:
+  push:
+    branches: ['dot/qa-creeper-juvenile-farm']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-creeper-juvenile-farm-death'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Shared farm contracts and real App terminal transaction
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_game_damage -- --nocapture | tee "$RUNNER_TEMP/farm-core.log"
+          for key in CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_FARM_STAGE_OK CREEPER_GAME_FARM_GEOMETRY_OK CREEPER_GAME_FARM_CREDIT_OK CREEPER_GAME_FARM_LOOT_OK CREEPER_GAME_FARM_JAR_OK CREEPER_GAME_FARM_TRANSACTION_OK CREEPER_GAME_FARM_MELEE_WINDOW_OK; do grep -q "$key" "$RUNNER_TEMP/farm-core.log"; done
+          grep -q CREEPER_JUVENILE_FARM_DEATH_OK "$RUNNER_TEMP/farm-core.log"
+          grep -q CREEPER_GAME_FARM_SOURCE_DIMENSIONS_OK "$RUNNER_TEMP/farm-core.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_game_effect -- --nocapture | tee "$RUNNER_TEMP/farm-exposure.log"
+          grep -q CREEPER_GAME_EFFECT_ENDPOINT_OK "$RUNNER_TEMP/farm-exposure.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general58_stage
+          exe=target/debug/jogo-voxel-david
+          stage=target/debug/examples/qa_general58_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/creeper_farm_terminal_process.py "$exe" | tee "$RUNNER_TEMP/farm-app.log"
+          grep -q CREEPER_FARM_APP_OK "$RUNNER_TEMP/farm-app.log"
+          python ../qa-trabalho/integracao/creeper_terminal_process.py "$exe" | tee "$RUNNER_TEMP/player-app.log"
+          grep -q CREEPER_TERMINAL_SHIELD_APP_OK "$RUNNER_TEMP/player-app.log"
+          "$stage" "$RUNNER_TEMP/g58-farm-regression" | tee "$RUNNER_TEMP/g58-stage.log"
+          grep -q GENERAL58_STAGE_OK "$RUNNER_TEMP/g58-stage.log"
+          python ../qa-trabalho/integracao/general58_stage_process.py "$exe" "$RUNNER_TEMP/g58-farm-regression" | tee "$RUNNER_TEMP/g58-app.log"
+          grep -q GENERAL58_OPEN_OK "$RUNNER_TEMP/g58-app.log"

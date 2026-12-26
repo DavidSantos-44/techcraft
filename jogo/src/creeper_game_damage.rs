@@ -233,6 +233,18 @@ pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creepe
     // Default knockback-resistance is zero for the supported body kinds.
     classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
 }
+/// The juvenile carrier requires the actual opt-in collision/visual
+/// dimensions, not an invented smaller sampling box.
+#[cfg(feature="qa-creeper-juvenile-farm-death")]
+fn farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
+    use crate::creeper_game_effect::{Admission as Geometric,classify_actual_geometry};
+    if !body.is_juvenile(){return adult_farm_geometry(world,power,center,body);}
+    let Some((width,height,eye))=source_farm_dimensions(body.kind,true)else{return Geometric::Unknown;};
+    let def=body.def();
+    if def.half_width!=width*0.5||def.height!=height{return Geometric::Unknown;}
+    classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
+}
 #[test]
 fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
     use crate::{mobs::{Mob,MobKind},math::{Vec3,IVec3},world::World,chunk::ChunkPos,
@@ -316,16 +328,28 @@ impl RecentPlayer {
 pub(crate) struct FarmDeathAttribution{
     pub cause:crate::vanilla_loot::LootDamageCause,
     pub recent_player_loot:bool,
+    pub loot_eligible:bool,
     pub player_xp_credit_eligible:bool,
     pub advancement_player_cause:bool,
 }
 impl FarmDeathAttribution{
+    #[cfg(feature="qa-creeper-juvenile-farm-death")]
+    fn juvenile_creeper()->Self{
+        // Java LivingEntity.shouldDropLoot and shouldDropExperience
+        // both return !isBaby(). The ageable farm kinds have no override
+        // granting unconditional experience. No loot context or XP draw
+        // is needed, even with recent player credit.
+        use crate::{vanilla_loot::{LootDamageCause,LootActor},mobs::MobKind};
+        let actor=LootActor::Mob(MobKind::Creeper);
+        Self{cause:LootDamageCause{attacker:Some(actor),direct:Some(actor)},recent_player_loot:false,
+            loot_eligible:false,player_xp_credit_eligible:false,advancement_player_cause:false}
+    }
     fn creeper(history:RecentPlayer)->Option<Self>{
         use crate::{vanilla_loot::{LootDamageCause,LootActor},mobs::MobKind};
         let recent=history.loot_player_credit()?;
         let actor=LootActor::Mob(MobKind::Creeper);
         Some(Self{cause:LootDamageCause{attacker:Some(actor),direct:Some(actor)},
-            recent_player_loot:recent,player_xp_credit_eligible:recent,advancement_player_cause:false})
+            recent_player_loot:recent,loot_eligible:true,player_xp_credit_eligible:recent,advancement_player_cause:false})
     }
 }
 /// Actual body identity and shared window. Admission from other sources
@@ -358,14 +382,22 @@ pub(crate) fn stage_farm_explosion(world:&crate::world::World,power:crate::creep
     center:crate::math::Vec3,body:&crate::mobs::Mob,receiver:FarmReceiver)->FarmExplosionAdmission{
     use crate::creeper_game_effect::Admission as Geo;
     if body.id!=receiver.body_id{return FarmExplosionAdmission::Unknown;}
-    let g=match adult_farm_geometry(world,power,center,body){
+    #[cfg(feature="qa-creeper-juvenile-farm-death")]
+    let geo=farm_geometry(world,power,center,body);
+    #[cfg(not(feature="qa-creeper-juvenile-farm-death"))]
+    let geo=adult_farm_geometry(world,power,center,body);
+    let g=match geo{
         Geo::Outside|Geo::CoincidentDirection=>return FarmExplosionAdmission::Outside,
         Geo::Unknown=>return FarmExplosionAdmission::Unknown,
         Geo::Known(g)=>g,
     };
     let Some(hit)=stage_unarmored_farm(g,body,receiver.window)else{return FarmExplosionAdmission::Unknown;};
     let death=if hit.receipt.died{
-        let Some(attribution)=FarmDeathAttribution::creeper(receiver.recent)else{return FarmExplosionAdmission::Unknown;};
+        #[cfg(feature="qa-creeper-juvenile-farm-death")]
+        let attribution=if body.is_juvenile(){Some(FarmDeathAttribution::juvenile_creeper())}else{FarmDeathAttribution::creeper(receiver.recent)};
+        #[cfg(not(feature="qa-creeper-juvenile-farm-death"))]
+        let attribution=FarmDeathAttribution::creeper(receiver.recent);
+        let Some(attribution)=attribution else{return FarmExplosionAdmission::Unknown;};
         Some(attribution)
     }else{None};
     let receiver=FarmReceiver{window:hit.window,..receiver};

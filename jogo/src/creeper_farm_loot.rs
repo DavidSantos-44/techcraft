@@ -78,7 +78,7 @@ impl Catalog{
         let death=stage.death?;
         let body=&stage.hit.body;
         let actor=LootActor::Mob(MobKind::Creeper);
-        if !stage.hit.receipt.died||body.health!=0.||body.is_juvenile()
+        if !death.loot_eligible||!stage.hit.receipt.died||body.health!=0.||body.is_juvenile()
             ||body.eco_id.is_some()||body.pig_saddled()||body.id!=stage.receiver.body_id
             ||death.cause.attacker!=Some(actor)||death.cause.direct!=Some(actor)||death.advancement_player_cause{return None;}
         let mut ctx=LootContext::new(seed);
@@ -240,7 +240,7 @@ pub(crate) fn commit_farm_receivers(
         receipt.struck.push(id);
         if let Some(death)=stage.death{
             receipt.deaths.push(id);
-            if do_mob_loot{
+            if do_mob_loot&&death.loot_eligible{
                 let input=draws.get(&id)?;used_draws+=1;
                 for stack in catalog?.roll_death(&stage,Some(input.observed_on_fire),items,input.seed)?{
                     staged_drops.push(DroppedItem::new(stack,body.pos+Vec3::new(0.,0.5,0.),Vec3::new(0.,2.,0.)));
@@ -399,4 +399,48 @@ pub(crate) fn signed_process_fixture()->Result<Catalog,String>{
     let owned:Vec<_>=rows.iter().map(|(k,b)|(k.clone(),crate::updater::sha256_hex(b))).collect();
     let expected:Vec<_>=owned.iter().map(|(k,v)|(k.as_str(),v.as_str())).collect();
     Catalog::from_rows(rows,&expected)
+}
+
+#[cfg(all(test,feature="qa-creeper-juvenile-farm-death"))]
+#[test]
+fn creeper_game_damage_juvenile_actual_receiver_deaths_no_loot_or_xp_draws(){
+    use std::collections::BTreeMap;
+    use crate::{math::{Vec3,IVec3},world::World,chunk::ChunkPos,block::{AIR,STONE},
+        creeper_game_effect::Power,creeper_game_damage::{FarmReceiver,RecentPlayer,AdmittedSource,FarmExplosionAdmission,stage_farm_explosion}};
+    let mut w=World::new(91);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,249,z),STONE);
+        for y in 250..255{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let feet=Vec3::new(7.5,250.,8.5);
+    let kinds=[MobKind::Cow,MobKind::Sheep,MobKind::Pig,MobKind::Chicken,MobKind::Rabbit];
+    let mut bodies:Vec<_>=kinds.into_iter().enumerate().map(|(n,k)|{
+        let mut m=Mob::new(k,feet,201+2*n as u64);m.make_juvenile();m
+    }).collect();
+    let mut far=Mob::new(MobKind::Pig,Vec3::new(11.3,250.,8.5),211);far.make_juvenile();
+    bodies.push(far);
+    let mut receivers:BTreeMap<_,_>=bodies.iter().map(|m|(m.id,FarmReceiver::fresh_observed(m))).collect();
+    let first=receivers.get_mut(&201).unwrap();let hit=first.window.admit(1.,false);first.recent.observe(hit,AdmittedSource::LocalPlayer);
+    bodies[0].health-=1.;
+    receivers.get_mut(&203).unwrap().recent=RecentPlayer::from_unknown_history();
+    for body in &bodies[..5]{
+        match stage_farm_explosion(&w,Power::Ordinary,center,body,receivers[&body.id]){
+            FarmExplosionAdmission::Known(s)=>{
+                assert!(s.hit.receipt.died);let death=s.death.unwrap();
+                assert!(!death.loot_eligible&&!death.player_xp_credit_eligible&&!death.recent_player_loot);
+                assert_eq!(s.hit.body.health,0.);
+            }
+            other=>panic!("actual juvenile body not admitted: {other:?}")
+        }
+    }
+    let mut ground=Vec::new();let mut xp=Vec::new();let items=ItemRegistry::new();
+    let mut invalid=BTreeMap::new();
+    invalid.insert(201,DeathDraws{seed:1,observed_on_fire:false,xp_amount:Some(1)});
+    let original=bodies.iter().map(|m|(m.id,m.health,m.vel)).collect::<Vec<_>>();let before=receivers.clone();
+    assert!(commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,None,true,&invalid,&items,&mut ground,&mut xp).is_none());
+    assert_eq!(bodies.iter().map(|m|(m.id,m.health,m.vel)).collect::<Vec<_>>(),original);assert_eq!(receivers,before);
+    let receipt=commit_farm_receivers(&w,Power::Ordinary,center,&mut bodies,&mut receivers,None,true,&BTreeMap::new(),&items,&mut ground,&mut xp).unwrap();
+    assert_eq!(receipt.deaths,vec![201,203,205,207,209]);assert_eq!(receipt.struck,vec![201,203,205,207,209,211]);
+    assert_eq!(receipt.drops,0);assert_eq!(receipt.xp_points,0);assert!(ground.is_empty()&&xp.is_empty());
+    assert_eq!(bodies.len(),1);assert_eq!(bodies[0].id,211);assert!(bodies[0].health>0.&&bodies[0].health<far.health);
+    assert_eq!(receivers.keys().copied().collect::<Vec<_>>(),vec![211]);
+    println!("CREEPER_JUVENILE_FARM_DEATH_OK five_actual_bodies=1 survivor=1 known_credit_no_xp=1 unknown_credit_irrelevant=1 zero_loot_draws=1 extra_draw_atomic_refusal=1");
 }

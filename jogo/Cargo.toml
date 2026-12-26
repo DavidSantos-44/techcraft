@@ -200,6 +200,7 @@ qa-creeper-ai-app = ["qa-creeper-target-acquisition","qa-creeper-float-native","
 qa-creeper-native-pursuit = ["qa-creeper-ai-app"]
 qa-general58-stage = ["qa-general57-stage","qa-creeper-native-pursuit","qa-creeper-native-visual-clock","qa-creeper-materials"]
 qa-creeper-farm-terminal = ["qa-general58-stage"]
+qa-creeper-juvenile-farm-death = ["qa-creeper-farm-terminal","qa-farm-source-dimensions"]
 qa-creeper-torch-terminal-app = ["qa-creeper-farm-terminal","qa-creeper-torch-support"]
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]

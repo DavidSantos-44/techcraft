@@ -53,7 +53,7 @@ impl FarmScope{
                 FarmExplosionAdmission::Known(s)=>s,
             };
             println!("CREEPER_FARM_ACTUAL_RECEIVER id={id} center={center:?} pos={:?} hp_before={} raw={} hp_after={} died={}",body.pos,body.health,stage.hit.receipt.adjusted_raw,stage.hit.body.health,stage.hit.receipt.died);
-            if let Some(death)=stage.death.filter(|_|self.do_mob_loot){
+            if let Some(death)=stage.death.filter(|d|self.do_mob_loot&&d.loot_eligible){
                 let p=body.pos.block_pos();
                 let mut rng=SchedulerRandom::for_chunk(app.world.seed^source^id^0x8a7f56c1,tick,ChunkPos::from_world(p.x,p.z));
                 let a=u64::from(rng.bounded(1<<21)?);let b=u64::from(rng.bounded(1<<21)?);let c=u64::from(rng.bounded(1<<22)?);
@@ -107,7 +107,10 @@ impl App{
         if stage.receipt.died{
             // Direct player kill remains the existing player loot path,
             // not the Creeper-only source catalog.
-            let dead=self.mobs.remove(index);self.mob_loot(kind,pos,Some(dead),true);
+            let dead=self.mobs.remove(index);
+            #[cfg(feature="qa-creeper-juvenile-farm-death")]
+            if dead.is_juvenile(){return Some(true);}
+            self.mob_loot(kind,pos,Some(dead),true);
         }
         Some(true)
     }
