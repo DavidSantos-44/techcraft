@@ -1,7 +1,7 @@
 name: General 56 native horse and hay Windows package
 on:
   push:
-    branches: ['dot/qa-general56-horse-package']
+    branches: ['dot/qa-general56-horse-package','dot/qa-general56-horse-package-r2']
   workflow_dispatch:
 permissions:
   contents: read

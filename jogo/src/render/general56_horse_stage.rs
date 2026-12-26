@@ -55,7 +55,9 @@ pub fn prepare_general56_horse_stage(root:&Path)->Result<(),String>{
     let feet=pos(0.5,2.5);
     let entry=create_world_entry(&root.join("mundos"),"Cavalos e feno",seed,GameMode::Survival.name()).map_err(|e|e.to_string())?;
     let player=PlayerSave::new(feet,0.,0.,feet,sv);
-    let raw=save::game_to_bytes_extras(&w,Some(&player),&SaveExtras::default());
+    let (f,c,t,e,a)=(std::collections::HashMap::new(),std::collections::HashMap::new(),std::collections::HashMap::new(),std::collections::HashMap::new(),std::collections::HashMap::new());
+    let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let raw=save::game_to_bytes_extras(&w,Some(&player),&extras);
     let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&entry.save_path).map_err(|e|e.to_string())?;
     f.write_all(&raw).and_then(|_|f.sync_all()).map_err(|e|e.to_string())?;
     let loaded=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
