@@ -274,3 +274,36 @@ for op,t in segment:
 assert any("PARROT" in x for x in found)
 print("PARROT_SPAWN_PLACEMENT_FACT",",".join(found))
 print("PARROT_SPAWN_SOURCE_FACTS_OK no_media=1")
+
+# Player-level shoulder release: print only factual mapped names/constant
+# comparisons, not source bytecode or assets. Identify exact gate owner.
+def bounded_facts(c,n,args):
+    rs=exact(c,n,lambda a:a==args)
+    calls=set();fs=set();nums=set();branches=set()
+    for op,t in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                calls.update(owner.rsplit(".",1)[-1]+"."+m for m,_,o in methods.get(owner,[]) if o==a.group(2))
+        if op in ("getfield","getstatic","putfield","putstatic"):
+            a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                fs.update(owner.rsplit(".",1)[-1]+"."+m for _,m,o in fields.get(owner,[]) if o==a.group(2))
+        if op.startswith("ldc"):
+            v=re.search(r"// (?:int|long|float|double) (-?[0-9.]+[dfl]?)$",t.strip())
+            if v:nums.add(v.group(1))
+        if op in ("bipush","sipush"):nums.add(t.strip())
+        if op.startswith("if") or op in ("fcmpg","fcmpl","lcmp"):branches.add(op)
+    keep=lambda value:any(z in value.lower() for z in ("shoulder","fall","water","fly","flying","sleep","snow","abilities","gametime","level","addfresh","entity","left","right","hurt","position","pos","invulnerable"))
+    print("PARROT_PLAYER_SHOULDER_FACT",n,"nums="+",".join(sorted(nums)),"calls="+",".join(sorted(x for x in calls if keep(x))),"fields="+",".join(sorted(x for x in fs if keep(x))),"comparators="+",".join(sorted(branches)))
+    return rs
+dismount=[]
+for n,args,_ in methods[player]:
+    if n in ("aiStep","hurt","removeEntitiesOnShoulder","removeEntityOnShoulder","setEntityOnShoulder","tryToStartFallFlying","rideTick"):
+        rs=bounded_facts(player,n,args);dismount.append((n,rs))
+assert any(n=="removeEntitiesOnShoulder" for n,_ in dismount)
+assert any(n=="aiStep" for n,_ in dismount)
+assert any(call(rs,player,"removeEntitiesOnShoulder") for _,rs in dismount)
+print("PARROT_SHOULDER_RELEASE_SOURCE_FACTS_OK identified_actual_player_methods=1 no_media=1")
