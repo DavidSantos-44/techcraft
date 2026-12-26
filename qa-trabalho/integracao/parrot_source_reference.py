@@ -511,7 +511,7 @@ print("PARROT_WILD_GOAL_SOURCE_OK no_audio=1 no_media=1")
 # Source tree-perch support and physical search extent; don't infer
 # from the generic flying destination heightmap.
 wander=parrot+"$ParrotWanderGoal"
-tree=exact(wander,"getTreePos","")
+tree=exact(wander,"getTreePos",lambda a:a=="")
 block="net.minecraft.world.level.block.Blocks"
 tags="net.minecraft.tags.BlockTags"
 tree_facts={}
