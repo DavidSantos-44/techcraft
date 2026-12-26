@@ -15,7 +15,8 @@ pub fn horse_life_process_proof()->Result<(),String>{
         ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT HORSE LIFE DISPOSABLE 1\n"){return Err("Disposable marker required".into());}
     let worlds=root.join("mundos");if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
     let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
-    if !a.create_world_with_proof(&worlds,"Ordinary horse life",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let seed=if cfg!(feature="qa-horse-spawn-native"){7}else{199};
+    if !a.create_world_with_proof(&worlds,"Ordinary horse life",seed,GameMode::Survival,None)?{return Err(a.error_message.clone());}
     let entry=a.current_world.clone().ok_or("New world absent")?;a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.mobs.clear();
     #[cfg(feature="qa-horse-spawn-native")]
     {
@@ -23,20 +24,8 @@ pub fn horse_life_process_proof()->Result<(),String>{
         // A real natural chunk, not a hand-placed grass fixture.
         // Select a generated candidate that has a valid first site, then
         // reach it via the same prime/stream insertion used by the App.
-        let mut picked=None;
-        'search:for r in 0..=28i32{for cx in -r..=r{for cz in -r..=r{
-            if cx.abs().max(cz.abs())!=r{continue;}
-            let chunk=ChunkPos::new(cx,cz);
-            let Some((x,z))=crate::horse::spawn_site(a.world.seed,chunk)else{continue;};
-            let y=crate::generation::terrain_height(a.world.seed,x,z)+1;
-            let generated=crate::generation::generate_chunk(a.world.seed,chunk);
-            let lx=x.rem_euclid(16);let lz=z.rem_euclid(16);
-            if generated.get(lx,y-1,lz)==crate::block::GRASS&&generated.get(lx,y,lz)==crate::block::AIR
-                &&(1..=4).all(|dy|generated.get(lx,y+dy,lz)==crate::block::AIR){
-                picked=Some((chunk,Vec3::new(x as f32+0.5,y as f32+2.,z as f32+0.5)));break 'search;
-            }
-        }}}
-        let (chunk,at)=picked.ok_or("No generated horse candidate")?;
+        let (chunk,at)=crate::horse::qa_generated_spawn_candidate(seed).ok_or("No generated horse candidate")?;
+        let at=at+Vec3::new(0.,2.,0.);
         a.player=Player::new(at);a.reset_streaming_around_player();
         let generated:Vec<_>=a.horses.records().iter().filter(|h|ChunkPos::from_world(h.pos.block_pos().x,h.pos.block_pos().z)==chunk)
             .map(|h|h.id).collect();assert!(!generated.is_empty());

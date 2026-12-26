@@ -1,7 +1,7 @@
 name: Native natural horse trait initialization and cold reopen
 on:
   push:
-    branches: ['dot/qa-horse-spawn-native']
+    branches: ['dot/qa-horse-spawn-native','dot/qa-horse-spawn-native-r2']
   workflow_dispatch:
 permissions:
   contents: read

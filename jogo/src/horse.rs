@@ -71,6 +71,8 @@ mod native_birth;
 pub(crate) use native_birth::Birth;
 #[cfg(feature="qa-horse-spawn-native")]
 mod native_spawn;
+#[cfg(feature="qa-horse-spawn-native")]
+pub(crate) use native_spawn::qa_generated_spawn_candidate;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorseRecord {

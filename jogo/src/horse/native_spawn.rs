@@ -92,23 +92,36 @@ fn horse_native_spawn_group_reference_order(){
     println!("HORSE_NATIVE_SPAWN_GROUP_OK seeds=4096 first_adults=4096 second_babies={babies} shared_coat=1 stable_draw_order=1");
 }
 
+#[cfg(test)]
+fn find_generated_site(seed:u64)->Option<(World,ChunkPos,HorseFleet)>{
+    // Same bounded coordinate window as the prior accepted dot_cavalo
+    // integration test (seed 7), and actual spawn predicate, not a
+    // heuristic over terrain labels or hand-added grass.
+    for n in 0..14_400{
+        let cp=ChunkPos::new(n%120-60,n/120-60);
+        if spawn_site(seed,cp).is_none(){continue;}
+        let mut world=World::new(seed);world.insert_chunk(crate::generation::generate_chunk(seed,cp));
+        let mut legacy=HorseFleet::new(seed);
+        if legacy.spawn_chunk(&world,cp)>0{return Some((world,cp,legacy));}
+    }
+    None
+}
+/// For the signed disposable ordinary-world proof only, find a real
+/// generated candidate using the same actual legacy admission predicate.
+pub(crate) fn qa_generated_spawn_candidate(seed:u64)->Option<(ChunkPos,Vec3)>{
+    for n in 0..14_400{
+        let cp=ChunkPos::new(n%120-60,n/120-60);
+        if spawn_site(seed,cp).is_none(){continue;}
+        let mut world=World::new(seed);world.insert_chunk(crate::generation::generate_chunk(seed,cp));
+        let mut legacy=HorseFleet::new(seed);
+        if legacy.spawn_chunk(&world,cp)>0{return Some((cp,legacy.records()[0].pos));}
+    }
+    None
+}
 #[test]
 fn horse_native_spawn_existing_legacy_is_not_reidentified(){
-    let seed=199;
-    let mut world=World::new(seed);let mut found=None;
-    'search:for r in 0..=24i32{for cx in -r..=r{for cz in -r..=r{
-        if cx.abs().max(cz.abs())!=r{continue;}
-        let chunk=ChunkPos::new(cx,cz);let Some((x,z))=spawn_site(seed,chunk)else{continue;};
-        let y=crate::generation::terrain_height(seed,x,z)+1;
-        let generated=crate::generation::generate_chunk(seed,chunk);
-        let local=(x.rem_euclid(16),z.rem_euclid(16));
-        if generated.get(local.0,y-1,local.1)==GRASS&&generated.get(local.0,y,local.1)==crate::block::AIR
-            &&(1..=4).all(|dy|generated.get(local.0,y+dy,local.1)==crate::block::AIR){
-            found=Some((chunk,generated));break 'search;
-        }
-    }}}
-    let (chunk,generated)=found.expect("natural candidate");world.insert_chunk(generated);
-    let mut legacy=HorseFleet::new(seed);let added=legacy.spawn_chunk(&world,chunk);assert!(added>0);
+    let seed=7;
+    let (world,chunk,mut legacy)=find_generated_site(seed).expect("natural candidate");
     let original=legacy.records().to_vec();
     legacy.set_native_spawn(true);legacy.spawn_chunk(&world,chunk);
     for row in &original{
