@@ -155,6 +155,7 @@ qa-slime-structure-catalog = ["qa-slime-biome-projection","qa-camaras"]
 qa-slime-weighted-admission = ["qa-slime-census-carriers","qa-slime-structure-catalog"]
 qa-slime-origin-native = ["qa-slime-weighted-admission"]
 qa-slime-scheduler-native = ["qa-slime-origin-native"]
+qa-slime-height-summary = ["qa-slime-scheduler-native"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

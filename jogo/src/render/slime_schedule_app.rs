@@ -17,6 +17,7 @@ pub(super) struct Runtime{
     last_tick:u64,
     projections:std::collections::HashMap<ChunkPos,ProjectionChunk>,
     projection_bakes:u64,projection_hits:u64,
+    #[cfg(feature="qa-slime-height-summary")] fast_height:bool,
     // Small counters for the real clock/fixture witness. No allocations
     // or output per tick. Nothing is serialized or used for spawn rate.
     completed:u64,sampled:u64,admitted:u64,crossed:u64,
@@ -28,7 +29,7 @@ impl Runtime{
         Ok(Self::new(catalog,structures,tick))
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
-        Self{catalog,_structures:structures,last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,completed:0,sampled:0,admitted:0,crossed:0}
+        Self{catalog,_structures:structures,last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
     }
     fn tick(&mut self,a:&mut App,clock:Clock){
         let t=clock.simulated_ticks();
@@ -57,7 +58,11 @@ impl Runtime{
             if global>=population.cap()||local>=70{break;}
             let mut rng=SchedulerRandom::for_chunk(world.seed,t,cp);
             self.sampled=self.sampled.saturating_add(1);
-            let Some(start)=sample_start(world,cp,&mut rng)else{continue;};
+            #[cfg(feature="qa-slime-height-summary")]
+            let start=sample_start_with_height(world,cp,&mut rng,self.fast_height);
+            #[cfg(not(feature="qa-slime-height-summary"))]
+            let start=sample_start(world,cp,&mut rng);
+            let Some(start)=start else{continue;};
             if start.y<1||start.y>=crate::chunk::WORLD_HEIGHT{continue;}
             // Walk keeps Y but may enter another eligible chunk. The
             // slime-chunk rule belongs to the actual destination, not
@@ -119,11 +124,17 @@ impl Runtime{
 
 /// The source uses WORLD_SURFACE (any non-air, including fluids and
 /// foliage), not TechCraft's solid-only surface_height helper.
-fn sample_start(world:&World,cp:ChunkPos,rng:&mut impl NaturalDraws)->Option<IVec3>{
+#[cfg(not(feature="qa-slime-height-summary"))]
+fn sample_start(world:&World,cp:ChunkPos,rng:&mut impl NaturalDraws)->Option<IVec3>{sample_start_with_height(world,cp,rng,false)}
+#[cfg(all(test,feature="qa-slime-height-summary"))]
+fn sample_start(world:&World,cp:ChunkPos,rng:&mut impl NaturalDraws)->Option<IVec3>{sample_start_with_height(world,cp,rng,true)}
+fn sample_start_with_height(world:&World,cp:ChunkPos,rng:&mut impl NaturalDraws,_fast:bool)->Option<IVec3>{
     let chunk=world.chunk(cp)?;
     let lx=rng.bounded(16)? as i32;let lz=rng.bounded(16)? as i32;
     if lx>=16||lz>=16{return None;}
-    let top=(0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|!chunk.get(lx,y,lz).is_air()).unwrap_or(-1);
+    let old=|| (0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|!chunk.get(lx,y,lz).is_air()).unwrap_or(-1);
+    #[cfg(feature="qa-slime-height-summary")] let top=if _fast{chunk.world_surface_non_air(lx,lz)}else{old()};
+    #[cfg(not(feature="qa-slime-height-summary"))] let top=old();
     let y=rng.bounded((top+2)as u32)? as i32;
     if y>top+1{return None;}
     let(x,z)=cp.origin();Some(IVec3::new(x+lx,y,z+lz))
@@ -337,4 +348,70 @@ fn slime_scheduler_cross_chunk_actual_admission_and_distance(){
     assert!(sd(site,a.player.pos,target+Vec3::new(24.,0.,0.)));
     assert!(!sd(site,a.player.pos,target+Vec3::new(23.,0.,0.)));
     println!("SLIME_SCHEDULE_CROSS_CHUNK_OK non_slime_source=1 cached_refused=1 actual_destination=1 no_load=1 distance_center=1");
+}
+
+#[cfg(all(test,feature="qa-slime-height-summary"))]
+#[test]
+fn slime_scheduler_world_surface_ab_exact_after_edits(){
+    use crate::{block::{AIR,STONE,WATER,LEAVES},chunk::Chunk};
+    let mut chunk=Chunk::new(ChunkPos::new(-3,-7));
+    let check=|c:&Chunk,x,z|{
+        let old=(0..crate::chunk::WORLD_HEIGHT).rev().find(|&y|!c.get(x,y,z).is_air()).unwrap_or(-1);
+        assert_eq!(c.world_surface_non_air(x,z),old);old
+    };
+    assert_eq!(check(&chunk,2,3),-1);
+    chunk.set(2,12,3,STONE);chunk.set(2,63,3,WATER);chunk.set(2,255,3,LEAVES);
+    assert_eq!(check(&chunk,2,3),255);
+    chunk.set(2,255,3,AIR);assert_eq!(check(&chunk,2,3),63);
+    chunk.set(2,63,3,AIR);assert_eq!(check(&chunk,2,3),12);
+    chunk.set(2,12,3,AIR);assert_eq!(check(&chunk,2,3),-1);
+    let mut columns=0usize;
+    for z in -4..=4{for x in -4..=4{
+        let mut generated=crate::generation::generate_chunk(73,ChunkPos::new(x,z));
+        for lz in 0..16{for lx in 0..16{check(&generated,lx,lz);columns+=1;}}
+        for (lx,lz) in [(2,3),(0,0),(15,15)]{
+            let top=check(&generated,lx,lz);let previous=generated.get(lx,255,lz);
+            generated.set(lx,255,lz,WATER);assert_eq!(check(&generated,lx,lz),255);
+            generated.set(lx,255,lz,previous);assert_eq!(check(&generated,lx,lz),top);
+        }
+    }}
+    assert_eq!(columns,81*256);
+    println!("SLIME_HEIGHT_SUMMARY_EXACT_OK real_columns={columns} edits=243 empty=1 water=1 leaves=1 no_new_storage=1");
+}
+
+#[cfg(all(test,feature="qa-slime-height-summary"))]
+#[test]
+fn slime_scheduler_world_surface_actual_radius6_ab(){
+    use crate::{slime_biome_catalog::structure::StructureCatalog,slime_population::EngineOccupation};
+    fn build(fast:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(73);a.mobs.clear();
+        a.player=Player::new(Vec3::new(8.5,130.,8.5));a.world_spawn=Vec3::new(0.5,130.,0.5);
+        a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+        a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,ChunkPos::new(0,0),6);
+        let clock=Clock::fresh();a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::new(clock);
+        // Authored mixed weighted rows; preserve selection and outcomes.
+        let data=br#"{"spawners":{"monster":[{"type":"minecraft:qa_other","weight":99,"minCount":1,"maxCount":1},{"type":"minecraft:slime","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{}}"#;
+        let version=br#"{"id":"1.21.1"}"#;
+        let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+        let catalog=Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),data.to_vec()))).unwrap();
+        let mut r=Runtime::new(catalog,StructureCatalog::bake(version,[]).unwrap(),0);r.fast_height=fast;a.slime_scheduler=Some(r);a
+    }
+    let mut a=build(false);let mut b=build(true);let n=a.world.chunk_count();assert_eq!(n,b.world.chunk_count());
+    assert_eq!(a.streamer.active_count(),169);assert_eq!(b.streamer.active_count(),169);
+    let mut old=Vec::with_capacity(80);let mut new=Vec::with_capacity(80);
+    fn sample(a:&mut App)->f64{let t=std::time::Instant::now();a.advance_native_world_clock(0.05);t.elapsed().as_secs_f64()*1000.}
+    for i in 0..90{
+        let (o,c)=if i%2==0{let x=sample(&mut a);let y=sample(&mut b);(x,y)}else{let y=sample(&mut b);let x=sample(&mut a);(x,y)};
+        if i>=10{old.push(o);new.push(c);}
+        assert_eq!(a.native_clock,b.native_clock);
+        assert_eq!(crate::slime::snapshot(&a.mobs),crate::slime::snapshot(&b.mobs));
+        let x=a.slime_scheduler.as_ref().unwrap();let y=b.slime_scheduler.as_ref().unwrap();
+        assert_eq!((x.completed,x.sampled,x.admitted,x.crossed,x.projection_bakes,x.projection_hits),(y.completed,y.sampled,y.admitted,y.crossed,y.projection_bakes,y.projection_hits));
+    }
+    assert_eq!(a.world.engine_occupation.as_ref().unwrap().records(),b.world.engine_occupation.as_ref().unwrap().records());
+    assert_eq!(a.world.chunk_count(),n);assert_eq!(b.world.chunk_count(),n);
+    let r=a.slime_scheduler.as_ref().unwrap();assert_eq!(r.completed,90);assert!(r.sampled>=169*30);
+    old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
+    let gain=(old[40]-new[40])/old[40];let decision=if gain>=0.15&&new[75]<=old[75]{"PASS"}else{"VETO"};
+    println!("SLIME_HEIGHT_SUMMARY_AB_OK ticks=90 real_samples={} actual_slimes={} exact_receipts=1 old_p50_ms={:.6} new_p50_ms={:.6} old_p95_ms={:.6} new_p95_ms={:.6} gain_pct={:.2} decision={} no_acer_claim=1",r.sampled,r.admitted,old[40],new[40],old[75],new[75],gain*100.,decision);
 }
