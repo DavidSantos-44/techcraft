@@ -1408,7 +1408,13 @@ impl Mob {
         if !distance.is_finite(){state.target=None;self.vel=Vec3::ZERO;return Event::Refused;}
         if distance<0.02{state.target=None;self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Arrived;}
         let speed=10.*crate::parrot_contract::FLYING_ATTRIBUTE as f32*self.effects.speed_multiplier();
-        let step=delta.normalized()*(speed*0.05).min(distance);let next=self.pos+step;let def=self.def();
+        // Conservative two-leg approach to the top of the perch: rise
+        // before crossing the support, descend only after horizontal
+        // alignment. Every leg still passes actual collision; this is
+        // not a claim of complete Java pathfinding.
+        let flat=Vec3::new(delta.x,0.,delta.z);
+        let travel=if delta.y>0.02{Vec3::new(0.,delta.y,0.)}else if delta.y< -0.02&&flat.length()>0.02{flat}else{delta};
+        let step=travel.normalized()*(speed*0.05).min(travel.length());let next=self.pos+step;let def=self.def();
         if !active(next.block_pos())||!w.is_resident(next.block_pos())||crate::block::fluid_info(w.get_block(next.block_pos())).is_some()
             ||crate::vehicle::blocked(w,crate::vehicle::body(next,def.half_width,def.height),true){
             state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;
