@@ -118,6 +118,8 @@ mod end_small_islands_java_qa;
 mod end_chorus_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
+#[cfg(feature="qa-pearl-ordinary-core")]
+pub mod pearl_ordinary_core;
 mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;

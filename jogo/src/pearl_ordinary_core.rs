@@ -1,0 +1,148 @@
+//! Ordinary-flight collection kernel, not yet connected to App input,
+//! normal save or gateway generation. A caller supplies the actual
+//! owner/destination and commits the result to the ordinary world.
+use crate::{dimension::Dimension,math::IVec3,mobs::Mob,painting::HangingTarget,pearl_kinematics::{self,Flight,SegmentContact,Impact,Vec3d},world::World};
+pub const MAX_LIVE:usize=16; // contribution bound, not claimed Java gameplay cap
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct Row{pub id:u64,pub flight:Flight}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum TerminalKind{Block,Mob(u64),Hanging(HangingTarget)}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct ImpactReceipt{pub id:u64,pub kind:TerminalKind,pub before:Flight}
+impl ImpactReceipt{
+    pub fn owner_impact(self,owner_valid:bool,owner_motion:Vec3d)->Impact{
+        self.before.impact(owner_valid,owner_motion)
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct GatewayToken{row:Row,pub block:IVec3}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct HangingToken{row:Row,pub target:HangingTarget}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum Notice{Terminal(ImpactReceipt),Gateway(GatewayToken),Hanging(HangingToken),Discarded(u64)}
+#[derive(Default,Clone,Debug,PartialEq)]
+pub struct Collection{rows:Vec<Row>,highwater:u64}
+fn valid(dim:Dimension,row:Row)->bool{
+    let f=row.flight;let l=f64::from(dim.coord_limit());
+    row.id!=0&&Flight::new(f.position,f.motion).is_some()&&f.position[0].abs()<=l&&f.position[2].abs()<=l
+        &&f.position[1].abs()<=1_000_000.&&f.motion.iter().all(|v|v.abs()<=16.)
+}
+impl Collection{
+    pub fn rows(&self)->&[Row]{&self.rows}
+    pub fn highwater(&self)->u64{self.highwater}
+    pub fn restore(dim:Dimension,highwater:u64,rows:&[Row])->Option<Self>{
+        if rows.len()>MAX_LIVE||rows.iter().any(|r|!valid(dim,*r)||r.id>highwater)
+            ||rows.windows(2).any(|w|w[0].id>=w[1].id){return None;}
+        Some(Self{rows:rows.to_vec(),highwater})
+    }
+    /// Caller owns the inventory transaction. A monotonic identity
+    /// watermark survives snapshots even after the row is consumed; a
+    /// delayed token cannot apply to a freshly reused identity.
+    pub fn insert(&mut self,dim:Dimension,row:Row)->bool{
+        if self.rows.len()>=MAX_LIVE||!valid(dim,row)||row.id<=self.highwater{return false;}
+        self.highwater=row.id;self.rows.push(row);true
+    }
+    /// Advance exactly one game tick in the dimension where the flights
+    /// reside. Missing terrain never produces an impact. A confirmed
+    /// block/mob collision removes its row before publishing its receipt,
+    /// whereas special contacts retain ownership until explicitly resolved.
+    pub fn step(&mut self,world:&World,mobs:&[Mob],owner_alive:bool,vanish_on_death:bool,out:&mut Vec<Notice>){
+        self.rows.retain_mut(|row|{
+            if !owner_alive&&vanish_on_death{out.push(Notice::Discarded(row.id));return false;}
+            match pearl_kinematics::resident_contact(world,row.flight,mobs){
+                SegmentContact::Clear(next)=>{let changed=Row{id:row.id,flight:next};if !valid(world.dimension,changed){out.push(Notice::Discarded(row.id));false}else{*row=changed;true}},
+                SegmentContact::Pending(_)=>true,
+                SegmentContact::Gateway(hit)=>{out.push(Notice::Gateway(GatewayToken{row:*row,block:hit.block}));true},
+                SegmentContact::Hanging(target)=>{out.push(Notice::Hanging(HangingToken{row:*row,target}));true},
+                SegmentContact::Block(_)=>{out.push(Notice::Terminal(ImpactReceipt{id:row.id,kind:TerminalKind::Block,before:row.flight}));false},
+                SegmentContact::Mob(id)=>{out.push(Notice::Terminal(ImpactReceipt{id:row.id,kind:TerminalKind::Mob(id),before:row.flight}));false},
+                SegmentContact::Invalid=>{out.push(Notice::Discarded(row.id));false},
+            }
+        });
+    }
+    /// A valid gate moves the pearl itself, never the player and never
+    /// consumes an endermite draw. Destination and cooldown come from the
+    /// actual gateway owner; stale tokens cannot advance a later flight.
+    pub fn resolve_gateway(&mut self,dim:Dimension,token:GatewayToken,destination:Vec3d)->bool{
+        if dim!=Dimension::Final{return false;}
+        let Some(f)=token.row.flight.gateway(destination)else{return false;};
+        let next=Row{id:token.row.id,flight:f};if !valid(dim,next){return false;}
+        let Some(row)=self.rows.iter_mut().find(|r|**r==token.row)else{return false;};
+        *row=next;true
+    }
+    /// Hanging effects are a separate App transaction. Once the target
+    /// effect is confirmed, return the terminal receipt and consume once.
+    pub fn resolve_hanging(&mut self,token:HangingToken,confirmed:bool)->Option<ImpactReceipt>{
+        if !confirmed{return None;}
+        let i=self.rows.iter().position(|r|*r==token.row)?;
+        let row=self.rows.remove(i);
+        Some(ImpactReceipt{id:row.id,kind:TerminalKind::Hanging(token.target),before:row.flight})
+    }
+}
+/// The outer scheduler consumes due steps one at a time, including special
+/// transitions, before proceeding to the next tick. Session fractions
+/// roundtrip exactly if explicitly snapshotted; no render-framerate physics.
+#[derive(Default,Clone,Copy,Debug,PartialEq)]
+pub struct Clock{phase:f64}
+impl Clock{
+    pub fn restore(phase:f64)->Option<Self>{(phase.is_finite()&&(0.0..0.05).contains(&phase)).then_some(Self{phase})}
+    pub fn phase(self)->f64{self.phase}
+    pub fn due(&mut self,dt:f32)->u8{
+        if !dt.is_finite()||dt<=0.{return 0;}
+        self.phase+=f64::from(dt.min(0.25));let mut n=0;
+        while self.phase+1e-8>=0.05{self.phase=(self.phase-0.05).max(0.);n+=1;}n
+    }
+}
+#[test]
+fn pearl_ordinary_collection_actual_contact_pending_and_gateway(){
+    use crate::{block::{AIR,STONE,END_GATEWAY},chunk::ChunkPos};
+    let mut world=World::new_dimension(73,Dimension::Final);
+    let wall=IVec3::new(4,100,2);world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+    for x in 1..=6{world.set_block_quiet(IVec3::new(x,100,2),AIR);}
+    world.set_block_quiet(wall,STONE);
+    let f=Flight::new([2.5,100.5,2.5],[1.7,0.,0.]).unwrap();
+    let row=Row{id:7,flight:f};let mut c=Collection::default();assert!(c.insert(Dimension::Final,row));assert!(!c.insert(Dimension::Final,row));let mut out=Vec::new();
+    c.step(&world,&[],true,true,&mut out);assert_eq!(out,[Notice::Terminal(ImpactReceipt{id:7,kind:TerminalKind::Block,before:f})]);assert!(c.rows().is_empty());
+    out.clear();c.step(&world,&[],true,true,&mut out);assert!(out.is_empty());
+    let pending=Row{id:8,flight:Flight::new([15.5,100.5,2.5],[1.5,0.,0.]).unwrap()};
+    world.set_block_quiet(IVec3::new(15,100,2),AIR);assert!(c.insert(Dimension::Final,pending));
+    assert_eq!(Collection::restore(Dimension::Final,c.highwater(),c.rows()).unwrap(),c);
+    c.step(&world,&[],true,true,&mut out);assert!(out.is_empty());assert_eq!(c.rows(),&[pending]);
+    c.step(&world,&[],false,true,&mut out);assert_eq!(out,[Notice::Discarded(8)]);assert!(c.rows().is_empty());out.clear();
+    world.set_block_quiet(wall,END_GATEWAY);assert!(!c.insert(Dimension::Final,row));let row=Row{id:9,flight:f};assert!(c.insert(Dimension::Final,row));
+    c.step(&world,&[],true,true,&mut out);let [Notice::Gateway(token)]=out.as_slice()else{panic!("expected real gateway")};let token=*token;
+    assert_eq!(token.block,wall);assert_eq!(c.rows(),&[row]);assert!(c.resolve_gateway(Dimension::Final,token,[8.5,110.5,2.5]));
+    assert_eq!(c.rows()[0].flight.motion,[0.,-1.,0.]);assert!(!c.resolve_gateway(Dimension::Final,token,[9.,110.,2.]));
+    // The moved pearl subsequently hits a real floor; only now is there one
+    // owner receipt, using the new pre-movement position and retained motion.
+    world.set_block_quiet(IVec3::new(8,110,2),AIR);world.set_block_quiet(IVec3::new(8,109,2),STONE);out.clear();
+    c.step(&world,&[],true,true,&mut out);let [Notice::Terminal(r)]=out.as_slice()else{panic!("expected terminal after gateway")};
+    assert_eq!(r.before.position,[8.5,110.5,2.5]);assert!(c.rows().is_empty());
+    assert!(matches!(r.owner_impact(true,[1.,2.,3.]),Impact::OwnerTeleport{destination:[8.5,110.5,2.5],retained_motion:[1.,2.,3.],raw_fall_damage:5.,..}));
+    assert!(Collection::restore(Dimension::Final,9,&[row,row]).is_none());
+    let mut cold=Collection::restore(Dimension::Final,c.highwater(),c.rows()).unwrap();assert!(!cold.insert(Dimension::Final,row));assert_eq!(cold.highwater(),9);
+    println!("PEARL_ORDINARY_COLLECTION_OK exact_receipt=1 pending=1 owner_death=1 gateway_flight_only=1 stale_refused=1 terminal_after_gateway=1 no_duplicate=1");
+}
+#[test]
+fn pearl_ordinary_clock_split_fraction_roundtrip(){
+    let mut c=Clock::default();assert_eq!(c.due(0.02),0);let mut d=Clock::restore(c.phase()).unwrap();assert_eq!(c,d);
+    assert_eq!(d.due(0.03),1);assert_eq!(d.due(0.2),4);assert_eq!(d.due(0.01),0);assert_eq!(d.due(0.04),1);
+    assert_eq!(d.due(f32::NAN),0);assert!(Clock::restore(f64::NAN).is_none());
+    println!("PEARL_ORDINARY_CLOCK_OK exact20hz=1 split=1 fraction=1 invalid=1");
+}
+
+#[test]
+fn pearl_ordinary_hanging_requires_committed_effect_once(){
+    use crate::{block::STONE,chunk::{Chunk,ChunkPos},item_frame::ItemFrame};
+    let mut world=World::new(73);world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let wall=IVec3::new(6,100,4);world.set_block_quiet(wall,STONE);
+    let frame=ItemFrame::placed(IVec3::new(5,100,4),IVec3::new(-1,0,0)).unwrap();assert!(world.place_item_frame(frame));
+    let row=Row{id:1,flight:Flight::new([2.5,100.5,4.5],[4.,0.,0.]).unwrap()};
+    let mut c=Collection::default();assert!(c.insert(Dimension::Overworld,row));let mut out=Vec::new();
+    c.step(&world,&[],true,true,&mut out);let [Notice::Hanging(token)]=out.as_slice()else{panic!("actual frame contact")};let token=*token;
+    assert_eq!(token.target,HangingTarget::Frame(frame));assert_eq!(c.rows(),&[row]);
+    assert!(c.resolve_hanging(token,false).is_none());assert_eq!(c.rows(),&[row]);
+    let r=c.resolve_hanging(token,true).unwrap();assert_eq!(r.kind,TerminalKind::Hanging(HangingTarget::Frame(frame)));
+    assert!(c.resolve_hanging(token,true).is_none());assert!(c.rows().is_empty());
+    println!("PEARL_ORDINARY_HANGING_RECEIPT_OK real_contact=1 uncommitted_retained=1 confirmed_once=1");
+}

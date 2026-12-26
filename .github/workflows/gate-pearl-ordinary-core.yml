@@ -1,0 +1,39 @@
+name: Ordinary pearl flight receipts and transactional special contacts
+on:
+  push:
+    branches: ['dot/qa-pearl-ordinary-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: pearl-ordinary-core
+      - name: Actual geometry, clock, terminal and special-contact receipts
+        run: |
+          cargo test --locked --features main-consolidada,qa-pearl-ordinary-core --lib pearl_ordinary_core -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/pearl-ordinary-core.log"
+          grep -q PEARL_ORDINARY_COLLECTION_OK "$RUNNER_TEMP/pearl-ordinary-core.log"
+          grep -q PEARL_ORDINARY_CLOCK_OK "$RUNNER_TEMP/pearl-ordinary-core.log"
+          grep -q PEARL_ORDINARY_HANGING_RECEIPT_OK "$RUNNER_TEMP/pearl-ordinary-core.log"
+          cargo test --locked --features main-consolidada,qa-pearl-ordinary-core --lib pearl_kinematics -- --test-threads=1 --nocapture
