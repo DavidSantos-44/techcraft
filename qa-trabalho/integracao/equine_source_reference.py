@@ -259,3 +259,32 @@ for c in sorted(classes):
         rs=exact(c,n,args,alias)
         print("EQUINE_MENU_SLOT_ELIGIBILITY_FACT",c.rsplit("$",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("EQUINE_MENU_PRECISE_OK no_media=1")
+
+# Complete creature weight intervals for concrete donkey biomes and
+# native animal eligibility facts. Only data facts, not a decompiled implementation.
+with zipfile.ZipFile(inner) as z:
+    intervals=[]
+    for path in sorted(z.namelist()):
+        if not(path.startswith("data/minecraft/worldgen/biome/") and path.endswith(".json")):continue
+        d=json.loads(z.read(path));rows=d["spawners"].get("creature",[])
+        total=sum(row["weight"] for row in rows);offset=0
+        for row in rows:
+            if row["type"]=="minecraft:donkey":
+                intervals.append([path.rsplit("/",1)[-1][:-5],total,offset,offset+row["weight"],row["minCount"],row["maxCount"]])
+            offset+=row["weight"]
+    print("DONKEY_CREATURE_INTERVALS_FACT",json.dumps(intervals,separators=(",",":")))
+    assert len(intervals)==6,intervals
+    for path in sorted(z.namelist()):
+        if path.endswith("/animals_spawnable_on.json"):
+            print("DONKEY_SUPPORT_TAG_FACT",json.dumps(json.loads(z.read(path))["values"]))
+animal="net.minecraft.world.entity.animal.Animal"
+for n,args,alias in methods[animal]:
+    if n not in ("checkAnimalSpawnRules","isBrightEnoughToSpawn"):continue
+    rs=exact(animal,n,args,alias)
+    print("DONKEY_ANIMAL_SITE_FACT",n,json.dumps(members(rs,animal),sort_keys=True,separators=(",",":")))
+age="net.minecraft.world.entity.AgeableMob"
+for n,args,alias in methods[age]:
+    if n!="finalizeSpawn":continue
+    rs=exact(age,n,args,alias)
+    print("DONKEY_GROUP_AGE_FACT",n,json.dumps(members(rs,age),sort_keys=True,separators=(",",":")))
+print("DONKEY_NATURAL_SOURCE_OK no_media=1")
