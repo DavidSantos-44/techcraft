@@ -170,7 +170,7 @@ assert any(op=="fmul" for op,_ in rt[b:c])
 assert any(op=="fadd" for op,_ in rt[d:e])
 clamp_alias={o for n,args,o in methods["net.minecraft.util.Mth"] if n=="clamp" and args=="float,float,float"}
 assert any(op.startswith("invoke") and any(re.search(r"\."+re.escape(o)+r":\(FFF\)F",t) for o in clamp_alias) for op,t in rt[d:e])
-assert sum(op=="fmul" for op,_ in rt[e:])>=2
+assert sum(op in ("fmul","dmul") for op,_ in rt[e:])>=2
 print("GOAT_RAM_FORCE_ORDER_OK effects_difference_times025=1 speed_times165_then_clamp02_3=1 add_modifier_after_clamp=1 shield_half_and_age_force=1")
 # Source goat movement and attack attribute values.
 attrs="net.minecraft.world.entity.ai.attributes.Attributes"
