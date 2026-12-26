@@ -274,3 +274,13 @@ for c in [ocelot,animal,ageable,"net.minecraft.world.entity.Mob","net.minecraft.
                 if a:numbers.append(a.group(1))
         print("OCELOT_BABY_DIMENSION_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(numbers),json.dumps(member_fact(rs,c),sort_keys=True))
 print("OCELOT_BABY_DIMENSION_SOURCE_OK no_media=1")
+
+# Actual source category accounting after spawn: list category and entity
+# type category are deliberately separate for the Ocelot anomaly.
+for c in ["net.minecraft.world.level.NaturalSpawner","net.minecraft.world.level.NaturalSpawner$SpawnState","net.minecraft.world.level.LocalMobCapCalculator"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("createState","canSpawnForCategory","canSpawn","afterSpawn","addMob","spawnCategoryForPosition","spawnCategoryForChunk"):continue
+        rs=exact(c,n,args,alias);facts=member_fact(rs,c)
+        keep=lambda x:any(k in x.lower() for k in ["category","count","mobcap","spawn","chunk","gettype","put","add","biome","weight"])
+        print("OCELOT_CROSS_CATEGORY_FACT",c.rsplit(".",1)[-1],n,args,json.dumps({k:[x for x in v if keep(x)] for k,v in facts.items()},sort_keys=True))
+print("OCELOT_CROSS_CATEGORY_SOURCE_OK no_media=1")
