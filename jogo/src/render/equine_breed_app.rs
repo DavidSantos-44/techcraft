@@ -83,9 +83,9 @@ pub fn equine_breed_open_proof()->Result<(),String>{
     }
     assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),6);
     assert!((FIRST..=LAST).all(|id|a.horses.native_record(id).unwrap().life.love==600));
-    for _ in 0..59{a.update(0.05);assert_eq!(a.horses.records().len(),6);}
-    a.screen=ShellScreen::Paused;a.update(0.1);assert_eq!(a.horses.records().len(),6);
-    a.screen=ShellScreen::Playing;a.update(0.05);assert_eq!(a.horses.records().len(),8);
+    for _ in 0..59{assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),6);}
+    a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert_eq!(a.horses.records().len(),6);
+    a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),8);
     let donkey=a.horses.equine(LAST+1).ok_or("filhote burro ausente")?;assert_eq!(donkey.species(),Species::Donkey);assert!(donkey.slots().is_none());
     let mule=a.horses.equine(LAST+2).ok_or("filhote mula ausente")?;assert_eq!(mule.species(),Species::Mule);assert!(mule.slots().is_none());
     for id in [LAST+1,LAST+2]{assert_eq!(a.horses.native_record(id).unwrap().life,Life::baby());}
@@ -93,7 +93,7 @@ pub fn equine_breed_open_proof()->Result<(),String>{
     let xp=a.survival.experience.total+a.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((2..=14).contains(&xp));
     let archive=a.horses.equine_archive(&a.items).unwrap();let life=a.horses.native_archive();assert!(a.save_game(),"{}",a.error_message);drop(a);
     let mut a=open()?;assert_eq!(a.horses.equine_archive(&a.items).unwrap(),archive);assert_eq!(a.horses.native_archive(),life);
-    for _ in 0..80{a.update(0.05);assert_eq!(a.horses.records().len(),8);}
+    for _ in 0..80{assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),8);
     assert_eq!(a.survival.experience.total+a.orbs.iter().map(|o|o.amount).sum::<u32>(),xp);
     println!("EQUINE_BREED_APP_OK actual_six_feeds=1 donkey_child=1 mule_child=1 sterile_pair=1 paused=1 cold_EQC1=1 no_duplicate=1 xp={xp}");Ok(())
 }
