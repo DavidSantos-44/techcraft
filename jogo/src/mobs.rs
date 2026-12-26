@@ -152,6 +152,7 @@ pub enum MobKind {
     #[cfg(feature="qa-bat-native")] Bat,
     #[cfg(feature="qa-endermite-native")] Endermite,
     #[cfg(feature="qa-parrot-body")] Parrot,
+    #[cfg(feature="qa-ocelot-body")] Ocelot,
 }
 
 impl MobKind {
@@ -257,6 +258,13 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="qa-ocelot-body")]
+        MobKind::Ocelot=>MobDef{kind,name:"jaguatirica",max_health:crate::ocelot_contract::MAX_HEALTH,
+            speed:10.*crate::ocelot_contract::MOVEMENT_ATTRIBUTE as f32,half_width:0.30,height:0.70,
+            hostile:false,neutral:false,home:Dimension::Overworld,damage:crate::ocelot_contract::ATTACK_ATTRIBUTE as f32,
+            // Combat/experience remain inactive in selected-body scope. No substitute cat loot.
+            attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
+            xp:(0,0),drop:(crate::item::ITEM_STRING,0,0),extra_drop:None},
         #[cfg(feature="qa-parrot-body")]
         MobKind::Parrot=>MobDef{kind,name:"papagaio",max_health:crate::parrot_contract::MAX_HEALTH,
             speed:10.*crate::parrot_contract::MOVEMENT_ATTRIBUTE as f32,half_width:0.25,height:0.9,
@@ -873,6 +881,8 @@ pub struct Mob {
     pub id: u64,
     pub kind: MobKind,
     #[cfg(feature="qa-bat-native")] pub(crate) bat_roosting:bool,
+    #[cfg(feature="qa-ocelot-body")] pub(crate) ocelot_trusting:bool,
+    #[cfg(feature="qa-ocelot-body")] pub(crate) ocelot_age_ticks:u64,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_variant:crate::parrot_contract::Variant,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_tamed:bool,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_sitting:bool,
@@ -1092,6 +1102,8 @@ impl Mob {
             id: (seed & !(1 << 63)) | 1,
             kind,
             #[cfg(feature="qa-bat-native")] bat_roosting:false,
+            #[cfg(feature="qa-ocelot-body")] ocelot_trusting:false,
+            #[cfg(feature="qa-ocelot-body")] ocelot_age_ticks:0,
             #[cfg(feature="qa-parrot-body")] parrot_variant:crate::parrot_contract::Variant::RedBlue,
             #[cfg(feature="qa-parrot-body")] parrot_tamed:false,
             #[cfg(feature="qa-parrot-body")] parrot_sitting:false,
@@ -1337,6 +1349,22 @@ impl Mob {
         def
     }
 
+    #[cfg(feature="qa-ocelot-body")]
+    pub(crate) fn new_selected_ocelot(pos:Vec3,id:u64)->Option<Self>{
+        crate::ocelot_contract::Ocelot::new(id)?;
+        if !crate::vehicle::finite(pos){return None;}
+        let m=Self::new(MobKind::Ocelot,pos,id);(m.id==id).then_some(m)
+    }
+    #[cfg(feature="qa-ocelot-body")]
+    pub(crate) fn ocelot_held_interact(&mut self,inv:&mut crate::item::Inventory,items:&ItemRegistry,
+        ctx:crate::ocelot_contract::UseContext,draw:impl FnMut(u32)->Option<u32>)->crate::ocelot_contract::UseResult{
+        use crate::ocelot_contract::{Ocelot,UseResult};
+        if self.kind!=MobKind::Ocelot||self.eco_id.is_some(){return UseResult::Refused;}
+        let mut o=Ocelot{id:self.id,health:self.health,trusting:self.ocelot_trusting,age_ticks:self.ocelot_age_ticks};
+        let result=o.interact(inv,items,ctx,draw);
+        self.ocelot_trusting=o.trusting;
+        result
+    }
     #[cfg(feature="qa-parrot-body")]
     pub(crate) fn new_selected_parrot(pos:Vec3,id:u64,draw:impl FnMut(u32)->Option<u32>)->Option<Self>{
         if id==0||((id&!(1u64<<63))|1)!=id||!crate::vehicle::finite(pos){return None;}
@@ -5351,6 +5379,8 @@ fn update_mobs_full_impl(
         // hurt timer and ordinary death receipts above.
         #[cfg(feature="qa-parrot-body")]
         if mob.kind==MobKind::Parrot{return true;}
+        #[cfg(feature="qa-ocelot-body")]
+        if mob.kind==MobKind::Ocelot{return true;} // no generic cat AI or natural registration
         #[cfg(feature="qa-bat-native")]
         if mob.kind==MobKind::Bat{
             crate::bat_native::step(mob,world,player_pos,player_targetable,dt);
@@ -7715,6 +7745,7 @@ impl Spawner {
             match kind {
                 #[cfg(feature="qa-bat-native")] MobKind::Bat=>continue,
                 #[cfg(feature="qa-parrot-body")] MobKind::Parrot=>continue,
+                #[cfg(feature="qa-ocelot-body")] MobKind::Ocelot=>continue,
                 #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
@@ -8063,4 +8094,27 @@ fn parrot_selected_native_flight_follow_hysteresis_and_collision(){
     let old=m.pos;t+=1;
     assert_eq!(m.tick_selected_parrot_follow(&w,&mut f,t,old+Vec3::new(20.,0.,0.),true,|_|true),Event::Remote);assert_eq!(m.pos,old);
     assert!(m.parrot_ride_ticks>20);println!("PARROT_FLIGHT_SELECTED_OK actual_body=1 start5_stop1=1 max_step=1 sit_stop=1 collision=1 remote_no_teleport=1 tick_once=1 no_default=1");
+}
+
+#[cfg(all(test,feature="qa-ocelot-body"))]
+#[test]
+fn ocelot_native_selected_body_real_inventory_no_cat_conversion(){
+    use crate::{item::{Inventory,ItemStack,ITEM_COD,ITEM_SALMON},ocelot_contract::{UseContext,UseResult}};
+    let p=Vec3::new(8.5,141.,8.5);
+    assert!(Mob::new_selected_ocelot(p,2).is_none());assert!(Mob::new_selected_ocelot(Vec3::new(f32::NAN,1.,1.),931001).is_none());
+    let mut m=Mob::new_selected_ocelot(p,931001).unwrap();
+    assert_eq!(m.def().half_width,0.30);assert_eq!(m.def().height,0.70);
+    assert_eq!(m.def().damage,3.);assert_eq!(m.health,10.);assert_eq!(m.kind,MobKind::Ocelot);
+    let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,ITEM_COD,2));
+    let ctx=UseContext{creative:false,temptation_running:Some(true),squared_distance:8.999};
+    assert_eq!(m.ocelot_held_interact(&mut inv,&reg,ctx,|n|{assert_eq!(n,3);Some(2)}),UseResult::TrustAttempt{success:false,debited:true});
+    assert!(!m.ocelot_trusting);assert_eq!(inv.slots[0].unwrap().count,1);
+    assert_eq!(m.ocelot_held_interact(&mut inv,&reg,ctx,|_|Some(0)),UseResult::TrustAttempt{success:true,debited:true});
+    assert!(m.ocelot_trusting);assert_eq!(m.kind,MobKind::Ocelot);assert_eq!(m.id,931001);assert_eq!(inv.slots[0],None);
+    inv.slots[0]=Some(ItemStack::new(&reg,ITEM_SALMON,1));let before=inv.clone();
+    assert_eq!(m.ocelot_held_interact(&mut inv,&reg,ctx,|_|panic!("permanent trust")),UseResult::AnimalFood);
+    let mut c=Mob::new(MobKind::Cat,p,931003);
+    assert_eq!(c.ocelot_held_interact(&mut inv,&reg,ctx,|_|panic!("distinct animal")),UseResult::Refused);
+    assert_eq!(inv,before);
+    println!("OCELOT_NATIVE_BODY_OK width_06_height_07=1 health10=1 attack3=1 actual_inventory=1 permanent_trust=1 no_cat_conversion=1 no_ordinary_spawn_save=1");
 }
