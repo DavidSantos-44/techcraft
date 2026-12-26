@@ -4405,15 +4405,30 @@ mod cartography_import_guard_tests{
 /// indexed name, method, bounds and CRC before a row can enter the bake.
 #[cfg(feature="qa-slime-biome-catalog")]
 pub fn slime_biome_catalog_from_local_jar(path:&Path)->Result<crate::slime_biome_catalog::Catalog,String>{
+    let (version,biomes,_)=read_local_monster_metadata(path,false)?;
+    crate::slime_biome_catalog::Catalog::bake(&version,biomes)
+}
+#[cfg(feature="qa-slime-structure-catalog")]
+pub fn slime_spawn_catalogs_from_local_jar(path:&Path)->Result<(crate::slime_biome_catalog::Catalog,crate::slime_biome_catalog::structure::StructureCatalog),String>{
+    let (version,biomes,structures)=read_local_monster_metadata(path,true)?;
+    Ok((crate::slime_biome_catalog::Catalog::bake(&version,biomes)?,
+        crate::slime_biome_catalog::structure::StructureCatalog::bake(&version,structures)?))
+}
+#[cfg(feature="qa-slime-biome-catalog")]
+fn read_local_monster_metadata(path:&Path,_structures:bool)->Result<(Vec<u8>,Vec<(String,Vec<u8>)>,Vec<(String,Vec<u8>)>),String>{
     use crate::slime_biome_catalog as c;
     if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|x|!x.eq_ignore_ascii_case("jar")){return Err("explicit absolute local JAR required".into());}
     let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
     #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("local archive reparse point".into());}}
     if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>512*1024*1024{return Err("invalid local archive".into());}
     let(mut file,entries)=zip_index(path)?;
-    let mut version=None;let mut biomes=Vec::new();let mut kept=0usize;
+    let mut version=None;let mut biomes=Vec::new();let mut structures=Vec::new();let mut kept=0usize;
     for(name,e)in entries{
-        if name!=c::VERSION&&!(name.starts_with(c::PREFIX)&&name.ends_with(".json")){continue;}
+        #[cfg(feature="qa-slime-structure-catalog")]
+        let structure=_structures&&c::structure::selected_path(&name);
+        #[cfg(not(feature="qa-slime-structure-catalog"))]
+        let structure=false;
+        if name!=c::VERSION&&!(name.starts_with(c::PREFIX)&&name.ends_with(".json"))&&!structure{continue;}
         if e.compressed_size>c::MAX_BYTES as u64||e.uncompressed_size>c::MAX_BYTES as u64{return Err("oversize biome entry".into());}
         let header=read_exact_at(&mut file,e.local_offset,30)?;
         if u32le(&header,0)!=Some(0x0403_4b50)||u16le(&header,8)!=Some(e.method)||u16le(&header,6).is_none_or(|f|f&1!=0){return Err("invalid local header".into());}
@@ -4423,9 +4438,10 @@ pub fn slime_biome_catalog_from_local_jar(path:&Path)->Result<crate::slime_biome
         if crate::texpack::crc32(&bytes)!=e.crc{return Err("local biome CRC".into());}
         kept=kept.checked_add(bytes.len()).filter(|n|*n<=32*1024*1024).ok_or("local metadata aggregate cap")?;
         if name==c::VERSION{if version.replace(bytes).is_some(){return Err("duplicate version".into());}}
+        else if structure{if structures.len()>=6{return Err("structure count cap".into());}structures.push((name,bytes));}
         else{if biomes.len()>=c::MAX_BIOMES{return Err("biome count cap".into());}biomes.push((name,bytes));}
     }
-    c::Catalog::bake(&version.ok_or("local version absent")?,biomes)
+    Ok((version.ok_or("local version absent")?,biomes,structures))
 }
 
 #[cfg(all(test,feature="qa-slime-biome-catalog"))]
@@ -4468,5 +4484,24 @@ fn slime_biome_catalog_local_zip_strict_names_crc_scope(){
     assert!(slime_biome_catalog_from_local_jar(&path).is_err());
     std::fs::write(&path,zip(&[("version.json",br#"{"id":"1.21.8"}"#),(name,b)])).unwrap();
     assert!(slime_biome_catalog_from_local_jar(&path).is_err());
+    #[cfg(feature="qa-slime-structure-catalog")]
+    {
+        let name_s="data/minecraft/worldgen/structure/trial_chambers.json";
+        let row=br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#;
+        let untouched=zip(&[("version.json",v),(name,b),(name_s,row),("data/minecraft/worldgen/structure/unrelated.json",b"not JSON")]);
+        std::fs::write(&path,&untouched).unwrap();
+        let (catalog,s)=slime_spawn_catalogs_from_local_jar(&path).unwrap();
+        assert_eq!(catalog.count(),1);assert_eq!(s.count(),1);
+        assert!(s.get("trial_chambers").unwrap().rows().is_empty());
+        assert!(s.get("ancient_city").is_none());
+        assert_eq!(std::fs::read(&path).unwrap(),untouched);
+        let mut corrupt=untouched.clone();let offset=30+"version.json".len()+v.len()+30+name.len()+b.len()+30+name_s.len();corrupt[offset]^=1;
+        std::fs::write(&path,&corrupt).unwrap();
+        assert!(slime_spawn_catalogs_from_local_jar(&path).is_err());
+        // Existing biome-only reader ignores even a corrupted unrelated
+        // structure entry; the opt-in dual reader must reject it.
+        assert!(slime_biome_catalog_from_local_jar(&path).is_ok());
+        println!("SLIME_STRUCTURE_LOCAL_JAR_OK piece_empty=1 missing_distinct=1 crc_refused=1 biome_scope_intact=1 source_unchanged=1");
+    }
     println!("SLIME_BIOME_LOCAL_JAR_OK weighted=1 version=1 duplicate_refused=1 crc_refused=1 local_name_refused=1 source_unchanged=1");
 }

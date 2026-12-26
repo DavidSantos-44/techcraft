@@ -148,6 +148,7 @@ qa-slime-spawn-site = ["qa-slime-spawn-core", "qa-swamp-native"]
 qa-slime-population = ["qa-slime-spawn-site","qa-native-world-clock"]
 qa-slime-biome-catalog = ["qa-slime-population"]
 qa-slime-biome-projection = ["qa-slime-biome-catalog","qa-cidade-ancestral"]
+qa-slime-structure-catalog = ["qa-slime-biome-projection","qa-camaras"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

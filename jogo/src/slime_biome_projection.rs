@@ -21,7 +21,10 @@ impl Kind{
     }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum StructureOverride{PillagerOutpost,SwampHut,Monument}
+pub enum StructureOverride{PillagerOutpost,SwampHut,Monument,
+    #[cfg(feature="qa-slime-structure-catalog")] TrialChambers,
+    #[cfg(feature="qa-slime-structure-catalog")] AncientCity,
+}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Deferred{Unloaded,ForeignDimension,OutOfBounds,WrongChunk,UnknownSurface(Biome),
     UnprovenDeepDark,Structure(StructureOverride)}
@@ -71,6 +74,19 @@ impl ProjectionChunk{
         for p in crate::monumento::plans_intersecting_chunk(world.seed,chunk){
             if let Some(b)=Bounds::from(StructureOverride::Monument,p.placements.iter().map(|(p,_)|*p)){structure.push(b);}
         }
+        #[cfg(feature="qa-slime-structure-catalog")]
+        {
+            // Actual generated main room and separate corridor are
+            // represented independently. Do not use their union as a
+            // piece override; that would include natural cave corners.
+            let (p,y,_)=crate::camara_desafio::plano(world.seed,chunk.x.div_euclid(16),chunk.z.div_euclid(16));
+            let (ox,oz)=chunk.origin();
+            if p==chunk{
+                structure.push(Bounds{kind:StructureOverride::TrialChambers,lo:IVec3::new(ox,y,oz),hi:IVec3::new(ox+15,y+8,oz+15)});
+            }else if p.offset(0,1)==chunk{
+                structure.push(Bounds{kind:StructureOverride::TrialChambers,lo:IVec3::new(ox+6,y+2,oz),hi:IVec3::new(ox+9,y+5,oz+7)});
+            }
+        }
         Ok(Self{seed:world.seed,chunk,structure})
     }
     pub fn at(&self,world:&World,p:IVec3)->Result<Kind,Deferred>{
@@ -83,7 +99,15 @@ impl ProjectionChunk{
         // gameplay. Old unmarked chunks in its planned footprint aren't
         // mislabeled as either plains or a proven deep dark.
         if crate::cidade_ancestral::ruinas::trevas_profundas(world.seed,p){
-            return if world.cidade_qa_em(p){Ok(Kind::DeepDark)}else{Err(Deferred::UnprovenDeepDark)};
+            if !world.cidade_qa_em(p){return Err(Deferred::UnprovenDeepDark);}
+            #[cfg(feature="qa-slime-structure-catalog")]
+            {
+                // Full city override is empty in the reference. Defer
+                // the positive generated ruins to its own local table.
+                return Err(Deferred::Structure(StructureOverride::AncientCity));
+            }
+            #[cfg(not(feature="qa-slime-structure-catalog"))]
+            return Ok(Kind::DeepDark);
         }
         let h=crate::generation::terrain_height(world.seed,p.x,p.z);
         // Same exact vertical interval used by the engine's lush/drip
@@ -151,6 +175,11 @@ fn slime_biome_projection_actual_generated_regions(){
             if !(1..=2).contains(&region)||found[usize::from(region-1)].is_some(){continue;}
             let y=20;
             if crate::cidade_ancestral::ruinas::trevas_profundas(seed,IVec3::new(x,y,z)){continue;}
+            #[cfg(feature="qa-slime-structure-catalog")]
+            {
+                let (room,_,_)=crate::camara_desafio::plano(seed,cp.x.div_euclid(16),cp.z.div_euclid(16));
+                if cp==room||cp==room.offset(0,1){continue;}
+            }
             let h=crate::generation::terrain_height(seed,x,z);if h<y+5{continue;}
             found[usize::from(region-1)]=Some((cp,IVec3::new(x,y,z),h));
             if found.iter().all(Option::is_some){break 'search;}
@@ -177,6 +206,65 @@ fn slime_biome_projection_actual_generated_regions(){
     old.remove_chunk(cp).unwrap();
     assert_eq!(projection.at(&old,p),Err(Deferred::Unloaded));
     w.insert_generated_chunk(crate::generation::generate_chunk(seed,cp));
-    let projection=ProjectionChunk::capture(&w,cp).unwrap();assert_eq!(projection.at(&w,p),Ok(Kind::DeepDark));
+    let projection=ProjectionChunk::capture(&w,cp).unwrap();
+    #[cfg(not(feature="qa-slime-structure-catalog"))]
+    assert_eq!(projection.at(&w,p),Ok(Kind::DeepDark));
+    #[cfg(feature="qa-slime-structure-catalog")]
+    assert_eq!(projection.at(&w,p),Err(Deferred::Structure(StructureOverride::AncientCity)));
     println!("SLIME_BIOME_PROJECTION_WORLD_OK generated_caves=2 edited_unchanged=2 upper_distinct=2 deep_dark_proven=1 unproven_refused=1 unloaded_refused=1 no_load=1");
+}
+
+#[cfg(feature="qa-slime-structure-catalog")]
+impl StructureOverride{
+    pub const fn local_key(self)->&'static str{match self{
+        Self::PillagerOutpost=>"pillager_outpost",Self::SwampHut=>"swamp_hut",Self::Monument=>"monument",
+        Self::TrialChambers=>"trial_chambers",Self::AncientCity=>"ancient_city"
+    }}
+}
+/// This lookup is only selection, not admission. A caller must still
+/// prove actual piece/full membership, active chunks, biome cost, mob
+/// geometry and population. Distinguish missing from empty explicitly.
+#[cfg(feature="qa-slime-structure-catalog")]
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub enum OverrideSelection{
+    Missing,WrongBounds,Empty,InvalidDraw,Selected{row:usize,id:String,count:u8},
+}
+#[cfg(feature="qa-slime-structure-catalog")]
+pub fn choose_structure(kind:StructureOverride,bounds:crate::slime_biome_catalog::structure::BoxKind,
+                        catalog:&crate::slime_biome_catalog::structure::StructureCatalog,
+                        mut bounded:impl FnMut(u32)->u32)->OverrideSelection{
+    let Some(table)=catalog.get(kind.local_key())else{return OverrideSelection::Missing;};
+    if table.bounds!=bounds{return OverrideSelection::WrongBounds;}
+    if table.total_weight()==0{return OverrideSelection::Empty;}
+    let Some((row,entry))=table.choose(bounded(table.total_weight()))else{return OverrideSelection::InvalidDraw;};
+    let range=u32::from(entry.max-entry.min)+1;let draw=bounded(range);
+    if draw>=range{return OverrideSelection::InvalidDraw;}
+    OverrideSelection::Selected{row,id:entry.id.clone(),count:entry.min+draw as u8}
+}
+#[cfg(feature="qa-slime-structure-catalog")]
+#[test]
+fn slime_structure_projection_trial_pieces_and_selection(){
+    use crate::slime_biome_catalog::structure::{StructureCatalog,BoxKind,PREFIX};
+    let seed=91;let (cp,y,_)=crate::camara_desafio::plano(seed,0,0);
+    let corridor=cp.offset(0,1);let(ox,oz)=cp.origin();let(nx,nz)=corridor.origin();
+    let mut world=World::new(seed);
+    world.insert_generated_chunk(crate::generation::generate_chunk(seed,cp));
+    world.insert_generated_chunk(crate::generation::generate_chunk(seed,corridor));
+    let a=ProjectionChunk::capture(&world,cp).unwrap();let b=ProjectionChunk::capture(&world,corridor).unwrap();
+    let target=Err(Deferred::Structure(StructureOverride::TrialChambers));
+    assert_eq!(a.at(&world,IVec3::new(ox+8,y+3,oz+8)),target);
+    assert_eq!(b.at(&world,IVec3::new(nx+7,y+3,nz+3)),target);
+    // A piece union would incorrectly include this natural cell.
+    assert_ne!(b.at(&world,IVec3::new(nx+1,y+3,nz+3)),target);
+    let v=br#"{"id":"1.21.1"}"#;
+    let empty=br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#;
+    let sample=br#"{"spawn_overrides":{"monster":{"bounding_box":"full","spawns":[{"type":"minecraft:qa_other","weight":3,"minCount":2,"maxCount":4}]}}}"#;
+    let c=StructureCatalog::bake(v,[(format!("{PREFIX}trial_chambers.json"),empty.to_vec()),(format!("{PREFIX}monument.json"),sample.to_vec())]).unwrap();
+    assert_eq!(choose_structure(StructureOverride::TrialChambers,BoxKind::Piece,&c,|_|panic!("empty no draw")),OverrideSelection::Empty);
+    assert_eq!(choose_structure(StructureOverride::TrialChambers,BoxKind::Full,&c,|_|panic!("wrong bounds no draw")),OverrideSelection::WrongBounds);
+    assert_eq!(choose_structure(StructureOverride::AncientCity,BoxKind::Full,&c,|_|panic!("missing no draw")),OverrideSelection::Missing);
+    let mut seq=[2,1].into_iter();
+    assert_eq!(choose_structure(StructureOverride::Monument,BoxKind::Full,&c,|_|seq.next().unwrap()),OverrideSelection::Selected{row:0,id:"qa_other".into(),count:3});
+    assert!(seq.next().is_none());assert_eq!(world.chunk_count(),2);
+    println!("SLIME_STRUCTURE_PROJECTION_OK room=1 corridor=1 outside_piece=1 explicit_bounds=1 empty=1 missing=1 selected=1 no_spawn=1");
 }

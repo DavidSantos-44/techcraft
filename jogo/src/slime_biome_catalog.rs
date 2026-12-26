@@ -23,23 +23,27 @@ fn entity_id(s:&str)->Option<String>{let n=s.strip_prefix("minecraft:")?;bare(n)
 fn integer(r:&Json,key:&str,max:u32)->Option<u32>{
     let v=unique(r,key)?.as_f64()?;if !v.is_finite()||v.fract()!=0.||v<1.||v>f64::from(max){return None;}Some(v as u32)
 }
+fn parse_rows(list:&[Json])->Result<(Vec<Entry>,u32),String>{
+    if list.len()>MAX_ROWS{return Err("oversize monster list".into());}
+    let mut rows=Vec::with_capacity(list.len());let mut total=0u32;
+    for source in list{
+        let id=unique(source,"type").and_then(Json::as_str).and_then(entity_id).ok_or("unsupported entity identifier")?;
+        let weight=integer(source,"weight",1_000_000).ok_or("invalid weight")?;
+        let min=integer(source,"minCount",64).ok_or("invalid minimum")? as u8;
+        let max=integer(source,"maxCount",64).ok_or("invalid maximum")? as u8;
+        if min>max{return Err("inverted group".into());}
+        total=total.checked_add(weight).filter(|&w|w<=i32::MAX as u32).ok_or("weight overflow")?;
+        rows.push(Entry{id,weight,min,max});
+    }
+    Ok((rows,total))
+}
 impl Biome{
     fn parse(bytes:&[u8])->Result<Self,String>{
         if bytes.len()>MAX_BYTES{return Err("oversize biome".into());}
         let root=parse_json(bytes)?;
         let spawners=unique(&root,"spawners").ok_or("spawners missing/duplicate")?;
         let list=unique(spawners,"monster").and_then(Json::as_arr).ok_or("monster list absent")?;
-        if list.len()>MAX_ROWS{return Err("oversize monster list".into());}
-        let mut rows=Vec::with_capacity(list.len());let mut total=0u32;
-        for source in list{
-            let id=unique(source,"type").and_then(Json::as_str).and_then(entity_id).ok_or("unsupported entity identifier")?;
-            let weight=integer(source,"weight",1_000_000).ok_or("invalid weight")?;
-            let min=integer(source,"minCount",64).ok_or("invalid minimum")? as u8;
-            let max=integer(source,"maxCount",64).ok_or("invalid maximum")? as u8;
-            if min>max{return Err("inverted group".into());}
-            total=total.checked_add(weight).filter(|&w|w<=i32::MAX as u32).ok_or("weight overflow")?;
-            rows.push(Entry{id,weight,min,max});
-        }
+        let (rows,total)=parse_rows(list)?;
         // Java mob spawn costs are separate from weights; mark costed
         // types to prevent a later scheduler from silently ignoring them.
         let mut costed=BTreeSet::new();
@@ -102,4 +106,79 @@ fn slime_biome_catalog_preserves_duplicate_ids_exact_boundaries_and_unknowns(){
         ("\"minCount\":2","\"minCount\":5"),("\"weight\":7","\"weight\":7,\"weight\":8"),
         ("\"charge\":1.2","\"charge\":-1.")]{let s=std::str::from_utf8(r).unwrap().replace(a,b);assert!(Catalog::bake(V,[p(s.as_bytes())]).is_err());}
     println!("SLIME_BIOME_CATALOG_OK duplicate_ids=2 intervals=7,9,2 unsupported_preserved=1 costed=1 empty=1 invalid=7");
+}
+
+/// Exact local monster-list metadata for Java 1.21.1 structure overrides.
+/// Distinguish full structure from piece bounds; an empty override is
+/// intentionally empty, not fallback to the surrounding biome.
+#[cfg(feature="qa-slime-structure-catalog")]
+pub mod structure{
+    use super::*;
+    pub const PREFIX:&str="data/minecraft/worldgen/structure/";
+    pub const KEYS:[&str;6]=["pillager_outpost","swamp_hut","monument","trial_chambers","ancient_city","fortress"];
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum BoxKind{Full,Piece}
+    #[derive(Clone,Debug,PartialEq,Eq)]
+    pub struct Override{pub bounds:BoxKind,table:Biome}
+    impl Override{
+        pub fn rows(&self)->&[Entry]{self.table.rows()}
+        pub fn total_weight(&self)->u32{self.table.total_weight()}
+        pub fn choose(&self,draw:u32)->Option<(usize,&Entry)>{self.table.choose(draw)}
+        fn parse(bytes:&[u8])->Result<Self,String>{
+            if bytes.len()>MAX_BYTES{return Err("oversize structure metadata".into());}
+            let root=parse_json(bytes)?;
+            let overrides=unique(&root,"spawn_overrides").ok_or("spawn_overrides absent/duplicate")?;
+            let monster=unique(overrides,"monster").ok_or("monster override absent/duplicate")?;
+            let bounds=match unique(monster,"bounding_box").and_then(Json::as_str){
+                Some("full")=>BoxKind::Full,Some("piece")=>BoxKind::Piece,_=>return Err("unknown structure bounds".into())
+            };
+            let source=unique(monster,"spawns").and_then(Json::as_arr).ok_or("structure spawns absent/duplicate")?;
+            let (rows,total)=parse_rows(source)?;
+            // Costs remain properties of the actual biome and are NOT
+            // decided by this structure list. It has no admission API.
+            Ok(Self{bounds,table:Biome{rows,total,costed:BTreeSet::new()}})
+        }
+    }
+    #[derive(Clone,Debug,PartialEq,Eq)]
+    pub struct StructureCatalog{rows:BTreeMap<String,Override>}
+    pub fn selected_path(path:&str)->bool{
+        path.strip_prefix(PREFIX).and_then(|s|s.strip_suffix(".json")).is_some_and(|key|KEYS.contains(&key))
+    }
+    impl StructureCatalog{
+        pub fn bake(version:&[u8],entries:impl IntoIterator<Item=(String,Vec<u8>)>)->Result<Self,String>{
+            if version.len()>MAX_BYTES{return Err("oversize version".into());}
+            let version=parse_json(version)?;
+            if unique(&version,"id").and_then(Json::as_str)!=Some("1.21.1"){return Err("Java 1.21.1 required".into());}
+            let mut rows=BTreeMap::new();
+            for(path,bytes)in entries{
+                if !selected_path(&path){return Err("unselected structure metadata".into());}
+                let name=path.strip_prefix(PREFIX).unwrap().strip_suffix(".json").unwrap();
+                if rows.contains_key(name){return Err("duplicate structure metadata".into());}
+                rows.insert(name.to_string(),Override::parse(&bytes)?);
+            }
+            Ok(Self{rows})
+        }
+        pub fn get(&self,key:&str)->Option<&Override>{self.rows.get(key)}
+        pub fn count(&self)->usize{self.rows.len()}
+    }
+    #[test]
+    fn slime_structure_catalog_exact_bounds_and_empty(){
+        let v=br#"{"id":"1.21.1"}"#;
+        // Authored artificial data only. No reference weight tables embedded.
+        let full=br#"{"spawn_overrides":{"monster":{"bounding_box":"full","spawns":[{"type":"minecraft:qa_a","weight":3,"minCount":3,"maxCount":5},{"type":"minecraft:slime","weight":2,"minCount":1,"maxCount":2}]}}}"#;
+        let piece=br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#;
+        let item=|key:&str,b:&[u8]|(format!("{PREFIX}{key}.json"),b.to_vec());
+        let c=StructureCatalog::bake(v,[item("pillager_outpost",full),item("trial_chambers",piece)]).unwrap();
+        let a=c.get("pillager_outpost").unwrap();assert_eq!(a.bounds,BoxKind::Full);assert_eq!(a.total_weight(),5);
+        assert_eq!(a.choose(0).unwrap().1.id,"qa_a");assert_eq!(a.choose(2).unwrap().1.max,5);
+        assert_eq!(a.choose(3).unwrap().1.id,"slime");assert!(a.choose(5).is_none());
+        let e=c.get("trial_chambers").unwrap();assert_eq!(e.bounds,BoxKind::Piece);assert!(e.rows().is_empty());assert!(e.choose(0).is_none());
+        assert!(c.get("swamp_hut").is_none());assert!(StructureCatalog::bake(v,[item("pillager_outpost",full),item("pillager_outpost",full)]).is_err());
+        for (a,b) in [("\"full\"","\"unknown\""),("\"weight\":3","\"weight\":0"),("\"spawns\":","\"missing\":"),("\"monster\":","\"creature\":")]{
+            let bad=std::str::from_utf8(full).unwrap().replace(a,b);assert!(StructureCatalog::bake(v,[item("pillager_outpost",bad.as_bytes())]).is_err());
+        }
+        assert!(StructureCatalog::bake(v,[item("unknown_structure",full)]).is_err());
+        assert!(StructureCatalog::bake(br#"{"id":"1.21.8"}"#,[item("pillager_outpost",full)]).is_err());
+        println!("SLIME_STRUCTURE_CATALOG_OK full=1 piece=1 empty_distinct_missing=1 weighted=5 invalid=7 no_cost_claim=1");
+    }
 }
