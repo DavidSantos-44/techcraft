@@ -797,6 +797,10 @@ pub(crate) mod goat_runup_geometry{
         }
         None
     }
+    #[cfg(feature="qa-goat-runup-movement")]
+    pub(crate) fn checked_step(w:&World,a:Vec3,b:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        walkable(w,a,active)&&sweep(w,a,b,active)
+    }
     pub fn plan(w:&World,goat:Vec3,target:IVec3,mut active:impl FnMut(IVec3)->bool)->Option<Plan>{
         if goat.block_pos().y!=target.y||!walkable(w,center(target),&mut active){return None;}
         let mut candidates=Vec::with_capacity(4);
@@ -841,4 +845,26 @@ fn goat_runup_actual_flat_ground_and_reachability(){
     assert!(plan(&w,Vec3::new(2.5,221.,10.5),target,|_|true).is_none());
     assert_eq!(w.chunk_count(),count);
     println!("GOAT_RUNUP_GEOMETRY_OK cardinal4_to7=1 nearest_reachable=1 obstructed_short_refused=1 active_boundary=1 altitude_refused=1 no_chunk_load=1 engine_flat_only=1");
+}
+
+// External selected-body session: keep the bounded route off every Mob
+// record. No new ordinary save field or automatic scheduler here.
+#[cfg(feature="qa-goat-runup-movement")]
+pub(crate) mod goat_runup_movement{
+    use super::{goat_runup_geometry::Plan,ram_policy::Windup};
+    use crate::math::Vec3;
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Event{Approaching,Preparing,Replanned,Ready(Vec3),Refused,ClockGap}
+    #[derive(Debug)]
+    pub struct Session{
+        pub(crate) id:u64,pub(crate) plan:Plan,pub(crate) next:usize,
+        pub(crate) started:u64,pub(crate) last:u64,
+        pub(crate) windup:Option<Windup>,pub(crate) done:bool,
+        pub(crate) replans:u8,
+    }
+    impl Session{
+        pub(crate) fn new(id:u64,plan:Plan,tick:u64)->Self{
+            Self{id,plan,next:0,started:tick,last:tick,windup:None,done:false,replans:0}
+        }
+    }
 }

@@ -1474,6 +1474,63 @@ impl Mob {
         if !self.select_goat_source_horn_qa(){return false;}
         self.goat_ram_left=1.4;self.goat_ram_dir=dir;self.goat_ram_hit=false;self.farm_kept=true;true
     }
+    #[cfg(feature="qa-goat-runup-movement")]
+    pub(crate) fn start_goat_runup(&mut self,w:&World,target:IVec3,tick:u64,active:impl FnMut(IVec3)->bool)->Option<crate::mobs_restantes::goat_runup_movement::Session>{
+        use crate::mobs_restantes::{goat_runup_geometry as geo,goat_runup_movement::Session};
+        // The selected fixture is adult, resident and not already ramming.
+        // Baby hit rules and ordinary AI admission are separate.
+        if self.kind!=MobKind::Goat||self.eco_id.is_some()||self.id==0||self.is_juvenile()||self.goat_ramming()
+            ||!self.health.is_finite()||self.health<=0.{return None;}
+        let p=geo::plan(w,self.pos,target,active)?;
+        if !self.select_goat_source_horn_qa(){return None;}
+        self.goat_prepare=0.;self.vel=Vec3::ZERO;
+        Some(Session::new(self.id,p,tick))
+    }
+    #[cfg(feature="qa-goat-runup-movement")]
+    pub(crate) fn tick_goat_runup(&mut self,w:&World,s:&mut crate::mobs_restantes::goat_runup_movement::Session,target:IVec3,tick:u64,mut active:impl FnMut(IVec3)->bool)->crate::mobs_restantes::goat_runup_movement::Event{
+        use crate::mobs_restantes::{goat_runup_geometry as geo,goat_runup_movement::Event,ram_policy as timing};
+        if s.done||self.id!=s.id||self.kind!=MobKind::Goat||!self.goat_source_horn_selected||self.health<=0.||!self.health.is_finite(){return Event::Refused;}
+        if s.last.checked_add(1)!=Some(tick){return Event::ClockGap;}
+        s.last=tick;
+        let refuse=|m:&mut Mob,s:&mut crate::mobs_restantes::goat_runup_movement::Session|{s.done=true;m.goat_prepare=0.;m.vel=Vec3::ZERO;m.state=MobState::Idle;Event::Refused};
+        if tick.saturating_sub(s.started)>=u64::from(timing::PREPARE_TIMEOUT){return refuse(self,s);}
+        // Target block change invalidates the route and the reached-start
+        // timestamp. The same bounded attempt does not gain extra time.
+        if target!=s.plan.target{
+            let Some(new)=geo::plan(w,self.pos,target,&mut active)else{return refuse(self,s);};
+            s.plan=new;s.next=0;s.windup=None;s.replans=s.replans.saturating_add(1);
+            self.goat_prepare=0.;self.vel=Vec3::ZERO;return Event::Replanned;
+        }
+        if let Some(p)=s.plan.route.get(s.next).copied(){
+            let delta=p-self.pos;let planar=Vec3::new(delta.x,0.,delta.z);let len=planar.length();
+            if delta.y.abs()>0.05{return refuse(self,s);}
+            let max_speed=self.def().speed*timing::PREPARE_SPEED_MULTIPLIER;
+            let advance=(max_speed*0.05).min(len);
+            let step=if len>0.0001{planar*(advance/len)}else{Vec3::ZERO};
+            let desired=self.pos+step;
+            if !geo::checked_step(w,self.pos,desired,&mut active){return refuse(self,s);}
+            let def=self.def();let (pos,vel,_,wall)=move_aabb(w,self.pos,Vec3::new(step.x/0.05,-0.1,step.z/0.05),def.half_width,def.height,0.05,0.);
+            self.pos=pos;self.vel=vel;
+            if wall||(pos-desired).length()>0.02{return refuse(self,s);}
+            self.state=MobState::Chase;
+            if advance>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=advance*4.;}
+            if (p-self.pos).length()<0.02{s.next+=1;}
+            if s.next<s.plan.route.len(){return Event::Approaching;}
+        }
+        let start=Vec3::new(s.plan.start.x as f32+0.5,s.plan.start.y as f32,s.plan.start.z as f32+0.5);
+        if (self.pos-start).length()>0.03||!geo::checked_step(w,self.pos,self.pos,&mut active){return refuse(self,s);}
+        let target_pos=Vec3::new(target.x as f32+0.5,target.y as f32,target.z as f32+0.5);
+        let offset=target_pos-self.pos;let dir=Vec3::new(offset.x,0.,offset.z).normalized();
+        self.yaw=(-dir.x).atan2(-dir.z);self.vel=Vec3::ZERO;self.state=MobState::Graze;
+        let wind=s.windup.get_or_insert_with(||timing::Windup::at_validated_start(tick));
+        self.goat_prepare=1.;
+        if wind.ready(tick)==Some(true){
+            // A one-shot ready receipt; the actual ram target/hit/terminal
+            // adapter is a separate step, not a fabricated strike.
+            s.done=true;self.goat_prepare=0.;return Event::Ready(dir);
+        }
+        Event::Preparing
+    }
     pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
     pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}
@@ -7693,4 +7750,44 @@ fn goat_source_horn_atomic_archive_refusal(){
     assert_eq!(mobs[0].goat_horns(),initial-1);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);
     assert!(out.horn_drops.is_empty());
     println!("GOAT_HORN_ATOMIC_OK full_archive_refused=1 invalid_archive_refused=1 horn_and_drop_once=1 no_legacy_double_receipt=1");
+}
+
+#[cfg(all(test,feature="qa-goat-runup-movement"))]
+#[test]
+fn goat_runup_real_body_tick_and_target_replan(){
+    use crate::{block::{STONE,AIR},mobs_restantes::{goat_runup_movement::Event,ram_policy}};
+    let mut world=World::new(73);world.generate_area(crate::chunk::ChunkPos::new(0,0),1);
+    for x in -6..=22{for z in -6..=22{for y in 219..224{
+        world.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});
+    }}}
+    let mut goat=Mob::new(MobKind::Goat,Vec3::new(2.5,220.,10.5),21);
+    let horns=goat.goat_horns();let target=IVec3::new(8,220,8);
+    let mut s=goat.start_goat_runup(&world,target,0,|_|true).unwrap();
+    assert_eq!(goat.tick_goat_runup(&world,&mut s,target,2,|_|true),Event::ClockGap);
+    assert_eq!(goat.tick_goat_runup(&world,&mut s,target,0,|_|true),Event::ClockGap);
+    let mut n=0;let mut reached=None;let mut moved=false;
+    while n<80{
+        n+=1;let old=goat.pos;let e=goat.tick_goat_runup(&world,&mut s,target,n,|_|true);
+        let d=(goat.pos-old).length();assert!(d<=goat.def().speed*ram_policy::PREPARE_SPEED_MULTIPLIER*0.05+0.01);moved|=d>0.001;
+        match e{Event::Approaching=>{},Event::Preparing=>{reached=Some(n);break;},other=>panic!("unexpected {other:?}")}
+    }
+    let reached=reached.expect("actual body reached run-up");assert!(moved);assert!(goat.goat_preparing());
+    // Move target before wind-up finishes; old timestamp cannot authorize launch.
+    let changed=IVec3::new(8,220,9);n+=1;
+    assert_eq!(goat.tick_goat_runup(&world,&mut s,changed,n,|_|true),Event::Replanned);
+    assert!(!goat.goat_preparing());
+    let mut again=None;let mut ready=None;
+    while n<u64::from(ram_policy::PREPARE_TIMEOUT)-1{
+        n+=1;
+        match goat.tick_goat_runup(&world,&mut s,changed,n,|_|true){
+            Event::Approaching=>{},Event::Preparing=>{again.get_or_insert(n);},
+            Event::Ready(dir)=>{assert!(dir.x.is_finite()&&dir.z.is_finite());ready=Some(n);break;},
+            other=>panic!("unexpected {other:?}"),
+        }
+    }
+    let again=again.expect("reached new run-up");
+    assert_eq!(ready,Some(again+20));assert!(again>reached);assert_eq!(s.replans,1);
+    assert_eq!(goat.tick_goat_runup(&world,&mut s,changed,n+1,|_|true),Event::Refused);
+    assert_eq!(goat.goat_horns(),horns);assert!(!goat.goat_ramming());
+    println!("GOAT_RUNUP_MOVEMENT_OK actual_body=1 max_step=1 moved_target_replan=1 windup20=1 one_ready=1 no_fake_ram=1");
 }
