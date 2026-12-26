@@ -78,3 +78,73 @@ for c,names in wanted.items():
         filt=lambda v:any(k in v.lower() for k in ("parrot","tame","random","health","speed","variant","food","poison","hurt","shoulder","sit","light","block","spawn","owner","fly","goal","alive","water","sleep","effect"))
         print("PARROT_METHOD_FACT",c.rsplit(".",1)[-1],name,"numbers="+",".join(sorted(nums)),"calls="+",".join(sorted(v for v in calls if filt(v))),"fields="+",".join(sorted(v for v in fs if filt(v))))
 print("PARROT_SOURCE_FACTS_OK audio=0 assets=0")
+
+# Source intervals and eligibility tags, only factual numeric summaries.
+with zipfile.ZipFile(inner) as z:
+    def blocktag(name,active=()):
+        assert name not in active
+        d=json.loads(z.read(f"data/minecraft/tags/block/{name}.json"))
+        out=set()
+        for val in d["values"]:
+            if isinstance(val,dict):assert val.get("required",True);val=val["id"]
+            if val.startswith("#minecraft:"):out.update(blocktag(val.removeprefix("#minecraft:"),active+(name,)))
+            else:assert val.startswith("minecraft:");out.add(val.removeprefix("minecraft:"))
+        return out
+    blocks=blocktag("parrots_spawnable_on")
+    print("PARROT_SPAWN_BLOCK_TAG_FACT",len(blocks),",".join(sorted(blocks)))
+    loot=json.loads(z.read("data/minecraft/loot_table/entities/parrot.json"))
+    feather=[e for pool in loot["pools"] for e in pool["entries"] if e.get("name")=="minecraft:feather"]
+    assert len(feather)==1
+    for fn in feather[0].get("functions",[]):
+        if fn["function"]=="minecraft:set_count":
+            count=fn["count"];print("PARROT_FEATHER_COUNT_FACT",count["min"],count["max"])
+        if "looting" in fn.get("function","") or "enchanted" in fn.get("function",""):
+            count=fn["count"];print("PARROT_FEATHER_ENCHANT_FACT",count)
+variant=parrot+"$Variant"
+print("PARROT_VARIANT_FIELDS_FACT",",".join(n for typ,n,_ in fields[variant] if typ==variant and not n.startswith("$")))
+# Identify actual source body by erased descriptor.
+def exact(c,n,predicate=lambda a:True):
+    entries=[(a,o) for name,a,o in methods[c] if name==n and predicate(a)]
+    assert len(entries)==1,(n,entries)
+    args,alias=entries[0];prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    dumpall=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
+    pending=False;active=False;out=[]
+    for line in dumpall.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if active:break
+            pending=bool(re.search(r"\b"+re.escape(alias)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            active=line.strip().split(" ",1)[1].startswith(prefix);pending=False
+        elif active:
+            a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if a:out.append(a.groups())
+    assert out
+    return out
+def field(rs,c,n):
+    alias=next(o for _,name,o in fields[c] if name==n);owner=classes[c].replace(".","/")
+    return any(op in ("getfield","getstatic","putfield","putstatic") and re.search(r"// Field (?:"+re.escape(owner)+r"\.)?"+re.escape(alias)+r":",v) for op,v in rs)
+def call(rs,c,n,override=()):
+    aliases={o for name,a,o in methods.get(c,[]) if name==n}
+    owners=[classes[x].replace(".","/") for x in (c,*override) if x in classes]
+    return any(op.startswith("invoke") and any(re.search(r"// (?:InterfaceMethod|Method) (?:(?:"+"|".join(map(re.escape,owners))+r")\.)?"+re.escape(o)+r":",v) for o in aliases) for op,v in rs)
+rs=exact(parrot,"mobInteract")
+assert field(rs,"net.minecraft.tags.ItemTags","PARROT_FOOD") and field(rs,"net.minecraft.tags.ItemTags","PARROT_POISONOUS_FOOD")
+random="net.minecraft.util.RandomSource"
+next_alias=next(o for n,a,o in methods[random] if n=="nextInt" and a=="int")
+assert any(op=="bipush" and v.strip()=="10" and i+1<len(rs) and rs[i+1][0].startswith("invoke") and re.search(r"\."+re.escape(next_alias)+r":\(I\)I",rs[i+1][1]) for i,(op,v) in enumerate(rs))
+assert any(op=="sipush" and v.strip()=="900" for op,v in rs)
+print("PARROT_INTERACTION_EXACT_OK food_tag=1 poison_tag=1 bound10=1 poison900=1")
+# Exact attribute field/constant association in builder call sequence.
+rs=exact(parrot,"createAttributes")
+attrs="net.minecraft.world.entity.ai.attributes.Attributes"
+fmap={o:n for _,n,o in fields[attrs]};facts={}
+for i,(op,v) in enumerate(rs):
+    if op!="getstatic":continue
+    a=re.search(r"// Field "+re.escape(classes[attrs].replace(".","/"))+r"\.([\w$]+):",v)
+    if not a or a.group(1) not in fmap:continue
+    for o,t in rs[i+1:i+4]:
+        a=re.search(r"// double (-?[0-9.]+)d",t)
+        if a:facts[fmap[re.search(r"\.([\w$]+):",v).group(1)]]=float(a.group(1));break
+print("PARROT_ATTRIBUTE_FACT",json.dumps(facts,sort_keys=True,separators=(",",":")))
+assert facts.get("MAX_HEALTH")==6.0
+print("PARROT_EXACT_FACTS_OK audio=0 assets=0")
