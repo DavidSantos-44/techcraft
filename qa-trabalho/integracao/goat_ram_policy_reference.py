@@ -117,9 +117,11 @@ def member_ref(rs,cls,name):
     clsname=classes[cls].replace(".","/")
     return any(op.startswith("invoke") and any(re.search(r"// (?:Method|InterfaceMethod) (?:"+re.escape(clsname)+r"\.)?"+re.escape(o)+r":",t) for o in aliases) for op,t in rs)
 calc=exact_body(prepare,"calculateRammingStartPosition",lambda a:True)
+helpers=[exact_body(prepare,n,lambda a:True) for n,_,_ in methods[prepare] if n.startswith("lambda$calculateRammingStartPosition$")]
+reachable=member_ref(calc,"net.minecraft.world.level.pathfinder.Path","canReach") or (any(op=="invokedynamic" for op,_ in calc) and any(member_ref(h,"net.minecraft.world.level.pathfinder.Path","canReach") for h in helpers))
 required=(field_ref(calc,prepare,"maxRamDistance"),field_ref(calc,prepare,"minRamDistance"),
           field_ref(calc,"net.minecraft.core.Direction$Plane","HORIZONTAL"),member_ref(calc,prepare,"isWalkableBlock"),
-          member_ref(calc,"net.minecraft.world.level.pathfinder.Path","canReach"))
+          reachable)
 assert all(required),required
 print("GOAT_RUNUP_FACTS_OK cardinal=1 minmax_fields=1 walkable=1 path_reachable=1 sort_call="+str(int(any("Comparator.comparingDouble" in t or "List.sort" in t for op,t in calc))))
 prep_tick=exact_body(prepare,"tick",lambda a:"PathfinderMob" in a or "Goat" in a)
