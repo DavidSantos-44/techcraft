@@ -5896,6 +5896,14 @@ fn update_mobs_full_impl(
                 && player_targetable
                 && dist_player <= def.aggro_range
                 && (to_player.y).abs() < height_window;
+            #[cfg(feature="qa-creeper-native-pursuit")]
+            let chasing_player=match mob.creeper_native_entity.and_then(|e|e.native_ai_selected()){
+                // Native proof has one local player identity. Its
+                // TARGET receipt is authoritative, not legacy radius
+                // proximity or the unrelated MOVE selector.
+                Some(target)=>target==Some(1)&&player_targetable,
+                None=>chasing_player,
+            };
             if let Some((id, pos, dist)) = endermite_target.or(villager_target) {
                 mob.state = MobState::Chase;
                 let (dir, _) = toward(mob.pos, pos);
@@ -7482,4 +7490,37 @@ pub fn charge_at_strike(mobs:&mut [Mob],strike:Vec3){
             m.creeper_charged=true;
         }
     }
+}
+
+#[cfg(all(test,feature="qa-creeper-native-pursuit"))]
+#[test]
+fn creeper_native_pursuit_actual_move_obeys_selected_player(){
+    use crate::{chunk::ChunkPos,block::{AIR,STONE},creeper_entity_native::AiInput,
+        creeper_target_native::{Candidate,Observation},creeper_float_native::Contact,slime_spawn::NaturalDraws};
+    let mut world=World::new(81);world.ensure_chunk(ChunkPos::new(0,0));
+    for x in 1..15{for z in 1..15{world.set_block_quiet(IVec3::new(x,249,z),STONE);for y in 250..254{world.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let at=Vec3::new(5.5,250.,5.5);let player=Vec3::new(10.5,250.,5.5);
+    let mut m=Mob::new(MobKind::Creeper,at,711);let mut init=crate::slime_spawn::SchedulerRandom::direct_reference_seed(5);
+    assert!(crate::creeper_finalize::apply(&mut m,&mut init));m.positive_ordinary_spawn();m.think_timer=10.;m.state=MobState::Idle;
+    assert!(m.attach_native_creeper_entity(1));
+    struct Draw(u32);
+    impl NaturalDraws for Draw{fn unit(&mut self)->Option<f32>{panic!("dry float shouldn't draw")}fn bounded(&mut self,n:u32)->Option<u32>{assert_eq!(n,5);Some(self.0)}}
+    let input=AiInput{candidate:Candidate::Known(Observation{identity:1,can_attack:true,distance_sq:25.,visible:true,visibility:1.}),
+        contact:Some(Contact{water:0.,lava:0.}),current_follow:m.native_creeper_traits().unwrap().follow_range(),eye_height:1.45,
+        target_control:true,move_control:true,jump_control:true};
+    assert!(!m.native_creeper_ai_step(1,input,&mut Draw(1)).unwrap().target.started);
+    let mut mobs=vec![m];let out=update_mobs(&mut mobs,&world,player,true,0.,0.05);
+    assert_eq!(mobs[0].state,MobState::Idle);assert_eq!(mobs[0].pos.x,at.x);assert!(out.creeper_ignited.is_empty());
+    let before=mobs[0].pos.x;
+    assert!(mobs[0].native_creeper_ai_step(2,input,&mut Draw(0)).unwrap().target.target.is_none()); // alternate
+    assert!(mobs[0].native_creeper_ai_step(3,input,&mut Draw(0)).unwrap().target.started);
+    let out=update_mobs(&mut mobs,&world,player,true,0.,0.05);
+    assert_eq!(mobs[0].state,MobState::Chase);assert!(mobs[0].pos.x>before);assert!(out.creeper_ignited.is_empty());
+    // No generic radius bypass when player loses eligibility; no normal
+    // legacy fuse for this attached source. Unattached legacy still moves.
+    let before=mobs[0].pos.x;mobs[0].vel.x=0.;mobs[0].state=MobState::Idle;
+    let _=update_mobs(&mut mobs,&world,player,false,0.,0.05);assert_eq!(mobs[0].pos.x,before);
+    let mut legacy=vec![Mob::new(MobKind::Creeper,at,772)];let _=update_mobs(&mut legacy,&world,player,true,0.,0.05);
+    assert_eq!(legacy[0].state,MobState::Chase);assert!(legacy[0].pos.x>at.x);
+    println!("CREEPER_NATIVE_PURSUIT_OK no_acquisition_no_move=1 actual_selected_moves=1 no_legacy_fuse=1 ineligible_no_pursuit=1 legacy_unchanged=1");
 }

@@ -195,6 +195,7 @@ qa-creeper-game-shield = ["qa-creeper-game-damage-admission"]
 qa-creeper-target-acquisition = ["qa-creeper-tick-app"]
 qa-creeper-float-native = ["qa-creeper-tick-app"]
 qa-creeper-ai-app = ["qa-creeper-target-acquisition","qa-creeper-float-native","qa-creeper-terminal-app"]
+qa-creeper-native-pursuit = ["qa-creeper-ai-app"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

@@ -7,6 +7,7 @@ use crate::creeper_fuse_native::{Fuse,Selector,Observation,Event,GoalReceipt};
 pub(crate) struct EntityTicks{runtime_id:i32,entity_tick:i32,last_completed:Option<u64>,goal:Selector,
     #[cfg(feature="qa-creeper-ai-app")] nearest:crate::creeper_target_native::NearestPlayer,
     #[cfg(feature="qa-creeper-ai-app")] float:crate::creeper_float_native::FloatGoal,
+    #[cfg(feature="qa-creeper-native-pursuit")] native_ai_selected:Option<Option<u64>>,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct Receipt{pub entity_tick:i32,pub event:Event,pub goal:GoalReceipt}
@@ -14,10 +15,13 @@ impl EntityTicks{
     pub(crate) fn new(runtime_id:i32)->Self{Self{runtime_id,entity_tick:0,last_completed:None,goal:Selector::default(),
         #[cfg(feature="qa-creeper-ai-app")] nearest:crate::creeper_target_native::NearestPlayer::new(16.).expect("constructor follow range"),
         #[cfg(feature="qa-creeper-ai-app")] float:crate::creeper_float_native::FloatGoal::default(),
+        #[cfg(feature="qa-creeper-native-pursuit")] native_ai_selected:None,
     }}
     pub(crate) fn runtime_id(self)->i32{self.runtime_id}
     pub(crate) fn entity_tick(self)->i32{self.entity_tick}
     pub(crate) fn movement_owned(self)->bool{self.goal.running()}
+    #[cfg(feature="qa-creeper-native-pursuit")]
+    pub(crate) fn native_ai_selected(self)->Option<Option<u64>>{self.native_ai_selected}
     pub(crate) fn step(&mut self,fuse:&mut Fuse,powered:bool,completed_tick:u64,current:Option<Observation>,cached:Option<Observation>,
         move_enabled:bool,can_claim:bool)->Option<Receipt>{
         // A resident entity may be absent for many world ticks; never
@@ -88,6 +92,8 @@ impl EntityTicks{
             }else{false};
             (target,float,goal,liquid_jump)
         };
+        #[cfg(feature="qa-creeper-native-pursuit")]
+        {next.native_ai_selected=Some(target.target);}
         *self=next;*fuse=staged;
         Some(AiReceipt{base:Receipt{entity_tick:next.entity_tick,event,goal},target,float,liquid_jump})
     }
