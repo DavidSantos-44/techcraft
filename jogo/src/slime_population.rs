@@ -83,6 +83,18 @@ impl Permit<'_>{
         let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
         mob.positive_ordinary_spawn();mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
     }
+    #[cfg(feature="qa-creeper-scheduler-native")]
+    pub(crate) fn try_creeper(&mut self,world:&World,mobs:&mut Vec<Mob>,extra:&[crate::math::Aabb],
+        input:crate::creeper_ground::Context,rng:&mut impl crate::creeper_finalize::FinalizeDraws)->bool{
+        if self.left==0||!self.budget.eligible.contains(ChunkPos::from_world(input.at.x,input.at.z)){return false;}
+        let Ok(mut mob)=crate::creeper_ground::candidate(world,mobs,extra,input,rng)else{return false;};
+        if !crate::creeper_finalize::apply(&mut mob,rng){return false;}
+        let Some(global)=self.budget.global.checked_add(1)else{return false;};
+        let Some(local)=self.budget.local.checked_add(1)else{return false;};
+        mob.positive_ordinary_spawn();
+        if !crate::creeper_native_archive::confirmed(&mob){return false;}
+        mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;true
+    }
     #[cfg(feature="qa-slime-scheduler-native")]
     pub(crate) fn try_scheduled(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput,
       biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{

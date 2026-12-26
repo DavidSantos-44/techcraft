@@ -179,6 +179,7 @@ qa-monster-light-native = ["qa-slime-scheduler-native"]
 qa-creeper-ground-native = ["qa-monster-light-native"]
 qa-creeper-finalize-native = ["qa-creeper-ground-native"]
 qa-creeper-archive-native = ["qa-creeper-finalize-native","visual-creeper-astra"]
+qa-creeper-scheduler-native = ["qa-creeper-archive-native"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

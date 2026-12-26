@@ -86,6 +86,10 @@ impl Catalog{
     }
     pub fn biome(&self,key:&str)->Option<&Biome>{self.biomes.get(key)}
     pub fn count(&self)->usize{self.biomes.len()}
+    #[cfg(feature="qa-creeper-scheduler-native")]
+    pub(crate) fn has_uncosted_creeper(&self)->bool{
+        self.biomes.values().any(|b|!b.has_cost("creeper")&&b.rows().iter().any(|r|r.id=="creeper"))
+    }
 }
 #[test]
 fn slime_biome_catalog_preserves_duplicate_ids_exact_boundaries_and_unknowns(){

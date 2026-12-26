@@ -14041,6 +14041,9 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] let snow_spawn=true;
         if stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+                #[cfg(feature="qa-creeper-scheduler-native")]
+                if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
+                #[cfg(not(feature="qa-creeper-scheduler-native"))]
                 self.mobs.push(mob);
             }
         }

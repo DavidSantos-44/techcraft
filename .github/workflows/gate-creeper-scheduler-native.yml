@@ -1,0 +1,45 @@
+name: Native Creeper scheduler, exact admission and measured CPU
+on:
+  push:
+    branches: ['dot/qa-creeper-scheduler-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general57-stage,qa-creeper-scheduler-native'
+jobs:
+  admission:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual completed tick, collision, traits, weighted no reroll, and shared cap
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-schedule.log"
+          grep -q CREEPER_SCHEDULER_NATIVE_OK "$RUNNER_TEMP/creeper-schedule.log"
+          grep -q CREEPER_SCHEDULER_COST_OK "$RUNNER_TEMP/creeper-schedule.log"
+      - name: Slime scheduler unchanged with only slime and unsupported entries
+        run: |
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-regression.log"
+          grep -q SLIME_SCHEDULE_REAL_TICK_OK "$RUNNER_TEMP/slime-regression.log"
+          grep -q SLIME_SCHEDULE_CROSS_CHUNK_OK "$RUNNER_TEMP/slime-regression.log"
+          grep -q SLIME_SCHEDULE_RADIUS6_CPU_OK "$RUNNER_TEMP/slime-regression.log"
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
