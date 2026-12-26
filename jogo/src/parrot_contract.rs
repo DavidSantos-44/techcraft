@@ -161,3 +161,89 @@ mod tests{
         println!("PARROT_HELD_CORE_OK six_foods=1 draws60=1 exact_debit=1 invalid_atomic=1 creative_unchanged=1 owner_sit=1 cookie900=1 lethal_request_only=1 no_runtime_activation=1");
     }
 }
+
+// Actual resident source spawn-site slice. Source facts (51995013181):
+// ON_GROUND, MOTION_BLOCKING, brightness >8, factual block tag. This
+// adapter admits only mapped Jungle, open air and represented tag blocks
+// with full support; bamboo jungle and full placement parity are separate.
+#[cfg(feature="qa-parrot-spawn-site")]
+pub(crate) mod spawn_site{
+    use super::{Habitat,Variant};
+    use crate::{block::{self,BlockId},chunk::WORLD_HEIGHT,math::{IVec3,Vec3},world::World,mobs::{Mob,MobKind},vehicle,dimension::Dimension,biome::{self,Biome}};
+    pub fn tagged_support(id:BlockId)->bool{
+        use crate::block::*;
+        matches!(id,AIR|GRASS|LOG|OAK_LOG_X|OAK_LOG_Z|STRIPPED_OAK_X|STRIPPED_OAK_Y|STRIPPED_OAK_Z|
+            LEAVES|SPRUCE_LOG|SPRUCE_LEAVES|JUNGLE_LOG|JUNGLE_LEAVES|ACACIA_LOG|ACACIA_LEAVES|
+            DARK_OAK_LOG|DARK_OAK_LEAVES|CRIMSON_STEM)
+            ||id==crate::betula::LOG||id==crate::betula::LEAVES
+    }
+    fn motion_top(w:&World,at:IVec3)->Option<i32>{
+        if !w.is_resident(at){return None;}
+        (0..WORLD_HEIGHT).rev().find(|&y|{
+            let id=w.get_block(IVec3::new(at.x,y,at.z));
+            w.registry.get(id).solid||block::fluid_info(id).is_some()
+        })
+    }
+    pub fn site(w:&World,at:IVec3,sky_darken:u8,mut active:impl FnMut(IVec3)->bool)->Option<Vec3>{
+        if w.dimension!=Dimension::Overworld||sky_darken>15||at.y<=0||at.y>=WORLD_HEIGHT-1
+            ||biome::biome_at(w.seed,at.x,at.z)!=Biome::Jungle{return None;}
+        let below=at+IVec3::new(0,-1,0);
+        if !w.is_resident(at)||!w.is_resident(below)||!active(at)||!active(below){return None;}
+        let id=w.get_block(below);
+        // The tag alone includes air. The source placement is ON_GROUND,
+        // so an air tag cannot substitute for actual supporting geometry.
+        if !tagged_support(id)||!w.is_solid(below)||w.get_block(at)!=block::AIR{return None;}
+        if motion_top(w,at)?!=at.y-1{return None;}
+        let(sky,block)=w.get_light(at);let raw=sky.saturating_sub(sky_darken).max(block);
+        if raw<=8{return None;}
+        let pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+        if vehicle::blocked(w,vehicle::body(pos,0.25,0.9),true){return None;}
+        Some(pos)
+    }
+    pub fn admit(w:&World,at:IVec3,sky_darken:u8,id:u64,pick:u32,remaining:u32,active:impl FnMut(IVec3)->bool,
+        mobs:&mut Vec<Mob>,mut bounded:impl FnMut(u32)->Option<u32>)->Option<Variant>{
+        // The shared scheduler supplies the one already chosen weighted
+        // outcome and a real remaining creature-cap receipt. No reroll,
+        // no standalone claim of a global cap or group scheduler.
+        if remaining==0||!Habitat::Jungle.selected(pick)||mobs.iter().any(|m|m.id==id){return None;}
+        let pos=site(w,at,sky_darken,active)?;
+        let body=vehicle::body(pos,0.25,0.9);
+        if mobs.iter().any(|m|m.health>0.&&body.intersects(m.aabb())){return None;}
+        let parrot=Mob::new_selected_parrot(pos,id,|n|bounded(n))?;
+        let v=parrot.parrot_variant;mobs.push(parrot);Some(v)
+    }
+}
+#[cfg(all(test,feature="qa-parrot-spawn-site"))]
+#[test]
+fn parrot_actual_jungle_spawn_source_placement_and_refusal(){
+    use crate::{world::World,math::IVec3,chunk::ChunkPos,block::{self,AIR,GRASS,DIRT,JUNGLE_LOG,JUNGLE_LEAVES,TALL_GRASS},biome::{self,Biome}};
+    let seed=73;
+    let (x,z)=(-64..=64).flat_map(|z|(-64..=64).map(move|x|(x*32,z*32)))
+        .find(|&(x,z)|biome::biome_at(seed,x,z)==Biome::Jungle).expect("actual generated Jungle");
+    let mut w=World::new(seed);let cp=ChunkPos::from_world(x,z);w.generate_area(cp,1);
+    let at=IVec3::new(x,220,z);let below=at+IVec3::new(0,-1,0);
+    for y in 220..crate::chunk::WORLD_HEIGHT{w.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    let mut checked=0;
+    for b in [GRASS,JUNGLE_LOG,JUNGLE_LEAVES]{
+        w.set_block_quiet(below,b);w.relight_chunk(cp);
+        let pos=spawn_site::site(&w,at,0,|_|true).expect("valid mapped ground");
+        assert_eq!(pos.block_pos(),at);checked+=1;
+    }
+    w.set_block_quiet(below,GRASS);w.relight_chunk(cp);
+    assert_eq!(w.get_light(at).0,15);
+    assert!(spawn_site::site(&w,at,6,|_|true).is_some());
+    assert!(spawn_site::site(&w,at,7,|_|true).is_none());
+    let mut mobs=Vec::new();let mut calls=0;
+    assert!(spawn_site::admit(&w,at,0,915001,50,0,|_|true,&mut mobs,|_|panic!("cap")).is_none());
+    assert!(spawn_site::admit(&w,at,0,915001,49,1,|_|true,&mut mobs,|_|panic!("other species")).is_none());
+    assert_eq!(spawn_site::admit(&w,at,0,915001,50,1,|_|true,&mut mobs,|n|{calls+=1;assert_eq!(n,5);Some(4)}),Some(Variant::Gray));
+    assert_eq!(calls,1);assert_eq!(mobs.len(),1);
+    assert!(spawn_site::admit(&w,at,0,915003,50,1,|_|true,&mut mobs,|_|panic!("body collision")).is_none());
+    let chunks=w.chunk_count();
+    for b in [AIR,DIRT]{w.set_block_quiet(below,b);w.relight_chunk(cp);assert!(spawn_site::site(&w,at,0,|_|true).is_none());}
+    w.set_block_quiet(below,GRASS);w.relight_chunk(cp);
+    assert!(spawn_site::site(&w,at,0,|_|false).is_none());
+    w.set_block_quiet(at,TALL_GRASS);assert!(spawn_site::site(&w,at,0,|_|true).is_none()); // explicit open-air subset
+    assert_eq!(w.chunk_count(),chunks);assert!(!spawn_site::tagged_support(block::CRIMSON_LEAVES));
+    println!("PARROT_SPAWN_SITE_OK actual_jungle=1 support_states={checked} brightness9_8=1 cap_no_draw=1 weighted_no_reroll=1 native_body=1 collision=1 air_tag_not_ground=1 no_load=1");
+}
