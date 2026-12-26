@@ -218,7 +218,7 @@ mod ocaso;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
-#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
@@ -2858,9 +2858,11 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
-    #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<PathBuf>,
+    #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
+    #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
+    #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:f32,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3281,6 +3283,8 @@ impl App {
             #[cfg(feature="qa-parrot-native-app")] parrot_room:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap::new(),
             #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
+            #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
+            #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:20.,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -8559,6 +8563,7 @@ impl App {
             ||self.native_clock.is_some()||self.world.native_clock.is_some()||self.world.dimension!=Dimension::Overworld{return false;}
         let clock=crate::native_world_clock::Clock::fresh();
         self.native_clock=Some(clock);clock.project(&mut self.day);
+        #[cfg(feature="qa-parrot-shoulder-app")] {self.parrot_shoulders=Default::default();self.parrot_last_hp=20.;}
         #[cfg(feature="qa-slime-occupation-native")]
         {self.world.engine_occupation=crate::slime_population::EngineOccupation::new(clock);}
         #[cfg(feature="qa-slime-scheduler-native")] self.prepare_slime_scheduler();
@@ -8652,6 +8657,7 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                #[cfg(feature="qa-parrot-shoulder-app")] self.release_parrot_sleep();
                 #[cfg(feature="qa-native-world-clock")]
                 if let Some(clock)=self.native_clock.as_mut(){let _=clock.accepted_sleep();clock.project(&mut self.day);}
                 #[cfg(feature="qa-regional-clock-prototype")]
@@ -12162,6 +12168,8 @@ impl App {
             self.spawn,
             self.survival.clone(),
         );
+        #[cfg(feature="qa-parrot-shoulder-app")]
+        let player={let mut p=player;p.parrot_shoulders=self.parrot_shoulders.clone();p};
         let extras = save::SaveExtras {
             furnaces: &self.furnaces,
             chests: &self.chests,
@@ -12715,8 +12723,10 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
-                #[cfg(feature="qa-parrot-shoulder-profile")]
+                #[cfg(all(feature="qa-parrot-shoulder-profile",not(feature="qa-parrot-shoulder-app")))]
                 if loaded.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some)){return Err("PSH1 exige proprietario de ombro nativo ainda não habilitado.".into());}
+                #[cfg(feature="qa-parrot-shoulder-app")]
+                if loaded.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some))&&(!parrot_app::signed(path)||profile.is_some()||shulker_session.is_some()){return Err("PSH1 exige bancada assinada.".into());}
                 #[cfg(feature="qa-parrot-native-app")]
                 if (!loaded.world.parrot_records().is_empty()||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty()))
                     &&(!parrot_app::signed(path)||profile.is_some()||shulker_session.is_some()||loaded.dimension!=Dimension::Overworld||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty())){
@@ -13074,7 +13084,9 @@ impl App {
                 {self.endermite_session=None;if let Some((session,endermite))=loaded_endermite.take(){self.endermite_session=Some(session);if let Some(m)=endermite{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
+                #[cfg(feature="qa-parrot-shoulder-app")] {self.parrot_shoulders=Default::default();self.parrot_last_hp=20.;}
                 if let Some(player) = loaded.player {
+                    #[cfg(feature="qa-parrot-shoulder-app")] {self.parrot_shoulders=player.parrot_shoulders.clone();self.parrot_last_hp=player.survival.health;}
                     self.swim_audio.reset();
                     self.player.pos = player.pos;
                     self.player.yaw = player.yaw;

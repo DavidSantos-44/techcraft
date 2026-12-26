@@ -20,7 +20,7 @@ fn write_new(p:&Path,b:&[u8])->Result<(),String>{
     let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
-fn header(p:&Path)->bool{let mut b=[0;8];std::fs::File::open(p).and_then(|mut f|f.read_exact(&mut b)).is_ok()&&save::save_version_of(&b)==Some(u32::from_le_bytes(*b"PRA1"))}
+fn header(p:&Path)->bool{let mut b=[0;8];std::fs::File::open(p).and_then(|mut f|f.read_exact(&mut b)).is_ok()&&matches!(save::save_version_of(&b),Some(v) if v==u32::from_le_bytes(*b"PRA1")||v==u32::from_le_bytes(*b"PSH1"))}
 pub(super) fn signed(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false;};let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let slug=crate::shell::sanitize_world_name(NAME);
@@ -41,6 +41,10 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
         ||g.others.iter().any(|d|d.world.chunk_count()!=0||!d.world.parrot_records().is_empty()){
         return Err("estado de papagaio incompatível".into());
     }
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    if g.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().flatten().any(|r|r.body.id!=ID)){
+        return Err("identidade de ombro inválida".into());
+    }
     Ok(true)
 }
 impl App{
@@ -54,6 +58,7 @@ impl App{
         self.parrot_room=Some(path.to_path_buf());self.parrot_flights.clear();self.parrot_click_nonce=0;
         for m in &self.mobs{self.parrot_flights.insert(m.id,Flight::new(m.id,clock.simulated_ticks()));}
         self.eco=None;self.eco_texto=None;self.slime_scheduler=None;
+        #[cfg(feature="qa-parrot-shoulder-app")] {self.parrot_last_hp=self.survival.health;if !self.parrot_shoulders.disjoint(&self.mobs){return Err("identidade duplicada de ombro".into());}}
         Ok(())
     }
     pub(super) fn use_selected_parrot(&mut self,index:usize)->bool{
@@ -80,18 +85,43 @@ impl App{
     pub(super) fn complete_parrot_ticks(&mut self,before:u64,advanced:Clock){
         if !self.selected_parrot_scope(){return;}
         let owner=self.player.pos;let owner_valid=!self.survival.is_dead();
-        let streamer=&self.streamer;
         for tick in before+1..=advanced.simulated_ticks(){
+            let streamer=&self.streamer;
             for m in &mut self.mobs{
                 if m.kind!=MobKind::Parrot||m.id!=ID||m.health<=0.{continue;}
                 let state=self.parrot_flights.entry(m.id).or_insert_with(||Flight::new(m.id,tick-1));
                 let _=m.tick_selected_parrot_follow(&self.world,state,tick,owner,owner_valid,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
             }
+            #[cfg(feature="qa-parrot-shoulder-app")] self.tick_parrot_shoulders(tick);
         }
     }
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    fn tick_parrot_shoulders(&mut self,tick:u64){
+        use crate::{parrot_shoulders::ReleaseFacts,parrot_contract::shoulder::Owner};
+        let water=self.player.in_water||crate::fluid::water_contains_point(&self.world,self.player.pos+Vec3::new(0.,0.2,0.));
+        let fall=if self.player.on_ground{0.}else{(self.fall_peak_y-self.player.pos.y).max(0.)};
+        let facts=ReleaseFacts{fall_distance:fall,water,flying:self.player.flying,sleeping:false,powder_snow:false,damage:self.survival.health<self.parrot_last_hp};
+        self.parrot_last_hp=self.survival.health;
+        if facts.triggered(){self.release_selected_shoulders(tick,facts);return;}
+        if self.survival.is_dead(){return;}
+        let owner=Owner{body:self.player.aabb(),is_owner:true,spectator:false,flying:self.player.flying,in_water:water};
+        // Actual body overlap, not visual proximity; retain no second Mob.
+        if self.parrot_shoulders.mount(self.world.dimension,&mut self.mobs,ID,owner,tick){self.parrot_flights.remove(&ID);}
+    }
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    fn release_selected_shoulders(&mut self,tick:u64,facts:crate::parrot_shoulders::ReleaseFacts){
+        // Safe resident placement; unloaded or blocked release remains in
+        // the shoulder. Powder-snow block is not yet represented.
+        let dest=self.player.pos+Vec3::new(0.,0.7,0.);
+        for slot in 0..2{let _=self.parrot_shoulders.release(&self.world,&mut self.mobs,slot,dest,tick,facts);}
+    }
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    pub(super) fn release_parrot_sleep(&mut self){if self.selected_parrot_scope(){if let Some(c)=self.native_clock{self.release_selected_shoulders(c.simulated_ticks(),crate::parrot_shoulders::ReleaseFacts{sleeping:true,..Default::default()});}}}
     pub(super) fn archive_selected_parrots(&mut self,mixed:bool)->bool{
         let live=self.mobs.iter().chain(self.inactive.iter().flat_map(|d|d.mobs.iter())).any(|m|m.kind==MobKind::Parrot);
         let claim=!self.world.parrot_records().is_empty()||self.inactive.iter().any(|d|!d.world.parrot_records().is_empty());
+        #[cfg(feature="qa-parrot-shoulder-app")] let claim=claim||self.parrot_shoulders.slots.iter().any(Option::is_some);
+        #[cfg(feature="qa-parrot-shoulder-app")] if !self.parrot_shoulders.valid()||!self.parrot_shoulders.disjoint(&self.mobs){return false;}
         if !live&&!claim&&!self.selected_parrot_scope(){return true;}
         if mixed||!self.selected_parrot_scope()||!self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
             ||self.city_profile.is_some()||self.shulker_session.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()
@@ -107,6 +137,8 @@ pub fn prepare_parrot_stage(root:&Path)->Result<(),String>{
     for x in 0..24{for z in 0..24{for y in 219..225{
         w.set_block_quiet(IVec3::new(x,y,z),if y==219{crate::block::GRASS}else{crate::block::AIR});
     }}}
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    for x in 17..=20{for z in 7..=10{w.set_block_quiet(IVec3::new(x,220,z),crate::block::WATER);}}
     w.relight_area(ChunkPos::new(0,0));let clock=Clock::from_parts(6000,0,0,false).map_err(|_|"clock stage")?;
     if !native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio inválido".into());}
     w.engine_occupation=EngineOccupation::new(clock);
@@ -145,6 +177,27 @@ pub fn parrot_open_proof()->Result<(),String>{
     assert!((a.mobs[0].pos-old).length()>4.&&(a.mobs[0].pos-a.player.pos).length()<=1.1);
     let row=crate::parrot_archive::snapshot(&a.mobs);let inv=a.survival.inventory.clone();
     assert!(a.save_game(),"{}",a.error_message);drop(a);
-    let a=open()?;assert_eq!(crate::parrot_archive::snapshot(&a.mobs),row);assert_eq!(a.survival.inventory,inv);
+    let mut a=open()?;assert_eq!(crate::parrot_archive::snapshot(&a.mobs),row);assert_eq!(a.survival.inventory,inv);
+    #[cfg(feature="qa-parrot-shoulder-app")]
+    {
+        // Actual completed ticks advance shoulder eligibility. Move the
+        // player into physical contact only after the delay.
+        a.player.pos=a.mobs[0].pos+Vec3::new(2.0,0.,0.);a.player.on_ground=true;
+        for _ in 0..102{a.update(0.05);}
+        assert_eq!(a.mobs.len(),1);assert!(a.mobs[0].parrot_ride_ticks>100);
+        a.player.pos=a.mobs[0].pos;a.player.on_ground=true;
+        a.update(0.05);assert!(a.mobs.is_empty());assert!(a.parrot_shoulders.owns(ID));
+        let slots=a.parrot_shoulders.slots;
+        assert!(a.save_game(),"{}",a.error_message);drop(a);
+        let mut a=open()?;assert!(a.mobs.is_empty());assert_eq!(a.parrot_shoulders.slots,slots);assert_eq!(a.parrot_shoulders.mounted_at,0);
+        // Actual player enters staged water; release must restore exactly
+        // one body, not spawn a second bird or require a manual key.
+        a.player.pos=Vec3::new(18.5,220.,8.5);a.player.on_ground=true;
+        for _ in 0..12{a.update(0.05);if !a.parrot_shoulders.owns(ID){break;}}
+        assert!(!a.parrot_shoulders.owns(ID));assert_eq!(a.mobs.iter().filter(|m|m.id==ID).count(),1);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);
+        let a=open()?;assert_eq!(a.mobs.iter().filter(|m|m.id==ID).count(),1);assert!(!a.parrot_shoulders.owns(ID));
+        println!("PARROT_SHOULDER_APP_OK actual_overlap=1 actual_water_release=1 cold_shoulder_body_identity=1 second_cold=1");
+    }
     println!("PARROT_APP_OPEN_OK actual_ray_click=1 seed_debit_exact=1 sit=1 follow_completed=1 cold_body_exact=1 inventory_exact=1 attempts={attempts}");Ok(())
 }
