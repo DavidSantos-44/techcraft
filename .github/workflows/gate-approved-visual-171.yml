@@ -1,7 +1,7 @@
 name: Approved PR171 Trama with prior seven creature rigs
 on:
   push:
-    branches: ['dot/qa-visual-171']
+    branches: ['dot/qa-visual-171', 'dot/qa-visual-171-r2']
   workflow_dispatch:
 permissions:
   contents: read
