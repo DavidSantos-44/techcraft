@@ -75,18 +75,16 @@ pub fn prepare_wander_stage(root:&Path)->Result<(),String>{
     let d=BIRD+Vec3::new(0.,0.45,0.)-(FEET+Vec3::new(0.,1.62,0.));
     let p=PlayerSave::new(FEET,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),FEET,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
-    let bytes=save::game_to_bytes(&w,Some(&p),&HashMap::new());
-    if let Err(err)=save::game_from_bytes(&bytes){
-        // Diagnose isolated differences from the existing signed parrot
-        // scene. The final file is never written if its decoder refuses it.
-        let mut plain_player=p.clone();plain_player.survival.inventory.slots[1]=None;
-        let no_disc=save::game_to_bytes(&w,Some(&plain_player),&HashMap::new());
-        w.set_block_quiet(BOX,crate::block::AIR);
-        let no_box=save::game_to_bytes(&w,Some(&p),&HashMap::new());
-        let neither=save::game_to_bytes(&w,Some(&plain_player),&HashMap::new());
-        return Err(format!("perch stage codec {err}; version={:?} no_disc={:?} no_box={:?} neither={:?}",
-            save::save_version_of(&bytes),save::game_from_bytes(&no_disc).map(|_|()),save::game_from_bytes(&no_box).map(|_|()),save::game_from_bytes(&neither).map(|_|())));
-    }
+    // Use the same complete writer as the actual App. The legacy
+    // convenience game_to_bytes omits JBX1 for an empty jukebox or disc
+    // in inventory; a PRA1 stage cannot hide either without its envelope.
+    let ex=save::SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+        enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+    let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(SEED,d)).collect();
+    let others:Vec<_>=worlds.iter().map(|w|(w,&ex)).collect();
+    let bytes=save::game_to_bytes_with_discoveries(SEED,&w,&p,&ex,&others,&crate::weather::Weather::new(SEED),None,&Default::default()).map_err(|e|format!("perch complete writer: {e}"))?;
+    let checked=save::game_from_bytes(&bytes).map_err(|e|format!("perch stage codec: {e}"))?;
+    if checked.world.get_block(BOX)!=JUKEBOX_BLOCK||checked.player.as_ref().and_then(|p|p.survival.inventory.slots[1]).is_none_or(|s|Some(s.item)!=disc_id("cat")){return Err("jukebox fixture disappeared on roundtrip".into());}
     write_new(&e.save_path,&bytes)?;write_new(&e.dir.join(SCENE),SCENE_SIGN)?;
     println!("PARROT_WANDER_STAGE_OK worlds=1 tree=1 jukebox=1 no_media=1");Ok(())
 }
