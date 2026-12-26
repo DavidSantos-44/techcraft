@@ -160,3 +160,29 @@ assert field_ref(rt,"net.minecraft.world.effect.MobEffects","MOVEMENT_SLOWDOWN")
 # The contact attack and the source horn tag run on the actual tick method.
 assert member_ref(rt,ram,"hasRammedHornBreakingBlock") and member_ref(rt,ram,"finishRam")
 print("GOAT_RAM_HIT_FACTS_OK real_attack=1 block_shield=1 haste_slowness=1 clamped_speed_constants=1 terminal_horn=1")
+
+# Confirm source arithmetic order, not just presence of constants.
+def index_float(v,after=0):
+    return next(i for i,(op,t) in enumerate(rt) if i>=after and re.search(r"// float "+re.escape(str(v))+r"f$",t.strip()))
+a=index_float(.25);b=index_float(1.65,a+1);c=index_float(.2,b+1);d=index_float(3.0,c+1);e=index_float(.5,d+1)
+assert any(op=="isub" for op,_ in rt[max(0,a-8):b]) and any(op=="fmul" for op,_ in rt[a:b])
+assert any(op=="fmul" for op,_ in rt[b:c])
+assert any(op=="fadd" for op,_ in rt[d:e])
+clamp_alias={o for n,args,o in methods["net.minecraft.util.Mth"] if n=="clamp" and args=="float,float,float"}
+assert any(op.startswith("invoke") and any(re.search(r"\."+re.escape(o)+r":\(FFF\)F",t) for o in clamp_alias) for op,t in rt[d:e])
+assert sum(op=="fmul" for op,_ in rt[e:])>=2
+print("GOAT_RAM_FORCE_ORDER_OK effects_difference_times025=1 speed_times165_then_clamp02_3=1 add_modifier_after_clamp=1 shield_half_and_age_force=1")
+# Source goat movement and attack attribute values.
+attrs="net.minecraft.world.entity.ai.attributes.Attributes"
+rs=exact_body(goat,"createAttributes",lambda a:True)
+fmap={o:n for _,n,o in fields[attrs]};facts={}
+for i,(op,t) in enumerate(rs):
+    if op!="getstatic":continue
+    x=re.search(r"// Field "+re.escape(classes[attrs].replace(".","/"))+r"\.([\w$]+):",t)
+    if not x or x.group(1) not in fmap:continue
+    for o,v in rs[i+1:i+4]:
+        a=re.search(r"// double (-?[0-9.]+)d",v)
+        if a:facts[fmap[x.group(1)]]=float(a.group(1));break
+print("GOAT_ATTRIBUTE_FACT",json.dumps(facts,sort_keys=True,separators=(",",":")))
+assert facts.get("MAX_HEALTH")==10 and facts.get("ATTACK_DAMAGE")==2
+print("GOAT_RAM_FORCE_EXACT_FACTS_OK audio=0 assets=0")
