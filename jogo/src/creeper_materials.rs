@@ -11,6 +11,10 @@ pub(crate) fn known(id:BlockId)->Option<Material>{
         // allow the old simple commit: the support closure owns it.
         #[cfg(feature="qa-creeper-torch-support")]
         b::TORCH=>(0.,false),
+        #[cfg(feature="qa-creeper-falling-support")]
+        b::SAND=>(0.5,false),
+        #[cfg(feature="qa-creeper-falling-support")]
+        b::GRAVEL=>(0.6,false),
         #[cfg(feature="qa-creeper-ladder-support")]
         b::LADDER_NORTH|b::LADDER_SOUTH|b::LADDER_EAST|b::LADDER_WEST=>(0.4,false),
         b::SAPLING|b::TALL_GRASS|b::FLOWER|b::DANDELION|b::DEAD_BUSH|b::SUGAR_CANE

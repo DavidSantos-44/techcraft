@@ -209,6 +209,8 @@ qa-general60-cohort = ["qa-general59-stage","qa-creeper-ladder-support","qa-cree
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]
 qa-creeper-ladder-support = ["qa-creeper-torch-support"]
+qa-creeper-falling-support = ["qa-creeper-ladder-support"]
+qa-creeper-falling-app = ["qa-creeper-falling-support","qa-general60-cohort"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

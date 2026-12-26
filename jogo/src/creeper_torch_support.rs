@@ -16,7 +16,20 @@ pub(crate) struct Removal{pub pos:IVec3,pub block:BlockId,pub kind:RemovalKind}
 type Key=(i32,i32,i32);
 fn key(p:IVec3)->Key{(p.x,p.y,p.z)}
 fn pos(k:Key)->IVec3{IVec3::new(k.0,k.1,k.2)}
+#[cfg(feature="qa-creeper-falling-support")]
+fn dry_falling(id:BlockId)->bool{matches!(id,b::SAND|b::GRAVEL)}
+#[cfg(feature="qa-creeper-falling-support")]
+fn observe_dry_falling_ground(world:&World,p:IVec3,seen:&mut BTreeMap<Key,BlockId>)->Option<()>{
+    let floor=p+IVec3::new(0,-1,0);
+    if floor.y<0||!world.is_resident(floor){return None;}
+    let id=world.get_block(floor);
+    if id!=b::AIR&&(!safe_neighbor(id)||!b::is_full_cube(id)||!world.registry.get(id).solid){return None;}
+    if seen.insert(key(floor),id).is_some_and(|prior|prior!=id){return None;}
+    Some(())
+}
 fn simple_direct(id:BlockId)->bool{
+    #[cfg(feature="qa-creeper-falling-support")]
+    if dry_falling(id){return true;}
     #[cfg(feature="qa-creeper-ladder-support")]
     if b::ladder_facing(id).is_some(){return true;}
     // Only these stable floor/support materials are proved by this
@@ -73,6 +86,8 @@ pub(crate) struct SupportPlan{
     original:Plan,
     observed:BTreeMap<Key,BlockId>,
     removals:Vec<Removal>,
+    #[cfg(feature="qa-creeper-falling-support")]
+    falling:Vec<(IVec3,BlockId)>,
 }
 impl SupportPlan{
     pub(crate) fn removals(&self)->&[Removal]{&self.removals}
@@ -86,6 +101,8 @@ impl SupportPlan{
         let given:BTreeSet<Key>=order.iter().map(|p|key(*p)).collect();
         if all!=given||given.len()!=order.len(){return None;}
         let mut seen=BTreeMap::new();let mut removed=HashSet::new();let mut result=Vec::new();
+        #[cfg(feature="qa-creeper-falling-support")]
+        let(mut falling,mut falling_seen)=(Vec::new(),HashSet::new());
         for &p in order{
             let id=plan.cells[plan.cells.binary_search_by_key(&key(p),|r|key(r.0)).ok()?].1;
             if id==b::AIR||removed.contains(&p){continue;}
@@ -106,6 +123,8 @@ impl SupportPlan{
                     if seen.insert(key(q),original).is_some_and(|prior|prior!=original){return None;}
                     if removed.contains(&q){continue;}
                     if !safe_neighbor(original){return None;}
+                    #[cfg(feature="qa-creeper-falling-support")]
+                    if dry_falling(original)&&falling_seen.insert(q){falling.push((q,original));}
                     if supported_by_delta(original,d){
                         // Dry standing torches and directional ladders
                         // are leaf attachments, not supports themselves.
@@ -118,7 +137,15 @@ impl SupportPlan{
                 if result.len()>32768||seen.len()>196608{return None;}
             }
         }
-        Some(Self{original:plan.clone(),observed:seen,removals:result})
+        #[cfg(feature="qa-creeper-falling-support")]
+        {
+            // A selected sand/gravel removed later by the same terminal
+            // must not be scheduled as a surviving game block.
+            falling.retain(|(p,_)|!removed.contains(p));
+            for &(p,_) in &falling{observe_dry_falling_ground(world,p,&mut seen)?;}
+        }
+        Some(Self{original:plan.clone(),observed:seen,removals:result,
+            #[cfg(feature="qa-creeper-falling-support")] falling})
     }
     fn validate(&self,world:&World)->Option<()>{
         mutation::preflight_with(world,&self.original,simple_direct)?;
@@ -165,9 +192,24 @@ impl PreparedSupportLoot{
         Some(Self{support,drops})
     }
     pub(crate) fn commit(self,world:&mut World,items:&ItemRegistry,output:&mut Vec<DroppedItem>)->Option<Receipt>{
+        #[cfg(feature="qa-creeper-falling-support")]
+        if !self.support.falling.is_empty(){return None;}
         if output.len().checked_add(self.drops.len())?>DROP_ARCHIVE_LIMIT{return None;}
         validate_archive(output,items).ok()?;
         let result=self.support.commit(world)?;
+        output.extend(self.drops);
+        Some(result)
+    }
+    #[cfg(feature="qa-creeper-falling-support")]
+    pub(crate) fn falling_notices(&self)->&[(IVec3,BlockId)]{&self.support.falling}
+    #[cfg(feature="qa-creeper-falling-support")]
+    pub(crate) fn commit_with_falling(self,world:&mut World,items:&ItemRegistry,output:&mut Vec<DroppedItem>,
+        falling:&mut crate::falling_blocks::FallingRuntime,is_active:impl Fn(crate::chunk::ChunkPos)->bool)->Option<Receipt>{
+        if output.len().checked_add(self.drops.len())?>DROP_ARCHIVE_LIMIT{return None;}
+        validate_archive(output,items).ok()?;
+        let notices=falling.prepare_signed_support(world,&self.support.falling,is_active)?;
+        let result=self.support.commit(world)?;
+        falling.publish_signed_support(notices);
         output.extend(self.drops);
         Some(result)
     }
@@ -376,4 +418,95 @@ fn creeper_torch_support_dry_ladder_loot_and_unverified_support_refusal(){
     assert!(SupportPlan::prepare(&world,&bad,&ordered(&bad,north)).is_none());
     assert_eq!(world.get_block(north),b::LADDER_NORTH);
     println!("CREEPER_DRY_LADDER_LOOT_OK direct_decay=1 indirect_full=16 torch_full=16 unverified_water_refused=1 stale_no_mutation=1");
+}
+
+#[cfg(all(test,feature="qa-creeper-falling-support"))]
+#[test]
+fn creeper_torch_support_dry_falling_notice_atomic_two_tick_cold(){
+    use crate::{creeper_game_block_effect::{self as select,Cell},falling_blocks::{FallingRuntime,FallRecord},item::{ITEM_SAND,ITEM_GRAVEL}};
+    let mut world=source_world();
+    let supports=[IVec3::new(8,247,8),IVec3::new(9,247,8)];
+    let sands=[supports[0]+UP,supports[1]+UP];
+    for (base,id) in supports.into_iter().zip([b::SAND,b::GRAVEL]){
+        world.set_block_quiet(base,b::DIRT);world.set_block_quiet(base+UP,id);
+        world.set_block_quiet(IVec3::new(base.x,243,base.z),b::BEDROCK);
+        assert!(matches!(select::actual_cell(&world,base+UP),Cell::Known{block,..} if block==id));
+    }
+    // The open-space fixture retains both falling blocks outside the
+    // actual selected ray cells while destroying both supports.
+    let plan=(0..=80).find_map(|i|{
+        let y=244.5+0.025*f64::from(i);
+        let p=select::select(Power::Ordinary,[8.9,y,8.5],|p|select::actual_cell(&world,p),||Some(0.5))?;
+        (supports.iter().all(|base|p.nonempty().any(|(q,_)|q==base))&&sands.iter().all(|s|!p.cells.iter().any(|(q,_)|q==s))).then_some(p)
+    }).expect("actual two selected supports, two surviving falling neighbors");
+    let order=ordered(&plan,supports[0]);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-falling-support-{}-{nonce}",std::process::id()));
+    let dir=root.join("data/minecraft/loot_table/blocks");std::fs::create_dir_all(&dir).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let table=|name:&str|format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}"}}]}}]}}"#);
+    for (key,item) in [("dirt","dirt"),("stone","cobblestone"),("sand","sand"),("gravel","gravel")]{std::fs::write(dir.join(format!("{key}.json")),table(item)).unwrap();}
+    let items=ItemRegistry::new();let data=crate::vanilla_data::load_from_path(&root).unwrap();
+    let prepare=|w:&World|PreparedSupportLoot::prepare(w,&plan,&order,&items,&data,DropRule::Full,||Some(7)).unwrap();
+    let prepared=prepare(&world);let notices=prepared.falling_notices().to_vec();
+    assert_eq!(notices.iter().copied().collect::<HashSet<_>>(),HashSet::from([(sands[0],b::SAND),(sands[1],b::GRAVEL)]));
+    assert!(prepared.removals().iter().all(|r|!sands.contains(&r.pos)));
+    let mut output=Vec::new();let _=world.drenar_mudancas();
+    assert!(prepared.commit(&mut world,&items,&mut output).is_none());assert!(output.is_empty()&&world.drenar_mudancas().0.is_empty());
+    let prepared=prepare(&world);let mut bounded=FallingRuntime::signed_test_limit(1);
+    assert!(prepared.commit_with_falling(&mut world,&items,&mut output,&mut bounded,|_|true).is_none());
+    assert!(output.is_empty()&&world.drenar_mudancas().0.is_empty());assert!(bounded.saved_records(&world).unwrap().is_empty());
+    assert_eq!(world.get_block(supports[0]),b::DIRT);assert_eq!(world.get_block(supports[1]),b::DIRT);
+    let mut falling=FallingRuntime::default();let prepared=prepare(&world);
+    assert!(prepared.commit_with_falling(&mut world,&items,&mut output,&mut falling,|_|false).is_none());
+    assert!(output.is_empty()&&world.drenar_mudancas().0.is_empty());
+    let receipt=prepare(&world).commit_with_falling(&mut world,&items,&mut output,&mut falling,|_|true).unwrap();
+    assert!(supports.iter().all(|p|receipt.changed.contains(p)&&world.get_block(*p)==b::AIR));
+    assert_eq!(world.get_block(sands[0]),b::SAND);assert_eq!(world.get_block(sands[1]),b::GRAVEL);
+    assert!(output.iter().all(|x|!matches!(x.stack.item,ITEM_SAND|ITEM_GRAVEL)));
+    let queued=falling.saved_records(&world).unwrap();assert_eq!(queued.len(),2);
+    assert!(queued.iter().all(|r|matches!(r,FallRecord::Pending{ticks_left:2,paused:false,..})));
+    assert!(falling.advance(&mut world,0.05,|_|true).changed.is_empty());
+    let cold=falling.saved_records(&world).unwrap();assert!(cold.iter().all(|r|matches!(r,FallRecord::Pending{ticks_left:1,paused:false,..})));
+    let mut falling=FallingRuntime::restore(&cold).unwrap();
+    let step=falling.advance(&mut world,0.05,|_|true);
+    assert_eq!(step.changed.iter().copied().collect::<HashSet<_>>(),HashSet::from(sands));
+    assert!(step.drops.is_empty());assert_eq!(falling.active().len(),2);
+    assert!(sands.iter().all(|p|world.get_block(*p)==b::AIR));
+    let mut dropped=0;
+    for _ in 0..100{let step=falling.advance(&mut world,0.05,|_|true);dropped+=step.drops.len();}
+    assert_eq!(dropped,0);assert!(falling.active().is_empty());
+    assert_eq!(world.get_block(IVec3::new(8,244,8)),b::SAND);assert_eq!(world.get_block(IVec3::new(9,244,8)),b::GRAVEL);
+    println!("CREEPER_DRY_FALL_NOTICE_OK actual_unselected=2 delay=2 cold_pending=1 capacity_atomic=1 inactive_refused=1 no_immediate_loot=1 settled_once=2");
+}
+
+#[cfg(all(test,feature="qa-creeper-falling-support"))]
+#[test]
+fn creeper_torch_support_dry_falling_direct_and_still_supported_notice(){
+    use crate::creeper_game_block_effect as select;
+    let mut world=source_world();let base=IVec3::new(8,247,8);let above=base+UP;
+    world.set_block_quiet(base,b::DIRT);world.set_block_quiet(above,b::SAND);
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    assert!(plan.nonempty().any(|&(p,_)|p==above));
+    assert!(mutation::preflight_known(&world,&plan).is_none());
+    let direct=SupportPlan::prepare(&world,&plan,&ordered(&plan,base)).unwrap();
+    assert!(direct.falling.is_empty(),"a directly selected falling block must not be scheduled afterward");
+    assert!(direct.removals().contains(&Removal{pos:above,block:b::SAND,kind:RemovalKind::Direct}));
+    world.set_block_quiet(above,b::AIR);
+    let lateral=base+IVec3::new(1,0,0);world.set_block_quiet(lateral,b::GRAVEL);
+    let floor=lateral+IVec3::new(0,-1,0);world.set_block_quiet(floor,b::BEDROCK);
+    let edge=(0..=80).find_map(|i|{
+        let x=5.5+0.025*f64::from(i);
+        let p=select::select(Power::Ordinary,[x,247.5,8.5],|p|select::actual_cell(&world,p),||Some(0.5))?;
+        (p.nonempty().any(|(q,_)|*q==base)&&!p.cells.iter().any(|(q,_)|*q==lateral)).then_some(p)
+    }).expect("actual lateral support shape notice despite intact floor");
+    let support=SupportPlan::prepare(&world,&edge,&ordered(&edge,base)).unwrap();
+    assert_eq!(support.falling,vec![(lateral,b::GRAVEL)]);
+    let mut runtime=crate::falling_blocks::FallingRuntime::default();
+    let notice=runtime.prepare_signed_support(&world,&support.falling,|_|true).unwrap();
+    support.commit(&mut world).unwrap();runtime.publish_signed_support(notice);
+    for _ in 0..2{let step=runtime.advance(&mut world,0.05,|_|true);assert!(step.changed.is_empty()&&step.drops.is_empty());}
+    assert_eq!(world.get_block(lateral),b::GRAVEL);assert_eq!(world.get_block(floor),b::BEDROCK);
+    assert!(runtime.active().is_empty()&&runtime.saved_records(&world).unwrap().is_empty());
+    println!("CREEPER_DRY_FALL_DIRECT_OK selected_direct=1 never_scheduled=1 old_simple_refused=1 lateral_notice=1 still_supported_no_fall=1");
 }

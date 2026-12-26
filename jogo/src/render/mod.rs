@@ -28797,6 +28797,8 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-farm-terminal")] pub use creeper_farm_app::creeper_farm_process_proof;
 #[cfg(feature="qa-creeper-torch-terminal-app")] mod creeper_torch_app;
 #[cfg(feature="qa-creeper-torch-terminal-app")] pub use creeper_torch_app::creeper_torch_process_proof;
+#[cfg(feature="qa-creeper-falling-app")] mod creeper_falling_app;
+#[cfg(feature="qa-creeper-falling-app")] pub use creeper_falling_app::creeper_falling_process_proof;
 #[cfg(feature="qa-player-contact-app")] mod player_contact_app;
 #[cfg(feature="qa-player-contact-app")] pub use player_contact_app::player_contact_process_proof;
 #[cfg(feature="qa-general60-cohort")] mod creeper_mixed_support_farm_app;
