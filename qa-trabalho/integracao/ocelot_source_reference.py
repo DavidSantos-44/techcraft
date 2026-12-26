@@ -205,3 +205,28 @@ for c,n,args in [(goal,"reducedTickDelay","int"),(mob,"serverAiStep",""),(select
     ops=sorted(set(op for op,v in rs if op in ("irem","iadd","isub","idiv","if_icmple","if_icmpgt","ifeq","ifne")))
     print("OCELOT_GOAL_EVALUATION_CADENCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(constants),json.dumps(ops),json.dumps({k:[x for x in v if any(t in x.lower() for t in ["tick","goal","id","ceil","running","control","selector"])] for k,v in facts.items()},sort_keys=True))
 print("OCELOT_GOAL_EVALUATION_CADENCE_OK no_media=1")
+
+# Exact Ocelot spawn registration rather than inheriting cat or parrot.
+spawn="net.minecraft.world.entity.SpawnPlacements"
+etype="net.minecraft.world.entity.EntityType"
+alias=next(o for _,n,o in fields[etype] if n=="OCELOT")
+ops=[]
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[spawn]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if a:ops.append(a.groups())
+start=next(i for i,(op,t) in enumerate(ops) if op=="getstatic" and re.search(r"// Field "+re.escape(classes[etype].replace(".","/"))+r"\."+re.escape(alias)+r":",t))
+found=[]
+for op,t in ops[start:start+12]:
+    if op!="getstatic":continue
+    a=re.search(r"// Field ([\w/$]+)\.([\w$]+):",t)
+    if a:
+        own=rev.get(a.group(1))
+        if own:found.extend(own.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(own,[]) if o==a.group(2))
+print("OCELOT_SPAWN_PLACEMENT_FACT",",".join(found))
+assert any("OCELOT" in x for x in found)
+rs=exact(ocelot,"checkSpawnObstruction",next(a for n,a,_ in methods[ocelot] if n=="checkSpawnObstruction"))
+print("OCELOT_OBSTRUCTION_FACT",json.dumps(member_fact(rs,ocelot),sort_keys=True),"branches="+",".join(op for op,v in rs if op.startswith("if")))
+with zipfile.ZipFile(inner) as z:
+    leaves=json.loads(z.read("data/minecraft/tags/block/leaves.json"))
+    print("OCELOT_LEAVES_TAG_FACT",json.dumps(leaves["values"]))
+print("OCELOT_SPAWN_PLACEMENT_SOURCE_OK no_media=1")
