@@ -288,3 +288,20 @@ for n,args,alias in methods[age]:
     rs=exact(age,n,args,alias)
     print("DONKEY_GROUP_AGE_FACT",n,json.dumps(members(rs,age),sort_keys=True,separators=(",",":")))
 print("DONKEY_NATURAL_SOURCE_OK no_media=1")
+
+# Donkey inherits the actual AbstractHorse group data and base chested
+# randomization; identify probability and bounded health draws from mapped
+# facts without reconstructing the implementation.
+assert not any(n=="finalizeSpawn" for n,a,o in methods[prefix+"Donkey"])
+assert not any(n=="finalizeSpawn" for n,a,o in methods[ch])
+fargs=next(a for n,a,o in methods[h] if n=="finalizeSpawn")
+fr=exact(h,"finalizeSpawn",fargs)
+assert any("// float 0.2f" in v for o,v in fr)
+group=age+"$AgeableMobGroupData"
+assert any(o=="new" and re.search(r"// class "+re.escape(classes[group].replace(".","/"))+r"$",v.strip()) for o,v in fr)
+print("DONKEY_GROUP_CHANCE_FACT inherited_abstract_horse=1 chance_f32=0.2")
+bright_args=next(a for n,a,o in methods[animal] if n=="isBrightEnoughToSpawn")
+bright=exact(animal,"isBrightEnoughToSpawn",bright_args)
+assert any(o=="bipush" and v.strip()=="8" for o,v in bright)
+print("DONKEY_BRIGHTNESS_POLARITY_FACT",json.dumps([o for o,v in bright if o.startswith("if")]))
+print("DONKEY_SOURCE_GROUP_OK no_media=1")
