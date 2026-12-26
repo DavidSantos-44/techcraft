@@ -1,0 +1,62 @@
+name: Limo exact direct palette texture independent A-B
+on:
+  push:
+    branches: ['dot/qa-limo-direct-palette']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Exact original palette texels and existing animation regressions
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-limo-direct-palette --lib limo -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-direct.log"
+          grep -q LIMO_DIRECT_TEXELS_OK "$RUNNER_TEMP/limo-direct.log"
+          cargo test --locked --features main-consolidada,qa-limo-direct-palette --test aldeia_zumbi
+          cargo check --locked --features main-consolidada,qa-limo-direct-palette --bin jogo-voxel-david
+      - name: Nine identical scenes and portrait materials including chainmail
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_LIMO_DIRECT_COMPARE: '1'
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/limo-direct-stage"
+          cargo run --locked --features qa-limo-direct-palette --example astra_zumbi -- "$ASTRA_STAGE"
+          unset ASTRA_PORTRAIT ASTRA_RGBA
+          cargo test --locked --features qa-limo-direct-palette --lib limo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-direct-ab.log"
+          test "$(grep -c LIMO_DIRECT_PIXELS_OK "$RUNNER_TEMP/limo-direct-ab.log")" -eq 9
+          grep -E 'LIMO_DIRECT_AB_RESULT (PASS|VETO)' "$RUNNER_TEMP/limo-direct-ab.log"
+          export ASTRA_PORTRAIT=1
+          for pose in 0 1 2 3 4 side three attack walk armor1 armor2 armor3 armor4 armor5; do
+            export ASTRA_RGBA="$RUNNER_TEMP/limo-direct-$pose.rgba"
+            cargo test --locked --features qa-limo-direct-palette --lib limo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-direct-$pose.log"
+            grep -q LIMO_DIRECT_PORTRAIT_OK "$RUNNER_TEMP/limo-direct-$pose.log"
+          done

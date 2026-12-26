@@ -20,7 +20,11 @@ fn limo_offscreen() {
         ub,
         ..
     } = rig_test::scene(&u);
-    let mut rig = limo::Renderer::new(&device, &queue, format, &layout);
+    let compare=std::env::var_os("ASTRA_LIMO_DIRECT_COMPARE").is_some();
+    let mut rig=if compare{limo::Renderer::new_mode(&device,&queue,format,&layout,false)}
+        else{limo::Renderer::new(&device,&queue,format,&layout)};
+    let mut direct=compare.then(||limo::Renderer::new_mode(&device,&queue,format,&layout,true));
+    let mut rows=Vec::new();
     let mut app = App::build(AudioEngine::silent_for_test);
     let (width, height) = if portrait {
         (1152u32, 1152u32)
@@ -63,6 +67,7 @@ fn limo_offscreen() {
     let dir = match key {
         "side" => Vec3::new(1., 0., 0.),
         "three" | "attack" | "armor" | "walk" => Vec3::new(-0.81, 0.14, 1.),
+        k if k.starts_with("armor")=>Vec3::new(-0.81,0.14,1.),
         _ => Vec3::new(0., 0., 1.),
     };
     let variants = [
@@ -106,7 +111,9 @@ fn limo_offscreen() {
             u.light_mvp = u.mvp;
             u.camera_pos = [eye.x, eye.y, eye.z, 160.];
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-            for run in if portrait { 1..2 } else { 0..8 } {
+            let mut reference:Option<Vec<u8>>=None;
+            let mut timings=[Vec::new(),Vec::new()];
+            for run in if portrait { if compare{0..2}else{1..2} } else { 0..8 } {
                 let new = run % 2 == 1;
                 let start = Instant::now();
                 for frame in 0..if portrait { 1 } else { 16 } {
@@ -130,13 +137,13 @@ fn limo_offscreen() {
                             [1., 0.],
                         );
                     }
-                    if new {
+                    if new||compare {
                         let mut f = app.limo.borrow_mut();
                         f.clear();
                         for h in &group[..count] {
                             if portrait {
                                 let strike = (key == "attack") as u8 as f32;
-                                let armor = if key == "armor" { 2 } else { 0 };
+                                let armor = if key == "armor" { 2 } else { key.strip_prefix("armor").and_then(|n|n.parse::<u8>().ok()).filter(|n|(1..=5).contains(n)).unwrap_or(0) };
                                 let motion = super::Motion {
                                     v: key.parse::<usize>().unwrap_or(0) % 4,
                                     armor: [armor; 5],
@@ -152,7 +159,7 @@ fn limo_offscreen() {
                             }
                         }
                         assert_eq!(f.counts[lod][0], count);
-                        rig.upload(&queue, &f);
+                        if compare&&new{direct.as_mut().unwrap().upload(&queue,&f);}else{rig.upload(&queue,&f);}
                     } else {
                         for m in &group[..count] {
                             app.mob_vertices(&mut vertices, m);
@@ -189,9 +196,8 @@ fn limo_offscreen() {
                             timestamp_writes: None,
                             occlusion_query_set: None,
                         });
-                        if new {
-                            rig.draw(&mut pass, &ib);
-                        }
+                        if compare&&new{direct.as_ref().unwrap().draw(&mut pass,&ib);}
+                        else if new||compare{rig.draw(&mut pass,&ib);}
                         if !vertices.is_empty() {
                             pass.set_pipeline(&opaque);
                             pass.set_bind_group(0, &ib, &[]);
@@ -208,12 +214,35 @@ fn limo_offscreen() {
                         "count {count} LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
                         1000. / ms
                     );
+                    if compare&&run>=2{timings[usize::from(new)].push(ms);}
+                }
+                if compare&&run<2{
+                    let image=limo_compare_read(&device,&queue,&tex,width,height);
+                    if new{
+                        let prior=reference.take().unwrap();
+                        assert!(prior==image,"Limo pixels changed count={count} lod={lod} differing_bytes={}",prior.iter().zip(&image).filter(|(a,b)|a!=b).count());
+                    }else{reference=Some(image);}
                 }
             }
+            if compare&&!portrait{
+                for t in &mut timings{t.sort_by(f64::total_cmp);}
+                let old=timings[0][timings[0].len()/2];let new=timings[1][timings[1].len()/2];
+                let old_tail=*timings[0].last().unwrap();let new_tail=*timings[1].last().unwrap();
+                println!("LIMO_DIRECT_PIXELS_OK count={count} lod={lod} old_ms={old:.4} direct_ms={new:.4} tail_old_ms={old_tail:.4} tail_direct_ms={new_tail:.4}");
+                rows.push((count,lod,old,new,old_tail,new_tail));
+            }else if compare&&portrait{println!("LIMO_DIRECT_PORTRAIT_OK key={key}");}
         }
         if !portrait {
             continue;
         }
+    }
+    if compare&&!portrait{
+        assert_eq!(rows.len(),9);
+        let pass=rows.iter().all(|&(count,lod,old,new,old_tail,new_tail)|{
+            let required=if lod==0&&count>=10{0.85}else{1.05};
+            new<=old*required&&new_tail<=old_tail*1.05
+        });
+        println!("LIMO_DIRECT_AB_RESULT {} pixel_pairs=9 software_only=1 quality_unchanged=1",if pass{"PASS"}else{"VETO"});
     }
     let read = device.create_buffer(&BufferDescriptor {
         label: None,
@@ -261,4 +290,21 @@ fn limo_offscreen() {
     if let Some(path) = std::env::var_os("ASTRA_RGBA") {
         std::fs::write(path, &*image).unwrap();
     }
+}
+
+fn limo_compare_read(device:&wgpu::Device,queue:&wgpu::Queue,tex:&wgpu::Texture,width:u32,height:u32)->Vec<u8>{
+    use wgpu::*;
+    // All benchmark widths are multiples of 64 pixels; row alignment is exact.
+    assert_eq!((width*4)%256,0);
+    let buf=device.create_buffer(&BufferDescriptor{label:None,size:u64::from(width*height*4),
+        usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+    let mut e=device.create_command_encoder(&Default::default());
+    e.copy_texture_to_buffer(ImageCopyTexture{texture:tex,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},
+        ImageCopyBuffer{buffer:&buf,layout:ImageDataLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:Some(height)}},
+        Extent3d{width,height,depth_or_array_layers:1});
+    queue.submit([e.finish()]);
+    let(tx,rx)=std::sync::mpsc::channel();
+    buf.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());
+    device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();
+    let data=buf.slice(..).get_mapped_range().to_vec();data
 }

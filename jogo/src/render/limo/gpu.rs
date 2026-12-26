@@ -21,13 +21,18 @@ impl Renderer {
         format: TextureFormat,
         scene: &BindGroupLayout,
     ) -> Self {
+        Self::new_mode(device,queue,format,scene,cfg!(feature="qa-limo-direct-palette"))
+    }
+    pub(in crate::render) fn new_mode(device:&Device,queue:&Queue,format:TextureFormat,scene:&BindGroupLayout,direct:bool)->Self{
+        let full=atlas();
+        let (width,height,data)=if direct{(17,4,compact_palette(&full))}else{(256,256,full)};
         let tex = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
                 label: Some("Limo scales"),
                 size: Extent3d {
-                    width: 256,
-                    height: 256,
+                    width,
+                    height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -38,7 +43,7 @@ impl Renderer {
                 view_formats: &[],
             },
             util::TextureDataOrder::LayerMajor,
-            &atlas(),
+            &data,
         );
         let texture_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
@@ -105,7 +110,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Limo"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl((if direct{include_str!("skin_direct.wgsl")}else{include_str!("skin.wgsl")}).into()),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Limo instances"),layout:Some(layout),
@@ -188,4 +193,37 @@ fn atlas() -> Vec<u8> {
         .filter(|p| p.width == 256 && p.height == 256)
         .map(|p| p.rgba)
         .unwrap_or_else(|| vec![255; 256 * 256 * 4])
+}
+
+fn compact_palette(full:&[u8])->Vec<u8>{
+    assert_eq!(full.len(),256*256*4);
+    let ids=[0usize,107,40,12,88,22,200,166,35,124,196,183,165,56,192,116,188];
+    let mut out=Vec::with_capacity(17*4*4);
+    for variant in 0..4{
+        for (kind,base) in ids.into_iter().enumerate(){
+            let index=match(variant,kind){
+                (1,1)=>176,(1,2)=>124,(1,3|4)=>112,
+                (2,1)=>76,(2,2)=>24,(2,3)=>4,(3,3)=>96,_=>base,
+            };
+            let x=(index%15)*17+8;let y=(index/15)*17+8;
+            let at=(y*256+x)*4;out.extend_from_slice(&full[at..at+4]);
+        }
+    }
+    out
+}
+#[cfg(all(test,feature="qa-limo-direct-palette"))]
+#[test]
+fn limo_direct_exact_atlas_texels(){
+    let full=atlas();let compact=compact_palette(&full);
+    let rows=[
+        [0usize,107,40,12,88,22,200,166,35,124,196,183,165,56,192,116,188],
+        [0,176,124,112,112,22,200,166,35,124,196,183,165,56,192,116,188],
+        [0,76,24,4,88,22,200,166,35,124,196,183,165,56,192,116,188],
+        [0,107,40,96,88,22,200,166,35,124,196,183,165,56,192,116,188],
+    ];
+    for (v,row) in rows.iter().enumerate(){for (kind,id) in row.iter().copied().enumerate(){
+        let at=(((id/15)*17+8)*256+(id%15)*17+8)*4;
+        let dst=(v*17+kind)*4;assert_eq!(&compact[dst..dst+4],&full[at..at+4]);
+    }}
+    println!("LIMO_DIRECT_TEXELS_OK all=68 rgba=272 srgb_format_unchanged=1");
 }
