@@ -74,7 +74,7 @@ jobs:
       - name: Actual signed native Creeper core, body and presentation
         run: |
           cargo test --locked --features "$FEATURES" --lib creeper_game_ -- --nocapture | tee "$RUNNER_TEMP/g58-effects.log"
-          for key in CREEPER_GAME_BLOCK_COMMIT_OK CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_LOOT_OK CREEPER_GAME_SHIELD_OK; do grep -q "$key" "$RUNNER_TEMP/g58-effects.log"; done
+          for key in CREEPER_GAME_BLOCK_COMMIT_OK CREEPER_GAME_DAMAGE_WINDOW_OK CREEPER_GAME_LOOT_OK CREEPER_GAME_LOOT_OLD_FALL_REFUSED CREEPER_GAME_SHIELD_OK; do grep -q "$key" "$RUNNER_TEMP/g58-effects.log"; done
           cargo test --locked --features "$FEATURES" --lib creeper_materials -- --nocapture | tee "$RUNNER_TEMP/g58-materials.log"
           grep -q CREEPER_MATERIALS_OK "$RUNNER_TEMP/g58-materials.log"
           cargo test --locked --features "$FEATURES" --lib creeper_native_pursuit -- --nocapture | tee "$RUNNER_TEMP/g58-pursuit.log"

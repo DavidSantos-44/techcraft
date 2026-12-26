@@ -43,12 +43,21 @@ impl Prepared {
 }
 #[test]
 fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
-    use crate::{block::{DIRT,SAND,AIR,OBSIDIAN},chunk::ChunkPos,item::{ITEM_DIRT,ITEM_SAND},
+    use crate::{block::{DIRT,SAND,AIR,OBSIDIAN},chunk::ChunkPos,item::ITEM_DIRT,
         math::IVec3,creeper_game_block_effect::{select,actual_cell}};
     let mut w=World::new(73);for x in -1..=1{for z in -1..=1{w.ensure_chunk(ChunkPos::new(x,z));}}
     for x in 0..16{for z in 0..16{for y in 239..257{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
-    let sand=IVec3::new(9,248,8);let dirt=IVec3::new(8,247,8);let obsidian=IVec3::new(7,248,8);
-    for(p,b)in [(sand,SAND),(dirt,DIRT),(obsidian,OBSIDIAN)]{w.set_block_quiet(p,b);}
+    let second=IVec3::new(9,248,8);let dirt=IVec3::new(8,247,8);let obsidian=IVec3::new(7,248,8);
+    // The support-enabled profile deliberately removed falling materials
+    // from the old simple transaction. Its direct falling and neighbor
+    // notices have their own independent tests. Keep every generic loot
+    // assertion on two stable materials, and explicitly prove the old
+    // adapter now refuses selected sand even with a complete catalog.
+    #[cfg(feature="qa-creeper-falling-support")]
+    let (second_block,second_item,second_name)=(crate::block::GLASS,crate::item::ITEM_GLASS,"glass");
+    #[cfg(not(feature="qa-creeper-falling-support"))]
+    let (second_block,second_item,second_name)=(SAND,crate::item::ITEM_SAND,"sand");
+    for(p,b)in [(second,second_block),(dirt,DIRT),(obsidian,OBSIDIAN)]{w.set_block_quiet(p,b);}
     let plan=select(Power::Ordinary,[8.25,248.75,8.125],|p|actual_cell(&w,p),||Some(0.5)).unwrap();
     assert_eq!(plan.nonempty().count(),2);
     let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -63,8 +72,23 @@ fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
     let missing=crate::vanilla_data::load_from_path(&root).unwrap();
     let items=ItemRegistry::new();let mut draws=0;
     assert!(Prepared::prepare(&w,&plan,&items,&missing,DropRule::Decay(Power::Ordinary),true,||{draws+=1;Some(7)}).is_none());assert_eq!(draws,0);
+    std::fs::write(dir.join(format!("{second_name}.json")),table(second_name)).unwrap();
+    #[cfg(feature="qa-creeper-falling-support")]
     std::fs::write(dir.join("sand.json"),table("sand")).unwrap();
     let data=crate::vanilla_data::load_from_path(&root).unwrap();
+    #[cfg(feature="qa-creeper-falling-support")]
+    {
+        w.set_block_quiet(second,SAND);
+        let falling_plan=select(Power::Ordinary,[8.25,248.75,8.125],|p|actual_cell(&w,p),||Some(0.5)).unwrap();
+        assert!(falling_plan.nonempty().any(|(p,id)|*p==second&&*id==SAND));
+        assert!(data.block_loot(SAND).is_some());
+        let mut invalid_draws=0;
+        assert!(Prepared::prepare(&w,&falling_plan,&items,&data,DropRule::Full,true,||{invalid_draws+=1;Some(7)}).is_none());
+        assert_eq!(invalid_draws,0);assert_eq!(w.get_block(second),SAND);
+        w.set_block_quiet(second,second_block);
+        assert!(plan.still_current(&w));
+        println!("CREEPER_GAME_LOOT_OLD_FALL_REFUSED full_catalog=1 no_draw=1 no_write=1");
+    }
     let full=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||{draws+=1;Some(7)}).unwrap();
     assert_eq!(draws,2);assert_eq!(full.drops.len(),2);assert!(full.drops.iter().all(|d|d.stack.count==16));
     let decay=Prepared::prepare(&w,&plan,&items,&data,DropRule::Decay(Power::Charged),true,||Some(7)).unwrap();
@@ -73,7 +97,7 @@ fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
     let mut output=Vec::new();let _=w.drenar_mudancas();
     w.set_block_quiet(obsidian,AIR);let _=w.drenar_mudancas();
     assert!(full.commit(&mut w,&mut output,&items).is_none());assert!(output.is_empty());assert!(w.drenar_mudancas().0.is_empty());
-    assert_eq!(w.get_block(dirt),DIRT);assert_eq!(w.get_block(sand),SAND);
+    assert_eq!(w.get_block(dirt),DIRT);assert_eq!(w.get_block(second),second_block);
     w.set_block_quiet(obsidian,OBSIDIAN);let _=w.drenar_mudancas();
     let capacity=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
     let filler=DroppedItem::from_block(crate::item::ItemStack::new(&items,ITEM_DIRT,1),dirt);
@@ -84,9 +108,9 @@ fn creeper_game_loot_actual_catalog_prepare_commit_and_stale_refusal(){
     let full=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
     let replay=Prepared::prepare(&w,&plan,&items,&data,DropRule::Full,true,||Some(8)).unwrap();
     let receipt=full.commit(&mut w,&mut output,&items).unwrap();assert_eq!(receipt.changed.len(),2);
-    assert_eq!(output.len(),2);assert_eq!(output[0].stack.item,ITEM_DIRT);assert_eq!(output[1].stack.item,ITEM_SAND);
+    assert_eq!(output.len(),2);assert_eq!(output[0].stack.item,ITEM_DIRT);assert_eq!(output[1].stack.item,second_item);
     assert!(output.iter().all(|d|d.stack.count==16&&d.age==0.&&d.pickup_delay>0.));
-    assert_eq!(w.get_block(dirt),AIR);assert_eq!(w.get_block(sand),AIR);assert_eq!(w.get_block(obsidian),OBSIDIAN);
+    assert_eq!(w.get_block(dirt),AIR);assert_eq!(w.get_block(second),AIR);assert_eq!(w.get_block(obsidian),OBSIDIAN);
     assert!(replay.commit(&mut w,&mut output,&items).is_none());assert_eq!(output.len(),2);
     println!("CREEPER_GAME_LOOT_OK converted_fixture=2 missing_no_draw=1 full=32 decay_less=1 real_drops=2 stale_no_mutation=1 replay_no_duplicate=1 archive_full_refused=1");
 }
