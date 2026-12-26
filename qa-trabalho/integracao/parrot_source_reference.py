@@ -507,3 +507,30 @@ for cls in [parrot+"$ParrotWanderGoal","net.minecraft.world.entity.ai.goal.Water
 step=exact(parrot,"aiStep")
 print("PARROT_PARTY_DISTANCE_FACT", "distance3.46="+str(any(re.search(r"// double 3\.46d$",v.strip()) for op,v in step)), "jukebox_field="+str(field(step,parrot,"jukebox")))
 print("PARROT_WILD_GOAL_SOURCE_OK no_audio=1 no_media=1")
+
+# Source tree-perch support and physical search extent; don't infer
+# from the generic flying destination heightmap.
+wander=parrot+"$ParrotWanderGoal"
+tree=exact(wander,"getTreePos","")
+block="net.minecraft.world.level.block.Blocks"
+tags="net.minecraft.tags.BlockTags"
+tree_facts={}
+for c,name in [(tags,"LOGS"),(tags,"LEAVES"),(block,"OAK_LEAVES")]:
+    if any(n==name for _,n,_ in fields.get(c,[])):tree_facts[name]=field(tree,c,name)
+leaves=classes.get("net.minecraft.world.level.block.LeavesBlock","").replace(".","/")
+tree_facts["leaves_class"]=any(op=="instanceof" and leaves in v for op,v in tree)
+print("PARROT_TREE_SUPPORT_FACT",json.dumps(tree_facts,sort_keys=True))
+for op,v in tree:
+    if op.startswith("invoke") and "DDD)" in v:
+        a=re.search(r"// (?:InterfaceMethod|Method) ([\w/$]+)\.([\w$]+):",v)
+        if a:
+            owner=rev.get(a.group(1));names=[n for n,_,o in methods.get(owner,[]) if o==a.group(2)]
+            if "inflate" in names:print("PARROT_TREE_SEARCH_FACT inflate=1")
+stroll="net.minecraft.world.entity.ai.goal.RandomStrollGoal"
+d=dump(stroll,"-c")
+print("PARROT_STROLL_INTERVAL_FACT constructor120="+str(bool(re.search(r"sipush\s+120|bipush\s+120",d))))
+water="net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal"
+if water in classes:
+    d=dump(water,"-c")
+    print("PARROT_TREE_PROBABILITY_FACT default001="+str("0.001f" in d))
+print("PARROT_TREE_PERCH_SOURCE_OK no_media=1")
