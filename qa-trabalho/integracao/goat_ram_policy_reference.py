@@ -89,3 +89,41 @@ def summarize(cls):
     assert summary,cls
 for cls in [goatai,prepare,ram]:summarize(cls)
 print("GOAT_RAM_BEHAVIOR_FACTS_OK actual_methods=1 audio=0 assets=0")
+
+# Narrow exact method by argument list as well as name, avoiding the
+# bridge/overload aliases of the broad preliminary summary.
+def exact_body(cls,name,predicate):
+    entries=[(a,o) for n,a,o in methods[cls] if n==name and predicate(a)]
+    assert len(entries)==1,(name,entries)
+    args,obf=entries[0]
+    types=", ".join(classes.get(a,a) for a in args.split(",") if a)
+    header=r"\b"+re.escape(obf)+r"\("+re.escape(types)+r"\);$"
+    active=False;out=[]
+    for line in dump(cls,"-c").splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if active:break
+            active=bool(re.search(header,line))
+        elif active:
+            m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if m:out.append(m.groups())
+    assert out,(name,args)
+    return out
+def field_ref(rs,cls,name):
+    obf=next(o for _,n,o in fields[cls] if n==name)
+    clsname=classes[cls].replace(".","/")
+    return any(op in ("getfield","getstatic","putfield","putstatic") and re.search(r"// Field (?:"+re.escape(clsname)+r"\.)?"+re.escape(obf)+r":",t) for op,t in rs)
+def member_ref(rs,cls,name):
+    aliases={o for n,a,o in methods[cls] if n==name}
+    clsname=classes[cls].replace(".","/")
+    return any(op.startswith("invoke") and any(re.search(r"// (?:Method|InterfaceMethod) (?:"+re.escape(clsname)+r"\.)?"+re.escape(o)+r":",t) for o in aliases) for op,t in rs)
+calc=exact_body(prepare,"calculateRammingStartPosition",lambda a:"BlockPos" in a)
+required=(field_ref(calc,prepare,"maxRamDistance"),field_ref(calc,prepare,"minRamDistance"),
+          field_ref(calc,"net.minecraft.core.Direction$Plane","HORIZONTAL"),member_ref(calc,prepare,"isWalkableBlock"),
+          member_ref(calc,"net.minecraft.world.level.pathfinder.Path","canReach"))
+assert all(required),required
+print("GOAT_RUNUP_FACTS_OK cardinal=1 minmax_fields=1 walkable=1 path_reachable=1 sort_call="+str(int(any("Comparator.comparingDouble" in t or "List.sort" in t for op,t in calc))))
+prep_tick=exact_body(prepare,"tick",lambda a:"PathfinderMob" in a)
+assert field_ref(prep_tick,prepare,"reachedRamPositionTimestamp") and field_ref(prep_tick,prepare,"ramPrepareTime")
+assert member_ref(prep_tick,prepare,"chooseRamPosition")
+print("GOAT_PREPARE_FACTS_OK reached_timestamp=1 prepare_duration=1 moving_target_replan_call=1 compare_lcmp="+str(int(any(op=="lcmp" for op,_ in prep_tick))))
+print("GOAT_RAM_EXACT_BODY_FACTS_OK audio=0 assets=0")
