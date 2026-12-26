@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod carving;
+#[cfg(feature="visual-cavalo-astra")]mod alazao;
+#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -853,6 +857,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1727,6 +1732,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1791,6 +1797,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            #[cfg(feature="visual-cavalo-astra")]alazao,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2079,6 +2086,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2131,6 +2139,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2307,6 +2316,9 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]pass.set_pipeline(&self.pipeline);
+            #[cfg(feature="visual-cavalo-astra")]pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2766,6 +2778,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3149,6 +3162,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -10594,6 +10608,7 @@ impl App {
         std::mem::swap(&mut self.village, &mut inactive.village);
         std::mem::swap(&mut self.endgame, &mut inactive.endgame);
         std::mem::swap(&mut self.structures, &mut inactive.structures);
+        #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12370,6 +12385,7 @@ impl App {
                 self.village = loaded.village_state;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
+                #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -15584,6 +15600,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15610,6 +15627,10 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        #[cfg(feature="visual-cavalo-astra")]{
+            let mut frame=self.alazao.borrow_mut();
+            frame.clear();
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15641,7 +15662,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
-        self.horse_vertices(&mut out);
+        self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
@@ -18526,6 +18547,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),

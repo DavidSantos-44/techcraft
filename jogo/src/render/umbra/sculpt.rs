@@ -1,20 +1,7 @@
 //! Sculpt in units of 1/32 block. Positive Y faces the player, positive Z is up.
 use super::*;
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub(super) struct Vertex {
-    pub pos: [f32; 3],
-    pub normal: [f32; 3],
-    pub material: u32,
-}
-#[derive(Default)]
-pub(super) struct Mesh {
-    pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
-    pub spans: Vec<std::ops::Range<u32>>,
-    pub cells: usize,
-}
-
+pub(super) use super::super::carving::{Mesh,Vertex};
+use super::super::carving::Grid;
 fn hash(x: i32, y: i32, z: i32) -> u32 {
     let mut h = (x as u32).wrapping_mul(73856093)
         ^ (y as u32).wrapping_mul(19349663)
@@ -33,12 +20,6 @@ const CORE: u8 = 10;
 const VEIN: u8 = 11;
 const MOUTH: u8 = 12;
 const TOOTH: u8 = 13;
-struct Grid {
-    lo: [i32; 3],
-    dim: [usize; 3],
-    step: i32,
-    vox: Vec<u8>,
-}
 impl Grid {
     fn new(i: usize, step: i32) -> Self {
         let (mut lo, mut hi) = match i {
@@ -61,12 +42,6 @@ impl Grid {
             vox: vec![0; dim.iter().product()],
         }
     }
-    fn index(&self, p: [usize; 3]) -> usize {
-        (p[2] * self.dim[1] + p[1]) * self.dim[0] + p[0]
-    }
-    fn point(&self, p: [usize; 3]) -> [f32; 3] {
-        std::array::from_fn(|k| (self.lo[k] + p[k] as i32 * self.step) as f32)
-    }
     fn fill(&mut self, i: usize) {
         for z in 0..self.dim[2] {
             for y in 0..self.dim[1] {
@@ -82,74 +57,6 @@ impl Grid {
                     } else {
                         mat
                     };
-                }
-            }
-        }
-    }
-    fn greedy(&self, m: &mut Mesh) {
-        m.cells += self.vox.iter().filter(|v| **v != 0).count();
-        for axis in 0..3 {
-            let u = (axis + 1) % 3;
-            let v = (axis + 2) % 3;
-            let w = self.dim[u];
-            let h = self.dim[v];
-            let mut mask = vec![0i16; w * h];
-            for plane in 0..=self.dim[axis] {
-                for j in 0..h {
-                    for k in 0..w {
-                        let mut p = [0; 3];
-                        p[u] = k;
-                        p[v] = j;
-                        let mut sample = |d| {
-                            p[axis] = d;
-                            self.vox[self.index(p)] as i16
-                        };
-                        let l = if plane > 0 { sample(plane - 1) } else { 0 };
-                        let r = if plane < self.dim[axis] {
-                            sample(plane)
-                        } else {
-                            0
-                        };
-                        mask[j * w + k] = if l == 0 {
-                            -r
-                        } else if r == 0 {
-                            l
-                        } else {
-                            0
-                        };
-                    }
-                }
-                for j in 0..h {
-                    for k in 0..w {
-                        let pos = j * w + k;
-                        let id = mask[pos];
-                        if id == 0 {
-                            continue;
-                        }
-                        let mut dx = 1;
-                        while k + dx < w && mask[pos + dx] == id {
-                            dx += 1
-                        }
-                        let mut dy = 1;
-                        while j + dy < h
-                            && mask[pos + w * dy..pos + w * dy + dx]
-                                .iter()
-                                .all(|c| *c == id)
-                        {
-                            dy += 1
-                        }
-                        for row in 0..dy {
-                            mask[pos + row * w..pos + row * w + dx].fill(0);
-                        }
-                        let mut base = [0; 3];
-                        base[axis] = plane;
-                        base[u] = k;
-                        base[v] = j;
-                        let mut size = [0.; 3];
-                        size[u] = (dx as i32 * self.step) as f32;
-                        size[v] = (dy as i32 * self.step) as f32;
-                        m.face(self.point(base), size, axis, id);
-                    }
                 }
             }
         }
@@ -278,55 +185,6 @@ fn shape(i: usize, x: f32, y: f32, z: f32, j: f32, step: f32) -> u8 {
     }
 }
 impl Mesh {
-    /// Lossless vertex interning by position, normal and material.
-    /// Keeps every triangle and draw span in source order; no change to
-    /// the approved silhouette, pixel materials, LOD or articulation.
-    pub(super) fn compact_vertices(&mut self){
-        use std::collections::HashMap;
-        let old=std::mem::take(&mut self.vertices);
-        let mut seen=HashMap::<([u32;3],[u32;3],u32),u32>::with_capacity(old.len());
-        let mut map=Vec::with_capacity(old.len());
-        for v in old{
-            let key=(v.pos.map(f32::to_bits),v.normal.map(f32::to_bits),v.material);
-            let n=*seen.entry(key).or_insert_with(||{let n=self.vertices.len()as u32;self.vertices.push(v);n});
-            map.push(n);
-        }
-        for index in &mut self.indices{*index=map[*index as usize];}
-    }
-    fn face(&mut self, base: [f32; 3], size: [f32; 3], axis: usize, id: i16) {
-        let u = (axis + 1) % 3;
-        let v = (axis + 2) % 3;
-        let start = self.vertices.len() as u32;
-        let mut normal = [0.; 3];
-        normal[axis] = id.signum() as f32;
-        for (a, b) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
-            let mut pos = base;
-            pos[u] += a * size[u];
-            pos[v] += b * size[v];
-            self.vertices.push(Vertex {
-                pos: pos.map(|x| x / 32.),
-                normal,
-                material: id.unsigned_abs() as u32,
-            });
-        }
-        for k in if id > 0 {
-            [0, 1, 2, 0, 2, 3]
-        } else {
-            [0, 2, 1, 0, 3, 2]
-        } {
-            self.indices.push(start + k)
-        }
-    }
-    pub(super) fn block(&mut self, c: Vec3, d: Vec3, id: i16) {
-        let mut p = [c.x - d.x, c.y - d.y, c.z - d.z];
-        let size = [2. * d.x, 2. * d.y, 2. * d.z];
-        for a in 0..3 {
-            self.face(p, size, a, -id);
-            p[a] += size[a];
-            self.face(p, size, a, id);
-            p[a] -= size[a];
-        }
-    }
     pub fn build(lod: usize) -> Self {
         let mut m = Mesh::default();
         for i in 0..13 {

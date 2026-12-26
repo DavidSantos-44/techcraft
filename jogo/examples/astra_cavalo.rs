@@ -51,6 +51,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         });
     }
+    // Visual juvenile in the preview. The base game has no horse age field.
+    rows.push(HorseRecord {
+        id: 0xF0A1_0001,
+        pos: Vec3::new(18., 141., 6.),
+        tamed: false,
+        temper: 0,
+        ..rows[0]
+    });
     assert!(world.set_horse_records(&rows));
     let pos = Vec3::new(8., 141., 14.);
     let mut state = SurvivalState::new();
