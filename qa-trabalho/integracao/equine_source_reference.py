@@ -431,3 +431,42 @@ with zipfile.ZipFile(inner) as z:
             d=json.loads(z.read(path))
             print("SKELETON_ENCHANT_PROVIDER_FACT",path.rsplit("/",1)[-1],json.dumps(d,separators=(",",":")))
 print("SKELETON_TRAP_COUNTER_SOURCE_OK no_media=1")
+
+# Server-side mob equipment enchantments: exact provider cost and relevant
+# tag entries, no content assets, no music. Output data facts only.
+with zipfile.ZipFile(inner) as z:
+    def data(key):return json.loads(z.read("data/minecraft/"+key+".json"))
+    def tag(kind,name,seen=None):
+        seen=set() if seen is None else seen
+        if (kind,name) in seen:return set()
+        seen=seen|{(kind,name)}
+        try:rows=data("tags/"+kind+"/"+name)["values"]
+        except KeyError:return set()
+        out=set()
+        for row in rows:
+            row=row if isinstance(row,str) else row["id"]
+            if row.startswith("#minecraft:"):out|=tag(kind,row[11:],seen)
+            elif row.startswith("minecraft:"):out.add(row[10:])
+        return out
+    names=tag("enchantment","on_mob_spawn_equipment")
+    print("TRAP_ENCHANT_TAG_FACT",json.dumps(sorted(names)))
+    for n in sorted(names):
+        try:d=data("enchantment/"+n)
+        except KeyError:continue
+        supported=d.get("primary_items",d.get("supported_items",[]))
+        supported=[supported] if isinstance(supported,str) else supported
+        items=set()
+        for v in supported:
+            if v.startswith("#minecraft:"):items|=tag("item",v[11:])
+            elif v.startswith("minecraft:"):items.add(v[10:])
+        if not({"bow","iron_helmet"}&items):continue
+        print("TRAP_RELEVANT_ENCHANT_FACT",n,json.dumps({k:d.get(k) for k in ("weight","max_level","min_cost","max_cost","exclusive_set","primary_items","supported_items")},sort_keys=True,separators=(",",":")),"applies="+",".join(sorted({"bow","iron_helmet"}&items)))
+for c in [x for x in classes if x.endswith(".ByCostWithDifficulty")]:
+    for n,args,alias in methods[c]:
+        if n!="enchant":continue
+        rs=exact(c,n,args,alias);print("TRAP_PROVIDER_METHOD_FACT",c.rsplit(".",1)[-1],json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+helper="net.minecraft.world.item.enchantment.EnchantmentHelper"
+for n,args,alias in methods[helper]:
+    if n not in ("selectEnchantment","getAvailableEnchantmentResults","filterCompatibleEnchantments"):continue
+    rs=exact(helper,n,args,alias);print("TRAP_ENCHANT_SELECTOR_FACT",n,args,json.dumps(members(rs,helper),sort_keys=True,separators=(",",":")))
+print("TRAP_PROVIDER_SOURCE_OK no_media=1")
