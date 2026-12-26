@@ -1,0 +1,78 @@
+name: Exact approved rig packed vertex A-B
+on:
+  push:
+    branches: ['dot/qa-rig-packed-vertices']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  WGPU_BACKEND: vulkan
+  FEATURES: 'render,visual-enderman-astra,qa-cidade-ancestral,visual-golem-astra,qa-rig-packed-vertices'
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-rig-packed-ab
+          cache-on-failure: true
+      - name: Exact same source and fixed-pose actual GPU render bytes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_PORTRAIT=1
+          for rig in ocaso eco forja; do
+            export ASTRA_STAGE="$RUNNER_TEMP/$rig-stage"
+            cargo run --locked --features "$FEATURES" --example "astra_$rig" -- "$ASTRA_STAGE"
+            poses="front attack"
+            if [[ "$rig" == eco ]]; then poses="front sonic"; fi
+            if [[ "$rig" == forja ]]; then poses="front attack crack offer"; fi
+            for pose in $poses; do
+              export ASTRA_RGBA="$RUNNER_TEMP/$rig-$pose-ref.rgba"
+              TECHCRAFT_RIG_PACK_REFERENCE=1 cargo test --locked --features "$FEATURES" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$rig-$pose-ref.log"
+              grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/$rig-$pose-ref.log"
+              export ASTRA_RGBA="$RUNNER_TEMP/$rig-$pose-new.rgba"
+              cargo test --locked --features "$FEATURES" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$rig-$pose-new.log"
+              grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/$rig-$pose-new.log"
+              cmp "$RUNNER_TEMP/$rig-$pose-ref.rgba" "$ASTRA_RGBA"
+              test "$(grep -c "RIG_VERTEX_STORAGE $rig .*mode=packed" "$RUNNER_TEMP/$rig-$pose-new.log")" -eq 3
+              sha256sum "$ASTRA_RGBA"
+            done
+            unset ASTRA_PORTRAIT
+            for mode in ref new; do
+              export ASTRA_RGBA="$RUNNER_TEMP/$rig-batch-$mode.rgba"
+              if [[ "$mode" == ref ]]; then export TECHCRAFT_RIG_PACK_REFERENCE=1; else unset TECHCRAFT_RIG_PACK_REFERENCE; fi
+              cargo test --locked --features "$FEATURES" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$rig-batch-$mode.log"
+              grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/$rig-batch-$mode.log"
+            done
+            cohorts=0
+            for ref in "$RUNNER_TEMP/$rig-batch-ref.rgba-"*.rgba; do
+              test -f "$ref"
+              candidate="${ref/-batch-ref.rgba-/-batch-new.rgba-}"
+              test "$(stat -c%s "$ref")" -eq 1474560
+              cmp "$ref" "$candidate"
+              sha256sum "$ref"
+              cohorts=$((cohorts+1))
+            done
+            if [[ "$rig" == forja ]]; then test "$cohorts" -eq 6; else test "$cohorts" -eq 3; fi
+            unset TECHCRAFT_RIG_PACK_REFERENCE
+            export ASTRA_PORTRAIT=1
+          done
+          echo RIG_PACKED_VERTEX_PIXEL_EXACT_OK
+      - name: Feature off compilation
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

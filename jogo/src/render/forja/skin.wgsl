@@ -13,9 +13,7 @@ struct Surface {
  @location(4) effects:vec4f,
  @location(5) haze:vec2f,
 }
-@vertex fn body(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) mat:u32,
- @location(3) x:vec4f,@location(4) y:vec4f,@location(5) z:vec4f,
- @location(6) origin:vec4f,@location(7) style:vec4f)->Surface {
+fn body_shared(p:vec3f,n:vec3f,mat:u32,x:vec4f,y:vec4f,z:vec4f,origin:vec4f,style:vec4f)->Surface {
  let basis=mat3x3f(x.xyz,y.xyz,z.xyz);
  var world=origin.xyz+basis*p;
  let kind=(mat&63u)%10u;
@@ -30,6 +28,18 @@ struct Surface {
  o.effects=style;
  o.haze=vec2f(origin.w,z.w);
  return o;
+}
+@vertex fn body(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) mat:u32,
+ @location(3) x:vec4f,@location(4) y:vec4f,@location(5) z:vec4f,
+ @location(6) origin:vec4f,@location(7) style:vec4f)->Surface {
+ return body_shared(p,n,mat,x,y,z,origin,style);
+}
+@vertex fn body_packed(@location(0) p:vec3f,@location(2) mat_normal:u32,
+ @location(3) x:vec4f,@location(4) y:vec4f,@location(5) z:vec4f,
+ @location(6) origin:vec4f,@location(7) style:vec4f)->Surface {
+ var normals=array<vec3f,6>(vec3f(1.,0.,0.),vec3f(-1.,0.,0.),vec3f(0.,1.,0.),vec3f(0.,-1.,0.),vec3f(0.,0.,1.),vec3f(0.,0.,-1.));
+ let n=normals[min(mat_normal>>29u,5u)];
+ return body_shared(p,n,mat_normal&0x1fffffffu,x,y,z,origin,style);
 }
 fn dye(id:u32)->vec3f{
  let v=vec3f(f32(id>>16u),f32((id>>8u)&255u),f32(id&255u))/255.;

@@ -177,3 +177,32 @@ pub(super) fn rig_index_buffer(device:&wgpu::Device,indices:&[u32],label:&str)->
     #[cfg(test)]println!("RIG_INDEX_STORAGE {label} indices={} bytes={} reference_bytes={} type=u32",indices.len(),indices.len()*4,indices.len()*4);
     (buffer,IndexFormat::Uint32)
 }
+
+// Exact alternative vertex layout: keep all position bits, encode the
+// six axial unit normals and material in one u32. Reject any unsupported
+// vertex before choosing the packed GPU pipeline for a rig.
+#[repr(C)]
+#[derive(Clone,Copy,Pod,Zeroable)]
+pub(super) struct PackedVertex {pub pos:[f32;3],pub mat_normal:u32}
+const AXIAL:[[f32;3];6]=[[1.,0.,0.],[-1.,0.,0.],[0.,1.,0.],[0.,-1.,0.],[0.,0.,1.],[0.,0.,-1.]];
+pub(super) fn pack_rig_vertices(vertices:&[Vertex])->Option<Vec<PackedVertex>>{
+    vertices.iter().map(|v|{
+        let normal=AXIAL.iter().position(|n|n.map(f32::to_bits)==v.normal.map(f32::to_bits))?;
+        if v.material>=1<<29{return None;}
+        Some(PackedVertex{pos:v.pos,mat_normal:v.material|((normal as u32)<<29)})
+    }).collect()
+}
+pub(super) fn rig_packed_enabled()->bool{
+    let enabled=cfg!(feature="qa-rig-packed-vertices");
+    #[cfg(test)]let enabled=enabled&&std::env::var_os("TECHCRAFT_RIG_PACK_REFERENCE").is_none();
+    enabled
+}
+#[cfg(test)]
+pub(super) fn assert_packed_rig_exact(vertices:&[Vertex],packed:&[PackedVertex]){
+    assert_eq!(vertices.len(),packed.len());
+    for (original,new) in vertices.iter().zip(packed){
+        assert_eq!(original.pos.map(f32::to_bits),new.pos.map(f32::to_bits));
+        assert_eq!(original.normal.map(f32::to_bits),AXIAL[(new.mat_normal>>29)as usize].map(f32::to_bits));
+        assert_eq!(original.material,new.mat_normal&((1<<29)-1));
+    }
+}
