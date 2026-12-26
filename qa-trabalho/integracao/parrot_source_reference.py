@@ -387,3 +387,24 @@ for n,args,_ in methods[chunk_cache]:
         cadence.append(bool(mods))
 assert any(cadence)
 print("PARROT_NATURAL_CADENCE_SOURCE_OK shared_creature_cap10=1 modulo400=1 no_media=1")
+
+# Source destination scalar and real shared category cap formula.
+for n,args,_ in methods[player]:
+    if n!="respawnEntityOnShoulder":continue
+    rs=bounded_facts(player,n,args)
+    values=set()
+    for op,t in rs:
+        if op.startswith("ldc"):
+            a=re.search(r"// (?:float|double) (-?[0-9.]+[df])$",t.strip())
+            if a:values.add(a.group(1))
+    print("PARROT_RELEASE_POSITION_FACT constants="+",".join(sorted(values)),"setPos="+str(bool(actual_call(rs,[entity,living,player],"setPos","double,double,double"))))
+spawner="net.minecraft.world.level.NaturalSpawner"
+state=spawner+"$SpawnState"
+for n,args,_ in methods[state]:
+    if n!="canSpawnForCategory":continue
+    rs=exact(state,n,lambda a:a==args)
+    facts={"multiplication":any(op=="imul" for op,t in rs),"division":any(op=="idiv" for op,t in rs),"category_limit":call(rs,category,"getMaxInstancesPerChunk")}
+    consts=[t.strip() for op,t in rs if op in ("bipush","sipush")]
+    print("PARROT_NATURAL_SHARED_CAP_FACT",json.dumps(facts,sort_keys=True),"constants="+",".join(consts))
+    assert facts["multiplication"] and facts["division"] and facts["category_limit"]
+print("PARROT_RELEASE_POSITION_CAP_SOURCE_OK no_media=1")
