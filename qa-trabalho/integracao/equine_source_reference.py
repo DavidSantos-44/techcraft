@@ -502,3 +502,38 @@ for c in [x for x in classes if x.endswith(".AbstractSkeleton")]:
         if n not in ("aiStep","populateDefaultEquipmentSlots","populateDefaultEquipmentEnchantments","performRangedAttack"):continue
         rs=exact(c,n,args,alias);print("TRAP_SKELETON_EQUIPMENT_FACT",n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("TRAP_MOVEMENT_DAMAGE_SOURCE_OK no_media=1")
+
+# Additional facts for the exact weather admission and equipment cost. No
+# external client/assets, no reproduction of mapped method bodies.
+for c in ["net.minecraft.world.DifficultyInstance","net.minecraft.world.level.Level","net.minecraft.server.level.ServerLevel","net.minecraft.util.Mth"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("calculateDifficulty","getEffectiveDifficulty","getSpecialMultiplier","findLightningTargetAround","isRainingAt","randomBetweenInclusive"):continue
+        rs=exact(c,n,args,alias);f=members(rs,c)
+        print("TRAP_WEATHER_DIFFICULTY_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(f,sort_keys=True,separators=(",",":")))
+        print("TRAP_WEATHER_DIFFICULTY_CALLS",n,json.dumps(calls_exact(rs,c),separators=(",",":")))
+        if n=="getSpecialMultiplier":
+            print("TRAP_DIFFICULTY_MULTIPLIER_FACT",json.dumps([x for x in f["constants"] if x.startswith(("fconst","dconst")) or x.endswith("f")]))
+# Identify ordered tag values including nested tags (no asset data).
+with zipfile.ZipFile(inner) as z:
+    def ordered_tag(kind,name,seen=None):
+        seen=set() if seen is None else seen
+        assert (kind,name) not in seen
+        seen=seen|{(kind,name)}
+        rows=json.loads(z.read("data/minecraft/tags/"+kind+"/"+name+".json"))["values"]
+        result=[]
+        for row in rows:
+            row=row if isinstance(row,str) else row["id"]
+            if row.startswith("#minecraft:"):result.extend(ordered_tag(kind,row[11:],seen))
+            elif row.startswith("minecraft:"):result.append(row[10:])
+        return list(dict.fromkeys(result))
+    order=ordered_tag("enchantment","on_mob_spawn_equipment")
+    print("TRAP_ENCHANT_ORDER_FACT",json.dumps(order,separators=(",",":")))
+    relevant={"aqua_affinity","blast_protection","fire_protection","flame","infinity","power","projectile_protection","protection","punch","respiration","unbreaking"}
+    print("TRAP_RELEVANT_ENCHANT_ORDER_FACT",json.dumps([v for v in order if v in relevant]))
+# Native selector arithmetic facts: derive enchantability draw ranges and
+# loop threshold from actual numeric constants, not a copied implementation.
+select_args=next(a for n,a,o in methods[helper] if n=="selectEnchantment")
+rs=exact(helper,"selectEnchantment",select_args)
+print("TRAP_ENCHANT_RNG_CALL_FACT",json.dumps(calls_exact(rs,helper),separators=(",",":")))
+print("TRAP_ENCHANT_ARITHMETIC_FACT",json.dumps([o for o,t in rs if o in ("iadd","isub","idiv","fadd","fsub","fmul","i2f","f2i","ishr","if_icmpge","if_icmpgt","if_icmple","if_icmplt")]))
+print("TRAP_WEATHER_ENCHANT_PRECISE_OK no_media=1")
