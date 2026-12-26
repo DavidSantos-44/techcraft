@@ -71,7 +71,7 @@ fn clip_box_open(a:Aabb,start:Point,delta:Point)->bool{
     if (0..3).all(|i|min[i]<=probe[i]&&probe[i]<max[i]){return true;}
     const TOL:f64=1e-7;
     for axis in 0..3{
-        let face=if delta[axis]>TOL{min[axis]}else if delta[axis]<-TOL{max[axis]}else{continue;};
+        let face=if delta[axis]>TOL{min[axis]}else if delta[axis]< -TOL{max[axis]}else{continue;};
         let t=(face-start[axis])/delta[axis];
         if !(t>0.&&t<1.){continue;}
         if (0..3).filter(|&i|i!=axis).all(|i|{
