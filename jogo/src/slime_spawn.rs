@@ -11,10 +11,13 @@ struct JavaRandom(u64);
 impl JavaRandom{
     fn new(seed:u64)->Self{Self((seed^MULT)&MASK)}
     fn next(&mut self,bits:u32)->u32{self.0=(self.0.wrapping_mul(MULT).wrapping_add(ADD))&MASK;(self.0>>(48-bits))as u32}
-    fn ten(&mut self)->u32{loop{
-        let bits=self.next(31)as i32;let val=bits%10;
-        if bits.wrapping_sub(val).wrapping_add(9)>=0{return val as u32;}
-    }}
+    fn bounded(&mut self,bound:u32)->u32{
+        assert!(bound>0&&bound<=i32::MAX as u32);
+        if bound.is_power_of_two(){return ((u64::from(bound)*u64::from(self.next(31)))>>31)as u32;}
+        loop{let bits=self.next(31)as i32;let val=bits%bound as i32;
+            if bits.wrapping_sub(val).wrapping_add(bound as i32-1)>=0{return val as u32;}}
+    }
+    fn ten(&mut self)->u32{self.bounded(10)}
 }
 /// Candidate Java chunk expression, retaining signed 32-bit intermediates
 /// before widening, and 64-bit overflow exactly. Coordinates are chunks,
@@ -189,4 +192,93 @@ fn slime_spawn_site_real_swamp_light_and_moon(){
     assert!(world.get_light(at).1>7);assert!(try_site(&world,&[],i).is_none());
     world.set_block(glowing,AIR);world.relight_area(cp);assert!(try_site(&world,&[],i).is_some());
     println!("SLIME_SITE_SWAMP_NATIVE_OK natural_biome=1 full_moon=1 new_moon_refused=1 real_block_light_refused=1 after_light_removed=1 no_scheduler=1");
+}
+
+/// Explicit draw stream: the ordering from the 1.21.1 natural-spawn
+/// predicate is preserved, but the world RNG implementation is not guessed.
+pub trait NaturalDraws{
+    fn unit(&mut self)->Option<f32>;
+    fn bounded(&mut self,limit:u32)->Option<u32>;
+}
+/// Java 1.21.1 natural path (spawner/other spawn reasons excluded). The
+/// generic placement rule supplied by the caller is terminal on either
+/// matching habitat, including failure: no fallback after its rejection.
+pub fn natural_route(ctx:Context,rng:&mut impl NaturalDraws,mut generic:impl FnMut(Route)->bool)->Option<Route>{
+    if ctx.peaceful||ctx.raw_light>15{return None;}
+    let y=ctx.y_internal.checked_sub(64)?;
+    let moon=phase_quarters(ctx.moon_phase)? as f32*0.25;
+    if ctx.swamp&&(51..=69).contains(&y){
+        let a=rng.unit()?;if !(0.0..1.0).contains(&a){return None;}
+        if a<0.5{
+            let b=rng.unit()?;if !(0.0..1.0).contains(&b){return None;}
+            if b<moon{
+                let light=rng.bounded(8)?;if light>=8{return None;}
+                if u32::from(ctx.raw_light)<=light{
+                    return generic(Route::SurfaceSwamp).then_some(Route::SurfaceSwamp);
+                }
+            }
+        }
+    }
+    let is_chunk=slime_chunk(ctx.seed,ctx.x.div_euclid(16),ctx.z.div_euclid(16));
+    // The world draw occurs before checking the independent slime-chunk
+    // predicate or the Y<40 bound. This matters for later draws.
+    let draw=rng.bounded(10)?;if draw>=10{return None;}
+    (draw==0&&is_chunk&&y<40&&generic(Route::UndergroundChunk)).then_some(Route::UndergroundChunk)
+}
+/// Special difficulty multiplier derived from the actual effective
+/// (regional) difficulty. The existing phantom clock/occupation adapter
+/// computes that difficulty separately; callers must not substitute mode.
+pub fn special_multiplier(effective:f32)->Option<f32>{
+    if !effective.is_finite()||effective<0.{return None;}
+    Some(if effective<2.{0.}else if effective>4.{1.}else{(effective-2.)/2.})
+}
+pub fn natural_size(effective:f32,rng:&mut impl NaturalDraws)->Option<u8>{
+    let special=special_multiplier(effective)?;
+    let init=rng.bounded(3)?;if init>=3{return None;}
+    let mut exp=init;
+    if exp<2{let x=rng.unit()?;if !(0.0..1.0).contains(&x){return None;}if x<0.5_f32*special{exp+=1;}}
+    Some(1u8<<exp)
+}
+
+#[cfg(test)]
+struct Standard(JavaRandom);
+#[cfg(test)]
+impl NaturalDraws for Standard{
+    fn unit(&mut self)->Option<f32>{Some(self.0.next(24)as f32/16_777_216.)}
+    fn bounded(&mut self,n:u32)->Option<u32>{Some(self.0.bounded(n))}
+}
+#[test]
+fn slime_natural_size_draw_order_java_standard_reference(){
+    let mut out=Vec::new();let mut counts=[0u32;3];
+    for j in 0..64u64{for difficulty in [0.,1.5,2.,2.5,3.,4.,6.75]{
+        let mut r=Standard(JavaRandom::new(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(j)));
+        for _ in 0..128{let size=natural_size(difficulty,&mut r).unwrap();counts[size.trailing_zeros()as usize]+=1;
+            out.push(size);out.extend_from_slice(&r.0.next(31).to_le_bytes());
+        }
+    }}
+    let sha=crate::updater::sha256_hex(&out);assert_eq!(out.len(),286720);
+    assert_eq!(sha,"66fd1e93d414a5275fe16223ccf31225f42c09fd11a275dbb54d07bd07733bfc");assert_eq!(counts,[15410,18983,22951]);
+    println!("SLIME_SIZE_DRAW_ORDER_OK rows=57344 counts={counts:?} sha={sha} special=0..1");
+}
+#[test]
+fn slime_natural_route_consumes_only_actual_short_circuit_draws(){
+    struct Script{f:std::collections::VecDeque<f32>,i:std::collections::VecDeque<(u32,u32)>,calls:Vec<u32>}
+    impl Script{fn new(f:&[f32],i:&[(u32,u32)])->Self{Self{f:f.iter().copied().collect(),i:i.iter().copied().collect(),calls:Vec::new()}}}
+    impl NaturalDraws for Script{
+        fn unit(&mut self)->Option<f32>{self.calls.push(0);self.f.pop_front()}
+        fn bounded(&mut self,n:u32)->Option<u32>{self.calls.push(n);let (bound,v)=self.i.pop_front()?;assert_eq!(n,bound);Some(v)}
+    }
+    let s=Context{seed:73,x:1,y_internal:126,z:1,swamp:true,moon_phase:0,raw_light:4,peaceful:false};
+    let mut a=Script::new(&[0.1,0.2],&[(8,4)]);assert_eq!(natural_route(s,&mut a,|_|true),Some(Route::SurfaceSwamp));assert_eq!(a.calls,[0,0,8]);
+    // Generic rejection after a successful habitat is terminal.
+    let mut a=Script::new(&[0.1,0.2],&[(8,4)]);assert_eq!(natural_route(s,&mut a,|_|false),None);assert_eq!(a.calls,[0,0,8]);
+    let mut a=Script::new(&[0.5],&[(10,0)]);assert_eq!(natural_route(s,&mut a,|_|true),None);assert_eq!(a.calls,[0,10]);
+    let mut a=Script::new(&[0.2,0.],&[(10,0)]);assert_eq!(natural_route(Context{moon_phase:4,..s},&mut a,|_|true),None);assert_eq!(a.calls,[0,0,10]);
+    let mut a=Script::new(&[0.2,0.],&[(8,3),(10,0)]);assert_eq!(natural_route(s,&mut a,|_|true),None);assert_eq!(a.calls,[0,0,8,10]);
+    let (x,z)=(-20..0).flat_map(|z|(-20..0).map(move|x|(x,z))).find(|&(x,z)|slime_chunk(s.seed,x,z)).unwrap();
+    let cave=Context{x:x*16,z:z*16,y_internal:103,swamp:false,..s};
+    let mut a=Script::new(&[],&[(10,0)]);assert_eq!(natural_route(cave,&mut a,|_|true),Some(Route::UndergroundChunk));assert_eq!(a.calls,[10]);
+    let mut a=Script::new(&[],&[(10,0)]);assert_eq!(natural_route(Context{y_internal:104,..cave},&mut a,|_|true),None);assert_eq!(a.calls,[10]);
+    let mut a=Script::new(&[],&[]);assert_eq!(natural_route(Context{peaceful:true,..cave},&mut a,|_|true),None);assert!(a.calls.is_empty());
+    println!("SLIME_NATURAL_DRAW_ORDER_OK paths=8 surface_terminal=1 underground_after_failure=1 peaceful_no_draw=1");
 }
