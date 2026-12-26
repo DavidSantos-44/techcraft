@@ -617,5 +617,5 @@ for c,n,args in [(mob,"serverAiStep",""),(mob,"checkDespawn",""),(stroll,"canUse
     for cls in [mob,stroll,"net.minecraft.world.entity.Entity"]:
         for k in ("noActionTime","checkNoActionTime","tickCount","interval","forceTrigger"):
             if any(name==k for _,name,_ in fields.get(cls,[])):facts[cls.rsplit(".",1)[-1]+"."+k]=field(rs,cls,k)
-    print("PARROT_NO_ACTION_SOURCE_FACT",c.rsplit(".",1)[-1],n,"numbers="+",".join(numbers),json.dumps(facts,sort_keys=True),"calls="+",".join(sorted(set(x for x in mapped if any(k in x.lower() for k in ["despawn","distance","action","persistent","player","goal","nextint","passenger","tick"]))))
+    print("PARROT_NO_ACTION_SOURCE_FACT",c.rsplit(".",1)[-1],n,"numbers="+",".join(numbers),json.dumps(facts,sort_keys=True),"calls="+",".join(sorted(set(x for x in mapped if any(k in x.lower() for k in ["despawn","distance","action","persistent","player","goal","nextint","passenger","tick"])))))
 print("PARROT_NO_ACTION_SOURCE_OK media=0")
