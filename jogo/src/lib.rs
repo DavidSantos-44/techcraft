@@ -437,3 +437,11 @@ pub mod slime_population;
 #[cfg(feature="qa-parrot-native-shoulders")] pub(crate) mod parrot_shoulders;
 
 #[cfg(feature="qa-ocelot-trust-core")] pub(crate) mod ocelot_contract;
+
+#[cfg(feature="qa-ocelot-record")] pub(crate) mod ocelot_record;
+
+#[cfg(feature="qa-ocelot-goal-core")] pub(crate) mod ocelot_goal;
+
+#[cfg(feature="qa-ocelot-ground-move")] pub(crate) mod ocelot_ground;
+
+#[cfg(feature="qa-ocelot-spawn-site")] pub(crate) mod ocelot_site;

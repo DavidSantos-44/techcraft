@@ -218,7 +218,7 @@ mod ocaso;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
-#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual")))]
+#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual",feature="qa-ocelot-visual")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
@@ -29031,6 +29031,7 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-goat-native-ram-stage")] pub use goat_ram_stage::{prepare_goat_ram_stage,goat_ram_open_proof};
 
 #[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
+#[cfg(feature="qa-ocelot-visual")] mod ocelot_visual_app;
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};

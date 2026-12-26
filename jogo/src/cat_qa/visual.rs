@@ -172,11 +172,24 @@ pub fn mesh(cat: &Cat, yaw: f32, resident: bool) -> CatMesh {
 }
 
 fn mesh_pose(sitting: bool, origin: Vec3, yaw: f32) -> CatMesh {
+    mesh_parts(pieces(sitting),origin,yaw)
+}
+#[cfg(feature="qa-ocelot-visual")]
+pub(crate) fn ocelot_mesh(m:&crate::mobs::Mob,resident:bool)->CatMesh{
+    if m.kind!=crate::mobs::MobKind::Ocelot||!m.health.is_finite()||m.health<=0.||!resident||!m.yaw.is_finite()||!crate::vehicle::finite(m.pos){return CatMesh::default();}
+    let mut parts=pieces(false); // original feline boxes; no sitting/owner cat state
+    let gait=(m.walk_phase*1.6).sin()*(m.vel.length()*0.25).min(0.55);
+    for (i,sign) in [(5,1.),(6,-1.),(7,-1.),(8,1.)]{parts[i].pitch=gait*sign;}
+    // Original tail motion. Client model animation curves not audited.
+    parts[9].pitch+=0.08*(m.age*4.).sin();parts[10].pitch+=0.12*(m.age*4.-0.6).sin();
+    mesh_parts(parts,m.pos,m.yaw)
+}
+fn mesh_parts(parts:[Part;PARTS],origin:Vec3,yaw:f32)->CatMesh{
     let mut out = CatMesh {
         vertices: Vec::with_capacity(FACE_COUNT * 4),
         indices: Vec::with_capacity(FACE_COUNT * 6),
     };
-    for part in pieces(sitting) {
+    for part in parts {
         let h = part.half;
         let corners = [
             Vec3::new(-h.x, -h.y, -h.z),

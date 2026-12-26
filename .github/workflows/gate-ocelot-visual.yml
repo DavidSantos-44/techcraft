@@ -1,0 +1,47 @@
+name: Native ocelot original visual and local texture loader
+on:
+  push:
+    branches: ['dot/qa-ocelot-visual']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-ocelot-visual'
+jobs:
+  model:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native body, deterministic sheet and model
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib ocelot_ -- --nocapture | tee "$RUNNER_TEMP/ocelot-visual.log"
+          grep -q OCELOT_MODEL_OK "$RUNNER_TEMP/ocelot-visual.log"
+          grep -q OCELOT_VISUAL_SHEET_OK "$RUNNER_TEMP/ocelot-visual.log"
+      - name: Actual Vulkan shader original fallback
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/xdg"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          cargo test --locked --features "$FEATURES" --lib ocelot_actual_gpu_original -- --ignored --nocapture | tee "$RUNNER_TEMP/ocelot-gpu.log"
+          grep -q OCELOT_GPU_OK "$RUNNER_TEMP/ocelot-gpu.log"
