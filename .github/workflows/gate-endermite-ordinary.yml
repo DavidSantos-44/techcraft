@@ -1,0 +1,52 @@
+name: Ordinary endermite persistence and native body
+on:
+  push:
+    branches: ['dot/qa-endermite-ordinary', 'dot/qa-endermite-ordinary-r2']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-native-items'
+jobs:
+  body:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: endermite-ordinary
+      - name: Exact native body and two-dimension archive
+        run: |
+          cargo test --locked --features "$PRIOR,qa-endermite-ordinary" --lib endermite_ordinary -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/endermite-ordinary-core.log"
+          grep -q ENDERMITE_ORDINARY_BODY_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
+          grep -q ENDERMITE_ORDINARY_PROFILE_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
+          grep -q ENDERMITE_PEARL_ORIGIN_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
+          cargo test --locked --features "$PRIOR,qa-endermite-ordinary" --lib endermite_native::tests::exact_lifetime_no_frame_or_named_timer -- --nocapture | tee "$RUNNER_TEMP/endermite-signed-life.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/endermite-signed-life.log"
+      - name: Real ordinary App with fallback vertices, cold saves and previous reader refusal
+        run: |
+          export TECHCRAFT_ENDERMITE_NATIVE_WITNESS="$RUNNER_TEMP/endermite-ordinary.dvxl"
+          cargo build --locked --features "$PRIOR,qa-endermite-ordinary" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/endermite_ordinary_process.py "$exe"
+          cargo test --locked --features "$PRIOR" --lib endermite_ordinary_old_reader_refuses_actual_witness -- --nocapture | tee "$RUNNER_TEMP/endermite-ordinary-old.log"
+          grep -q ENDERMITE_ORDINARY_OLD_READER_REFUSED "$RUNNER_TEMP/endermite-ordinary-old.log"

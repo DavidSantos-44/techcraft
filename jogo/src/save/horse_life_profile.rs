@@ -136,6 +136,25 @@ fn horse_hay_mixed_archive_preserves_horse_clock_compost_brasa_and_physical_hay(
         assert_eq!(ow.world.engine_occupation,Some(history));assert_eq!(ow.world.slime_records(),records);
         assert_eq!(ow.world.get_block(bale),crate::hay_native::block(2));assert_eq!(ow.world.common_composter_state(comp).unwrap().level(),1);
         assert!(ow.village_mobs[0].creeper_charged);assert_eq!(encode(&ow.world,&ow.village_mobs),mixed);
+        #[cfg(feature="qa-pearl-end-transit-native")]
+        {
+            use crate::{endermite_ordinary,pearl_ordinary_core::{Collection,Snapshot,Row,Clock as PearlClock},pearl_kinematics::Flight};
+            let body=Mob::new(MobKind::Endermite,Vec3::new(11.,88.,3.),909);
+            let mites=endermite_ordinary::snapshot(&[body]);assert!(w.set_ordinary_endermite_records(&mites));
+            let row=Row{id:7,flight:Flight::new([5.5,92.2,4.5],[1.1,-0.035,0.02]).unwrap()};
+            let mut flights=Collection::default();assert!(flights.insert_global(Dimension::Overworld,row,0));
+            let pearl=Snapshot{flights,clock:PearlClock::restore(0.012).unwrap()};assert!(w.set_native_pearl_archive(Some(pearl.clone())));
+            let all=encode(&w,&mobs);assert_eq!(save_version_of(&all),Some(u32::from_le_bytes(*b"PXT1")));
+            let g=game_from_bytes(&all).unwrap();let ow=&g.others[0];
+            assert_eq!(ow.world.horse_life_archive(),Some(&archive));assert_eq!(ow.world.native_clock,Some(clock));
+            assert_eq!(ow.world.engine_occupation,w.engine_occupation);assert_eq!(ow.world.slime_records(),records);
+            assert_eq!(ow.world.ordinary_endermite_records(),&mites);assert_eq!(ow.world.native_pearl_archive(),Some(&pearl));
+            assert_eq!(ow.world.get_block(bale),crate::hay_native::block(2));assert_eq!(ow.world.common_composter_state(comp).unwrap().level(),1);
+            assert!(ow.village_mobs[0].creeper_charged);assert_eq!(encode(&ow.world,&ow.village_mobs),all);
+            assert!(w.set_native_pearl_archive(None));assert!(w.set_ordinary_endermite_records(&[]));assert_eq!(encode(&w,&mobs),mixed);
+            if let Some(p)=std::env::var_os("TECHCRAFT_G57_PEARL_MIXED_WITNESS"){std::fs::write(p,&all).unwrap();}
+            println!("HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK PXT1=1 PON1=1 EMD1=1 HLF1=1 BRS1=1 SOP1=1 OCC1=1 NWC1=1 CMP1=1 prior_exact=1 reencode=1");
+        }
         w.engine_occupation=None;assert!(w.set_slime_records(&[]));assert_eq!(encode(&w,&mobs),bytes);
         if let Some(p)=std::env::var_os("TECHCRAFT_G57_MIXED_WITNESS"){std::fs::write(p,&mixed).unwrap();}
         println!("HORSE_SLIME_COHORT_ARCHIVE_OK HLF1=1 BRS1=1 SOP1=1 OCC1=1 NWC1=1 CMP1=1 exact_g56_without_new=1 mixed_reencode=1");

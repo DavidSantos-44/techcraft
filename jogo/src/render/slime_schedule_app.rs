@@ -415,3 +415,35 @@ fn slime_scheduler_world_surface_actual_radius6_ab(){
     let gain=(old[40]-new[40])/old[40];let decision=if gain>=0.15&&new[75]<=old[75]{"PASS"}else{"VETO"};
     println!("SLIME_HEIGHT_SUMMARY_AB_OK ticks=90 real_samples={} actual_slimes={} exact_receipts=1 old_p50_ms={:.6} new_p50_ms={:.6} old_p95_ms={:.6} new_p95_ms={:.6} gain_pct={:.2} decision={} no_acer_claim=1",r.sampled,r.admitted,old[40],new[40],old[75],new[75],gain*100.,decision);
 }
+
+#[cfg(feature="qa-general57-stage")]
+impl App{
+    /// Used only by the signed disposable G57 process. Authored metadata
+    /// is not persisted or used by ordinary runtime's local-Java loader.
+    pub(super) fn general57_slime_room_proof(&mut self)->Result<(),String>{
+        if !self.native_clock.is_some_and(|c|self.world.engine_occupation.as_ref().is_some_and(|h|h.known()&&h.sampled_ticks()==c.simulated_ticks())){
+            return Err("known ordinary clock and occupation required".into());
+        }
+        let clock=self.native_clock.unwrap();let ox=(self.player.pos.x+31.5).round()as i32;let oz=(self.player.pos.z-8.5).round()as i32;
+        let cp=ChunkPos::from_world(ox,oz);assert_eq!(cp.origin(),(ox,oz));
+        assert!(slime_spawn::slime_chunk(self.world.seed,cp.x,cp.z)&&slime_spawn::slime_chunk(self.world.seed,cp.x+1,cp.z));
+        let center=ChunkPos::from_world(self.player.pos.block_pos().x,self.player.pos.block_pos().z);
+        self.streamer.prime(&mut self.world,center,4);
+        assert!(self.streamer.is_active(cp)&&self.streamer.is_active(cp.offset(1,0)));
+        self.mobs.clear();
+        let data=br#"{"spawners":{"monster":[{"type":"minecraft:slime","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{}}"#;
+        let version=br#"{"id":"1.21.1"}"#;
+        let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+        let catalog=Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),data.to_vec())))?;
+        self.slime_scheduler=Some(Runtime::new(catalog,StructureCatalog::bake(version,[])? ,clock.simulated_ticks()));
+        let in_room=|m:&Mob|m.kind==MobKind::Slime&&m.slime_origin_known()&&m.pos.x>=ox as f32&&m.pos.x<(ox+32)as f32&&m.pos.z>=oz as f32&&m.pos.z<(oz+16)as f32&&(72.0..104.0).contains(&m.pos.y);
+        let mut ticks=0;
+        for _ in 0..1600{
+            self.advance_native_world_clock(0.05);ticks+=1;
+            if self.mobs.iter().any(in_room){break;}
+        }
+        let admitted=self.slime_scheduler.take().unwrap().admitted;
+        if !self.mobs.iter().any(in_room){return Err(format!("authored proof: no natural slime in actual viewing room after {ticks} ticks, admitted={admitted}"));}
+        println!("GENERAL57_ROOM_NATIVE_SLIME_OK ticks={ticks} admitted={admitted} local_user_catalog_not_bundled=1");Ok(())
+    }
+}

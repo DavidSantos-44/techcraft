@@ -1031,6 +1031,15 @@ impl Mob {
             self.ordinary_spawn_kind=Some(self.kind);
         }
     }
+    #[cfg(all(feature="qa-slime-census-native",feature="qa-endermite-ordinary"))]
+    pub(crate) fn mark_ordinary_endermite(&mut self){
+        // Only the real ordinary pearl origin and validated EMD1 restore
+        // call this. Signed EMQ1 room identity and generic constructors
+        // cannot be promoted merely from their MobKind.
+        if self.kind==MobKind::Endermite&&self.id!=crate::endermite_native::ID{
+            self.ordinary_spawn_kind=Some(self.kind);
+        }
+    }
     #[cfg(feature="qa-slime-census-native")]
     pub(crate) fn native_census_persistence(&self)->crate::slime_population::Persistence{
         use crate::slime_population::Persistence;
@@ -1040,7 +1049,11 @@ impl Mob {
         // Refuse a changed kind, retained farm or special origin rather
         // than guessing from a generic ID or location.
         #[cfg(feature="qa-masmorra")] if self.de_gerador{return Persistence::Unknown;}
-        if self.ordinary_spawn_kind==Some(self.kind)&&!self.farm_kept&&self.eco_id.is_none(){Persistence::No}else{Persistence::Unknown}
+        if self.ordinary_spawn_kind==Some(self.kind)&&!self.farm_kept&&self.eco_id.is_none(){
+            #[cfg(feature="qa-endermite-ordinary")]
+            if self.kind==MobKind::Endermite&&self.endermite_lifetime.name.is_some(){return Persistence::Yes;}
+            Persistence::No
+        }else{Persistence::Unknown}
     }
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
@@ -4990,6 +5003,9 @@ fn update_mobs_full_impl(
         }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        #[cfg(feature="qa-endermite-ordinary")]
+        if mob.kind==MobKind::Endermite&&mob.endermite_lifetime.name.is_some()&&dist_player>80.{return true;}
+
         #[cfg(feature="qa-endermite-native")]
         let endermite_target=if mob.kind==MobKind::Enderman&&mob.aggro_timer<=0.{
             resident_mite.map(|(id,p)|(id,p,(p-mob.pos).length())).filter(|(_,p,d)|*d<=32.

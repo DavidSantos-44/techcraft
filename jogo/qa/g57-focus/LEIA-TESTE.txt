@@ -1,0 +1,26 @@
+TECHCRAFT - GERAL 57
+Uma executavel e dois mundos descartaveis. Abra Jogar-Geral.cmd.
+Se quiser a arte local, coloque seu textures.zip ao lado do executavel.
+Atualizador desligado. Nenhum arquivo externo incluido.
+
+NOVOS TESTES APENAS:
+1. "Perola do End": voce comeca no End, em Sobrevivencia, com 8 perolas.
+   Ande W ate o portal de saida logo a frente. Na superficie, sem alterar
+   a mira, lance uma perola (botao direito) no portal a frente DENTRO de
+   15 segundos da saida. O jogador so vai para o End apos a perola atingir
+   o muro na chegada. Deve perder 5 pontos de vida e uma perola. Salve e
+   reabra para confirmar o estado. Se atrasar, contorne o muro e atravesse
+   novamente o portal de saida antes de repetir. O chefe foi marcado como
+   derrotado somente neste mundo descartavel para facilitar o teste.
+2. "Slimes naturais": em Criativo, observe as plataformas de pedra na
+   caverna a frente, a distancia, por cerca de 1-2 minutos. Sao dois
+   chunks positivos da seed, com varios pisos abaixo de Y Java 40.
+   Voce pode voar para observar os andares inferiores. Nascimento e
+   probabilistico; nao ha slime pre-colocado. Para ativar o agendador
+   nativo, precisa de uma instalacao local Java 1.21.1 com dados acessiveis
+   (o jogo detecta o JAR local). Sem o JAR exato, esta parte fica desativada
+   por seguranca e o jogo continua funcionando. Nao use o modo Pacifico.
+   COORDENADAS.txt indica a plataforma. Nao precisa repetir outros testes.
+
+Nao teste outra vez os cavalos ou modelos ja aprovados. As duas areas
+foram preparadas apenas para demonstrar as mecanicas novas do mesmo jogo.

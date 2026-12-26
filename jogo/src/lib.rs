@@ -119,6 +119,8 @@ mod end_small_islands_java_qa;
 mod end_chorus_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
+#[cfg(feature="qa-pearl-ordinary-core")]
+pub mod pearl_ordinary_core;
 mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;
@@ -157,6 +159,7 @@ pub mod mob_model;
 pub mod mobs;
 #[cfg(feature="qa-bat-native")] pub mod bat_native;
 #[cfg(feature="qa-endermite-native")] pub mod endermite_native;
+#[cfg(feature="qa-endermite-ordinary")] pub(crate) mod endermite_ordinary;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;

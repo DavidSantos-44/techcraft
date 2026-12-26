@@ -1219,7 +1219,7 @@ impl Gfx {
         let want_banners = !recovery_room&&std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
         #[cfg(feature="qa-bat-native")] let want_bat=crate::launch_root::authenticated_bat_root().is_some();
         #[cfg(not(feature="qa-bat-native"))] let want_bat=false;
-        #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some();
+        #[cfg(feature="qa-endermite-native")] let want_endermite=crate::launch_root::authenticated_endermite_root().is_some()||(cfg!(feature="qa-endermite-ordinary")&&crate::launch_root::ordinary_end_root().is_some());
         #[cfg(not(feature="qa-endermite-native"))] let want_endermite=false;
         let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
         // The two optional fauna sheets never displace existing item,
@@ -1292,10 +1292,19 @@ impl Gfx {
         let (total_layers,endermite_tile)={
             let mut tile=None;
             if want_endermite&&total_layers+banner_layers<max_layers&&total_layers<u16::MAX.into(){
-                if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
-                    match crate::texpack::load_local_endermite_sheet(Path::new(&path)){
-                        Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
-                        Err(e)=>crate::diag::warn(&format!("Endermite QA sem folha: {e}")),
+                if crate::launch_root::authenticated_endermite_root().is_some(){
+                    if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF"){
+                        match crate::texpack::load_local_endermite_sheet(Path::new(&path)){
+                            Ok(image)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);},
+                            Err(e)=>crate::diag::warn(&format!("Endermite QA sem folha: {e}")),
+                        }
+                    }
+                }else{
+                    #[cfg(feature="qa-endermite-ordinary")]
+                    {
+                        let image=crate::texpack::global().and_then(|pack|crate::texpack::load_local_endermite_sheet(&pack.source_path).ok())
+                            .unwrap_or_else(crate::endermite_ordinary::fallback_sheet);
+                        tile=Some(total_layers);atlas_data.extend_from_slice(&image.rgba);
                     }
                 }
             }
@@ -2800,6 +2809,7 @@ struct App {
     #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:Option<std::path::PathBuf>,
     #[cfg(test)] magic_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:Option<pearl_qa_app::Trial>,
+    #[cfg(feature="qa-pearl-ordinary-runtime")] native_pearl:pearl_ordinary_app::Runtime,
     #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test_root:Option<std::path::PathBuf>,
     #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:Option<snowball_qa_app::Trial>,
     #[cfg(feature="qa-player-snowball-runtime")] snowball_root:Option<std::path::PathBuf>,
@@ -3216,6 +3226,7 @@ impl App {
             #[cfg(all(test,feature="qa-wolf-armor-repair"))] wolf_repair_test_root:None,
             #[cfg(test)] magic_test_root:None,
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] pearl_test:None,
+            #[cfg(feature="qa-pearl-ordinary-runtime")] native_pearl:Default::default(),
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             pearl_test_root:crate::launch_root::authenticated_general_root("T").map(Path::to_path_buf),
             #[cfg(feature="qa-player-snowball-runtime")] snowball_trial:None,
@@ -3414,6 +3425,7 @@ impl App {
         let room=self.config.load_budget.saturating_sub(in_flight);
         #[cfg(feature="qa-end-java-runtime")]
         let room=if self.java_end_active(){room.min(16usize.saturating_sub(in_flight))}else{room};
+        #[cfg(feature="qa-pearl-stream-tickets")] self.ordinary_pearl_tickets();
         let plan = self.streamer.plan(&mut self.world, center, room);
         #[cfg(feature="qa-end-java-runtime")]
         let java_changed=!plan.unloaded.is_empty()||!plan.loaded.is_empty();
@@ -3493,6 +3505,12 @@ impl App {
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
                 self.queue_arrival_light_repairs();
+                #[cfg(feature="qa-pearl-stream-tickets")]
+                if !self.streamer.is_active(pos){
+                    // Collision-only resident, not visual/ordinary spawn
+                    // activation. Keep the same measured insertion budget.
+                    budget.spend(StreamQueue::Insert,t.elapsed().as_secs_f32()*1000.0);inserted+=1;continue;
+                }
                 self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
@@ -6733,6 +6751,8 @@ impl App {
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
             #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
             if self.pearl_test.is_some(){self.pearl_test_throw();return;}
+            #[cfg(feature="qa-pearl-ordinary-runtime")]
+            if self.ordinary_pearl_throw(){return;}
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
                 dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
@@ -6817,8 +6837,10 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(feature="qa-endermite-ordinary")] let ordinary_mite=self.ordinary_endermite_scope();
+                #[cfg(all(feature="qa-endermite-native",not(feature="qa-endermite-ordinary")))] let ordinary_mite=false;
                 #[cfg(all(feature="qa-endermite-native",feature="qa-masmorra"))]
-                if !block_closer&&self.endermite_session.is_some()&&self.mobs[index].kind==MobKind::Endermite {
+                if !block_closer&&(self.endermite_session.is_some()||ordinary_mite)&&self.mobs[index].kind==MobKind::Endermite {
                     if let Some(tag)=self.held_stack().filter(|s|s.item==crate::masmorra::ETIQUETA){
                         if let Some(name)=tag.name{
                             if self.survival.mode.is_creative()||self.survival.inventory.consume_from(self.survival.inventory.selected,1){
@@ -10917,6 +10939,7 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.native_pearl.reset_view();
         // Discharge the local paid tether in its source dimension
         // before native world swap; no claim of Java leash teleport.
         #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
@@ -11760,6 +11783,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-pearl-ordinary-runtime")]
+        if self.has_ordinary_pearl_archive()&&(new_city.is_some()||!self.ordinary_pearl_scope()){
+            self.show_error("PÉROLA NATIVA","Arquivo de voo fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-end-java-runtime")]
         if self.java_end_runtime.as_ref().is_some_and(|runtime|!runtime.ready_to_save()
             ||new_city.is_some()||self.city_profile.is_some()||self.shulker_session.is_some()
@@ -11999,6 +12026,11 @@ impl App {
         self.world.cerco.snapshot(&self.mobs);
         for dim in &mut self.inactive {
             dim.world.cerco.snapshot(&dim.mobs);
+        }
+        #[cfg(feature="qa-endermite-ordinary")]
+        if self.endermite_session.is_none()&&(!self.world.set_ordinary_endermite_records(&crate::endermite_ordinary::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_ordinary_endermite_records(&crate::endermite_ordinary::snapshot(&d.mobs)))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar endermites comuns. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);return false;
         }
         #[cfg(feature="qa-hut-cat-native")]
         if !self.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&self.mobs))
@@ -12582,6 +12614,16 @@ impl App {
                     &&(profile.is_some()||shulker_session.is_some()||!java_end_runtime::ordinary_path(path)){
                     return Err("OCC1 exige mundo ordinário novo com histórico próprio.".into());
                 }
+                #[cfg(feature="qa-pearl-ordinary-runtime")]
+                if (loaded.world.native_pearl_archive().is_some()||loaded.others.iter().any(|d|d.world.native_pearl_archive().is_some()))
+                  &&(profile.is_some()||shulker_session.is_some()||!endermite_native_app::ordinary_endermite_path(path)){
+                    return Err("PON1 exige mundo ordinário".into());
+                }
+                #[cfg(feature="qa-endermite-ordinary")]
+                if (!loaded.world.ordinary_endermite_records().is_empty()||loaded.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty()))
+                    &&(!endermite_native_app::ordinary_endermite_path(path)||loaded_endermite.is_some()){
+                    return Err("Endermites comuns exigem um mundo ordinário, distinto do EMQ1.".into());
+                }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
                     ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
@@ -12714,6 +12756,7 @@ impl App {
                 {self.pearl_test=self.pearl_test_root.as_ref().and_then(|r|pearl_qa_app::Trial::open(r,path,&loaded.world));}
                 #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))]
                 {self.pearl_test=loaded_pearl;}
+                #[cfg(feature="qa-pearl-ordinary-runtime")] {self.native_pearl=Default::default();}
                 #[cfg(feature="qa-player-snowball-runtime")]
                 {self.snowball_trial=loaded_snowball;}
                 #[cfg(test)]
@@ -12804,6 +12847,8 @@ impl App {
                         let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
                         #[cfg(feature="qa-hut-cat-native")]
                         if !crate::hut_cat_native::restore(&mut state.mobs,&state.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
+                        #[cfg(feature="qa-endermite-ordinary")]
+                        if !crate::endermite_ordinary::restore(state.world.dimension,&mut state.mobs,&state.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
                         Self::restore_leashes(&mut state.mobs,&mut state.world);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
@@ -12898,6 +12943,8 @@ impl App {
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
                 #[cfg(feature="qa-hut-cat-native")]
                 if !crate::hut_cat_native::restore(&mut self.mobs,&self.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
+                #[cfg(feature="qa-endermite-ordinary")]
+                if !crate::endermite_ordinary::restore(self.world.dimension,&mut self.mobs,&self.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -13060,6 +13107,7 @@ impl App {
     fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
         #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))]
         self.pearl_test_tick(dt);
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_tick(dt);
         #[cfg(feature="qa-player-snowball-runtime")]
         self.snowball_qa_tick(dt);
         if let Some(trial)=self.magic_qa.as_mut(){
@@ -16489,6 +16537,7 @@ impl App {
         }
         #[cfg(feature="qa-pearl-runtime")]
         self.pearl_qa_vertices(&mut out,view);
+        #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_vertices(&mut out,view);
         #[cfg(feature="qa-player-snowball-runtime")]
         self.snowball_qa_vertices(&mut out,view);
         // Dimensão final: estrelas fixas ao redor da câmera, chefe e
@@ -17012,7 +17061,12 @@ impl App {
         }
         #[cfg(feature="qa-endermite-native")]
         if mob.kind==MobKind::Endermite{
-            let Some(tile)=self.gfx.as_ref().and_then(|g|g.endermite_tile)else{return;};
+            let local=self.gfx.as_ref().and_then(|g|g.endermite_tile);
+            // Ordinary ownership was validated on load/save. Do not access
+            // the filesystem for each rendered mob when the atlas is full.
+            #[cfg(feature="qa-endermite-ordinary")] let ordinary_body=self.endermite_session.is_none();
+            #[cfg(not(feature="qa-endermite-ordinary"))] let ordinary_body=false;
+            let tile=if let Some(t)=local{t}else if ordinary_body{u32::from(crate::texture::TILE_OBSIDIAN)}else{return;};
             let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
             let light=self.light_at(mob.pos);
             for part in crate::mob_model::endermite_local_parts(mob.age){
@@ -17020,7 +17074,10 @@ impl App {
                     let n=rot(face.normal);
                     for &i in &[0usize,1,2,0,2,3]{
                         let p=mob.pos+rot(face.corners[i]);
-                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
+                        let uv=if local.is_some(){face.uvs[i]}else{[[0.,0.],[1.,0.],[1.,1.],[0.,1.]][i]};
+                        let shade=face.shade;
+                        let color=if ordinary_body&&mob.hurt_timer>0.{[shade,shade*0.35,shade*0.35,1.]}else{[shade,shade,shade,1.]};
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color,uv,tile,light});
                     }
                 }
             }
@@ -28191,6 +28248,8 @@ fn eyeblossom_row_app_farm_cadence_mesh_and_reopen(){
 }
 
 #[cfg(any(all(test,feature="qa-pearl-kinematics"),feature="qa-pearl-runtime"))] mod pearl_qa_app;
+#[cfg(feature="qa-pearl-ordinary-runtime")] mod pearl_ordinary_app;
+#[cfg(feature="qa-pearl-ordinary-runtime")] pub use pearl_ordinary_app::pearl_ordinary_process_proof;
 #[cfg(feature="qa-pearl-runtime")] pub use pearl_qa_app::pearl_process_probe;
 #[cfg(feature="qa-player-snowball-runtime")] mod snowball_qa_app;
 #[cfg(feature="qa-player-snowball-runtime")] pub use snowball_qa_app::snowball_process_probe;
@@ -28342,6 +28401,7 @@ fn native_mansion_prepared_room_real_app_reopen(){
 #[cfg(feature="qa-bat-native")] pub use bat_native_app::bat_native_process_probe;
 #[cfg(feature="qa-endermite-native")] mod endermite_native_app;
 #[cfg(feature="qa-endermite-native")] pub use endermite_native_app::endermite_native_process_probe;
+#[cfg(feature="qa-endermite-ordinary")] pub use endermite_native_app::endermite_ordinary_process_proof;
 #[cfg(feature="qa-golem-creation-app")] mod golem_creation_qa;
 #[cfg(feature="qa-feather-runtime-room")]
 mod feather_runtime_room_app;
@@ -28680,3 +28740,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-slime-occupation-native")] pub use slime_occupation_app::occupation_process_proof;
 
 #[cfg(feature="qa-slime-scheduler-native")] mod slime_schedule_app;
+
+#[cfg(feature="qa-general57-stage")] mod general57_stage;
+#[cfg(feature="qa-general57-stage")] pub use general57_stage::{prepare_general57_stage,general57_open_proof};

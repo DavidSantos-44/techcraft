@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general57-stage")]
+    if args.len()==1&&args[0]=="--techcraft-general57-open-proof"{
+        if let Err(e)=jogo_voxel::render::general57_open_proof(){eprintln!("GENERAL57_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-general56-horse-stage")]
     if args.len()==1&&args[0]=="--techcraft-general56-open-proof"{
         if let Err(e)=jogo_voxel::render::general56_horse_open_proof(){eprintln!("GENERAL56_OPEN_REFUSED {e}");std::process::exit(1);}return;
@@ -162,6 +166,14 @@ fn main() {
     #[cfg(feature="qa-slime-occupation-native")]
     if args.len()==1&&args[0]=="--techcraft-occupation-proof"{
         if let Err(e)=jogo_voxel::render::occupation_process_proof(){eprintln!("OCC1_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-pearl-ordinary-runtime")]
+    if args.len()==1&&args[0]=="--techcraft-pearl-ordinary-proof"{
+        if let Err(e)=jogo_voxel::render::pearl_ordinary_process_proof(){eprintln!("PEARL_ORDINARY_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-endermite-ordinary")]
+    if args.len()==1&&args[0]=="--techcraft-endermite-ordinary-proof"{
+        if let Err(e)=jogo_voxel::render::endermite_ordinary_process_proof(){eprintln!("ENDERMITE_ORDINARY_REFUSED {e}");std::process::exit(1);}return;
     }
     #[cfg(feature="qa-endermite-native")]
     if args.len()==1&&args[0]=="--techcraft-qa-endermite-native-probe"{

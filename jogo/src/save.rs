@@ -379,8 +379,11 @@ mod brasa;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-slime-origin-native")] if version==slime_origin_profile::VERSION{return true;}
     #[cfg(feature="qa-slime-occupation-native")] if version==occupation_profile::VERSION{return true;}
+    #[cfg(feature="qa-pearl-end-transit-native")] if version==pearl_transit_profile::VERSION{return true;}
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
+    #[cfg(feature="qa-endermite-ordinary")] if version==endermite_ordinary_profile::VERSION{return true;}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if version==pearl_ordinary_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
@@ -1281,6 +1284,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-slime-origin-native")] let out=slime_origin_profile::wrap(out,world,others);
     let out=brasa::wrap(out,world,extras,others);
     #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
+    #[cfg(feature="qa-endermite-ordinary")] let out=endermite_ordinary_profile::wrap(out,world,others);
+    #[cfg(feature="qa-pearl-ordinary-archive")] let out=pearl_ordinary_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-pearl-end-transit-native")] let out=pearl_transit_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3748,8 +3754,31 @@ mod hut_cat_profile;
 mod native_clock_profile;
 #[cfg(feature="qa-slime-occupation-native")] mod occupation_profile;
 #[cfg(feature="qa-slime-origin-native")] mod slime_origin_profile;
+#[cfg(feature="qa-endermite-ordinary")]
+mod endermite_ordinary_profile;
+#[cfg(feature="qa-pearl-ordinary-archive")] mod pearl_ordinary_profile;
+#[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    let transit_outer=save_version_of(data)==Some(pearl_transit_profile::VERSION);
+    #[cfg(not(feature="qa-pearl-end-transit-native"))]
+    let transit_outer=false;
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    if !transit_outer&&save_version_of(data)!=Some(pearl_ordinary_profile::VERSION)
+        &&(game.world.native_pearl_archive().is_some()||game.others.iter().any(|d|d.world.native_pearl_archive().is_some())){
+        return Err(SaveError::CorruptChunk);
+    }
+    #[cfg(all(feature="qa-endermite-ordinary",feature="qa-pearl-ordinary-archive"))]
+    let endermite_outer=matches!(save_version_of(data),Some(endermite_ordinary_profile::VERSION|pearl_ordinary_profile::VERSION));
+    #[cfg(all(feature="qa-endermite-ordinary",not(feature="qa-pearl-ordinary-archive")))]
+    let endermite_outer=save_version_of(data)==Some(endermite_ordinary_profile::VERSION);
+    #[cfg(feature="qa-endermite-ordinary")]
+    if !endermite_outer&&!transit_outer
+        &&(!game.world.ordinary_endermite_records().is_empty()||game.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty())){
+        return Err(SaveError::CorruptChunk); // an EMD1 body cannot be hidden inside older native wrappers
+    }
+
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
@@ -3758,6 +3787,11 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-slime-origin-native")] if save_version_of(data)==Some(slime_origin_profile::VERSION){return slime_origin_profile::open(data);}
     #[cfg(feature="qa-slime-occupation-native")]
     if save_version_of(data)==Some(occupation_profile::VERSION){return occupation_profile::open(data);}
+    #[cfg(feature="qa-pearl-end-transit-native")] if save_version_of(data)==Some(pearl_transit_profile::VERSION){return pearl_transit_profile::open(data);}
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    if save_version_of(data)==Some(pearl_ordinary_profile::VERSION){return pearl_ordinary_profile::open(data);}
+    #[cfg(feature="qa-endermite-ordinary")]
+    if save_version_of(data)==Some(endermite_ordinary_profile::VERSION){return endermite_ordinary_profile::open(data);}
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
     #[cfg(feature="qa-hut-cat-native")]
@@ -6127,6 +6161,9 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-endermite-ordinary")] if save_version_of(bytes)==Some(endermite_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-pearl-end-transit-native")] if save_version_of(bytes)==Some(pearl_transit_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if save_version_of(bytes)==Some(pearl_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}
@@ -9152,4 +9189,37 @@ fn horse_slime_cohort_old_g56_refuses_nested_slime_archive(){
     let Some(path)=std::env::var_os("TECHCRAFT_G57_MIXED_WITNESS")else{return;};
     let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"HLF1")));
     assert!(game_from_bytes(&raw).is_err());println!("HORSE_SLIME_COHORT_G56_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-endermite-ordinary")))]
+#[test]
+fn endermite_ordinary_old_reader_refuses_actual_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_ENDERMITE_NATIVE_WITNESS")else{return;};
+    let b=std::fs::read(path).unwrap();
+    assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"EMD1")));
+    assert!(game_from_bytes(&b).is_err());println!("ENDERMITE_ORDINARY_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-pearl-ordinary-archive")))]
+#[test]
+fn pearl_ordinary_archive_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_PEARL_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"PON1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("PEARL_ORDINARY_ARCHIVE_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-pearl-end-transit-native")))]
+#[test]
+fn pearl_transit_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_PEARL_TRANSIT_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"PXT1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("PEARL_TRANSIT_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,feature="qa-slime-origin-native",feature="qa-horse-life-native",not(feature="qa-pearl-end-transit-native")))]
+#[test]
+fn horse_slime_pearl_cohort_old_reader_refuses_outer_transit(){
+    let Some(path)=std::env::var_os("TECHCRAFT_G57_PEARL_MIXED_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"PXT1")));
+    assert!(game_from_bytes(&raw).is_err());println!("HORSE_SLIME_PEARL_COHORT_OLD_READER_REFUSED");
 }

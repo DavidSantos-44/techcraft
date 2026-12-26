@@ -187,3 +187,23 @@ fn slime_weighted_admission_real_app_group_no_bias(){
     }
     println!("SLIME_WEIGHTED_REAL_APP_OK actual_group=2 unsupported_no_reroll=1 actual_census=2 ordered_draws=8 no_duplicate=1");
 }
+
+#[cfg(all(test,feature="qa-endermite-ordinary"))]
+#[test]
+fn slime_census_ordinary_endermite_archive_and_name(){
+    use crate::{endermite_ordinary,slime_population::Persistence,item::ItemName};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(73);a.mobs.clear();a.player=Player::new(Vec3::new(8.5,150.,8.5));
+    let cp=ChunkPos::new(0,0);a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,cp,1);
+    let mut first=Mob::new(MobKind::Endermite,a.player.pos+Vec3::new(1.,0.,0.),871);
+    let mut named=Mob::new(MobKind::Endermite,a.player.pos+Vec3::new(2.,0.,0.),873);
+    named.endermite_lifetime.name=ItemName::new("Nome");
+    assert_eq!(first.native_census_persistence(),Persistence::Unknown);assert_eq!(named.native_census_persistence(),Persistence::Unknown);
+    first.mark_ordinary_endermite();named.mark_ordinary_endermite();
+    assert_eq!(first.native_census_persistence(),Persistence::No);assert_eq!(named.native_census_persistence(),Persistence::Yes);
+    a.mobs=vec![first,named];assert_eq!(a.ordinary_monster_counts(),Some(crate::slime_population::Counts{global:1,local:1}));
+    let rows=endermite_ordinary::snapshot(&a.mobs);a.mobs.clear();assert!(endermite_ordinary::restore(Dimension::Overworld,&mut a.mobs,&rows));
+    assert_eq!(a.ordinary_monster_counts(),Some(crate::slime_population::Counts{global:1,local:1}));
+    let mut signed=Mob::new(MobKind::Endermite,a.player.pos,crate::endermite_native::ID);signed.id=crate::endermite_native::ID;signed.mark_ordinary_endermite();
+    assert_eq!(signed.native_census_persistence(),Persistence::Unknown);
+    println!("SLIME_CENSUS_EMD1_COEXISTENCE_OK unnamed_counted=1 named_persistent=1 validated_restore=1 generic_unknown=1 signed_unknown=1");
+}

@@ -43,7 +43,18 @@ impl Session{
         self.sha=crate::updater::sha256_hex(&bytes);Ok(())
     }
 }
+#[cfg(feature="qa-endermite-ordinary")]
+pub(super) fn ordinary_endermite_path(path:&Path)->bool{
+    java_end_runtime::ordinary_path(path)&&path.parent().is_some_and(|d|{
+        d.file_name().and_then(|n|n.to_str()).is_some_and(|n|!n.starts_with("qa-"))
+            &&std::fs::read_dir(d).is_ok_and(|mut rows|rows.all(|r|r.is_ok_and(|e|!e.file_name().to_string_lossy().starts_with("qa-"))))
+    })
+}
 impl App{
+    #[cfg(feature="qa-endermite-ordinary")]
+    pub(super) fn ordinary_endermite_scope(&self)->bool{
+        self.endermite_session.is_none()&&self.current_world.as_ref().is_some_and(|e|ordinary_endermite_path(&e.save_path))
+    }
     pub(super) fn endermite_open_if_room(&self,p:&Path)->Option<Result<(save::SaveGame,Session,Option<Mob>),String>>{
         if p.parent().and_then(|d|d.file_name()).and_then(|d|d.to_str())!=Some(endermite::SLUG){return None;}
         let Some(root)=crate::launch_root::authenticated_endermite_root()else{return Some(Err("EMQ1 requires signed T capability".into()));};
@@ -52,7 +63,16 @@ impl App{
         Some(read(p).and_then(|raw|{let(g,m)=endermite::open(&raw)?;Ok((g,Session{root:root.into(),path:p.into(),sha:crate::updater::sha256_hex(&raw)},m))}))
     }
     pub(super) fn endermite_can_save(&self,new_city:bool)->bool{
-        let Some(s)=self.endermite_session.as_ref()else{return self.mobs.iter().all(|m|m.kind!=MobKind::Endermite)&&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Endermite));};
+        let Some(s)=self.endermite_session.as_ref()else{
+            let empty=self.mobs.iter().all(|m|m.kind!=MobKind::Endermite)&&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Endermite));
+            if empty{return true;}
+            #[cfg(feature="qa-endermite-ordinary")]
+            return !new_city&&self.ordinary_endermite_scope()
+                &&crate::endermite_ordinary::can_snapshot(self.world.dimension,&self.mobs)
+                &&self.inactive.iter().all(|d|crate::endermite_ordinary::can_snapshot(d.world.dimension,&d.mobs));
+            #[cfg(not(feature="qa-endermite-ordinary"))]
+            return false;
+        };
         !new_city&&self.world.dimension==Dimension::Overworld&&self.base_seed==endermite::SEED&&self.world.seed==endermite::SEED
             &&self.current_world.as_ref().is_some_and(|e|e.save_path==s.path&&scoped(&s.root,&s.path))
             &&self.inactive.iter().all(|d|d.mobs.iter().all(|m|m.kind!=MobKind::Endermite))
@@ -112,4 +132,56 @@ pub fn endermite_native_process_probe()->Result<(),String>{
         println!("ENDERMITE_NATIVE_ACTUAL_PROCESS_OK menu3=1 exact2400=1 split_step=1 fractional_save=1 native_reopen=2 expired_no_loot_xp=1 cleanup=1 old_reader_refused=1");
     }
     Ok(())
+}
+
+/// Real disposable ordinary App process. Bodies are supplied by the proof;
+/// the pearl spawn source is a subsequent, independent behavior.
+#[cfg(feature="qa-endermite-ordinary")]
+pub fn endermite_ordinary_process_proof()->Result<(),String>{
+    use crate::{endermite_ordinary as n,endermite_native::Life,item::ItemName};
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    if !marker(&root.join("qa-endermite-ordinary-proof.txt"),b"TECHCRAFT ENDERMITE ORDINARY DISPOSABLE 1
+"){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-endermite-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary endermite carrier",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    assert!(a.ordinary_endermite_scope());a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.mobs.clear();
+    let feet=a.player.pos;
+    // Both are placed in resident chunks near the actual player; no claim
+    // of natural habitat or pearl chance from these injected bodies.
+    let mut transient=Mob::new(MobKind::Endermite,feet+Vec3::new(3.,0.,0.),555);
+    let mut named=Mob::new(MobKind::Endermite,feet+Vec3::new(-3.,0.,0.),557);
+    a.world.ensure_chunk(ChunkPos::from_world(transient.pos.block_pos().x,transient.pos.block_pos().z));
+    a.world.ensure_chunk(ChunkPos::from_world(named.pos.block_pos().x,named.pos.block_pos().z));
+    transient.endermite_lifetime=Life{ticks:2398,phase:0.02,name:None};
+    named.endermite_lifetime=Life{ticks:2398,phase:0.011,name:ItemName::new("Guardiao")};
+    let transient_id=transient.id;let named_id=named.id;a.mobs.extend([transient,named]);
+    let initial=n::snapshot(&a.mobs);assert_eq!(initial.len(),2);assert!(a.save_game(),"{}",a.error_message);
+    let witness=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(crate::save::save_version_of(&witness),Some(u32::from_le_bytes(*b"EMD1")));
+    let open=||->Result<Box<App>,String>{
+        let mut b=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-endermite-audio.cfg"))));
+        b.current_world=Some(entry.clone());b.load_save_from(&entry.save_path)?;b.eco=None;b.eco_texto=None;b.screen=ShellScreen::Playing;Ok(b)
+    };
+    drop(a);let mut a=open()?;assert_eq!(n::snapshot(&a.mobs),initial);
+    let mut vertices=Vec::new();a.mob_vertices(&mut vertices,a.mobs.iter().find(|m|m.id==named_id).unwrap());
+    assert!(!vertices.is_empty()&&vertices.iter().all(|v|v.tile==u32::from(crate::texture::TILE_OBSIDIAN)));
+    a.update(0.03);
+    assert_eq!(a.mobs.iter().find(|m|m.id==transient_id).unwrap().endermite_lifetime.ticks,2399);
+    a.update(0.05);assert!(a.mobs.iter().all(|m|m.id!=transient_id));
+    let survivor=a.mobs.iter().find(|m|m.id==named_id).unwrap();assert_eq!(survivor.endermite_lifetime,named.endermite_lifetime);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Endermite).count(),1);
+    assert_eq!(a.mobs.iter().find(|m|m.id==named_id).unwrap().endermite_lifetime,named.endermite_lifetime);
+    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    assert!(a.mobs.iter().all(|m|m.id!=named_id));assert!(a.inactive.iter().any(|d|d.mobs.iter().any(|m|m.id==named_id)));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.world.dimension,Dimension::Infernal);assert!(a.inactive.iter().any(|d|d.mobs.iter().any(|m|m.id==named_id&&m.endermite_lifetime==named.endermite_lifetime)));
+    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Endermite).count(),1);
+    a.mobs.retain(|m|m.kind!=MobKind::Endermite);assert!(a.save_game(),"{}",a.error_message);
+    let after=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_ne!(save::save_version_of(&after),Some(u32::from_le_bytes(*b"EMD1")));
+    if let Some(path)=std::env::var_os("TECHCRAFT_ENDERMITE_NATIVE_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
+    println!("ENDERMITE_ORDINARY_ACTUAL_OK ordinary=1 bodies=2 fallback_vertices={} fractional=1 expired=1 named=1 cold_reopens=3 dimension=1 zero_legacy=1 no_spawn_claim=1",vertices.len());Ok(())
 }
