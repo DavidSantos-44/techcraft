@@ -9,6 +9,7 @@ use crate::{damage_window::DamageWindow,pearl_kinematics::{Flight,Impact,Cooldow
 pub(super) struct Runtime{
     clock:Clock,cooldown:Cooldown,damage:DamageWindow,previous:Vec<(u64,Vec3d)>,
     #[cfg(feature="qa-pearl-stream-tickets")] pending_tickets:Vec<ChunkPos>,
+    #[cfg(feature="qa-pearl-end-transit-native")] pending_end:Vec<(Dimension,Row)>,
 }
 impl Runtime{
     pub(super) fn reset_view(&mut self){self.previous.clear();#[cfg(feature="qa-pearl-stream-tickets")] self.pending_tickets.clear();}
@@ -45,10 +46,17 @@ impl App{
         if self.survival.is_dead()||self.player.seated||!self.native_pearl.cooldown.ready()
             ||!self.held_stack().is_some_and(|s|s.item==ITEM_ENDER_PEARL&&s.count>0){return true;}
         let mut candidate=old.cloned().unwrap_or(Snapshot{flights:Collection::default(),clock:self.native_pearl.clock});
-        let Some(id)=candidate.flights.highwater().checked_add(1)else{return true;};
+        #[cfg(feature="qa-pearl-end-transit-native")]
+        let high=candidate.flights.highwater().max(self.inactive.iter().filter_map(|d|d.world.native_pearl_archive().map(|s|s.flights.highwater())).max().unwrap_or(0));
+        #[cfg(not(feature="qa-pearl-end-transit-native"))]
+        let high=candidate.flights.highwater();
+        let Some(id)=high.checked_add(1)else{return true;};
         let seed=key(self.base_seed,self.world.dimension,id);
         let samples=std::array::from_fn(|i|(mix(seed.wrapping_add(i as u64))>>11)as f64/(1u64<<53)as f64);
         let Some(f)=Flight::launch(v64(self.player.eye()),v64(self.player.look_dir()),samples,v64(self.player.vel*0.05),self.player.on_ground)else{return true;};
+        #[cfg(feature="qa-pearl-end-transit-native")]
+        if !candidate.flights.insert_global(self.world.dimension,Row{id,flight:f},high){return true;}
+        #[cfg(not(feature="qa-pearl-end-transit-native"))]
         if !candidate.flights.insert(self.world.dimension,Row{id,flight:f}){return true;}
         if !self.survival.mode.is_creative()&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){return true;}
         assert!(self.world.set_native_pearl_archive(Some(candidate)));
@@ -87,6 +95,36 @@ impl App{
         // At most one current and one blocked chunk per live row.
         assert!(self.streamer.set_collision_tickets(rows));
     }
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    fn process_end_transit(&mut self,state:&mut Snapshot){
+        let dim=self.world.dimension;
+        let pending=std::mem::take(&mut self.native_pearl.pending_end);
+        for(from,row)in pending{
+            if from!=dim{self.native_pearl.pending_end.push((from,row));continue;}
+            if dim==Dimension::Final||self.survival.is_dead()||
+                !state.flights.rows().contains(&row)||!state.flights.global_ids().contains(&row.id){continue;}
+            // Source End→Overworld requires seenCredits for a player
+            // owner; current game has no persistent credit witness, so
+            // do not invent the reverse transition.
+            let d=self.inactive_mut(Dimension::Final);
+            if d.endgame.projectiles.iter().any(|p|matches!(p.kind,ProjectileKind::Pearl)){continue;}
+            let mut dest=d.world.native_pearl_archive().cloned().unwrap_or(Snapshot{flights:Collection::default(),clock:Clock::default()});
+            if dest.flights.rows().len()>=crate::pearl_ordinary_core::MAX_LIVE{continue;}
+            // Reference non-player End arrival is one block above the
+            // player-adjusted arrival. Use the approved engine mapping,
+            // generate the true destination chunk (Java sync or fallback).
+            let landing=FINAL_ARRIVAL+Vec3::new(0.,1.,0.);
+            let p=landing.block_pos();d.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));
+            if !d.world.is_resident(p)||d.world.get_block(p)!=crate::block::AIR||
+                d.world.get_block(p+IVec3::new(0,-2,0))!=crate::block::OBSIDIAN{continue;}
+            if state.flights.transfer_to_end(dim,row,&mut dest.flights,v64(landing)){
+                assert!(d.world.set_native_pearl_archive(Some(dest)));
+                self.native_pearl.previous.retain(|(id,_)|*id!=row.id);
+            }
+            // The inactive destination is dormant until actually entered;
+            // no fabricated remote simulation ticket or global cold owner.
+        }
+    }
     pub(super) fn ordinary_pearl_tick(&mut self,dt:f32){
         if self.screen!=ShellScreen::Playing{return;}
         let Some(mut state)=self.world.take_native_pearl_archive()else{
@@ -100,6 +138,7 @@ impl App{
         let steps=state.clock.due(dt);self.native_pearl.clock=state.clock;
         for _ in 0..steps{
             self.native_pearl.cooldown.tick();self.native_pearl.damage.tick();
+            #[cfg(feature="qa-pearl-end-transit-native")] self.process_end_transit(&mut state);
             if !state.flights.rows().is_empty(){
                 self.native_pearl.previous.clear();
                 #[cfg(feature="qa-pearl-stream-tickets")] self.native_pearl.pending_tickets.clear();
@@ -109,6 +148,12 @@ impl App{
                     if self.survival.is_dead(){break;}
                     match n{
                         Notice::Terminal(r)=>self.ordinary_pearl_impact(r),
+                        #[cfg(feature="qa-pearl-end-transit-native")]
+                        Notice::EndContact(row)=>{
+                            let dim=self.world.dimension;
+                            self.native_pearl.pending_end.retain(|(d,r)|*d!=dim||r.id!=row.id);
+                            self.native_pearl.pending_end.push((dim,row));
+                        }
                         Notice::Gateway(token)=>{
                             // Move flight, not player; cooldown owner is
                             // existing gateway carrier. Missing destination
@@ -214,6 +259,9 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
     let snapshot=a.world.native_pearl_archive().unwrap().clone();
     assert!(a.save_game(),"{}",a.error_message);
     let witness=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    assert_eq!(crate::save::save_version_of(&witness),Some(u32::from_le_bytes(*b"PXT1")));
+    #[cfg(not(feature="qa-pearl-end-transit-native"))]
     assert_eq!(crate::save::save_version_of(&witness),Some(u32::from_le_bytes(*b"PON1")));
     let open=||->Result<Box<App>,String>{
         let mut b=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-pearl-audio.cfg"))));
@@ -353,7 +401,48 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
         assert_eq!(a.survival.health,5.); // creative fall damage suppressed
         let arrived=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,arrived);
         println!("PEARL_GATEWAY_REAL_APP_OK fallback_gateway=1 pearl_only=1 cooldown40=1 cold_reopen=1 actual_floor=1 terminal_once=1");
+        #[cfg(feature="qa-pearl-end-transit-native")]
+        {
+            a.ordinary_pearl_owner_dead();a.swap_to_dimension(Dimension::Overworld);a.mobs.clear();
+            let portal=IVec3::new(5,250,5);
+            for x in 2..10{for z in 3..8{for y in 249..255{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}}}
+            a.world.set_block_quiet(portal,crate::block::FINAL_PORTAL);
+            let eye_gap=a.player.eye().y-a.player.pos.y;
+            a.player=Player::new(Vec3::new(3.8,250.50-eye_gap,5.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;
+            a.player.on_ground=true;a.reset_streaming_around_player();let owner=a.player.pos;
+            a.survival.inventory.slots[a.survival.inventory.selected]=Some(ItemStack::new(&a.items,ITEM_ENDER_PEARL,3));
+            a.use_right(true);
+            let id=a.world.native_pearl_archive().unwrap().flights.rows()[0].id;
+            a.tick_projectiles(0.05,false);assert_eq!(a.player.pos,owner);
+            let contact=a.world.native_pearl_archive().unwrap().flights.rows()[0];
+            assert!(crate::pearl_kinematics::end_portal_contact(&a.world,contact.flight));
+            assert!(a.native_pearl.pending_end.is_empty()); // not a swept portal hit
+            a.tick_projectiles(0.05,false);assert_eq!(a.player.pos,owner);
+            let after=a.world.native_pearl_archive().unwrap().flights.rows()[0];
+            assert_eq!(a.native_pearl.pending_end,&[(Dimension::Overworld,after)]);
+            a.tick_projectiles(0.05,false);
+            assert_eq!(a.player.pos,owner);assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+            let dest=a.inactive.iter().find(|d|d.dimension==Dimension::Final).unwrap();
+            let row=dest.world.native_pearl_archive().unwrap().flights.rows().iter().find(|r|r.id==id).copied().expect("real End flight destination");
+            assert_eq!(row.flight.motion,after.flight.motion);assert_eq!(v32(row.flight.position),FINAL_ARRIVAL+Vec3::new(0.,1.,0.));
+            assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+            assert_eq!(a.player.pos,owner);assert_eq!(a.world.dimension,Dimension::Overworld);
+            assert!(a.native_pearl.pending_end.is_empty());a.tick_projectiles(0.05,false);
+            assert_eq!(a.inactive.iter().find(|d|d.dimension==Dimension::Final).unwrap().world.native_pearl_archive().unwrap().flights.rows(),&[row]);
+            a.travel_through_final_portal();assert_eq!(a.world.dimension,Dimension::Final);
+            let at=v32(row.flight.position).block_pos()+IVec3::new(1,0,0);
+            a.world.set_block_quiet(at,STONE);
+            let previous_health=a.survival.health;a.tick_projectiles(0.05,false);
+            assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+            assert_eq!(a.player.pos,v32(row.flight.position));assert_eq!(a.survival.health,previous_health);
+            let arrived=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,arrived);
+            println!("PEARL_END_TRANSIT_APP_OK pre_move_contact=1 next_tick=1 same_id=1 motion=1 inactive_dormant=1 cold_reopen=1 owner_enters=1 terminal_once=1");
+        }
+
     }
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    if let Some(path)=std::env::var_os("TECHCRAFT_PEARL_TRANSIT_WITNESS"){std::fs::write(path,&witness).map_err(|e|e.to_string())?;}
+    #[cfg(not(feature="qa-pearl-end-transit-native"))]
     if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_PEARL_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
     println!("PEARL_ORDINARY_APP_OK ordinary=1 debit=1 cooldown20=1 split=1 sprite=12 interpolation=1 cold_reopens=2 terminal=1 fall_raw5=1 endermite_preteleport=1 persisted=1 no_replay=1 creative=1 death_discard=1 watermark=2");
     Ok(())

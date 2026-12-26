@@ -178,6 +178,7 @@ pub(crate) fn raycast_pearl_kinematics_block(world: &World, origin: Vec3, dir: V
         if !world.is_resident(cell) || id==crate::block::END_GATEWAY {
             return Some(entry);
         }
+        #[cfg(feature="qa-pearl-end-transit-native")] if id==crate::block::FINAL_PORTAL{return None;}
         world.collision_boxes(cell).into_iter()
             .filter_map(|shape|crate::endgame::ray_hit_aabb(shape,origin,dir,max_dist))
             .filter(|distance| *distance>=entry-1e-5&&*distance<=exit+1e-5)

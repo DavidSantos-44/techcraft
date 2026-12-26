@@ -20,10 +20,11 @@ pub struct GatewayToken{row:Row,pub block:IVec3}
 pub struct HangingToken{row:Row,pub target:HangingTarget}
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub enum Notice{Terminal(ImpactReceipt),Gateway(GatewayToken),Hanging(HangingToken),Discarded(u64),
+    #[cfg(feature="qa-pearl-end-transit-native")] EndContact(Row),
     #[cfg(feature="qa-pearl-stream-tickets")] Pending(IVec3),
 }
 #[derive(Default,Clone,Debug,PartialEq)]
-pub struct Collection{rows:Vec<Row>,highwater:u64}
+pub struct Collection{rows:Vec<Row>,highwater:u64,#[cfg(feature="qa-pearl-end-transit-native")] global:Vec<u64>}
 fn valid(dim:Dimension,row:Row)->bool{
     let f=row.flight;let l=f64::from(dim.coord_limit());
     row.id!=0&&Flight::new(f.position,f.motion).is_some()&&f.position[0].abs()<=l&&f.position[2].abs()<=l
@@ -32,13 +33,13 @@ fn valid(dim:Dimension,row:Row)->bool{
 impl Collection{
     pub fn rows(&self)->&[Row]{&self.rows}
     pub fn highwater(&self)->u64{self.highwater}
-    pub fn discard_all(&mut self){self.rows.clear();}
+    pub fn discard_all(&mut self){self.rows.clear();#[cfg(feature="qa-pearl-end-transit-native")] self.global.clear();}
     fn valid_rows(dim:Dimension,highwater:u64,rows:&[Row])->bool{
         rows.len()<=MAX_LIVE&&rows.iter().all(|r|valid(dim,*r)&&r.id<=highwater)
             &&rows.windows(2).all(|w|w[0].id<w[1].id)
     }
     pub fn restore(dim:Dimension,highwater:u64,rows:&[Row])->Option<Self>{
-        Self::valid_rows(dim,highwater,rows).then(||Self{rows:rows.to_vec(),highwater})
+        Self::valid_rows(dim,highwater,rows).then(||Self{rows:rows.to_vec(),highwater,#[cfg(feature="qa-pearl-end-transit-native")] global:Vec::new()})
     }
     /// Caller owns the inventory transaction. A monotonic identity
     /// watermark survives snapshots even after the row is consumed; a
@@ -47,15 +48,49 @@ impl Collection{
         if self.rows.len()>=MAX_LIVE||!valid(dim,row)||row.id<=self.highwater{return false;}
         self.highwater=row.id;self.rows.push(row);true
     }
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    pub(crate) fn global_ids(&self)->&[u64]{&self.global}
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    pub(crate) fn restore_global_ids(&mut self,ids:&[u64])->bool{
+        if ids.len()>self.rows.len()||!ids.windows(2).all(|w|w[0]<w[1])||
+            ids.iter().any(|id|self.rows.binary_search_by_key(id,|r|r.id).is_err()){return false;}
+        self.global=ids.to_vec();true
+    }
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    pub(crate) fn insert_global(&mut self,dim:Dimension,row:Row,world_max:u64)->bool{
+        if row.id<=world_max||!self.insert(dim,row){return false;}
+        self.global.push(row.id);true
+    }
+    /// A transfer preserves the exact world-global identity and motion.
+    /// Allocate at throw time above all dimension watermarks. Older PON1
+    /// rows lack that proof and are deliberately never transferred.
+    #[cfg(feature="qa-pearl-end-transit-native")]
+    pub(crate) fn transfer_to_end(&mut self,from:Dimension,expected:Row,dest:&mut Collection,arrival:Vec3d)->bool{
+        if from==Dimension::Final||self.global.binary_search(&expected.id).is_err()
+            ||dest.rows.len()>=MAX_LIVE||dest.rows.iter().any(|r|r.id==expected.id){return false;}
+        let Some(i)=self.rows.iter().position(|r|*r==expected)else{return false;};
+        let Some(flight)=Flight::new(arrival,expected.flight.motion)else{return false;};
+        let row=Row{id:expected.id,flight};if !valid(Dimension::Final,row){return false;}
+        self.rows.remove(i);self.global.retain(|id|*id!=row.id);
+        dest.highwater=dest.highwater.max(row.id);
+        let i=dest.rows.partition_point(|r|r.id<row.id);dest.rows.insert(i,row);
+        let i=dest.global.partition_point(|id|*id<row.id);dest.global.insert(i,row.id);
+        true
+    }
+
     /// Advance exactly one game tick in the dimension where the flights
     /// reside. Missing terrain never produces an impact. A confirmed
     /// block/mob collision removes its row before publishing its receipt,
     /// whereas special contacts retain ownership until explicitly resolved.
     pub fn step(&mut self,world:&World,mobs:&[Mob],owner_alive:bool,vanish_on_death:bool,out:&mut Vec<Notice>){
+        #[cfg(feature="qa-pearl-end-transit-native")] let global=&self.global;
         self.rows.retain_mut(|row|{
             if !owner_alive&&vanish_on_death{out.push(Notice::Discarded(row.id));return false;}
             match pearl_kinematics::resident_contact(world,row.flight,mobs){
-                SegmentContact::Clear(next)=>{let changed=Row{id:row.id,flight:next};if !valid(world.dimension,changed){out.push(Notice::Discarded(row.id));false}else{*row=changed;true}},
+                SegmentContact::Clear(next)=>{let changed=Row{id:row.id,flight:next};if !valid(world.dimension,changed){out.push(Notice::Discarded(row.id));false}else{
+                    #[cfg(feature="qa-pearl-end-transit-native")]
+                    if world.dimension!=Dimension::Final&&global.binary_search(&row.id).is_ok()&&pearl_kinematics::end_portal_contact(world,row.flight){out.push(Notice::EndContact(changed));}
+                    *row=changed;true}},
                 SegmentContact::Pending(_at)=>{
                     #[cfg(feature="qa-pearl-stream-tickets")] out.push(Notice::Pending(_at));
                     true
@@ -67,6 +102,7 @@ impl Collection{
                 SegmentContact::Invalid=>{out.push(Notice::Discarded(row.id));false},
             }
         });
+        #[cfg(feature="qa-pearl-end-transit-native")] self.global.retain(|id|self.rows.binary_search_by_key(id,|r|r.id).is_ok());
     }
     /// A valid gate moves the pearl itself, never the player and never
     /// consumes an endermite draw. Destination and cooldown come from the
@@ -91,6 +127,7 @@ impl Collection{
         if !confirmed{return None;}
         let i=self.rows.iter().position(|r|*r==token.row)?;
         let row=self.rows.remove(i);
+        #[cfg(feature="qa-pearl-end-transit-native")] self.global.retain(|id|*id!=row.id);
         Some(ImpactReceipt{id:row.id,kind:TerminalKind::Hanging(token.target),before:row.flight})
     }
 }
