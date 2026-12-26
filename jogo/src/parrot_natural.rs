@@ -135,7 +135,10 @@ fn parrot_natural_shared_real_census_and_generated_group(){
     let(x,z)=cp.origin();let mut w=World::new(seed);
     let mut s=ChunkStreamer::new(crate::streaming::StreamConfig{radius:3,unload_margin:0,load_budget:2});
     s.prime(&mut w,cp,3);
-    let py=w.surface_height(x+8,z+8)+1;let player=Vec3::new(x as f32+8.5,py as f32,z as f32+8.5);
+    // The generated Jungle target itself must be outside the player's
+    // 24-block exclusion radius. The first Jungle found may border an
+    // entirely different biome; stand in its actual neighbouring chunk.
+    let py=w.surface_height(x+40,z+8)+1;let player=Vec3::new(x as f32+40.5,py as f32,z as f32+8.5);
     let shared=IVec3::new(x+512,py,z+512);let eligible=pop::engine_eligible(&w,&s,player).unwrap();
     assert_eq!(eligible.count(),49);assert_eq!(pop::scaled_cap(LIMIT,49),Some(1));
     let mut mobs=vec![Mob::new(MobKind::Cow,player+Vec3::new(2.,0.,0.),455)];
@@ -147,12 +150,20 @@ fn parrot_natural_shared_real_census_and_generated_group(){
     let horse=HorseRecord{id:1,pos:player,yaw:0.,temper:0,tamed:false,saddled:false,health:12.,armor:None};
     assert_eq!(actual_census(&w,&s,&eligible,&[],&[horse],|_|Persistence::Unknown).unwrap().upper.global,1);
     mobs.clear();let chunks=w.chunk_count();
+    let empty=actual_census(&w,&s,&eligible,&mobs,&[],|_|Persistence::Unknown).unwrap();
+    let mut sampled=0u64;let mut groups=0u64;let mut other=0u64;
+    let mut sites=0u32;
+    for xx in x..x+16{for zz in z..z+16{let at=IVec3::new(xx,w.surface_height(xx,zz)+1,zz);
+        if crate::parrot_contract::spawn_site::natural_site(&w,at,0,|_|true).is_some(){sites+=1;}
+    }}
     let mut found=None;
     for n in 1..=1200u64{
         let t=n*400;
         let r=due_sweep(&w,&s,player,shared,0,t,&mut mobs,&[],&[],|_|Persistence::Unknown).unwrap();
+        sampled+=u64::from(r.sampled);groups+=u64::from(r.groups);other+=u64::from(r.other);
         if r.admitted>0{found=Some((t,r));break;}
     }
+    println!("PARROT_NATURAL_FIXTURE cp={cp:?} sites={sites} upper={} eligible={} sampled={sampled} groups={groups} other={other}",empty.upper.global,eligible.count());
     let (t,r)=found.expect("actual generated Jungle due event");
     assert_eq!(mobs.len(),usize::from(r.admitted));assert!(mobs.iter().all(|m|m.kind==MobKind::Parrot));
     assert!(r.admitted<=4);assert_eq!(w.chunk_count(),chunks);
