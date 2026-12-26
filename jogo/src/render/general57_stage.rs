@@ -135,6 +135,15 @@ pub fn general57_open_proof()->Result<(),String>{
     a.mobs.clear();a.player.on_ground=true;a.keys.insert(KeyCode::KeyW);
     for _ in 0..30{a.update(0.05);if a.world.dimension==Dimension::Overworld{break;}}
     a.keys.remove(&KeyCode::KeyW);assert_eq!(a.world.dimension,Dimension::Overworld);assert_eq!(a.player.pos,SOURCE_STAND);
+    // Real movement opens the dimension-loading screen. In the actual
+    // event loop, input and ordinary projectile ticks only resume after
+    // five drawn loading frames. The R1/R2 headless probe invoked input
+    // while still loading; the native archive correctly remained idle.
+    assert_eq!(a.screen,ShellScreen::Loading);
+    for _ in 0..4{a.shell_after_draw();assert_eq!(a.screen,ShellScreen::Loading);}
+    a.shell_after_draw();assert_eq!(a.screen,ShellScreen::Playing);assert!(a.loading.is_none());
+    assert_eq!(a.player.pos,SOURCE_STAND);
+    println!("G57_REAL_LOADING_OK frames=5 playing=1");
     let hp=a.survival.health;assert_eq!(hp,20.);a.player.on_ground=true;
     assert!(a.ordinary_pearl_scope(),"staged world must use native ordinary input");
     assert_eq!(a.world.get_block(SOURCE_PORTAL),FINAL_PORTAL);
