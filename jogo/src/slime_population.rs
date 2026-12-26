@@ -213,6 +213,7 @@ fn monster_kind(kind:crate::mobs::MobKind)->Option<bool>{
         Pig|Sheep|Villager|Golem|Rabbit|Cow|Chicken|Squid|GlowSquid|MooshroomRed|MooshroomBrown|Wolf|Armadillo|Strider|Cat|
         Camel|Sniffer|Allay|Axolotl|Goat|Turtle|Dolphin|Fox|PolarBear|Panda=>Some(false),
         Creaking=>None,
+        #[cfg(feature="qa-parrot-body")] Parrot=>Some(false), // source creature category, not a monster
         #[cfg(feature="qa-bat-native")] Bat=>Some(false),
         #[cfg(feature="qa-endermite-native")] Endermite=>Some(true),
     }

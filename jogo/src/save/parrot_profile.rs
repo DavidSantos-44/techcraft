@@ -25,7 +25,9 @@ fn collision(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>)->bool{
         ||w.armadillo_records().iter().any(|m|ids.contains(&m.id))||w.witch_records().iter().any(|m|ids.contains(&m.id))
         ||w.slime_records().iter().any(|m|ids.contains(&m.id))||w.husk_records().iter().any(|m|ids.contains(&m.id))
         ||w.cave_spider_records().iter().any(|m|ids.contains(&m.id))||w.stray_records().iter().any(|m|ids.contains(&m.body.id))
-        ||w.horse_records().iter().any(|m|ids.contains(&m.id))||w.cod_records().iter().any(|m|ids.contains(&m.id)){return true;}
+        {return true;}
+    // Horse/fish carriers use separate u32 identity namespaces; do not
+    // reject identical numeric values in the distinct Mob id domain.
     #[cfg(feature="qa-hut-cat-native")]
     if w.hut_cat_records().iter().any(|m|ids.contains(&m.id)){return true;}
     #[cfg(feature="qa-endermite-ordinary")]
