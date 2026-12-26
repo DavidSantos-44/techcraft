@@ -5131,8 +5131,6 @@ fn update_mobs_full_impl(
                 return true;
             }
         }
-        #[cfg(feature="qa-parrot-body")]
-        if mob.kind==MobKind::Parrot{return mob.health>0.;}
         let def = mob.def();
         mob.age += dt;
         mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
@@ -5215,6 +5213,10 @@ fn update_mobs_full_impl(
             return false;
         }
 
+        // Selected parrot avoids generic ground AI, but keeps real effects,
+        // hurt timer and ordinary death receipts above.
+        #[cfg(feature="qa-parrot-body")]
+        if mob.kind==MobKind::Parrot{return true;}
         #[cfg(feature="qa-bat-native")]
         if mob.kind==MobKind::Bat{
             crate::bat_native::step(mob,world,player_pos,player_targetable,dt);

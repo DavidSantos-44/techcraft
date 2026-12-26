@@ -2858,6 +2858,9 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
+    #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<PathBuf>,
+    #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
+    #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3275,6 +3278,9 @@ impl App {
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
+            #[cfg(feature="qa-parrot-native-app")] parrot_room:None,
+            #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap::new(),
+            #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -6880,6 +6886,8 @@ impl App {
                         return;
                     }
                 }
+                #[cfg(feature="qa-parrot-native-app")]
+                if !block_closer && self.use_selected_parrot(index){return;}
                 if !block_closer && self.use_leash_mob(index){return;}
                 if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.use_wolf_qa(index){return;}
@@ -8563,13 +8571,14 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
-            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let before=clock.simulated_ticks();
+            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-parrot-native-app"))] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let advanced=*clock;
+                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-parrot-native-app"))] let advanced=*clock;
                 #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
                 #[cfg(feature="qa-slime-scheduler-native")] self.complete_slime_scheduler_ticks(before,advanced);
                 #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
+                #[cfg(feature="qa-parrot-native-app")] self.complete_parrot_ticks(before,advanced);
             }
         }
     }
@@ -11811,6 +11820,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-parrot-native-app")]
+        if !self.archive_selected_parrots(new_city.is_some()){
+            self.show_error("NÃO DEU PARA SALVAR","Papagaios fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-contact-hostile-archive")]
         if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::contact_hostile_archive_marked)
             &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|player_contact_app::signed_archive_path(&e.save_path))){
@@ -12427,6 +12440,7 @@ impl App {
         let growth_room=general64_stage::prepare_open(path)?;
         #[cfg(feature="qa-general65-stage")]
         let goat_room=general65_stage::prepare_open(path)?;
+        #[cfg(feature="qa-parrot-native-app")] let parrot_room=parrot_app::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12472,6 +12486,9 @@ impl App {
         if growth_room{self.bind_armadillo_growth_room()?;}
         #[cfg(feature="qa-general65-stage")]
         if let Some(seed)=goat_room{self.bind_goat_horn_room(seed)?;}
+        #[cfg(feature="qa-parrot-native-app")]
+        {self.parrot_room=None;self.parrot_flights.clear();self.parrot_click_nonce=0;
+            if parrot_room{self.bind_parrot_room(path)?;}}
         Ok(())
     }
 
@@ -12698,6 +12715,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-parrot-native-app")]
+                if (!loaded.world.parrot_records().is_empty()||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty()))
+                    &&(!parrot_app::signed(path)||profile.is_some()||shulker_session.is_some()||loaded.dimension!=Dimension::Overworld||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty())){
+                    return Err("PRA1 exige bancada assinada de papagaios.".into());
+                }
                 #[cfg(feature="qa-horse-spawn-native")]
                 let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
                 #[cfg(feature="qa-horse-life-native")]
@@ -13041,6 +13063,8 @@ impl App {
                 if !crate::hut_cat_native::restore(&mut self.mobs,&self.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
                 #[cfg(feature="qa-endermite-ordinary")]
                 if !crate::endermite_ordinary::restore(self.world.dimension,&mut self.mobs,&self.world.take_ordinary_endermite_records()){return Err("Endermite com identidade duplicada no save.".into());}
+                #[cfg(feature="qa-parrot-native-app")]
+                if !crate::parrot_archive::restore(self.world.dimension,&mut self.mobs,&self.world.take_parrot_records()){return Err("Papagaio com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -28966,3 +28990,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
 
 #[cfg(feature="qa-parrot-visual")] mod parrot_visual_app;
+
+#[cfg(feature="qa-parrot-native-app")] mod parrot_app;
+#[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};

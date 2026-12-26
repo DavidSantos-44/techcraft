@@ -191,6 +191,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-armadillo-brush-clock-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_brush_clock_process_proof(){eprintln!("ARMADILLO_BRUSH_CLOCK_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-parrot-native-app")]
+    if args.len()==1&&args[0]=="--techcraft-parrot-open-proof"{
+        if let Err(e)=jogo_voxel::render::parrot_open_proof(){eprintln!("PARROT_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-general66-stage")]
     if args.len()==1&&args[0]=="--techcraft-general66-open-proof"{
         if let Err(e)=jogo_voxel::render::general66_open_proof(){eprintln!("GENERAL66_OPEN_REFUSED {e}");std::process::exit(1);}return;
