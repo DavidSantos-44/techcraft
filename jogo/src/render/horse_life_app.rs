@@ -55,8 +55,8 @@ pub fn horse_life_process_proof()->Result<(),String>{
     assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
     a.use_right(true);assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
     assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),2);
-    a.screen=ShellScreen::Paused;a.update(0.1);assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
-    a.screen=ShellScreen::Playing;a.update(0.05);assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
+    a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
+    a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
     let expected=a.horses.native_archive().unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
     assert_eq!(a.horses.native_archive(),Some(expected));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
     if let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS"){std::fs::write(p,witness).map_err(|e|e.to_string())?;}
