@@ -48,6 +48,12 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    // This engine ID is a single block with the short-grass model,
+    // not either half of the Java double-height tall_grass plant.
+    #[cfg(feature="qa-creeper-plant-support")]
+    if crate::vanilla_data::native_plant_mapping_enabled()&&block==crate::block::TALL_GRASS{return Some("short_grass");}
+    #[cfg(feature="qa-creeper-plant-support")]
+    if crate::vanilla_data::native_plant_mapping_enabled()&&block==crate::betula::SAPLING{return Some("birch_sapling");}
     #[cfg(feature="qa-hay-native")]
     if crate::hay_native::axis(block).is_some(){return Some("hay_block");}
     #[cfg(feature="qa-stonecutter-native")]

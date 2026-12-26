@@ -79,10 +79,12 @@ pub fn creeper_mixed_support_farm_process_proof()->Result<(),String>{
     let prior=scope.receivers.clone();let mut window=DamageWindow::default();
     // Unproved falling neighbor invalidates the whole staged transaction.
     let unknown=posts[0]+IVec3::new(0,1,0);
-    a.world.set_block_quiet(unknown,SAND);
+    #[cfg(not(feature="qa-creeper-falling-support"))] let unsupported=SAND;
+    #[cfg(feature="qa-creeper-falling-support")] let unsupported=b::DRAGON_EGG;
+    a.world.set_block_quiet(unknown,unsupported);
     assert!(a.apply_creeper_terminal_inner(931,center,3,11,&mut window,TerrainRule::Change,
         Some((&data,DropRule::Decay(Power::Ordinary))),Some(&mut *scope),true).is_none());
-    assert_eq!(a.world.get_block(unknown),SAND);assert_eq!(a.world.get_block(posts[0]),DIRT);
+    assert_eq!(a.world.get_block(unknown),unsupported);assert_eq!(a.world.get_block(posts[0]),DIRT);
     assert_eq!(a.mobs.iter().map(|m|(m.id,m.health,m.vel)).collect::<Vec<_>>(),before);
     assert_eq!(scope.receivers,prior);assert_eq!(a.survival.health,hp);assert_eq!(window,DamageWindow::default());
     assert!(a.drops.is_empty()&&a.orbs.is_empty());

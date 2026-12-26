@@ -1,0 +1,54 @@
+name: Signed dry falling support delay and cold archive
+on:
+  push:
+    branches: ['dot/qa-creeper-falling-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-creeper-falling-app'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact delayed surviving shape notices and actual cold terminal
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/falling.log"
+          grep -q CREEPER_DRY_FALL_NOTICE_OK "$RUNNER_TEMP/falling.log"
+          grep -q CREEPER_DRY_FALL_DIRECT_OK "$RUNNER_TEMP/falling.log"
+          grep -q CREEPER_DRY_LADDER_SUPPORT_OK "$RUNNER_TEMP/falling.log"
+          cargo test --locked --features "$FEATURES" --lib falling_blocks -- --nocapture
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general59_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general59_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/creeper_falling_terminal_process.py "$exe" | tee "$RUNNER_TEMP/falling-app.log"
+          grep -q CREEPER_DRY_FALL_TERMINAL_APP_OK "$RUNNER_TEMP/falling-app.log"
+          python ../qa-trabalho/integracao/creeper_mixed_support_farm_process.py "$exe" | tee "$RUNNER_TEMP/mixed-app.log"
+          grep -q CREEPER_MIXED_SUPPORT_FARM_APP_OK "$RUNNER_TEMP/mixed-app.log"
+          "$ex" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-stage.log"
+          grep -q GENERAL59_STAGE_OK "$RUNNER_TEMP/g59-stage.log"
+          python ../qa-trabalho/integracao/general59_stage_process.py "$exe" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-app.log"
+          grep -q GENERAL59_OPEN_OK "$RUNNER_TEMP/g59-app.log"

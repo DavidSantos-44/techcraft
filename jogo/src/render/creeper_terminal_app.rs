@@ -11,6 +11,8 @@ pub(super) struct TerminalResult{
     pub farm:Option<crate::creeper_farm_loot::FarmCommitReceipt>,
     #[cfg(feature="qa-creeper-torch-terminal-app")]
     pub support:Option<Vec<crate::creeper_torch_support::Removal>>,
+    #[cfg(feature="qa-creeper-falling-support")]
+    pub falling_scheduled:Vec<IVec3>,
 }
 pub(super) struct TerminalEffects{
     pub rule:TerrainRule,
@@ -69,6 +71,8 @@ impl App{
         let mut farm_stage=match farm.as_deref_mut(){Some(scope)=>Some(scope.prepare(self,power,pos,id,tick)?),None=>None};
         #[cfg(feature="qa-creeper-torch-terminal-app")]
         let mut support_removals=None;
+        #[cfg(feature="qa-creeper-falling-support")]
+        let mut falling_scheduled=Vec::new();
         #[cfg(feature="qa-creeper-torch-terminal-app")]
         if torch_support&&(rule!=TerrainRule::Change||loot.is_none()){return None;}
         let edit=if rule==TerrainRule::Keep{commit::Receipt::default()}else{
@@ -94,7 +98,15 @@ impl App{
                 let result=if let Some(order)=ordered{
                     let prepared=crate::creeper_torch_support::PreparedSupportLoot::prepare(&self.world,&plan,&order,&self.items,catalog,drop_rule,&mut seed)?;
                     support_removals=Some(prepared.removals().to_vec());
-                    prepared.commit(&mut self.world,&self.items,target)?
+                    #[cfg(feature="qa-creeper-falling-support")]
+                    let committed={
+                        falling_scheduled=prepared.falling_notices().iter().map(|(p,_)|*p).collect();
+                        let streamer=&self.streamer;
+                        prepared.commit_with_falling(&mut self.world,&self.items,target,&mut self.falling,|cp|streamer.is_active(cp))?
+                    };
+                    #[cfg(not(feature="qa-creeper-falling-support"))]
+                    let committed=prepared.commit(&mut self.world,&self.items,target)?;
+                    committed
                 }else{Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,&mut seed)?.commit(&mut self.world,target,&self.items)?};
                 #[cfg(not(feature="qa-creeper-torch-terminal-app"))]
                 let result=Prepared::prepare(&self.world,&plan,&self.items,catalog,drop_rule,true,&mut seed)?.commit(&mut self.world,target,&self.items)?;
@@ -128,7 +140,8 @@ impl App{
         });
         Some(TerminalResult{destroyed:edit.destroyed,player:r,blocked,
             #[cfg(feature="qa-creeper-farm-terminal")]farm:farm_receipt,
-            #[cfg(feature="qa-creeper-torch-terminal-app")]support:support_removals})
+            #[cfg(feature="qa-creeper-torch-terminal-app")]support:support_removals,
+            #[cfg(feature="qa-creeper-falling-support")]falling_scheduled})
     }
 }
 

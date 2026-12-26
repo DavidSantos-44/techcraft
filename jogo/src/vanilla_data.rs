@@ -1263,6 +1263,9 @@ impl RecipeBookCategory {
 /// do arquivo é descartado na abertura.
 #[derive(Debug, Default)]
 pub struct VanillaData {
+    /// Explicitly baked for the signed natural-plant support contract.
+    #[cfg(feature="qa-creeper-plant-support")]
+    plant_support_catalog:bool,
     /// De onde veio cada peça (para o log), ex.
     /// "lang: assets; receitas: texturas-minecraft.jar".
     pub source: String,
@@ -1330,6 +1333,8 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    #[cfg(feature="qa-creeper-plant-support")]
+    pub(crate) fn plant_support_catalog(&self)->bool{self.plant_support_catalog}
     /// Resolve icons whose item is absent from the playable registry.
     /// Opt-in startup operation on the same local pack as the UI.
     pub fn bake_advancement_visuals(&mut self,path:&Path){
@@ -1644,6 +1649,10 @@ impl IdResolver {
         }
         #[cfg(feature="qa-hay-native")]
         {by_vanilla_id.insert("hay_block".into(),crate::hay_native::NAME);}
+        #[cfg(feature="qa-creeper-plant-support")]
+        if native_plant_mapping_enabled()&&by_our_name.contains_key("muda de betula"){
+            by_vanilla_id.insert("birch_sapling".into(),"muda de betula");
+        }
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -1654,6 +1663,8 @@ impl IdResolver {
         // Variantes unificadas também contam como membro de tag de
         // bloco (ex.: birch_log na tag logs aponta para o tronco).
         for (id, our_name) in RECIPE_ID_ALIASES {
+            #[cfg(feature="qa-creeper-plant-support")]
+            if native_plant_mapping_enabled()&&*id=="birch_sapling"{continue;}
             if let Some(item) = by_our_name.get(our_name) {
                 if let Some(block) = registry.get(*item).and_then(|d| d.places) {
                     let entry = blocks_by_vanilla_id.entry((*id).to_string()).or_default();
@@ -3274,6 +3285,22 @@ pub fn parse_env_value(value: Option<&str>) -> EnvChoice {
 /// Carrega e bakeia de uma fonte só. `Err` = fonte ilegível ou sem
 /// nenhuma peça (lang/receitas); peça quebrada vira aviso e o resto
 /// aproveita.
+#[cfg(feature="qa-creeper-plant-support")]
+thread_local!{static NATIVE_PLANT_MAPPING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[cfg(feature="qa-creeper-plant-support")]
+pub(crate) fn native_plant_mapping_enabled()->bool{NATIVE_PLANT_MAPPING.with(|c|c.get())}
+#[cfg(feature="qa-creeper-plant-support")]
+fn with_native_plant_mapping<R>(f:impl FnOnce()->R)->R{
+    struct Reset(bool);
+    impl Drop for Reset{fn drop(&mut self){NATIVE_PLANT_MAPPING.with(|c|c.set(self.0));}}
+    let previous=NATIVE_PLANT_MAPPING.with(|c|c.replace(true));let _reset=Reset(previous);f()
+}
+#[cfg(feature="qa-creeper-plant-support")]
+pub(crate) fn load_native_plant_support_from_path(path:&Path)->Result<VanillaData,String>{
+    with_native_plant_mapping(||load_from_path(path))
+}
+#[cfg(all(test,feature="qa-creeper-plant-support"))]
+pub(crate) fn test_native_plant_mapping<R>(f:impl FnOnce()->R)->R{with_native_plant_mapping(f)}
 pub fn load_from_path(path: &Path) -> Result<VanillaData, String> {
     load_from_paths(&[path.to_path_buf()])
         .ok_or_else(|| format!("nenhum dado vanilla aproveitável em {}", path.display()))
@@ -3384,7 +3411,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     {
         return None;
     }
-    let mut data = VanillaData { warnings, ..VanillaData::default() };
+    let mut data = VanillaData { warnings,
+        #[cfg(feature="qa-creeper-plant-support")] plant_support_catalog:native_plant_mapping_enabled(),
+        ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
     let mut jukebox_source=None;
     if let Some((label,catalog))=jukebox_songs{
@@ -4554,25 +4583,46 @@ pub(crate) fn read_local_creeper_farm_loot(path:&Path)->Result<Vec<(String,Vec<u
 /// Verify only the three local block-loot definitions used by the G59
 /// standing-torch room. No archive bytes or original assets are shipped.
 #[cfg(feature="qa-general59-stage")]
-pub(crate) fn verify_local_creeper_torch_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,false)}
-#[cfg(feature="qa-general60-stage")]
-pub(crate) fn verify_local_creeper_ladder_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,true)}
+const SOURCE_SUPPORT_BASE:[(&str,&str);4]=[
+    ("data/minecraft/loot_table/blocks/stone.json","9c5016ad4884ab738d790c20d4764493cf272b49f674624110506a9e036f5a9a"),
+    ("data/minecraft/loot_table/blocks/dirt.json","9222e5df0ffbb258af7ad3c42a563b432d46bdaf398bf505eccd1df89db24d25"),
+    ("data/minecraft/loot_table/blocks/torch.json","b555e6fd2f017e387715ead9c265fa2eca80a2c95b8ca39a60b7a362fceaf787"),
+    ("data/minecraft/loot_table/blocks/ladder.json","4dd73d3c1ed211e08189ce8c69b116c797a4b49758f2c1ab809cdbb347089448"),
+];
 #[cfg(feature="qa-general59-stage")]
-fn verify_local_support_loot(path:&Path,ladder:bool)->Result<(),String>{
+pub(crate) fn verify_local_creeper_torch_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,&SOURCE_SUPPORT_BASE[..3])}
+#[cfg(feature="qa-general60-stage")]
+pub(crate) fn verify_local_creeper_ladder_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,&SOURCE_SUPPORT_BASE)}
+#[cfg(feature="qa-general61-stage")]
+pub(crate) fn verify_local_creeper_plant_loot(path:&Path)->Result<(),String>{
+    const EXPECTED:[(&str,&str);7]=[
+        SOURCE_SUPPORT_BASE[0],SOURCE_SUPPORT_BASE[1],
+        ("data/minecraft/loot_table/blocks/poppy.json","e761f16795a5de8d57bf14714ee46cfbb27034479a9756ac24d9b04ee2781607"),
+        ("data/minecraft/loot_table/blocks/dandelion.json","a931c6ea6f41eb37d705672d4f5f9411df42095513c85440b7ced3d2f178817b"),
+        ("data/minecraft/loot_table/blocks/oak_sapling.json","7330c98ab549e9f9734456d51ed3a46a3b7b8d521bd2e9d00ae5e99d4033cc4a"),
+        ("data/minecraft/loot_table/blocks/birch_sapling.json","5b869a98f6c197f14732f7efaa2b4bc9a64cfabbcb4c8eed4c5cb64c556f17ba"),
+        ("data/minecraft/loot_table/blocks/short_grass.json","42fb3dc22af8f27da0465428ea966a2b2a385e98247b08e955ad0f56f2cb3ec4"),
+    ];verify_local_support_loot(path,&EXPECTED)
+}
+#[cfg(feature="qa-general61-stage")]
+pub(crate) fn verify_local_creeper_falling_loot(path:&Path)->Result<(),String>{
     const EXPECTED:[(&str,&str);4]=[
-        ("data/minecraft/loot_table/blocks/stone.json","9c5016ad4884ab738d790c20d4764493cf272b49f674624110506a9e036f5a9a"),
-        ("data/minecraft/loot_table/blocks/dirt.json","9222e5df0ffbb258af7ad3c42a563b432d46bdaf398bf505eccd1df89db24d25"),
-        ("data/minecraft/loot_table/blocks/torch.json","b555e6fd2f017e387715ead9c265fa2eca80a2c95b8ca39a60b7a362fceaf787"),
-        ("data/minecraft/loot_table/blocks/ladder.json","4dd73d3c1ed211e08189ce8c69b116c797a4b49758f2c1ab809cdbb347089448"),
-    ];
+        SOURCE_SUPPORT_BASE[0],SOURCE_SUPPORT_BASE[1],
+        ("data/minecraft/loot_table/blocks/sand.json","026727d1082c199b7194210807b7542b9d530525abed18a8c7a55ae454323c95"),
+        ("data/minecraft/loot_table/blocks/gravel.json","29b2fa24d35d5d3753a4231baff12eb3fe25be2c53b804ae94661a4dd2abcb19"),
+    ];verify_local_support_loot(path,&EXPECTED)
+}
+#[cfg(feature="qa-general59-stage")]
+fn verify_local_support_loot(path:&Path,expected:&[(&str,&str)])->Result<(),String>{
+    if expected.is_empty()||expected.len()>16{return Err("invalid catalog selection".into());}
     if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("explicit local Java JAR required".into());}
     let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
     #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("local archive reparse point".into());}}
     if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>512*1024*1024{return Err("invalid local archive".into());}
     let(mut file,entries)=zip_index(path)?;
-    let mut version=None;let mut seen=[false;4];
+    let mut version=None;let mut seen=vec![false;expected.len()];
     for(name,e)in entries{
-        let index=EXPECTED.iter().take(if ladder{4}else{3}).position(|(key,_)|*key==name);
+        let index=expected.iter().position(|(key,_)|*key==name);
         if name!="version.json"&&index.is_none(){continue;}
         if e.compressed_size>16*1024||e.uncompressed_size>16*1024{return Err("oversize local metadata".into());}
         let header=read_exact_at(&mut file,e.local_offset,30)?;
@@ -4584,12 +4634,12 @@ fn verify_local_support_loot(path:&Path,ladder:bool)->Result<(),String>{
         if name=="version.json"{if version.replace(bytes).is_some(){return Err("duplicate version".into());}}
         else{
             let i=index.unwrap();
-            if seen[i]||crate::updater::sha256_hex(&bytes)!=EXPECTED[i].1{return Err("local block loot mismatch".into());}
+            if seen[i]||crate::updater::sha256_hex(&bytes)!=expected[i].1{return Err("local block loot mismatch".into());}
             seen[i]=true;
         }
     }
     let version=parse_json(&version.ok_or("local version absent")?)?;
     if version.as_obj().is_none_or(|m|m.iter().filter(|(k,_)|k=="id").count()!=1)
-        ||version.get("id").and_then(Json::as_str)!=Some("1.21.1")||!seen.into_iter().take(if ladder{4}else{3}).all(|v|v){return Err("Java 1.21.1 exact block loot required".into());}
+        ||version.get("id").and_then(Json::as_str)!=Some("1.21.1")||!seen.into_iter().all(|v|v){return Err("Java 1.21.1 exact block loot required".into());}
     Ok(())
 }

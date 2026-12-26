@@ -1,0 +1,31 @@
+TECHCRAFT - GERAL 61 - CENAS DESCARTAVEIS
+Extraia em uma pasta nova; nao copie sobre mundos pessoais.
+Mantenha seu textures.zip local ao lado do TechCraft.exe, se usava.
+O atualizador permanece desligado. Nenhum arquivo do Minecraft foi incluido.
+As duas cenas precisam do Minecraft Java 1.21.1 original local
+para o catalogo de loot. Abra Jogar-Geral.cmd.
+Nao repita testes das Gerais anteriores.
+
+1. Creeper - flores e mudas
+   - Provoque a explosao junto as flores, grama e mudas.
+     Use o isqueiro no slot 2 e o escudo no slot 1, se quiser.
+   - Plantas sem o bloco de terra de apoio nao devem ficar flutuando.
+     Flores e mudas que perdem apoio devem virar seus itens corretos;
+     as atingidas diretamente podem ser destruidas sem drop.
+     Grama curta pode deixar sementes, sem garantia.
+   - Confira tambem muda de betula distinta de carvalho e o terreno
+     e itens apos salvar e reabrir.
+
+2. Creeper - areia e cascalho
+   - Observe os graos em cima dos blocos de terra elevados.
+     Provoque a explosao perto deles; os graos cujo apoio foi destruido,
+     mas que nao foram atingidos diretamente, devem cair depois da
+     pequena espera, em vez de virar item imediatamente.
+   - Pode salvar enquanto ainda estao caindo. Ao reabrir, os graos
+     devem continuar a queda e pousar uma unica vez, sem duplicar
+     blocos ou itens. O que foi destruido diretamente pode deixar drop.
+   - A cena possui piso de seguranca abaixo. Para repetir, extraia
+     outra copia do ZIP.
+
+Apenas as duas cenas acima sao novas. A simulacao das cenas assinadas
+nao altera o comportamento comum dos seus mundos pessoais.

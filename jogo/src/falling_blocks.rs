@@ -339,6 +339,11 @@ pub struct FallingRuntime {
     retries: HashSet<IVec3>,
 }
 
+/// A preflighted batch for one signed terrain transaction. Existing
+/// due times are not restarted when the same cell is notified twice.
+/// Publication cannot discover new work or exhaust the pending limit.
+#[cfg(feature="qa-creeper-falling-support")]
+pub(crate) struct SignedSupportNotices {tick:u64,due:u64,new:Vec<IVec3>}
 impl FallingRuntime {
     pub fn restore(records: &[FallRecord]) -> Option<Self> {
         Some(Self {core:FallingBlocks::restore_records(records)?,..Self::default()})
@@ -363,6 +368,33 @@ impl FallingRuntime {
     pub fn loaded(&mut self,world:&World,cp:ChunkPos) {self.core.notify_chunk_loaded(world,cp);}
     pub fn unloaded(&mut self,cp:ChunkPos) {self.core.notify_chunk_unloaded(cp);}
 
+    #[cfg(feature="qa-creeper-falling-support")]
+    pub(crate) fn prepare_signed_support(&self,world:&World,rows:&[(IVec3,BlockId)],is_active:impl Fn(ChunkPos)->bool)->Option<SignedSupportNotices>{
+        let tick=self.core.tick;
+        if rows.is_empty(){return Some(SignedSupportNotices{tick,due:tick,new:Vec::new()});}
+        if !self.retry.is_empty()||rows.len()>self.core.limits.0{return None;}
+        let mut seen=HashSet::new();let mut new=Vec::new();
+        for &(pos,id) in rows{
+            let cp=ChunkPos::from_world(pos.x,pos.z);
+            if !seen.insert(pos)||!matches!(id,SAND|GRAVEL)||!world.is_resident(pos)||world.get_block(pos)!=id
+                ||!is_active(cp)||self.core.suspended(world,cp){return None;}
+            if !self.core.pending.contains(&pos){new.push(pos);}
+        }
+        if self.core.pending.len().checked_add(new.len())?>self.core.limits.0{return None;}
+        Some(SignedSupportNotices{tick,due:tick.checked_add(FALL_DELAY_TICKS)?,new})
+    }
+    #[cfg(feature="qa-creeper-falling-support")]
+    pub(crate) fn publish_signed_support(&mut self,notices:SignedSupportNotices){
+        debug_assert_eq!(self.core.tick,notices.tick);
+        debug_assert!(self.core.pending.len()+notices.new.len()<=self.core.limits.0);
+        // No intervening runtime call is allowed between preflight and
+        // this publication. The terrain transaction owns the exact rows.
+        for pos in notices.new{assert!(self.core.pending.insert(pos));self.core.schedule(notices.due,pos);}
+    }
+    #[cfg(all(test,feature="qa-creeper-falling-support"))]
+    pub(crate) fn signed_test_limit(limit:usize)->Self{
+        Self{core:FallingBlocks::with_limits(limit,DEFAULT_ACTIVE_LIMIT,DEFAULT_ACTIVATIONS_PER_TICK),..Self::default()}
+    }
     pub fn saved_records(&self,world:&World)->Option<Vec<FallRecord>> {
         if !self.retry.is_empty() {return None;}
         self.core.saved_records(world)

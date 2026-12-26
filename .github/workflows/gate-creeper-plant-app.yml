@@ -1,0 +1,65 @@
+name: Signed actual dry plant terrain and drop transaction
+on:
+  push:
+    branches: ['dot/qa-creeper-plant-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-creeper-plant-app'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Scoped plant catalog and actual native transaction
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/plant.log"
+          grep -q CREEPER_SINGLE_PLANT_SUPPORT_OK "$RUNNER_TEMP/plant.log"
+          grep -q 'CREEPER_SINGLE_PLANT_LOOT_OK.*ordinary_catalog_refused=1' "$RUNNER_TEMP/plant.log"
+          grep -q CREEPER_DRY_LADDER_SUPPORT_OK "$RUNNER_TEMP/plant.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general59_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general59_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/creeper_plant_terminal_process.py "$exe" | tee "$RUNNER_TEMP/plant-app.log"
+          grep -q 'CREEPER_PLANT_TERMINAL_APP_OK source_reference=0' "$RUNNER_TEMP/plant-app.log"
+          python ../qa-trabalho/integracao/creeper_mixed_support_farm_process.py "$exe" | tee "$RUNNER_TEMP/mixed-app.log"
+          grep -q CREEPER_MIXED_SUPPORT_FARM_APP_OK "$RUNNER_TEMP/mixed-app.log"
+          "$ex" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-stage.log"
+          grep -q GENERAL59_STAGE_OK "$RUNNER_TEMP/g59-stage.log"
+          python ../qa-trabalho/integracao/general59_stage_process.py "$exe" "$RUNNER_TEMP/g59-regression" | tee "$RUNNER_TEMP/g59-app.log"
+          grep -q GENERAL59_OPEN_OK "$RUNNER_TEMP/g59-app.log"
+      - name: Exact official server data source, no audio and no asset packaging
+        if: runner.os == 'Linux'
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/plant-source.XXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          curl -fsSL --max-time 120 "https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar" -o "$root/server.jar"
+          python ../qa-trabalho/integracao/plant_source_reference.py "$root/server.jar" "$root/inner.jar" | tee "$RUNNER_TEMP/plant-reference.log"
+          grep -q PLANT_SOURCE_REFERENCE_OK "$RUNNER_TEMP/plant-reference.log"
+          TECHCRAFT_PLANT_REFERENCE_JAR="$root/inner.jar" cargo test --locked --features "$FEATURES" --lib creeper_torch_support_single_plant_exact_local_reference -- --nocapture | tee "$RUNNER_TEMP/plant-source.log"
+          grep -q CREEPER_SINGLE_PLANT_LOCAL_REFERENCE_OK "$RUNNER_TEMP/plant-source.log"
+          TECHCRAFT_PLANT_REFERENCE_JAR="$root/inner.jar" python ../qa-trabalho/integracao/creeper_plant_terminal_process.py target/debug/jogo-voxel-david | tee "$RUNNER_TEMP/plant-source-app.log"
+          grep -q 'CREEPER_PLANT_TERMINAL_APP_OK source_reference=1' "$RUNNER_TEMP/plant-source-app.log"
