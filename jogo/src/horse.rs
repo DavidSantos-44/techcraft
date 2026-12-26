@@ -73,6 +73,9 @@ pub(crate) use native_birth::Birth;
 mod native_spawn;
 #[cfg(feature="qa-horse-spawn-native")]
 pub(crate) use native_spawn::qa_generated_spawn_candidate;
+#[cfg(feature="qa-horse-motion-native")]
+mod native_motion;
+
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorseRecord {
@@ -119,6 +122,7 @@ pub struct HorseFleet {
     // AI goal progress is transient (the reference does not archive it).
     #[cfg(feature="qa-horse-birth-native")] strong_pairs:std::collections::BTreeMap<(HorseId,HorseId),u8>,
     #[cfg(feature="qa-horse-spawn-native")] native_spawn_enabled:bool,
+    #[cfg(feature="qa-horse-motion-native")] native_ride:native_motion::Ride,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -346,6 +350,7 @@ impl HorseFleet {
         self.jump_charge = 0.;
         self.jump_was_held = false;
         self.vy = 0.;
+        #[cfg(feature="qa-horse-motion-native")] {self.native_ride=Default::default();}
     }
     /// Chamar só ao carregar um chunk, não a cada quadro.
     pub fn spawn_chunk(&mut self, world: &World, chunk: ChunkPos) -> usize {
@@ -466,6 +471,8 @@ impl HorseFleet {
             return RidingEvent::None;
         };
         let dt = dt.min(0.1);
+        #[cfg(feature="qa-horse-motion-native")]
+        let native=self.native_record(id).copied();
         let h = &mut self.rows[i];
         let start = h.pos;
         if !h.tamed {
@@ -487,6 +494,16 @@ impl HorseFleet {
         let controlled = h.tamed && h.saddled;
         if controlled && input.yaw.is_finite() {
             h.yaw = input.yaw.rem_euclid(std::f32::consts::TAU);
+        }
+        #[cfg(feature="qa-horse-motion-native")]
+        if controlled {
+            if let Some(record)=native{
+                if !crate::block::is_fluid(world.get_block(h.pos.block_pos())) {
+                    return self.tick_native_ride(world,i,input,dt,record.attributes);
+                }
+                // Fluid travel is a separate future reference contract.
+                self.native_ride=Default::default();
+            }
         }
         let (sin, cos) = h.yaw.sin_cos();
         let axis = |v: f32| if v.is_finite() { v.clamp(-1., 1.) } else { 0. };
