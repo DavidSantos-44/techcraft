@@ -1,0 +1,46 @@
+name: Exact scoped ASC1 archive and old reader refusal
+on:
+  push:
+    branches: ['dot/qa-armadillo-scute-archive']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-armadillo-scute-archive'
+  OLD: 'main-consolidada,qa-armadillo-scute-clock'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact prior bytes, cold countdown and old reader
+        run: |
+          export TECHCRAFT_ARMADILLO_SCUTE_WITNESS="$RUNNER_TEMP/arm-scute.dvxl"
+          cargo test --locked --features "$FEATURES" --lib armadillo_scute -- --nocapture | tee "$RUNNER_TEMP/scute-archive.log"
+          grep -q ARMADILLO_SCUTE_COUNTDOWN_OK "$RUNNER_TEMP/scute-archive.log"
+          grep -q ARMADILLO_SCUTE_PROFILE_OK "$RUNNER_TEMP/scute-archive.log"
+          test -s "$TECHCRAFT_ARMADILLO_SCUTE_WITNESS"
+          cargo test --locked --features "$OLD" --lib armadillo_scute_old_reader_refuses_exact_witness -- --nocapture | tee "$RUNNER_TEMP/scute-old.log"
+          grep -q ARMADILLO_SCUTE_OLD_READER_REFUSED "$RUNNER_TEMP/scute-old.log"

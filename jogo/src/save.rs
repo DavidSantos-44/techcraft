@@ -379,7 +379,9 @@ mod brasa;
 #[cfg(feature="qa-creeper-ignite-archive")] mod creeper_ignite_profile;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
+#[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-armadillo-scute-archive")] if version==armadillo_scute_profile::VERSION{return true;}
     #[cfg(feature="qa-contact-hostile-archive")] if version==contact_hostile_profile::VERSION{return true;}
     #[cfg(feature="qa-slime-origin-native")] if version==slime_origin_profile::VERSION{return true;}
     #[cfg(feature="qa-slime-occupation-native")] if version==occupation_profile::VERSION{return true;}
@@ -523,6 +525,12 @@ pub fn migrate_legacy_chunk_blocks(
 }
 
 /// Identify the isolated contact carrier without decoding a save.
+#[cfg(feature="qa-armadillo-scute-archive")]
+pub(crate) fn armadillo_scute_header(path:&Path)->bool{
+    let Ok(mut f)=std::fs::File::open(path)else{return false;};
+    let mut head=[0u8;8];
+    std::io::Read::read_exact(&mut f,&mut head).is_ok()&&save_version_of(&head)==Some(armadillo_scute_profile::VERSION)
+}
 #[cfg(feature="qa-contact-hostile-archive")]
 pub(crate) fn contact_hostile_header(path:&Path)->bool{
     let Ok(mut f)=std::fs::File::open(path)else{return false;};
@@ -1303,6 +1311,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-pearl-ordinary-archive")] let out=pearl_ordinary_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-pearl-end-transit-native")] let out=pearl_transit_profile::wrap(out,world,others);
     #[cfg(feature="qa-contact-hostile-archive")] let out=contact_hostile_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-armadillo-scute-archive")] let out=armadillo_scute_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3829,6 +3838,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(data)==Some(armadillo_scute_profile::VERSION){return armadillo_scute_profile::open(data);}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(data)==Some(contact_hostile_profile::VERSION){return contact_hostile_profile::open(data);}
     #[cfg(feature="qa-slime-origin-native")] if save_version_of(data)==Some(slime_origin_profile::VERSION){return slime_origin_profile::open(data);}
     #[cfg(feature="qa-slime-occupation-native")]
@@ -6203,6 +6213,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(bytes)==Some(armadillo_scute_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(bytes)==Some(contact_hostile_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-slime-origin-native")] if save_version_of(bytes)==Some(slime_origin_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-slime-occupation-native")] if save_version_of(bytes)==Some(occupation_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9311,4 +9322,14 @@ fn contact_hostile_profile_old_reader_refuses(){
     assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"NHC1")));
     assert!(game_from_bytes(&bytes).is_err());
     println!("CONTACT_HOSTILE_PROFILE_OLD_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-armadillo-scute-archive")))]
+#[test]
+fn armadillo_scute_old_reader_refuses_exact_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_SCUTE_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();
+    assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"ASC1")));
+    assert!(game_from_bytes(&bytes).is_err());
+    println!("ARMADILLO_SCUTE_OLD_READER_REFUSED");
 }

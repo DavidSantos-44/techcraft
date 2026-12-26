@@ -12391,6 +12391,11 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-armadillo-scute-archive")]
+        if save::armadillo_scute_header(path){
+            return Err("Arquivo de relógio de escama fora da bancada assinada. Arquivo mantido.".into());
+        }
+
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
             return Err("Corpos de combate QA fora da bancada assinada. Arquivo mantido.".into());

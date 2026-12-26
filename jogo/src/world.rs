@@ -127,6 +127,8 @@ pub struct World {
     pig_saddle_ids: Vec<u64>,
     wolf_archive:Vec<crate::wolf::WolfRecord>,
     armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
+    #[cfg(feature="qa-armadillo-scute-archive")]
+    armadillo_scute_archive:Vec<crate::armadillo_scute::Record>,
     witch_archive:Vec<crate::witch::Record>,
     #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
     #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec<crate::endermite_ordinary::Record>,
@@ -235,6 +237,7 @@ impl World {
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             armadillo_archive:Vec::new(),
+            #[cfg(feature="qa-armadillo-scute-archive")] armadillo_scute_archive:Vec::new(),
             #[cfg(feature="qa-camaras")]
             camaras: Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]
@@ -895,6 +898,19 @@ impl World {
     }
     pub fn armadillo_records(&self)->&[crate::armadillo::ArmadilloRecord]{&self.armadillo_archive}
     pub fn take_armadillo_records(&mut self)->Vec<crate::armadillo::ArmadilloRecord>{std::mem::take(&mut self.armadillo_archive)}
+    #[cfg(feature="qa-armadillo-scute-archive")]
+    pub(crate) fn armadillo_scute_records(&self)->&[crate::armadillo_scute::Record]{&self.armadillo_scute_archive}
+    #[cfg(feature="qa-armadillo-scute-archive")]
+    pub(crate) fn set_armadillo_scute_records(&mut self,rows:&[crate::armadillo_scute::Record])->bool{
+        if !rows.is_empty()&&(self.dimension!=Dimension::Overworld||
+            rows.iter().any(|r|!self.armadillo_archive.iter().any(|a|a.id==r.id))){return false;}
+        let Some(bytes)=crate::armadillo_scute::encode(rows)else{return false;};
+        let Some(sorted)=crate::armadillo_scute::decode(&bytes)else{return false;};
+        self.armadillo_scute_archive=sorted;true
+    }
+    #[cfg(feature="qa-armadillo-scute-archive")]
+    pub(crate) fn take_armadillo_scute_records(&mut self)->Vec<crate::armadillo_scute::Record>{std::mem::take(&mut self.armadillo_scute_archive)}
+
     /// For a disposable prepared QA world; normal generation never calls this.
     pub fn set_qa_witches(&mut self,mobs:&[crate::mobs::Mob])->bool{
         if mobs.iter().any(|m|m.kind!=crate::mobs::MobKind::Witch||m.health<=0.){return false;}
