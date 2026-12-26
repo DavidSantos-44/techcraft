@@ -5,7 +5,7 @@
 //! local rain at target, doMobSpawning, effective regional difficulty
 //! times .01, lightning rod below excludes trap. No asset dependencies.
 use super::*;
-use crate::{slime_spawn::{NaturalDraws,SchedulerRandom},slime_population::{self,EngineOccupation},
+use crate::{slime_spawn::{NaturalDraws,SchedulerRandom},slime_population::EngineOccupation,
     native_world_clock::Clock,streaming::ChunkStreamer,shell::Difficulty,weather::{WeatherKind,Precipitation}};
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub(crate) struct Site{pub at:IVec3,pub rain:bool,pub rod_below:bool,pub difficulty:f32}
@@ -52,6 +52,9 @@ pub(crate) fn dry_surface_site(w:&World,s:&ChunkStreamer,ledger:&EngineOccupatio
     // selected vertical column's inflated AABB. Refuse that complex case.
     if mobs.iter().any(|m|m.health>0.&&(m.pos.x-(at.x as f32+0.5)).abs()<=3.5
         &&(m.pos.z-(at.z as f32+0.5)).abs()<=3.5&&m.pos.y>=at.y as f32-3.){return None;}
+    let body=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+    if vehicle::blocked(w,vehicle::body(body,1.396484375_f32*0.5,1.6),true)
+        ||!vehicle::blocked(w,vehicle::body(body-Vec3::new(0.,0.03,0.),1.396484375_f32*0.5,1.6),false){return None;}
     let inhabited=ledger.at(cp,w,s)?;
     let effective=crate::phantom_attempt::java_regional_difficulty_at(difficulty,clock.day_ticks(),Some(inhabited));
     Some(Site{at,rain:true,rod_below:false,difficulty:effective})
