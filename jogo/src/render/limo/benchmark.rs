@@ -5,6 +5,8 @@ fn limo_offscreen() {
     use wgpu::*;
     let mut u = Uniforms::zeroed();
     let portrait = std::env::var_os("ASTRA_PORTRAIT").is_some();
+    let hardware=std::env::var_os("ASTRA_HARDWARE_BENCH").is_some();assert!(!hardware||!portrait);
+    let mut hardware_scenes=0usize;
     u.fog_color = [0.09, 0.055, 0.15, 300.];
     u.light_color = [1.; 4];
     u.sun_dir = [-0.5, 0.77, 0.39, 0.];
@@ -24,6 +26,8 @@ fn limo_offscreen() {
     let mut app = App::build(AudioEngine::silent_for_test);
     let (width, height) = if portrait {
         (1152u32, 1152u32)
+    } else if hardware {
+        (1280,720)
     } else {
         (768, 480)
     };
@@ -106,10 +110,12 @@ fn limo_offscreen() {
             u.light_mvp = u.mvp;
             u.camera_pos = [eye.x, eye.y, eye.z, 160.];
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-            for run in if portrait { 1..2 } else { 0..8 } {
+            let mut samples=[Vec::new(),Vec::new()];
+            for run in if hardware{0..12}else if portrait { 1..2 } else { 0..8 } {
                 let new = run % 2 == 1;
                 let start = Instant::now();
                 for frame in 0..if portrait { 1 } else { 16 } {
+                    let frame_start=Instant::now();
                     vertices.clear();
                     let t = frame as f32 / 60.;
                     for mob in &mut group[..count] {
@@ -201,6 +207,7 @@ fn limo_offscreen() {
                     }
                     queue.submit([e.finish()]);
                     device.poll(Maintain::Wait);
+                    if hardware&&run>=2{samples[usize::from(new)].push(frame_start.elapsed().as_secs_f64()*1000.);}
                 }
                 if !portrait {
                     let ms = start.elapsed().as_secs_f64() * 1000. / 16.;
@@ -210,11 +217,20 @@ fn limo_offscreen() {
                     );
                 }
             }
+            if hardware{
+                for values in &mut samples{values.sort_by(f64::total_cmp);assert_eq!(values.len(),80);}
+                let p50=|v:&Vec<f64>|(v[39]+v[40])*0.5;
+                let p95=|v:&Vec<f64>|v[75];
+                let a=p50(&samples[0]);let b=p50(&samples[1]);
+                println!("RIG_HARDWARE_LIMO count={count} lod={lod} distance={d} width={width} height={height} samples_per_model=80 old_p50_ms={a:.5} new_p50_ms={b:.5} old_p95_ms={:.5} new_p95_ms={:.5} old_equiv_fps={:.2} new_equiv_fps={:.2} isolated_wall_time_only=1",p95(&samples[0]),p95(&samples[1]),1000./a,1000./b);
+                hardware_scenes+=1;
+            }
         }
         if !portrait {
             continue;
         }
     }
+    if hardware{assert_eq!(hardware_scenes,9);println!("RIG_HARDWARE_LIMO_FINAL scenes=9 actual_discrete_gpu_required=1 no_full_game_fps_claim=1");}
     let read = device.create_buffer(&BufferDescriptor {
         label: None,
         size: u64::from(width * height * 4),

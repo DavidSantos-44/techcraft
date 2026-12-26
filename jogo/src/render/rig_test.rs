@@ -69,10 +69,15 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
         backends: util::backend_bits_from_env().unwrap_or(Backends::PRIMARY),
         ..Default::default()
     });
-    let adapter =
-        pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
+    let hardware=std::env::var_os("ASTRA_HARDWARE_BENCH").is_some();
+    let adapter=if hardware{
+        pollster::block_on(instance.request_adapter(&RequestAdapterOptions{
+            power_preference:PowerPreference::HighPerformance,force_fallback_adapter:false,compatible_surface:None,
+        })).expect("No real high performance hardware adapter")
+    }else{pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap()};
     let caps = adapter.limits();
     let info = adapter.get_info();
+    if hardware{assert_eq!(info.device_type,DeviceType::DiscreteGpu,"Hardware comparator requires a real discrete GPU, never a software adapter");println!("RIG_HARDWARE_ADAPTER name={} vendor={:#06x} device={:#06x} backend={:?} driver={} type={:?}",info.name,info.vendor,info.device,info.backend,info.driver,info.device_type);}
     let integrated_layers = crate::texture::atlas_layers();
     assert!(caps.max_texture_array_layers >= integrated_layers);
     let mut limits = Limits::downlevel_defaults().using_resolution(caps.clone());

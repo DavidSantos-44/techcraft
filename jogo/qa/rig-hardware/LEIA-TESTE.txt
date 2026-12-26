@@ -1,0 +1,9 @@
+TECHCRAFT - COMPARADOR DE MALHAS MARFIM E LIMO
+Opcional, isolado. Nao abra em mundos pessoais.
+Este executavel de testes exige uma GPU discreta DX12 real; recusa adaptador software.
+Abra Comparar-Rigs.cmd; ao final envie resultado-rigs.txt.
+As cenas artificiais comparam caixas anteriores e modelos aprovados, mesmos lugares,
+1/10/50 entidades a 13/36/56 blocos, 1280x720. Cinco lotes de 16 quadros por modelo apos aquecimento.
+P50 e P95 sao tempos de quadro isolado CPU+GPU aguardada, incluindo preparacao e piso.
+Nao representam FPS do jogo completo, nem equivalem ao perfil Bonito com mundo/sombra.
+Sem assets locais, sem musica/sons, atualizador off. Nenhum resultado e enviado automaticamente.

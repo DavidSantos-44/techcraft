@@ -1,0 +1,65 @@
+name: Windows isolated real-discrete-GPU rig comparator package
+on:
+  push:
+    branches: ['dot/qa-rig-hardware-comparator']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Build isolated test binary and both disposable stages
+        id: package
+        run: |
+          $features='visual-esqueleto-astra,visual-zumbi-astra'
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Comparador-Rigs'
+          New-Item -ItemType Directory $root | Out-Null
+          $out=cargo test --locked --release --features $features --lib --no-run --message-format=json
+          if($LASTEXITCODE){throw 'Windows release comparator build'}
+          $entry=$out | ForEach-Object {try{$_|ConvertFrom-Json}catch{}} | Where-Object {$_.reason -eq 'compiler-artifact' -and $_.target.kind -contains 'lib' -and $_.profile.test -and $_.executable} | Select-Object -Last 1
+          if(!$entry.executable){throw 'Missing comparator executable'}
+          Copy-Item $entry.executable (Join-Path $root 'TechCraft-Rig-Perf.exe')
+          $list=& (Join-Path $root 'TechCraft-Rig-Perf.exe') --list
+          if($LASTEXITCODE -or !($list -match '^render::marfim::benchmark::marfim_offscreen: test') -or !($list -match '^render::limo::benchmark::limo_offscreen: test')){throw 'Missing actual rig tests'}
+          cargo build --locked --release --features $features --example astra_esqueleto --example astra_zumbi
+          if($LASTEXITCODE){throw 'Stage build'}
+          & target/release/examples/astra_esqueleto.exe (Join-Path $root 'marfim')
+          if($LASTEXITCODE){throw 'Marfim disposable stage'}
+          & target/release/examples/astra_zumbi.exe (Join-Path $root 'limo')
+          if($LASTEXITCODE){throw 'Limo disposable stage'}
+          Copy-Item qa/rig-hardware/Comparar-Rigs.cmd,qa/rig-hardware/Comparar-Rigs.ps1,qa/rig-hardware/LEIA-TESTE.txt $root
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $files=Get-ChildItem $root -Recurse -File
+          if(@($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 2 -or @($files|Where-Object {$_.Name -match '\.jar$|textures\.zip$|sons\.zip$|jogo\.log$'}).Count){throw 'Unexpected package files'}
+          $hash=(Get-FileHash (Join-Path $root 'TechCraft-Rig-Perf.exe')).Hash.ToLowerInvariant()
+          [ordered]@{source=$env:GITHUB_SHA;exe_sha256=$hash;worlds=2;hardware_required=$true;ci_hardware_result=$false}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'manifest.json')
+          Write-Output 'RIG_HARDWARE_PACKAGE_STAGE_OK tests=2 worlds=2 hardware_unmeasured=1'
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Comparador-Rigs.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          Write-Output "RIG_HARDWARE_PACKAGE_OK bytes=$((Get-Item $zip).Length) sha256=$((Get-FileHash $zip).Hash.ToLowerInvariant())"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Comparador-Rigs
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14
