@@ -141,3 +141,29 @@ goal="net.minecraft.world.entity.ai.goal.Goal"
 tempt="net.minecraft.world.entity.ai.goal.TemptGoal"
 print("OCELOT_TEMPTATION_FACT goal_field="+str(any("temptGoal" in name for _,name,_ in fields[ocelot])),"running_method="+str(ref(interact,tempt,"isRunning") if any(n=="isRunning" for n,_,_ in methods.get(tempt,[])) else ref(interact,goal,"isRunning")))
 print("OCELOT_BODY_SPAWN_SOURCE_OK media=0")
+
+# Factual save contract and actual counter used by the despawn predicate.
+# Emit only mapped symbols and data key names, not instruction listings.
+def member_fact(rs,c):
+    result={"calls":set(),"fields":set(),"keys":set()}
+    for op,v in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\\w/$]+)\\.)?([\\w$]+):",v)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                for x in [owner,"net.minecraft.world.entity.Entity","net.minecraft.world.entity.Mob","net.minecraft.world.entity.LivingEntity","net.minecraft.world.entity.ai.goal.TemptGoal","net.minecraft.world.entity.ai.goal.Goal"]:
+                    result["calls"].update(x.rsplit(".",1)[-1]+"."+n for n,args,o in methods.get(x,[]) if o==a.group(2) and v.strip().split(":")[-1].startswith("("+ "".join(desc(a) for a in args.split(",") if a)+")"))
+        if op in ("getfield","getstatic","putfield","putstatic"):
+            a=re.search(r"// Field (?:([\\w/$]+)\\.)?([\\w$]+):",v)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                for x in [owner,"net.minecraft.world.entity.Entity","net.minecraft.world.entity.Mob","net.minecraft.world.entity.LivingEntity"]:
+                    result["fields"].update(x.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(x,[]) if o==a.group(2))
+        if op.startswith("ldc") and "// String " in v:result["keys"].add(v.split("// String ",1)[1].strip())
+    return {k:sorted(v) for k,v in result.items()}
+for n,args,_ in methods[ocelot]:
+    if n not in ("addAdditionalSaveData","readAdditionalSaveData","removeWhenFarAway","checkSpawnObstruction","mobInteract"):continue
+    found=member_fact(exact(ocelot,n,args),ocelot)
+    print("OCELOT_LIFECYCLE_SOURCE_FACT",n,json.dumps(found,sort_keys=True))
+    if n in ("addAdditionalSaveData","readAdditionalSaveData"):assert "Trusting" in found["keys"]
+print("OCELOT_LIFECYCLE_SOURCE_OK no_media=1")
