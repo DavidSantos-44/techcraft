@@ -190,6 +190,7 @@ qa-creeper-game-block-effect = ["qa-creeper-game-effect-geometry","qa-creeper-fi
 qa-creeper-game-block-commit = ["qa-creeper-game-block-effect"]
 qa-creeper-game-damage-admission = ["qa-creeper-game-effect-geometry"]
 qa-creeper-terminal-app = ["qa-creeper-tick-app","qa-creeper-game-loot","qa-creeper-game-shield"]
+qa-creeper-native-visual-clock = ["qa-creeper-terminal-app"]
 qa-creeper-game-loot = ["qa-creeper-game-block-commit"]
 qa-creeper-game-shield = ["qa-creeper-game-damage-admission"]
 qa-swamp-hut-native = ["qa-swamp-native"]

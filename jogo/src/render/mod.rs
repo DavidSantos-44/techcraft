@@ -16405,7 +16405,11 @@ impl App {
             #[cfg(feature="visual-creeper-astra")]
             if mob.kind==MobKind::Creeper && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
-                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
+                #[cfg(feature="qa-creeper-native-visual-clock")]
+                let accepted=self.brasa.borrow_mut().add_at(mob,self.player.eye(),time,self.creeper_native_visual(mob));
+                #[cfg(not(feature="qa-creeper-native-visual-clock"))]
+                let accepted=self.brasa.borrow_mut().add(mob,self.player.eye(),time);
+                if accepted{continue;}
             }
             #[cfg(feature="visual-aranha-astra")]
             if matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider) && self.gfx.is_some() {
@@ -17099,6 +17103,9 @@ impl App {
         if mob.brilho_left()>0.{
             light=[light[0].max(0.95),light[1].max(0.95)];
         }
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        let fuse=self.creeper_native_visual(mob).unwrap_or_else(||mob.creeper_fuse_progress());
+        #[cfg(not(feature="qa-creeper-native-visual-clock"))]
         let fuse = mob.creeper_fuse_progress();
         let tint = if mob.cerco.brilho > 0.0 && mob.hurt_timer <= 0.0 {
             [2.0, 1.7, 0.45]
@@ -28757,5 +28764,14 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(feature="qa-creeper-terminal-app")] mod creeper_terminal_app;
 #[cfg(feature="qa-creeper-terminal-app")] pub use creeper_terminal_app::creeper_terminal_process_proof;
+#[cfg(feature="qa-creeper-native-visual-clock")]
+impl App{
+    fn creeper_native_visual(&self,mob:&Mob)->Option<f32>{
+        let fraction=self.native_clock?.remainder()as f32/1_000_000_000.;
+        // Preserve the approved visual rig's normalized range. The
+        // source raw interpolation remains available on the entity.
+        mob.native_creeper_visual_fraction(fraction).map(|f|f.clamp(0.,1.))
+    }
+}
 #[cfg(feature="qa-creeper-tick-app")] mod creeper_tick_app;
 #[cfg(feature="qa-creeper-tick-app")] pub use creeper_tick_app::creeper_tick_process_proof;

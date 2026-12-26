@@ -14,6 +14,8 @@ impl App{
     pub(super) fn complete_creeper_probe_tick(&mut self,t:u64){
         let Some(mut probe)=self.creeper_tick_probe.take()else{return;};
         probe.completed+=1;
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        let mut primed_at=Vec::new();
         #[cfg(feature="qa-creeper-terminal-app")]
         let first_new_terminal=probe.terminal.len();
         let targetable=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
@@ -48,7 +50,11 @@ impl App{
             let Some(receipt)=m.native_creeper_entity_step(t,current,observed,true,true)else{return true;};
             if receipt.goal.halt_navigation{probe.stopped_navigation+=1;}
             match receipt.event{
-                Event::Primed=>probe.primed+=1,
+                Event::Primed=>{
+                    probe.primed+=1;
+                    #[cfg(feature="qa-creeper-native-visual-clock")]
+                    primed_at.push(m.pos);
+                },
                 Event::Terminal{game_power}=>{
                     probe.terminal.push((m.id,m.pos,game_power));
                     // Discard this actual body once, with no normal death/
@@ -60,12 +66,16 @@ impl App{
             }
             true
         });
+        #[cfg(feature="qa-creeper-native-visual-clock")]
+        for pos in primed_at{let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::CreeperFuse,listener,right,pos);}
         #[cfg(feature="qa-creeper-terminal-app")]
         if let Some(effects)=probe.effects.as_mut(){
             effects.window.tick();
             for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
                 let loot=effects.loot.as_ref().map(|(data,rule)|(data,*rule));
                 let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule,loot);
+                #[cfg(feature="qa-creeper-native-visual-clock")]
+                if result.is_some(){let (listener,right)=(self.player.eye(),self.right_vec());self.audio.play_at(Sound::Explosion,listener,right,pos);}
                 effects.receipts.push(result);
             }
         }
@@ -98,14 +108,29 @@ pub fn creeper_tick_process_proof()->Result<(),String>{
     a.mobs.push(m);
     a.creeper_tick_probe=Some(Probe::default());
     let state=|a:&App|a.mobs.iter().find(|m|m.id==931).unwrap().native_creeper_entity_snapshot();
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    let sfx=a.audio.native_creeper_sfx_counter();
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),None);
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,1,0,true)));
     assert_eq!(a.creeper_tick_probe.as_ref().unwrap().stopped_navigation,1);
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,1,0,true)));
     a.advance_native_world_clock(0.025);assert_eq!(state(&a),Some((1,2,1,true)));
     assert_eq!(a.creeper_tick_probe.as_ref().unwrap().primed,1);
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    {
+        assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+1);
+        a.advance_native_world_clock(0.025);
+        let mob=a.mobs.iter().find(|m|m.id==931).unwrap();
+        assert!((a.creeper_native_visual(mob).unwrap()-0.5/28.).abs()<0.000001);
+        assert_eq!(a.audio.native_creeper_sfx_counter(),sfx+1);
+        println!("CREEPER_NATIVE_PRESENTATION_OK actual_clock_half_fraction=1 actual_prime_sfx_once=1");
+    }
     let wall=IVec3::new(4,251,4);a.world.set_block_quiet(wall,crate::block::STONE);
-    a.advance_native_world_clock(0.05);assert_eq!(state(&a).unwrap().2,2);
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    a.advance_native_world_clock(0.025);
+    #[cfg(not(feature="qa-creeper-native-visual-clock"))]
+    a.advance_native_world_clock(0.05);
+    assert_eq!(state(&a).unwrap().2,2);
     a.advance_native_world_clock(0.05);assert_eq!(state(&a).unwrap().2,1); // prior direction leads one tick
     a.player.pos.x=-3.5;
     for _ in 0..3{a.advance_native_world_clock(0.05);}assert_eq!(state(&a).unwrap().2,0);assert!(!state(&a).unwrap().3);

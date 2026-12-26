@@ -1175,6 +1175,12 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="qa-creeper-native-visual-clock")]
+    pub(crate) fn native_creeper_visual_fraction(&self,partial:f32)->Option<f32>{
+        if self.kind!=MobKind::Creeper||!self.native_creeper_entity_attached(){return None;}
+        self.creeper_native_fuse.render_fraction(partial)
+    }
+
     /// Inspeção do relógio de postura; None para outras espécies.
     pub fn egg_remaining_secs(&self) -> Option<f64> {
         (self.kind == MobKind::Chicken).then_some(self.egg_left_secs)

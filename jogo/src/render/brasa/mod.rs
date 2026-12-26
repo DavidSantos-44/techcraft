@@ -133,8 +133,11 @@ struct Track {
 }
 impl Track {
     fn sample(&mut self, g: &Mob, eye: Vec3, t: f32) -> Motion {
+        self.sample_at(g,eye,t,None)
+    }
+    fn sample_at(&mut self,g:&Mob,eye:Vec3,t:f32,native:Option<f32>)->Motion{
         let d = (eye - g.pos).length();
-        let f = g.creeper_fuse_progress();
+        let f = native.unwrap_or_else(||g.creeper_fuse_progress());
         if self.key != Some(g.id) || t < self.last || t - self.last > 2. {
             *self = Self {
                 key: Some(g.id),
@@ -153,7 +156,7 @@ impl Track {
         } else {
             (self.cancel + dt * 6.).min(1.)
         };
-        self.fuse = f.max(self.fuse - dt * 3.6);
+        self.fuse = if native.is_some(){f}else{f.max(self.fuse-dt*3.6)};
         self.blue = if !self.charged && g.creeper_charged {
             0.92
         } else {
@@ -261,6 +264,9 @@ impl Frame {
         true
     }
     pub(super) fn add(&mut self, g: &Mob, eye: Vec3, t: f32) -> bool {
+        self.add_at(g,eye,t,None)
+    }
+    pub(super) fn add_at(&mut self,g:&Mob,eye:Vec3,t:f32,native:Option<f32>)->bool{
         let start = (g.id.wrapping_mul(11400714819323198485) >> 56) as usize;
         let k = (0..CAP)
             .map(|i| (start + i) % CAP)
@@ -270,7 +276,7 @@ impl Frame {
                     || t - self.tracks[k].last > 2.
             })
             .unwrap_or(start);
-        let m = self.tracks[k].sample(g, eye, t);
+        let m = self.tracks[k].sample_at(g, eye, t,native);
         self.pack(
             self.tracks[k].level,
             g.pos,
@@ -412,4 +418,25 @@ mod tests {
         frame.pack(0, Vec3::ZERO, 0., Motion::default(), 0.);
         assert_eq!(frame.aura, [0; 3]);
     }
+}
+
+#[cfg(all(test,feature="qa-creeper-native-visual-clock"))]
+#[test]
+fn native_creeper_approved_rig_receives_clock_fraction_without_second_smoothing(){
+    use crate::creeper_fuse_native::Observation;
+    let mut m=Mob::new(MobKind::Creeper,Vec3::ZERO,71);
+    let mut rng=crate::slime_spawn::SchedulerRandom::direct_reference_seed(17);
+    assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();
+    assert!(m.attach_native_creeper_entity(1));
+    let o=Observation{identity:1,distance_sq:4.,visible:true};
+    m.native_creeper_entity_step(1,Some(o),Some(o),true,true).unwrap();
+    m.native_creeper_entity_step(2,Some(o),Some(o),true,true).unwrap();
+    let f=m.native_creeper_visual_fraction(0.5).unwrap();assert_eq!(f,0.5/28.);
+    let mut track=Track{key:Some(m.id),fuse:0.95,last:1.,..Default::default()};
+    let pose=track.sample_at(&m,Vec3::ZERO,1.01,Some(f));
+    assert_eq!(pose.fuse,f);assert_eq!(track.fuse,f);
+    let mut frame=Frame::default();assert!(frame.add_at(&m,Vec3::ZERO,1.01,Some(f)));
+    assert_eq!(frame.items[0].style[0],f);
+    let legacy=Mob::new(MobKind::Creeper,Vec3::ZERO,72);assert!(legacy.native_creeper_visual_fraction(0.5).is_none());
+    println!("CREEPER_NATIVE_RIG_CLOCK_OK actual_native_fraction=1 no_double_easing=1 approved_pack=1 legacy_absent=1");
 }
