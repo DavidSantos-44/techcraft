@@ -51,3 +51,34 @@ fn endermite_ordinary_body_lifetime_and_fallback(){
     let sheet=fallback_sheet();assert_eq!(sheet.rgba.len(),64*64*4);assert!(sheet.rgba.chunks_exact(4).all(|p|p[3]==255));assert_ne!(sheet.pixel(0,0),sheet.pixel(5,5));
     println!("ENDERMITE_ORDINARY_BODY_OK exact=1 private_id_refused=1 duplicate_refused=1 lifetime_refused=1 fallback=1");
 }
+
+/// Pure origin decision from verified Java 1.21.1 server behavior.
+/// The caller supplies owner eligibility and an already confirmed real
+/// collision. A gateway transfer, unresolved/expired flight, or dead
+/// owner is not a qualifying event. No game RNG implementation is claimed.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct OwnerPose{pub pos:crate::math::Vec3,pub yaw:f32,pub pitch:f32}
+pub(crate) fn pearl_origin(confirmed_impact:bool,owner_valid:bool,player_owner:bool,session_ready:bool,
+    do_mob_spawning:bool,pose:OwnerPose,mut next_float:impl FnMut()->f32)->Option<OwnerPose>{
+    if !confirmed_impact||!owner_valid||!player_owner||!session_ready||!crate::vehicle::finite(pose.pos)
+        ||!pose.yaw.is_finite()||!pose.pitch.is_finite(){return None;}
+    // Random draw is evaluated before the gamerule, not vice versa.
+    let draw=next_float();
+    ((0.0..1.0).contains(&draw)&&draw<0.05_f32&&do_mob_spawning).then_some(pose)
+}
+#[test]
+fn endermite_ordinary_pearl_origin_exact_boundary_and_draw_order(){
+    use crate::math::Vec3;
+    let p=OwnerPose{pos:Vec3::new(-10.5,128.25,6.25),yaw:0.27,pitch:-0.13};let mut calls=0;
+    let just_below=f32::from_bits(0.05_f32.to_bits()-1);
+    assert_eq!(pearl_origin(true,true,true,true,true,p,||{calls+=1;just_below}),Some(p));
+    assert_eq!(pearl_origin(true,true,true,true,true,p,||{calls+=1;0.05}),None);
+    assert_eq!(pearl_origin(true,true,true,true,false,p,||{calls+=1;0.}),None);
+    assert_eq!(calls,3);
+    assert_eq!(pearl_origin(false,true,true,true,true,p,||panic!("unconfirmed no draw")),None);
+    assert_eq!(pearl_origin(true,false,true,true,true,p,||panic!("invalid owner no draw")),None);
+    assert_eq!(pearl_origin(true,true,false,true,true,p,||panic!("non-player no draw")),None);
+    assert_eq!(pearl_origin(true,true,true,false,true,p,||panic!("inactive owner no draw")),None);
+    assert_eq!(pearl_origin(true,true,true,true,true,p,||f32::NAN),None);
+    println!("ENDERMITE_PEARL_ORIGIN_OK threshold=0.05 strict=1 preteleport_pose=1 gamerule_after_draw=1 rejected_no_draw=4");
+}

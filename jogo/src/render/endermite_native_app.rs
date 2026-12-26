@@ -138,7 +138,7 @@ pub fn endermite_native_process_probe()->Result<(),String>{
 /// the pearl spawn source is a subsequent, independent behavior.
 #[cfg(feature="qa-endermite-ordinary")]
 pub fn endermite_ordinary_process_proof()->Result<(),String>{
-    use crate::{endermite_ordinary as n,item::ItemName};
+    use crate::{endermite_ordinary as n,endermite_native::Life,item::ItemName};
     let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
     if !marker(&root.join("qa-endermite-ordinary-proof.txt"),b"TECHCRAFT ENDERMITE ORDINARY DISPOSABLE 1
 "){return Err("Disposable proof marker required".into());}

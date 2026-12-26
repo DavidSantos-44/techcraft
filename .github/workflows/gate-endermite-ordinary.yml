@@ -1,7 +1,7 @@
 name: Ordinary endermite persistence and native body
 on:
   push:
-    branches: ['dot/qa-endermite-ordinary']
+    branches: ['dot/qa-endermite-ordinary', 'dot/qa-endermite-ordinary-r2']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,7 @@ jobs:
           cargo test --locked --features "$PRIOR,qa-endermite-ordinary" --lib endermite_ordinary -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/endermite-ordinary-core.log"
           grep -q ENDERMITE_ORDINARY_BODY_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
           grep -q ENDERMITE_ORDINARY_PROFILE_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
+          grep -q ENDERMITE_PEARL_ORIGIN_OK "$RUNNER_TEMP/endermite-ordinary-core.log"
           cargo test --locked --features "$PRIOR,qa-endermite-ordinary" --lib endermite_native::tests::exact_lifetime_no_frame_or_named_timer -- --nocapture | tee "$RUNNER_TEMP/endermite-signed-life.log"
           grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/endermite-signed-life.log"
       - name: Real ordinary App with fallback vertices, cold saves and previous reader refusal
