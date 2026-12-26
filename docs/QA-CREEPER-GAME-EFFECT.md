@@ -15,3 +15,18 @@ O módulo calcula a grade em f64 original, usa as caixas e raios reais do motor 
 Consulta adicional à distribuição oficial, mesmas SHA-1 verificadas, sem áudio e temporários removidos. Os tipos de dano explosion/player_explosion têm escala de dificuldade sempre e exaustão 0,1. O ajuste da entidade jogador é fácil min(bruto, bruto/2+1), normal bruto, difícil bruto×3/2 (ordem em f32), pacífico zero. O tipo não pula armadura, efeitos ou resistência e pertence à tag no_knockback: o movimento do efeito é calculado separadamente da admissão de HP. As tags não autorizam ignorar a janela de dano. Escudo continua uma decisão distinta de bloqueio, não é presumido nesta camada.
 
 O adaptador recebe um relógio transitório DamageWindow comum do futuro chamador e o resultado explícito do escudo. Aplica HP ao SurvivalState real com a redução, absorção e desgaste já disponíveis no motor; o helper compartilhado mantém a rotina anterior de flecha sem alteração de comportamento. Testes de dificuldade, dano fracionário, recusa, movimento separado, escudo, exaustão, armadura real e absorção. Encantamento específico de proteção contra explosão, a rolagem de desgaste completa, regra da direção do escudo, totem e integração efetivamente compartilhada da janela e do movimento ainda não foram validados. Não há ativação em jogo comum.
+
+## Escudo: recibo isolado no item real
+Referência oficial Java 1.21.1, hash servidor 59353fb40c36d304f2035d51e7d6e6baa98dc05c,
+mapeamentos 03f8985492bda0afc0898465341eb0acef35f570, ZIP externo/interno
+sem áudio e temporários removidos. Os tipos explosion/player_explosion
+não estão nas tags de bypass de escudo/armadura; a rotina de bloqueio
+consulta ângulo horizontal por yaw com pitch zero, produto escalar
+estrito e normalização, além de escudo ativo. O caminho novo usa
+slot real de ambas as mãos, a ativação de cinco ticks já existente,
+dano ajustado por dificuldade, limiar de desgaste de 3 HP, piso+1,
+e sorteio por ponto (Unbreaking de item não-armadura, chance L/(L+1)
+a partir do JSON oficial). RNG explícito, geometria de yaw do motor;
+não se pretende igualdade trigonométrica na fronteira nem RNG global.
+Recebimento de valor inválido não modifica a pilha. Desgaste legado
+não foi alterado, não ativa o escudo na frente comum de Creeper.

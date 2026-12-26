@@ -186,6 +186,7 @@ qa-creeper-scheduler-native = ["qa-creeper-archive-native"]
 qa-creeper-ignite-app = ["qa-creeper-ignite-held","qa-creeper-scheduler-native","qa-endermite-ordinary"]
 qa-creeper-game-effect-geometry = []
 qa-creeper-game-damage-admission = ["qa-creeper-game-effect-geometry"]
+qa-creeper-game-shield = ["qa-creeper-game-damage-admission"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

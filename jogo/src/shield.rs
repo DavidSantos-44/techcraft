@@ -212,3 +212,85 @@ pub fn is_frontal(look: Vec3, incoming: Vec3) -> bool {
     let scale = (lx * lx + lz * lz).sqrt() * (ix * ix + iz * iz).sqrt();
     scale > 0.0 && dot > scale * 1e-7
 }
+
+// Fictional game source-specific adapter. Unlike the legacy direct-hit
+// helper this uses yaw only, strict horizontal direction, and explicit
+// per-point non-armor Unbreaking draws before touching the actual slot.
+#[cfg(feature="qa-creeper-game-shield")]
+impl ShieldUse{
+    pub(crate) fn block_game_explosion_in_hands(&mut self,state:&mut SurvivalState,yaw:f32,feet:Vec3,source:Vec3,
+        adjusted_hp:f32,mut draw:impl FnMut()->Option<f32>)->Option<ShieldBlock>{
+        if !yaw.is_finite()||!crate::vehicle::finite(feet)||!crate::vehicle::finite(source)
+            ||!adjusted_hp.is_finite()||!(0.0..=128.).contains(&adjusted_hp){return None;}
+        if adjusted_hp==0.||state.is_dead()||!self.is_blocking_in_hands(state){return Some(ShieldBlock::Miss);}
+        // Java checks the normalized horizontal source-to-feet vector
+        // against a view vector calculated with pitch zero. TechCraft
+        // yaw convention is radians, north = -Z. No side epsilon.
+        let (sy,cy)=yaw.sin_cos();
+        let dx=f64::from(feet.x)-f64::from(source.x);let dz=f64::from(feet.z)-f64::from(source.z);
+        let len=(dx*dx+dz*dz).sqrt();
+        if len<0.0001||dx/len*f64::from(-sy)+dz/len*f64::from(-cy)>=0.{return Some(ShieldBlock::Miss);}
+        if adjusted_hp<3.||state.mode.is_creative(){return Some(ShieldBlock::Blocked{broke:false});}
+        let held=self.0.as_ref()?;
+        let original=held.stack;
+        let points=adjusted_hp.floor()as u16+1;
+        let level=original.enchants.level(crate::enchant::Enchantment::Unbreaking);
+        let mut wear=points;
+        if level>0{
+            let chance=f32::from(level)/(f32::from(level)+1.);
+            for _ in 0..points{
+                let value=draw()?;
+                if !value.is_finite()||!(0.0..1.).contains(&value){return None;}
+                if value<chance{wear-=1;}
+            }
+        }
+        if wear==0{return Some(ShieldBlock::Blocked{broke:false});}
+        let remaining=original.durability?.saturating_sub(wear);
+        let slot=match held.slot{
+            HandSlot::Main(index)=>state.inventory.slots.get_mut(index)?,
+            HandSlot::Off=>state.offhand_slot_mut(),
+        };
+        if *slot!=Some(original){return None;}
+        if remaining==0{*slot=None;self.cancel();return Some(ShieldBlock::Blocked{broke:true});}
+        let mut replacement=original;replacement.durability=Some(remaining);
+        *slot=Some(replacement);
+        self.0.as_mut()?.stack=replacement;
+        Some(ShieldBlock::Blocked{broke:false})
+    }
+}
+
+#[cfg(feature="qa-creeper-game-shield")]
+#[test]
+fn creeper_game_shield_real_hands_direction_and_wear(){
+    use crate::{item::{ItemRegistry,ITEM_SHIELD},enchant::Enchantment,creeper_game_damage::scaled_player_hp,shell::Difficulty};
+    let reg=ItemRegistry::new();let mut state=SurvivalState::new();let mut use_state=ShieldUse::default();
+    let original=ItemStack::new(&reg,ITEM_SHIELD,1);state.inventory.slots[0]=Some(original);
+    let feet=Vec3::new(0.,0.,0.);let source=Vec3::new(0.,10.,-2.);
+    assert!(use_state.begin_in_hand(&state,ShieldHand::Main));
+    for _ in 0..4{use_state.advance_hands(&state,0.05);}
+    let mut no_draw=||->Option<f32>{panic!("unexpected Unbreaking draw")};
+    assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,30.,&mut no_draw),Some(ShieldBlock::Miss));
+    use_state.advance_hands(&state,0.05);
+    for other in [Vec3::new(2.,0.,0.),Vec3::new(0.,0.,2.),Vec3::new(0.,9.,0.)]{
+        assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,other,30.,&mut no_draw),Some(ShieldBlock::Miss));
+    }
+    assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,2.99,&mut no_draw),Some(ShieldBlock::Blocked{broke:false}));
+    assert_eq!(state.inventory.held(),Some(original));
+    let adjusted=scaled_player_hp(16.75,Difficulty::Easy).unwrap();
+    assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,adjusted,&mut no_draw),Some(ShieldBlock::Blocked{broke:false}));
+    assert_eq!(state.inventory.held().unwrap().durability,Some(original.durability.unwrap()-10));
+    let mut shield=original;shield.durability=Some(3);shield.enchants.set(Enchantment::Unbreaking,3);
+    *state.offhand_slot_mut()=Some(shield);assert!(use_state.begin_in_hand(&state,ShieldHand::Off));
+    for _ in 0..5{use_state.advance_hands(&state,0.05);}
+    // Exactly 4 damage points for adjusted health loss input 3.0.
+    // Unbreaking III on the non-armor shield: chance 3/4 to spare each.
+    let before=state.offhand();let mut values=[0.74,0.75,0.99,f32::NAN].into_iter();
+    assert!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,3.,||values.next()).is_none());
+    assert_eq!(state.offhand(),before);assert!(use_state.is_blocking_in_hands(&state));
+    let mut values=[0.74,0.75,0.99,0.].into_iter();
+    assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,3.,||values.next()),Some(ShieldBlock::Blocked{broke:false}));
+    assert_eq!(state.offhand().unwrap().durability,Some(1));assert!(values.next().is_none());
+    assert_eq!(use_state.block_game_explosion_in_hands(&mut state,0.,feet,source,3.,||Some(0.99)),Some(ShieldBlock::Blocked{broke:true}));
+    assert!(state.offhand().is_none());assert!(use_state.hand().is_none());assert!(state.inventory.held().is_some());
+    println!("CREEPER_GAME_SHIELD_OK five_ticks=1 yaw_only=1 strict_side=1 actual_main_wear=10 offhand_unbreaking_points=4 invalid_no_mutation=1 break_once=1");
+}
