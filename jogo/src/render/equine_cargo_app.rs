@@ -17,6 +17,8 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
     let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
+#[cfg(feature="qa-equine-visual")]
+pub(super) fn visual_root_authenticated()->bool{crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))}
 pub(super) fn signed(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
     let slug=crate::shell::sanitize_world_name(NAME);

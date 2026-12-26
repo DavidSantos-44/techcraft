@@ -1,0 +1,45 @@
+name: Original equine variants local sheet and actual shader
+on:
+  push:
+    branches: ['dot/qa-equine-visual']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-equine-visual'
+jobs:
+  shapes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact local synthetic paths and species meshes
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" equine_local_sheets_synthetic -- --nocapture
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" equine_visual_species_shape -- --nocapture
+      - name: Actual GPU shader with original fallback
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --manifest-path jogo/Cargo.toml --lib --features "$FEATURES" equine_actual_gpu_original_variants -- --ignored --nocapture | tee "$RUNNER_TEMP/equine-gpu.log"
+          grep -q EQUINE_GPU_OK "$RUNNER_TEMP/equine-gpu.log"

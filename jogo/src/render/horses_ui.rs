@@ -276,6 +276,14 @@ impl App {
                 let d=(self.player.pos-h.pos).length();
                 if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
                 if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
+                #[cfg(feature="qa-equine-visual")]
+                if let Some(v)=self.horses.equine(h.id){
+                    let scale=self.horses.native_visual(h.id).map_or(1.,|n|n.0);
+                    let (stride,amount)=self.horses.visual_stride(h.id);
+                    let start=self.gfx.as_ref().and_then(|g|g.equine_atlas_start);
+                    equine_visual::vertices(out,h,v.species(),v.slots().is_some(),scale,stride,amount,start,self.light_at(h.pos+Vec3::new(0.,0.8,0.)));
+                    continue;
+                }
                 #[cfg(feature="qa-horse-body-native")]
                 let native=self.horses.native_visual(h.id);
                 #[cfg(not(feature="qa-horse-body-native"))]
@@ -289,6 +297,11 @@ impl App {
             let delta = horse.pos-self.player.pos;
             if delta.dot(delta) > 4096.0 || !self.world.is_resident(horse.pos.block_pos()) { continue; }
             let (stride,stride_amount) = self.horses.visual_stride(horse.id);
+            #[cfg(feature="qa-equine-visual")]
+            if let Some(v)=self.horses.equine(horse.id){
+                let scale=self.horses.native_visual(horse.id).map_or(1.,|n|n.0);
+                equine_visual::vertices(out,horse,v.species(),v.slots().is_some(),scale,stride,stride_amount,None,self.light_at(horse.pos+Vec3::new(0.,0.8,0.)));continue;
+            }
             #[allow(unused_mut)] let mut pose = HorseDrawPose {
                 pos: horse.pos, yaw: horse.yaw, stride, stride_amount,
                 coat: (horse.id%7) as u8, markings: ((horse.id>>12)%5) as u8, saddled: horse.saddled, armor: horse.armor,

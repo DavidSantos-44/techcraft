@@ -862,6 +862,7 @@ struct Gfx {
     #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
     #[cfg(feature="qa-parrot-visual")] parrot_atlas_start:Option<u32>,
     #[cfg(feature="qa-ocelot-app")] ocelot_atlas:Option<u32>,
+    #[cfg(feature="qa-equine-visual")] equine_atlas_start:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1352,6 +1353,18 @@ impl Gfx {
                 let image=local.unwrap_or_else(crate::texpack::fallback_ocelot_sheet);
                 atlas_data.extend_from_slice(&image.rgba);
                 (total_layers+1,Some(total_layers))
+            }else{(total_layers,None)}
+        };
+        #[cfg(feature="qa-equine-visual")]
+        let (total_layers,equine_atlas_start)={
+            if equine_cargo_app::visual_root_authenticated()&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(4)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                let local=if std::env::var("TEXTURAS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){None}else{
+                    crate::texpack::global().and_then(|p|crate::texpack::load_local_equine_sheets(&p.source_path).ok())
+                        .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_equine_sheets(&p).ok()))
+                };
+                let sheets=local.unwrap_or_else(crate::texpack::fallback_equine_sheets);
+                for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
+                (total_layers+4,Some(total_layers))
             }else{(total_layers,None)}
         };
         crate::diag::info(&format!(
@@ -1872,6 +1885,7 @@ impl Gfx {
             #[cfg(feature="qa-endermite-native")] endermite_tile,
             #[cfg(feature="qa-parrot-visual")] parrot_atlas_start,
             #[cfg(feature="qa-ocelot-app")] ocelot_atlas,
+            #[cfg(feature="qa-equine-visual")] equine_atlas_start,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -29122,3 +29136,5 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-equine-cargo-app")] mod equine_cargo_app;
 #[cfg(feature="qa-equine-cargo-app")] pub use equine_cargo_app::{prepare_equine_cargo_stage,equine_cargo_open_proof};
+
+#[cfg(feature="qa-equine-visual")] mod equine_visual;
