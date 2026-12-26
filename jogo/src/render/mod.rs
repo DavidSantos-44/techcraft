@@ -2864,6 +2864,7 @@ struct App {
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:f32,
+    #[cfg(feature="qa-parrot-natural-app")] parrot_natural:Option<parrot_natural_app::Runtime>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3287,6 +3288,7 @@ impl App {
             #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:20.,
+            #[cfg(feature="qa-parrot-natural-app")] parrot_natural:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -11831,6 +11833,10 @@ impl App {
     ) -> bool {
         #[cfg(all(feature="qa-goat-native-ram-app",not(feature="qa-goat-native-ram-stage")))]
         if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
+        #[cfg(feature="qa-goat-repeat-app")]
+        if !self.archive_goat_repeat_stage(new_city.is_some()){
+            self.show_error("NÃO DEU PARA SALVAR","Memória da cabra fora da bancada assinada.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-goat-native-ram-stage")]
         if !self.archive_goat_ram_stage(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
@@ -12460,6 +12466,7 @@ impl App {
         #[cfg(feature="qa-goat-native-ram-stage")]
         let goat_ram_room=goat_ram_stage::prepare_open(path)?;
         #[cfg(feature="qa-parrot-native-app")] let parrot_room=parrot_app::prepare_open(path)?;
+        #[cfg(feature="qa-goat-repeat-app")] let goat_repeat_room=goat_repeat_stage::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12510,7 +12517,9 @@ impl App {
         if goat_ram_room{self.bind_goat_ram_stage()?;}
         #[cfg(feature="qa-parrot-native-app")]
         {self.parrot_room=None;self.parrot_flights.clear();self.parrot_click_nonce=0;
+            #[cfg(feature="qa-parrot-natural-app")] {self.parrot_natural=None;}
             if parrot_room{self.bind_parrot_room(path)?;}}
+        #[cfg(feature="qa-goat-repeat-app")] if goat_repeat_room{self.bind_goat_repeat_stage()?;}
         Ok(())
     }
 
@@ -12745,6 +12754,11 @@ impl App {
                 if (!loaded.world.parrot_records().is_empty()||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty()))
                     &&(!parrot_app::signed(path)||profile.is_some()||shulker_session.is_some()||loaded.dimension!=Dimension::Overworld||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty())){
                     return Err("PRA1 exige bancada assinada de papagaios.".into());
+                }
+                #[cfg(feature="qa-goat-repeat-app")]
+                if (!loaded.world.goat_ram_memories.is_empty()||loaded.others.iter().any(|d|!d.world.goat_ram_memories.is_empty()))
+                    &&(!goat_repeat_stage::signed(path)||profile.is_some()||shulker_session.is_some()){
+                    return Err("GRM1 exige bancada assinada de ciclo de cabra.".into());
                 }
                 #[cfg(feature="qa-horse-spawn-native")]
                 let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
@@ -14200,7 +14214,9 @@ impl App {
         #[cfg(not(feature="qa-general58-stage"))]
         let stage_creeper_room=false;
         if !stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
-            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+            let passives=self.eco.is_none();
+            #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
+            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
                 #[cfg(feature="qa-creeper-scheduler-native")]
                 if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
                 #[cfg(not(feature="qa-creeper-scheduler-native"))]
@@ -29033,3 +29049,10 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};
+
+#[cfg(feature="qa-parrot-natural-app")] mod parrot_natural_app;
+#[cfg(feature="qa-parrot-natural-app")] pub use parrot_natural_app::parrot_natural_process_proof;
+#[cfg(feature="qa-parrot-natural-user-stage")] pub use parrot_natural_app::{prepare_parrot_natural_stage,parrot_natural_stage_open_proof};
+
+#[cfg(feature="qa-goat-repeat-app")] mod goat_repeat_stage;
+#[cfg(feature="qa-goat-repeat-app")] pub use goat_repeat_stage::{prepare_goat_repeat_stage,goat_repeat_stage_open_proof};

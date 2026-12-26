@@ -1,0 +1,1 @@
+fn main()->Result<(),String>{let mut a=std::env::args_os().skip(1);let p=std::path::PathBuf::from(a.next().ok_or("raiz nova absoluta")?);if a.next().is_some(){return Err("raiz nova absoluta".into());}jogo_voxel::render::prepare_goat_repeat_stage(&p)}

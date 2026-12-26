@@ -1,0 +1,15 @@
+TECHCRAFT - PRÉVIA GERAL 68 
+Extraia o ZIP inteiro em pasta nova. Coloque seu textures.zip pessoal ao lado de TechCraft.exe e abra Jogar-Geral.cmd. Atualizador desligado. Nunca substitua seus mundos pessoais pelos descartáveis.
+
+NOVOS (2)
+1. Cabra - novo ciclo da investida: a cabra berrante começa perto do fim de sua recarga inicial, corre e acerta. Aguarde alguns segundos (recarga da berrante de 5 a 15 s), mantendo-se em terreno aberto e ao alcance dela; confira que volta a se preparar e atacar após a recarga. Pode salvar no meio, inclusive no preparo, e reabrir. Não deve repetir durante a recarga.
+2. Papagaio - geracao natural: comece parado. Não tem papagaio colocado previamente. Um deve nascer na Jungle no próximo evento, longe do jogador. Confira o arquivo PAPAGAIO-NATURAL.txt e jogo.log para coordenadas; use F3. A posição prevista costuma ser X=-352, Y=69 no F3, Z=-900. Vá até ele, confira o comportamento e salve/reabra. O evento real pode mudar se você andar antes. O modo de geração está restrito à bancada, não é a versão final da geração normal em todos os biomas.
+
+PENDENTES DAS G66/G67 (somente se ainda não testou; pule tudo já aprovado)
+3. Slimes naturais (G66): aguarde na plataforma de observação e confira se surgem naturalmente nas câmaras. Saia e reabra. Não desligue DADOS_MINECRAFT. Leia COORDENADAS.txt se precisar.
+4. Cabra - chifre na pedra: um chifre deve cair; salve/reabra, sem duplicar.
+5. Cabra - parede de terra: não deve deixar chifre.
+6. Cabra - investida no jogador: dano e empurrão; salve após a investida terminar.
+7. Cabra - bloqueio com escudo: segure direito mirando a cabra; sem dano e empurrão menor.
+8. Papagaio - domar e seguir: sementes, mão vazia para sentar/levantar, afaste-se 5 blocos para seguir, encoste após 5 segundos para subir ao ombro. Inventário E mostra no retrato com skin local; salve/reabra e entre na água, sem duplicar.
+Os seis mundos são os mesmos pendentes das duas entregas anteriores, reunidos para evitar baixar três ZIPs. Não repita testes que você já aprovou.

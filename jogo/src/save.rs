@@ -383,7 +383,9 @@ mod brasa;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
 #[cfg(feature="qa-parrot-archive")] mod parrot_profile;
 #[cfg(feature="qa-parrot-shoulder-profile")] mod parrot_shoulder_profile;
+#[cfg(feature="qa-goat-ram-memory-profile")] mod goat_ram_memory_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-goat-ram-memory-profile")] if version==goat_ram_memory_profile::VERSION{return true;}
     #[cfg(feature="qa-goat-cooldown-profile")] if version==goat_cooldown_profile::VERSION{return true;}
     #[cfg(feature="qa-parrot-shoulder-profile")] if version==parrot_shoulder_profile::VERSION{return true;}
     #[cfg(feature="qa-parrot-archive")] if version==parrot_profile::VERSION{return true;}
@@ -1326,9 +1328,19 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
         #[cfg(feature="qa-parrot-shoulder-profile")] let bodies=bodies||player.is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some));
         if bodies{return Vec::new();}
     }
+    #[cfg(feature="qa-goat-ram-memory-profile")]
+    if std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|!w.goat_ram_memories.is_empty())
+        &&std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|!w.goat_cooldowns.is_empty()){return Vec::new();}
+    #[cfg(all(feature="qa-goat-ram-memory-profile",feature="qa-parrot-archive"))]
+    if std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|!w.goat_ram_memories.is_empty()){
+        let birds=std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|!w.parrot_records().is_empty());
+        #[cfg(feature="qa-parrot-shoulder-profile")] let birds=birds||player.is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some));
+        if birds{return Vec::new();}
+    }
     #[cfg(feature="qa-goat-cooldown-profile")] let out=goat_cooldown_profile::wrap(out,world,others);
     #[cfg(feature="qa-parrot-archive")] let out=parrot_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-parrot-shoulder-profile")] let out=parrot_shoulder_profile::wrap(out,world,player,extras,others);
+    #[cfg(feature="qa-goat-ram-memory-profile")] let out=goat_ram_memory_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3817,6 +3829,15 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-parrot-archive")]
     if !parrot_outer&&(!game.world.parrot_records().is_empty()||game.others.iter().any(|d|!d.world.parrot_records().is_empty())){return Err(SaveError::CorruptChunk);}
 
+    #[cfg(feature="qa-goat-ram-memory-profile")]
+    if std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.goat_ram_memories.is_empty())
+        &&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.goat_cooldowns.is_empty()){return Err(SaveError::CorruptChunk);}
+    #[cfg(all(feature="qa-goat-ram-memory-profile",feature="qa-parrot-archive"))]
+    if std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.goat_ram_memories.is_empty()){
+        let birds=std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.parrot_records().is_empty());
+        #[cfg(feature="qa-parrot-shoulder-profile")] let birds=birds||game.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some));
+        if birds{return Err(SaveError::CorruptChunk);}
+    }
     #[cfg(feature="qa-contact-hostile-archive")]
     let contact_outer=save_version_of(data)==Some(contact_hostile_profile::VERSION);
     #[cfg(not(feature="qa-contact-hostile-archive"))]
@@ -3870,6 +3891,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-goat-ram-memory-profile")] if save_version_of(data)==Some(goat_ram_memory_profile::VERSION){return goat_ram_memory_profile::open(data);}
     #[cfg(feature="qa-goat-cooldown-profile")] if save_version_of(data)==Some(goat_cooldown_profile::VERSION){return goat_cooldown_profile::open(data);}
     #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(data)==Some(parrot_shoulder_profile::VERSION){return parrot_shoulder_profile::open(data);}
     #[cfg(feature="qa-parrot-archive")] if save_version_of(data)==Some(parrot_profile::VERSION){return parrot_profile::open(data);}
@@ -6248,6 +6270,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-goat-ram-memory-profile")] if save_version_of(bytes)==Some(goat_ram_memory_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-goat-cooldown-profile")] if save_version_of(bytes)==Some(goat_cooldown_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(bytes)==Some(parrot_shoulder_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(bytes)==Some(armadillo_scute_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9394,4 +9417,18 @@ fn general67_private_goat_and_parrot_scopes_cannot_share_snapshot(){
     assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[bird])));
     assert!(game_to_bytes(&w,None,&HashMap::new()).is_empty());
     println!("GENERAL67_SCOPES_OK goat_positive=1 mixed_parrot_refused=1 no_cross_ownership=1");
+}
+
+#[cfg(all(test,feature="qa-general68-stage"))]
+#[test]
+fn general68_general_ram_and_parrot_scopes_cannot_mix(){
+    let mut w=World::new(75);w.native_clock=Some(crate::native_world_clock::Clock::from_parts(6000,599,0,false).unwrap());
+    let mut g=Mob::new(MobKind::Goat,Vec3::new(5.,220.,5.),21);g.restore_goat(2,true);g.farm_kept=true;
+    w.set_farm_records(&crate::farm_save::snapshot(&[g],0)).unwrap();
+    w.goat_ram_memories=vec![crate::mobs_restantes::goat_ram_memory_archive::Record{id:21,last:599,remaining:1}];
+    assert!(!game_to_bytes(&w,None,&HashMap::new()).is_empty());
+    let bird=Mob::new_selected_parrot(Vec3::new(6.,220.,5.),23,|_|Some(2)).unwrap();
+    assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[bird])));
+    assert!(game_to_bytes(&w,None,&HashMap::new()).is_empty());
+    println!("GENERAL68_SCOPES_OK memory_positive=1 mixed_bird_refused=1");
 }

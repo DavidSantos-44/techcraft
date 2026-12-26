@@ -930,3 +930,198 @@ fn goat_cooldown_archive_private_exact_resume(){
     assert!(decode(&bad).is_none());
     println!("GOAT_COOLDOWN_ARCHIVE_CORE_OK exact_remaining=1 cold_tick=1 wrong_identity_variant_clock_refused=1 crc_valid_bad_flag=1 no_save_activation=1");
 }
+
+// Source GoatAi.initMemories samples the normal provider even for a
+// screaming goat. Ram activity separately requires absent cooldown,
+// absent breeding target and absent tempting player. The source nearest
+// visible sensor and combat conditions are explicit evidence inputs.
+#[cfg(feature="qa-goat-ram-readmission")]
+pub(crate) mod goat_readmission{
+    use super::ram_policy;
+    use crate::{math::{Aabb,Vec3},mobs::MobKind,vehicle};
+    pub const TARGET_RANGE:f64=16.;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum Identity{Player,Mob(u64)}
+    #[derive(Clone,Copy,Debug)]
+    pub struct Target{
+        pub id:Identity,pub kind:Option<MobKind>,pub feet:Vec3,pub body:Aabb,
+        pub alive:bool,pub visible:bool,pub attackable:bool,pub effective_range:f64,
+    }
+    #[derive(Clone,Copy,Debug)]
+    pub struct Border{pub min_x:f64,pub max_x:f64,pub min_z:f64,pub max_z:f64}
+    #[derive(Clone,Copy,Debug)]
+    pub struct Memory{pub cooldown_absent:bool,pub breed_absent:bool,pub tempting_absent:bool,pub ram_target_absent:bool}
+    impl Memory{
+        pub fn permits(self)->bool{self.cooldown_absent&&self.breed_absent&&self.tempting_absent&&self.ram_target_absent}
+    }
+    impl Border{
+        fn contains(self,b:Aabb)->bool{
+            [self.min_x,self.max_x,self.min_z,self.max_z].iter().all(|x|x.is_finite())
+                &&self.min_x<self.max_x&&self.min_z<self.max_z
+                &&f64::from(b.min.x)>=self.min_x&&f64::from(b.max.x)<=self.max_x
+                &&f64::from(b.min.z)>=self.min_z&&f64::from(b.max.z)<=self.max_z
+        }
+    }
+    pub fn initial_cooldown(bounded:impl FnMut(u32)->Option<u32>)->Option<u16>{ram_policy::sample_cooldown(false,bounded)}
+    pub fn nearest(goat_id:u64,feet:Vec3,memory:Memory,border:Border,targets:&[Target])->Option<Target>{
+        if goat_id==0||!vehicle::finite(feet)||!memory.permits(){return None;}
+        let mut found:Option<(Target,f64)>=None;
+        let mut ids=std::collections::HashSet::new();
+        for t in targets.iter().copied(){
+            let key=match t.id{Identity::Player=>0,Identity::Mob(id)=>id};
+            if !ids.insert(key){return None;}
+            if t.id==Identity::Mob(goat_id)||t.kind==Some(MobKind::Goat)||!t.alive||!t.visible||!t.attackable
+                ||!vehicle::finite(t.feet)||!vehicle::finite(t.body.min)||!vehicle::finite(t.body.max)
+                ||t.body.min.x>=t.body.max.x||t.body.min.y>=t.body.max.y||t.body.min.z>=t.body.max.z
+                ||!border.contains(t.body)||!t.effective_range.is_finite()||t.effective_range<=0.||t.effective_range>TARGET_RANGE{continue;}
+            if matches!(t.id,Identity::Player)!=t.kind.is_none()||t.id==Identity::Mob(0){continue;}
+            let d=[f64::from(t.feet.x)-f64::from(feet.x),f64::from(t.feet.y)-f64::from(feet.y),f64::from(t.feet.z)-f64::from(feet.z)];
+            let d=d.iter().map(|x|x*x).sum::<f64>();if d>t.effective_range*t.effective_range{continue;}
+            if found.is_none_or(|(_,prev)|d<prev){found=Some((t,d));}
+        }
+        found.map(|(t,_)|t)
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-readmission"))]
+#[test]
+fn goat_readmission_memory_and_actual_nearest_visible_target(){
+    use goat_readmission::*;
+    use crate::{math::Vec3,mobs::{Mob,MobKind},world::World,chunk::ChunkPos,block::{STONE,AIR},math::IVec3,vehicle};
+    let all=Memory{cooldown_absent:true,breed_absent:true,tempting_absent:true,ram_target_absent:true};
+    let border=Border{min_x:-32.,max_x:32.,min_z:-32.,max_z:32.};
+    let mut w=World::new(73);w.generate_area(ChunkPos::new(0,0),2);
+    for x in -6..=22{for z in -6..=22{for y in 219..224{w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});}}}
+    let mut g=Mob::new(MobKind::Goat,Vec3::new(2.5,220.,10.5),21);
+    let pig=Mob::new(MobKind::Pig,Vec3::new(8.5,220.,8.5),23);
+    let other_goat=Mob::new(MobKind::Goat,Vec3::new(3.5,220.,10.5),25);
+    let mk=|m:&Mob|Target{id:Identity::Mob(m.id),kind:Some(m.kind),feet:m.pos,body:m.aabb(),alive:m.health>0.,visible:true,attackable:true,effective_range:16.};
+    let player_pos=Vec3::new(13.5,220.,8.5);let player=Target{id:Identity::Player,kind:None,feet:player_pos,body:vehicle::body(player_pos,0.3,1.8),alive:true,visible:true,attackable:true,effective_range:16.};
+    let targets=[mk(&g),mk(&other_goat),player,mk(&pig)];
+    for memory in [Memory{cooldown_absent:false,..all},Memory{breed_absent:false,..all},Memory{tempting_absent:false,..all},Memory{ram_target_absent:false,..all}]{assert!(nearest(g.id,g.pos,memory,border,&targets).is_none());}
+    let target=nearest(g.id,g.pos,all,border,&targets).unwrap();assert_eq!(target.id,Identity::Mob(pig.id));
+    assert_eq!(nearest(g.id,g.pos,all,border,&[Target{visible:false,..mk(&pig)},player]).unwrap().id,Identity::Player);
+    assert!(nearest(g.id,g.pos,all,Border{max_x:8.,..border},&[mk(&pig),player]).is_none());
+    assert!(nearest(g.id,g.pos,all,border,&[Target{effective_range:4.,..mk(&pig)}]).is_none());
+    assert!(nearest(g.id,g.pos,all,border,&[mk(&pig),mk(&pig)]).is_none());
+    let mut draws=0;
+    for n in 0..=5400{assert_eq!(initial_cooldown(|bound|{draws+=1;assert_eq!(bound,5401);Some(n)}),Some(600+n as u16));}
+    assert_eq!(draws,5401);
+    // The actual selected nearest body reaches the real run-up adapter.
+    let session=g.start_goat_runup(&w,target.feet.block_pos(),99,|_|true).expect("actual source run-up candidate");
+    assert!(!g.goat_ramming());drop(session);
+    println!("GOAT_READMISSION_CORE_OK initial_normal_provider=5401 memory_absent=4 nearest_non_goat=1 visibility_range_border=1 actual_runup=1 no_normal_activation=1");
+}
+
+// Java CountDownCooldownTicks canStillUse is positive-only, tick
+// decrements the present integer, and stop erases it. The zero integer
+// is still a present memory until the next behavior stop. Initial
+// screaming goats use the normal cooldown provider (up to 6000).
+// This is a distinct future carrier, not a widened terminal-only GRP1.
+#[cfg(feature="qa-goat-ram-absent-memory")]
+pub(crate) mod goat_ram_memory{
+    use super::{goat_readmission,ram_policy};
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct MemoryClock{last:u64,remaining:Option<u16>}
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum Event{Counting(u16),Erased,Absent}
+    impl MemoryClock{
+        pub fn initial(tick:u64,bounded:impl FnMut(u32)->Option<u32>)->Option<Self>{
+            Self::restore(tick,Some(goat_readmission::initial_cooldown(bounded)?))
+        }
+        pub fn restore(last:u64,remaining:Option<u16>)->Option<Self>{
+            if remaining.is_some_and(|n|n>ram_policy::cooldown_bounds(false).1){return None;}
+            Some(Self{last,remaining})
+        }
+        pub fn tick(&mut self,tick:u64)->Option<Event>{
+            if self.last.checked_add(1)!=Some(tick){return None;}
+            self.last=tick;
+            Some(match self.remaining{
+                Some(0)=>{self.remaining=None;Event::Erased},
+                Some(n)=>{self.remaining=Some(n-1);Event::Counting(n-1)},
+                None=>Event::Absent,
+            })
+        }
+        pub fn absent(self)->bool{self.remaining.is_none()}
+        pub fn archived(self)->(u64,Option<u16>){(self.last,self.remaining)}
+        /// Terminal event occurs at the already completed current tick;
+        /// never consumes a duplicate tick, and cannot overwrite a
+        /// currently-present cooldown.
+        pub fn finish(&mut self,tick:u64,screaming:bool,bounded:impl FnMut(u32)->Option<u32>)->bool{
+            if self.last!=tick||!self.absent(){return false;}
+            let Some(n)=ram_policy::sample_cooldown(screaming,bounded)else{return false;};
+            self.remaining=Some(n);true
+        }
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-absent-memory"))]
+#[test]
+fn goat_ram_memory_initial_screamer_zero_present_and_cold_stop(){
+    use goat_ram_memory::*;
+    let mut m=MemoryClock::initial(5,|bound|{assert_eq!(bound,5401);Some(0)}).unwrap();
+    assert_eq!(m.archived(),(5,Some(600)));assert!(!m.absent());
+    assert_eq!(m.tick(7),None);assert_eq!(m.tick(5),None);
+    for t in 6..=605{assert_eq!(m.tick(t),Some(Event::Counting((605-t)as u16)));}
+    assert_eq!(m.archived(),(605,Some(0)));assert!(!m.absent());
+    assert!(!m.finish(605,true,|_|panic!("zero is still present")));
+    let mut cold=MemoryClock::restore(605,Some(0)).unwrap();
+    assert_eq!(cold.tick(606),Some(Event::Erased));assert!(cold.absent());
+    assert_eq!(cold.tick(606),None);assert_eq!(cold.tick(608),None);
+    assert!(cold.finish(606,true,|bound|{assert_eq!(bound,201);Some(200)}));
+    assert_eq!(cold.archived(),(606,Some(300)));
+    assert!(!cold.finish(606,true,|_|panic!("terminal won't overwrite")));
+    for t in 607..=906{assert_eq!(cold.tick(t),Some(Event::Counting((906-t)as u16)));}
+    assert_eq!(cold.tick(907),Some(Event::Erased));assert_eq!(cold.tick(908),Some(Event::Absent));
+    let absent=MemoryClock::restore(908,None).unwrap();assert!(absent.absent());
+    assert_eq!(MemoryClock::restore(7,Some(6000)).unwrap().archived(),(7,Some(6000)));
+    assert!(MemoryClock::restore(7,Some(6001)).is_none());
+    println!("GOAT_RAM_ABSENT_MEMORY_OK initial6000_even_screamer=1 zero_present=1 next_tick_erases=1 cold_exact=1 terminal_no_overwrite=1 no_replay=1 native_activation_off=1");
+}
+
+// The source stores one optional integer memory, not its initial or
+// terminal origin and not an extra screaming marker. Use a separate
+// carrier from GRP1, whose terminal-only variant bounds stay frozen.
+#[cfg(feature="qa-goat-ram-memory-profile")]
+pub(crate) mod goat_ram_memory_archive{
+    use super::goat_ram_memory::MemoryClock;
+    const CAP:usize=256;const ROW:usize=18;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Record{pub id:u64,pub last:u64,pub remaining:u16}
+    impl Record{
+        pub fn valid(self)->bool{self.id!=0&&self.id&1==1&&self.id&(1u64<<63)==0&&self.remaining<=6000}
+        pub fn restore(self,id:u64,tick:u64)->Option<MemoryClock>{
+            if !self.valid()||id!=self.id||tick!=self.last{return None;}MemoryClock::restore(tick,Some(self.remaining))
+        }
+    }
+    pub fn encode(rows:&[Record])->Option<Vec<u8>>{
+        if rows.len()>CAP{return None;}let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
+        if rows.iter().any(|r|!r.valid())||rows.windows(2).any(|x|x[0].id==x[1].id){return None;}
+        let mut out=b"GMR1".to_vec();out.extend((rows.len()as u16).to_le_bytes());
+        for r in rows{out.extend(r.id.to_le_bytes());out.extend(r.last.to_le_bytes());out.extend(r.remaining.to_le_bytes());}
+        out.extend(crate::texpack::crc32(&out).to_le_bytes());Some(out)
+    }
+    pub fn decode(bytes:&[u8])->Option<Vec<Record>>{
+        if bytes.len()<10||&bytes[..4]!=b"GMR1"{return None;}
+        let n=u16::from_le_bytes(bytes[4..6].try_into().ok()?)as usize;let len=6+n*ROW;
+        if n>CAP||bytes.len()!=len+4||crate::texpack::crc32(&bytes[..len]).to_le_bytes()!=bytes[len..]{return None;}
+        let mut prev=0;let mut rows=Vec::with_capacity(n);
+        for b in bytes[6..len].chunks_exact(ROW){
+            let r=Record{id:u64::from_le_bytes(b[..8].try_into().ok()?),last:u64::from_le_bytes(b[8..16].try_into().ok()?),remaining:u16::from_le_bytes(b[16..].try_into().ok()?)};
+            if !r.valid()||r.id<=prev{return None;}prev=r.id;rows.push(r);
+        }
+        Some(rows)
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-memory-profile"))]
+#[test]
+fn goat_ram_memory_archive_present_zero_and_initial_normal_range(){
+    use goat_ram_memory_archive::*;
+    use goat_ram_memory::Event;
+    let a=Record{id:21,last:700,remaining:0};let b=Record{id:23,last:700,remaining:6000};
+    let bytes=encode(&[b,a]).unwrap();assert_eq!(decode(&bytes),Some(vec![a,b]));assert_eq!(encode(&decode(&bytes).unwrap()),Some(bytes.clone()));
+    assert!(encode(&[a,a]).is_none());assert!(encode(&[Record{remaining:6001,..a}]).is_none());
+    assert!(a.restore(21,701).is_none());assert!(a.restore(23,700).is_none());
+    let mut zero=a.restore(21,700).unwrap();assert!(!zero.absent());assert_eq!(zero.tick(701),Some(Event::Erased));
+    for cut in 0..bytes.len(){assert!(decode(&bytes[..cut]).is_none());}
+    let mut bad=bytes.clone();let end=bad.len()-4;bad[22..24].copy_from_slice(&6001u16.to_le_bytes());let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);assert!(decode(&bad).is_none());
+    println!("GOAT_RAM_MEMORY_ARCHIVE_OK source_optional_integer=1 zero_stored=1 normal6000_screamer=1 crc_valid_bad_range=1");
+}

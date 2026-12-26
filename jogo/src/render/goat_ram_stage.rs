@@ -35,7 +35,7 @@ fn signed(path:&Path)->Option<u64>{
         ||!java_end_runtime::ordinary_path(path)||parent.file_name()?.to_str()!=Some(slug.as_str())
         ||path.file_name()?.to_str()!=Some(crate::shell::WORLD_SAVE_FILE)
         ||parent.canonicalize().ok()!=root.join("mundos").join(slug).canonicalize().ok()
-        ||["parrot-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok()){return None;}
+        ||["parrot-cena.cfg","parrot-natural-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok()){return None;}
     Some(seed)
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
@@ -65,6 +65,7 @@ impl App{
     }
     pub(super) fn archive_goat_ram_stage(&mut self,mixed:bool)->bool{
         let claims=!self.world.goat_cooldowns.is_empty()||self.inactive.iter().any(|d|!d.world.goat_cooldowns.is_empty());
+        #[cfg(feature="qa-goat-repeat-app")] if self.goat_native_session.as_ref().is_some_and(|s|s.repeat){return !claims;}
         if self.goat_native_session.is_none(){return !claims;}
         if mixed||self.world.dimension!=Dimension::Overworld||self.city_profile.is_some()||self.shulker_session.is_some()
             ||self.phantom_timing.is_some()||self.advancement_session.is_some()||self.inactive.iter().any(|d|!d.world.goat_cooldowns.is_empty())
