@@ -2897,6 +2897,7 @@ struct App {
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:f32,
     #[cfg(feature="qa-parrot-natural-app")] parrot_natural:Option<parrot_natural_app::Runtime>,
     #[cfg(feature="qa-donkey-natural-app")] donkey_natural:Option<donkey_natural_app::Runtime>,
+    #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:Option<skeleton_trap_app::Runtime>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3325,6 +3326,7 @@ impl App {
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_last_hp:20.,
             #[cfg(feature="qa-parrot-natural-app")] parrot_natural:None,
             #[cfg(feature="qa-donkey-natural-app")] donkey_natural:None,
+            #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -8621,7 +8623,7 @@ impl App {
             #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app"))] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app"))] let advanced=*clock;
+                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-skeleton-trap-app"))] let advanced=*clock;
                 #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
                 #[cfg(feature="qa-slime-scheduler-native")] self.complete_slime_scheduler_ticks(before,advanced);
                 #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
@@ -8629,6 +8631,7 @@ impl App {
                 #[cfg(feature="qa-parrot-native-app")] self.complete_parrot_ticks(before,advanced);
                 #[cfg(feature="qa-ocelot-app")] self.complete_ocelot_ticks(before,advanced);
                 #[cfg(feature="qa-donkey-natural-app")] self.complete_donkey_natural_ticks(before,advanced);
+                #[cfg(feature="qa-skeleton-trap-app")] self.complete_skeleton_trap_ticks(before,advanced);
             }
         }
     }
@@ -11009,6 +11012,7 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-skeleton-trap-app")] if self.skeleton_trap.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-composter-runtime")]
@@ -11111,6 +11115,7 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        #[cfg(feature="qa-skeleton-trap-app")] if self.skeleton_trap.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active(){return;}
         #[cfg(feature="qa-composter-runtime")]
@@ -11153,6 +11158,7 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        #[cfg(feature="qa-skeleton-trap-app")] if self.skeleton_trap.is_some(){return;}
         #[cfg(feature="qa-feather-runtime-room")]
         if self.feather_room_active{return;}
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -11881,6 +11887,8 @@ impl App {
         if !self.archive_goat_ram_stage(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
         }
+        #[cfg(feature="qa-skeleton-trap-app")]
+        if !self.archive_skeleton_trap(){self.show_error("NÃO DEU PARA SALVAR","Armadilha fora da bancada assinada ou vínculo inválido; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-ocelot-app")]
         if !self.archive_selected_ocelot(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Jaguatirica fora da bancada assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
@@ -12586,6 +12594,7 @@ impl App {
             #[cfg(feature="qa-ocelot-natural-app")] {self.ocelot_natural_session=None;}
             if ocelot_room{self.bind_ocelot_room(path)?;}}
         #[cfg(feature="qa-donkey-natural-app")] {self.donkey_natural=None;if donkey_natural_app::claims(path){self.bind_donkey_natural(path)?;}}
+        #[cfg(feature="qa-skeleton-trap-app")] {self.skeleton_trap=None;if skeleton_trap_app::claims(path){self.bind_skeleton_trap(path)?;}}
         Ok(())
     }
 
@@ -12613,6 +12622,8 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(not(feature="qa-skeleton-trap-app"))] if path.parent().is_some_and(|p|p.join("skeleton-trap-cena.cfg").symlink_metadata().is_ok()){return Err("Armadilha exige executável QA".into());}
+        #[cfg(all(feature="qa-skeleton-trap-profile",not(feature="qa-skeleton-trap-app")))] if save::skeleton_trap_header(path){return Err("STQ1 fora da bancada assinada".into());}
         #[cfg(feature="qa-equine-cargo-app")] let equine_room=equine_cargo_app::prepare_open(path)?;
         #[cfg(all(feature="qa-equine-cargo-profile",not(feature="qa-equine-cargo-app")))]
         if save::equine_cargo_header(path){return Err("EQC1 fora da bancada assinada; arquivo mantido.".into());}
@@ -14653,6 +14664,7 @@ impl App {
                 });
             },
         );
+        #[cfg(feature="qa-skeleton-trap-app")] self.sync_skeleton_trap_after_mobs();
         if self.world.dimension == Dimension::Overworld {
             self.world.cerco.passo(dt, &mut self.mobs);
             self.trade_session.heroi = self.world.cerco.heroi > 0.0;
@@ -29171,3 +29183,5 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-equine-ride-app")] mod equine_ride_app;
 #[cfg(feature="qa-equine-ride-app")] pub use equine_ride_app::{prepare_equine_ride_stage,equine_ride_open_proof};
+#[cfg(feature="qa-skeleton-trap-app")] mod skeleton_trap_app;
+#[cfg(feature="qa-skeleton-trap-app")] pub use skeleton_trap_app::{prepare_skeleton_trap_stage,skeleton_trap_open_proof};

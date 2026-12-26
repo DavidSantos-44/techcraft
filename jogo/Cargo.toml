@@ -733,3 +733,7 @@ required-features = ["qa-equine-ride-app"]
 [[example]]
 name = "qa_general72_stage"
 required-features = ["main-consolidada","qa-general72-stage"]
+
+[[example]]
+name = "qa_skeleton_trap_stage"
+required-features = ["qa-skeleton-trap-app"]

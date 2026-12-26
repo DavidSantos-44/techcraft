@@ -9581,3 +9581,6 @@ fn general71_equine_cargo_and_ocelot_profiles_cannot_mix(){
     assert!(w.set_ocelot_lifecycles(&[]));assert!(w.set_ocelot_records(&[]));assert_eq!(game_to_bytes(&w,None,&HashMap::new()),eq);
     println!("GENERAL71_EQC_SCOPE_OK positive_eqc=1 oca_refused=1 ocb_refused=1 exact_restored=1");
 }
+
+#[cfg(feature="qa-skeleton-trap-profile")]
+pub(crate) fn skeleton_trap_header(path:&std::path::Path)->bool{let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(skeleton_trap_profile::VERSION)}
