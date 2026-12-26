@@ -641,3 +641,25 @@ for op,t in rs:
             if alias==a.group(2) and t.strip().split(":")[-1].startswith("("+ "".join(desc(v) for v in args.split(",") if v)+")") and n not in sun_calls:sun_calls.append(n)
 print("TRAP_SUN_ORDER_FACT",json.dumps(sun_calls))
 print("TRAP_COOLDOWN_SUN_SOURCE_OK no_media=1")
+
+# Source cold-save facts: timer vs persistent entity flags, exact selected
+# combat arithmetic and unbreaking durability hooks. Facts only.
+for c in [entity,living,sk]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("addAdditionalSaveData","readAdditionalSaveData","saveWithoutId","load"):continue
+        rs=exact(c,n,args,alias);f=members(rs,c)
+        timer_ops=[o for o,t in rs if o in ("getfield","putfield") and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(inv_alias)+r":",t)]
+        last_ops=[o for o,t in rs if o in ("getfield","putfield") and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(last_alias)+r":",t)]
+        print("TRAP_COLD_COOLDOWN_FACT",c.rsplit(".",1)[-1],n,args,json.dumps({"keys":f["keys"],"invulnerableTime":timer_ops,"lastHurt":last_ops},separators=(",",":")))
+for c in ["net.minecraft.world.damagesource.CombatRules",living,"net.minecraft.world.item.ItemStack"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getDamageAfterAbsorb","getDamageAfterMagicAbsorb","getDamageAfterArmorAbsorb","getDamageAfterMagicAbsorb","hurtArmor","hurtHelmet","actuallyHurt","hurtAndBreak","hurt"):continue
+        rs=exact(c,n,args,alias)
+        print("TRAP_COMBAT_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+        if c.endswith("CombatRules"):print("TRAP_COMBAT_ARITHMETIC_FACT",n,json.dumps([o for o,t in rs if o in ("fadd","fsub","fdiv","fmul","f2i","i2f")]))
+for c in sorted(classes):
+    if c.endswith(".EnchantedCountIncrease") or c.endswith(".RemoveBinomial"):
+        for n,args,alias in methods.get(c,[]):
+            if n not in ("process",):continue
+            print("TRAP_DURABILITY_SOURCE_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(exact(c,n,args,alias),c),sort_keys=True,separators=(",",":")))
+print("TRAP_COLD_COMBAT_SOURCE_OK no_media=1")
