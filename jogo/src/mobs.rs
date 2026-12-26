@@ -2123,7 +2123,8 @@ impl Mob {
                 out.guardian_beams.push((center,player_pos+Vec3::new(0.,0.9,0.),self.beam_progress()));
                 if self.beam_charge>=self.beam_active_duration(){
                     self.beam_charge=0.;
-                    out.add_player_strike(PlayerStrike{
+                    out.add_player_strike(PlayerStrike {
+                        #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                         source:center,damage:def.damage,
                         knockback:Vec3::ZERO,wither_secs:0.,
                         husk_unarmed:false,cave_spider_bite:false,
@@ -2204,7 +2205,8 @@ impl Mob {
             if dist<=def.attack_range+0.6&&self.attack_cooldown<=0.{
                 self.attack_cooldown=def.attack_cooldown_secs;
                 let dir=to_player.normalized();
-                out.add_player_strike(PlayerStrike{
+                out.add_player_strike(PlayerStrike {
+                    #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                     source:self.pos,damage:def.damage,
                     knockback:Vec3::new(dir.x,0.,dir.z).normalized()*5.+Vec3::new(0.,2.,0.),
                     wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
@@ -2304,7 +2306,8 @@ impl Mob {
             self.yaw=(-wish.x).atan2(-wish.z);
             if dist<=def.attack_range&&self.attack_cooldown<=0.{
                 self.attack_cooldown=def.attack_cooldown_secs;
-                out.add_player_strike(PlayerStrike{
+                out.add_player_strike(PlayerStrike {
+                    #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                     source:self.pos,damage:def.damage,
                     knockback:Vec3::new(wish.x,0.,wish.z).normalized()*5.+Vec3::new(0.,2.,0.),
                     wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
@@ -2789,7 +2792,8 @@ impl Mob {
                     if let Some(id)=self.dolphin_anger_mob{
                         out.mob_hits.push((id,def.damage,dir,Some(self.id)));
                     }else{
-                        out.add_player_strike(PlayerStrike{
+                        out.add_player_strike(PlayerStrike {
+                            #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                             source:center,damage:def.damage,
                             knockback:Vec3::new(dir.x,0.25,dir.z)*4.5,
                             wither_secs:0.,husk_unarmed:false,
@@ -3229,7 +3233,8 @@ impl Mob {
                     self.attack_cooldown=def.attack_cooldown_secs;
                     match mob_id{
                         Some(id)=>out.mob_hits.push((id,def.damage,dir,Some(self.id))),
-                        None=>out.add_player_strike(PlayerStrike{
+                        None=>out.add_player_strike(PlayerStrike {
+                            #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                             source:self.pos,damage:def.damage,
                             knockback:dir*4.+Vec3::new(0.,2.,0.),
                             wither_secs:0.,husk_unarmed:false,
@@ -3454,7 +3459,8 @@ impl Mob {
                         self.bear_stand_left=u::STAND_SECS;
                         if self.attack_cooldown<=0.{
                             self.attack_cooldown=def.attack_cooldown_secs;
-                            out.add_player_strike(PlayerStrike{
+                            out.add_player_strike(PlayerStrike {
+                                #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                                 source:self.pos,damage:def.damage,
                                 knockback:dir*4.+Vec3::new(0.,2.,0.),
                                 wither_secs:0.,husk_unarmed:false,
@@ -3832,7 +3838,8 @@ impl Mob {
                 };
                 match id{
                     Some(id)=>out.mob_hits.push((id,def.damage,knock,Some(self.id))),
-                    None=>out.add_player_strike(PlayerStrike{
+                    None=>out.add_player_strike(PlayerStrike {
+                        #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                         source:self.pos,damage:def.damage,knockback:knock,
                         wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
                     }),
@@ -3915,7 +3922,8 @@ impl Mob {
                     &&(pos.x-player_pos.x).abs()<=0.8
                     &&(pos.z-player_pos.z).abs()<=0.8
                     &&(pos.y-player_pos.y).abs()<=1.6{
-                    out.add_player_strike(PlayerStrike{
+                    out.add_player_strike(PlayerStrike {
+                        #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                         source:pos,damage:self.def().damage,
                         knockback:Vec3::new(0.,3.,0.),
                         wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
@@ -4257,6 +4265,7 @@ impl EggDrop {
 /// Contato individual para a casca filtrar defesa com direção.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerStrike {
+    #[cfg(feature="qa-player-contact-app")] pub(crate) identified_zombie:Option<u64>,
     pub source: Vec3,
     pub damage: f32,
     pub knockback: Vec3,
@@ -5829,7 +5838,8 @@ fn update_mobs_full_impl(
                     mob.goat_ram_left=0.;
                     reset_cooldown(mob);
                     let kb=if mob.goat_screaming{17.}else{13.};
-                    outcome.add_player_strike(PlayerStrike{
+                    outcome.add_player_strike(PlayerStrike {
+                        #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
                         source:mob.pos,damage:mr::GOAT_RAM_DAMAGE,
                         knockback:mob.goat_ram_dir*kb+Vec3::new(0.,3.5,0.),
                         wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
@@ -6294,6 +6304,7 @@ fn update_mobs_full_impl(
             let damage = (def.damage + mob.effects.attack_bonus()).max(0.0);
             let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
             outcome.add_player_strike(PlayerStrike {
+                #[cfg(feature="qa-player-contact-app")] identified_zombie:(mob.kind==MobKind::Zombie).then_some(mob.id),
                 source: mob.pos,
                 damage,
                 knockback: if mob.kind == MobKind::Ravager {

@@ -13,9 +13,10 @@ pub(super) struct TerminalEffects{
     pub window:DamageWindow,
     pub receipts:Vec<Option<TerminalResult>>,
     pub loot:Option<(VanillaData,DropRule)>,
+    #[cfg(feature="qa-player-contact-app")] pub contact:Option<super::player_contact_app::Scope>,
 }
 impl TerminalEffects{
-    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None}}
+    pub(super) fn new(rule:TerrainRule)->Self{Self{rule,window:DamageWindow::default(),receipts:Vec::new(),loot:None,#[cfg(feature="qa-player-contact-app")]contact:None}}
 }
 impl App{
     /// Signed survival proof only. Future normal binding needs the actual

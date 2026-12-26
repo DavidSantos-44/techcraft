@@ -167,6 +167,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-creeper-ai-proof"{
         if let Err(e)=jogo_voxel::render::creeper_ai_process_proof(){eprintln!("CREEPER_AI_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-player-contact-app")]
+    if args.len()==1&&args[0]=="--techcraft-player-contact-proof"{
+        if let Err(e)=jogo_voxel::render::player_contact_process_proof(){eprintln!("PLAYER_CONTACT_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-creeper-terminal-app")]
     if args.len()==1&&args[0]=="--techcraft-creeper-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_terminal_process_proof(){eprintln!("CREEPER_TERMINAL_APP_REFUSED {e}");std::process::exit(1);}return;

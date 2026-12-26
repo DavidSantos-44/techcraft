@@ -1,8 +1,8 @@
 //! Isolated fictional voxel-game effect: source-backed Java 1.21.1 raw
 //! entity health-point and motion receipt with real engine collision
 //! geometry. No application to player, mobs, terrain or inventory yet.
-//! Java uses a double-coordinate collider ray; the actual adapter here
-//! uses TechCraft f32 world geometry and is not a claim of exact edge rays.
+//! Source double-coordinate exposure traversal on the engine's actual
+//! collision boxes. The boxes are still the current TechCraft shapes.
 use crate::math::{Aabb,Vec3};
 use crate::world::World;
 pub(crate) type Point=[f64;3];
@@ -61,6 +61,57 @@ pub(crate) fn from_coverage(power:Power,center:Point,feet:Point,eye:Point,resist
     Some(Receipt{coverage,distance_fraction:distance,raw_hp:raw,
         game_motion:vector.map(|v|v/len*factor*(1.-resistance))})
 }
+/// Source 1.21.1 shape clipping: first a 0.001 probe for an inside
+/// hit, then entry faces with strict segment parameter 0<t<1 and a
+/// 1e-7 transverse tolerance. In particular, a solid floor touched
+/// only at the blast endpoint must not obstruct entity exposure.
+fn clip_box_open(a:Aabb,start:Point,delta:Point)->bool{
+    let min=vec64(a.min);let max=vec64(a.max);
+    let probe:Point=std::array::from_fn(|i|start[i]+delta[i]*0.001);
+    if (0..3).all(|i|min[i]<=probe[i]&&probe[i]<max[i]){return true;}
+    const TOL:f64=1e-7;
+    for axis in 0..3{
+        let face=if delta[axis]>TOL{min[axis]}else if delta[axis]< -TOL{max[axis]}else{continue;};
+        let t=(face-start[axis])/delta[axis];
+        if !(t>0.&&t<1.){continue;}
+        if (0..3).filter(|&i|i!=axis).all(|i|{
+            let p=start[i]+t*delta[i];min[i]-TOL<p&&p<max[i]+TOL
+        }){return true;}
+    }
+    false
+}
+/// Source traversal uses a slight extension at both endpoints to
+/// enumerate candidate voxels, but intersects their shapes against
+/// the *original* segment. Missing resident data remains unknown.
+fn exposure_visible(world:&World,start:Point,end:Point)->Option<bool>{
+    if !finite(start)||!finite(end){return None;}
+    let delta=sub(end,start);
+    if delta==[0.;3]{return Some(true);}
+    let length_squared=delta.iter().map(|x|x*x).sum::<f64>();
+    if length_squared>32.*32.{return None;}
+    let from:Point=std::array::from_fn(|i|start[i]-delta[i]*1e-7);
+    let to:Point=std::array::from_fn(|i|end[i]+delta[i]*1e-7);
+    let span=sub(to,from);
+    let mut at=from.map(|v|v.floor() as i32);
+    let step:[i32;3]=std::array::from_fn(|i|if span[i]>0.{1}else if span[i]<0.{-1}else{0});
+    let stride:Point=std::array::from_fn(|i|if step[i]==0{f64::INFINITY}else{f64::from(step[i])/span[i]});
+    let mut next:Point=std::array::from_fn(|i|{
+        if step[i]==0{return f64::INFINITY;}
+        let frac=from[i]-f64::from(at[i]);
+        stride[i]*if step[i]>0{1.-frac}else{frac}
+    });
+    for _ in 0..128{
+        let cell=crate::math::IVec3::new(at[0],at[1],at[2]);
+        if !world.is_resident(cell){return None;}
+        if length_squared>=1e-7
+            &&world.collision_boxes(cell).into_iter().any(|b|clip_box_open(b,start,delta)){return Some(false);}
+        let axis=if next[0]<next[1]&&next[0]<next[2]{0}else if next[1]<next[2]{1}else{2};
+        if next[axis]>1.{return Some(true);}
+        at[axis]=at[axis].checked_add(step[axis])?;next[axis]+=stride[axis];
+    }
+    None
+}
+
 /// Distinguish an entity definitively outside the fictional game effect
 /// from unknown collision evidence. The former must not veto terrain
 /// processing or another entity's receipt.
@@ -74,17 +125,7 @@ pub(crate) fn classify_actual_geometry(world:&World,power:Power,center:Vec3,feet
     let center64=vec64(center);let feet64=vec64(feet);let eye=vec64(Vec3::new(feet.x,eye_y,feet.z));
     if norm(sub(feet64,center64))>power.diameter(){return Admission::Outside;}
     if norm(sub(eye,center64))==0.{return Admission::CoincidentDirection;}
-    let Some(coverage)=sample_coverage(min,max,|p|{
-        let point=Vec3::new(p[0]as f32,p[1]as f32,p[2]as f32);
-        if !world.is_resident(point.block_pos()){return None;}
-        let delta=center-point;let distance=delta.length();
-        if distance==0.{return Some(true);}
-        match crate::raycast::raycast_collision(world,point,delta,distance){
-            Some(hit) if !world.is_resident(hit.block)=>None,
-            Some(_)=>Some(false),
-            None=>Some(true)
-        }
-    })else{return Admission::Unknown;};
+    let Some(coverage)=sample_coverage(min,max,|p|exposure_visible(world,p,center64))else{return Admission::Unknown;};
     match from_coverage(power,center64,feet64,eye,resistance,coverage){
         Some(r)=>Admission::Known(r),None=>Admission::Unknown,
     }
@@ -155,4 +196,26 @@ fn creeper_game_effect_actual_entity_admission_distinguishes_outside_and_unknown
     assert_eq!(classify_actual_geometry(&w,Power::Ordinary,outside,center,251.62,box_at(center),0.),Admission::Unknown);
     assert_eq!(classify_actual_geometry(&w,Power::Ordinary,center,boundary,251.62,box_at(boundary),f64::NAN),Admission::Unknown);
     println!("CREEPER_GAME_ENTITY_ADMISSION_OK boundary_hp1=1 outside_no_query=1 charged_unknown=1 coincident_no_effect=1 missing_center_unknown=1");
+}
+
+#[test]
+fn creeper_game_effect_source_open_endpoint_floor_and_known_obstruction(){
+    use crate::{block::{AIR,STONE},world::World,chunk::ChunkPos,math::IVec3};
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 2..14{for z in 2..14{for y in 249..254{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==249{STONE}else{AIR});
+    }}}
+    let center=[5.5,250.,8.5];
+    assert_eq!(exposure_visible(&w,[8.5,251.3,8.5],center),Some(true));
+    assert_eq!(exposure_visible(&w,[8.5,251.3,8.5],[5.5,249.999,8.5]),Some(false));
+    assert_eq!(exposure_visible(&w,[8.5,250.,8.5],center),Some(true));
+    let body=crate::mobs::Mob::new(crate::mobs::MobKind::Cow,Vec3::new(8.5,250.,8.5),101);
+    let r=actual_geometry(&w,Power::Ordinary,Vec3::new(5.5,250.,8.5),body.pos,251.3,body.aabb(),0.).unwrap();
+    assert_eq!(r.coverage.visible,r.coverage.total);assert_eq!(r.raw_hp,16.75);
+    for z in 7..=9{for y in 250..=252{w.set_block_quiet(IVec3::new(7,y,z),STONE);}}
+    let blocked=actual_geometry(&w,Power::Ordinary,Vec3::new(5.5,250.,8.5),body.pos,251.3,body.aabb(),0.).unwrap();
+    assert_eq!(blocked.coverage.visible,0);assert_eq!(blocked.raw_hp,1.);
+    assert_eq!(exposure_visible(&w,[7.5,251.,8.5],center),Some(false));
+    assert_eq!(exposure_visible(&w,[15.5,251.,8.5],[17.5,250.,8.5]),None);
+    println!("CREEPER_GAME_EFFECT_ENDPOINT_OK exact_floor=1 inside_floor_blocked=1 real_clear_cow=1 wall=1 inside=1 absent_refused=1");
 }

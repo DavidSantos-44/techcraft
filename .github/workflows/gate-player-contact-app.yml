@@ -1,0 +1,54 @@
+name: Signed actual player contact shared damage App
+on:
+  push:
+    branches: ['dot/qa-player-contact-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-player-contact-app'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Same source-aware window at actual zombie and arrow contact
+        run: |
+          cargo test --locked --features "$FEATURES" --lib player_shared_contact_damage -- --nocapture | tee "$RUNNER_TEMP/contact.log"
+          grep -q PLAYER_SHARED_CONTACT_WINDOW_OK "$RUNNER_TEMP/contact.log"
+          grep -q PLAYER_SHARED_CONTACT_EQUIPMENT_OK "$RUNNER_TEMP/contact.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_game_effect -- --nocapture | tee "$RUNNER_TEMP/effect.log"
+          grep -q CREEPER_GAME_EFFECT_ENDPOINT_OK "$RUNNER_TEMP/effect.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general58_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general58_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/player_contact_process.py "$exe" | tee "$RUNNER_TEMP/contact-app.log"
+          grep -q PLAYER_CONTACT_APP_OK "$RUNNER_TEMP/contact-app.log"
+          python ../qa-trabalho/integracao/creeper_terminal_process.py "$exe" | tee "$RUNNER_TEMP/terminal-app.log"
+          grep -q CREEPER_TERMINAL_SHIELD_APP_OK "$RUNNER_TEMP/terminal-app.log"
+          "$ex" "$RUNNER_TEMP/g58-contact" | tee "$RUNNER_TEMP/g58-stage.log"
+          grep -q GENERAL58_STAGE_OK "$RUNNER_TEMP/g58-stage.log"
+          python ../qa-trabalho/integracao/general58_stage_process.py "$exe" "$RUNNER_TEMP/g58-contact" | tee "$RUNNER_TEMP/g58-app.log"
+          grep -q GENERAL58_OPEN_OK "$RUNNER_TEMP/g58-app.log"
