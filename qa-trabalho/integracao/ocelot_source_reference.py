@@ -292,3 +292,19 @@ for c in [ocelot,animal,ageable,"net.minecraft.world.entity.Mob"]:
         constants=[op+":"+v.strip() for op,v in rs if op.startswith("iconst_") or op in ("bipush","sipush")]
         print("OCELOT_CLUSTER_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(constants),json.dumps(member_fact(rs,c),sort_keys=True))
 print("OCELOT_CLUSTER_SOURCE_OK no_media=1")
+
+# Ocelot registerGoals actual BreedGoal speed and priority. Emit only
+# factual constructor constants and call identities.
+rs=exact(ocelot,"registerGoals","")
+target=classes["net.minecraft.world.entity.ai.goal.BreedGoal"].replace(".","/")
+for i,(op,v) in enumerate(rs):
+    if op=="new" and re.search(r"// class "+re.escape(target)+r"$",v.strip()):
+        before=rs[max(0,i-6):i];after=rs[i:i+14];nums=[]
+        for op2,v2 in after:
+            if op2.startswith("ldc"):
+                m=re.search(r"// (?:double|float|int) (-?[0-9.]+[dfl]?)$",v2.strip())
+                if m:nums.append(m.group(1))
+            if op2.startswith("dconst_"):nums.append(op2)
+            if op2=="invokespecial":break
+        print("OCELOT_BREED_GOAL_REGISTRATION_FACT constants="+",".join(nums),"priority="+",".join(op2+":"+v2.strip() for op2,v2 in before if op2.startswith("iconst_") or op2=="bipush"))
+print("OCELOT_BREED_GOAL_REGISTRATION_OK no_media=1")
