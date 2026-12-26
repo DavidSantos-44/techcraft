@@ -182,6 +182,7 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-recovery-death-native")] pub use shell_ui::recovery_native_death_process_proof;
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub use shell_ui::{recovery_room_prepare,recovery_process_proof,recovery_echo_room_prepare,recovery_echo_process_proof};
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;

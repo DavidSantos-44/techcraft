@@ -1192,12 +1192,17 @@ impl App {
         let recovery_active=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_active=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
-        if recovery_active||cfg!(all(test,feature="qa-recovery-compass-death")){
+        #[cfg(feature="qa-recovery-death-native")]
+        let ordinary_death=self.current_world.as_ref().is_some_and(|e|!e.slug.starts_with("qa-")&&java_end_runtime::ordinary_path(&e.save_path)
+            &&std::fs::read_dir(&e.dir).is_ok_and(|mut d|d.all(|e|e.is_ok_and(|e|!e.file_name().to_string_lossy().starts_with("qa-")))));
+        #[cfg(not(feature="qa-recovery-death-native"))]
+        let ordinary_death=false;
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
+        if recovery_active||ordinary_death||cfg!(all(test,feature="qa-recovery-compass-death")){
             if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){self.survival.last_death=Some(death);}
         }
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
-        let _=recovery_active;
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native")))]
+        let _=(recovery_active,ordinary_death);
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {
             for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {
@@ -3290,5 +3295,58 @@ pub fn recovery_echo_process_proof()->Result<(),String>{
     a.close_ui();a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);reopen(&mut a)?;
     assert_eq!(a.survival.inventory.count_item(qa::ECHO),count);assert!(a.chests[&qa::ECHO_CHEST].is_empty());
     println!("RECOVERY_ECHO_REAL_CHEST_OK count={count} clicks={clicks} native_reopens=2 chest_empty=1 no_reroll=1 marginal_only=1");
+    Ok(())
+}
+
+/// Ordinary-world death target proof runs in the actual standalone
+/// executable, without activating the private R room or its item IDs.
+#[cfg(feature="qa-recovery-death-native")]
+pub fn recovery_native_death_process_proof()->Result<(),String>{
+    use crate::{compass::{LastDeath,recovery_frame},item::ITEM_COMPASS};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-death-process.txt");
+    let expected=b"TECHCRAFT NATIVE DEATH TARGET DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-death-audio.cfg"))));
+    if !app.create_world_with_proof(&worlds,"Ordinary death target",197,GameMode::Survival,None)?{return Err(app.error_message.clone());}
+    let entry=app.current_world.clone().ok_or("New world absent")?;
+    let initial=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert!(!initial.windows(4).any(|b|b==b"RCD1"));assert!(app.survival.last_death.is_none());
+    let north=Vec3::new(0.,0.,-1.);
+    app.eco=None;app.eco_texto=None;app.screen=ShellScreen::Playing;
+    let p=Vec3::new(10.25,150.75,0.75);
+    app.world.ensure_chunk(ChunkPos::from_world(10,0));
+    app.player.pos=p;app.survival.health=0.;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_COMPASS,1));
+    app.on_player_death();assert_eq!(app.screen,ShellScreen::Death);
+    let first=LastDeath::new(Dimension::Overworld,IVec3::new(10,150,0));
+    assert_eq!(app.survival.last_death,first);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_COMPASS).count(),1);
+    assert_eq!(recovery_frame(first,Dimension::Overworld,Vec3::new(0.5,150.,0.5),north),Some(8));
+    app.respawn_player();assert_eq!(app.survival.last_death,first);
+    assert!(app.save_game());
+    let first_bytes=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(first_bytes.windows(4).filter(|b|*b==b"RCD1").count(),1);
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-death-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
+    assert_eq!(cold.survival.last_death,first);assert_eq!(fs::read(&entry.save_path).map_err(|e|e.to_string())?,first_bytes);
+    cold.swap_to_dimension(Dimension::Infernal);assert_eq!(cold.world.dimension,Dimension::Infernal);
+    assert_eq!(recovery_frame(first,Dimension::Infernal,Vec3::ZERO,north),None);
+    cold.world.ensure_chunk(ChunkPos::from_world(-21,0));
+    cold.player.pos=Vec3::new(-20.25,150.5,0.75);cold.survival.health=0.;cold.on_player_death();
+    let second=LastDeath::new(Dimension::Infernal,IVec3::new(-21,150,0));
+    assert_eq!(cold.survival.last_death,second);assert_ne!(first,second);
+    assert_eq!(recovery_frame(second,Dimension::Infernal,Vec3::new(0.5,150.,0.5),north),Some(24));
+    cold.respawn_player();assert_eq!(cold.world.dimension,Dimension::Overworld);assert_eq!(cold.survival.last_death,second);
+    assert_eq!(recovery_frame(second,Dimension::Overworld,Vec3::ZERO,north),None);assert!(cold.save_game());
+    let raw=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(raw.windows(4).filter(|b|*b==b"RCD1").count(),1);assert_eq!(save::game_from_bytes(&raw).map_err(|e|format!("{e:?}"))?.player.unwrap().survival.last_death,second);
+    cold.load_save_from(&entry.save_path)?;assert_eq!(cold.survival.last_death,second);
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_DEATH_BEFORE"){fs::write(path,initial).map_err(|e|e.to_string())?;}
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_DEATH_AFTER"){fs::write(path,raw).map_err(|e|e.to_string())?;}
+    println!("RECOVERY_NATIVE_DEATH_ACTUAL_OK deaths=2 respawn=2 dimension=2 reopen=2 signed_coordinate=1 compass_drop=1 no_death_legacy=1");
     Ok(())
 }

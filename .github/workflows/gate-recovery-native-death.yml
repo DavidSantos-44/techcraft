@@ -1,0 +1,53 @@
+name: Native ordinary recovery death target
+on:
+  push:
+    branches: ['dot/qa-recovery-native-death']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-recovery-death
+          cache-on-failure: true
+      - name: Native death codec, old fixture, and actual App semantics
+        run: |
+          cargo test --locked --features "$PRIOR,qa-recovery-death-native" --lib g37_recovery_compass -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/recovery-native-unit.log"
+          grep -q RECOVERY_CODEC_QA_OK "$RUNNER_TEMP/recovery-native-unit.log"
+          grep -q RECOVERY_APP_QA_OK "$RUNNER_TEMP/recovery-native-unit.log"
+          cargo test --locked --features "$PRIOR" --lib g37_recovery_compass_legacy_bytes -- --nocapture | tee "$RUNNER_TEMP/recovery-native-reference.log"
+          diff <(grep -oE 'RECOVERY_LEGACY_SHA=[0-9a-f]{64} bytes=[0-9]+' "$RUNNER_TEMP/recovery-native-unit.log") <(grep -oE 'RECOVERY_LEGACY_SHA=[0-9a-f]{64} bytes=[0-9]+' "$RUNNER_TEMP/recovery-native-reference.log")
+      - name: Actual ordinary world death record and feature-off refusal
+        run: |
+          export TECHCRAFT_NATIVE_DEATH_BEFORE="$RUNNER_TEMP/recovery-native-before.dvxl"
+          export TECHCRAFT_NATIVE_DEATH_AFTER="$RUNNER_TEMP/recovery-native-after.dvxl"
+          cargo build --locked --features "$PRIOR,qa-recovery-death-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/recovery_native_death_process.py "$exe"
+          cargo test --locked --features "$PRIOR" --lib recovery_native_death_old_reader_actual_witness -- --nocapture | tee "$RUNNER_TEMP/recovery-native-old-reader.log"
+          grep -q RECOVERY_NATIVE_DEATH_OLD_READER_OK "$RUNNER_TEMP/recovery-native-old-reader.log"

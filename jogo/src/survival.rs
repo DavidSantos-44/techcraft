@@ -58,7 +58,7 @@ pub struct InvalidEnderSlot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
-    #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+    #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
     pub last_death:Option<crate::compass::LastDeath>,
     pub mode: GameMode,
     pub health: f32,
@@ -113,7 +113,7 @@ impl Default for SurvivalState {
 impl SurvivalState {
     pub fn new() -> Self {
         Self {
-            #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+            #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
             last_death:None,
             mode: GameMode::Survival,
             health: MAX_HEALTH,

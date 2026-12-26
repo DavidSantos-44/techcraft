@@ -2907,10 +2907,13 @@ match player {
         let recovery_room=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_room=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
         if st.last_death.is_some()||recovery_room{
-            out.push(2);
-            out.extend_from_slice(b"RCP1");
+            // Distinct ordinary record: a signed RCP1 room never borrows
+            // native authority, and old ordinary readers still refuse it.
+            let native=cfg!(feature="qa-recovery-death-native")&&!recovery_room;
+            out.push(if native{3}else{2});
+            out.extend_from_slice(if native{b"RCD1"}else{b"RCP1"});
             if let Some(death)=st.last_death{
                 out.push(death.dimension.id());
                 for coordinate in [death.block.x,death.block.y,death.block.z]{
@@ -2918,7 +2921,7 @@ match player {
                 }
             }else{out.push(255);out.extend_from_slice(&[0;12]);}
         }else{out.push(1);}
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native")))]
         {let _=recovery_room;out.push(1);}
         out.push(match st.mode {
             GameMode::Survival => 0,
@@ -4585,13 +4588,15 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     let recovery_room=crate::recovery_qa::active();
     #[cfg(not(feature="qa-recovery-compass-runtime"))]
     let recovery_room=false;
-    if player_flag>2||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
+    if player_flag>3||player_flag==3&&(!cfg!(feature="qa-recovery-death-native")||recovery_room)
+        ||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
         return Err(SaveError::CorruptChunk);
     }
     if player_flag!=0{
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
-        let last_death=if player_flag==2{
-            if version<SAVE_VERSION||dy!=0||r.take(4)?!=b"RCP1"{return Err(SaveError::CorruptChunk);}
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
+        let last_death=if player_flag==2||player_flag==3{
+            let magic=if player_flag==3{b"RCD1"}else{b"RCP1"};
+            if version<SAVE_VERSION||dy!=0||r.take(4)?!=magic{return Err(SaveError::CorruptChunk);}
             let dim=r.u8()?;
             let block=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
             let death=if dim==255&&recovery_room&&block==IVec3::new(0,0,0){None}
@@ -4615,7 +4620,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
         { survival.last_death=last_death; }
         survival.mode = mode;
         survival.health = health;
@@ -8948,12 +8953,13 @@ mod recovery_compass_g37_codec_test {
         let read=game_from_bytes(&bytes).unwrap();
         assert_eq!(read.player.as_ref().unwrap().survival.last_death,p.survival.last_death);
         assert_eq!(read.player.unwrap().survival.inventory.slots,p.survival.inventory.slots);
-        let marker=bytes.windows(4).position(|b|b==b"RCP1").unwrap();
-        assert_eq!(bytes[marker-1],2);
+        let native=cfg!(feature="qa-recovery-death-native");
+        let marker=bytes.windows(4).position(|b|b==if native{b"RCD1"}else{b"RCP1"}).unwrap();
+        assert_eq!(bytes[marker-1],if native{3}else{2});
         for case in 0..4{
             let mut bad=bytes.clone();
             match case{
-                0=>bad[marker-1]=3,
+                0=>bad[marker-1]=4,
                 1=>bad[marker]=b'X',
                 2=>bad[marker+4]=255,
                 _=>bad[marker+5..marker+9].copy_from_slice(&i32::MAX.to_le_bytes()),
@@ -9059,4 +9065,14 @@ fn native_stonecutter_old_reader_refuses_actual_witness(){
         assert!(game_from_bytes(&raw).is_err());
         println!("STONECUTTER_NATIVE_OLD_READER_REFUSED");
     }
+}
+
+#[cfg(all(test,not(feature="qa-recovery-death-native")))]
+#[test]
+fn recovery_native_death_old_reader_actual_witness(){
+    let (Some(before),Some(after))=(std::env::var_os("TECHCRAFT_NATIVE_DEATH_BEFORE"),std::env::var_os("TECHCRAFT_NATIVE_DEATH_AFTER"))else{return;};
+    let before=std::fs::read(before).unwrap();let after=std::fs::read(after).unwrap();
+    assert!(!before.windows(4).any(|b|b==b"RCD1"));assert!(game_from_bytes(&before).is_ok());
+    assert_eq!(after.windows(4).filter(|b|*b==b"RCD1").count(),1);assert!(game_from_bytes(&after).is_err());
+    println!("RECOVERY_NATIVE_DEATH_OLD_READER_OK no_death_read=1 death_record_refused=1");
 }
