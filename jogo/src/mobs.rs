@@ -1423,6 +1423,28 @@ impl Mob {
         }
         self.state=MobState::FollowOwner;Event::Moved
     }
+    #[cfg(feature="qa-ocelot-ground-move")]
+    pub(crate) fn tick_selected_ocelot_ground(&mut self,w:&World,s:&mut crate::ocelot_ground::Session,tick:u64,target:Option<crate::ocelot_goal::Target>,mut active:impl FnMut(IVec3)->bool)->crate::ocelot_ground::Event{
+        use crate::{ocelot_ground::{self,Event},ocelot_goal};
+        if let Err(e)=s.tick_goal(self,tick,target){return e;}
+        if !ocelot_ground::ground_check(w,self.pos,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
+        let Some(t)=target else{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;};
+        let (direction,speed,out)=if s.goal.running(){
+            let Some(speed)=s.goal.speed(self,t)else{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;};
+            (t.pos-self.pos,speed,Event::Tempted)
+        }else if let Some(speed)=ocelot_goal::avoid_speed(self,t){(self.pos-t.pos,speed,Event::Fleeing)}
+        else{self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Idle;};
+        let flat=Vec3::new(direction.x,0.,direction.z);
+        if flat.length()<0.0001{self.vel=Vec3::ZERO;return Event::Idle;}
+        let speed=10.*crate::ocelot_contract::MOVEMENT_ATTRIBUTE as f32*speed as f32*self.effects.speed_multiplier();
+        let step=flat.normalized()*(speed*0.05).min(flat.length());let desired=self.pos+step;let def=self.def();
+        if !ocelot_ground::ground_check(w,desired,&mut active){self.vel=Vec3::ZERO;return Event::Blocked;}
+        let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,Vec3::new(step.x*20.,-0.1,step.z*20.),def.half_width,def.height,0.05,0.);
+        self.pos=pos;self.vel=vel;
+        if wall||(pos-desired).length()>0.02{self.vel=Vec3::ZERO;return Event::Blocked;}
+        if (pos-old).length()>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(pos-old).length()*4.;}
+        self.state=if out==Event::Tempted{MobState::FollowFood}else{MobState::Flee};out
+    }
     pub fn aabb(&self) -> Aabb {
         let def = self.def();
         Aabb {
