@@ -860,6 +860,8 @@ pub enum MobState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_rider:bool,
+    #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_mount:Option<crate::horse::HorseId>,
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
@@ -1077,6 +1079,7 @@ impl Mob {
     #[cfg(feature="qa-slime-census-native")]
     pub(crate) fn native_census_persistence(&self)->crate::slime_population::Persistence{
         use crate::slime_population::Persistence;
+        #[cfg(feature="qa-skeleton-trap-links")] if self.trap_rider{return Persistence::Yes;}
         // Mansion materialization/restoration carries an actual validated
         // structure post; the reference explicitly makes these residents persistent.
         if self.mansion_post.is_some()&&matches!(self.kind,MobKind::Evoker|MobKind::Vindicator){return Persistence::Yes;}
@@ -1091,6 +1094,8 @@ impl Mob {
     }
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
+            #[cfg(feature="qa-skeleton-trap-links")] trap_rider:false,
+            #[cfg(feature="qa-skeleton-trap-links")] trap_mount:None,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
@@ -2245,6 +2250,7 @@ impl Mob {
     }
     #[cfg(feature="qa-contact-hostile-archive")]
     pub(crate) fn eligible_contact_hostile_archive(&self)->bool{
+        #[cfg(feature="qa-skeleton-trap-links")] if self.trap_rider{return false}
         if !matches!(self.kind,MobKind::Zombie|MobKind::Skeleton)||self.villager.is_some()||self.eco_id.is_some()
             ||self.is_juvenile()||self.farm_kept||self.mansion_post.is_some()||self.home_center.is_some(){return false;}
         #[cfg(feature="qa-masmorra")]
@@ -5491,6 +5497,7 @@ fn update_mobs_full_impl(
         }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        #[cfg(feature="qa-skeleton-trap-links")] if mob.trap_rider&&(dist_player>80.||!world.is_resident(mob.pos.block_pos())){return true;}
         #[cfg(feature="qa-endermite-ordinary")]
         if mob.kind==MobKind::Endermite&&mob.endermite_lifetime.name.is_some()&&dist_player>80.{return true;}
 
@@ -6611,8 +6618,10 @@ fn update_mobs_full_impl(
         #[cfg(not(feature="qa-goat-source-horn"))]
         let source_goat_snap=false;
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
-        let (pos, vel, on_ground, hit_wall) =
-            move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
+        #[cfg(not(feature="qa-skeleton-trap-links"))]
+        let (pos, vel, on_ground, hit_wall) = move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
+        #[cfg(feature="qa-skeleton-trap-links")]
+        let (pos, vel, on_ground, hit_wall) = if mob.trap_mount.is_some(){(mob.pos,Vec3::ZERO,false,false)}else{move_aabb(world,mob.pos,mob.vel,def.half_width,def.height,dt,step_height)};
         mob.pos = pos;
         mob.vel = vel;
         if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&(hit_wall||source_goat_snap){

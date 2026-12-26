@@ -379,6 +379,7 @@ mod brasa;
 #[cfg(feature="qa-creeper-ignite-archive")] mod creeper_ignite_profile;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 #[cfg(feature="qa-equine-cargo-profile")] mod equine_cargo_profile;
+#[cfg(feature="qa-skeleton-trap-profile")] mod skeleton_trap_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
@@ -407,6 +408,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
     #[cfg(feature="qa-equine-cargo-profile")] if version==equine_cargo_profile::VERSION{return true;}
+    #[cfg(feature="qa-skeleton-trap-profile")] if version==skeleton_trap_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
     #[cfg(feature="qa-creeper-ignite-archive")] if version==creeper_ignite_profile::VERSION{return true;}
@@ -1361,6 +1363,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-ocelot-profile")] let out=ocelot_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-ocelot-breed-profile")] let out=ocelot_breed_profile::wrap(out,world,others);
     #[cfg(feature="qa-equine-cargo-profile")] let out=equine_cargo_profile::wrap(out,world,others);
+    #[cfg(feature="qa-skeleton-trap-profile")] let out=skeleton_trap_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3836,7 +3839,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-ocelot-profile")] let ocelot_outer=save_version_of(data)==Some(ocelot_profile::VERSION);
     #[cfg(feature="qa-ocelot-breed-profile")] let ocelot_outer=ocelot_outer||save_version_of(data)==Some(ocelot_breed_profile::VERSION);
-    #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(data)!=Some(equine_cargo_profile::VERSION)&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-equine-cargo-profile")] {
+        let mut equine_outer=save_version_of(data)==Some(equine_cargo_profile::VERSION);
+        #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)==Some(skeleton_trap_profile::VERSION){equine_outer=true;}
+        if !equine_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
+    }
+    #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)!=Some(skeleton_trap_profile::VERSION)&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_trap_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")]
     if !ocelot_outer&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-breed-profile")]
@@ -3944,6 +3952,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
     #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(data)==Some(equine_cargo_profile::VERSION){return equine_cargo_profile::open(data);}
+    #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)==Some(skeleton_trap_profile::VERSION){return skeleton_trap_profile::open(data);}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(data)==Some(creeper_ignite_profile::VERSION){return creeper_ignite_profile::open(data);}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(data)==Some(creeper_native_profile::VERSION){return creeper_native_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
@@ -6314,6 +6323,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(bytes)==Some(equine_cargo_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(bytes)==Some(skeleton_trap_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(bytes)==Some(creeper_ignite_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9537,6 +9547,15 @@ fn equine_cargo_old_reader_refuses_actual_positive(){
     let Some(path)=std::env::var_os("TECHCRAFT_EQC_WITNESS")else{return;};
     let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"EQC1")));
     assert!(game_from_bytes(&bytes).is_err());println!("EQC_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-skeleton-trap-profile")))]
+#[test]
+fn skeleton_trap_old_reader_refuses_actual_positive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_STQ_WITNESS")else{return};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"STQ1")));
+    assert!(game_from_bytes(&bytes).is_err());
+    println!("SKELETON_TRAP_FEATURE_OFF_OK");
 }
 
 #[cfg(feature="qa-equine-cargo-profile")]
