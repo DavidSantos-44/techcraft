@@ -429,3 +429,5 @@ pub mod slime_spawn;
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
 #[cfg(feature="qa-slime-biome-projection")] pub mod slime_biome_projection;
+
+#[cfg(feature="qa-parrot-contract")] pub(crate) mod parrot_contract;
