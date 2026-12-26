@@ -408,3 +408,26 @@ for n,args,alias in methods[trap]:
     print("SKELETON_TRAP_ENCHANT_FACT",json.dumps(members(rs,trap),sort_keys=True,separators=(",",":")))
     print("SKELETON_TRAP_ENCHANT_CALL_FACT",json.dumps(calls_exact(rs,trap),separators=(",",":")))
 print("SKELETON_TRAP_PRECISE_OK no_media=1")
+
+# Which integer is compared: post-increment retains the old value,
+# pre-increment retains the new value. Record only operand-order facts.
+i=expiry[0][0];writes=[j for j in range(i) if ai[j][0]=="putfield"]
+assert writes
+last=writes[-1];nearops=[o for o,v in ai[max(0,last-8):last]]
+dups=[j for j,o in enumerate(nearops) if o=="dup_x1"]
+adds=[j for j,o in enumerate(nearops) if o=="iadd"]
+assert dups and adds
+print("SKELETON_TRAP_COUNTER_ORDER_FACT",json.dumps({"old_compared":dups[-1]<adds[-1],"less_than_continues":ai[i+1][0]=="if_icmplt"}))
+# The conditional nearby source contains actual selector fields and dcmp/ifge.
+eg="net.minecraft.world.level.EntityGetter"
+nearby=exact(eg,"hasNearbyAlivePlayer","double,double,double,double")
+fields_near=members(nearby,eg)["fields"]
+print("SKELETON_NEARBY_SELECTORS_FACT",json.dumps(fields_near))
+assert any(o=="ifge" for o,v in nearby)
+# Fact-only recipe/provider metadata, no assets or protected audio.
+with zipfile.ZipFile(inner) as z:
+    for path in sorted(z.namelist()):
+        if path.endswith("/mob_spawn_equipment.json") or path.endswith("/mob_spawn_equipment_enchantments.json"):
+            d=json.loads(z.read(path))
+            print("SKELETON_ENCHANT_PROVIDER_FACT",path.rsplit("/",1)[-1],json.dumps(d,separators=(",",":")))
+print("SKELETON_TRAP_COUNTER_SOURCE_OK no_media=1")
