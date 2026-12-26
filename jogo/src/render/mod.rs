@@ -197,6 +197,7 @@ mod dispenser_ui;
 mod stonecutter_qa_ui;
 #[cfg(feature="qa-stonecutter-runtime")]
 pub use stonecutter_qa_ui::stonecutter_process_proof;
+#[cfg(feature="qa-stonecutter-native")]pub use stonecutter_qa_ui::native_stonecutter_process_proof;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2993,6 +2994,8 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-stonecutter-native")]
+                if crate::launch_root::ordinary_end_root().is_some(){let recipe=crate::stonecutter_native::craft_recipe();recipes.retain(|r|r.output!=recipe.output);recipes.push(recipe);}
                 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
                 if let Some(recipe)=crate::chiseled_bookshelf_runtime::craft_recipe(){recipes.retain(|r|r.output!=recipe.output);recipes.push(recipe);}
                 #[cfg(feature="qa-recovery-compass-runtime")]
@@ -5544,6 +5547,11 @@ impl App {
                 ||!crate::stonecutter_station_qa::allowed(hit.block)
                 ||(self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT){self.breaking.reset();return;}
         }
+        #[cfg(feature="qa-stonecutter-native")]
+        if crate::stonecutter_native::state(hit.id).is_some(){
+            if self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{self.breaking.reset();return;}
+            if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner==Some((hit.block,self.world.dimension))){self.close_ui();}
+        }
         if !self.breaking.advance_haste(
             hit.block,
             hit.id,
@@ -6431,6 +6439,8 @@ impl App {
         if self.use_common_composter(hit){return;}
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if self.use_stonecutter_station_qa(hit,initial_click){return;}
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.use_native_stonecutter(hit,initial_click){return;}
         // Sino da vila (cerco): botao direito destaca invasores.
         if initial_click && !sneak_pressed(self.mod_keys()) {
             if let Some(h) = hit.filter(|h| h.id == crate::cerco::BLOCO_SINO) {
@@ -9532,7 +9542,11 @@ impl App {
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
-        if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
+        if self.stonecutter_qa_open(){
+            #[cfg(feature="qa-stonecutter-native")]
+            self.native_stonecutter_drop();
+            return;
+        }
         if !self.ui_open {
             let all = drop_stack_pressed(self.mod_keys());
             self.drop_selected(all);
@@ -10626,6 +10640,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner.is_some()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
         if self.grindstone_qa_open(){self.close_ui();}
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -10800,7 +10816,7 @@ impl App {
         if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
-        if self.enchant_open.is_some() || self.ender_chest_open.is_some() || self.grindstone_qa_open() {
+        if self.enchant_open.is_some() || self.ender_chest_open.is_some() || self.grindstone_qa_open() || self.stonecutter_qa_open() {
             self.close_ui();
         }
         self.furnace_clock.reset();
@@ -13419,6 +13435,8 @@ impl App {
         if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
         if self.grindstone_qa.as_ref().is_some_and(|s|s.dimension!=self.world.dimension||!self.grindstone_station_reachable(s.at)){self.close_ui();}
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.native_stonecutter_session_invalid(){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }

@@ -661,7 +661,7 @@ mod tests {
             assert!(def.drop.is_some(), "{} sem drop", def.name);
         }
         assert_eq!(registry.get(SEA_LANTERN).emission, 15);
-        assert_eq!(registry.len(), if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // condutor 3620 (cerco 3600, masmorra QA 3610..=3616)
+        assert_eq!(registry.len(), if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // condutor 3620 (cerco 3600, masmorra QA 3610..=3616)
         // Tiles só no fim: 991 camadas até o monumento + 12 das
         // estruturas menores (991..=1002) + 6 da mansão
         // (1003..=1008) = 1009 camadas.

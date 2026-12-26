@@ -284,6 +284,7 @@ qa-regional-clock-prototype = []
 qa-stonecutter-core = []
 qa-stonecutter-station = ["qa-stonecutter-core"]
 qa-stonecutter-runtime = ["qa-stonecutter-station"]
+qa-stonecutter-native = ["qa-stonecutter-runtime","qa-common-hopper-oriented-block","qa-masmorra","qa-tridente","qa-end-normal-world"]
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

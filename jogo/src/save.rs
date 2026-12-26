@@ -3537,6 +3537,7 @@ impl<'a> Reader<'a> {
             let allowed=false;
             if !allowed{return Err(SaveError::CorruptChunk);}
         }
+        if item.0==4194&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3598,7 +3599,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if matches!(item.0,3700|3800|4100|4101){return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native")){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3608,7 +3609,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if matches!(output.0,3700|3800|4100|4101){return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native")){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -5485,6 +5486,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
                 let allowed=false;
                 if !allowed{return Err(SaveError::CorruptChunk);}
             }
+            if (4194..=4197).contains(&id.0)&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
             if (4190..=4193).contains(&id.0){
                 #[cfg(feature="qa-common-hopper-oriented-block")]
                 let allowed=common_hopper_profile::decoding_inner();
@@ -9047,4 +9049,14 @@ fn native_world_clock_old_reader_refuses_actual_witness(){
     let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_CLOCK_WITNESS")else{return;};
     let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"NWC1")));
     assert!(game_from_bytes(&bytes).is_err());println!("NWC1_OLD_READER_REFUSES_NATIVE_WITNESS");
+}
+
+#[cfg(all(test,not(feature="qa-stonecutter-native")))]
+#[test]
+fn native_stonecutter_old_reader_refuses_actual_witness(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_STONECUTTER_NATIVE_WITNESS"){
+        let raw=std::fs::read(path).unwrap();
+        assert!(game_from_bytes(&raw).is_err());
+        println!("STONECUTTER_NATIVE_OLD_READER_REFUSED");
+    }
 }

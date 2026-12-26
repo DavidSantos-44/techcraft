@@ -245,6 +245,7 @@ pub mod note_block;
 
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_core;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))] pub mod stonecutter_geometry;
+#[cfg(feature="qa-stonecutter-native")] pub mod stonecutter_native;
 
 #[cfg(test)]
 #[test]
@@ -252,10 +253,10 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
         world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
     let blocks=BlockRegistry::new();let items=ItemRegistry::new();
-    assert_eq!(blocks.len(),if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
+    assert_eq!(blocks.len(),if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
     for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
-    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700));
-    assert!(!crate::vanilla_model::needed_blockstates().contains(&"stonecutter"));
+    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194));
+    assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
     let mut world=World::new(37001);world.set_block_quiet(IVec3::new(4,150,4),STONE);
@@ -326,7 +327,7 @@ fn chiseled_bookshelf_normal_raw_refused(){
     #[cfg(not(feature="qa-common-hopper-oriented-block"))]
     assert!(blocks.len()<3800);
     #[cfg(feature="qa-common-hopper-oriented-block")]
-    assert_eq!(blocks.len(),4194); // four new states above the unused shelf range
+    assert_eq!(blocks.len(),if cfg!(feature="qa-stonecutter-native"){4198}else{4194}); // four new states above the unused shelf range
     for raw in 3800..=4055 {assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     let mut w=World::new(380021);let p=IVec3::new(2,150,2);
     for raw in [3800,3863,3864,4055]{

@@ -171,6 +171,10 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-stonecutter-native")]
+    if args.len()==1&&args[0]=="--techcraft-stonecutter-native-proof"{
+        if let Err(e)=jogo_voxel::render::native_stonecutter_process_proof(){eprintln!("STONECUTTER_NATIVE_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-grindstone-native")]
     if args.len()==1&&args[0]=="--techcraft-grindstone-native-proof"{
         if let Err(e)=jogo_voxel::render::grindstone_native_process_probe(){eprintln!("GRINDSTONE_NATIVE_REFUSED {e}");std::process::exit(1);}return;

@@ -2139,6 +2139,8 @@ impl ItemRegistry {
         if crate::recovery_qa::active(){defs.extend(crate::recovery_qa::item_defs());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if let Some(def)=crate::chiseled_bookshelf_runtime::item_def(){defs.push(def);}
+        #[cfg(feature="qa-stonecutter-native")]
+        {assert!(defs.iter().all(|d|d.id!=crate::stonecutter_native::ITEM));defs.push(crate::stonecutter_native::item_def());}
         Self { defs }
     }
 
@@ -2156,6 +2158,8 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        #[cfg(feature="qa-stonecutter-native")]
+        if crate::stonecutter_native::state(block).is_some(){return Some(crate::stonecutter_native::ITEM);}
         #[cfg(feature="qa-vine-native")]
         if crate::vine_native::Vine::from_block(block).is_some(){return Some(ITEM_VINE);}
         if block == crate::estruturas_menores::DARK_OAK_PLANKS { return Some(ITEM_DARK_OAK_PLANKS); }

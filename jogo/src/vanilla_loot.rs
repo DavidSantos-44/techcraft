@@ -48,6 +48,8 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    #[cfg(feature="qa-stonecutter-native")]
+    if crate::stonecutter_native::state(block).is_some(){return Some("stonecutter");}
     #[cfg(feature="qa-vine-native")]
     if crate::vine_native::Vine::from_block(block).is_some(){return Some("vine");}
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
@@ -254,6 +256,8 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some((_,name))=crate::stonecutter_native::MAPPINGS.iter().find(|(id,_)|*id==block){return vec![("facing",*name)];}
     #[cfg(feature="qa-vine-native")]
     if let Some(v)=crate::vine_native::Vine::from_block(block){return v.properties().into_iter().map(|(k,on)|(k,if on{"true"}else{"false"})).collect();}
     if let Some(s)=crate::cave_vine::State::from_id(block){return vec![("berries",s.berry_property())];}

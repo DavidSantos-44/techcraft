@@ -1,0 +1,54 @@
+name: Native ordinary stonecutter
+on:
+  push:
+    branches: ['dot/qa-stonecutter-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-stonecutter
+          cache-on-failure: true
+      - name: Exact native feature and prior atlas prefix
+        run: |
+          cargo test --locked --features "$PRIOR,qa-stonecutter-native" --lib stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture
+          cargo test --locked --features "$PRIOR,qa-stonecutter-native" --lib stonecutter_core -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/native-stonecutter-core.log"
+          grep -Fq STONECUTTER_CORE_OK "$RUNNER_TEMP/native-stonecutter-core.log"
+          cargo test --locked --features "$PRIOR,qa-stonecutter-native" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/native-stonecutter-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/native-stonecutter-atlas.log"; fi
+          cargo test --locked --features "$PRIOR,qa-stonecutter-native" --test pacote_texturas -- --test-threads=1
+      - name: Actual new ordinary world and previously certified grindstone
+        run: |
+          export TECHCRAFT_STONECUTTER_NATIVE_WITNESS="$RUNNER_TEMP/stonecutter-native.dvxl"
+          cargo build --locked --features "$PRIOR,qa-stonecutter-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/stonecutter_native_process.py "$exe"
+          python ../qa-trabalho/integracao/grindstone_native_process.py "$exe"
+          cargo test --locked --features "$PRIOR" --lib native_stonecutter_old_reader_refuses_actual_witness -- --nocapture | tee "$RUNNER_TEMP/native-stonecutter-old-reader.log"
+          grep -Fq STONECUTTER_NATIVE_OLD_READER_REFUSED "$RUNNER_TEMP/native-stonecutter-old-reader.log"

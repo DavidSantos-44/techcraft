@@ -1015,6 +1015,7 @@ pub fn qa_atlas_extra()->u32{
     let mut extra=0;
     if cfg!(feature="qa-masmorra"){extra=extra.max(8);}
     if cfg!(feature="qa-tridente"){extra=extra.max(9);}
+    if cfg!(feature="qa-stonecutter-native"){extra=extra.max(13);}
     extra
 }
 pub fn atlas_layers()->u32{
@@ -7542,6 +7543,8 @@ pub fn generate_atlas() -> Vec<u8> {
         out.resize(((ATLAS_LAYERS+8)*TILE_SIZE*TILE_SIZE*4) as usize,0);
         crate::tridente::textura(&mut out,TILE_SIZE);
     }
+    #[cfg(feature="qa-stonecutter-native")]
+    crate::stonecutter_native::append_atlas(&mut out);
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){out.resize((atlas_layers()*TILE_SIZE*TILE_SIZE*4) as usize,0);}
     #[cfg(feature="qa-recovery-compass-runtime")]
@@ -7850,6 +7853,8 @@ fn approved_end_legacy_atlas_content_witness(){
 #[test]
 fn general51_original_main_atlas_exact_witness(){
     let bytes=generate_atlas();let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-stonecutter-native")]
+    let bytes={let off=crate::stonecutter_native::TILES[0].0 as usize*stride;assert_eq!(bytes.len(),off+4*stride);bytes[..off].to_vec()};
     #[cfg(feature="qa-vine-native")]
     let bytes={let off=TILE_VINE as usize*stride;let mut old=Vec::with_capacity(bytes.len()-stride);old.extend_from_slice(&bytes[..off]);old.extend_from_slice(&bytes[off+stride..]);old};
     #[cfg(feature="qa-lily-pad")]
@@ -7868,6 +7873,6 @@ fn general51_original_main_atlas_exact_witness(){
         let mut old=Vec::with_capacity(bytes.len()-stride);
         old.extend_from_slice(&bytes[..offset]);old.extend_from_slice(&bytes[offset+stride..]);old
     };
-    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA-VINE_EXTRA)as usize*stride);
+    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA-LILY_PAD_EXTRA-VINE_EXTRA-if cfg!(feature="qa-stonecutter-native"){4}else{0})as usize*stride);
     println!("GENERAL51_ORIGINAL_MAIN_ATLAS layers={} sha={}",bytes.len()/stride,crate::updater::sha256_hex(&bytes));
 }

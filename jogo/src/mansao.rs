@@ -1132,7 +1132,7 @@ mod tests {
             assert!(def.drop.is_some(), "{} sem drop", def.name);
         }
         // Registro vai até as estruturas menores (1600s), depois da mansão.
-        assert_eq!(registry.len(), if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
+        assert_eq!(registry.len(), if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Tiles só no fim: 991 até o monumento + 12 das estruturas
         // menores (991..=1002) + 6 da mansão (1003..=1008: tábuas,
         // totem, 3 folhas de entidade, presas) = 1009.

@@ -2370,6 +2370,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some((id,_))=crate::stonecutter_native::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -4120,6 +4122,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                 Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
                 None=>report.tiles_missing.push(name.into()),
             }
+        }
+    }
+    #[cfg(feature="qa-stonecutter-native")]
+    for (tile,name) in crate::stonecutter_native::TILES {
+        report.tiles_mapped+=1;
+        match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+            Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+            None=>report.tiles_missing.push(name.into()),
         }
     }
     // Portal do End: a spec genérica mapeia `entity/end_portal`

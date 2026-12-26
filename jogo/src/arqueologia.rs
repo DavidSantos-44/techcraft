@@ -830,7 +830,7 @@ mod tests {
             assert!(vanilla_name(BlockId(raw)).is_some(), "sem nome vanilla: {raw}");
         }
         let registry = BlockRegistry::new();
-        assert_eq!(registry.len(), if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
+        assert_eq!(registry.len(), if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // cerco ate 3600 (fauna 3500) // até 3003 (betula; cobre até 2982)
         // Suspeito não dropa nada (quebrar perde o item escondido).
         for ctx in LootContext::ALL {
             assert!(registry.get(suspicious(ctx, 0)).drop.is_none());

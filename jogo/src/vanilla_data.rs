@@ -1630,6 +1630,8 @@ impl IdResolver {
         }
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra (QA)");}
+        #[cfg(feature="qa-stonecutter-native")]
+        if !crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra");}
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id

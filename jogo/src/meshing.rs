@@ -1491,6 +1491,13 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
                     None => [32, 32, 32],
                 };
+                #[cfg(feature="qa-stonecutter-native")]
+                if let Some((min,max))=crate::stonecutter_native::blade(id){
+                    let cell=[ox+x,y,oz+z];
+                    for (lo,hi) in boxes {push_shape_box(&mut mesh,registry,id,cell,lo,hi,light,shape_tint,get);}
+                    push_shape_box_with_tile(&mut mesh,registry,id,cell,min,max,light,shape_tint,get,Some(crate::stonecutter_native::TILES[3].0),None,0);
+                    continue;
+                }
                 if let Some(level) = crate::block::cauldron_level(id) {
                     let cell = [ox + x, y, oz + z];
                     // Toda a caixa continua de ferro. Só o plano

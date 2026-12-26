@@ -10,9 +10,8 @@ impl Recipe{
     pub fn from_java_json(json:&Json)->Option<Self>{
         if json.get("type")?.as_str()? != "minecraft:stonecutting"{return None;}
         let ingredient=json.get("ingredient")?;
-        let source=ingredient.get("item")?.as_str()?;
-        // Accept only exact non-tag, non-alternative ingredient, no alternate components.
-        if ingredient.as_obj()?.len()!=1{return None;}
+        // Exact singleton ID, Java compact string or object, no tags or alternatives.
+        let source=match ingredient{Json::Str(v)=>v.as_str(),Json::Obj(v) if v.len()==1&&v[0].0=="item"=>v[0].1.as_str()?,_=>return None};
         let result=json.get("result")?;
         let fields=result.as_obj()?;
         // NeoForge Java 1.21.1 ItemStack JSON count defaults to one.

@@ -1476,6 +1476,8 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     }
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if let Some(s)=crate::stonecutter_station_qa::state(id) {return s.shape_boxes().to_vec();}
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some(s)=crate::stonecutter_native::state(id){return s.shape_boxes().to_vec();}
     #[cfg(feature="qa-camaras")]
     if let Some(bounds) = crate::camara_desafio::folha(id) { return vec![bounds]; }
     if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
@@ -2004,6 +2006,8 @@ pub fn conductor_boxes(
 pub fn is_full_cube(id: BlockId) -> bool {
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::state(id).is_some(){return false;}
+    #[cfg(feature="qa-stonecutter-native")]
+    if crate::stonecutter_native::state(id).is_some(){return false;}
     const COMMON: usize = 1024;
     static TABLE: [bool; COMMON] = {
         let mut table = [false; COMMON];
@@ -4272,6 +4276,8 @@ impl BlockRegistry {
             r.defs.resize(4190,reserved);
             r.defs.extend([def;4]);
         }
+        #[cfg(feature="qa-stonecutter-native")]
+        {assert_eq!(r.defs.len(),4194);r.defs.extend([crate::stonecutter_native::block_def();4]);}
         r
     }
 

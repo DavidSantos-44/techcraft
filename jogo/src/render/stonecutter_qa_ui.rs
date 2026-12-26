@@ -1,6 +1,6 @@
 use super::*;
 use crate::{stonecutter_core::{Catalog,Station},hud::stonecutter_qa as ui,item::click_stack_slot,storage};
-pub(super) struct Session {pub station:Station,catalog:Catalog,pub scroll:ui::Scroll}
+pub(super) struct Session {pub station:Station,catalog:Catalog,pub scroll:ui::Scroll,#[cfg(feature="qa-stonecutter-native")]pub owner:Option<(IVec3,Dimension)>}
 impl Session{
     fn total(&self)->usize{self.catalog.for_input(self.station.input).count()}
 }
@@ -10,7 +10,7 @@ impl App{
     fn open_stonecutter_qa(&mut self,catalog:Catalog)->bool{
         if catalog.is_empty()||self.screen!=ShellScreen::Playing||self.shulker_session.is_some(){return false;}
         self.open_ui(2,2);
-        self.stonecutter_qa=Some(Session{station:Station::default(),catalog,scroll:Default::default()});true
+        self.stonecutter_qa=Some(Session{station:Station::default(),catalog,scroll:Default::default(),#[cfg(feature="qa-stonecutter-native")]owner:None});true
     }
     fn stonecutter_qa_layout(&self)->ui::Layout{
         let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));ui::layout(w,h)
@@ -23,6 +23,8 @@ impl App{
         if let Some(s)=self.stonecutter_qa.as_mut().filter(|s|s.scroll.drag){let total=s.total();s.scroll.fraction(f,total);}
     }
     pub(super) fn stonecutter_qa_click(&mut self,right:bool){
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.native_stonecutter_session_invalid()||self.stonecutter_qa.as_ref().is_some_and(|s|s.owner.is_some())&&!self.ordinary_stonecutter_scope(){self.close_ui();return;}
         let layout=self.stonecutter_qa_layout();let Some(hit)=layout.hit(self.mouse_ndc)else{return;};
         let shift=ui_shift_pressed(self.mod_keys())&&self.cursor_stack.is_none();
         let Some(s)=self.stonecutter_qa.as_mut()else{return;};
@@ -195,7 +197,7 @@ fn stonecutter_station_real_placement_collision_ui_private_reopen(){
     write("assets/minecraft/textures/block/stonecutter_saw.png",&STONECUTTER_SYNTHETIC_PANEL);
     let scope=qa::Scope::enter(&root).unwrap();
     let expanded=crate::texture::generate_atlas();assert_eq!(&expanded[..prefix.len()],prefix.as_slice());
-    assert_eq!(expanded.len()-prefix.len(),(4*crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize);
+    assert_eq!(expanded.len()-prefix.len(),(4u32.saturating_sub(crate::texture::qa_atlas_extra())*crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize);
     let mut a=App::build(AudioEngine::silent_for_test);
     a.world=World::new(qa::SEED);a.base_seed=qa::SEED;a.eco=None;a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;
     a.world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
@@ -365,5 +367,125 @@ pub fn stonecutter_process_proof()->Result<(),String>{
     for _ in 0..2{app.load_save_from(&path)?;app.current_world=Some(entry.clone());app.eco=None;assert_eq!(app.drops.iter().filter(|d|d.stack.item==qa::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);assert!(app.save_game(),"{}",app.error_message);}
     assert!(qa::room_valid(&app.world));assert!(std::fs::read_dir(root.join("mundos")).map_err(|e|e.to_string())?.count()==1);
     println!("STONECUTTER_PROCESS_APP_OK craft=1 actual_ui=1 placed=1 cut=1 break=1 wooden_wear=1 ground_reopens=2 raw_refused=1 offhand_refused=2 creative_refused=1 foreign_refused=1 create_refused=1 ordinary_place_refused=2 room=1 ticks=20");
+    Ok(())
+}
+
+#[cfg(feature="qa-stonecutter-native")]
+impl App{
+    fn ordinary_stonecutter_scope(&self)->bool{
+        self.current_world.as_ref().is_some_and(|e|!e.slug.starts_with("qa-")&&java_end_runtime::ordinary_path(&e.save_path)
+            &&std::fs::read_dir(&e.dir).is_ok_and(|mut d|d.all(|e|e.is_ok_and(|e|!e.file_name().to_string_lossy().starts_with("qa-")))))
+    }
+    fn native_stonecutter_reachable(&self,at:IVec3,dimension:Dimension)->bool{
+        let p=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
+        let d=self.player.pos-p;
+        dimension==self.world.dimension&&!self.survival.is_dead()&&self.world.is_resident(at)&&d.dot(d)<=64.
+            &&crate::stonecutter_native::state(self.world.get_block(at)).is_some()
+    }
+    pub(super) fn native_stonecutter_session_invalid(&self)->bool{
+        self.stonecutter_qa.as_ref().and_then(|s|s.owner).is_some_and(|(at,dim)|!self.native_stonecutter_reachable(at,dim))
+    }
+    pub(super) fn use_native_stonecutter(&mut self,hit:Option<crate::raycast::RayHit>,click:bool)->bool{
+        use crate::stonecutter_native as n;
+        let held=self.held_stack().is_some_and(|s|s.item==n::ITEM);
+        let target=hit.is_some_and(|h|n::state(h.id).is_some());
+        if !held&&!target{return false;}
+        if !click||!self.ordinary_stonecutter_scope()||self.survival.is_dead(){return true;}
+        let Some(h)=hit else{return true;};
+        if held&&h.id==crate::block::CRAFTING_TABLE&&!sneak_pressed(self.mod_keys()){return false;}
+        if target&&!sneak_pressed(self.mod_keys()){
+            let dim=self.world.dimension;
+            if self.native_stonecutter_reachable(h.block,dim)&&self.open_stonecutter_qa(n::catalog()){
+                self.stonecutter_qa.as_mut().unwrap().owner=Some((h.block,dim));
+            }
+            return true;
+        }
+        if !held{return true;}
+        let at=h.place_pos();let Some(id)=n::placement(self.player.yaw)else{return true;};
+        if !self.world.is_resident(at)||!self.world.get_block(at).is_air(){return true;}
+        let a=n::shape_at(id,at).unwrap();
+        if a.intersects(self.player.aabb())||self.mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(a)){return true;}
+        self.world.set_block(at,id);
+        if self.world.get_block(at)==id {
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+        }
+        true
+    }
+    pub(super) fn native_stonecutter_drop(&mut self){
+        if self.stonecutter_qa.as_ref().and_then(|s|s.owner).is_none(){return;}
+        if self.native_stonecutter_session_invalid()||!self.ordinary_stonecutter_scope(){self.close_ui();return;}
+        if self.cursor_stack.is_some()||self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{return;}
+        let hit=self.stonecutter_qa_layout().hit(self.mouse_ndc);
+        let all=sneak_pressed(self.mod_keys());
+        let stack=match hit{
+            Some(ui::Hit::Inventory(i))=>take_for_drop(&mut self.survival.inventory.slots[i],all),
+            Some(ui::Hit::Input)=>self.stonecutter_qa.as_mut().and_then(|s|{let result=take_for_drop(&mut s.station.input,all);if s.station.input.is_none(){s.station.reset_selection();s.scroll=Default::default();}result}),
+            _=>None,
+        };
+        if let Some(s)=stack{self.drop_stack(s,3.);}
+    }
+}
+
+#[cfg(feature="qa-stonecutter-native")]
+pub fn native_stonecutter_process_proof()->Result<(),String>{
+    use crate::{stonecutter_native as n,block::{STONE,AIR,BlockId},item::{ITEM_IRON_INGOT,ITEM_STONE,ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB,ITEM_WOODEN_PICKAXE}};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-stonecutter-native-process.txt");let expected=b"TECHCRAFT NATIVE STONECUTTER DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-stonecutter-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary stonecutter",193,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;a.screen=ShellScreen::Playing;
+    let cp=ChunkPos::from_world(a.player.pos.x.floor()as i32,a.player.pos.z.floor()as i32);
+    let locs=[2,5,8,11].map(|x|IVec3::new(cp.x*16+x,150,cp.z*16+6));
+    for p in locs{if !a.world.is_resident(p){return Err("Proof column absent".into());}
+        for x in p.x-1..=p.x+1{for z in p.z-1..=p.z+1{
+            a.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+            for y in 150..=154{a.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+        }}
+    }
+    assert!(a.ordinary_stonecutter_scope());
+    a.open_ui(3,3);a.craft_grid.cells[1]=Some(ItemStack::new(&a.items,ITEM_IRON_INGOT,4));
+    for i in 3..6{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,ITEM_STONE,4));}
+    let (x0,y0,x1,y1)=inventory_layout(16./9.,3,3).output;a.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+    a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.clear();
+    assert_eq!(a.survival.inventory.count_item(n::ITEM),4);assert!(a.craft_grid.cells.iter().all(Option::is_none));a.close_ui();a.survival.inventory.selected=0;
+    for (p,(yaw,expected)) in locs.into_iter().zip([(0.,4195),(90.,4196),(180.,4194),(-90.,4197)]){
+        a.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);a.player.yaw=f32::to_radians(yaw);a.player.pitch=-std::f32::consts::FRAC_PI_2;
+        a.grabbed=true;a.use_right(true);
+        assert_eq!(a.world.get_block(p),BlockId(expected));
+        let cb=a.world.collision_boxes(p);assert_eq!(cb.len(),1);assert_eq!(cb[0].max.y,p.y as f32+9./16.);
+        assert!(crate::raycast::raycast(&a.world,Vec3::new(p.x as f32-0.1,p.y as f32+0.75,p.z as f32+0.1),Vec3::new(1.,0.,0.),1.2).is_none());
+    }
+    assert_eq!(a.survival.inventory.count_item(n::ITEM),0);a.use_right(true);assert!(a.stonecutter_qa_open());
+    let l=a.stonecutter_qa_layout();a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_PURPUR_BLOCK,3));
+    let click=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)/2.,(r.1+r.3)/2.);a.ui_click(false);};
+    click(&mut a,l.inventory[0]);click(&mut a,l.input);
+    let s=a.stonecutter_qa.as_ref().unwrap();let i=s.catalog.for_input(s.station.input).position(|r|r.stack(&a.items).item==ITEM_PURPUR_SLAB).unwrap();
+    click(&mut a,l.recipes[i]);click(&mut a,l.output);click(&mut a,l.inventory[1]);click(&mut a,l.output);click(&mut a,l.inventory[1]);
+    assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_SLAB),4);
+    assert!(a.stonecutter_qa.as_ref().unwrap().station.input.is_some());
+    // Closing automatically after the station was removed returns its input.
+    let p=locs[3];a.world.set_block_quiet(p,AIR);click(&mut a,l.output);
+    assert!(!a.stonecutter_qa_open());assert_eq!(a.survival.inventory.count_item(ITEM_PURPUR_BLOCK),1);
+    a.world.set_block_quiet(p,BlockId(4197));
+    assert!(a.save_game());let bytes=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert!(!bytes.starts_with(b"STC1"));
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-stonecutter-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
+    for (p,raw) in locs.into_iter().zip([4195,4196,4194,4197]){assert_eq!(cold.world.get_block(p),BlockId(raw));}
+    assert_eq!(cold.survival.inventory.count_item(ITEM_PURPUR_SLAB),4);assert_eq!(cold.survival.inventory.count_item(ITEM_PURPUR_BLOCK),1);
+    let p=locs[0];cold.player.pos=Vec3::new(p.x as f32+0.5,p.y as f32+2.,p.z as f32+0.5);cold.player.pitch=-std::f32::consts::FRAC_PI_2;
+    cold.survival.inventory.selected=2;cold.survival.inventory.slots[2]=Some(ItemStack::new(&cold.items,ITEM_WOODEN_PICKAXE,1));
+    let wear=cold.survival.inventory.slots[2].unwrap().durability.unwrap();cold.grabbed=true;cold.mouse_left=true;
+    for _ in 0..100{cold.break_tick(0.05);if cold.world.get_block(p).is_air(){break;}}
+    cold.mouse_left=false;assert!(cold.world.get_block(p).is_air());assert_eq!(cold.survival.inventory.slots[2].unwrap().durability,Some(wear-1));
+    assert_eq!(cold.drops.iter().filter(|d|d.stack.item==n::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert!(cold.save_game());if let Some(path)=std::env::var_os("TECHCRAFT_STONECUTTER_NATIVE_WITNESS"){fs::write(path,fs::read(&entry.save_path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;}
+    println!("STONECUTTER_NATIVE_ACTUAL_PROCESS_OK craft=4 cardinal=4 collision=9/16 slabs=4 return_input=1 reopen=1 correct_tool_drop=1 wear=1 no_private_envelope=1");
     Ok(())
 }
