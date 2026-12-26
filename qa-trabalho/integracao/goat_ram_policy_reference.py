@@ -222,3 +222,39 @@ for name in ("RAM_COOLDOWN_TICKS","RAM_TARGET"):
 core=exact_body(goatai,"initCoreActivity",lambda a:True)
 assert field_ref(core,memory,"RAM_COOLDOWN_TICKS")
 print("GOAT_RAM_MEMORY_SOURCE_OK cooldown_persistent=1 target_transient=1 actual_core_activity=1 audio=0")
+
+# Exact target eligibility and initial/re-admission memory gates.
+cond="net.minecraft.world.entity.ai.targeting.TargetingConditions"
+status="net.minecraft.world.entity.ai.memory.MemoryStatus"
+etype="net.minecraft.world.entity.EntityType"
+def facts(cls,name,args):
+    rs=exact_body(cls,name,lambda a:a==args)
+    calls=set();fs=set();nums=set()
+    for op,t in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),cls) if a.group(1) else cls
+                calls.update(owner.rsplit(".",1)[-1]+"."+n for n,_,o in methods.get(owner,[]) if o==a.group(2))
+        if op in ("getfield","getstatic","putfield","putstatic"):
+            a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),cls) if a.group(1) else cls
+                fs.update(owner.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(owner,[]) if o==a.group(2))
+        if op in ("bipush","sipush"):nums.add(t.strip())
+        if op.startswith("ldc"):
+            a=re.search(r"// (?:int|float|double|long) (-?[0-9.]+[dfl]?)$",t.strip())
+            if a:nums.add(a.group(1))
+    keep=lambda v:any(w in v.lower() for w in ("target","visible","goat","memory","ram","border","bound","closest","scream","sample","cooldown","range","combat","alive","sensor","type","attack"))
+    print("GOAT_READMISSION_FACT",cls.rsplit(".",1)[-1],name,"numbers="+",".join(sorted(nums)),"calls="+",".join(sorted(v for v in calls if keep(v))),"fields="+",".join(sorted(v for v in fs if keep(v))))
+    return rs
+for cls in [goatai,prepare,ram]:
+    for n,args,_ in methods[cls]:
+        if n in ("initMemories","initRamActivity","start","checkExtraStartConditions","stop","canStillUse","finishRam") or (cls==goatai and n.startswith("lambda$")):
+            if cls!=goatai and n in ("start","checkExtraStartConditions","stop","canStillUse") and "PathfinderMob" not in args and "Goat" not in args:continue
+            facts(cls,n,args)
+initial=exact_body(goatai,"initMemories",lambda a:True)
+assert field_ref(initial,memory,"RAM_COOLDOWN_TICKS")
+activity=exact_body(goatai,"initRamActivity",lambda a:True)
+assert field_ref(activity,memory,"RAM_COOLDOWN_TICKS")
+print("GOAT_READMISSION_SOURCE_OK initial_memory=1 ram_activity_cooldown_gate=1 no_media=1")
