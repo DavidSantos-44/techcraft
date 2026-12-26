@@ -79,6 +79,7 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
 main-consolidada = [
     "visual-golem-astra",
+    "visual-creeper-astra",
     "render", "audio", "qa-end-native", "qa-cat-arena",
     "experimental-end-new-world", "experimental-natural-springs", "experimental-mesh-sections-app", "qa-entity-face-array",
     "qa-f3-region-cache", "qa-hud-scratch", "experimental-jukebox-audio", "experimental-jukebox-loot",
@@ -105,6 +106,7 @@ qa-end-local-sky = ["qa-end-chorus-runtime", "render"]
 qa-end-panorama = ["qa-end-local-sky"]
 qa-end-normal-world = ["qa-end-panorama"]
 visual-golem-astra = ["render", "qa-golem-repair"]
+visual-creeper-astra = ["render"]
 qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]

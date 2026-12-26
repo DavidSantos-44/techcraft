@@ -212,6 +212,7 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -872,6 +873,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1764,6 +1766,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1835,6 +1838,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2132,6 +2136,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2190,6 +2195,7 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2375,6 +2381,7 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2870,6 +2877,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3262,6 +3270,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -3995,6 +4004,10 @@ impl App {
         #[cfg(feature="visual-golem-astra")]
         if kind==MobKind::Golem {
             self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-creeper-astra")]
+        if kind==MobKind::Creeper {
+            self.brasa.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
         }
         #[cfg(feature="qa-bat-native")]
         if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
@@ -10768,6 +10781,7 @@ impl App {
         *self.ocaso.get_mut()=Default::default();
         #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
         #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12595,6 +12609,7 @@ impl App {
                 *self.ocaso.get_mut()=Default::default();
                 #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
                 #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+                #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -13675,6 +13690,11 @@ impl App {
                         self.queue_affected_many(&changed);
                     }
                 }
+                #[cfg(feature="visual-creeper-astra")]
+                {
+                    let surface=self.world.surface_height(strike.x.floor() as i32,strike.z.floor() as i32);
+                    crate::mobs::charge_at_strike(&mut self.mobs,Vec3::new(strike.x,surface as f32,strike.z));
+                }
                 self.lightning_pos = Some(strike);
                 self.weather.flash = 1.0;
                 // Trovão com atraso pela distância (v11): ~343 m/s
@@ -14070,6 +14090,10 @@ impl App {
             self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
+            #[cfg(feature="visual-creeper-astra")]
+            for tile in [crate::texture::TILE_LEAVES,crate::texture::TILE_LAVA] {
+                self.particles.spawn_burst(center,tile,30,4.8,1.2,0.62);
+            }
             self.creeper_blast(center);
         }
         if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
@@ -14171,6 +14195,8 @@ impl App {
         {
             #[cfg(feature="visual-golem-astra")]
             if _kind==MobKind::Golem {self.forja.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-creeper-astra")]
+            if _kind==MobKind::Creeper {self.brasa.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
             if let Some(eco_id) = eco_id {
                 if let Some(eco) = &self.eco {
                     eco.remover_animal(eco_id, EcoCause::Ambiente);
@@ -15831,6 +15857,7 @@ impl App {
             *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+            #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15866,6 +15893,11 @@ impl App {
             let mut frame=self.forja.borrow_mut();
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
+        }
+        #[cfg(feature="visual-creeper-astra")]{
+            let mut frame=self.brasa.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
         }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
@@ -15986,6 +16018,11 @@ impl App {
             if mob.kind==MobKind::Golem && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
                 if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
+            #[cfg(feature="visual-creeper-astra")]
+            if mob.kind==MobKind::Creeper && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
+                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -18842,6 +18879,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
