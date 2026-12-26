@@ -412,6 +412,7 @@ pub mod slime_spawn;
 #[cfg(feature="qa-creeper-ignite-held")] mod creeper_ignite_held;
 #[cfg(feature="qa-creeper-game-effect-geometry")] mod creeper_game_effect;
 #[cfg(feature="qa-creeper-game-block-effect")] mod creeper_game_block_effect;
+#[cfg(feature="qa-creeper-game-block-commit")] mod creeper_game_block_commit;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
 #[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
