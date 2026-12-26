@@ -882,6 +882,7 @@ pub struct Mob {
     pub kind: MobKind,
     #[cfg(feature="qa-bat-native")] pub(crate) bat_roosting:bool,
     #[cfg(feature="qa-ocelot-body")] pub(crate) ocelot_trusting:bool,
+    #[cfg(feature="qa-ocelot-breed-core")] pub(crate) ocelot_reproduction:crate::ocelot_breed::Lifecycle,
     #[cfg(feature="qa-ocelot-body")] pub(crate) ocelot_age_ticks:u64,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_variant:crate::parrot_contract::Variant,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_tamed:bool,
@@ -1103,6 +1104,7 @@ impl Mob {
             kind,
             #[cfg(feature="qa-bat-native")] bat_roosting:false,
             #[cfg(feature="qa-ocelot-body")] ocelot_trusting:false,
+            #[cfg(feature="qa-ocelot-breed-core")] ocelot_reproduction:Default::default(),
             #[cfg(feature="qa-ocelot-body")] ocelot_age_ticks:0,
             #[cfg(feature="qa-parrot-body")] parrot_variant:crate::parrot_contract::Variant::RedBlue,
             #[cfg(feature="qa-parrot-body")] parrot_tamed:false,
@@ -1364,6 +1366,16 @@ impl Mob {
         let result=o.interact(inv,items,ctx,draw);
         self.ocelot_trusting=o.trusting;
         result
+    }
+    #[cfg(feature="qa-ocelot-breed-core")]
+    pub(crate) fn ocelot_full_food_interact(&mut self,inv:&mut crate::item::Inventory,items:&ItemRegistry,
+        ctx:crate::ocelot_contract::UseContext,actor:u64,draw:impl FnMut(u32)->Option<u32>)->crate::ocelot_breed::FoodResult{
+        use crate::ocelot_breed::FoodResult;
+        // Actual Ocelot trust branch has priority. Only AnimalFood
+        // delegates, using the same selected stack exactly once.
+        let result=self.ocelot_held_interact(inv,items,ctx,draw);
+        if result!=crate::ocelot_contract::UseResult::AnimalFood{return FoodResult::Trust(result);}
+        FoodResult::Animal(self.ocelot_reproduction.feed(inv,items,actor,ctx.creative))
     }
     #[cfg(feature="qa-parrot-body")]
     pub(crate) fn new_selected_parrot(pos:Vec3,id:u64,draw:impl FnMut(u32)->Option<u32>)->Option<Self>{

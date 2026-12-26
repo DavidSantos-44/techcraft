@@ -445,3 +445,5 @@ pub mod slime_population;
 #[cfg(feature="qa-ocelot-ground-move")] pub(crate) mod ocelot_ground;
 
 #[cfg(feature="qa-ocelot-spawn-site")] pub(crate) mod ocelot_site;
+
+#[cfg(feature="qa-ocelot-breed-core")] pub(crate) mod ocelot_breed;

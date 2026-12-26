@@ -21,6 +21,8 @@ pub(crate) fn snapshot(mobs:&[Mob])->Vec<Record>{
     rows.sort_unstable_by_key(|r|r.body.id);rows
 }
 pub(crate) fn can_snapshot(dim:Dimension,mobs:&[Mob])->bool{
+    #[cfg(feature="qa-ocelot-breed-core")]
+    if mobs.iter().any(|m|m.kind==MobKind::Ocelot&&m.ocelot_reproduction.has_persistent_state()){return false;} // OCA1 has no breeding carrier
     mobs.iter().filter(|m|m.kind==MobKind::Ocelot).all(|m|m.health.is_finite()&&m.eco_id.is_none()&&m.leash.is_none()
         &&!m.farm_kept&&m.villager.is_none()&&m.home_center.is_none()&&!m.de_gerador)
         &&valid(dim,&snapshot(mobs))
