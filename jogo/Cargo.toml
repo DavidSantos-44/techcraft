@@ -207,6 +207,7 @@ qa-creeper-juvenile-farm-death = ["qa-creeper-farm-terminal","qa-farm-source-dim
 qa-creeper-torch-terminal-app = ["qa-creeper-farm-terminal","qa-creeper-torch-support"]
 qa-general59-stage = ["qa-creeper-torch-terminal-app"]
 qa-general60-cohort = ["qa-general59-stage","qa-creeper-ladder-support","qa-creeper-juvenile-farm-death","qa-player-contact-app"]
+qa-general60-stage = ["qa-general60-cohort","qa-contact-hostile-archive"]
 qa-creeper-materials = ["qa-creeper-game-block-commit"]
 qa-creeper-torch-support = ["qa-creeper-materials","qa-creeper-game-loot"]
 qa-creeper-ladder-support = ["qa-creeper-torch-support"]
@@ -517,3 +518,8 @@ required-features = ["main-consolidada","qa-general58-stage"]
 name = "qa_general59_stage"
 path = "examples/qa_general59_stage.rs"
 required-features = ["main-consolidada","qa-general59-stage"]
+
+[[example]]
+name = "qa_general60_stage"
+path = "examples/qa_general60_stage.rs"
+required-features = ["main-consolidada","qa-general60-stage"]

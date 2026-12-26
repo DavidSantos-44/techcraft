@@ -4554,20 +4554,25 @@ pub(crate) fn read_local_creeper_farm_loot(path:&Path)->Result<Vec<(String,Vec<u
 /// Verify only the three local block-loot definitions used by the G59
 /// standing-torch room. No archive bytes or original assets are shipped.
 #[cfg(feature="qa-general59-stage")]
-pub(crate) fn verify_local_creeper_torch_loot(path:&Path)->Result<(),String>{
-    const EXPECTED:[(&str,&str);3]=[
+pub(crate) fn verify_local_creeper_torch_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,false)}
+#[cfg(feature="qa-general60-stage")]
+pub(crate) fn verify_local_creeper_ladder_loot(path:&Path)->Result<(),String>{verify_local_support_loot(path,true)}
+#[cfg(feature="qa-general59-stage")]
+fn verify_local_support_loot(path:&Path,ladder:bool)->Result<(),String>{
+    const EXPECTED:[(&str,&str);4]=[
         ("data/minecraft/loot_table/blocks/stone.json","9c5016ad4884ab738d790c20d4764493cf272b49f674624110506a9e036f5a9a"),
         ("data/minecraft/loot_table/blocks/dirt.json","9222e5df0ffbb258af7ad3c42a563b432d46bdaf398bf505eccd1df89db24d25"),
         ("data/minecraft/loot_table/blocks/torch.json","b555e6fd2f017e387715ead9c265fa2eca80a2c95b8ca39a60b7a362fceaf787"),
+        ("data/minecraft/loot_table/blocks/ladder.json","4dd73d3c1ed211e08189ce8c69b116c797a4b49758f2c1ab809cdbb347089448"),
     ];
     if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){return Err("explicit local Java JAR required".into());}
     let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
     #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("local archive reparse point".into());}}
     if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>512*1024*1024{return Err("invalid local archive".into());}
     let(mut file,entries)=zip_index(path)?;
-    let mut version=None;let mut seen=[false;3];
+    let mut version=None;let mut seen=[false;4];
     for(name,e)in entries{
-        let index=EXPECTED.iter().position(|(key,_)|*key==name);
+        let index=EXPECTED.iter().take(if ladder{4}else{3}).position(|(key,_)|*key==name);
         if name!="version.json"&&index.is_none(){continue;}
         if e.compressed_size>16*1024||e.uncompressed_size>16*1024{return Err("oversize local metadata".into());}
         let header=read_exact_at(&mut file,e.local_offset,30)?;
@@ -4585,6 +4590,6 @@ pub(crate) fn verify_local_creeper_torch_loot(path:&Path)->Result<(),String>{
     }
     let version=parse_json(&version.ok_or("local version absent")?)?;
     if version.as_obj().is_none_or(|m|m.iter().filter(|(k,_)|k=="id").count()!=1)
-        ||version.get("id").and_then(Json::as_str)!=Some("1.21.1")||!seen.into_iter().all(|v|v){return Err("Java 1.21.1 exact block loot required".into());}
+        ||version.get("id").and_then(Json::as_str)!=Some("1.21.1")||!seen.into_iter().take(if ladder{4}else{3}).all(|v|v){return Err("Java 1.21.1 exact block loot required".into());}
     Ok(())
 }

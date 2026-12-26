@@ -10,7 +10,7 @@ use crate::{mobs::MobOutcome,player_contact_damage::{Contact,ContactKind,stage_c
 pub(super) struct Record{pub source:u64,pub contact:ContactKind,pub damage:Receipt,pub blocked:bool}
 pub(super) struct Scope{zombie:u64,skeleton:u64,hp:u32,absorption:u32,invalid:bool,sequence:u64,pub records:Vec<Record>}
 impl Scope{
-    fn new(zombie:u64,skeleton:u64,state:&SurvivalState)->Self{Self{zombie,skeleton,hp:state.health.to_bits(),absorption:state.absorption().to_bits(),invalid:false,sequence:0,records:Vec::new()}}
+    pub(super) fn new(zombie:u64,skeleton:u64,state:&SurvivalState)->Self{Self{zombie,skeleton,hp:state.health.to_bits(),absorption:state.absorption().to_bits(),invalid:false,sequence:0,records:Vec::new()}}
     pub(super) fn check(&mut self,state:&SurvivalState)->bool{
         if !state.health.is_finite()||state.health.to_bits()!=self.hp||state.absorption().to_bits()!=self.absorption{self.invalid=true;}
         !self.invalid
@@ -91,6 +91,9 @@ impl App{
 
 #[cfg(feature="qa-contact-hostile-archive")]
 pub(super) fn signed_archive_path(path:&Path)->bool{
+    #[cfg(feature="qa-general60-stage")]
+    if super::general60_stage::signed_contact_path(path){return true;}
+
     let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let marker=root.join("qa-player-contact-proof.txt");
     let Ok(meta)=path.symlink_metadata()else{return false;};

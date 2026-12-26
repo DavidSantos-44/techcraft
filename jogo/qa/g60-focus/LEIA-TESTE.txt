@@ -1,0 +1,34 @@
+TECHCRAFT - GERAL 60 - CENAS DESCARTAVEIS
+Extraia em uma pasta nova; nao copie sobre mundos pessoais.
+Mantenha seu textures.zip local ao lado do TechCraft.exe, se usava.
+O atualizador permanece desligado. Nenhum arquivo do Minecraft foi incluido.
+Abra Jogar-Geral.cmd e escolha um dos dois novos mundos.
+Nao repita as Gerais anteriores.
+
+1. Creeper - filhotes e escadas
+   - Precisa da instalacao Java 1.21.1 original local, para loot.
+   - Comece com a mao vazia (slot 9), de um golpe no filhote de vaca.
+     Provoque a explosao perto dos animais e das pequenas paredes com
+     escadas: use isqueiro no slot 2 e escudo no slot 1, se quiser.
+   - Filhotes mortos nao devem deixar itens nem XP, mesmo quando voce
+     os atingiu antes; o animal adulto pode deixar itens. Os animais
+     mais distantes podem sobreviver.
+   - Escadas e tochas cujo apoio quebrou nao devem ficar flutuando.
+     Confira os itens no chao, os sobreviventes e o terreno apos salvar
+     e reabrir. A janela temporaria de dano/credito reinicia no cold load.
+     Se um animal estiver queimando, espere acabar antes de salvar.
+
+2. Combate - zumbi esqueleto e Creeper
+   - Funciona sem catalogo local. O zumbi fica perto e o esqueleto
+     mais afastado. O Creeper usa a mesma janela de dano.
+   - Observe os golpes e flechas quando chegam muito perto um do
+     outro; um golpe mais fraco durante a invulnerabilidade nao deve
+     adicionar outro dano inteiro. Use o escudo para bloquear flechas.
+   - Salve e reabra: zumbi e esqueleto vivos devem continuar no mundo,
+     com vida e posicao preservadas, sem reaparecer duplicados. A janela
+     temporaria reinicia ao reabrir. Esta sala usa Keep, sem quebrar solo.
+
+Para repetir uma cena finalizada, extraia outra copia do ZIP.
+As duas salas sao assinadas. Nao promovemos o comportamento comum
+fora delas como paridade completa. As dimensoes dos filhotes comuns
+nao sao alteradas fora da cena assinada.
