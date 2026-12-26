@@ -1076,3 +1076,52 @@ fn goat_ram_memory_initial_screamer_zero_present_and_cold_stop(){
     assert!(MemoryClock::restore(7,Some(6001)).is_none());
     println!("GOAT_RAM_ABSENT_MEMORY_OK initial6000_even_screamer=1 zero_present=1 next_tick_erases=1 cold_exact=1 terminal_no_overwrite=1 no_replay=1 native_activation_off=1");
 }
+
+// The source stores one optional integer memory, not its initial or
+// terminal origin and not an extra screaming marker. Use a separate
+// carrier from GRP1, whose terminal-only variant bounds stay frozen.
+#[cfg(feature="qa-goat-ram-memory-profile")]
+pub(crate) mod goat_ram_memory_archive{
+    use super::goat_ram_memory::MemoryClock;
+    const CAP:usize=256;const ROW:usize=18;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Record{pub id:u64,pub last:u64,pub remaining:u16}
+    impl Record{
+        pub fn valid(self)->bool{self.id!=0&&self.id&1==1&&self.id&(1u64<<63)==0&&self.remaining<=6000}
+        pub fn restore(self,id:u64,tick:u64)->Option<MemoryClock>{
+            if !self.valid()||id!=self.id||tick!=self.last{return None;}MemoryClock::restore(tick,Some(self.remaining))
+        }
+    }
+    pub fn encode(rows:&[Record])->Option<Vec<u8>>{
+        if rows.len()>CAP{return None;}let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
+        if rows.iter().any(|r|!r.valid())||rows.windows(2).any(|x|x[0].id==x[1].id){return None;}
+        let mut out=b"GMR1".to_vec();out.extend((rows.len()as u16).to_le_bytes());
+        for r in rows{out.extend(r.id.to_le_bytes());out.extend(r.last.to_le_bytes());out.extend(r.remaining.to_le_bytes());}
+        out.extend(crate::texpack::crc32(&out).to_le_bytes());Some(out)
+    }
+    pub fn decode(bytes:&[u8])->Option<Vec<Record>>{
+        if bytes.len()<10||&bytes[..4]!=b"GMR1"{return None;}
+        let n=u16::from_le_bytes(bytes[4..6].try_into().ok()?)as usize;let len=6+n*ROW;
+        if n>CAP||bytes.len()!=len+4||crate::texpack::crc32(&bytes[..len]).to_le_bytes()!=bytes[len..]{return None;}
+        let mut prev=0;let mut rows=Vec::with_capacity(n);
+        for b in bytes[6..len].chunks_exact(ROW){
+            let r=Record{id:u64::from_le_bytes(b[..8].try_into().ok()?),last:u64::from_le_bytes(b[8..16].try_into().ok()?),remaining:u16::from_le_bytes(b[16..].try_into().ok()?)};
+            if !r.valid()||r.id<=prev{return None;}prev=r.id;rows.push(r);
+        }
+        Some(rows)
+    }
+}
+#[cfg(all(test,feature="qa-goat-ram-memory-profile"))]
+#[test]
+fn goat_ram_memory_archive_present_zero_and_initial_normal_range(){
+    use goat_ram_memory_archive::*;
+    use goat_ram_memory::Event;
+    let a=Record{id:21,last:700,remaining:0};let b=Record{id:23,last:700,remaining:6000};
+    let bytes=encode(&[b,a]).unwrap();assert_eq!(decode(&bytes),Some(vec![a,b]));assert_eq!(encode(&decode(&bytes).unwrap()),Some(bytes.clone()));
+    assert!(encode(&[a,a]).is_none());assert!(encode(&[Record{remaining:6001,..a}]).is_none());
+    assert!(a.restore(21,701).is_none());assert!(a.restore(23,700).is_none());
+    let mut zero=a.restore(21,700).unwrap();assert!(!zero.absent());assert_eq!(zero.tick(701),Some(Event::Erased));
+    for cut in 0..bytes.len(){assert!(decode(&bytes[..cut]).is_none());}
+    let mut bad=bytes.clone();let end=bad.len()-4;bad[22..24].copy_from_slice(&6001u16.to_le_bytes());let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);assert!(decode(&bad).is_none());
+    println!("GOAT_RAM_MEMORY_ARCHIVE_OK source_optional_integer=1 zero_stored=1 normal6000_screamer=1 crc_valid_bad_range=1");
+}
