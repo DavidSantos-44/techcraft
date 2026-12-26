@@ -182,14 +182,27 @@ pub fn engine_mob_counts(world:&World,streamer:&crate::streaming::ChunkStreamer,
 /// arithmetic with real engine-active chunks; the ledger is not yet saved
 /// or connected to new-world initialization. Cannot be initialized over
 /// an older world's elapsed clock and claim zeros for its prior history.
-#[derive(Clone,Default)]
+#[derive(Clone,Default,Debug,PartialEq,Eq)]
 pub struct EngineOccupation{
-    sampled_ticks:u64,
+    sampled_ticks:u64,known:bool,
     body:crate::phantom_attempt::JavaChunkOccupation,
 }
+pub const MAX_OCCUPIED_ROWS:usize=1<<20;
 impl EngineOccupation{
     pub fn new(clock:crate::native_world_clock::Clock)->Option<Self>{
-        (clock.simulated_ticks()==0).then(Self::default)
+        (clock.simulated_ticks()==0).then(||Self{known:true,..Self::default()})
+    }
+    pub fn known(&self)->bool{self.known}
+    pub fn sampled_ticks(&self)->u64{self.sampled_ticks}
+    pub fn invalidate(&mut self,clock:crate::native_world_clock::Clock){
+        self.known=false;self.body=Default::default();self.sampled_ticks=clock.simulated_ticks();
+    }
+    pub fn restore(clock:crate::native_world_clock::Clock,known:bool,sampled_ticks:u64,rows:&[(ChunkPos,u64)])->Option<Self>{
+        let lim=crate::dimension::Dimension::Overworld.coord_limit()/16+1;
+        if sampled_ticks!=clock.simulated_ticks()||rows.len()>MAX_OCCUPIED_ROWS||(!known&&!rows.is_empty())
+           ||rows.iter().any(|(p,_)|p.x.unsigned_abs()>lim as u32||p.z.unsigned_abs()>lim as u32){return None;}
+        let body=crate::phantom_attempt::JavaChunkOccupation::from_records(clock.java(),rows)?;
+        Some(Self{sampled_ticks,known,body})
     }
     pub fn completed(&mut self,world:&World,streamer:&crate::streaming::ChunkStreamer,player:crate::math::Vec3,
         clock:crate::native_world_clock::Clock)->bool{
@@ -197,15 +210,29 @@ impl EngineOccupation{
         // Never backfill omitted frames. Existing global clock contributes
         // at most two completed game ticks per frame.
         if delta>2{return false;}
+        if !self.known||world.dimension!=Dimension::Overworld||delta==0{
+            self.sampled_ticks=clock.simulated_ticks();return true;
+        }
         let Some(eligible)=engine_eligible(world,streamer,player)else{return false;};
         let center=eligible.center;
+        let players=[[f64::from(player.x),f64::from(player.z)]];
+        // Refuse before partial mutation if the bounded native history
+        // cannot store every newly eligible positive row for this step.
+        if self.body.len()>MAX_OCCUPIED_ROWS-AREA{
+            let mut new=0;
+            for z in -8..=8{for x in -8..=8{let p=center.offset(x,z);
+                if eligible.contains(p)&&!self.body.contains(p)
+                    &&crate::phantom_attempt::java_chunk_occupation_delta(delta,p,true,true,players)>0{new+=1;}
+            }}
+            if self.body.len()+new>MAX_OCCUPIED_ROWS{return false;}
+        }
         for z in -8..=8{for x in -8..=8{let p=center.offset(x,z);
-            if eligible.contains(p){self.body.record(delta,p,true,true,[[f64::from(player.x),f64::from(player.z)]]);}
+            if eligible.contains(p){self.body.record(delta,p,true,true,players);}
         }}
         self.sampled_ticks=clock.simulated_ticks();true
     }
     pub fn at(&self,p:ChunkPos,world:&World,streamer:&crate::streaming::ChunkStreamer)->Option<u64>{
-        self.body.at(p,streamer.is_active(p)&&world.chunk(p).is_some())
+        self.body.at(p,self.known&&world.dimension==Dimension::Overworld&&streamer.is_active(p)&&world.chunk(p).is_some())
     }
     pub fn records(&self)->Vec<(ChunkPos,u64)>{self.body.records()}
 }

@@ -1,0 +1,53 @@
+name: Native Overworld engine-active occupation and exact historical compatibility
+on:
+  push:
+    branches: ['dot/qa-slime-occupation-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-native-clock-new-world,qa-hut-cat-native,qa-vine-worldgen,qa-common-hopper-brewing'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-occupation
+      - name: Existing engine eligibility and exact native codec
+        run: |
+          export TECHCRAFT_OCCUPATION_WITNESS="$RUNNER_TEMP/occ1-core.dvxl"
+          cargo test --locked --features "$PRIOR,qa-slime-occupation-native" --lib slime_population -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/census.log"
+          grep -q SLIME_ENGINE_CENSUS_OK "$RUNNER_TEMP/census.log"
+          cargo test --locked --features "$PRIOR,qa-slime-occupation-native" --lib occupation_profile -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/occ1.log"
+          grep -q OCC1_PROFILE_OK "$RUNNER_TEMP/occ1.log"
+          test -s "$TECHCRAFT_OCCUPATION_WITNESS"
+      - name: Real new ordinary world, completed frames and two reopens
+        run: |
+          export TECHCRAFT_OCCUPATION_WITNESS="$RUNNER_TEMP/occ1-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-slime-occupation-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/occupation_process.py "$exe"
+          test -s "$TECHCRAFT_OCCUPATION_WITNESS"
+          cargo test --locked --features "$PRIOR" --lib occupation_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/occ1-old.log"
+          grep -q OCC1_OLD_READER_REFUSED "$RUNNER_TEMP/occ1-old.log"

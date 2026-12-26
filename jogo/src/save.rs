@@ -375,6 +375,7 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-slime-occupation-native")] if version==occupation_profile::VERSION{return true;}
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
@@ -1271,6 +1272,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
+    #[cfg(feature="qa-slime-occupation-native")] let out=occupation_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3735,6 +3737,7 @@ mod common_hopper_profile;
 mod hut_cat_profile;
 #[cfg(feature="qa-native-world-clock")]
 mod native_clock_profile;
+#[cfg(feature="qa-slime-occupation-native")] mod occupation_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -3742,6 +3745,8 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-slime-occupation-native")]
+    if save_version_of(data)==Some(occupation_profile::VERSION){return occupation_profile::open(data);}
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
     #[cfg(feature="qa-hut-cat-native")]
@@ -6102,6 +6107,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-slime-occupation-native")] if save_version_of(bytes)==Some(occupation_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
@@ -9085,4 +9091,12 @@ fn recovery_native_items_old_reader_refuses_actual_drop(){
         let raw=std::fs::read(path).unwrap();
         assert!(game_from_bytes(&raw).is_err());println!("RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED");
     }
+}
+
+#[cfg(all(test,not(feature="qa-slime-occupation-native")))]
+#[test]
+fn occupation_old_reader_refuses_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_OCCUPATION_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"OCC1")));
+    assert!(game_from_bytes(&raw).is_err());println!("OCC1_OLD_READER_REFUSED");
 }

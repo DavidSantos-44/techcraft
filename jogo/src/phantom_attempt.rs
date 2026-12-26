@@ -125,6 +125,8 @@ pub struct JavaChunkOccupation {
 }
 
 impl JavaChunkOccupation {
+    pub fn len(&self)->usize{self.chunks.len()}
+    pub fn contains(&self,p:ChunkPos)->bool{self.chunks.contains_key(&p)}
     /// `None` representa chunk indisponível; `Some(0)`, um chunk
     /// disponível que nunca recebeu ticks. A lua distingue esses casos.
     pub fn at(&self, chunk: ChunkPos, active: bool) -> Option<u64> {

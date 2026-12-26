@@ -146,6 +146,7 @@ qa-swamp-native = ["qa-lily-pad"]
 qa-slime-spawn-core = []
 qa-slime-spawn-site = ["qa-slime-spawn-core", "qa-swamp-native"]
 qa-slime-population = ["qa-slime-spawn-site","qa-native-world-clock"]
+qa-slime-occupation-native = ["qa-slime-population","qa-native-clock-new-world"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
