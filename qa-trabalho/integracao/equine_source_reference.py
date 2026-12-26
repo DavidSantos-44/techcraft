@@ -193,3 +193,39 @@ def actual_alias_fact(rs,classes,n):
 print("EQUINE_PARENT_ELIGIBILITY_FACT",json.dumps({n:actual_alias_fact(parent,entities,n) for n in ["isTamed","isBaby","isVehicle","isPassenger","getHealth","getMaxHealth","isInLove"]}))
 print("EQUINE_CHEST_AGE_FACT",json.dumps({n:actual_alias_fact(inter,entities,n) for n in ["isTamed","isBaby","isVehicle","isPassenger","isFood"]}))
 print("EQUINE_BREED_SOURCE_OK no_media=1")
+
+# Factual server container slot layout, shift move ranges and restrictions.
+menu="net.minecraft.world.inventory.HorseInventoryMenu"
+assert menu in classes
+def bytecode_ctor(c,args):
+    # Match class constructor name printed by javap (not <init> alias).
+    alias=classes[c].rsplit(".",1)[-1]
+    prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    rawout=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
+    pending=False;active=False;out=[]
+    for line in rawout.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if active:break
+            pending=bool(re.search(r"\b"+re.escape(alias)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            active=line.strip().split(" ",1)[1].startswith(prefix);pending=False
+        elif active:
+            a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if a:out.append(a.groups())
+    return out
+ctors=[a for n,a,o in methods[menu] if n=="<init>"]
+assert ctors
+for args in ctors:
+    rows=bytecode_ctor(menu,args)
+    assert rows
+    print("EQUINE_MENU_CTOR_FACT",args,json.dumps(members(rows,menu),sort_keys=True,separators=(",",":")))
+    numbers=[]
+    for op,v in rows:
+        if op.startswith("iconst_"):numbers.append(int(op.removeprefix("iconst_")) if op!="iconst_m1" else -1)
+        elif op in ("bipush","sipush"):numbers.append(int(v.strip()))
+    print("EQUINE_MENU_COORDINATE_CONSTANTS",json.dumps(sorted(set(numbers))))
+for n,args,alias in methods[menu]:
+    if n not in ("quickMoveStack","stillValid","removed"):continue
+    rows=exact(menu,n,args,alias)
+    print("EQUINE_MENU_TRANSFER_FACT",n,json.dumps(members(rows,menu),sort_keys=True,separators=(",",":")))
+print("EQUINE_MENU_SOURCE_OK no_media=1")
