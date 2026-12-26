@@ -116,7 +116,25 @@ def constants(rs):
 h=prefix+"AbstractHorse"; ch=prefix+"AbstractChestedHorse"
 geo=exact(h,"getInventorySize","")
 print("EQUINE_INVENTORY_GEOMETRY_AUDIT",json.dumps({"column_call":bool(call_to(geo,h,"getInventoryColumns")),"multiply":any(o=="imul" for o,v in geo),"three":any(o=="iconst_3" for o,v in geo),"one":any(o=="iconst_1" for o,v in geo),"two":any(o=="iconst_2" for o,v in geo),"add":any(o=="iadd" for o,v in geo)}))
-assert call_to(geo,h,"getInventoryColumns") and any(o=="imul" for o,v in geo) and any(o=="iconst_3" for o,v in geo) and any(o=="iconst_1" for o,v in geo) and any(o=="iadd" for o,v in geo)
+def calls_exact(rs,owner):
+    found=[]
+    for op,v in rs:
+        if not op.startswith("invoke"):continue
+        a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(\([^)]*\).+)$",v.strip())
+        if not a:continue
+        c=rev.get(a.group(1),owner) if a.group(1) else owner
+        names=[(c,n,args) for n,args,o in methods.get(c,[]) if o==a.group(2) and a.group(3).startswith("("+ "".join(desc(x) for x in args.split(",") if x)+")")]
+        found.extend(names)
+    return found
+print("EQUINE_INVENTORY_CALL_FACT",json.dumps(calls_exact(geo,h)))
+assert call_to(geo,h,"getInventoryColumns")
+# The size may delegate to a static helper rather than multiply inline.
+if not any(o=="imul" for o,v in geo):
+    targets=[(c,n,args) for c,n,args in calls_exact(geo,h) if args=="int" and ("size" in n.lower() or "inventory" in n.lower())]
+    assert len(targets)==1,targets
+    c,n,args=targets[0];geo=exact(c,n,args)
+    print("EQUINE_INVENTORY_HELPER_FACT",c.rsplit(".",1)[-1],n, json.dumps({"multiply":any(o=="imul" for o,v in geo),"three":any(o=="iconst_3" for o,v in geo),"one":any(o=="iconst_1" for o,v in geo),"two":any(o=="iconst_2" for o,v in geo),"add":any(o=="iadd" for o,v in geo)}))
+assert any(o=="imul" for o,v in geo) and any(o=="iconst_3" for o,v in geo) and any(o=="iconst_1" for o,v in geo) and any(o=="iadd" for o,v in geo)
 cols=exact(ch,"getInventoryColumns","")
 assert call_to(cols,ch,"hasChest") and any(o=="iconst_5" for o,v in cols) and any(o=="iconst_0" for o,v in cols)
 print("EQUINE_INVENTORY_GEOMETRY_FACT normal=1 chested=16 cargo=15 columns=5 rows=3")
