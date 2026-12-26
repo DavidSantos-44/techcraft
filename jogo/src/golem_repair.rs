@@ -48,3 +48,20 @@ mod tests{
         println!("GOLEM_REPAIR_TRANSACTION_OK survival_debits=3 creative_debit=0 full_dead_invalid_other_eco_refused=1");
     }
 }
+
+#[test]
+fn golem_repair_reverses_cracks() {
+    use crate::{item::ItemStack, math::Vec3, mob_model::golem_crack_stage};
+    let registry = ItemRegistry::new();
+    let mut player = SurvivalState::new();
+    let mut golem = Mob::new(MobKind::Golem, Vec3::new(1., 150., 2.), 42);
+    player.inventory.slots[0] = Some(ItemStack::new(&registry, ITEM_IRON_INGOT, 3));
+    golem.health = 25.;
+    assert_eq!(golem_crack_stage(golem.health), 3);
+    for expected in [2, 1, 0] {
+        assert!(repair_held(&mut golem, &mut player, &registry));
+        assert_eq!(golem_crack_stage(golem.health), expected);
+    }
+    assert_eq!(golem.health, golem.def().max_health);
+    assert!(player.inventory.held().is_none());
+}

@@ -6533,7 +6533,14 @@ impl App {
                 if !block_closer && self.mobs[index].kind==MobKind::Golem
                     && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
                     && (self.golem_repair_scope()||created_scope) {
-                    let _=crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items);
+                    let stage = crate::mob_model::golem_crack_stage(self.mobs[index].health);
+                    if crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items) {
+                        let body = &self.mobs[index];
+                        let center = body.pos + Vec3::new(0., body.def().height * 0.55, 0.);
+                        let count = if crate::mob_model::golem_crack_stage(body.health) < stage { 12 } else { 5 };
+                        self.particles.spawn_burst(center, crate::texture::TILE_IRON_BLOCK, count, 1.4, 0., 0.35);
+                        self.play_at_block(Sound::NoteBlock(crate::note_block::Instrument::IronXylophone, 9), center.block_pos());
+                    }
                     return;
                 }
                 #[cfg(all(feature="qa-endermite-native",feature="qa-masmorra"))]
