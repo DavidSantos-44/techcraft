@@ -1314,6 +1314,7 @@ impl Converter<'_> {
                 .filter(|v|v.len()==1).and_then(|v|only(&v[0],"enchantments"))
                 .and_then(Json::as_str);
             if smelt==Some("#minecraft:smelts_loot"){return Ok(Condition::Never);}
+            if predicate.is_some_and(|p|p.get("equipment").is_some()){return Err("unexpected Creeper-specific equipment predicate".into());}
         }
         #[cfg(feature="experimental-jukebox-loot")]
         if predicate.is_some_and(|p|!matches!(p,Json::Obj(_))){return Err("predicado de entidade inválido".into());}

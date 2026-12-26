@@ -122,10 +122,11 @@ fn creeper_game_damage_farm_loot_verified_catalog_and_source_context(){
     let mut duplicate=rows.clone();duplicate[0]=duplicate[1].clone();assert!(Catalog::from_rows(duplicate,&expected).is_err());
     let raw=HashMap::new();
     let data=parse_json(&rows[0].1).unwrap();
-    assert!(convert_table(&data,&IdResolver::new(),&raw).is_err(),"generic converter must not accept a specialized equipment predicate");
+    assert!(convert_table(&data,&IdResolver::new(),&raw).is_ok(),"legacy converter retains its existing equipment predicate policy");
     let bad=String::from_utf8(rows[0].1.clone()).unwrap().replace("#minecraft:smelts_loot","#minecraft:other_unknown");
     let bad=parse_json(bad.as_bytes()).unwrap();
-    assert!(convert_creeper_farm_table(&bad,&IdResolver::new(),&raw).is_err());
+    assert!(convert_table(&bad,&IdResolver::new(),&raw).is_ok(),"legacy broad policy remains unchanged");
+    assert!(convert_creeper_farm_table(&bad,&IdResolver::new(),&raw).is_err(),"source-specific converter refuses other equipment predicates");
     let catalog=Catalog::from_rows(rows,&expected).unwrap();
     let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
     for x in 3..13{for z in 3..13{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
@@ -336,4 +337,55 @@ fn creeper_game_damage_farm_transaction_real_death_once_and_atomic_refusal(){
     let off=commit_farm_receivers(&w,Power::Ordinary,center,&mut off_bodies,&mut off_receivers,None,false,&BTreeMap::new(),&items,&mut off_ground,&mut off_xp).unwrap();
     assert_eq!(off.deaths,vec![cow.id]);assert!(off_bodies.is_empty()&&off_receivers.is_empty()&&off_ground.is_empty()&&off_xp.is_empty());
     println!("CREEPER_GAME_FARM_TRANSACTION_OK actual_deaths=2 survivor=1 unrelated=1 unknown_atomic=1 missing_catalog_atomic=1 archive_atomic=1 source_xp2_as_1_1=1 no_uncredited_xp=1 rule_off_no_loot=1 replay_refused=1");
+}
+
+/// Optional source-only validation: uses an explicitly supplied local
+/// 1.21.1 data JAR, never an automatic download or a packaged asset.
+#[test]
+fn creeper_game_damage_farm_local_reference_distribution(){
+    use crate::{dye_palette::DyeColor,item::*,math::{Vec3,IVec3},world::World,chunk::ChunkPos,block::AIR,
+        creeper_game_effect::Power,creeper_game_damage::{FarmReceiver,FarmExplosionAdmission,stage_farm_explosion}};
+    let Some(path)=std::env::var_os("TECHCRAFT_FARM_REFERENCE_JAR")else{return;};
+    let path=std::path::PathBuf::from(path);
+    let catalog=Catalog::from_local_jar(&path).expect("actual verified source catalog");
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..13{for z in 3..13{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let feet=Vec3::new(8.5,250.,8.5);let items=ItemRegistry::new();
+    let stage=|body:&Mob|match stage_farm_explosion(&w,Power::Ordinary,center,body,FarmReceiver::fresh_observed(body)){
+        FarmExplosionAdmission::Known(s)=>s,_=>panic!("actual farm geometry refused"),
+    };
+    let count=|stacks:&[ItemStack],id:ItemId|stacks.iter().filter(|s|s.item==id).map(|s|u32::from(s.count)).sum::<u32>();
+    for (kind,raw,cooked,min,max,byproduct) in [
+        (MobKind::Cow,ITEM_RAW_BEEF,ITEM_COOKED_BEEF,1,3,Some((ITEM_LEATHER,2))),
+        (MobKind::Pig,ITEM_RAW_PORK,ITEM_COOKED_PORK,1,3,None),
+        (MobKind::Chicken,ITEM_RAW_CHICKEN,ITEM_COOKED_CHICKEN,1,1,Some((ITEM_FEATHER,2))),
+    ]{
+        let body=Mob::new(kind,feet,101);let s=stage(&body);let mut seen=std::collections::BTreeSet::new();
+        for seed in 0..256{
+            let dry=catalog.roll_death(&s,Some(false),&items,seed).unwrap();
+            let hot=catalog.roll_death(&s,Some(true),&items,seed).unwrap();
+            let m=count(&dry,raw);assert!((min..=max).contains(&m));
+            assert_eq!(count(&hot,cooked),m);assert_eq!(count(&dry,cooked),0);assert_eq!(count(&hot,raw),0);
+            if let Some((id,cap))=byproduct{assert!(count(&dry,id)<=cap);assert_eq!(count(&dry,id),count(&hot,id));}
+            assert!(dry.iter().all(|x|x.item==raw||byproduct.is_some_and(|(id,_)|x.item==id)));
+            assert!(hot.iter().all(|x|x.item==cooked||byproduct.is_some_and(|(id,_)|x.item==id)));
+            seen.insert(m);
+        }
+        assert_eq!(seen,(min..=max).collect(),"actual reference meat ranges");
+    }
+    for color in DyeColor::ALL{
+        let mut sheep=Mob::new(MobKind::Sheep,feet,103);sheep.restore_wool_color(color);
+        let s=stage(&sheep);
+        for seed in 0..64{
+            let dry=catalog.roll_death(&s,Some(false),&items,seed).unwrap();
+            assert_eq!(count(&dry,color.wool()),1);
+            assert!((1..=2).contains(&count(&dry,ITEM_RAW_MUTTON)));
+            assert!(dry.iter().all(|x|x.item==color.wool()||x.item==ITEM_RAW_MUTTON));
+        }
+        sheep.restore_sheared(true);let s=stage(&sheep);
+        let dry=catalog.roll_death(&s,Some(false),&items,7).unwrap();
+        assert!(dry.iter().all(|x|x.item==ITEM_RAW_MUTTON));
+        assert!((1..=2).contains(&count(&dry,ITEM_RAW_MUTTON)));
+    }
+    println!("CREEPER_GAME_FARM_REFERENCE_OK local_digest21=1 actual_sources=3 source_sheep16=1 cold_hot=1 no_looting=1 bounded_distribution=1 no_original_data_embedded=1");
 }

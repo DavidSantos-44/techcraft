@@ -43,3 +43,28 @@ jobs:
           grep -q CREEPER_GAME_DAMAGE_GEARED_OK "$RUNNER_TEMP/game-damage.log"
           cargo test --locked --features main-consolidada,qa-creeper-game-damage-admission --lib damage_window -- --nocapture
           cargo check --locked --features main-consolidada,qa-creeper-game-damage-admission --bin jogo-voxel-david
+      - name: Official server data reference, source-only temporary verification
+        if: runner.os == 'Linux'
+        run: |
+          tmp=$(mktemp -d "$RUNNER_TEMP/farm-source.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fLsS --connect-timeout 10 --max-time 120 'https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar' -o "$tmp/server.jar"
+          echo "59353fb40c36d304f2035d51e7d6e6baa98dc05c  $tmp/server.jar" | sha1sum -c
+          python - "$tmp" <<'PY'
+          import io,sys,zipfile
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          audio=('.ogg','.wav','.mp3','.flac','.m4a','.mid','.midi','.aac','.opus')
+          with zipfile.ZipFile(root/'server.jar') as outer:
+              assert not any(n.lower().endswith(audio) for n in outer.namelist())
+              inner=[n for n in outer.namelist() if '/versions/' in n and n.endswith('.jar')]
+              assert len(inner)==1
+              data=outer.read(inner[0])
+              with zipfile.ZipFile(io.BytesIO(data)) as jar:
+                  assert not any(n.lower().endswith(audio) for n in jar.namelist())
+                  assert 'version.json' in jar.namelist()
+              (root/'reference.jar').write_bytes(data)
+          PY
+          export TECHCRAFT_FARM_REFERENCE_JAR="$tmp/reference.jar"
+          cargo test --locked --features main-consolidada,qa-creeper-game-damage-admission --lib creeper_game_damage_farm_local_reference_distribution -- --nocapture | tee "$RUNNER_TEMP/farm-reference.log"
+          grep -q CREEPER_GAME_FARM_REFERENCE_OK "$RUNNER_TEMP/farm-reference.log"
