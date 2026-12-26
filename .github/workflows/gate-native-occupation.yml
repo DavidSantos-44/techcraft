@@ -1,7 +1,7 @@
 name: Native Overworld engine-active occupation and exact historical compatibility
 on:
   push:
-    branches: ['dot/qa-slime-occupation-native']
+    branches: ['dot/qa-slime-occupation-native','dot/qa-slime-occupation-native-r2']
   workflow_dispatch:
 permissions:
   contents: read

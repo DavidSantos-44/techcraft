@@ -22,7 +22,7 @@ pub fn occupation_process_proof()->Result<(),String>{
     a.screen=ShellScreen::Paused;a.update(0.1);
     assert_eq!(a.native_clock.unwrap().simulated_ticks(),1);assert_eq!(a.world.engine_occupation.as_ref().unwrap().records(),before);
     a.screen=ShellScreen::Playing;
-    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);assert!(a.world.engine_occupation.is_none());
+    a.swap_to_dimension(Dimension::Infernal);a.reset_streaming_around_player();assert_eq!(a.world.dimension,Dimension::Infernal);assert!(a.world.engine_occupation.is_none());
     a.update(0.05);assert_eq!(a.native_clock.unwrap().simulated_ticks(),2);
     let ow=a.inactive.iter().find(|d|d.dimension==Dimension::Overworld).unwrap();
     let ledger=ow.world.engine_occupation.as_ref().unwrap();assert_eq!(ledger.records(),before);assert_eq!(ledger.sampled_ticks(),2);
@@ -37,7 +37,7 @@ pub fn occupation_process_proof()->Result<(),String>{
     assert_eq!(a.native_clock.unwrap().simulated_ticks(),2);
     let ledger=a.inactive.iter().find(|d|d.dimension==Dimension::Overworld).unwrap().world.engine_occupation.as_ref().unwrap();
     assert!(ledger.known());assert_eq!(ledger.records(),before);assert_eq!(ledger.sampled_ticks(),2);
-    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.world.engine_occupation.as_ref().unwrap().records(),before);
+    a.swap_to_dimension(Dimension::Overworld);a.reset_streaming_around_player();assert_eq!(a.world.engine_occupation.as_ref().unwrap().records(),before);
     let p=a.player.pos.block_pos();let new_center=ChunkPos::from_world(p.x,p.z);
     let previous=a.world.engine_occupation.as_ref().unwrap().at(new_center,&a.world,&a.streamer).unwrap();
     a.update(0.05);assert_eq!(a.native_clock.unwrap().simulated_ticks(),3);
