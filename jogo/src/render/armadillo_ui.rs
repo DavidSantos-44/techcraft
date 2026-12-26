@@ -208,3 +208,33 @@ fn tatu_app_undead_threat_lead_actual_input_and_cold(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMADILLO_THREAT_APP_OK actual_husk=1 actual_bogged=1 lead_click=1 unroll=1 cold_single_body=1 leash_restore=1 detach_once=1 threat_reacquired=1");
 }
+
+#[cfg(all(test,feature="qa-armadillo-source-shell"))]
+#[test]
+fn tatu_app_source_shell_real_melee(){
+    use crate::item::ITEM_STONE_SWORD;
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(120);
+    for x in 1..=14{for z in 1..=14{
+        a.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        for y in 150..155{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);
+    a.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Husk,p+Vec3::new(2.,0.,0.),903)];
+    assert!(a.mobs[0].select_armadillo_source_threat_qa());
+    a.eco=None;a.ui_open=false;a.screen=ShellScreen::Playing;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.update_armadillo_threats_qa(0.05);assert!(a.mobs[0].armadillo_rolled());
+    let hp=a.mobs[0].health;
+    a.survival.inventory.selected=8;assert!(a.attack_tick());assert_eq!(a.mobs[0].health,hp);
+    assert!(a.drops.is_empty());assert_eq!(a.mobs.len(),2);
+    a.attack_cooldown=0.;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE_SWORD,1));
+    a.survival.inventory.selected=0;
+    let raw=crate::item::attack_damage(a.held_stack(),&a.items);
+    assert_eq!(raw,5.);let dur=a.held_stack().unwrap().durability.unwrap();
+    assert!(a.attack_tick());assert_eq!(a.mobs[0].health,hp-2.);
+    assert_eq!(a.held_stack().unwrap().durability,Some(dur-1));
+    assert!(a.drops.is_empty()&&a.mobs.len()==2);
+    println!("ARMADILLO_SOURCE_SHELL_APP_OK real_bare_hand=1 no_hp_loss=1 real_stone_sword=1 raw5_adjusted2=1 tool_wear=1 no_death=1");
+}
