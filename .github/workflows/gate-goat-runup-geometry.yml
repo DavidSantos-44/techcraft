@@ -1,0 +1,39 @@
+name: Goat actual flat run-up geometry and reachable cardinal candidate
+on:
+  push:
+    branches: ['dot/qa-goat-runup-geometry']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  ground:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Resident body, level ground path and source distances
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-goat-runup-geometry,qa-goat-horn-atomic --lib goat_runup_actual -- --nocapture | tee "$RUNNER_TEMP/goat-runup.log"
+          grep -q GOAT_RUNUP_GEOMETRY_OK "$RUNNER_TEMP/goat-runup.log"
+          cargo test --locked --features main-consolidada,qa-goat-runup-geometry,qa-goat-horn-atomic --lib goat_ram_timing -- --nocapture
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

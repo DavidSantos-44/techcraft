@@ -743,3 +743,102 @@ fn goat_ram_timing_source_numeric_and_completed_clock(){
     assert_eq!((PREPARE_SPEED_MULTIPLIER,RAM_SPEED_MULTIPLIER,ADULT_KNOCKBACK_FORCE,BABY_KNOCKBACK_FORCE,SPEED_FORCE_FACTOR),(1.25,3.,2.5,1.,1.65));
     println!("GOAT_RAM_TIMING_CORE_OK exact_draws={n} duplicate_tick_refused=1 skipped_tick_refused=1 exact_restore=1 source_prepare20=1 source_timeouts160_200=1 no_runtime_activation=1");
 }
+
+// Original bounded flat-terrain adapter for the source run-up contract:
+// cardinal candidate lengths 4..7, stable reachable path, nearest
+// candidate first. It deliberately refuses other elevations and unknown
+// chunks. No Java pathfinder parity or normal AI activation is claimed.
+#[cfg(feature="qa-goat-runup-geometry")]
+pub(crate) mod goat_runup_geometry{
+    use super::ram_policy::{MIN_RUNUP,MAX_RUNUP};
+    use crate::{math::{IVec3,Vec3},world::World,vehicle,mobs::{mob_def,MobKind}};
+    use std::collections::VecDeque;
+    const R:i32=12;const SIDE:usize=(R*2+1)as usize;const N:usize=SIDE*SIDE;
+    const MAX_EXPANDED:usize=256;
+    const DIRS:[(i32,i32);4]=[(0,-1),(1,0),(0,1),(-1,0)];
+    #[derive(Clone,Debug,PartialEq)]
+    pub struct Plan{pub target:IVec3,pub start:IVec3,pub route:Vec<Vec3>}
+    fn center(p:IVec3)->Vec3{Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)}
+    fn walkable(w:&World,p:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        let def=mob_def(MobKind::Goat);
+        let foot=p-Vec3::new(0.,0.03,0.);
+        if !p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()||!active(p.block_pos())||!active(foot.block_pos())
+            ||!w.is_resident(foot.block_pos())||!w.is_resident(p.block_pos())||crate::block::is_water(w.get_block(p.block_pos()))
+            ||vehicle::blocked(w,vehicle::body(p,def.half_width,def.height),true){return false;}
+        let support=vehicle::body(foot,0.15,0.03);
+        w.collision_boxes(foot.block_pos()).into_iter().any(|b|b.intersects(support))
+    }
+    fn sweep(w:&World,a:Vec3,b:Vec3,active:&mut impl FnMut(IVec3)->bool)->bool{
+        let n=((b-a).length()*8.).ceil().max(1.)as usize;
+        (1..=n).all(|i|walkable(w,a+(b-a)*(i as f32/n as f32),active))
+    }
+    fn reachable(w:&World,goat:Vec3,dest:IVec3,active:&mut impl FnMut(IVec3)->bool)->Option<Vec<Vec3>>{
+        let origin=goat.block_pos();if origin.y!=dest.y||(goat.y-origin.y as f32).abs()>0.05{return None;}
+        let start=center(origin);
+        if !walkable(w,goat,active)||!sweep(w,goat,start,active){return None;}
+        let idx=|x:i32,z:i32|((z+R)as usize)*SIDE+(x+R)as usize;
+        let p=|x:i32,z:i32|start+Vec3::new(x as f32,0.,z as f32);
+        let root=idx(0,0);let mut parents=[usize::MAX;N];parents[root]=root;
+        let mut queue=VecDeque::from([(0,0)]);let mut expanded=0;
+        while let Some((x,z))=queue.pop_front(){
+            if expanded>=MAX_EXPANDED{return None;}expanded+=1;
+            let at=p(x,z);let node=idx(x,z);
+            if at.block_pos()==dest{
+                let mut path=VecDeque::new();let mut k=node;
+                while k!=root{path.push_front(p((k%SIDE)as i32-R,(k/SIDE)as i32-R));k=parents[k];}
+                if (goat-start).length()>0.001{path.push_front(start);}
+                return Some(path.into_iter().collect());
+            }
+            for (dx,dz) in DIRS{
+                let xx=x+dx;let zz=z+dz;if xx.abs()>R||zz.abs()>R{continue;}
+                let i=idx(xx,zz);if parents[i]!=usize::MAX||!sweep(w,at,p(xx,zz),active){continue;}
+                parents[i]=node;queue.push_back((xx,zz));
+            }
+        }
+        None
+    }
+    pub fn plan(w:&World,goat:Vec3,target:IVec3,mut active:impl FnMut(IVec3)->bool)->Option<Plan>{
+        if goat.block_pos().y!=target.y||!walkable(w,center(target),&mut active){return None;}
+        let mut candidates=Vec::with_capacity(4);
+        for (dx,dz) in DIRS{
+            let mut last=None;let mut prev=center(target);
+            for d in 1..=MAX_RUNUP{
+                let p=IVec3::new(target.x.checked_add(dx*d)?,target.y,target.z.checked_add(dz*d)?);
+                let now=center(p);
+                if !sweep(w,prev,now,&mut active){break;}
+                last=Some((d,p));prev=now;
+            }
+            if let Some((d,p))=last{if d>=MIN_RUNUP{candidates.push(p);}}
+        }
+        // Stable order on equal distance, original engine navigation tie.
+        candidates.sort_by(|a,b|((center(*a)-goat).length()).total_cmp(&(center(*b)-goat).length()));
+        for start in candidates{
+            if let Some(route)=reachable(w,goat,start,&mut active){return Some(Plan{target,start,route});}
+        }
+        None
+    }
+}
+#[cfg(all(test,feature="qa-goat-runup-geometry"))]
+#[test]
+fn goat_runup_actual_flat_ground_and_reachability(){
+    use crate::{world::World,math::{Vec3,IVec3},chunk::ChunkPos,block::{AIR,STONE}};
+    use goat_runup_geometry::plan;
+    let mut w=World::new(73);w.generate_area(ChunkPos::new(0,0),1);
+    for x in -6..=22{for z in -6..=22{for y in 219..224{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});
+    }}}
+    let target=IVec3::new(8,220,8);let goat=Vec3::new(2.5,220.,10.5);
+    let count=w.chunk_count();
+    let west=plan(&w,goat,target,|_|true).unwrap();
+    assert_eq!(west.start,IVec3::new(1,220,8));assert_eq!(west.route.last().unwrap().block_pos(),west.start);
+    // West has only two valid approach cells, below source minimum.
+    for y in 220..222{w.set_block_quiet(IVec3::new(5,y,8),STONE);}
+    let next=plan(&w,goat,target,|_|true).unwrap();assert_ne!(next.start,west.start);
+    let d=next.start-target;assert!(d.x==0||d.z==0);assert_eq!(d.x.abs()+d.z.abs(),7);
+    // Restrict resident active area to a single center area; no
+    // manufactured candidates or paths outside that area.
+    assert!(plan(&w,goat,target,|p|(6..=10).contains(&p.x)&&(6..=10).contains(&p.z)).is_none());
+    assert!(plan(&w,Vec3::new(2.5,221.,10.5),target,|_|true).is_none());
+    assert_eq!(w.chunk_count(),count);
+    println!("GOAT_RUNUP_GEOMETRY_OK cardinal4_to7=1 nearest_reachable=1 obstructed_short_refused=1 active_boundary=1 altitude_refused=1 no_chunk_load=1 engine_flat_only=1");
+}
