@@ -22,3 +22,17 @@ individuais (saúde, velocidade, salto e herança), navegação/goal dos
 pais, collision/scale de potro, registro e save nativos, inventário/uso,
 eventos de XP e visual real, além de burro/mula. Não afirmar reprodução
 jogável até passar prova App e tela. Nenhuma mudança no perfil normal.
+
+
+## Atributos individuais
+Auditoria oficial adicional de generateMaxHealth/generateJumpStrength/
+generateSpeed e createOffspringAttribute: saúde inicial 15 + draw8 +
+draw9; salto base 0.4f promovido e três double×0.2; movimento base
+0.45f promovido e três double×0.3, soma×0.25. Limites de herança são
+armazenados como float e promovidos. Seleção de descendente usa
+pais limitados, média, amplitude abs(a-b)+2×0.15×range, ruído da média
+de três doubles menos 0.5 e reflexão única em limite. Ordem saúde,
+salto, movimento. Testemunho Java independente de 38.400 combinações
+gera SHA-256 ad44fd4f079daf1d42ed4167ae5aceb99327b743ede9ba9d3bd84dec909a0f81.
+Ainda não liga as características ao corpo registrado nem altera
+velocidade/jump do cavalo atual. Sem arquivo Java original retido.

@@ -126,3 +126,67 @@ fn horse_breeding_inheritance_draw_order_and_commit(){
     assert_eq!(commit_child(1,2,body,love,body,love,a,true,false,|_|panic!("gamerule no draw")).unwrap().xp,0);
     println!("HORSE_INHERITANCE_OK exact_draw_order=1 rows=1575 persistent_phenotype=1 parent_cooldown6000=1 child24000=1 xp1to7=1 no_child_no_draw=1");
 }
+
+/// Attributes are physical data, not HorseId-derived visual properties.
+/// Java initial calculations have float-promoted constants for the
+/// jump/speed bases; inheritance bounds are rounded to f32 then widened.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct Attributes{pub health:f64,pub jump_strength:f64,pub movement_speed:f64}
+const JUMP_BASE:f64=0.4_f32 as f64;
+const SPEED_BASE:f64=0.45_f32 as f64;
+pub const HEALTH_RANGE:[f64;2]=[15.,30.];
+pub const JUMP_RANGE:[f64;2]=[0.4_f32 as f64,1.0_f32 as f64];
+pub const SPEED_RANGE:[f64;2]=[(SPEED_BASE*0.25)as f32 as f64,(((SPEED_BASE+0.3)+0.3+0.3)*0.25)as f32 as f64];
+fn unit(value:f64)->Option<f64>{(0.0..1.0).contains(&value).then_some(value)}
+pub fn generate_health(mut draw:impl FnMut(u32)->u32)->Option<f64>{
+    let a=draw(8);if a>=8{return None;}let b=draw(9);if b>=9{return None;}Some(f64::from(15+a+b))
+}
+pub fn generate_jump(mut draw:impl FnMut()->f64)->Option<f64>{
+    let a=unit(draw())?;let b=unit(draw())?;let c=unit(draw())?;Some(((JUMP_BASE+a*0.2)+b*0.2)+c*0.2)
+}
+pub fn generate_speed(mut draw:impl FnMut()->f64)->Option<f64>{
+    let a=unit(draw())?;let b=unit(draw())?;let c=unit(draw())?;Some((((SPEED_BASE+a*0.3)+b*0.3)+c*0.3)*0.25)
+}
+/// Java clamps each parent's attribute, uses triangular average from
+/// three independent doubles, then reflects once into allowed range.
+/// This API does not select a production RNG or modify mount physics.
+pub fn inherit_attribute(a:f64,b:f64,range:[f64;2],mut draw:impl FnMut()->f64)->Option<f64>{
+    let [min,max]=range;
+    if ![a,b,min,max].iter().all(|v|v.is_finite())||max<min{return None;}
+    let a=a.clamp(min,max);let b=b.clamp(min,max);
+    let width=(a-b).abs()+2.*(0.15*(max-min));
+    let mean=(a+b)/2.;
+    let x=unit(draw())?;let y=unit(draw())?;let z=unit(draw())?;
+    let centered=((x+y)+z)/3.-0.5;
+    let result=mean+width*centered;
+    let result=if result>max{max-(result-max)}else if result<min{min+(min-result)}else{result};
+    (result.is_finite()&&result>=min&&result<=max).then_some(result)
+}
+pub fn inherit_attributes(a:Attributes,b:Attributes,mut draw:impl FnMut()->f64)->Option<Attributes>{
+    Some(Attributes{
+        health:inherit_attribute(a.health,b.health,HEALTH_RANGE,&mut draw)?,
+        jump_strength:inherit_attribute(a.jump_strength,b.jump_strength,JUMP_RANGE,&mut draw)?,
+        movement_speed:inherit_attribute(a.movement_speed,b.movement_speed,SPEED_RANGE,&mut draw)?,
+    })
+}
+#[test]
+fn horse_breeding_attribute_reference_grid(){
+    let mut ints=[7,8].into_iter();assert_eq!(generate_health(|n|{assert!(n==8||n==9);ints.next().unwrap()}),Some(30.));
+    assert_eq!(generate_health(|_|0),Some(15.));
+    let mut out=Vec::new();
+    for range in [HEALTH_RANGE,JUMP_RANGE,SPEED_RANGE]{
+        for i in 0..5{for j in 0..5{
+            let a=range[0]+(range[1]-range[0])*(i as f64/4.);
+            let b=range[0]+(range[1]-range[0])*(j as f64/4.);
+            for x in 0..8{for y in 0..8{for z in 0..8{
+                let mut seq=[x as f64/8.,y as f64/8.,z as f64/8.].into_iter();
+                let v=inherit_attribute(a,b,range,||seq.next().unwrap()).unwrap();
+                assert!(seq.next().is_none());out.extend(v.to_le_bytes());
+            }}}
+        }}
+    }
+    let sha=crate::updater::sha256_hex(&out);
+    assert_eq!(out.len(),38400*8);
+    assert_eq!(sha,"ad44fd4f079daf1d42ed4167ae5aceb99327b743ede9ba9d3bd84dec909a0f81");
+    println!("HORSE_ATTRIBUTE_REFERENCE_OK rows=38400 sha={sha}");
+}

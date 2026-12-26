@@ -1,7 +1,7 @@
 name: Java 1.21.1 horse feeding, age and inherited phenotype
 on:
   push:
-    branches: ['dot/qa-horse-breeding-core']
+    branches: ['dot/qa-horse-breeding-core','dot/qa-horse-attributes']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -32,7 +36,10 @@ jobs:
           shared-key: horse-breeding-core
       - name: Pure food, growth, love, selection and exact parent receipt
         run: |
+          java ../qa-trabalho/refs/HorseAttributeReference.java | tee "$RUNNER_TEMP/horse-attributes-java.log"
+          grep -Fq "JAVA_HORSE_ATTRIBUTE rows=38400 sha=ad44fd4f079daf1d42ed4167ae5aceb99327b743ede9ba9d3bd84dec909a0f81" "$RUNNER_TEMP/horse-attributes-java.log"
           cargo test --locked --features main-consolidada,qa-horse-breeding-core --lib horse_breeding -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-breeding.log"
           grep -q HORSE_FEED_AGE_OK "$RUNNER_TEMP/horse-breeding.log"
           grep -q HORSE_INHERITANCE_OK "$RUNNER_TEMP/horse-breeding.log"
+          grep -q HORSE_ATTRIBUTE_REFERENCE_OK "$RUNNER_TEMP/horse-breeding.log"
           cargo test --locked --features main-consolidada --test dot_cavalo --test dot_cavalo_equipamento -- --test-threads=1
