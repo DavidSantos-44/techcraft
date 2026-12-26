@@ -235,6 +235,7 @@ qa-general65-stage = ["qa-general64-stage","qa-goat-horn-atomic","qa-creature-sh
 qa-slime-factual-fallback = ["qa-slime-scheduler-native"]
 qa-general66-stage = ["qa-general65-stage","qa-slime-factual-fallback"]
 qa-parrot-contract = []
+qa-parrot-shoulder-contract = ["qa-parrot-contract"]
 qa-armadillo-source-shell = ["qa-armadillo-threat-contract"]
 qa-armadillo-natural-site = ["qa-armadillo-threat-contract","qa-slime-spawn-core"]
 qa-armadillo-natural-app = ["qa-armadillo-natural-site","qa-native-clock-new-world","qa-slime-scheduler-native"]

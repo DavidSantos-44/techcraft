@@ -161,3 +161,124 @@ mod tests{
         println!("PARROT_HELD_CORE_OK six_foods=1 draws60=1 exact_debit=1 invalid_atomic=1 creative_unchanged=1 owner_sit=1 cookie900=1 lethal_request_only=1 no_runtime_activation=1");
     }
 }
+
+// Selected single-player shoulder ownership and strict private record
+// payload. Source entry facts gate 51991762699: actual overlap, tamed
+// owner, not sitting/water/flying/spectator, ride delay >100.
+// The future App supplies those actual actor facts and dismount triggers;
+// this is not an ordinary save envelope or the Java player pathfinder.
+#[cfg(feature="qa-parrot-shoulder-contract")]
+pub(crate) mod shoulder{
+    use super::{Parrot,Variant,shoulder_delay_elapsed};
+    use crate::{chunk::WORLD_HEIGHT,math::{Aabb,Vec3},vehicle,world::World};
+    const CAP:usize=256;
+    const ROW_BYTES:usize=46;
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub struct Record{pub parrot:Parrot,pub pos:Vec3,pub vel:Vec3,pub yaw:f32,pub ride_ticks:u16}
+    #[derive(Clone,Debug,Default,PartialEq)]
+    pub struct Store{pub bodies:Vec<Record>,pub shoulders:[Option<Record>;2]}
+    #[derive(Clone,Copy,Debug)]
+    pub struct Owner{pub body:Aabb,pub is_owner:bool,pub spectator:bool,pub flying:bool,pub in_water:bool}
+    impl Record{
+        fn valid(self)->bool{
+            self.parrot.valid()&&self.parrot.health>0.&&vehicle::finite(self.pos)&&vehicle::finite(self.vel)
+                &&self.yaw.is_finite()&&self.pos.x.abs()<=30_000_000.&&self.pos.z.abs()<=30_000_000.
+                &&(0.0..WORLD_HEIGHT as f32).contains(&self.pos.y)&&self.ride_ticks<=101
+        }
+    }
+    impl Store{
+        pub fn valid(&self)->bool{
+            if self.bodies.len()+self.shoulders.iter().flatten().count()>CAP{return false;}
+            let mut seen=std::collections::HashSet::new();
+            self.bodies.iter().all(|r|r.valid()&&seen.insert(r.parrot.id))
+                &&self.shoulders.iter().flatten().all(|r|r.valid()&&r.parrot.tamed&&!r.parrot.ordered_sit&&seen.insert(r.parrot.id))
+        }
+        pub fn mount(&mut self,id:u64,owner:Owner,leashed:bool)->bool{
+            if !self.valid()||!owner.is_owner||owner.spectator||owner.flying||owner.in_water||leashed
+                ||!vehicle::finite(owner.body.min)||!vehicle::finite(owner.body.max)
+                ||owner.body.min.x>=owner.body.max.x||owner.body.min.y>=owner.body.max.y||owner.body.min.z>=owner.body.max.z{return false;}
+            let Some(slot)=self.shoulders.iter().position(Option::is_none)else{return false;};
+            let Some(index)=self.bodies.iter().position(|r|r.parrot.id==id)else{return false;};
+            let r=self.bodies[index];
+            if !r.parrot.tamed||r.parrot.ordered_sit||!shoulder_delay_elapsed(r.ride_ticks)
+                ||!owner.body.intersects(vehicle::body(r.pos,0.25,0.9)){return false;}
+            // Same identity and state, never a second copy. Left before right.
+            self.shoulders[slot]=Some(self.bodies.remove(index));true
+        }
+        pub fn dismount_safe(&mut self,w:&World,slot:usize,pos:Vec3)->bool{
+            if !self.valid()||!vehicle::finite(pos)||!w.is_resident(pos.block_pos())
+                ||vehicle::blocked(w,vehicle::body(pos,0.25,0.9),true){return false;}
+            let Some(mut r)=self.shoulders.get(slot).copied().flatten()else{return false;};
+            r.pos=pos;r.vel=Vec3::ZERO;r.ride_ticks=0;
+            if !r.valid(){return false;}
+            self.bodies.push(r);self.shoulders[slot]=None;true
+        }
+        pub fn encode(&self)->Option<Vec<u8>>{
+            if !self.valid(){return None;}
+            let mut out=b"PQC1".to_vec();out.extend_from_slice(&(self.bodies.len()as u16).to_le_bytes());
+            let mask=u8::from(self.shoulders[0].is_some())|(u8::from(self.shoulders[1].is_some())<<1);
+            out.push(mask);
+            for r in self.bodies.iter().chain(self.shoulders.iter().flatten()){
+                let start=out.len();out.extend_from_slice(&r.parrot.id.to_le_bytes());
+                for f in [r.pos.x,r.pos.y,r.pos.z,r.vel.x,r.vel.y,r.vel.z,r.yaw,r.parrot.health]{out.extend_from_slice(&f.to_le_bytes());}
+                out.push(r.parrot.variant as u8);
+                out.push(u8::from(r.parrot.tamed)|(u8::from(r.parrot.ordered_sit)<<1));
+                out.extend_from_slice(&r.parrot.poison_ticks.to_le_bytes());out.extend_from_slice(&r.ride_ticks.to_le_bytes());
+                debug_assert_eq!(out.len()-start,ROW_BYTES);
+            }
+            let crc=crate::texpack::crc32(&out);out.extend_from_slice(&crc.to_le_bytes());Some(out)
+        }
+        pub fn decode(bytes:&[u8])->Option<Self>{
+            if bytes.len()<11||&bytes[..4]!=b"PQC1"{return None;}
+            let n=u16::from_le_bytes(bytes[4..6].try_into().ok()?)as usize;let mask=bytes[6];
+            if mask&!3!=0||n+mask.count_ones()as usize>CAP{return None;}
+            let len=7+(n+mask.count_ones()as usize)*ROW_BYTES;
+            if bytes.len()!=len+4||crate::texpack::crc32(&bytes[..len])!=u32::from_le_bytes(bytes[len..].try_into().ok()?){return None;}
+            let mut rows=Vec::with_capacity(n+mask.count_ones()as usize);
+            for r in bytes[7..len].chunks_exact(ROW_BYTES){
+                let id=u64::from_le_bytes(r[0..8].try_into().ok()?);
+                let f=|i:usize|f32::from_le_bytes(r[8+i*4..12+i*4].try_into().unwrap());
+                let variant=Variant::decode(r[40])?;let flags=r[41];if flags&!3!=0{return None;}
+                rows.push(Record{parrot:Parrot{id,variant,health:f(7),tamed:flags&1!=0,ordered_sit:flags&2!=0,
+                    poison_ticks:u16::from_le_bytes(r[42..44].try_into().ok()?)},
+                    pos:Vec3::new(f(0),f(1),f(2)),vel:Vec3::new(f(3),f(4),f(5)),yaw:f(6),ride_ticks:u16::from_le_bytes(r[44..46].try_into().ok()?)});
+            }
+            let mut tail=rows.split_off(n).into_iter();let shoulders=[(mask&1!=0).then(||tail.next().unwrap()),(mask&2!=0).then(||tail.next().unwrap())];
+            if tail.next().is_some(){return None;}
+            let s=Self{bodies:rows,shoulders};s.valid().then_some(s)
+        }
+    }
+}
+#[cfg(all(test,feature="qa-parrot-shoulder-contract"))]
+#[test]
+fn parrot_shoulder_atomic_ownership_private_codec(){
+    use shoulder::*;
+    use crate::{math::Vec3,vehicle,world::World,chunk::ChunkPos,block::{AIR,STONE}};
+    let p=Vec3::new(5.5,220.,5.5);
+    let row=|id|{let mut x=Parrot::new(id,Variant::Green).unwrap();x.tamed=true;
+        Record{parrot:x,pos:p,vel:Vec3::ZERO,yaw:0.5,ride_ticks:101}};
+    let mut store=Store{bodies:vec![row(1),row(3),row(5)],shoulders:[None;2]};
+    let owner=Owner{body:vehicle::body(p,0.3,1.8),is_owner:true,spectator:false,flying:false,in_water:false};
+    store.bodies[0].ride_ticks=100;let before=store.clone();
+    assert!(!store.mount(1,owner,false));assert_eq!(store,before);
+    store.bodies[0].ride_ticks=101;
+    for bad in [Owner{is_owner:false,..owner},Owner{spectator:true,..owner},Owner{flying:true,..owner},Owner{in_water:true,..owner},
+        Owner{body:vehicle::body(p+Vec3::new(5.,0.,0.),0.3,1.8),..owner}]{
+        let b=store.clone();assert!(!store.mount(1,bad,false));assert_eq!(store,b);
+    }
+    assert!(!store.mount(1,owner,true));assert!(store.mount(1,owner,false));assert!(store.mount(3,owner,false));
+    assert_eq!(store.shoulders[0].unwrap().parrot.id,1);assert_eq!(store.shoulders[1].unwrap().parrot.id,3);
+    assert!(!store.mount(5,owner,false));assert!(!store.mount(1,owner,false));assert_eq!(store.bodies.len(),1);
+    let bytes=store.encode().unwrap();assert_eq!(Store::decode(&bytes),Some(store.clone()));
+    let mut cor=bytes.clone();cor[10]^=1;assert!(Store::decode(&cor).is_none());
+    for cut in 0..bytes.len(){assert!(Store::decode(&bytes[..cut]).is_none());}
+    let mut duplicate=store.clone();duplicate.bodies.push(store.shoulders[0].unwrap());assert!(duplicate.encode().is_none());
+    let mut w=World::new(73);w.generate_area(ChunkPos::new(0,0),1);let count=w.chunk_count();
+    for y in 219..223{w.set_block_quiet(crate::math::IVec3::new(5,y,5),if y==219{STONE}else{AIR});}
+    let old=store.clone();assert!(!store.dismount_safe(&w,0,Vec3::new(900.,220.,900.)));assert_eq!(store,old);
+    w.set_block_quiet(p.block_pos(),STONE);assert!(!store.dismount_safe(&w,0,p));assert_eq!(store,old);
+    w.set_block_quiet(p.block_pos(),AIR);assert!(store.dismount_safe(&w,0,p));assert!(store.shoulders[0].is_none());
+    let got=store.bodies.iter().find(|r|r.parrot.id==1).unwrap();assert_eq!(got.parrot,old.shoulders[0].unwrap().parrot);assert_eq!(got.ride_ticks,0);
+    assert_eq!(w.chunk_count(),count);assert!(store.valid());
+    println!("PARROT_SHOULDER_CORE_OK owner_overlap=1 delay_gt100=1 left_right=1 full_refused=1 atomic_identity=1 crc_truncation=1 safe_dismount=1 no_chunk_load=1 no_runtime_activation=1");
+}

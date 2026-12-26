@@ -1,0 +1,39 @@
+name: Parrot source shoulder ownership with strict private record codec
+on:
+  push:
+    branches: ['dot/qa-parrot-shoulder-contract']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  shoulder:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual resident shoulder transfer, identity, CRC, and negative cases
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-parrot-shoulder-contract --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-shoulder.log"
+          grep -q PARROT_SHOULDER_CORE_OK "$RUNNER_TEMP/parrot-shoulder.log"
+          grep -q PARROT_HELD_CORE_OK "$RUNNER_TEMP/parrot-shoulder.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
