@@ -284,3 +284,11 @@ for c in ["net.minecraft.world.level.NaturalSpawner","net.minecraft.world.level.
         keep=lambda x:any(k in x.lower() for k in ["category","count","mobcap","spawn","chunk","gettype","put","add","biome","weight"])
         print("OCELOT_CROSS_CATEGORY_FACT",c.rsplit(".",1)[-1],n,args,json.dumps({k:[x for x in v if keep(x)] for k,v in facts.items()},sort_keys=True))
 print("OCELOT_CROSS_CATEGORY_SOURCE_OK no_media=1")
+
+for c in [ocelot,animal,ageable,"net.minecraft.world.entity.Mob"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getMaxSpawnClusterSize","isMaxGroupSizeReached"):continue
+        rs=exact(c,n,args,alias)
+        constants=[op+":"+v.strip() for op,v in rs if op.startswith("iconst_") or op in ("bipush","sipush")]
+        print("OCELOT_CLUSTER_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(constants),json.dumps(member_fact(rs,c),sort_keys=True))
+print("OCELOT_CLUSTER_SOURCE_OK no_media=1")
