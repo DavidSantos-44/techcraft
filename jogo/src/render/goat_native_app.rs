@@ -3,6 +3,7 @@
 //! initial source impulse mapped to the engine's velocity units; later
 //! drag/trajectory and armored resistance are separate.
 use super::*;
+use crate::shell::Difficulty;
 use crate::{mobs_restantes::{goat_runup_movement::{self as prep},goat_ram_terminal::{self as ram},ram_policy,goat_ram_force},
     damage_window::DamageWindow,player_contact_damage::{self,Contact,ContactKind},
     slime_spawn::{SchedulerRandom,NaturalDraws},shield::ShieldBlock};
@@ -119,7 +120,7 @@ fn goat_native_ram_app_actual_completed_body_hit_shield_and_pause(){
         }
         assert!(a.start_goat_native_app_proof(21));a
     }
-    let mut force=None;
+    let mut force:Option<f64>=None;
     for shielded in [false,true]{
         let mut a=setup(shielded);
         a.screen=ShellScreen::Paused;a.update(0.1);
@@ -135,7 +136,7 @@ fn goat_native_ram_app_actual_completed_body_hit_shield_and_pause(){
         assert_eq!(hit.raw,2.);assert_eq!(hit.blocked,shielded);
         assert!(hit.initial.x>0.&&hit.initial.y<=0.4&&hit.tick>20);
         assert_eq!(a.survival.health,if shielded{20.}else{18.});
-        if shielded{assert!((hit.force-force.unwrap()*0.5).abs()<1.e-6);}else{force=Some(hit.force);}
+        if shielded{assert!((hit.force-force.unwrap()*0.5).abs()<1.0e-6);}else{force=Some(hit.force);}
         let before=scope.cooldown.unwrap();
         for _ in 0..20{a.update(0.05);}
         let scope=a.goat_native_session.as_ref().unwrap();assert!(!scope.invalid);

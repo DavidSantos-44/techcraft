@@ -861,13 +861,13 @@ pub(crate) mod goat_ram_force{
 fn goat_ram_force_source_scalar_and_receiving_impulse(){
     use crate::math::Vec3;use goat_ram_force::*;
     let base=force(0.6,None,None,false,false).unwrap();
-    assert!((base-f64::from(0.6f32*1.65)*2.5).abs()<1.e-7);
+    assert!((base-f64::from(0.6f32*1.65)*2.5).abs()<1.0e-7);
     assert_eq!(force(0.6,None,None,true,false),Some(base*0.5));
-    assert!((force(0.6,Some(1),Some(0),false,false).unwrap()-base-0.625).abs()<1.e-6);
+    assert!((force(0.6,Some(1),Some(0),false,false).unwrap()-base-0.625).abs()<1.0e-6);
     assert_eq!(force(100.,None,None,false,false),Some(7.5));assert!(force(f32::NAN,None,None,false,false).is_none());
     let old=Vec3::new(0.4,0.2,-0.2);let d=Vec3::new(1.,0.,0.);
-    let g=initial(old,d,0.5,0.,true).unwrap();assert!((g.x-0.7).abs()<1.e-6&&(g.z+0.1).abs()<1.e-6&&g.y==0.4);
-    let a=initial(old,d,0.5,0.5,false).unwrap();assert!((a.x-0.45).abs()<1.e-6&&a.y==old.y);
+    let g=initial(old,d,0.5,0.,true).unwrap();assert!((g.x-0.7).abs()<1.0e-6&&(g.z+0.1).abs()<1.0e-6&&g.y==0.4);
+    let a=initial(old,d,0.5,0.5,false).unwrap();assert!((a.x-0.45).abs()<1.0e-6&&a.y==old.y);
     assert_eq!(initial(old,d,0.5,1.,true),Some(old));assert!(initial(old,Vec3::ZERO,0.5,0.,true).is_none());
     println!("GOAT_FORCE_RECEIVER_CORE_OK source_scalar=1 shield_half=1 amplifier_difference=1 clamp=1 receiving_ground_cap=1 airborne_y=1 resistance=1");
 }
