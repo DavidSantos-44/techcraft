@@ -35,6 +35,17 @@ impl DamageWindow {
             Some(Admission::Full(amount))
         }
     }
+    /// Java 1.21.1 LivingEntity.hurt: a shield-admitted positive
+    /// hit becomes zero BEFORE the ordinary differential window.
+    /// At <=10 it starts a new zero-last-hurt window; at >10 a
+    /// zero cannot exceed last_hurt. Do not broaden generic zero
+    /// admission for unrelated sources.
+    #[cfg(feature="qa-creeper-game-damage-admission")]
+    pub(crate) fn admit_blocked_zero(&mut self)->Option<Admission>{
+        if self.remaining>DIFFERENTIAL_UNTIL{return None;}
+        self.last_hurt=0.;self.remaining=INVULNERABLE_TICKS;
+        Some(Admission::Full(0.))
+    }
     /// Verified magic/indirect_magic do NOT bypass cooldown. Preserve
     /// source on accepted damage only; a heal is not a damage event, and
     /// a refused damage event never fabricates an attacker.

@@ -23,7 +23,14 @@ pub(crate) fn admit_player(geometry:Geometry,player:&mut SurvivalState,items:&It
     let mut receipt=Receipt{adjusted_raw:adjusted,admission:None,reduced:0.,absorbed:0.,health_loss:0.,died:false,motion:geometry.game_motion};
     // Separate explosion motion is returned even when generic damage is
     // shield-blocked or fails the shared hurt-admission window.
-    if shield_blocked||adjusted<=0.{return Some(receipt);}
+    if adjusted<=0.{return Some(receipt);}
+    if shield_blocked{
+        // A positive source hit reduced to zero by shield is distinct
+        // from peaceful zero. It still reaches the Java hurt-window
+        // comparison after shield wear; its HP application is zero.
+        receipt.admission=window.admit_blocked_zero();
+        return Some(receipt);
+    }
     let Some(admission)=window.admit(adjusted,false)else{return Some(receipt);};
     receipt.admission=Some(admission);
     let amount=match admission{Admission::Full(n)|Admission::Difference(n)=>n};
@@ -51,11 +58,20 @@ fn creeper_game_damage_scaling_and_actual_common_window(){
     let old=w;let r=admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Normal,false).unwrap();
     assert_eq!(r.admission,None);assert_eq!(r.motion,geometry.game_motion);assert_eq!(s.health,3.25);assert_eq!(w,old);assert_eq!(s.exhaustion,0.1);
     let mut s=SurvivalState::new();let mut w=DamageWindow::default();
+    assert_eq!(admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Normal,true).unwrap().admission,Some(Admission::Full(0.)));
+    assert_eq!(s.health,20.);assert_eq!(w.remaining(),20);assert_eq!(w.last_hurt(),0.);
+    let blocked=w;
     assert_eq!(admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Normal,true).unwrap().admission,None);
-    assert_eq!(s.health,20.);assert_eq!(w,DamageWindow::default());
+    assert_eq!(w,blocked);assert_eq!(s.health,20.);assert_eq!(s.exhaustion,0.);
+    assert_eq!(admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Normal,false).unwrap().admission,Some(Admission::Difference(16.75)));
+    assert_eq!(w.remaining(),20);assert_eq!(w.last_hurt(),16.75);assert_eq!(s.health,3.25);
+    for _ in 0..10{w.tick();}
+    assert_eq!(admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Normal,true).unwrap().admission,Some(Admission::Full(0.)));
+    assert_eq!(w.remaining(),20);assert_eq!(w.last_hurt(),0.);assert_eq!(s.health,3.25);
+    let mut s=SurvivalState::new();let mut w=DamageWindow::default();
     assert_eq!(admit_player(geometry,&mut s,&registry,&mut w,Difficulty::Peaceful,false).unwrap().motion,geometry.game_motion);
     assert_eq!(w,DamageWindow::default());assert_eq!(s.health,20.);
-    println!("CREEPER_GAME_DAMAGE_WINDOW_OK easy_order=1 hard_order=1 normal_actual_hp=1 refusal_no_hp=1 motion_separate=1 shield_gate=1 peaceful=1 exhaustion=1");
+    println!("CREEPER_GAME_DAMAGE_WINDOW_OK easy_order=1 hard_order=1 normal_actual_hp=1 refusal_no_hp=1 motion_separate=1 shield_gate=1 shield_zero_window=1 shield_differential=1 peaceful=1 exhaustion=1");
 }
 #[test]
 fn creeper_game_damage_actual_armor_and_absorption_reduction(){

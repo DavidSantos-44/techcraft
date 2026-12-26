@@ -30,3 +30,13 @@ a partir do JSON oficial). RNG explícito, geometria de yaw do motor;
 não se pretende igualdade trigonométrica na fronteira nem RNG global.
 Recebimento de valor inválido não modifica a pilha. Desgaste legado
 não foi alterado, não ativa o escudo na frente comum de Creeper.
+
+Auditoria bytecode adicional de LivingEntity.hurt (mesmo servidor oficial,
+sem áudio, temporário removido): um golpe positivo bloqueado pelo escudo
+primeiro gasta o item e vira zero antes da condição de invulnerabilidade.
+Se a janela atual está acima de 10, zero não supera lastHurt; a saúde
+não muda e a janela permanece. Se está a 10 ou menos, lastHurt=0
+e a janela reinicia em 20, mesmo sem perda de HP. O golpe desprotegido
+positivo subsequente entra como diferença mantendo a janela. Pacífico
+continua zero anterior à admissão. Correção isolada do helper de janela,
+não mudar a política de zeros de outros tipos de dano.
