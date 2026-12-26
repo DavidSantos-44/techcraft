@@ -1058,6 +1058,7 @@ impl App {
         self.weather = Weather::new(seed);
         self.lightning_pos = None;
         #[cfg(feature="qa-native-world-clock")] {self.native_clock=None;}
+        #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
         self.day = DayCycle {
             day_length_secs: self.config.day_length_secs,
             ..DayCycle::default()

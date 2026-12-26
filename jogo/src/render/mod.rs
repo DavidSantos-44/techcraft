@@ -2806,6 +2806,7 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
+    #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3216,6 +3217,7 @@ impl App {
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
+            #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -8462,6 +8464,7 @@ impl App {
         self.native_clock=Some(clock);clock.project(&mut self.day);
         #[cfg(feature="qa-slime-occupation-native")]
         {self.world.engine_occupation=crate::slime_population::EngineOccupation::new(clock);}
+        #[cfg(feature="qa-slime-scheduler-native")] self.prepare_slime_scheduler();
         self.eco_hora_anterior=self.day.time_of_day;
         crate::diag::info("Relogio nativo de mundo novo: 24000 ticks por dia");
         true
@@ -8471,10 +8474,14 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
+            #[cfg(feature="qa-slime-scheduler-native")] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(feature="qa-slime-occupation-native")] {
+                #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] {
                     let advanced=*clock;self.sample_engine_occupation(advanced);
+                }
+                #[cfg(feature="qa-slime-scheduler-native")] {
+                    let advanced=*clock;self.complete_slime_scheduler_ticks(before,advanced);
                 }
             }
         }
@@ -28500,3 +28507,5 @@ fn general55_ordinary_stage_actual_death_and_compass(){
 
 #[cfg(feature="qa-slime-occupation-native")] mod slime_occupation_app;
 #[cfg(feature="qa-slime-occupation-native")] pub use slime_occupation_app::occupation_process_proof;
+
+#[cfg(feature="qa-slime-scheduler-native")] mod slime_schedule_app;

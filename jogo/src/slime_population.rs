@@ -31,6 +31,10 @@ impl Eligibility{
     }
     pub fn contains(&self,p:ChunkPos)->bool{self.bit(p).is_some_and(|(w,b)|self.words[w]&b!=0)}
     pub fn count(&self)->u16{self.count}
+    #[cfg(feature="qa-slime-scheduler-native")]
+    pub(crate) fn chunks(&self)->impl Iterator<Item=ChunkPos>+'_ {
+        (-8..=8).flat_map(move|z|(-8..=8).map(move|x|self.center.offset(x,z))).filter(|&p|self.contains(p))
+    }
 }
 /// Pure reference arithmetic, avoiding floating-point rounding. Limits are
 /// inputs: no assertion that a TechCraft category/census already matches Java.
@@ -75,6 +79,15 @@ impl Permit<'_>{
       biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{
         if self.left==0||!self.budget.eligible.contains(ChunkPos::from_world(input.at.x,input.at.z)){return None;}
         let (route,mut mob)=slime_spawn::try_native_site(world,mobs,input,biome,effective,rng)?;
+        if mobs.iter().any(|m|m.id==mob.id){return None;}
+        let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
+        mob.positive_ordinary_spawn();mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
+    }
+    #[cfg(feature="qa-slime-scheduler-native")]
+    pub(crate) fn try_scheduled(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput,
+      biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{
+        if self.left==0||!self.budget.eligible.contains(ChunkPos::from_world(input.at.x,input.at.z)){return None;}
+        let (route,mut mob)=slime_spawn::try_scheduled_site(world,mobs,input,biome,effective,rng)?;
         if mobs.iter().any(|m|m.id==mob.id){return None;}
         let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
         mob.positive_ordinary_spawn();mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)

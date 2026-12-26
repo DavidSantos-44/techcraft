@@ -147,8 +147,18 @@ fn finish_geometry(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInp
     Some((route,mob))
 }
 #[cfg(feature="qa-slime-weighted-admission")]
-pub(crate) fn try_native_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],mut i:SiteInput,
+pub(crate) fn try_native_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput,
     biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws)->Option<(Route,crate::mobs::Mob)>{
+    try_native_site_inner(world,mobs,i,biome,effective,rng,false)
+}
+#[cfg(feature="qa-slime-scheduler-native")]
+pub(crate) fn try_scheduled_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput,
+    biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws)->Option<(Route,crate::mobs::Mob)>{
+    try_native_site_inner(world,mobs,i,biome,effective,rng,true)
+}
+#[cfg(feature="qa-slime-weighted-admission")]
+fn try_native_site_inner(world:&crate::world::World,mobs:&[crate::mobs::Mob],mut i:SiteInput,
+    biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws,random_yaw:bool)->Option<(Route,crate::mobs::Mob)>{
     use crate::{dimension::Dimension,math::Vec3,chunk::WORLD_HEIGHT,slime_biome_projection::Kind};
     if world.dimension!=Dimension::Overworld||i.hostile_cap==0||i.sky_darken>15||i.at.y<=0||i.at.y>=WORLD_HEIGHT||!world.is_resident(i.at){return None;}
     if !crate::vehicle::finite(i.player)||!crate::vehicle::finite(i.spawn){return None;}
@@ -159,8 +169,9 @@ pub(crate) fn try_native_site(world:&crate::world::World,mobs:&[crate::mobs::Mob
     let ctx=Context{seed:world.seed,x:i.at.x,y_internal:i.at.y,z:i.at.z,swamp:biome==Kind::Swamp,
         moon_phase:i.moon_phase,raw_light:block.max(sky.saturating_sub(i.sky_darken)),peaceful:false};
     let route=natural_route(ctx,rng,|_|support_valid(world,i.at))?;
+    let yaw=if random_yaw{let u=rng.unit()?;if !(0.0..1.0).contains(&u){return None;}u*std::f32::consts::TAU}else{0.};
     i.size=natural_size(effective,rng)?;
-    finish_geometry(world,mobs,i,pos,route)
+    let(route,mut mob)=finish_geometry(world,mobs,i,pos,route)?;mob.yaw=yaw;Some((route,mob))
 }
 
 #[cfg(all(test,feature="qa-slime-spawn-site"))]
@@ -224,6 +235,26 @@ pub trait NaturalDraws{
     fn unit(&mut self)->Option<f32>;
     fn bounded(&mut self,limit:u32)->Option<u32>;
 }
+/// Independent replayable per-chunk completed-tick RNG. JavaRandom
+/// bounded/unit arithmetic, not the global Java level RNG sequence.
+#[cfg(feature="qa-slime-scheduler-native")]
+pub(crate) struct SchedulerRandom(JavaRandom);
+#[cfg(feature="qa-slime-scheduler-native")]
+impl SchedulerRandom{
+    pub(crate) fn for_chunk(seed:u64,tick:u64,cp:crate::chunk::ChunkPos)->Self{
+        let key=seed^tick.wrapping_mul(0x9e3779b97f4a7c15)^
+            (cp.x as i64 as u64).rotate_left(11)^(cp.z as i64 as u64).rotate_left(37);
+        let key=(key^(key>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        let key=(key^(key>>27)).wrapping_mul(0x94d049bb133111eb);
+        Self(JavaRandom::new(key^(key>>31)))
+    }
+}
+#[cfg(feature="qa-slime-scheduler-native")]
+impl NaturalDraws for SchedulerRandom{
+    fn unit(&mut self)->Option<f32>{Some(self.0.next(24)as f32/16_777_216.)}
+    fn bounded(&mut self,n:u32)->Option<u32>{if n==0||n>i32::MAX as u32{None}else{Some(self.0.bounded(n))}}
+}
+
 /// Java 1.21.1 natural path (spawner/other spawn reasons excluded). The
 /// generic placement rule supplied by the caller is terminal on either
 /// matching habitat, including failure: no fallback after its rejection.
