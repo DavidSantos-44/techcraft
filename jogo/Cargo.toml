@@ -15,6 +15,11 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [[example]]
+name = "qa_general56_horse_stage"
+path = "examples/qa_general56_horse_stage.rs"
+required-features = ["main-consolidada","qa-general56-horse-stage"]
+
+[[example]]
 name = "qa_general55_recovery_stage"
 path = "examples/qa_general55_recovery_stage.rs"
 required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-recovery-native-items"]
@@ -190,6 +195,7 @@ qa-recovery-death-native = ["qa-recovery-compass-death","qa-end-normal-world"]
 qa-recovery-native-items = ["qa-recovery-death-native","qa-stonecutter-native","qa-cidade-ancestral"]
 qa-hay-native = ["qa-recovery-native-items"]
 qa-hay-interactions = ["qa-hay-native","qa-composter-common-native"]
+qa-general56-horse-stage = ["qa-horse-approach-native","qa-hay-interactions","qa-native-clock-new-world","qa-composter-common-app"]
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []

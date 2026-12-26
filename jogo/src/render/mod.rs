@@ -28636,3 +28636,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 }
 #[cfg(feature="qa-horse-life-native")] mod horse_life_app;
 #[cfg(feature="qa-horse-life-native")] pub use horse_life_app::horse_life_process_proof;
+
+#[cfg(feature="qa-general56-horse-stage")] mod general56_horse_stage;
+#[cfg(feature="qa-general56-horse-stage")] pub use general56_horse_stage::{prepare_general56_horse_stage,general56_horse_open_proof};
