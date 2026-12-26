@@ -1263,6 +1263,9 @@ impl RecipeBookCategory {
 /// do arquivo é descartado na abertura.
 #[derive(Debug, Default)]
 pub struct VanillaData {
+    /// Explicitly baked for the signed natural-plant support contract.
+    #[cfg(feature="qa-creeper-plant-support")]
+    plant_support_catalog:bool,
     /// De onde veio cada peça (para o log), ex.
     /// "lang: assets; receitas: texturas-minecraft.jar".
     pub source: String,
@@ -1330,6 +1333,8 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    #[cfg(feature="qa-creeper-plant-support")]
+    pub(crate) fn plant_support_catalog(&self)->bool{self.plant_support_catalog}
     /// Resolve icons whose item is absent from the playable registry.
     /// Opt-in startup operation on the same local pack as the UI.
     pub fn bake_advancement_visuals(&mut self,path:&Path){
@@ -1644,6 +1649,10 @@ impl IdResolver {
         }
         #[cfg(feature="qa-hay-native")]
         {by_vanilla_id.insert("hay_block".into(),crate::hay_native::NAME);}
+        #[cfg(feature="qa-creeper-plant-support")]
+        if native_plant_mapping_enabled()&&by_our_name.contains_key("muda de betula"){
+            by_vanilla_id.insert("birch_sapling".into(),"muda de betula");
+        }
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -1654,6 +1663,8 @@ impl IdResolver {
         // Variantes unificadas também contam como membro de tag de
         // bloco (ex.: birch_log na tag logs aponta para o tronco).
         for (id, our_name) in RECIPE_ID_ALIASES {
+            #[cfg(feature="qa-creeper-plant-support")]
+            if native_plant_mapping_enabled()&&*id=="birch_sapling"{continue;}
             if let Some(item) = by_our_name.get(our_name) {
                 if let Some(block) = registry.get(*item).and_then(|d| d.places) {
                     let entry = blocks_by_vanilla_id.entry((*id).to_string()).or_default();
@@ -3274,6 +3285,22 @@ pub fn parse_env_value(value: Option<&str>) -> EnvChoice {
 /// Carrega e bakeia de uma fonte só. `Err` = fonte ilegível ou sem
 /// nenhuma peça (lang/receitas); peça quebrada vira aviso e o resto
 /// aproveita.
+#[cfg(feature="qa-creeper-plant-support")]
+thread_local!{static NATIVE_PLANT_MAPPING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[cfg(feature="qa-creeper-plant-support")]
+pub(crate) fn native_plant_mapping_enabled()->bool{NATIVE_PLANT_MAPPING.with(|c|c.get())}
+#[cfg(feature="qa-creeper-plant-support")]
+fn with_native_plant_mapping<R>(f:impl FnOnce()->R)->R{
+    struct Reset(bool);
+    impl Drop for Reset{fn drop(&mut self){NATIVE_PLANT_MAPPING.with(|c|c.set(self.0));}}
+    let previous=NATIVE_PLANT_MAPPING.with(|c|c.replace(true));let _reset=Reset(previous);f()
+}
+#[cfg(feature="qa-creeper-plant-support")]
+pub(crate) fn load_native_plant_support_from_path(path:&Path)->Result<VanillaData,String>{
+    with_native_plant_mapping(||load_from_path(path))
+}
+#[cfg(all(test,feature="qa-creeper-plant-support"))]
+pub(crate) fn test_native_plant_mapping<R>(f:impl FnOnce()->R)->R{with_native_plant_mapping(f)}
 pub fn load_from_path(path: &Path) -> Result<VanillaData, String> {
     load_from_paths(&[path.to_path_buf()])
         .ok_or_else(|| format!("nenhum dado vanilla aproveitável em {}", path.display()))
@@ -3384,7 +3411,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     {
         return None;
     }
-    let mut data = VanillaData { warnings, ..VanillaData::default() };
+    let mut data = VanillaData { warnings,
+        #[cfg(feature="qa-creeper-plant-support")] plant_support_catalog:native_plant_mapping_enabled(),
+        ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
     let mut jukebox_source=None;
     if let Some((label,catalog))=jukebox_songs{
