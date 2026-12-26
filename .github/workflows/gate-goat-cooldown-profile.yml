@@ -1,0 +1,39 @@
+name: Goat cooldown native archive binding
+on:
+  push:
+    branches: ['dot/qa-goat-cooldown-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Real saved farm body, clock, exact inner and corruption
+        run: |
+          set -o pipefail
+          TECHCRAFT_GOAT_COOLDOWN_WITNESS="$RUNNER_TEMP/goat-profile.dvxl" cargo test --locked --features main-consolidada,qa-goat-cooldown-profile --lib goat_cooldown_ -- --nocapture | tee "$RUNNER_TEMP/goat-profile.log"
+          grep -q GOAT_COOLDOWN_PROFILE_OK "$RUNNER_TEMP/goat-profile.log"
+          grep -q GOAT_COOLDOWN_ARCHIVE_CORE_OK "$RUNNER_TEMP/goat-profile.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

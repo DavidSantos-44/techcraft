@@ -124,6 +124,7 @@ pub struct World {
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
+    #[cfg(feature="qa-goat-cooldown-profile")] pub(crate) goat_cooldowns:Vec<crate::mobs_restantes::goat_cooldown_archive::Record>,
     pig_saddle_ids: Vec<u64>,
     wolf_archive:Vec<crate::wolf::WolfRecord>,
     armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
@@ -234,6 +235,7 @@ impl World {
             end_java_scratch:None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
+            #[cfg(feature="qa-goat-cooldown-profile")] goat_cooldowns:Vec::new(),
             pig_saddle_ids:Vec::new(),
             wolf_archive:Vec::new(),
             armadillo_archive:Vec::new(),
