@@ -1393,6 +1393,32 @@ impl Mob {
         }
         self.state=MobState::FollowOwner;Event::Moved
     }
+    #[cfg(feature="qa-parrot-perch-core")]
+    pub(crate) fn tick_selected_parrot_perch(&mut self,w:&World,state:&mut crate::parrot_perch::Perch,tick:u64,mut active:impl FnMut(IVec3)->bool)->crate::parrot_perch::Event{
+        use crate::parrot_perch::{self,Event};
+        if self.kind!=MobKind::Parrot||self.id!=state.id||self.health<=0.||!self.health.is_finite()||!crate::vehicle::finite(self.pos){return Event::Refused;}
+        if state.last.checked_add(1)!=Some(tick){return Event::ClockGap;}
+        state.last=tick;
+        if self.parrot_sitting||self.parrot_tamed{state.target=None;self.vel=Vec3::ZERO;return Event::Idle;}
+        let Some(target)=state.target else{return Event::Idle;};
+        if !active(self.pos.block_pos())||!w.is_resident(self.pos.block_pos())||!parrot_perch::valid_tree_pos(w,target,&mut active){
+            state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;
+        }
+        let destination=parrot_perch::bottom_center(target);let delta=destination-self.pos;let distance=delta.length();
+        if !distance.is_finite(){state.target=None;self.vel=Vec3::ZERO;return Event::Refused;}
+        if distance<0.02{state.target=None;self.vel=Vec3::ZERO;self.state=MobState::Idle;return Event::Arrived;}
+        let speed=10.*crate::parrot_contract::FLYING_ATTRIBUTE as f32*self.effects.speed_multiplier();
+        let step=delta.normalized()*(speed*0.05).min(distance);let next=self.pos+step;let def=self.def();
+        if !active(next.block_pos())||!w.is_resident(next.block_pos())||crate::block::fluid_info(w.get_block(next.block_pos())).is_some()
+            ||crate::vehicle::blocked(w,crate::vehicle::body(next,def.half_width,def.height),true){
+            state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;
+        }
+        let old=self.pos;let(pos,vel,_,wall)=move_aabb(w,self.pos,step*20.,def.half_width,def.height,0.05,0.);
+        self.pos=pos;self.vel=vel;
+        if wall||(pos-next).length()>0.02{state.target=None;self.vel=Vec3::ZERO;return Event::Blocked;}
+        if (pos-old).length()>0.0001{self.yaw=(-step.x).atan2(-step.z);self.walk_phase+=(pos-old).length()*4.;}
+        self.state=MobState::Wander;Event::Moved
+    }
     pub fn aabb(&self) -> Aabb {
         let def = self.def();
         Aabb {
