@@ -850,6 +850,7 @@ pub struct Mob {
     #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
     #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:Option<crate::creeper_finalize::Traits>,
     #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:crate::creeper_fuse_native::Fuse,
+    #[cfg(feature="qa-creeper-tick-app")] creeper_native_entity:Option<crate::creeper_entity_native::EntityTicks>,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     // Explicit transient origin only while a GQA1 body is borrowed by the
     // existing App mob step; never inferred from ID or sent to DVXL.
@@ -1062,6 +1063,7 @@ impl Mob {
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
             #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:Default::default(),
+            #[cfg(feature="qa-creeper-tick-app")] creeper_native_entity:None,
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
             #[cfg(feature="qa-golem-created-live")]
@@ -1218,6 +1220,24 @@ impl Mob {
     #[cfg(all(test,feature="qa-creeper-ignite-archive"))]
     pub(crate) fn native_creeper_fuse_probe(&mut self)->u8{
         self.creeper_native_fuse.before_ai(self.creeper_charged);self.creeper_native_fuse.ticks()
+    }
+    #[cfg(feature="qa-creeper-tick-app")]
+    pub(crate) fn native_creeper_entity_attached(&self)->bool{self.creeper_native_entity.is_some()}
+    #[cfg(feature="qa-creeper-tick-app")]
+    pub(crate) fn attach_native_creeper_entity(&mut self,id:i32)->bool{
+        if !crate::creeper_native_archive::confirmed(self)||self.creeper_native_entity.is_some()
+            ||self.health<=0.||!self.health.is_finite(){return false;}
+        self.creeper_native_entity=Some(crate::creeper_entity_native::EntityTicks::new(id));true
+    }
+    #[cfg(feature="qa-creeper-tick-app")]
+    pub(crate) fn native_creeper_entity_step(&mut self,completed_tick:u64,current:Option<crate::creeper_fuse_native::Observation>,
+        cached:Option<crate::creeper_fuse_native::Observation>,move_enabled:bool,can_claim:bool)->Option<crate::creeper_entity_native::Receipt>{
+        if !crate::creeper_native_archive::confirmed(self)||self.health<=0.||!self.health.is_finite(){return None;}
+        self.creeper_native_entity.as_mut()?.step(&mut self.creeper_native_fuse,self.creeper_charged,completed_tick,current,cached,move_enabled,can_claim)
+    }
+    #[cfg(feature="qa-creeper-tick-app")]
+    pub(crate) fn native_creeper_entity_snapshot(&self)->Option<(i32,i32,u8,bool)>{
+        self.creeper_native_entity.map(|e|(e.runtime_id(),e.entity_tick(),self.creeper_native_fuse.ticks(),e.movement_owned()))
     }
     #[cfg(feature="qa-creeper-finalize-native")]
     pub(crate) fn native_creeper_traits(&self)->Option<crate::creeper_finalize::Traits>{
@@ -5257,7 +5277,9 @@ fn update_mobs_full_impl(
         if mob.kind==MobKind::Evoker{
             mob.tick_fangs(dt,player_pos,player_targetable,&village_targets,&mut outcome);
         }
-        if mob.kind == MobKind::Creeper {
+        #[cfg(feature="qa-creeper-tick-app")] let clocked_creeper=mob.native_creeper_entity_attached();
+        #[cfg(not(feature="qa-creeper-tick-app"))] let clocked_creeper=false;
+        if mob.kind == MobKind::Creeper && !clocked_creeper {
             let primed = mob.creeper_fuse_secs > 0.0;
             let reach = if primed { CREEPER_KEEP_RANGE } else { CREEPER_START_RANGE };
             let center = mob.pos + Vec3::new(0.0, 0.85, 0.0);
@@ -5894,7 +5916,10 @@ fn update_mobs_full_impl(
                 mob.state = MobState::Chase;
                 let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
                 if mob.kind == MobKind::Creeper {
-                    wish = if mob.creeper_fuse_secs > 0.0 { Vec3::ZERO } else { toward_player };
+                    #[cfg(feature="qa-creeper-tick-app")]
+                    let stopped=mob.creeper_native_entity.map_or(mob.creeper_fuse_secs>0.0,|e|e.movement_owned());
+                    #[cfg(not(feature="qa-creeper-tick-app"))] let stopped=mob.creeper_fuse_secs>0.0;
+                    wish = if stopped { Vec3::ZERO } else { toward_player };
                 } else if mob.kind == MobKind::Witch {
                     // Same stop criterion from Java: five consecutive visible ticks
                     // AND squared distance <= attack-radius squared. Navigation
@@ -6076,6 +6101,9 @@ fn update_mobs_full_impl(
             }
         }
 
+        #[cfg(feature="qa-creeper-tick-app")] if mob.creeper_native_entity.is_some_and(|e|e.movement_owned()) {
+            wish=Vec3::ZERO;strike=None;
+        }
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir, Some(mob.id)));
         }

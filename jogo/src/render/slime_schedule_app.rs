@@ -223,6 +223,7 @@ impl App{
             let Ok(clock)=Clock::from_parts(day,t,0,advanced.daylight())else{continue;};
             self.sample_engine_occupation(clock);
             if let Some(mut runtime)=self.slime_scheduler.take(){runtime.tick(self,clock);self.slime_scheduler=Some(runtime);}
+            #[cfg(feature="qa-creeper-tick-app")] if self.creeper_tick_probe.is_some(){self.complete_creeper_probe_tick(t);}
         }
     }
 }

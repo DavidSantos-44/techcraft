@@ -969,6 +969,7 @@ impl App {
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
         (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>, _native_horses:bool) {
         #[cfg(feature="qa-pearl-ordinary-runtime")] {self.native_pearl=Default::default();}
+        #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
         #[cfg(feature="qa-feather-runtime-room")]
         {self.feather_room_active=false;self.feather_room_runtime=Default::default();}
         self.magic_qa=None;

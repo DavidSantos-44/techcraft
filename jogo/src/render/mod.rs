@@ -2838,6 +2838,7 @@ struct App {
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
+    #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3253,6 +3254,7 @@ impl App {
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
+            #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -12373,6 +12375,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-creeper-tick-app")] {self.creeper_tick_probe=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
         let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
@@ -28751,3 +28754,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(feature="qa-creeper-ignite-app")] mod creeper_ignite_app;
 #[cfg(feature="qa-creeper-ignite-app")] pub use creeper_ignite_app::creeper_ignite_process_proof;
+
+#[cfg(feature="qa-creeper-tick-app")] mod creeper_tick_app;
+#[cfg(feature="qa-creeper-tick-app")] pub use creeper_tick_app::creeper_tick_process_proof;
