@@ -161,3 +161,12 @@ mod tests{
         println!("PARROT_HELD_CORE_OK six_foods=1 draws60=1 exact_debit=1 invalid_atomic=1 creative_unchanged=1 owner_sit=1 cookie900=1 lethal_request_only=1 no_runtime_activation=1");
     }
 }
+
+#[cfg(feature="qa-parrot-flight")]
+pub(crate) mod flight{
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub enum Event{Idle,Moved,NearOwner,Blocked,Remote,ClockGap,Refused}
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Flight{pub id:u64,pub last:u64,pub following:bool}
+    impl Flight{pub fn new(id:u64,last:u64)->Self{Self{id,last,following:false}}}
+}
