@@ -59,6 +59,10 @@ pub(super) fn wrap(mut base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&
     let mut chosen=None;
     for(w,e)in std::iter::once((world,extras)).chain(others.iter().copied()){
         let a=w.skeleton_trap_archive();let mobs=e.village.as_ref().map_or(&[][..],|v|v.mobs);
+        #[cfg(all(feature="qa-skeleton-trap-gear-native",not(feature="qa-skeleton-trap-gear-profile")))]
+        if mobs.iter().any(|m|m.trap_equipment.is_some()){return Vec::new();}
+        #[cfg(feature="qa-skeleton-trap-gear-profile")]
+        if mobs.iter().any(|m|m.trap_rider||m.trap_equipment.is_some())&&crate::horse::skeleton_equipment::gear_records(mobs,&crate::item::ItemRegistry::new()).as_deref()!=Some(w.skeleton_gear_archive()){return Vec::new();}
         if mobs.iter().filter(|m|m.trap_rider).any(|m|!a.riders.iter().any(|r|r.body==m.registro_corpo()&&r.mount==m.trap_mount&&r.state==m.state&&r.aggro==m.aggro_timer&&r.shoot==m.shoot_cooldown)){return Vec::new()}
         if a.is_empty(){continue}
         if chosen.is_some()||!valid(w,a)||mobs.iter().any(|m|!m.trap_rider&&a.riders.iter().any(|r|r.body.id==m.id)){return Vec::new()}

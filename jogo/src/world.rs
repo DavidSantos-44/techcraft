@@ -150,6 +150,7 @@ pub struct World {
     #[cfg(feature="qa-horse-life-native")] horse_life_archive:Option<crate::horse_breeding::Archive>,
     #[cfg(feature="qa-equine-cargo-profile")] equine_archive:Vec<crate::equine_cargo::Record>,
     #[cfg(feature="qa-skeleton-trap-profile")] skeleton_trap_archive:crate::horse::TrapArchive,
+    #[cfg(feature="qa-skeleton-trap-gear-profile")] skeleton_gear_archive:Vec<crate::horse::skeleton_equipment::GearRecord>,
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
     squid_archive:Vec<crate::squid::SquidRecord>,
@@ -266,6 +267,7 @@ impl World {
             #[cfg(feature="qa-horse-life-native")] horse_life_archive:None,
             #[cfg(feature="qa-equine-cargo-profile")] equine_archive:Vec::new(),
             #[cfg(feature="qa-skeleton-trap-profile")] skeleton_trap_archive:Default::default(),
+            #[cfg(feature="qa-skeleton-trap-gear-profile")] skeleton_gear_archive:Vec::new(),
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
             squid_archive:Vec::new(),
@@ -882,14 +884,32 @@ impl World {
     #[cfg(feature="qa-skeleton-trap-profile")]
     pub(crate) fn set_skeleton_trap_archive(&mut self,archive:crate::horse::TrapArchive)->bool{
         if !archive.valid(&self.horse_archive,&self.equine_archive){return false}
+        #[cfg(feature="qa-skeleton-trap-gear-profile")] if !crate::horse::skeleton_equipment::gear_bound_to_riders(&archive,&self.skeleton_gear_archive){return false;}
         self.skeleton_trap_archive=archive;true
     }
     #[cfg(feature="qa-skeleton-trap-profile")]
     pub(crate) fn replace_skeleton_trap_archives(&mut self,bodies:&[crate::horse::HorseRecord],life:Option<crate::horse_breeding::Archive>,equines:&[crate::equine_cargo::Record],archive:crate::horse::TrapArchive,reg:&crate::item::ItemRegistry)->bool{
         if !crate::horse::validate_records(bodies)||life.as_ref().is_some_and(|a|!a.valid(bodies))
             ||!crate::equine_cargo::valid_archive(equines,bodies,life.as_ref(),reg)||!archive.valid(bodies,equines){return false}
+        #[cfg(feature="qa-skeleton-trap-gear-profile")] if !crate::horse::skeleton_equipment::gear_bound_to_riders(&archive,&self.skeleton_gear_archive){return false;}
         self.horse_archive=bodies.to_vec();self.horse_life_archive=life;self.equine_archive=equines.to_vec();self.skeleton_trap_archive=archive;true
     }
+    #[cfg(feature="qa-skeleton-trap-gear-profile")]
+    pub(crate) fn skeleton_gear_archive(&self)->&[crate::horse::skeleton_equipment::GearRecord]{&self.skeleton_gear_archive}
+    #[cfg(feature="qa-skeleton-trap-gear-profile")]
+    pub(crate) fn set_skeleton_gear_archive(&mut self,rows:&[crate::horse::skeleton_equipment::GearRecord])->bool{
+        if (!self.skeleton_gear_archive.is_empty()&&self.skeleton_gear_archive!=rows)||!crate::horse::skeleton_equipment::gear_bound_to_riders(&self.skeleton_trap_archive,rows){return false}
+        self.skeleton_gear_archive=rows.to_vec();true
+    }
+    #[cfg(feature="qa-skeleton-trap-gear-profile")]
+    pub(crate) fn replace_skeleton_trap_and_gear_archives(&mut self,bodies:&[crate::horse::HorseRecord],life:Option<crate::horse_breeding::Archive>,equines:&[crate::equine_cargo::Record],archive:crate::horse::TrapArchive,gear:&[crate::horse::skeleton_equipment::GearRecord],reg:&crate::item::ItemRegistry)->bool{
+        if !crate::horse::validate_records(bodies)||life.as_ref().is_some_and(|a|!a.valid(bodies))
+            ||!crate::equine_cargo::valid_archive(equines,bodies,life.as_ref(),reg)||!archive.valid(bodies,equines)
+            ||!crate::horse::skeleton_equipment::gear_bound_to_riders(&archive,gear){return false}
+        self.horse_archive=bodies.to_vec();self.horse_life_archive=life;self.equine_archive=equines.to_vec();self.skeleton_trap_archive=archive;self.skeleton_gear_archive=gear.to_vec();true
+    }
+    #[cfg(feature="qa-skeleton-trap-gear-profile")]
+    pub(crate) fn take_skeleton_gear_archive(&mut self)->Vec<crate::horse::skeleton_equipment::GearRecord>{std::mem::take(&mut self.skeleton_gear_archive)}
     #[cfg(feature="qa-skeleton-trap-profile")]
     pub(crate) fn take_skeleton_trap_archive(&mut self)->crate::horse::TrapArchive{std::mem::take(&mut self.skeleton_trap_archive)}
     pub fn take_horse_records(&mut self) -> Vec<crate::horse::HorseRecord> {

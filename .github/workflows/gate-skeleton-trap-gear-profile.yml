@@ -1,0 +1,41 @@
+name: Native skeletal gear world profile and legacy refusal
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-gear-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual equipped native bodies and STG1 cold round trip
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_STG_WITNESS="$RUNNER_TEMP/gear.stg"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-gear-profile skeleton_trap -- --nocapture | tee "$RUNNER_TEMP/gear-profile.log"
+          for marker in SKELETON_TRAP_PROFILE_OK SKELETON_TRAP_NATIVE_GEAR_OK SKELETON_TRAP_GEAR_OWNER_CODEC_OK SKELETON_TRAP_GEAR_PROFILE_OK SKELETON_TRAP_EQUIPMENT_MATRIX_OK; do grep -q "$marker" "$RUNNER_TEMP/gear-profile.log"; done
+      - name: Old native gear reader refuses actual STG1 positive witness
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_STG_WITNESS="$RUNNER_TEMP/gear.stg"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-gear-native skeleton_trap_gear_profile_old_reader_refuses_actual_positive -- --nocapture | tee "$RUNNER_TEMP/gear-off.log"
+          grep -q SKELETON_TRAP_GEAR_FEATURE_OFF_OK "$RUNNER_TEMP/gear-off.log"

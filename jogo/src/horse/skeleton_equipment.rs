@@ -192,6 +192,12 @@ pub(crate) fn gear_records(mobs:&[crate::mobs::Mob],items:&ItemRegistry)->Option
     rows.sort_unstable_by_key(|r|r.owner);(rows.len()<=256).then_some(rows)
 }
 #[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn gear_bound_to_riders(body:&super::TrapArchive,rows:&[GearRecord])->bool{
+    if rows.is_empty(){return true;}
+    rows.len()==body.riders.len()&&rows.windows(2).all(|p|p[0].owner<p[1].owner)
+        &&rows.iter().zip(&body.riders).all(|(g,r)|g.owner==r.body.id&&g.valid())
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
 pub(crate) fn restore_gear_records(mobs:&mut [crate::mobs::Mob],rows:&[GearRecord],items:&ItemRegistry)->bool{
     if rows.len()>256||rows.windows(2).any(|p|p[0].owner>=p[1].owner)||mobs.iter().any(|m|m.trap_equipment.is_some()){return false;}
     let mut staged=Vec::with_capacity(rows.len());

@@ -222,6 +222,9 @@ impl TrapArchive{
 #[cfg(feature="qa-skeleton-trap-profile")]
 impl HorseFleet{
     pub(crate) fn skeleton_trap_archive(&self,clocks:&[TrapClock],mobs:&[Mob],reg:&ItemRegistry)->Option<TrapArchive>{
+        self.skeleton_trap_body_archive(clocks,mobs,reg,false)
+    }
+    fn skeleton_trap_body_archive(&self,clocks:&[TrapClock],mobs:&[Mob],reg:&ItemRegistry,#[allow(unused_variables)] gear_bound:bool)->Option<TrapArchive>{
         let mut armed=clocks.iter().filter(|c|c.armed).map(|c|ArmedRecord{horse:c.horse,elapsed:c.elapsed,last:c.last}).collect::<Vec<_>>();
         armed.sort_unstable_by_key(|r|r.horse);
         let mut riders=Vec::new();
@@ -233,7 +236,7 @@ impl HorseFleet{
             if m.kind!=MobKind::Skeleton||m.health<=0.{return None}
             // Native gear carries enchantment kinds not represented by the
             // former STQ1 body profile. Refuse rather than drop ownership.
-            #[cfg(feature="qa-skeleton-trap-gear-native")] if m.trap_equipment.is_some(){return None;}
+            #[cfg(feature="qa-skeleton-trap-gear-native")] if m.trap_equipment.is_some()&&!gear_bound{return None;}
             #[cfg(feature="qa-contact-hostile-archive")] if m.contact_hostile_archive_marked(){return None}
             if let Some(id)=m.trap_mount{if live_links.insert(id,m.id).is_some(){return None}}
             riders.push(TrapRiderRecord{body:m.registro_corpo(),mount:m.trap_mount,state:m.state,aggro:m.aggro_timer,shoot:m.shoot_cooldown});
@@ -243,6 +246,12 @@ impl HorseFleet{
         let motion=self.trap_motion.iter().map(|(&horse,&velocity)|TrapMotionRecord{horse,velocity}).collect();
         let a=TrapArchive{armed,riders,motion};let v=self.equine_archive(reg).ok()?;
         a.valid(self.records(),&v).then_some(a)
+    }
+    #[cfg(feature="qa-skeleton-trap-gear-profile")]
+    pub(crate) fn skeleton_trap_and_gear_archive(&self,clocks:&[TrapClock],mobs:&[Mob],reg:&ItemRegistry)->Option<(TrapArchive,Vec<super::skeleton_equipment::GearRecord>)>{
+        let body=self.skeleton_trap_body_archive(clocks,mobs,reg,true)?;
+        let gear=super::skeleton_equipment::gear_records(mobs,reg)?;
+        super::skeleton_equipment::gear_bound_to_riders(&body,&gear).then_some((body,gear))
     }
     pub(crate) fn restore_skeleton_trap_archive(&mut self,mobs:&mut Vec<Mob>,a:&TrapArchive,reg:&ItemRegistry)->Option<Vec<TrapClock>>{
         if !self.trap_mounts.is_empty()||!self.trap_motion.is_empty()||mobs.iter().any(|m|m.trap_rider||m.trap_mount.is_some())||self.ridden.is_some(){return None}
