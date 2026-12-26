@@ -167,12 +167,28 @@ impl App {
 
     pub(super) fn update_horses(&mut self, dt: f32) -> bool {
         use crate::horse::{RidingEvent, RidingInput};
-        #[cfg(feature="qa-horse-life-native")]
+        #[cfg(all(feature="qa-horse-life-native",not(feature="qa-horse-birth-native")))]
         {
             let world=&self.world;let streamer=&self.streamer;
             self.horses.advance_native_life(dt,|p|world.is_resident(p.block_pos())&&{
                 let pos=p.block_pos();streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
             });
+        }
+        #[cfg(feature="qa-horse-birth-native")]
+        {
+            let world=&self.world;let streamer=&self.streamer;
+            // At most CAP/2 births in two ticks. Current common game
+            // has the loot rule on; the core also models off.
+            let slots=crate::drops::XP_ORB_ARCHIVE_LIMIT.saturating_sub(self.orbs.len()).min(crate::horse::CAP/2);
+            let slots=if self.horses.native_love_pair_possible()&&self.orbs.try_reserve(slots).is_ok(){slots}else{0};
+            let births=self.horses.advance_native_births(dt,world,|p|world.is_resident(p.block_pos())&&{
+                let pos=p.block_pos();streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+            },true,slots);
+            for birth in births{
+                if birth.xp>0{self.orbs.push(XpOrb::new(u32::from(birth.xp),birth.pos));}
+                self.particles.burst_hearts(birth.pos+Vec3::new(0.,0.6,0.),crate::anim::HeartBurst::Birth);
+                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:"minecraft:horse"});
+            }
         }
 
         if self.horses.ridden().is_none() { return false; }

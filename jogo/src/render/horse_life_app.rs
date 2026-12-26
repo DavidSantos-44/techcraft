@@ -74,6 +74,34 @@ pub fn horse_life_process_proof()->Result<(),String>{
     a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
     let expected=a.horses.native_archive().unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
     assert_eq!(a.horses.native_archive(),Some(expected));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
+    #[cfg(feature="qa-horse-birth-native")]
+    {
+        let mut a=a;
+        // Two real full-health tamed parents placed on the clear disposable
+        // floor. Inventory input, resident ticks, and save are the normal App path.
+        let mut p=horse(61,4.5,true);p.health=24.;
+        let mut q=horse(63,6.5,true);q.health=24.;
+        let first=rec(61,0);let mut second=rec(63,0);second.phenotype=Phenotype{color:2,markings:4};
+        assert!(a.horses.restore(&[p,q])&&a.horses.restore_native(Some(Archive{records:vec![first,second],phase:0.})));
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_GOLDEN_CARROT,3));
+        a.orbs.clear();aim(&mut a,4.5);a.use_right(true);aim(&mut a,6.5);a.use_right(true);
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),1);
+        for id in [61,63]{assert_eq!(a.horses.native_record(id).unwrap().life.love,600);}
+        for _ in 0..59{assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_archive().unwrap().records.len(),2);}
+        a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));
+        a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));
+        let archive=a.horses.native_archive().unwrap();assert_eq!(archive.records.len(),3);
+        let child=archive.records.iter().find(|r|r.id!=61&&r.id!=63).unwrap();
+        let child_id=child.id;assert_eq!(child.life.age,crate::horse_breeding::BABY_AGE);
+        let foal=a.horses.records().iter().find(|h|h.id==child_id).unwrap();assert_eq!(foal.pos,p.pos);assert!(!foal.tamed);
+        for id in [61,63]{assert_eq!(a.horses.native_record(id).unwrap().life.age,crate::horse_breeding::PARENT_COOLDOWN);}
+        let xp:u32=a.orbs.iter().map(|o|o.amount).sum();assert!((1..=7).contains(&xp));
+        assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+        assert_eq!(a.horses.native_archive(),Some(archive));assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>(),xp);
+        assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_archive().unwrap().records.len(),3);
+        assert_eq!(a.horses.native_record(child_id).unwrap().life.age,crate::horse_breeding::BABY_AGE+1);
+        println!("HORSE_NATIVE_BIRTH_APP_OK feed_debit=2 wait59=1 paused=1 born=1 xp={xp} cold_reopen=1 duplicate=0");
+    }
     if let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS"){std::fs::write(p,witness).map_err(|e|e.to_string())?;}
     println!("HORSE_LIFE_APP_OK ordinary=1 native_adult_mature=1 baby_mount_refused=1 wheat_debit=1 gold_debit=1 no_reset=1 pause=1 split=1 cold_reopens=2 persisted_phenotype=1");
     Ok(())

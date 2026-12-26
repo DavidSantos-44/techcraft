@@ -65,6 +65,10 @@ const HEIGHT: f32 = 1.60;
 const SEAT: f32 = 1.52;
 const GRAVITY: f32 = 22.;
 const STEP: f32 = 0.0125;
+#[cfg(feature="qa-horse-birth-native")]
+mod native_birth;
+#[cfg(feature="qa-horse-birth-native")]
+pub(crate) use native_birth::Birth;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorseRecord {
@@ -108,6 +112,8 @@ pub struct HorseFleet {
     phase: f32,
     stride: f32,
     #[cfg(feature="qa-horse-life-native")] native_life:Option<crate::horse_breeding::Archive>,
+    // AI goal progress is transient (the reference does not archive it).
+    #[cfg(feature="qa-horse-birth-native")] strong_pairs:std::collections::BTreeMap<(HorseId,HorseId),u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -193,6 +199,7 @@ impl HorseFleet {
         }
         self.rows = rows.to_vec();
         #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
+        #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
         self.detach();
         true
     }
@@ -201,7 +208,9 @@ impl HorseFleet {
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn restore_native(&mut self,archive:Option<crate::horse_breeding::Archive>)->bool{
         if archive.as_ref().is_some_and(|s|!s.valid(&self.rows)){return false;}
-        self.native_life=archive;true
+        self.native_life=archive;
+        #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
+        true
     }
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn native_record(&self,id:HorseId)->Option<&crate::horse_breeding::Record>{
@@ -224,18 +233,26 @@ impl HorseFleet {
         self.rows[i].health=fed.body.health;self.rows[i].temper=fed.body.temper;s.records[k].life=fed.life;true
     }
     #[cfg(feature="qa-horse-life-native")]
-    pub(crate) fn advance_native_life(&mut self,dt:f32,mut active:impl FnMut(Vec3)->bool){
-        let Some(s)=self.native_life.as_mut()else{return;};
-        if !dt.is_finite()||dt<=0.{return;}
+    fn native_ticks_due(&mut self,dt:f32)->u8{
+        let Some(s)=self.native_life.as_mut()else{return 0;};
+        if !dt.is_finite()||dt<=0.{return 0;}
         s.phase+=f64::from(dt.min(0.1));let mut due=0;
         while s.phase+1e-8>=0.05{s.phase=(s.phase-0.05).max(0.);due+=1;}
-        if due==0{return;}
+        due
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    fn tick_native_life(&mut self,active:&mut impl FnMut(Vec3)->bool){
+        let Some(s)=self.native_life.as_mut()else{return;};
         for h in &self.rows{
             if h.health<=0.{continue;}
             if let Ok(i)=s.records.binary_search_by_key(&h.id,|r|r.id){
-                if active(h.pos){for _ in 0..due{s.records[i].life.tick();}}
+                if active(h.pos){s.records[i].life.tick();}
             }
         }
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn advance_native_life(&mut self,dt:f32,mut active:impl FnMut(Vec3)->bool){
+        for _ in 0..self.native_ticks_due(dt){self.tick_native_life(&mut active);}
     }
     pub fn visual_stride(&self, id: HorseId) -> (f32, f32) {
         if self.ridden == Some(id) {
