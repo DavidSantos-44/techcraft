@@ -415,10 +415,12 @@ create=method(goat,"createHorn","",classes[item_stack])
 random_src="net.minecraft.util.RandomSource"
 uuid_owners=["java.util.UUID"]
 # Identify literal JDK call and exact semantic tag choice. No code is emitted.
-uuid_bits=[i for i,(op,t) in enumerate(create) if op.startswith("invoke") and "java/util/UUID.getLeastSignificantBits:()J" in t]
-assert len(uuid_bits)==1
+uuid_bits=[m.group(1) for op,t in create if op.startswith("invoke") for m in [re.search(r"java/util/UUID\.(getLeastSignificantBits|getMostSignificantBits|hashCode):\(\)[JI]",t)] if m]
+if len(uuid_bits)!=1:
+    c,n,b=facts_for(create);print("GOAT_INSTRUMENT_UNRESOLVED_FACT calls="+c+" numeric="+n+" branch_classes="+b)
+assert len(uuid_bits)==1,("stable_uuid_calls",uuid_bits)
 scream=exact_call(create,"isScreamingGoat","","()Z",[goat])
 assert scream
 c,n,b=facts_for(create)
-print("GOAT_INSTRUMENT_SELECTION_FACT stable_uuid_low_bits=1 screaming_branch=1 calls="+c+" numeric="+n+" branch_classes="+b)
+print("GOAT_INSTRUMENT_SELECTION_FACT stable_uuid_method="+uuid_bits[0]+" screaming_branch=1 calls="+c+" numeric="+n+" branch_classes="+b)
 print("GOAT_INSTRUMENT_SOURCE_OK audio=0")
