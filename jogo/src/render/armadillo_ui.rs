@@ -4,12 +4,17 @@ impl App{
         if self.mobs[index].kind!=MobKind::Armadillo{return false;}
         // While curled or at the archival cap do not eat. Otherwise let the
         // existing livestock ray/courtship transaction handle adult feeding.
-        // Juvenile acceleration needs an exact Java amount before enabling.
+        // Selected juvenile acceleration is gated in the breeding core.
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SPIDER_EYE){
             return self.mobs[index].armadillo_rolled()||
                 self.mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()>=crate::armadillo::CAP;
         }
         if !self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_BRUSH){return false;}
+        #[cfg(feature="qa-armadillo-brush-atomic")]
+        if self.mobs[index].armadillo_source_threat_selected(){
+            let _=crate::armadillo::brush_selected_atomic(&self.mobs[index],&mut self.survival,&self.items,&mut self.drops);
+            return true;
+        }
         if let Some(scute)=crate::armadillo::brush_held(&self.mobs[index],&mut self.survival,&self.items){
             let p=self.mobs[index].pos+Vec3::new(0.,0.45,0.);
             self.drops.push(DroppedItem::new(scute,p,Vec3::new(0.,1.8,0.)));
@@ -237,4 +242,82 @@ fn tatu_app_source_shell_real_melee(){
     assert_eq!(a.held_stack().unwrap().durability,Some(dur-1));
     assert!(a.drops.is_empty()&&a.mobs.len()==2);
     println!("ARMADILLO_SOURCE_SHELL_APP_OK real_bare_hand=1 no_hp_loss=1 real_stone_sword=1 raw5_adjusted2=1 tool_wear=1 no_death=1");
+}
+
+#[cfg(all(test,feature="qa-armadillo-brush-atomic"))]
+#[test]
+fn tatu_app_brush_selected_archive_atomic(){
+    use crate::{drops::DROP_ARCHIVE_LIMIT,item::{ITEM_BRUSH,ITEM_ARMADILLO_SCUTE}};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(120);
+    for x in 1..=14{for z in 1..=14{
+        a.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        for y in 150..155{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);a.mobs=vec![Mob::new(MobKind::Armadillo,p,901)];
+    assert!(a.mobs[0].select_armadillo_source_threat_qa());
+    a.eco=None;a.ui_open=false;a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_BRUSH,1));
+    let item=DroppedItem::new(ItemStack::new(&a.items,ITEM_ARMADILLO_SCUTE,1),p,Vec3::ZERO);
+    a.drops=vec![item;DROP_ARCHIVE_LIMIT];
+    let initial=a.held_stack().unwrap();let drops=a.drops.clone();let counter=a.survival.use_counter;
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(a.drops,drops);assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();a.drops.push(DroppedItem{age:f32::NAN,..item});
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert!(a.drops[0].age.is_nan());assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);assert!(a.mobs[0].armadillo_rolled());
+    for i in 1..=4{a.use_right(true);assert_eq!(a.drops.len(),i);assert!(a.drops.iter().all(|d|d.stack.item==ITEM_ARMADILLO_SCUTE));
+        assert_eq!(a.held_stack().and_then(|s|s.durability),if i==4{None}else{Some(64-16*i as u16)});}
+    a.use_right(true);assert_eq!(a.drops.len(),4);
+    a.survival.mode=GameMode::Creative;a.survival.inventory.slots[0]=Some(initial);
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(a.drops.len(),5);
+    println!("ARMADILLO_BRUSH_ATOMIC_APP_OK full_refused=1 invalid_refused=1 rolled=1 survival_scutes=4 break_once=1 creative_no_wear=1");
+}
+
+#[cfg(all(test,feature="qa-armadillo-juvenile-feed"))]
+#[test]
+fn tatu_app_juvenile_feed_selected_exact_cold(){
+    use crate::{breeding::{age,AnimalAge},item::ITEM_SPIDER_EYE};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(121);
+    for x in 1..=14{for z in 1..=14{
+        a.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        for y in 150..155{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let p=Vec3::new(8.5,150.,8.5);a.mobs=vec![Mob::new(MobKind::Armadillo,p,901)];
+    a.farm_clock=100;let now=a.farm_clock;
+    a.mobs[0].breeding=AnimalAge::Juvenile{until:now+24000};
+    a.eco=None;a.ui_open=false;a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.2,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_SPIDER_EYE,4));
+    // Legacy body refuses juvenile food, selected body uses source
+    // quantization. No scope promotion via saved data.
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,4);assert_eq!(age(&a.mobs[0],now),AnimalAge::Juvenile{until:now+24000});
+    assert!(a.mobs[0].select_armadillo_source_threat_qa());
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,3);assert_eq!(age(&a.mobs[0],now),AnimalAge::Juvenile{until:now+21600});
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(age(&a.mobs[0],now),AnimalAge::Juvenile{until:now+19440});
+    a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);assert!(a.mobs[0].armadillo_rolled());
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(age(&a.mobs[0],now),AnimalAge::Juvenile{until:now+19440});
+    a.player.sprinting=false;for _ in 0..80{a.update_armadillo_threats_qa(0.05);}
+    assert!(!a.mobs[0].armadillo_rolled());
+    let dir=std::env::temp_dir().join(format!("techcraft-arm-growth-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    a.current_world=Some(crate::shell::WorldEntry{name:"QA crescimento do tatu".into(),slug:"qa-tatu-growth".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(a.save_game(),"{}",a.error_message);
+    let saved=save::load_game(&path).unwrap();assert_eq!(saved.world.armadillo_records()[0].juvenile_ticks,19440);
+    a.load_save_from(&path).unwrap();let ix=a.mobs.iter().position(|m|m.id==901).unwrap();
+    assert_eq!(crate::armadillo::snapshot(&a.mobs,a.farm_clock)[0].juvenile_ticks,19440);
+    assert!(!a.mobs[ix].armadillo_source_threat_selected());assert_eq!(a.held_stack().unwrap().count,2);
+    // Explicitly reselect this disposable body, verify rounding boundary.
+    assert!(a.mobs[ix].select_armadillo_source_threat_qa());
+    a.mobs[ix].breeding=AnimalAge::Juvenile{until:a.farm_clock+199};
+    let before=a.farm_clock;let pos=a.mobs[ix].pos;
+    a.player=Player::new(pos+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=pos+Vec3::new(0.,0.2,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,1);assert_eq!(age(&a.mobs[ix],before),AnimalAge::Juvenile{until:before+199});
+    a.mobs[ix].breeding=AnimalAge::Juvenile{until:a.farm_clock+200};a.use_right(true);
+    assert!(a.held_stack().is_none());assert_eq!(age(&a.mobs[ix],before),AnimalAge::Juvenile{until:before+180});
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMADILLO_GROWTH_APP_OK legacy_refused=1 selected=1 ticks24000_21600_19440=1 rolled_refused=1 cold_exact=1 marker_clear=1 round199_200=1");
 }

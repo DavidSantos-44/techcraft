@@ -74,6 +74,22 @@ impl Permit<'_>{
         let mob={let mut mob=mob;mob.positive_ordinary_spawn();mob};
         mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
     }
+    /// Category admission reuses the existing cap witness. This is an
+    /// explicitly supplied creature census, not an assertion that every
+    /// production entity carrier has been classified.
+    #[cfg(feature="qa-creature-group-budget")]
+    pub(crate) fn try_armadillo_group(&mut self,world:&World,mobs:&mut Vec<Mob>,
+        plan:crate::armadillo_natural::GroupPlan,active:impl Fn(ChunkPos)->bool)->Option<Vec<u64>>{
+        let n=plan.len();
+        if n==0||n>usize::from(self.left){return None;}
+        let global=self.budget.global.checked_add(n as u32)?;
+        let local=self.budget.local.checked_add(n as u32)?;
+        let eligible=&self.budget.eligible;
+        let ids=plan.commit(world,mobs,|p|eligible.contains(p)&&active(p))?;
+        assert_eq!(ids.len(),n);
+        self.budget.global=global;self.budget.local=local;self.left-=n as u8;
+        Some(ids)
+    }
     #[cfg(feature="qa-slime-weighted-admission")]
     pub(crate) fn try_native(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput,
       biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{

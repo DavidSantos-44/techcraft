@@ -187,6 +187,14 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-armadillo-natural-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_natural_process_proof(){eprintln!("ARMADILLO_NATURAL_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-armadillo-brush-atomic")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-brush-clock-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_brush_clock_process_proof(){eprintln!("ARMADILLO_BRUSH_CLOCK_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-general64-stage")]
+    if args.len()==1&&args[0]=="--techcraft-general64-open-proof"{
+        if let Err(e)=jogo_voxel::render::general64_open_proof(){eprintln!("GENERAL64_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-armadillo-scute-app")]
     if args.len()==1&&args[0]=="--techcraft-armadillo-scute-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_scute_process_proof(){eprintln!("ARMADILLO_SCUTE_APP_REFUSED {e}");std::process::exit(1);}return;

@@ -11,6 +11,8 @@ const WORLD_FILE:&str="armadillo-scute-cena.cfg";
 const ROOT_SIGN:&[u8]=b"TECHCRAFT ARMADILLO SCUTE DISPOSABLE ROOT 1\n";
 const ROOM_SIGN:&[u8]=b"TECHCRAFT ARMADILLO SCUTE DISPOSABLE ROOM 1\n";
 pub(super) const NAME:&str="Tatu - escamas em tempo";
+#[cfg(feature="qa-general64-stage")] pub(super) const BRUSH_NAME:&str="Tatu - pincel e escama";
+#[cfg(feature="qa-general64-stage")] const BRUSH_SIGN:&[u8]=b"TECHCRAFT ARMADILLO BRUSH DISPOSABLE ROOM 1\n";
 const SEED:u64=207;const ID:u64=901;const INITIAL:u16=30;
 pub(super) const AT:Vec3=Vec3::new(8.5,250.,8.5);
 pub(super) struct Scope{rows:Vec<Record>,last:u64,invalid:bool}
@@ -35,13 +37,16 @@ fn scoped(path:&Path)->Result<bool,String>{
         return Ok(false);
     }
     let root=crate::launch_root::ordinary_end_root().ok_or("raiz descartável requerida")?;
-    let slug=crate::shell::sanitize_world_name(NAME);
-    if !marker(&root.join(ROOT_FILE),ROOT_SIGN)||!marker(&mark,ROOM_SIGN)||!plain(&root.join("mundos"),true)
+    let (name,sign)=(NAME,ROOM_SIGN);
+    #[cfg(feature="qa-general64-stage")]
+    let (name,sign)=if marker(&mark,BRUSH_SIGN){(BRUSH_NAME,BRUSH_SIGN)}else{(name,sign)};
+    let slug=crate::shell::sanitize_world_name(name);
+    if !marker(&root.join(ROOT_FILE),ROOT_SIGN)||!marker(&mark,sign)||!plain(&root.join("mundos"),true)
         ||!plain(parent,true)||!plain(path,false)||!java_end_runtime::ordinary_path(path)
         ||parent.file_name().and_then(|n|n.to_str())!=Some(slug.as_str())
         ||path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE)
         ||parent.canonicalize().ok()!=root.join("mundos").join(slug).canonicalize().ok()
-        ||["geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok()){
+        ||["geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok()){
         return Err("bancada ASC1 inválida".into());
     }
     Ok(true)
@@ -110,6 +115,13 @@ impl App{
     }
 }
 pub(super) fn prepare_stage(root:&Path,delay:u16)->Result<crate::shell::WorldEntry,String>{
+    prepare_stage_with_item(root,delay,false,NAME,ROOM_SIGN)
+}
+#[cfg(feature="qa-general64-stage")]
+pub(super) fn prepare_brush_stage(root:&Path,delay:u16)->Result<crate::shell::WorldEntry,String>{
+    prepare_stage_with_item(root,delay,true,BRUSH_NAME,BRUSH_SIGN)
+}
+fn prepare_stage_with_item(root:&Path,delay:u16,brush:bool,name:&str,sign:&[u8])->Result<crate::shell::WorldEntry,String>{
     write_new(&root.join(ROOT_FILE),ROOT_SIGN)?;
     let mut world=World::new(SEED);world.generate_area(ChunkPos::new(0,0),2);
     for x in 0..16{for z in 0..16{for y in 245..256{
@@ -125,11 +137,11 @@ pub(super) fn prepare_stage(root:&Path,delay:u16)->Result<crate::shell::WorldEnt
     if !world.set_armadillo_records(&crate::armadillo::snapshot(&[arm],0))||
         !world.set_armadillo_scute_records(&[Record{id:ID,remaining:delay}]){return Err("archive stage refusado".into());}
     let mut st=SurvivalState::new();st.mode=GameMode::Survival;
-    st.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),crate::item::ITEM_STONE_SWORD,1));st.inventory.selected=8;
+    st.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),if brush{crate::item::ITEM_BRUSH}else{crate::item::ITEM_STONE_SWORD},1));st.inventory.selected=if brush{0}else{8};
     let p=AT+Vec3::new(0.,0.,2.5);let player=PlayerSave::new(p,0.,-0.47,p,st);
-    let entry=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
+    let entry=create_world_entry(&root.join("mundos"),name,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
     write_new(&entry.save_path,&save::game_to_bytes(&world,Some(&player),&HashMap::new()))?;
-    write_new(&entry.dir.join(WORLD_FILE),ROOM_SIGN)?;
+    write_new(&entry.dir.join(WORLD_FILE),sign)?;
     assert!(save::armadillo_scute_header(&entry.save_path));Ok(entry)
 }
 pub fn armadillo_scute_process_proof()->Result<(),String>{
@@ -164,5 +176,42 @@ pub fn armadillo_scute_process_proof()->Result<(),String>{
     write_new(&foreign,&bytes)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).unwrap(),bytes);
     assert_eq!(clock(&a),remaining-1);
     println!("ARMADILLO_SCUTE_APP_OK signed=1 active_ticks=30 paused_no_tick=1 pending_cold=1 due_once=1 reset_cold=1 no_replay=1 foreign_refused=1");
+    Ok(())
+}
+
+// Isolated actual signed brush + timed shedding transaction. The
+// periodic counter is independent of the player-triggered brushing.
+#[cfg(feature="qa-armadillo-brush-atomic")]
+pub fn armadillo_brush_clock_process_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    if !marker(&root.join("qa-armadillo-brush-clock-proof.txt"),b"TECHCRAFT ARMADILLO BRUSH CLOCK DISPOSABLE PROCESS 1\n")
+        ||!std::fs::read_dir(root.join("mundos")).is_ok_and(|mut d|d.next().is_none()){return Err("disposable proof required".into());}
+    let entry=prepare_stage(root,INITIAL)?;
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arm-brush-clock-audio.cfg"))));
+        a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.player.on_ground=true;a.ui_open=false;
+        a.reset_streaming_around_player();Ok(a)
+    };
+    let clock=|a:&App|a.armadillo_scute_room.as_ref().unwrap().rows[0].remaining;
+    let mut a=open()?;
+    for _ in 0..usize::from(INITIAL-1){a.advance_native_world_clock(0.05);}
+    assert_eq!(clock(&a),1);assert!(a.drops.is_empty());
+    let p=a.mobs[0].pos;
+    a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+    let d=p+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    a.survival.inventory.selected=0;a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_BRUSH,1));
+    a.use_right(true);
+    assert_eq!(clock(&a),1);assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack.item,crate::item::ITEM_ARMADILLO_SCUTE);
+    let brushed=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open()?;assert_eq!(clock(&a),1);assert_eq!(a.drops,brushed);assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    a.advance_native_world_clock(0.05);let reset=clock(&a);assert!((6000..=11999).contains(&reset));
+    assert_eq!(a.drops.len(),2);assert_eq!(a.drops[0],brushed[0]);assert_eq!(a.drops[1].stack.item,crate::item::ITEM_ARMADILLO_SCUTE);
+    assert_eq!(a.held_stack().unwrap().durability,Some(48));
+    let both=a.drops.clone();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open()?;assert_eq!(clock(&a),reset);assert_eq!(a.drops,both);
+    a.advance_native_world_clock(0.05);assert_eq!(clock(&a),reset-1);assert_eq!(a.drops,both);
+    println!("ARMADILLO_BRUSH_CLOCK_APP_OK real_brush=1 wear16=1 near_due_unchanged=1 brush_cold=1 subsequent_timed_scute=1 two_cold=1 replay_refused=1");
     Ok(())
 }

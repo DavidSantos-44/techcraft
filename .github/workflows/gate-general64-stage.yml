@@ -1,0 +1,81 @@
+name: Signed General 64 brush and juvenile growth plus creature cadence
+on:
+  push:
+    branches: ['dot/qa-general64-stage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general64-stage'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual shell and scute and natural group, with G62 regression
+        run: |
+          cargo test --locked --features "$FEATURES" --lib armadillo_scute -- --nocapture | tee "$RUNNER_TEMP/g63-scute.log"
+          grep -q ARMADILLO_SCUTE_COUNTDOWN_OK "$RUNNER_TEMP/g63-scute.log"
+          grep -q ARMADILLO_SCUTE_PROFILE_OK "$RUNNER_TEMP/g63-scute.log"
+          cargo test --locked --features "$FEATURES" --lib tatu_app_source_shell_real_melee -- --nocapture | tee "$RUNNER_TEMP/g63-shell.log"
+          grep -q ARMADILLO_SOURCE_SHELL_APP_OK "$RUNNER_TEMP/g63-shell.log"
+          cargo test --locked --features "$FEATURES" --lib armadillo_natural_ -- --nocapture | tee "$RUNNER_TEMP/g63-natural.log"
+          grep -q ARMADILLO_WEIGHTED_CONTRACT_OK "$RUNNER_TEMP/g63-natural.log"
+          grep -q ARMADILLO_NATURAL_SITE_OK "$RUNNER_TEMP/g63-natural.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general63_stage --example qa_general62_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general63_stage
+          old=target/debug/examples/qa_general62_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; old="$old.exe"; fi
+          "$ex" "$RUNNER_TEMP/g63-stage" | tee "$RUNNER_TEMP/g63-stage.log"
+          grep -q GENERAL63_STAGE_OK "$RUNNER_TEMP/g63-stage.log"
+          python ../qa-trabalho/integracao/general63_stage_process.py "$exe" "$RUNNER_TEMP/g63-stage" | tee "$RUNNER_TEMP/g63-open.log"
+          grep -q GENERAL63_OPEN_OK "$RUNNER_TEMP/g63-open.log"
+          "$old" "$RUNNER_TEMP/g62-regression" | tee "$RUNNER_TEMP/g62-stage.log"
+          grep -q GENERAL62_STAGE_OK "$RUNNER_TEMP/g62-stage.log"
+          python ../qa-trabalho/integracao/general62_stage_process.py "$exe" "$RUNNER_TEMP/g62-regression" | tee "$RUNNER_TEMP/g62-open.log"
+          grep -q GENERAL62_OPEN_OK "$RUNNER_TEMP/g62-open.log"
+      - name: Actual brush, juvenile growth, capped cadence and two new signed rooms
+        run: |
+          cargo test --locked --features "$FEATURES" --lib tatu_app_brush_selected_archive_atomic -- --nocapture | tee "$RUNNER_TEMP/g64-unit-brush.log"
+          grep -q ARMADILLO_BRUSH_ATOMIC_APP_OK "$RUNNER_TEMP/g64-unit-brush.log"
+          cargo test --locked --features "$FEATURES" --lib tatu_app_juvenile_feed_selected_exact_cold -- --nocapture | tee "$RUNNER_TEMP/g64-unit-juvenile.log"
+          grep -q ARMADILLO_GROWTH_APP_OK "$RUNNER_TEMP/g64-unit-juvenile.log"
+          cargo test --locked --features "$FEATURES" --lib creature_group_actual_category_budget_and_receipt -- --nocapture | tee "$RUNNER_TEMP/g64-cap.log"
+          grep -q CREATURE_GROUP_CAP_OK "$RUNNER_TEMP/g64-cap.log"
+          cargo test --locked --features "$FEATURES" --lib creature_completed_clock_cadence_exact_and_no_replay -- --nocapture | tee "$RUNNER_TEMP/g64-cadence.log"
+          grep -q CREATURE_CADENCE_CORE_OK "$RUNNER_TEMP/g64-cadence.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general64_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general64_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/armadillo_brush_clock_process.py "$exe" | tee "$RUNNER_TEMP/g64-brush.log"
+          grep -q ARMADILLO_BRUSH_CLOCK_APP_OK "$RUNNER_TEMP/g64-brush.log"
+          python ../qa-trabalho/integracao/armadillo_natural_process.py "$exe" | tee "$RUNNER_TEMP/g64-cadence-app.log"
+          grep -q CREATURE_CADENCE_APP_OK "$RUNNER_TEMP/g64-cadence-app.log"
+          "$ex" "$RUNNER_TEMP/g64-stage" | tee "$RUNNER_TEMP/g64-stage.log"
+          grep -q GENERAL64_STAGE_OK "$RUNNER_TEMP/g64-stage.log"
+          python ../qa-trabalho/integracao/general64_stage_process.py "$exe" "$RUNNER_TEMP/g64-stage" | tee "$RUNNER_TEMP/g64-open.log"
+          grep -q GENERAL64_OPEN_OK "$RUNNER_TEMP/g64-open.log"

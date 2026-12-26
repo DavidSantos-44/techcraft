@@ -231,6 +231,7 @@ mod armadillo_ui;
 #[cfg(feature="qa-armadillo-natural-app")] pub use armadillo_natural_app::armadillo_natural_process_proof;
 #[cfg(feature="qa-armadillo-scute-app")] mod armadillo_scute_app;
 #[cfg(feature="qa-armadillo-scute-app")] pub use armadillo_scute_app::armadillo_scute_process_proof;
+#[cfg(feature="qa-armadillo-brush-atomic")] pub use armadillo_scute_app::armadillo_brush_clock_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -12405,6 +12406,8 @@ impl App {
         }
         #[cfg(feature="qa-armadillo-scute-app")]
         let scute_room=armadillo_scute_app::prepare_open(path)?;
+        #[cfg(feature="qa-general64-stage")]
+        let growth_room=general64_stage::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12441,6 +12444,8 @@ impl App {
         if let Some(room)=general62{self.bind_general62_room(room)?;}
         #[cfg(feature="qa-armadillo-scute-app")]
         if scute_room{self.bind_armadillo_scute_room()?;}
+        #[cfg(feature="qa-general64-stage")]
+        if growth_room{self.bind_armadillo_growth_room()?;}
         Ok(())
     }
 
@@ -28880,3 +28885,6 @@ impl App{
 
 #[cfg(feature="qa-general63-stage")] mod general63_stage;
 #[cfg(feature="qa-general63-stage")] pub use general63_stage::{prepare_general63_stage,general63_open_proof};
+
+#[cfg(feature="qa-general64-stage")] mod general64_stage;
+#[cfg(feature="qa-general64-stage")] pub use general64_stage::{prepare_general64_stage,general64_open_proof};

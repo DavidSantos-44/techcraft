@@ -1,0 +1,46 @@
+name: Armadillo source juvenile food quantized growth
+on:
+  push:
+    branches: ['dot/qa-armadillo-juvenile-feed']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-armadillo-juvenile-feed'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Threat families and old archive and App regression
+        run: |
+          cargo test --locked --features "$FEATURES" --test dot_armadillo -- --nocapture | tee "$RUNNER_TEMP/armadillo.log"
+          grep -q ARMADILLO_THREAT_CONTRACT_OK "$RUNNER_TEMP/armadillo.log"
+          grep -q ARMADILLO_BREED_CODEC_OK "$RUNNER_TEMP/armadillo.log"
+          cargo test --locked --features "$FEATURES" --lib tatu_app -- --nocapture | tee "$RUNNER_TEMP/armadillo-app.log"
+          grep -q ARMADILLO_BREED_APP_OK "$RUNNER_TEMP/armadillo-app.log"
+          grep -q ARMADILLO_THREAT_APP_OK "$RUNNER_TEMP/armadillo-app.log"
+          grep -q ARMADILLO_GROWTH_APP_OK "$RUNNER_TEMP/armadillo-app.log"
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david

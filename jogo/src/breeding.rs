@@ -107,6 +107,12 @@ fn live_livestock(mob: &Mob) -> bool {
         && mob.pos.z.is_finite()
 }
 
+fn juvenile_feed_enabled(mob:&Mob)->bool{
+    #[cfg(feature="qa-armadillo-juvenile-feed")]
+    if mob.armadillo_source_threat_selected()&&mob.kind==MobKind::Armadillo{return true;}
+    matches!(mob.kind,MobKind::Rabbit|MobKind::Turtle|MobKind::Panda)
+}
+
 /// A successful call authorizes consuming exactly one held item in Survival.
 /// The caller validates the actual slot/stack, interaction ray and click first.
 /// Rejected feeds do not prolong love, shorten maturity or consume an item.
@@ -116,10 +122,11 @@ pub fn feed(mob: &mut Mob, item: ItemId, now: u64) -> bool {
     }
     match age(mob, now) {
         AnimalAge::Adult => {}
-        // Java accepts all three rabbit foods when young. The ten-percent
-        // reduction is quantized to whole seconds, never resetting the timer.
+        // Whole-second quantization is shared by the existing animals.
+        // Selected Armadillo admission is verified separately in Java
+        // 1.21.1; forced-age accumulator/particles remain out of scope.
         AnimalAge::Juvenile { until }
-            if matches!(mob.kind, MobKind::Rabbit | MobKind::Turtle | MobKind::Panda) =>
+            if juvenile_feed_enabled(mob) =>
         {
             let seconds_left = (until - now) / 20;
             let seconds_grown = ((seconds_left as f32) * 0.1_f32) as u64;

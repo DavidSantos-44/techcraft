@@ -28,6 +28,12 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
     a.player=Player::new(Vec3::new(player_cell.x as f32+0.5,player_cell.y as f32,player_cell.z as f32+0.5));a.player.on_ground=true;
     a.reset_streaming_around_player();a.mobs.clear();a.drops.clear();a.orbs.clear();
     assert!(a.streamer.is_active(cp));
+    #[cfg(feature="qa-creature-cadence-app")]
+    {
+        // Only this signed test primes additional genuine resident chunks.
+        a.streamer.prime(&mut a.world,cp,3);
+        a.slime_scheduler=None;
+    }
     let mut sites=Vec::new();
     for xx in x..x+16{for zz in z..z+16{
         let at=IVec3::new(xx,a.world.surface_height(xx,zz)+1,zz);let id=901+2*sites.len()as u64;
@@ -36,17 +42,58 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
         }
     }if sites.len()>=6{break;}}
     assert!(sites.len()>=3,"need three actual naturally generated sites");
+    #[cfg(not(feature="qa-creature-cadence-app"))]
     let choice=(0..256).find_map(|tick|{
         let mut rng=SchedulerRandom::for_chunk(seed,tick,cp);
         let result=natural::choose(SourceBiome::Savanna,&mut rng)?;
         (result==(Choice::Armadillo{requested:3})).then_some(result)
     }).ok_or("weighted ticket fixture absent")?;
+    #[cfg(feature="qa-creature-cadence-app")]
+    let (due,choice)=(1..=256u64).find_map(|n|{
+        let t=n*400;let mut rng=SchedulerRandom::for_chunk(seed,t,cp);
+        let c=natural::choose(SourceBiome::Savanna,&mut rng)?;
+        (c==(Choice::Armadillo{requested:3})).then_some((t,c))
+    }).ok_or("weighted due ticket fixture absent")?;
     let plan=natural::plan_group(&a.world,&a.mobs,choice,3,&sites,|p|a.streamer.is_active(p)).ok_or("actual group absent")?;
     assert_eq!(plan.requested,3);assert_eq!(plan.len(),3);
     let initial_chunks=a.world.chunk_count();let replay=plan.clone();
     // A changed active admission never publishes a partial group.
     assert!(plan.clone().commit(&a.world,&mut a.mobs,|_|false).is_none());assert!(a.mobs.is_empty());
+    #[cfg(not(feature="qa-creature-cadence-app"))]
     let ids=plan.commit(&a.world,&mut a.mobs,|p|a.streamer.is_active(p)).ok_or("commit refused")?;
+    #[cfg(feature="qa-creature-cadence-app")]
+    let ids={
+        use crate::{native_world_clock::Clock,slime_population::{Eligibility,Population,EngineOccupation}};
+        let eligible=Eligibility::checked(&a.world,cp,(-3..=3).flat_map(|z|(-3..=3).map(move|x|cp.offset(x,z))))
+            .ok_or("actual eligible chunks absent")?;
+        assert_eq!(eligible.count(),49);
+        assert!((-3..=3).flat_map(|z|(-3..=3).map(move|x|cp.offset(x,z))).all(|p|a.streamer.is_active(p)));
+        // The signed room supplies an explicitly empty Mob census.
+        // This is not a global creature census of unrelated carriers.
+        assert!(a.mobs.is_empty());
+        let mut population=Population::new(eligible,natural::CREATURE_LIMIT,0,0).ok_or("cap absent")?;
+        assert_eq!(population.cap(),1);
+        let initial=Clock::from_parts(6000,due-1,0,false).map_err(|_|"fixture clock")?;
+        a.native_clock=Some(initial);initial.project(&mut a.day);
+        a.world.engine_occupation=EngineOccupation::new(initial);
+        assert!(a.world.engine_occupation.is_some());
+        let mut gate=natural::CreatureCadence::cold(initial);
+        a.screen=ShellScreen::Paused;
+        a.advance_native_world_clock(0.1);assert_eq!(a.native_clock,Some(initial));
+        assert_eq!(gate.complete(due-1,a.native_clock.unwrap()),Some(None));
+        a.screen=ShellScreen::Playing;
+        a.advance_native_world_clock(0.1);
+        let completed=a.native_clock.ok_or("actual clock absent")?;
+        assert_eq!(completed.simulated_ticks(),due+1);assert_eq!(completed.day_ticks(),6000);
+        assert_eq!(gate.complete(due-1,completed),Some(Some(due)));
+        assert_eq!(gate.complete(due-1,completed),None);
+        let mut permit=population.begin(cp,3).ok_or("actual group permit refused")?;
+        assert!(permit.try_armadillo_group(&a.world,&mut a.mobs,plan.clone(),|_|false).is_none());
+        assert!(a.mobs.is_empty());
+        let ids=permit.try_armadillo_group(&a.world,&mut a.mobs,plan,|p|a.streamer.is_active(p)).ok_or("actual group commit refused")?;
+        drop(permit);assert_eq!(population.counts(),(3,3));assert!(population.begin(cp,3).is_none());
+        ids
+    };
     assert_eq!(ids.len(),3);assert_eq!(a.mobs.len(),3);assert_eq!(a.world.chunk_count(),initial_chunks);
     assert!(replay.commit(&a.world,&mut a.mobs,|p|a.streamer.is_active(p)).is_none());assert_eq!(a.mobs.len(),3);
     assert!(a.mobs.iter().all(|m|m.kind==MobKind::Armadillo&&!m.armadillo_source_threat_selected()));
@@ -56,6 +103,32 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
     let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
     let after=crate::armadillo::snapshot(&a.mobs,a.farm_clock);
     assert_eq!(after,before);assert_eq!(a.mobs.iter().filter(|m|ids.contains(&m.id)).count(),3);
+    #[cfg(feature="qa-creature-cadence-app")]
+    {
+        use crate::slime_population::{Eligibility,Population};
+        assert_eq!(a.native_clock.unwrap().simulated_ticks(),due+1);
+        a.slime_scheduler=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;
+        a.streamer.prime(&mut a.world,cp,3);
+        let eligible=Eligibility::checked(&a.world,cp,(-3..=3).flat_map(|z|(-3..=3).map(move|x|cp.offset(x,z))))
+            .ok_or("cold actual eligible chunks absent")?;
+        assert_eq!(eligible.count(),49);
+        assert_eq!(a.mobs.len(),3);assert!(a.mobs.iter().all(|m|m.kind==MobKind::Armadillo));
+        assert!(a.mobs.iter().all(|m|a.streamer.is_active(ChunkPos::from_world(m.pos.x.floor() as i32,m.pos.z.floor() as i32))));
+        // Explicit fixture census after the cold load, not retained
+        // counters or general Java persistence classification.
+        let mut population=Population::new(eligible,natural::CREATURE_LIMIT,3,3).ok_or("cold cap absent")?;
+        let mut gate=natural::CreatureCadence::cold(a.native_clock.unwrap());
+        assert_eq!(gate.complete(due+1,a.native_clock.unwrap()),Some(None));
+        let mut due_events=Vec::new();
+        for _ in 0..399{
+            let old=a.native_clock.unwrap().simulated_ticks();
+            a.advance_native_world_clock(0.05);
+            if let Some(t)=gate.complete(old,a.native_clock.unwrap()).ok_or("clock continuity refused")?{due_events.push(t);}
+        }
+        assert_eq!(due_events,[due+400]);assert!(population.begin(cp,3).is_none());
+        assert_eq!(a.mobs.len(),3);assert_eq!(crate::armadillo::snapshot(&a.mobs,a.farm_clock),before);
+        println!("CREATURE_CADENCE_APP_OK actual_completed_frame=1 pause_refused=1 two_tick_due=1 daytime_frozen=1 real_active49=1 cap1_group3=1 inactive_atomic=1 cold_clock=1 cold_census3=1 next_due_cap_refused=1 normal_scheduler_off=1");
+    }
     println!("ARMADILLO_NATURAL_APP_OK actual_generated_savanna=1 weighted_group=3 real_insertion=3 inactive_commit_atomic=1 replay_refused=1 cold_three=1 unmarked=1 no_normal_scheduler=1");
     Ok(())
 }

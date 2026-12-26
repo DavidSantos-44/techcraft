@@ -1,0 +1,20 @@
+TECHCRAFT - GERAL 64 - CENAS DESCARTAVEIS
+Extraia em uma pasta nova, nunca sobre seus mundos pessoais.
+Mantenha textures.zip local ao lado do executavel, se usava.
+Atualizador desligado; nenhum arquivo do Minecraft incluido.
+Abra Jogar-Geral.cmd. So dois testes novos.
+
+1. Tatu - pincel e escama
+   Clique direito com pincel (slot 1) no adulto: escama deve cair a cada
+   uso, consumindo 16 dos 64 pontos de durabilidade (4 usos quebram).
+   Escovar nao reinicia o contador de escama espontanea. A cena esta
+   perto de soltar uma escama por tempo (~30 s de jogo ativo).
+   Salve/reabra apos escovar; confira que a escama nao duplica.
+
+2. Tatu - filhotes e alimento
+   Dois filhotes com o mesmo tempo de crescimento (~40 segundos nesta
+   cena). Alimente com olhos de aranha (slot 1, clique direito) o
+   filhote do cercado em que voce nasce. O outro e o controle.
+   Cada alimento reduz parte do tempo restante. O alimentado deve
+   crescer antes. Se enrolar, aguarde desenrolar antes de alimentar.
+   Salve/reabra durante o crescimento; o progresso deve persistir.
