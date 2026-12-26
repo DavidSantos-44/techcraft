@@ -4509,3 +4509,44 @@ fn slime_biome_catalog_local_zip_strict_names_crc_scope(){
     }
     println!("SLIME_BIOME_LOCAL_JAR_OK weighted=1 version=1 duplicate_refused=1 crc_refused=1 local_name_refused=1 source_unchanged=1");
 }
+
+/// Read only the selected data definitions in an explicit local client
+/// JAR. The farm catalog separately pins each raw table digest; this
+/// reader supplies strict archive identity, names, CRCs and version.
+#[cfg(feature="qa-creeper-game-damage-admission")]
+pub(crate) fn read_local_creeper_farm_loot(path:&Path)->Result<Vec<(String,Vec<u8>)>,String>{
+    if !path.is_absolute()||path.extension().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("jar")){
+        return Err("explicit absolute local Java JAR required".into());
+    }
+    let meta=path.symlink_metadata().map_err(|e|e.to_string())?;
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("local archive reparse point".into());}}
+    if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>512*1024*1024{return Err("invalid local archive".into());}
+    let(mut file,entries)=zip_index(path)?;
+    let mut version=None;let mut rows=Vec::new();
+    for(name,e)in entries{
+        let key=crate::creeper_farm_loot::selected_key(&name);
+        if name!="version.json"&&key.is_none(){continue;}
+        if e.compressed_size>16*1024||e.uncompressed_size>16*1024{return Err("oversize farm metadata".into());}
+        let header=read_exact_at(&mut file,e.local_offset,30)?;
+        if u32le(&header,0)!=Some(0x04034b50)||u16le(&header,8)!=Some(e.method)||u16le(&header,6).is_none_or(|f|f&1!=0){return Err("invalid local header".into());}
+        let len=usize::from(u16le(&header,26).ok_or("truncated name")?);
+        if len!=name.len()||read_exact_at(&mut file,e.local_offset.checked_add(30).ok_or("name offset")?,len)?!=name.as_bytes(){
+            return Err("local header name mismatch".into());
+        }
+        let bytes=extract_zip_entry(&mut file,&e,16*1024)?;
+        if crate::texpack::crc32(&bytes)!=e.crc{return Err("local farm CRC".into());}
+        if name=="version.json"{
+            if version.replace(bytes).is_some(){return Err("duplicate version".into());}
+        }else{
+            let key=key.unwrap();
+            if rows.len()>=crate::creeper_farm_loot::FARM_TABLE_HASHES.len()
+                ||rows.iter().any(|(k,_):&(String,Vec<u8>)|k==key){return Err("duplicate/oversize farm metadata".into());}
+            rows.push((key.to_owned(),bytes));
+        }
+    }
+    let version=parse_json(&version.ok_or("local version absent")?)?;
+    if version.as_obj().is_none_or(|m|m.iter().filter(|(k,_)|k=="id").count()!=1)
+        ||version.get("id").and_then(Json::as_str)!=Some("1.21.1"){return Err("Java 1.21.1 required".into());}
+    if rows.len()!=crate::creeper_farm_loot::FARM_TABLE_HASHES.len(){return Err("farm loot catalog incomplete".into());}
+    Ok(rows)
+}

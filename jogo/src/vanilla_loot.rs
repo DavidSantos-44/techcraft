@@ -1130,6 +1130,9 @@ struct Converter<'a> {
     /// para entrada aninhada.
     raw: &'a HashMap<String, Json>,
     stack: Vec<String>,
+    // Only the hash-verified Creeper farm catalog may specialize the
+    // direct attacker equipment predicate. Generic loot is unchanged.
+    creeper_unequipped: bool,
 }
 
 fn strip_namespace(id: &str) -> &str {
@@ -1297,6 +1300,21 @@ impl Converter<'_> {
     fn entity_condition(&self, json: &Json) -> Result<Condition, String> {
         let entity = json.get("entity").and_then(|v| v.as_str()).unwrap_or("this");
         let predicate = json.get("predicate");
+        if self.creeper_unequipped&&entity=="direct_attacker"{
+            // Source is an equipment-free Creeper, not a player or a
+            // recently credited player. Exactly one source predicate is
+            // impossible under that explicit context.
+            fn only<'a>(j:&'a Json,key:&str)->Option<&'a Json>{
+                let fields=j.as_obj()?;
+                (fields.len()==1&&fields[0].0==key).then_some(&fields[0].1)
+            }
+            let smelt=predicate.and_then(|v|only(v,"equipment"))
+                .and_then(|v|only(v,"mainhand")).and_then(|v|only(v,"predicates"))
+                .and_then(|v|only(v,"minecraft:enchantments")).and_then(Json::as_arr)
+                .filter(|v|v.len()==1).and_then(|v|only(&v[0],"enchantments"))
+                .and_then(Json::as_str);
+            if smelt==Some("#minecraft:smelts_loot"){return Ok(Condition::Never);}
+        }
         #[cfg(feature="experimental-jukebox-loot")]
         if predicate.is_some_and(|p|!matches!(p,Json::Obj(_))){return Err("predicado de entidade inválido".into());}
         if entity=="this"{
@@ -1844,8 +1862,15 @@ pub(crate) fn convert_table(
     resolver: &IdResolver,
     raw: &HashMap<String, Json>,
 ) -> Result<LootTable, String> {
-    let mut converter = Converter { resolver, raw, stack: Vec::new() };
+    let mut converter = Converter { resolver, raw, stack: Vec::new(), creeper_unequipped:false };
     converter.table(json, 0)
+}
+
+/// The only caller is the source-specific farm catalog. Its input
+/// hashes are pinned; it may not be used for general combat loot.
+#[cfg(feature="qa-creeper-game-damage-admission")]
+pub(crate) fn convert_creeper_farm_table(json:&Json,resolver:&IdResolver,raw:&HashMap<String,Json>)->Result<LootTable,String>{
+    Converter {resolver,raw,stack:Vec::new(),creeper_unequipped:true}.table(json,0)
 }
 
 /// Bakeia as tabelas dos nossos blocos/mobs/baús a partir dos

@@ -1,0 +1,195 @@
+//! Runtime-local, source-specific farm loot catalog for fictional game
+//! Creeper encounters. No original loot table is embedded: only the
+//! 1.21.1 raw digest manifest and code-owned conversion are shipped.
+//! Roll through the existing engine loot RNG (distribution adapter,
+//! not an assertion of the Java global random-sequence stream).
+use std::collections::HashMap;
+use crate::{mobs::{Mob,MobKind},vanilla_data::{Json,IdResolver,parse_json},vanilla_loot::{LootTable,LootContext,convert_creeper_farm_table,LootActor},
+    item::{ItemRegistry,ItemStack,persistable_stack},creeper_game_damage::FarmExplosionStage};
+
+pub(crate) const FARM_TABLE_HASHES:[(&str,&str);21]=[
+    ("entities/chicken","543b217521a757bb96e19eb1a6ee6b03b71b3afcdad249bde853d901fdb55ef9"),
+    ("entities/cow","b4fed92e5c0068f160f28e54bfcf52120dc97646d202244420ebf24600cf5a28"),
+    ("entities/pig","e38231836b8cd3e27358afa87e46e47462da4f9386403edddb37ffe620076bb3"),
+    ("entities/rabbit","2b7b0c2d0e3cca2c4c30d965f2eeb31d13373c39863b4ce95e79ca0e5ad4ae2a"),
+    ("entities/sheep","a3d563f6d2d52a31e2ca286745210de99cddea86071b2b8c5811ef2c11a035ac"),
+    ("entities/sheep/black","0c7f3268b79fe393708b993d9045ade8f80a1d22f66b489f315ac9dcfafb3b6a"),
+    ("entities/sheep/blue","c01f69412eb802b3c5e280c296c2cbdd56a5caed961004819a3a72b21ced4603"),
+    ("entities/sheep/brown","1101250155f3d57f080525c88922d4439a64125645f21672a43e2e950fc96091"),
+    ("entities/sheep/cyan","e73e888061cf58440dd5ead5636506074bd97e755ddf3e87e318ae188cc5744e"),
+    ("entities/sheep/gray","c3d1725ab34167530ef99c5dc6228567fbe6e3735caaea9989166879b3e614cd"),
+    ("entities/sheep/green","1ce5526b7d0da3a372a6d902c351a9df826074455c1c21153b31105db4331ae7"),
+    ("entities/sheep/light_blue","feafa0b2f42cc51110c326887fc46569b86f065557769623105c5f11fc09a7e4"),
+    ("entities/sheep/light_gray","a72041023ebdd1cebe72201fe2140145573340d03abbac662aacf2667219f6d2"),
+    ("entities/sheep/lime","a3d8a4a0fd274d49d34fe4c403885f3e7f538ab8e42fb2f5df3587b234d16e4f"),
+    ("entities/sheep/magenta","5987730c3f85d9d85a6a86fa33fdc3d1e6d02f1fa6c5c35bdc90c4cbe0271525"),
+    ("entities/sheep/orange","4faebbb94474de25bcdc132c3ec8de0bbbcd7953f62a1c5f03a0e52116a79f70"),
+    ("entities/sheep/pink","534fc2cf581cd0b0ac347515e0b5dfc2f14a0757f150fddcc20b9abce004f3d2"),
+    ("entities/sheep/purple","eaea77efdec5fb26bb10e6080704e07e26012347a31a4f6701cee6a4d27f40a6"),
+    ("entities/sheep/red","e03414d67b07bdeaa09a863bfdcf78762a1c4074ba19140aa8990565752b37f6"),
+    ("entities/sheep/white","9f5bbe28450a8abe86cc1e176d21f80cd877d0fe71192299499ee7ac387be5e0"),
+    ("entities/sheep/yellow","1a4c9525c9f2a7f7e2cba0301f52e584a47c97c40f241febf5da1d0528bdf33d"),
+];
+const PREFIX:&str="data/minecraft/loot_table/";
+pub(crate) fn selected_key(path:&str)->Option<&'static str>{
+    let key=path.strip_prefix(PREFIX)?.strip_suffix(".json")?;
+    FARM_TABLE_HASHES.iter().find(|(k,_)|*k==key).map(|(k,_)|*k)
+}
+pub(crate) struct Catalog{tables:HashMap<String,LootTable>}
+impl Catalog{
+    pub(crate) fn from_local_jar(path:&std::path::Path)->Result<Self,String>{
+        Self::from_rows(crate::vanilla_data::read_local_creeper_farm_loot(path)?,&FARM_TABLE_HASHES)
+    }
+    fn from_rows(rows:Vec<(String,Vec<u8>)>,expected:&[(&str,&str)])->Result<Self,String>{
+        if rows.len()!=expected.len(){return Err("farm loot catalog incomplete".into());}
+        let mut raw:HashMap<String,Json>=HashMap::new();
+        for(key,bytes)in rows{
+            let digest=expected.iter().find(|(k,_)|*k==key).ok_or("unexpected farm loot table")?.1;
+            if bytes.len()>16*1024||crate::updater::sha256_hex(&bytes)!=digest{
+                return Err(format!("farm loot source mismatch: {key}"));
+            }
+            if raw.insert(key.clone(),parse_json(&bytes)?).is_some(){return Err("duplicate farm loot table".into());}
+        }
+        let resolver=IdResolver::new();
+        let mut tables=HashMap::new();
+        for(key,table)in &raw{
+            let baked=convert_creeper_farm_table(table,&resolver,&raw).map_err(|e|format!("{key}: {e}"))?;
+            if baked.is_empty(){return Err(format!("empty farm loot table: {key}"));}
+            tables.insert(key.clone(),baked);
+        }
+        Ok(Self{tables})
+    }
+    fn table_for(&self,body:&Mob)->Option<&LootTable>{
+        let key=match body.kind{
+            MobKind::Cow=>"entities/cow".to_owned(),
+            MobKind::Pig=>"entities/pig".to_owned(),
+            MobKind::Chicken=>"entities/chicken".to_owned(),
+            MobKind::Rabbit=>"entities/rabbit".to_owned(),
+            MobKind::Sheep if body.is_sheared()=>"entities/sheep".to_owned(),
+            MobKind::Sheep=>format!("entities/sheep/{}",body.wool_color().art().block_id.strip_suffix("_wool")?),
+            _=>return None,
+        };
+        self.tables.get(&key)
+    }
+    /// Explicit observed on-fire state is required. The generic burn
+    /// timer is not a persistent fire flag for these passive bodies.
+    pub(crate) fn roll_death(&self,stage:&FarmExplosionStage,on_fire:Option<bool>,
+        items:&ItemRegistry,seed:u64)->Option<Vec<ItemStack>>{
+        let death=stage.death?;
+        let body=&stage.hit.body;
+        let actor=LootActor::Mob(MobKind::Creeper);
+        if !stage.hit.receipt.died||body.health!=0.||body.is_juvenile()
+            ||body.eco_id.is_some()||body.pig_saddled()||body.id!=stage.receiver.body_id
+            ||death.cause.attacker!=Some(actor)||death.cause.direct!=Some(actor)||death.advancement_player_cause{return None;}
+        let mut ctx=LootContext::new(seed);
+        ctx.damage=death.cause;ctx.has_entity=true;ctx.on_fire=on_fire?;
+        ctx.killed_by_player=death.recent_player_loot;
+        // Looting remains zero (the actual source is not the credited
+        // player). No block-explosion decay applies to entity drops.
+        let stacks=self.table_for(body)?.roll(&ctx,items,&crate::furnace::own_smelt_recipe);
+        stacks.iter().all(|s|persistable_stack(*s,items)).then_some(stacks)
+    }
+}
+
+#[test]
+fn creeper_game_damage_farm_loot_verified_catalog_and_source_context(){
+    use crate::{dye_palette::DyeColor,item::{ITEM_RAW_BEEF,ITEM_COOKED_BEEF,ITEM_RAW_MUTTON,ITEM_COOKED_MUTTON},
+        math::{Vec3,IVec3},world::World,chunk::ChunkPos,block::AIR,creeper_game_effect::Power,
+        creeper_game_damage::{FarmReceiver,FarmExplosionAdmission,stage_farm_explosion},
+        vanilla_loot::convert_table};
+    // Original synthetic fixtures. The direct-attacker predicate has
+    // the audited source shape; yields and unrelated fields are test data.
+    let smelt=r#"{"function":"minecraft:furnace_smelt","conditions":[{"condition":"minecraft:any_of","terms":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"flags":{"is_on_fire":true}}},{"condition":"minecraft:entity_properties","entity":"direct_attacker","predicate":{"equipment":{"mainhand":{"predicates":{"minecraft:enchantments":[{"enchantments":"#minecraft:smelts_loot"}]}}}}}]}]}"#;
+    let base=|name:&str|format!(r#"{{"type":"minecraft:entity","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{name}","functions":[{smelt}]}}]}}]}}"#);
+    let mut rows=vec![
+        ("entities/cow".to_owned(),base("beef").into_bytes()),
+        ("entities/pig".to_owned(),base("porkchop").into_bytes()),
+        ("entities/chicken".to_owned(),base("chicken").into_bytes()),
+        ("entities/rabbit".to_owned(),base("rabbit").into_bytes()),
+        ("entities/sheep".to_owned(),base("mutton").into_bytes()),
+    ];
+    for color in DyeColor::ALL{
+        let wool=color.art().block_id;let key=format!("entities/sheep/{}",wool.strip_suffix("_wool").unwrap());
+        rows.push((key,format!(r#"{{"type":"minecraft:entity","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{wool}"}}]}},{{"rolls":1,"entries":[{{"type":"minecraft:loot_table","value":"minecraft:entities/sheep"}}]}}]}}"#).into_bytes()));
+    }
+    let own:Vec<_>=rows.iter().map(|(k,b)|(k.clone(),crate::updater::sha256_hex(b))).collect();
+    let expected:Vec<_>=own.iter().map(|(k,v)|(k.as_str(),v.as_str())).collect();
+    assert_eq!(rows.len(),21);
+    assert!(Catalog::from_rows(rows.clone(),&FARM_TABLE_HASHES).is_err(),"synthetic assets cannot impersonate the local source");
+    let mut tampered=rows.clone();tampered[0].1.push(b' ');
+    assert!(Catalog::from_rows(tampered,&expected).is_err());
+    let mut missing=rows.clone();missing.pop();assert!(Catalog::from_rows(missing,&expected).is_err());
+    let mut duplicate=rows.clone();duplicate[0]=duplicate[1].clone();assert!(Catalog::from_rows(duplicate,&expected).is_err());
+    let raw=HashMap::new();
+    let data=parse_json(&rows[0].1).unwrap();
+    assert!(convert_table(&data,&IdResolver::new(),&raw).is_err(),"generic converter must not accept a specialized equipment predicate");
+    let bad=String::from_utf8(rows[0].1.clone()).unwrap().replace("#minecraft:smelts_loot","#minecraft:other_unknown");
+    let bad=parse_json(bad.as_bytes()).unwrap();
+    assert!(convert_creeper_farm_table(&bad,&IdResolver::new(),&raw).is_err());
+    let catalog=Catalog::from_rows(rows,&expected).unwrap();
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..13{for z in 3..13{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let feet=Vec3::new(8.5,250.,8.5);
+    let stage=|body:&Mob|match stage_farm_explosion(&w,Power::Ordinary,center,body,FarmReceiver::fresh_observed(body)){
+        FarmExplosionAdmission::Known(s)=>s,_=>panic!("actual farm body refused"),
+    };
+    let items=ItemRegistry::new();let cow=Mob::new(MobKind::Cow,feet,101);let s=stage(&cow);
+    assert!(catalog.roll_death(&s,None,&items,7).is_none());
+    assert_eq!(catalog.roll_death(&s,Some(false),&items,7).unwrap(),vec![ItemStack::new(&items,ITEM_RAW_BEEF,1)]);
+    assert_eq!(catalog.roll_death(&s,Some(true),&items,7).unwrap(),vec![ItemStack::new(&items,ITEM_COOKED_BEEF,1)]);
+    for color in DyeColor::ALL{
+        let mut sheep=Mob::new(MobKind::Sheep,feet,103);sheep.restore_wool_color(color);
+        let dry=catalog.roll_death(&stage(&sheep),Some(false),&items,7).unwrap();
+        assert!(dry.contains(&ItemStack::new(&items,color.wool(),1)));
+        assert!(dry.contains(&ItemStack::new(&items,ITEM_RAW_MUTTON,1)));assert_eq!(dry.len(),2);
+        let hot=catalog.roll_death(&stage(&sheep),Some(true),&items,7).unwrap();
+        assert!(hot.contains(&ItemStack::new(&items,color.wool(),1)));
+        assert!(hot.contains(&ItemStack::new(&items,ITEM_COOKED_MUTTON,1)));assert_eq!(hot.len(),2);
+        sheep.restore_sheared(true);
+        assert_eq!(catalog.roll_death(&stage(&sheep),Some(false),&items,7).unwrap(),vec![ItemStack::new(&items,ITEM_RAW_MUTTON,1)]);
+    }
+    println!("CREEPER_GAME_FARM_LOOT_OK pinned_manifest21=1 synthetic_only=1 wrong_hash_refused=1 duplicate_refused=1 missing_refused=1 generic_converter_unchanged=1 exact_direct_predicate=1 actual_fire_required=1 color16_nested=1 sheared_base=1");
+}
+
+#[test]
+fn creeper_game_damage_farm_loot_local_jar_scope(){
+    fn le16(b:&mut Vec<u8>,n:u16){b.extend(n.to_le_bytes());}
+    fn le32(b:&mut Vec<u8>,n:u32){b.extend(n.to_le_bytes());}
+    fn stored_zip(rows:&[(String,Vec<u8>)])->Vec<u8>{
+        let mut out=Vec::new();let mut central=Vec::new();
+        for(name,data)in rows{
+            let at=out.len()as u32;let crc=crate::texpack::crc32(data);let sz=data.len()as u32;
+            le32(&mut out,0x04034b50);le16(&mut out,20);for _ in 0..4{le16(&mut out,0);}
+            le32(&mut out,crc);le32(&mut out,sz);le32(&mut out,sz);le16(&mut out,name.len()as u16);le16(&mut out,0);
+            out.extend(name.as_bytes());out.extend(data);
+            le32(&mut central,0x02014b50);le16(&mut central,20);le16(&mut central,20);for _ in 0..4{le16(&mut central,0);}
+            le32(&mut central,crc);le32(&mut central,sz);le32(&mut central,sz);le16(&mut central,name.len()as u16);
+            for _ in 0..4{le16(&mut central,0);}le32(&mut central,0);le32(&mut central,at);central.extend(name.as_bytes());
+        }
+        let off=out.len()as u32;let sz=central.len()as u32;out.extend(central);
+        le32(&mut out,0x06054b50);le16(&mut out,0);le16(&mut out,0);
+        le16(&mut out,rows.len()as u16);le16(&mut out,rows.len()as u16);le32(&mut out,sz);le32(&mut out,off);le16(&mut out,0);out
+    }
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-farm-local-{}-{nonce}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _guard=Cleanup(root.clone());let path=root.join("reference.jar");
+    let mut rows=vec![("version.json".to_owned(),br#"{"id":"1.21.1"}"#.to_vec())];
+    for (key,_) in FARM_TABLE_HASHES{rows.push((format!("{PREFIX}{key}.json"),b"{}".to_vec()));}
+    // Other entries must not be extracted by this loader.
+    rows.push(("unrelated.bin".into(),vec![0xAB;32*1024]));
+    std::fs::write(&path,stored_zip(&rows)).unwrap();
+    assert_eq!(crate::vanilla_data::read_local_creeper_farm_loot(&path).unwrap().len(),21);
+    assert!(Catalog::from_local_jar(&path).is_err(),"matching archive name/version isn't matching source bytes");
+    let mut wrong=rows.clone();wrong[0].1=br#"{"id":"1.21.8"}"#.to_vec();
+    std::fs::write(&path,stored_zip(&wrong)).unwrap();assert!(crate::vanilla_data::read_local_creeper_farm_loot(&path).is_err());
+    let mut duplicate=rows.clone();duplicate.push(duplicate[1].clone());
+    std::fs::write(&path,stored_zip(&duplicate)).unwrap();assert!(crate::vanilla_data::read_local_creeper_farm_loot(&path).is_err());
+    let mut missing=rows.clone();missing.remove(2);
+    std::fs::write(&path,stored_zip(&missing)).unwrap();assert!(crate::vanilla_data::read_local_creeper_farm_loot(&path).is_err());
+    let mut crc=stored_zip(&rows);
+    let data=30+rows[0].0.len();crc[data]^=1;
+    std::fs::write(&path,&crc).unwrap();assert!(crate::vanilla_data::read_local_creeper_farm_loot(&path).is_err());
+    println!("CREEPER_GAME_FARM_JAR_OK selected21=1 source_digest_refusal=1 version=1 duplicate=1 missing=1 crc=1 no_other_extraction=1");
+}
