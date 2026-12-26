@@ -11797,8 +11797,12 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
-        #[cfg(feature="qa-goat-native-ram-app")]
+        #[cfg(all(feature="qa-goat-native-ram-app",not(feature="qa-goat-native-ram-stage")))]
         if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
+        #[cfg(feature="qa-goat-native-ram-stage")]
+        if !self.archive_goat_ram_stage(new_city.is_some()){
+            self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-contact-hostile-archive")]
         if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::contact_hostile_archive_marked)
             &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|player_contact_app::signed_archive_path(&e.save_path))){
@@ -12415,6 +12419,8 @@ impl App {
         let growth_room=general64_stage::prepare_open(path)?;
         #[cfg(feature="qa-general65-stage")]
         let goat_room=general65_stage::prepare_open(path)?;
+        #[cfg(feature="qa-goat-native-ram-stage")]
+        let goat_ram_room=goat_ram_stage::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12461,6 +12467,8 @@ impl App {
         if growth_room{self.bind_armadillo_growth_room()?;}
         #[cfg(feature="qa-general65-stage")]
         if let Some(seed)=goat_room{self.bind_goat_horn_room(seed)?;}
+        #[cfg(feature="qa-goat-native-ram-stage")]
+        if goat_ram_room{self.bind_goat_ram_stage()?;}
         Ok(())
     }
 
@@ -28948,3 +28956,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
 
 #[cfg(feature="qa-goat-native-ram-app")] mod goat_native_app;
+
+#[cfg(feature="qa-goat-native-ram-stage")] mod goat_ram_stage;
+#[cfg(feature="qa-goat-native-ram-stage")] pub use goat_ram_stage::{prepare_goat_ram_stage,goat_ram_open_proof};

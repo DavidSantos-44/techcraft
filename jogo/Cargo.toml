@@ -237,6 +237,7 @@ qa-general66-stage = ["qa-general65-stage","qa-slime-factual-fallback"]
 qa-goat-ram-timing = ["qa-goat-source-horn"]
 qa-goat-cooldown-archive = ["qa-goat-ram-timing"]
 qa-goat-cooldown-profile = ["qa-goat-cooldown-archive","qa-native-world-clock"]
+qa-goat-native-ram-stage = ["qa-goat-native-ram-app","qa-goat-cooldown-profile","qa-general66-stage"]
 qa-goat-runup-geometry = ["qa-goat-ram-timing"]
 qa-goat-runup-movement = ["qa-goat-runup-geometry"]
 qa-goat-ram-terminal = ["qa-goat-runup-movement","qa-goat-horn-atomic"]
@@ -589,3 +590,8 @@ required-features = ["main-consolidada","qa-general65-stage"]
 name = "qa_general66_stage"
 path = "examples/qa_general66_stage.rs"
 required-features = ["main-consolidada","qa-general66-stage"]
+
+[[example]]
+name = "qa_goat_native_ram_stage"
+path = "examples/qa_goat_native_ram_stage.rs"
+required-features = ["main-consolidada","qa-goat-native-ram-stage"]

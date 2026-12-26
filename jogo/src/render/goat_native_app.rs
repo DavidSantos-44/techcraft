@@ -13,8 +13,8 @@ pub(super) struct Hit{pub raw:f32,pub blocked:bool,pub force:f64,pub old:Vec3,pu
 pub(super) struct Session{id:u64,phase:Phase,window:DamageWindow,pub invalid:bool,pub hit:Option<Hit>,pub terminal:Option<ram::Reason>,pub cooldown:Option<u16>,pub completed:u64}
 impl App{
     // No ordinary entry point borrows the selected proof.
-    #[cfg(test)]
-    fn start_goat_native_app_proof(&mut self,id:u64)->bool{
+    #[cfg(any(test,feature="qa-goat-native-ram-stage"))]
+    pub(super) fn start_goat_native_app_proof(&mut self,id:u64)->bool{
         if self.goat_native_session.is_some()||self.world.dimension!=Dimension::Overworld
             ||self.survival.mode!=GameMode::Survival||self.survival.armor.iter().any(Option::is_some){return false;}
         let Some(clock)=self.native_clock else{return false;};
@@ -22,7 +22,25 @@ impl App{
         let Some(g)=self.mobs.iter_mut().find(|m|m.id==id&&m.kind==MobKind::Goat)else{return false;};
         let Some(p)=g.start_goat_runup(&self.world,target,clock.simulated_ticks(),|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)))else{return false;};
         g.goat_native_owned=true;
+        #[cfg(feature="qa-goat-native-ram-stage")] {g.farm_kept=true;}
         self.goat_native_session=Some(Session{id,phase:Phase::Prep(p),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:None,completed:0});true
+    }
+    #[cfg(feature="qa-goat-native-ram-stage")]
+    pub(super) fn goat_cooldown_record(&self)->Option<crate::mobs_restantes::goat_cooldown_archive::Record>{
+        let s=self.goat_native_session.as_ref()?;if s.invalid{return None;}
+        let Phase::Cooldown(delay)=&s.phase else{return None;};
+        let clock=self.native_clock?;if delay.last()!=clock.simulated_ticks(){return None;}
+        let g=self.mobs.iter().find(|m|m.id==s.id&&m.kind==MobKind::Goat&&m.health>0.&&m.farm_kept&&m.goat_native_owned)?;
+        let r=crate::mobs_restantes::goat_cooldown_archive::Record{id:s.id,last:delay.last(),remaining:delay.remaining(),screaming:g.goat_screaming()};
+        r.valid().then_some(r)
+    }
+    #[cfg(feature="qa-goat-native-ram-stage")]
+    pub(super) fn restore_goat_cooldown(&mut self,r:crate::mobs_restantes::goat_cooldown_archive::Record)->bool{
+        let Some(clock)=self.native_clock else{return false;};
+        let Some(g)=self.mobs.iter_mut().find(|m|m.id==r.id&&m.kind==MobKind::Goat&&m.health>0.&&m.farm_kept)else{return false;};
+        let Some(delay)=r.restore(g.id,clock.simulated_ticks(),g.goat_screaming())else{return false;};
+        g.goat_native_owned=true;
+        self.goat_native_session=Some(Session{id:r.id,phase:Phase::Cooldown(delay),window:DamageWindow::default(),invalid:false,hit:None,terminal:None,cooldown:Some(r.remaining),completed:0});true
     }
     pub(super) fn complete_goat_native_ticks(&mut self,before:u64,advanced:crate::native_world_clock::Clock){
         if self.goat_native_session.is_none(){return;}
