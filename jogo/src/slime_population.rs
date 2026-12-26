@@ -1,0 +1,128 @@
+//! Isolated single-player population-admission contract; no natural spawning
+//! activation. An explicit eligibility witness is separate from mere chunk
+//! residency, and global/local counts are supplied by a future audited census.
+//! Integer scaling and group-before-admission behavior are documented in
+//! QA-SLIME-SPAWN-SITE.md; no reproduction of the original implementation.
+use crate::{chunk::ChunkPos,dimension::Dimension,mobs::Mob,slime_spawn::{self,Route,SiteInput},world::World};
+const RADIUS:i64=8;
+const EDGE:usize=17;
+const AREA:usize=EDGE*EDGE;
+/// O(1) bit membership in a 17 by 17 witness around one player.
+/// Caller must supply genuine simulation-eligible chunks, never all cached
+/// or renderable chunks. Missing/out-of-window data refuses the snapshot.
+#[derive(Clone,Debug)]
+pub struct Eligibility{center:ChunkPos,words:[u64;5],count:u16}
+impl Eligibility{
+    fn bit(&self,p:ChunkPos)->Option<(usize,u64)>{
+        let dx=i64::from(p.x)-i64::from(self.center.x)+RADIUS;
+        let dz=i64::from(p.z)-i64::from(self.center.z)+RADIUS;
+        if !(0..EDGE as i64).contains(&dx)||!(0..EDGE as i64).contains(&dz){return None;}
+        let index=dz as usize*EDGE+dx as usize;Some((index/64,1u64<<(index%64)))
+    }
+    pub fn checked(world:&World,center:ChunkPos,eligible:impl IntoIterator<Item=ChunkPos>)->Option<Self>{
+        if world.dimension!=Dimension::Overworld{return None;}
+        let mut s=Self{center,words:[0;5],count:0};
+        for p in eligible{
+            if world.chunk(p).is_none(){return None;}
+            let(word,bit)=s.bit(p)?;
+            if s.words[word]&bit==0{s.words[word]|=bit;s.count+=1;}
+        }
+        Some(s)
+    }
+    pub fn contains(&self,p:ChunkPos)->bool{self.bit(p).is_some_and(|(w,b)|self.words[w]&b!=0)}
+    pub fn count(&self)->u16{self.count}
+}
+/// Pure reference arithmetic, avoiding floating-point rounding. Limits are
+/// inputs: no assertion that a TechCraft category/census already matches Java.
+pub fn scaled_cap(limit:u16,eligible:u16)->Option<u32>{
+    if usize::from(eligible)>AREA{return None;}
+    Some(u32::from(limit)*u32::from(eligible)/AREA as u32)
+}
+#[derive(Clone,Debug)]
+pub struct Population{eligible:Eligibility,limit:u16,global:u32,local:u32}
+impl Population{
+    pub fn new(eligible:Eligibility,limit:u16,global:u32,local:u32)->Option<Self>{
+        if local>global{return None;}
+        Some(Self{eligible,limit,global,local})
+    }
+    pub fn counts(&self)->(u32,u32){(self.global,self.local)}
+    pub fn cap(&self)->u32{scaled_cap(self.limit,self.eligible.count()).expect("bounded eligibility")}
+    /// Check once when beginning a proposed group. A successful group can
+    /// cross the global threshold; a later group must observe its receipt.
+    /// Supplied group size is a separate audited input, not a guessed rate.
+    pub fn begin(&mut self,site:ChunkPos,max_successes:u8)->Option<Permit<'_>>{
+        if max_successes==0||!self.eligible.contains(site)||self.global>=self.cap()||self.local>=u32::from(self.limit){return None;}
+        Some(Permit{budget:self,left:max_successes})
+    }
+}
+pub struct Permit<'a>{budget:&'a mut Population,left:u8}
+impl Permit<'_>{
+    /// Commit actual resident geometry and mob insertion before advancing
+    /// counts. A refused candidate spends no group receipt. The legacy cap
+    /// is intentionally not rechecked per member; local group limits are
+    /// explicit. This API is never reached by the ordinary scheduler.
+    pub fn try_spawn(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput)->Option<Route>{
+        if self.left==0||input.hostile_cap==0||!self.budget.eligible.contains(ChunkPos::from_world(input.at.x,input.at.z)){return None;}
+        let (route,mob)=slime_spawn::try_site_geometry(world,mobs,input)?;
+        if mobs.iter().any(|m|m.id==mob.id){return None;}
+        let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
+        mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
+    }
+}
+
+#[test]
+fn slime_population_scaled_cap_java_integer_reference(){
+    let mut bytes=Vec::new();let mut n=0;
+    for limit in [0,1,5,10,15,20,70,255,65535]{
+        for count in 0..=289{
+            let value=scaled_cap(limit,count).unwrap();bytes.extend_from_slice(&value.to_le_bytes());n+=1;
+        }
+    }
+    let sha=crate::updater::sha256_hex(&bytes);
+    assert_eq!(n,2610);assert_eq!(scaled_cap(70,289),Some(70));assert_eq!(scaled_cap(70,169),Some(40));
+    assert_eq!(scaled_cap(70,4),Some(0));assert_eq!(scaled_cap(70,5),Some(1));assert_eq!(scaled_cap(70,290),None);
+    assert_eq!(sha,"9ec476d1d78d10375ca63c2380bb1d820847f273281a9055bf184decf44c4c84");
+    println!("SLIME_POPULATION_CAP_OK rows={n} sha={sha} formula=integer no_scheduler=1");
+}
+#[test]
+fn slime_population_real_world_group_receipts(){
+    use crate::{block::{AIR,STONE,WATER_FLOWING},chunk::Chunk,math::{IVec3,Vec3},mobs::MobKind};
+    let seed=73;
+    let(cx,cz)=(-20..0).flat_map(|z|(-20..0).map(move|x|(x,z))).find(|&(x,z)|slime_spawn::slime_chunk(seed,x,z)).unwrap();
+    let cp=ChunkPos::new(cx,cz);let mut w=World::new(seed);
+    let positions=[cp,cp.offset(1,0),cp.offset(0,1),cp.offset(-1,0),cp.offset(0,-1)];
+    for p in positions{w.insert_chunk(Chunk::new(p));}
+    let outside=cp.offset(8,8);w.insert_chunk(Chunk::new(outside));
+    // There are six resident chunks, but only five supplied as eligible.
+    // Duplicates do not increase cap and the extra resident chunk is excluded.
+    let eligible=Eligibility::checked(&w,cp,positions.into_iter().chain([cp])).unwrap();
+    assert_eq!(w.chunk_count(),6);assert_eq!(eligible.count(),5);assert!(!eligible.contains(outside));
+    assert!(Eligibility::checked(&w,cp,[cp.offset(7,7)]).is_none());
+    assert!(Eligibility::checked(&w,cp.offset(30,30),[cp]).is_none());
+    assert!(Population::new(eligible.clone(),70,0,1).is_none());
+    let at=IVec3::new(cx*16+4,100,cz*16+4);
+    let second=at+IVec3::new(6,0,0);
+    for p in [at,second]{
+        for dz in -1..=1{for dx in -1..=1{for y in -1..=2{
+            w.set_block_quiet(p+IVec3::new(dx,y,dz),if y==-1{STONE}else{AIR});
+        }}}
+    }
+    w.relight_chunk(cp);
+    let pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+    let mut i=SiteInput{at,player:pos+Vec3::new(-30.,0.,0.),spawn:pos+Vec3::new(0.,0.,30.),moon_phase:4,sky_darken:0,hostile_cap:70,size:1,mob_seed:83,surface_coin:0.99,moon_draw:0.99,light_draw:0,underground_draw:0};
+    let mut mobs=Vec::new();let mut budget=Population::new(eligible,70,0,0).unwrap();
+    assert_eq!(budget.cap(),1);assert!(budget.begin(outside,2).is_none());
+    {
+        let mut permit=budget.begin(cp,2).unwrap();
+        w.set_block_quiet(at,WATER_FLOWING);assert!(permit.try_spawn(&w,&mut mobs,i).is_none());assert!(mobs.is_empty());
+        w.set_block_quiet(at,AIR);assert_eq!(permit.try_spawn(&w,&mut mobs,i),Some(Route::UndergroundChunk));
+        assert!(permit.try_spawn(&w,&mut mobs,i).is_none());assert_eq!(mobs.len(),1);
+        i.at=second;i.mob_seed=84;
+        assert_eq!(permit.try_spawn(&w,&mut mobs,i),Some(Route::UndergroundChunk));
+        assert!(permit.try_spawn(&w,&mut mobs,i).is_none());
+    }
+    assert_eq!(mobs.len(),2);assert!(mobs.iter().all(|m|m.kind==MobKind::Slime&&m.slime_size()==Some(1)));
+    assert_eq!(budget.counts(),(2,2));assert!(budget.begin(cp,2).is_none());
+    assert_eq!(w.chunk_count(),6);
+    println!("SLIME_POPULATION_GROUP_OK resident=6 eligible=5 cap=1 group=2 received=2 rejected_water=1 rejected_collision=1 subsequent_group_refused=1 no_new_chunks=1 normal_disabled=1");
+}

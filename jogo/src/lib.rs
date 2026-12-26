@@ -387,3 +387,8 @@ pub mod vine_native;
 pub(crate) mod vine_worldgen;
 #[cfg(feature="qa-native-world-clock")]
 pub mod native_world_clock;
+
+#[cfg(feature="qa-slime-spawn-core")]
+pub mod slime_spawn;
+#[cfg(feature="qa-slime-population")]
+pub mod slime_population;
