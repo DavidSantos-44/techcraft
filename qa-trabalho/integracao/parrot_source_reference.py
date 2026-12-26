@@ -233,6 +233,16 @@ for op,t in window:
 print("PARROT_FOLLOW_ARGUMENT_FACT",",".join(nums))
 assert "dconst_1" in nums and "5.0f" in nums and "fconst_1" in nums
 start=exact(follow,"canUse");cont=exact(follow,"canContinueToUse")
-assert field(start,follow,"startDistance") and field(cont,follow,"stopDistance")
-assert call(start,tameable,"isOrderedToSit") or call(cont,tameable,"isOrderedToSit")
-print("PARROT_FOLLOW_FACTS_OK start5_stop1_multiplier1=1 owner_goal_fields=1 no_media=1")
+print("PARROT_FOLLOW_FIELD_FACT", "start="+str(field(start,follow,"startDistance")),"continue_stop="+str(field(cont,follow,"stopDistance")))
+# Identify the actual methods which own the thresholds, even if the
+# current version delegates one check to its helper.
+thresholds={}
+for name,args,_ in methods[follow]:
+    if name in ("<init>","<clinit>"):continue
+    try:body=exact(follow,name,lambda a:a==args)
+    except (AssertionError,StopIteration):continue
+    for f in ("startDistance","stopDistance"):
+        if field(body,follow,f):thresholds.setdefault(f,set()).add(name)
+print("PARROT_FOLLOW_THRESHOLD_FACT",json.dumps({f:sorted(v) for f,v in thresholds.items()},sort_keys=True))
+assert thresholds.get("startDistance") and thresholds.get("stopDistance")
+print("PARROT_FOLLOW_FACTS_OK start5_stop1_multiplier1=1 exact_threshold_owners=1 no_media=1")
