@@ -38,6 +38,34 @@ struct Surface {
  o.haze=vec2f(origin.w,z.w);
  return o;
 }
+@vertex fn body_packed(@location(0) p:vec3f,@location(2) mat_normal:u32,
+ @location(3) x:vec4f,@location(4) y:vec4f,@location(5) z:vec4f,
+ @location(6) origin:vec4f,@location(7) style:vec4f)->Surface {
+ var normals=array<vec3f,6>(vec3f(1.,0.,0.),vec3f(-1.,0.,0.),vec3f(0.,1.,0.),vec3f(0.,-1.,0.),vec3f(0.,0.,1.),vec3f(0.,0.,-1.));
+ let n=normals[min(mat_normal>>29u,5u)];
+ let mat=mat_normal&0x1fffffffu;
+ let basis=mat3x3f(x.xyz,y.xyz,z.xyz);
+ var q=p;
+ let kind=mat%16u;
+ let time=origin.w;
+ if kind==9u||kind==11u{
+ let tick=floor(time*9.);
+ q.x+=0.052*sin(29.*p.z+tick*7.1);q.y+=0.061*cos(21.*p.z+tick*4.7);
+ }
+ if kind==10u{q.z+=fract(time*0.67+p.x*7.+p.y*11.)*0.48;}
+ var world=origin.xyz+basis*q;
+ if (kind==3u||kind==4u)&&y.w==0.{world.x+=0.014*sin(time*2.+p.z*4.+x.w);}
+ var o:Surface;
+ o.clip=scene.camera*vec4f(world,1.);
+ o.clip.z-=min(1.,o.clip.w)*x.w*0.000001;
+ o.normal=normalize(basis*n);
+ o.local=p-n*0.002;
+ o.uv=select(select(p.xz,p.yz,abs(n.x)>0.5),p.xy,abs(n.z)>0.5)*2.4;
+ o.mat=mat;
+ o.effects=style;
+ o.haze=vec2f(origin.w,z.w);
+ return o;
+}
 fn dye(id:u32)->vec3f{
  let v=vec3f(f32(id>>16u),f32((id>>8u)&255u),f32(id&255u))/255.;
  return pow(v,vec3f(2.2));

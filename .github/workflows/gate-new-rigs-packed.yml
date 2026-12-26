@@ -1,0 +1,57 @@
+name: Exact paired packed Brasa and Trama
+on:
+  push:
+    branches: ['dot/qa-rig-brasa-trama-packed']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  WGPU_BACKEND: vulkan
+  FEATURES: 'render,visual-enderman-astra,qa-rig-brasa-trama-packed'
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: new-real-rigs-packed
+      - name: Actual prior approved shader vs alternate exact vertex input
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_PACKED_PAIR=1
+          for rig in brasa trama; do
+            export ASTRA_STAGE="$RUNNER_TEMP/$rig-stage"
+            cargo run --locked --features "$FEATURES" --example "astra_$rig" -- "$ASTRA_STAGE"
+            export ASTRA_PORTRAIT=1
+            poses="front side threequarters walk swell charge"
+            if [[ "$rig" == trama ]]; then poses="front side threequarters top wall cave"; fi
+            for pose in $poses; do
+              export ASTRA_RGBA="$RUNNER_TEMP/$rig-$pose.rgba"
+              cargo test --locked --features "$FEATURES" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$rig-$pose.log"
+              grep -q "PACKED_BODY_EXACT $rig portrait=1 captures=4" "$RUNNER_TEMP/$rig-$pose.log"
+              test "$(grep -c "PACKED_BODY_STORAGE $rig .*packed=true" "$RUNNER_TEMP/$rig-$pose.log")" -eq 3
+              test -s "$ASTRA_RGBA"
+            done
+            unset ASTRA_PORTRAIT
+            export ASTRA_RGBA="$RUNNER_TEMP/$rig-batch.rgba"
+            cargo test --locked --features "$FEATURES" --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$rig-batch.log"
+            test "$(grep -c "PACKED_BODY_EXACT $rig .*captures=12" "$RUNNER_TEMP/$rig-batch.log")" -eq 9
+            test "$(grep -c "PACKED_BODY_PAIR $rig " "$RUNNER_TEMP/$rig-batch.log")" -eq 108
+          done
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

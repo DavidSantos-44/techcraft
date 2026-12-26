@@ -21,6 +21,9 @@ impl Renderer {
         format: TextureFormat,
         scene: &BindGroupLayout,
     ) -> Self {
+        Self::new_with_packing(device,queue,format,scene,cfg!(feature="qa-rig-brasa-trama-packed"))
+    }
+    pub(in crate::render) fn new_with_packing(device:&Device,queue:&Queue,format:TextureFormat,scene:&BindGroupLayout,request_packed:bool)->Self{
         let tex = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
@@ -66,8 +69,14 @@ impl Renderer {
             bind_group_layouts: &[scene, &texture_layout],
             push_constant_ranges: &[],
         });
+        let meshes:[super::super::carving::Mesh;3]=std::array::from_fn(sculpt::build);
+        let packed=request_packed.then(||meshes.iter().map(|m|super::super::carving::pack_rig_vertices(&m.vertices)).collect::<Option<Vec<_>>>()).flatten();
+        let use_packed=packed.is_some();
+        #[cfg(test)]if let Some(p)=&packed{for(m,v)in meshes.iter().zip(p){super::super::carving::assert_packed_rig_exact(&m.vertices,v);}}
+        #[cfg(test)]assert_eq!(request_packed,use_packed,"packed representation unavailable");
+        let mut meshes=meshes.into_iter();
         let geometry = std::array::from_fn(|i| {
-            let mesh = sculpt::build(i);
+            let mesh=meshes.next().unwrap();
             let create = |contents: &[u8], usage| {
                 device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("Brasa mesh"),
@@ -75,8 +84,10 @@ impl Renderer {
                     usage,
                 })
             };
+            let vertices=if let Some(p)=&packed{create(bytemuck::cast_slice(&p[i]),BufferUsages::VERTEX)}else{create(bytemuck::cast_slice(&mesh.vertices),BufferUsages::VERTEX)};
+            #[cfg(test)]println!("PACKED_BODY_STORAGE brasa lod={i} vertices={} bytes={} packed={use_packed}",mesh.vertices.len(),mesh.vertices.len()*if use_packed{16}else{28});
             Geometry {
-                vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
+                vertices,
                 indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
                 spans: mesh.spans,
             }
@@ -85,10 +96,14 @@ impl Renderer {
             label: Some("Brasa"),
             source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
         });
+        let packed_attrs=vertex_attr_array![0=>Float32x3,2=>Uint32];
+        let wide_attrs=vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Uint32];
+        let vertex_layout=if use_packed{VertexBufferLayout{array_stride:16,step_mode:VertexStepMode::Vertex,attributes:&packed_attrs}}
+           else{VertexBufferLayout{array_stride:28,step_mode:VertexStepMode::Vertex,attributes:&wide_attrs}};
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Brasa instances"),layout:Some(layout),
- vertex:VertexState{module:&shader,entry_point:"body",compilation_options:Default::default(),buffers:&[
- VertexBufferLayout{array_stride:std::mem::size_of::<super::super::carving::Vertex>()as u64,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Uint32]},
+ vertex:VertexState{module:&shader,entry_point:if use_packed{"body_packed"}else{"body"},compilation_options:Default::default(),buffers:&[
+ vertex_layout,
  VertexBufferLayout{array_stride:std::mem::size_of::<Instance>()as u64,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4]}]},
  fragment:Some(FragmentState{module:&shader,entry_point:"skin",compilation_options:Default::default(),targets:&[Some(ColorTargetState{format,blend:None,write_mask:ColorWrites::ALL})]}),
  primitive:PrimitiveState{cull_mode:Some(Face::Back),..Default::default()},

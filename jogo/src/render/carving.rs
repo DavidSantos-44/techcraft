@@ -159,3 +159,28 @@ impl Mesh {
         }
     }
 }
+
+
+// Bit-exact optional representation for the two newest rigs. Axial
+// normals have only six valid values; positions and material retain
+// their original bits. This is not lower-detail geometry.
+#[repr(C)]
+#[derive(Clone,Copy,Pod,Zeroable)]
+pub(super) struct PackedVertex{pub pos:[f32;3],pub mat_normal:u32}
+const AXIAL:[[f32;3];6]=[[1.,0.,0.],[-1.,0.,0.],[0.,1.,0.],[0.,-1.,0.],[0.,0.,1.],[0.,0.,-1.]];
+pub(super) fn pack_rig_vertices(vertices:&[Vertex])->Option<Vec<PackedVertex>>{
+    vertices.iter().map(|v|{
+        let n=AXIAL.iter().position(|n|n.map(f32::to_bits)==v.normal.map(f32::to_bits))?;
+        if v.material>=1<<29{return None;}
+        Some(PackedVertex{pos:v.pos,mat_normal:v.material|((n as u32)<<29)})
+    }).collect()
+}
+#[cfg(test)]
+pub(super) fn assert_packed_rig_exact(vertices:&[Vertex],packed:&[PackedVertex]){
+    assert_eq!(vertices.len(),packed.len());
+    for(v,p)in vertices.iter().zip(packed){
+        assert_eq!(v.pos.map(f32::to_bits),p.pos.map(f32::to_bits));
+        assert_eq!(v.normal.map(f32::to_bits),AXIAL[(p.mat_normal>>29)as usize].map(f32::to_bits));
+        assert_eq!(v.material,p.mat_normal&0x1fff_ffff);
+    }
+}
