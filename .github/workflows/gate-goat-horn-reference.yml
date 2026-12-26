@@ -34,3 +34,4 @@ jobs:
           grep -q CREATURE_CADENCE_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q GOAT_HORN_TAG_OK "$RUNNER_TEMP/arm-precise.log"
           grep -q GOAT_HORN_SOURCE_OK "$RUNNER_TEMP/arm-precise.log"
+          grep -q GOAT_HORN_GEOMETRY_AUDIT_OK "$RUNNER_TEMP/arm-precise.log"

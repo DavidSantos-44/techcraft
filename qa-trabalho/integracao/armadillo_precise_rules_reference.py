@@ -339,3 +339,35 @@ if not tag_found:
             if any(op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(h)+r":\(",t) for h in tag_methods) for op,t in r):tag_found=True
 assert drop_found and tag_found,(drop_found,tag_found)
 print("GOAT_HORN_SOURCE_OK actual_ram_drop_call=1 exact_snapping_tag=1 audio=0")
+
+# Factual geometry of the actual helper, plus horn presence and
+# outcome. The audit prints semantic call names and numeric constants
+# only; it does not publish disassembly or source code.
+def facts_for(rs):
+    calls=set();nums=set();branches=set()
+    for op,t in rs:
+        if op.startswith(("iconst_","fconst_","dconst_")):nums.add(op)
+        elif op in ("bipush","sipush"):nums.add(t.strip())
+        elif op.startswith("ldc") and re.search(r"// (?:int|float|double|long) [-0-9.]+[dfl]?$",t.strip()):
+            nums.add(t.strip().split()[-1])
+        if op.startswith("if"):branches.add(op)
+        if op.startswith("invoke"):
+            ref=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+            if not ref:continue
+            target=ref.group(1);obf=ref.group(2)
+            cls=next((k for k,v in classes.items() if v.replace(".","/")==target),None) if target else None
+            if cls:
+                for (owner,n),variants in rows.items():
+                    if owner==cls and any(o==obf for _,o in variants):calls.add(cls.rsplit(".",1)[-1]+"."+n)
+            else:
+                for (owner,n),variants in rows.items():
+                    if owner in (goat,ram) and any(o==obf for _,o in variants):calls.add(owner.rsplit(".",1)[-1]+"."+n)
+    return ",".join(sorted(calls)),",".join(sorted(nums)),",".join(sorted(branches))
+helper_args=rows[(ram,"hasRammedHornBreakingBlock")][0][0]
+geometry=method(ram,"hasRammedHornBreakingBlock",helper_args,"boolean")
+c,n,b=facts_for(geometry)
+print("GOAT_RAM_GEOMETRY_FACT calls="+c+" numeric="+n+" branch_classes="+b)
+c,n,b=facts_for(drop)
+print("GOAT_HORN_OUTCOME_FACT calls="+c+" numeric="+n+" branch_classes="+b)
+assert len(geometry)>0 and len(drop)>0
+print("GOAT_HORN_GEOMETRY_AUDIT_OK audio=0")
