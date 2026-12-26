@@ -43,31 +43,35 @@ pub(crate) fn due_sweep(w:&World,s:&ChunkStreamer,player:Vec3,spawn:IVec3,tick:u
             // Selected conservative cluster bound; not a claim of the
             // complete shared engine's other species or path admission.
             if chunk_success>=4{break;}
-            let Some(unit)=rng.unit()else{break;};let mut attempts=(unit*4.).ceil()as usize;
-            let mut at=start;let mut chosen=None;let mut i=0usize;
-            while i<attempts&&chunk_success<4{
+            let Some(unit)=rng.unit()else{break;};let initial_attempts=(unit*4.).ceil()as usize;
+            let mut at=start;let mut picked=None;let mut i=0usize;
+            // Select once at the first eligible group position, then
+            // own exactly one permit for the rest of that group.
+            while i<initial_attempts{
                 let Some(next)=walk(at,&mut rng)else{break;};at=next;i+=1;
                 let dst=ChunkPos::from_world(at.x,at.z);
                 if !eligible.contains(dst)||!w.is_resident(at)||!origin.admits(at,|p|eligible.contains(p)){continue;}
-                let jungle=biome::biome_at(w.seed,at.x,at.z)==Biome::Jungle;
-                if chosen.is_none(){
-                    if !jungle{break;}
-                    let Some(pick)=rng.bounded(Habitat::Jungle.weight_interval().0)else{break;};
-                    receipt.weighted_groups=receipt.weighted_groups.saturating_add(1);
-                    match budget.begin(origin,pick,|n|rng.bounded(n)){
-                        Ok(group)=>{attempts=usize::from(group.left());chosen=Some(group);}
-                        Err(Refusal::OtherSpecies)=>{receipt.other=receipt.other.saturating_add(1);break;}
-                        Err(_)=>break,
+                if biome::biome_at(w.seed,at.x,at.z)!=Biome::Jungle{break;}
+                picked=rng.bounded(Habitat::Jungle.weight_interval().0);break;
+            }
+            let Some(pick)=picked else{continue;};
+            receipt.weighted_groups=receipt.weighted_groups.saturating_add(1);
+            let mut group=match budget.begin(origin,pick,|n|rng.bounded(n)){
+                Ok(group)=>group,
+                Err(Refusal::OtherSpecies)=>{receipt.other=receipt.other.saturating_add(1);continue;}
+                Err(_)=>continue,
+            };
+            let attempts=usize::from(group.left());
+            loop{
+                if biome::biome_at(w.seed,at.x,at.z)==Biome::Jungle{
+                    let id=(w.seed^tick.rotate_left(13)^(at.x as u64).rotate_left(17)^(at.z as u64).rotate_left(39)^(pack<<32)^i as u64)
+                        .wrapping_mul(0x9e3779b97f4a7c15)&!(1u64<<63)|1;
+                    if group.member(w,mobs,extra,at,id,|p|eligible.contains(ChunkPos::from_world(p.x,p.z))&&s.is_active(ChunkPos::from_world(p.x,p.z)),|n|rng.bounded(n)){
+                        chunk_success+=1;receipt.admitted=receipt.admitted.saturating_add(1);
                     }
                 }
-                if !jungle{continue;}
-                let group=chosen.as_mut().unwrap();
-                let id=(w.seed^tick.rotate_left(13)^(at.x as u64).rotate_left(17)^(at.z as u64).rotate_left(39)^(pack<<32)^i as u64)
-                    .wrapping_mul(0x9e3779b97f4a7c15)&!(1u64<<63)|1;
-                if group.member(w,mobs,extra,at,id,|p|eligible.contains(ChunkPos::from_world(p.x,p.z))&&s.is_active(ChunkPos::from_world(p.x,p.z)),|n|rng.bounded(n)){
-                    chunk_success+=1;receipt.admitted=receipt.admitted.saturating_add(1);
-                }
-                if group.left()==0{break;}
+                if group.left()==0||i>=attempts||chunk_success>=4{break;}
+                let Some(next)=walk(at,&mut rng)else{break;};at=next;i+=1;
             }
         }
     }
