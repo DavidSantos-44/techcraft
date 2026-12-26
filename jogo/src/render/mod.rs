@@ -2875,6 +2875,7 @@ struct App {
     #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:Option<goat_native_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-ocelot-app")] ocelot_session:Option<ocelot_app::Session>,
+    #[cfg(feature="qa-ocelot-breed-app")] ocelot_breed_session:Option<ocelot_breed_app::Session>,
     #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap<u64,crate::parrot_contract::flight::Flight>,
     #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:u64,
     #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:crate::parrot_shoulders::Shoulders,
@@ -3299,6 +3300,7 @@ impl App {
             #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_room:None,
             #[cfg(feature="qa-ocelot-app")] ocelot_session:None,
+            #[cfg(feature="qa-ocelot-breed-app")] ocelot_breed_session:None,
             #[cfg(feature="qa-parrot-native-app")] parrot_flights:HashMap::new(),
             #[cfg(feature="qa-parrot-native-app")] parrot_click_nonce:0,
             #[cfg(feature="qa-parrot-shoulder-app")] parrot_shoulders:Default::default(),
@@ -12485,6 +12487,8 @@ impl App {
         #[cfg(feature="qa-parrot-native-app")] let parrot_room=parrot_app::prepare_open(path)?;
         #[cfg(all(feature="qa-ocelot-profile",not(feature="qa-ocelot-app")))]
         if save::ocelot_profile_header(path){return Err("Jaguatirica QA fora da bancada assinada; arquivo mantido.".into());}
+        #[cfg(all(feature="qa-ocelot-breed-profile",not(feature="qa-ocelot-breed-app")))]
+        if save::ocelot_breed_profile_header(path){return Err("Ciclo de jaguatirica QA fora da bancada assinada; arquivo mantido.".into());}
         #[cfg(feature="qa-ocelot-app")] let ocelot_room=ocelot_app::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
@@ -12538,7 +12542,9 @@ impl App {
         {self.parrot_room=None;self.parrot_flights.clear();self.parrot_click_nonce=0;
             if parrot_room{self.bind_parrot_room(path)?;}}
         #[cfg(feature="qa-ocelot-app")]
-        {self.ocelot_session=None;if ocelot_room{self.bind_ocelot_room(path)?;}}
+        {self.ocelot_session=None;
+            #[cfg(feature="qa-ocelot-breed-app")] {self.ocelot_breed_session=None;}
+            if ocelot_room{self.bind_ocelot_room(path)?;}}
         Ok(())
     }
 
@@ -13121,6 +13127,8 @@ impl App {
                 if !crate::parrot_archive::restore(self.world.dimension,&mut self.mobs,&self.world.take_parrot_records()){return Err("Papagaio com identidade duplicada no save.".into());}
                 #[cfg(feature="qa-ocelot-app")]
                 if !crate::ocelot_record::restore(self.world.dimension,&mut self.mobs,&self.world.take_ocelot_records()){return Err("Jaguatirica com identidade duplicada no save.".into());}
+                #[cfg(feature="qa-ocelot-breed-app")]
+                if !crate::ocelot_lifecycle::restore(&mut self.mobs,&self.world.take_ocelot_lifecycles()){return Err("Ciclo de jaguatirica sem corpo correspondente.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -29068,6 +29076,8 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-ocelot-visual")] mod ocelot_visual_app;
 #[cfg(feature="qa-ocelot-app")] mod ocelot_app;
 #[cfg(feature="qa-ocelot-app")] pub use ocelot_app::{prepare_ocelot_stage,ocelot_open_proof};
+#[cfg(feature="qa-ocelot-breed-app")] mod ocelot_breed_app;
+#[cfg(feature="qa-ocelot-breed-app")] pub use ocelot_breed_app::{prepare_ocelot_breed_stage,ocelot_breed_open_proof};
 
 #[cfg(feature="qa-parrot-native-app")] mod parrot_app;
 #[cfg(feature="qa-parrot-native-app")] pub use parrot_app::{prepare_parrot_stage,parrot_open_proof};

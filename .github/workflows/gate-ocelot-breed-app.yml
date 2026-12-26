@@ -1,0 +1,53 @@
+name: Actual native Ocelot signed breeding app and cold lifecycle
+on:
+  push:
+    branches: ['dot/qa-ocelot-breed-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-ocelot-breed-app'
+jobs:
+  stage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native Ocelot lifecycle library tests
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib ocelot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/ocelot-app.log"
+          grep -q OCELOT_PROFILE_OK "$RUNNER_TEMP/ocelot-app.log"
+          grep -q OCB_PROFILE_OK "$RUNNER_TEMP/ocelot-app.log"
+          grep -q OCELOT_COURT_OK "$RUNNER_TEMP/ocelot-app.log"
+          grep -q OCELOT_BABY_DIMENSIONS_OK "$RUNNER_TEMP/ocelot-app.log"
+      - name: Real executable, actual ray click and save/reopen
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_ocelot_breed_stage
+          exe=target/debug/jogo-voxel-david; generator=target/debug/examples/qa_ocelot_breed_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; generator="$generator.exe"; fi
+          "$generator" "$RUNNER_TEMP/ocelot-stage" | tee "$RUNNER_TEMP/ocelot-gen.log"
+          grep -q OCELOT_BREED_STAGE_OK "$RUNNER_TEMP/ocelot-gen.log"
+          python ../qa-trabalho/integracao/ocelot_breed_stage_process.py "$exe" "$RUNNER_TEMP/ocelot-stage" | tee "$RUNNER_TEMP/ocelot-open.log"
+          grep -q OCELOT_BREED_APP_OK "$RUNNER_TEMP/ocelot-open.log"
+
