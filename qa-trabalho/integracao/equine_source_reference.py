@@ -367,3 +367,23 @@ for c in ["net.minecraft.world.entity.EntityAttachment","net.minecraft.world.ent
         rs=exact(c,n,args,alias)
         print("EQUINE_RIDER_OFFSET_FACT",c.rsplit(".",1)[-1],n,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("EQUINE_PRECISE_MOUNT_SOURCE_OK no_media=1")
+
+# Factual skeleton trap horse lifecycle/rider spawns, no assets.
+trap=[c for c in classes if c.endswith(".SkeletonTrapGoal")]
+assert len(trap)==1,trap
+trap=trap[0]
+sk=prefix+"SkeletonHorse"
+for c in [trap,sk]:
+    for n,args,alias in methods[c]:
+        if n not in ("canUse","tick","aiStep","setTrap","isTrap","createHorse","createSkeleton","finalizeSpawn","mobInteract","addAdditionalSaveData","readAdditionalSaveData"):continue
+        rs=exact(c,n,args,alias)
+        print("SKELETON_TRAP_METHOD_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+        if c==trap:
+            print("SKELETON_TRAP_CALL_FACT",n,json.dumps(calls_exact(rs,c),separators=(",",":")))
+level="net.minecraft.server.level.ServerLevel"
+for n,args,alias in methods[level]:
+    if n!="tickChunk":continue
+    rs=exact(level,n,args,alias)
+    f=members(rs,level)
+    print("SKELETON_TRAP_WEATHER_FACT",json.dumps({"fields":[x for x in f["fields"] if any(k in x.lower() for k in ("skeleton","lightning","trap","weather","mob","thunder"))],"constants":f["constants"],"calls":[x for x in f["calls"] if any(k in x.lower() for k in ("difficulty","trap","lightning","thunder","spawn","random","create","rule"))]},sort_keys=True,separators=(",",":")))
+print("SKELETON_TRAP_SOURCE_OK no_media=1")
