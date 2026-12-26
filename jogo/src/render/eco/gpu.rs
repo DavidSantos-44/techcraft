@@ -4,6 +4,7 @@ use wgpu::{util::DeviceExt, *};
 struct Geometry {
     vertices: Buffer,
     indices: Buffer,
+    index_format: IndexFormat,
     spans: Vec<std::ops::Range<u32>>,
 }
 pub(in crate::render) struct Renderer {
@@ -74,9 +75,10 @@ impl Renderer {
                     usage,
                 })
             };
+            let (indices,index_format)=super::super::carving::rig_index_buffer(device,&mesh.indices,"eco mesh");
             Geometry {
                 vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
-                indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                indices,index_format,
                 spans: mesh.spans,
             }
         });
@@ -124,7 +126,7 @@ impl Renderer {
         pass.set_bind_group(1, &self.atlas, &[]);
         pass.set_vertex_buffer(0, g.vertices.slice(..));
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+        pass.set_index_buffer(g.indices.slice(..), g.index_format);
         for (k, r) in g.spans.iter().enumerate() {
             let i = k as u32;
             pass.draw_indexed(r.clone(), 0, i..i + 1);

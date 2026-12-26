@@ -159,3 +159,21 @@ impl Mesh {
         }
     }
 }
+
+// The approved geometry, material, range order and topology do not change.
+// Narrow indices only if every actual index fits; large LODs stay u32.
+pub(super) fn rig_index_buffer(device:&wgpu::Device,indices:&[u32],label:&str)->(wgpu::Buffer,wgpu::IndexFormat){
+    use wgpu::{util::{BufferInitDescriptor,DeviceExt},BufferUsages,IndexFormat};
+    let enable=cfg!(feature="qa-rig-u16-index");
+    #[cfg(test)]
+    let enable=enable&&std::env::var_os("TECHCRAFT_RIG_U32_REFERENCE").is_none();
+    if enable&&indices.iter().all(|&i|i<=u16::MAX as u32){
+        let narrowed=indices.iter().map(|&i|i as u16).collect::<Vec<_>>();
+        let buffer=device.create_buffer_init(&BufferInitDescriptor{label:Some(label),contents:bytemuck::cast_slice(&narrowed),usage:BufferUsages::INDEX});
+        #[cfg(test)]println!("RIG_INDEX_STORAGE {label} indices={} bytes={} reference_bytes={} type=u16",indices.len(),narrowed.len()*2,indices.len()*4);
+        return (buffer,IndexFormat::Uint16);
+    }
+    let buffer=device.create_buffer_init(&BufferInitDescriptor{label:Some(label),contents:bytemuck::cast_slice(indices),usage:BufferUsages::INDEX});
+    #[cfg(test)]println!("RIG_INDEX_STORAGE {label} indices={} bytes={} reference_bytes={} type=u32",indices.len(),indices.len()*4,indices.len()*4);
+    (buffer,IndexFormat::Uint32)
+}
