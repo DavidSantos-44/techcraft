@@ -1,0 +1,155 @@
+//! Isolated Java 1.21.1 natural creature category facts and one actual
+//! resident Savanna site. The engine's simplified biome map does not
+//! represent Badlands, Savanna Plateau or Windswept Savanna separately.
+//! Do not equate them, renormalize missing donkey/horse/wolf entries or
+//! activate a production group scheduler here.
+use crate::{biome::{self,Biome},block::{self as b,BlockId,AIR,GRASS},
+    chunk::WORLD_HEIGHT,dimension::Dimension,math::{Aabb,IVec3,Vec3},
+    mobs::{Mob,MobKind},slime_spawn::NaturalDraws,world::World};
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SourceBiome{Savanna,SavannaPlateau,WindsweptSavanna,Badlands,WoodedBadlands,ErodedBadlands}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct SourceRow{pub total:u32,pub start:u32,pub end:u32,pub minimum:u8,pub maximum:u8}
+impl SourceBiome{
+    pub const fn row(self)->SourceRow{
+        match self{
+            Self::Savanna|Self::WindsweptSavanna=>SourceRow{total:52,start:42,end:52,minimum:2,maximum:3},
+            Self::SavannaPlateau=>SourceRow{total:68,start:42,end:52,minimum:2,maximum:3},
+            Self::Badlands|Self::ErodedBadlands=>SourceRow{total:6,start:0,end:6,minimum:1,maximum:2},
+            Self::WoodedBadlands=>SourceRow{total:8,start:0,end:6,minimum:1,maximum:2},
+        }
+    }
+    pub fn projected(kind:Biome)->Option<Self>{(kind==Biome::Savanna).then_some(Self::Savanna)}
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Choice{Other,Armadillo{requested:u8}}
+/// One exact weighted table draw. An armadillo draw then consumes one
+/// bounded group-size sample. Other species keep their original mass;
+/// this function never retries or silently chooses an implemented mob.
+pub fn choose(kind:SourceBiome,rng:&mut impl NaturalDraws)->Option<Choice>{
+    let row=kind.row();
+    let ticket=rng.bounded(row.total)?;
+    if ticket>=row.total{return None;}
+    if !(row.start..row.end).contains(&ticket){return Some(Choice::Other);}
+    let bound=u32::from(row.maximum-row.minimum)+1;
+    let draw=rng.bounded(bound)?;
+    if draw>=bound{return None;}
+    Some(Choice::Armadillo{requested:row.minimum+draw as u8})
+}
+/// Only four verified source-tag members currently available as these
+/// actual block IDs. Ordinary sand, dirt and blue terracotta are not
+/// substitutes for red sand or the other source-tag colours.
+pub fn mapped_floor(id:BlockId)->bool{
+    matches!(id,GRASS|crate::arqueologia::COARSE_DIRT|crate::arqueologia::TERRACOTTA|crate::estruturas_restantes::ORANGE_TERRACOTTA)
+}
+/// Source Animal brightness predicate queries raw brightness at sky
+/// darken=0. No dependence on display fog, day brightness or shader.
+pub fn bright_enough(sky:u8,block_light:u8)->bool{
+    sky<=15&&block_light<=15&&sky.max(block_light)>8
+}
+/// Verify a single candidate site against actual resident terrain. The
+/// caller owns category cap, shared spawn distance, crossing chunk
+/// eligibility and candidate offsets; no production group RNG claim.
+/// No chunk loading, edit, entity insertion, light recomputation or
+/// archive mutation occurs here. Conservative occupied cell refusal.
+pub fn candidate_at(world:&World,mobs:&[Mob],at:IVec3,mob_seed:u64)->Option<Mob>{
+    if world.dimension!=Dimension::Overworld||at.y<=0||at.y>=WORLD_HEIGHT
+        ||!world.is_resident(at)||SourceBiome::projected(biome::biome_at(world.seed,at.x,at.z))!=Some(SourceBiome::Savanna){
+        return None;
+    }
+    let floor=at+IVec3::new(0,-1,0);
+    if !world.is_resident(floor)||!mapped_floor(world.get_block(floor))||!b::is_full_cube(world.get_block(floor))||!world.is_solid(floor){return None;}
+    let(sky,block_light)=world.get_light(at);
+    if !bright_enough(sky,block_light){return None;}
+    let pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+    let mob=Mob::new(MobKind::Armadillo,pos,mob_seed);let bb=mob.aabb();
+    for y in bb.min.y.floor()as i32..bb.max.y.ceil()as i32{for z in bb.min.z.floor()as i32..bb.max.z.ceil()as i32{for x in bb.min.x.floor()as i32..bb.max.x.ceil()as i32{
+        let p=IVec3::new(x,y,z);
+        if !world.is_resident(p)||bb.intersects(Aabb::block(p))&&world.get_block(p)!=AIR{return None;}
+    }}}
+    if mobs.iter().any(|m|m.id==mob.id||m.health>0.&&bb.intersects(m.aabb())){return None;}
+    Some(mob)
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::chunk::ChunkPos;
+    struct Draws{samples:Vec<u32>,bounds:Vec<u32>}
+    impl NaturalDraws for Draws{
+        fn unit(&mut self)->Option<f32>{panic!("no float draw in weighted/count contract")}
+        fn bounded(&mut self,b:u32)->Option<u32>{self.bounds.push(b);if self.samples.is_empty(){None}else{Some(self.samples.remove(0))}}
+    }
+    #[test]
+    fn armadillo_natural_weighted_exact(){
+        let rows=[SourceBiome::Savanna,SourceBiome::SavannaPlateau,SourceBiome::WindsweptSavanna,
+            SourceBiome::Badlands,SourceBiome::WoodedBadlands,SourceBiome::ErodedBadlands];
+        let mut case_count=0;
+        for kind in rows{
+            let row=kind.row();let mut hits=0;
+            for ticket in 0..row.total{
+                for pack in 0..=1{
+                    let mut rng=Draws{samples:vec![ticket,pack],bounds:vec![]};
+                    let result=choose(kind,&mut rng).unwrap();
+                    if (row.start..row.end).contains(&ticket){
+                        hits+=1;assert_eq!(result,Choice::Armadillo{requested:row.minimum+pack as u8});
+                        assert_eq!(rng.bounds,vec![row.total,2]);assert!(rng.samples.is_empty());
+                    }else{assert_eq!(result,Choice::Other);assert_eq!(rng.bounds,vec![row.total]);assert_eq!(rng.samples,vec![pack]);}
+                    case_count+=1;
+                }
+            }
+            assert_eq!(hits,(row.end-row.start)*2);
+            let mut invalid=Draws{samples:vec![row.total],bounds:vec![]};assert!(choose(kind,&mut invalid).is_none());
+        }
+        assert_eq!(SourceBiome::projected(Biome::Savanna),Some(SourceBiome::Savanna));
+        for kind in [Biome::Desert,Biome::Plains,Biome::Forest,Biome::Jungle,Biome::Ocean]{
+            assert_eq!(SourceBiome::projected(kind),None);
+        }
+        println!("ARMADILLO_WEIGHTED_CONTRACT_OK cases={case_count} six_source_rows=1 no_renormalization=1 pack_range=1 only_savanna_mapped=1");
+    }
+    fn savanna_chunk(seed:u64)->ChunkPos{
+        for z in -64..=64{for x in -64..=64{
+            let cp=ChunkPos::new(x,z);let (bx,bz)=cp.origin();
+            if biome::biome_at(seed,bx+8,bz+8)==Biome::Savanna{return cp;}
+        }}panic!("no actual Savanna in bounded seed fixture")
+    }
+    #[test]
+    fn armadillo_natural_site_real_world_no_load(){
+        for s in 0..16{for b in 0..16{assert_eq!(bright_enough(s,b),s.max(b)>8);}}
+        assert!(!bright_enough(16,0));assert!(!bright_enough(0,16));
+        for id in [GRASS,crate::arqueologia::COARSE_DIRT,crate::arqueologia::TERRACOTTA,crate::estruturas_restantes::ORANGE_TERRACOTTA]{assert!(mapped_floor(id));}
+        for id in [b::DIRT,b::SAND,b::STONE,b::SNOW_LAYER,crate::estruturas_restantes::BLUE_TERRACOTTA]{assert!(!mapped_floor(id));}
+        let seed=73;let cp=savanna_chunk(seed);let (x,z)=cp.origin();let mut w=World::new(seed);
+        w.generate_area(cp,1);let chunks=w.chunk_count();
+        // At least one exact actual generated dry site, not a fake
+        // biome flag. Refuse if the generator cannot provide one.
+        let real=(x..x+16).flat_map(|xx|(z..z+16).map(move|zz|(xx,zz))).find_map(|(xx,zz)|{
+            let y=w.surface_height(xx,zz)+1;
+            let p=IVec3::new(xx,y,zz);
+            candidate_at(&w,&[],p,101).map(|m|(p,m))
+        }).expect("natural Savanna support/brightness missing");
+        assert_eq!(real.1.kind,MobKind::Armadillo);assert!(!real.1.armadillo_source_threat_selected());
+        assert!(candidate_at(&w,&[real.1],real.0,103).is_none());
+        assert_eq!(w.chunk_count(),chunks);
+        let at=IVec3::new(x+8,250,z+8);let floor=at+IVec3::new(0,-1,0);
+        for yy in 248..256{for zz in z+5..=z+11{for xx in x+5..=x+11{w.set_block_quiet(IVec3::new(xx,yy,zz),AIR);}}}
+        w.set_block_quiet(floor,GRASS);w.relight_area(cp);
+        assert!(candidate_at(&w,&[],at,105).is_some());
+        w.set_block_quiet(floor,b::DIRT);assert!(candidate_at(&w,&[],at,105).is_none());
+        w.set_block_quiet(floor,GRASS);w.set_block_quiet(at,b::WATER);assert!(candidate_at(&w,&[],at,105).is_none());
+        w.set_block_quiet(at,AIR);
+        // Fully cover and surround the cell: actual resident light
+        // becomes below admission while body volume stays clear.
+        for yy in 249..=251{for zz in z+7..=z+9{for xx in x+7..=x+9{
+            let p=IVec3::new(xx,yy,zz);
+            if p!=at&&p!=floor{w.set_block_quiet(p,b::STONE);}
+        }}}
+        w.relight_area(cp);let(s,l)=w.get_light(at);assert!(s.max(l)<=8);
+        assert!(candidate_at(&w,&[],at,105).is_none());
+        w.set_block_quiet(at+IVec3::new(0,1,0),b::GLOWSTONE);w.relight_area(cp);
+        assert!(bright_enough(w.get_light(at).0,w.get_light(at).1));
+        assert!(candidate_at(&w,&[],at,105).is_some());
+        let before=w.chunk_count();assert!(candidate_at(&w,&[],IVec3::new(x+4096,250,z),107).is_none());assert_eq!(before,w.chunk_count());
+        println!("ARMADILLO_NATURAL_SITE_OK actual_savanna=1 actual_generated_support=1 floor_tag=4 brightness_boundary=8 dark_refused=1 light_admit=1 fluid_refused=1 collision_refused=1 no_load=1 no_ordinary_scheduler=1");
+    }
+}
