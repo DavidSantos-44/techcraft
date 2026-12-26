@@ -70,6 +70,15 @@ impl Permit<'_>{
         let mob={let mut mob=mob;mob.positive_ordinary_spawn();mob};
         mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
     }
+    #[cfg(feature="qa-slime-weighted-admission")]
+    pub(crate) fn try_native(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput,
+      biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{
+        if self.left==0||!self.budget.eligible.contains(ChunkPos::from_world(input.at.x,input.at.z)){return None;}
+        let (route,mut mob)=slime_spawn::try_native_site(world,mobs,input,biome,effective,rng)?;
+        if mobs.iter().any(|m|m.id==mob.id){return None;}
+        let global=self.budget.global.checked_add(1)?;let local=self.budget.local.checked_add(1)?;
+        mob.positive_ordinary_spawn();mobs.push(mob);self.budget.global=global;self.budget.local=local;self.left-=1;Some(route)
+    }
 }
 
 #[test]

@@ -82,3 +82,91 @@ fn slime_census_app_actual_external_and_trial_carriers(){
     assert_eq!(a.ordinary_monster_counts(),Some(result));
     println!("SLIME_CENSUS_CARRIERS_APP_OK wither=1 warden=1 silverfish=1 trial_persistent=1 wrong_dim_refused=1 generic_refused=1 cached_excluded=1");
 }
+
+// The existing source-backed group permit is now reachable from the real
+// App. The eventual tick scheduler supplies candidate positions and RNG;
+// this stage does not yet silently enable spawning in normal worlds.
+#[cfg(feature="qa-slime-weighted-admission")]
+impl App{
+    pub(in crate::render) fn admit_weighted_slime_group(&mut self,catalog:&crate::slime_biome_catalog::Catalog,
+        sites:&[IVec3],rng:&mut impl crate::slime_spawn::NaturalDraws)->Option<usize>{
+        use crate::{slime_biome_projection::{self as proj,ProjectionChunk,Choice},slime_spawn::SiteInput};
+        if self.screen!=ShellScreen::Playing||self.settings.difficulty==crate::shell::Difficulty::Peaceful
+            ||sites.is_empty()||sites.len()>12{return None;}
+        let clock=self.native_clock?;
+        let occupation=self.world.engine_occupation.as_ref()?;
+        if !occupation.known()||occupation.sampled_ticks()!=clock.simulated_ticks(){return None;}
+        let eligible=pop::engine_eligible(&self.world,&self.streamer,self.player.pos)?;
+        let cp=ChunkPos::from_world(sites[0].x,sites[0].z);
+        if !eligible.contains(cp){return None;}
+        let counts=self.ordinary_monster_counts()?;
+        // The category limit is 70; Peaceful rejects above, rather
+        // than substituting the legacy difficulty's much smaller cap.
+        let mut population=pop::Population::new(eligible,70,counts.global,counts.local)?;
+        if counts.global>=population.cap()||counts.local>=70{return Some(0);}
+        let projection=ProjectionChunk::capture(&self.world,cp).ok()?;
+        // Nonmatching, missing, costed, unsupported or structure rows
+        // produce zero, not an alternative slime-biased draw.
+        let Choice::SlimeGroup{kind,count,..}=proj::choose_group(projection.at(&self.world,sites[0]),catalog,|n|rng.bounded(n).unwrap_or(n))else{return Some(0);};
+        let mut permit=population.begin(cp,count)?;
+        let rain=if matches!(self.weather.kind,crate::weather::WeatherKind::Rain|crate::weather::WeatherKind::Thunder){self.weather.intensity}else{0.};
+        let thunder=if self.weather.kind==crate::weather::WeatherKind::Thunder{rain}else{0.};
+        let sky_darken=crate::phantom_attempt::java_overworld_sky_darken(clock.day_ticks(),rain,thunder)?;
+        let inhabited=occupation.at(cp,&self.world,&self.streamer)?;
+        let effective=crate::phantom_attempt::java_regional_difficulty_at(self.settings.difficulty,clock.day_ticks(),Some(inhabited));
+        let mut committed=0;
+        // This cohort restricts a group to the same proven chunk/biome;
+        // no silent crossing to unknown structure/cost volumes.
+        for (ordinal,&at) in sites.iter().enumerate(){
+            if committed>=usize::from(count){break;}
+            if projection.at(&self.world,at)!=Ok(kind){continue;}
+            let k=self.world.seed^clock.simulated_ticks().rotate_left(13)^(at.x as i64 as u64).rotate_left(7)^(at.z as i64 as u64).rotate_left(37)^(ordinal as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            let mut seed=k.wrapping_mul(0xbf58476d1ce4e5b9);seed^=seed>>31;
+            let i=SiteInput{at,player:self.player.pos,spawn:self.spawn,moon_phase:clock.phase(),sky_darken,hostile_cap:70,size:1,mob_seed:seed,surface_coin:0.,moon_draw:0.,light_draw:0,underground_draw:0};
+            // Named legacy fields are not used: the native path consumes
+            // the actual ordered nature and size stream.
+            if permit.try_native(&self.world,&mut self.mobs,i,kind,effective,rng).is_some(){committed+=1;}
+        }
+        Some(committed)
+    }
+}
+
+#[cfg(all(test,feature="qa-slime-weighted-admission"))]
+#[test]
+fn slime_weighted_admission_real_app_group_no_bias(){
+    use crate::{slime_biome_projection::ProjectionChunk,slime_biome_catalog::Catalog,slime_spawn::{self,NaturalDraws},native_world_clock::Clock};
+    let seed=73;let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(seed);a.mobs.clear();
+    let (cp,kind,sites)=(-15..0).flat_map(|z|(-15..0).map(move|x|ChunkPos::new(x,z)))
+      .filter(|cp|slime_spawn::slime_chunk(seed,cp.x,cp.z))
+      .find_map(|cp|{
+        a.world.insert_generated_chunk(crate::generation::generate_chunk(seed,cp));
+        let pr=ProjectionChunk::capture(&a.world,cp).ok()?;
+        let (x,z)=cp.origin();let cells=[IVec3::new(x+4,100,z+5),IVec3::new(x+10,100,z+5)];
+        let kind=pr.at(&a.world,cells[0]).ok()?;
+        (pr.at(&a.world,cells[1])==Ok(kind)).then_some((cp,kind,cells))
+      }).expect("real projected slime chunk");
+    for p in sites{for dz in -2..=2{for dx in -2..=2{for dy in -1..=3{
+        a.world.set_block_quiet(p+IVec3::new(dx,dy,dz),if dy==-1{STONE}else{AIR});
+    }}}}
+    let target=Vec3::new(sites[0].x as f32+0.5,100.,sites[0].z as f32+0.5);
+    a.player=Player::new(target+Vec3::new(-35.,0.,0.));a.spawn=target+Vec3::new(0.,0.,35.);
+    a.screen=ShellScreen::Playing;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    let p=a.player.pos.block_pos();let center=ChunkPos::from_world(p.x,p.z);
+    a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,center,3);
+    let clock=Clock::fresh();a.native_clock=Some(clock);a.world.engine_occupation=Some(pop::EngineOccupation::new(clock).unwrap());
+    let json=br#"{"spawners":{"monster":[{"type":"minecraft:qa_other","weight":7,"minCount":1,"maxCount":1},{"type":"minecraft:slime","weight":3,"minCount":2,"maxCount":2}]},"spawn_costs":{}}"#;
+    let cat=Catalog::bake(br#"{"id":"1.21.1"}"#,[(format!("data/minecraft/worldgen/biome/{}.json",kind.local_key()),json.to_vec())]).unwrap();
+    struct Draw{first:u32,calls:Vec<u32>}
+    impl NaturalDraws for Draw{
+        fn unit(&mut self)->Option<f32>{self.calls.push(0);Some(0.99)}
+        fn bounded(&mut self,n:u32)->Option<u32>{self.calls.push(n);Some(if self.calls.len()==1{self.first}else{0})}
+    }
+    let mut other=Draw{first:0,calls:vec![]};assert_eq!(a.admit_weighted_slime_group(&cat,&sites,&mut other),Some(0));assert_eq!(other.calls,[10]);assert!(a.mobs.is_empty());
+    let mut success=Draw{first:7,calls:vec![]};
+    assert_eq!(a.admit_weighted_slime_group(&cat,&sites,&mut success),Some(2));assert_eq!(success.calls,[10,1,10,3,0,10,3,0]);
+    assert_eq!(a.mobs.len(),2);assert!(a.mobs.iter().all(|m|m.kind==MobKind::Slime&&m.slime_size()==Some(1)));
+    assert_eq!(a.ordinary_monster_counts(),Some(Counts{global:2,local:2}));
+    let before=a.mobs.len();assert_eq!(a.admit_weighted_slime_group(&cat,&sites,&mut Draw{first:7,calls:vec![]}),Some(0));assert_eq!(a.mobs.len(),before);
+    assert!(a.streamer.is_active(cp));
+    println!("SLIME_WEIGHTED_REAL_APP_OK actual_group=2 unsupported_no_reroll=1 actual_census=2 ordered_draws=8 no_duplicate=1");
+}

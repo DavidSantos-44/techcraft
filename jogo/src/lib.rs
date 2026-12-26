@@ -392,3 +392,5 @@ pub mod native_world_clock;
 pub mod slime_spawn;
 #[cfg(feature="qa-slime-population")]
 pub mod slime_population;
+#[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
+#[cfg(feature="qa-slime-biome-projection")] pub mod slime_biome_projection;

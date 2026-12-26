@@ -2005,7 +2005,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
 /// Região de caverna especial da coluna: 0 nenhuma, 1 lush,
 /// 2 dripstone. Ruído por coluna (a azaleia da superfície marca a
 /// lush embaixo, como no Java); as duas regiões não se sobrepõem.
-fn special_cave_region(seed: u64, wx: i32, wz: i32) -> u8 {
+pub(crate) fn special_cave_region(seed: u64, wx: i32, wz: i32) -> u8 {
     // fbm tem media ~0,47 e desvio ~0,09: limiares miram ~15% das
     // colunas em cada regiao, em manchas de ~70-90 blocos.
     let lush = fbm(seed ^ 0x1054_CAFE, wx as f32 / 64.0, wz as f32 / 64.0);

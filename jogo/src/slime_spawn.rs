@@ -115,7 +115,7 @@ pub fn try_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput)
 /// population bench can reuse this after its explicit group-admission check.
 #[cfg(feature="qa-slime-spawn-site")]
 pub(crate) fn try_site_geometry(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput)->Option<(Route,crate::mobs::Mob)>{
-    use crate::{block::{self,AIR},chunk::WORLD_HEIGHT,dimension::Dimension,math::{Aabb,IVec3,Vec3},mobs::{Mob,MobKind}};
+    use crate::{chunk::WORLD_HEIGHT,dimension::Dimension,math::Vec3};
     if world.dimension!=Dimension::Overworld||i.hostile_cap==0||i.sky_darken>15||i.at.y<=0||i.at.y>=WORLD_HEIGHT||!world.is_resident(i.at){return None;}
     for p in [i.player,i.spawn]{if !p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite(){return None;}}
     let pos=Vec3::new(i.at.x as f32+0.5,i.at.y as f32,i.at.z as f32+0.5);
@@ -126,11 +126,18 @@ pub(crate) fn try_site_geometry(world:&crate::world::World,mobs:&[crate::mobs::M
     let swamp=crate::biome::biome_at(world.seed,i.at.x,i.at.z)==crate::biome::Biome::Swamp;
     let context=Context{seed:world.seed,x:i.at.x,y_internal:i.at.y,z:i.at.z,swamp,moon_phase:i.moon_phase,raw_light,peaceful:false};
     let route=context.decide(i.surface_coin,i.moon_draw,i.light_draw,i.underground_draw)?;
-    let support=i.at+IVec3::new(0,-1,0);
-    if !world.is_resident(support)||!world.is_solid(support)||!block::is_full_cube(world.get_block(support)){return None;}
+    finish_geometry(world,mobs,i,pos,route)
+}
+#[cfg(feature="qa-slime-spawn-site")]
+fn support_valid(world:&crate::world::World,at:crate::math::IVec3)->bool{
+    let support=at+crate::math::IVec3::new(0,-1,0);
+    world.is_resident(support)&&world.is_solid(support)&&crate::block::is_full_cube(world.get_block(support))
+}
+#[cfg(feature="qa-slime-spawn-site")]
+fn finish_geometry(world:&crate::world::World,mobs:&[crate::mobs::Mob],i:SiteInput,pos:crate::math::Vec3,route:Route)->Option<(Route,crate::mobs::Mob)>{
+    use crate::{block::AIR,chunk::WORLD_HEIGHT,math::{Aabb,IVec3},mobs::{Mob,MobKind}};
+    if !support_valid(world,i.at){return None;}
     let mob=Mob::new_slime(MobKind::Slime,pos,i.mob_seed,i.size)?;let bb=mob.aabb();
-    // Air-only is conservative, no false collision claims for partially
-    // solid blocks. No terrain load; any unknown edge rejects the site.
     for y in bb.min.y.floor()as i32..bb.max.y.ceil()as i32{for z in bb.min.z.floor()as i32..bb.max.z.ceil()as i32{for x in bb.min.x.floor()as i32..bb.max.x.ceil()as i32{
         let p=IVec3::new(x,y,z);
         if y<0||y>=WORLD_HEIGHT||!world.is_resident(p){return None;}
@@ -139,6 +146,23 @@ pub(crate) fn try_site_geometry(world:&crate::world::World,mobs:&[crate::mobs::M
     if mobs.iter().any(|m|m.health>0.&&bb.intersects(m.aabb())){return None;}
     Some((route,mob))
 }
+#[cfg(feature="qa-slime-weighted-admission")]
+pub(crate) fn try_native_site(world:&crate::world::World,mobs:&[crate::mobs::Mob],mut i:SiteInput,
+    biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl NaturalDraws)->Option<(Route,crate::mobs::Mob)>{
+    use crate::{dimension::Dimension,math::Vec3,chunk::WORLD_HEIGHT,slime_biome_projection::Kind};
+    if world.dimension!=Dimension::Overworld||i.hostile_cap==0||i.sky_darken>15||i.at.y<=0||i.at.y>=WORLD_HEIGHT||!world.is_resident(i.at){return None;}
+    if !crate::vehicle::finite(i.player)||!crate::vehicle::finite(i.spawn){return None;}
+    let pos=Vec3::new(i.at.x as f32+0.5,i.at.y as f32,i.at.z as f32+0.5);
+    let p=pos-i.player;let s=pos-i.spawn;
+    if p.dot(p)<=24.*24.||p.dot(p)>128.*128.||s.dot(s)<=24.*24.{return None;}
+    let(sky,block)=world.get_light(i.at);
+    let ctx=Context{seed:world.seed,x:i.at.x,y_internal:i.at.y,z:i.at.z,swamp:biome==Kind::Swamp,
+        moon_phase:i.moon_phase,raw_light:block.max(sky.saturating_sub(i.sky_darken)),peaceful:false};
+    let route=natural_route(ctx,rng,|_|support_valid(world,i.at))?;
+    i.size=natural_size(effective,rng)?;
+    finish_geometry(world,mobs,i,pos,route)
+}
+
 #[cfg(all(test,feature="qa-slime-spawn-site"))]
 #[test]
 fn slime_spawn_site_real_terrain_collision_cap_and_residency(){
