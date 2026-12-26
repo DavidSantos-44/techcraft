@@ -164,7 +164,14 @@ impl App {
             yaw: self.player.yaw,
             jump: steer && self.keys.contains(&KeyCode::Space),
         };
-        match self.horses.tick(&self.world,action,dt) {
+        #[cfg(feature="visual-cavalo-astra")]
+        let before=self.horses.ridden();
+        let event=self.horses.tick(&self.world,action,dt);
+        #[cfg(feature="visual-cavalo-astra")]
+        if !matches!(event,RidingEvent::None) {
+            self.alazao.get_mut().rear(before,self.start.elapsed().as_secs_f32());
+        }
+        match event {
             RidingEvent::Bucked(pos) => { self.leave_horse(pos); return true; }
             RidingEvent::Tamed => {
                 self.observe_qa_advancement(crate::advancement::Event::TamedAnimal);
@@ -191,7 +198,21 @@ impl App {
         self.fall_peak_y = pos.y;
     }
 
-    pub(super) fn horse_vertices(&self,out:&mut Vec<GpuVertex>) {
+    pub(super) fn horse_vertices(&self,out:&mut Vec<GpuVertex>,_time:f32,_view:Option<&Frustum>) {
+        #[cfg(feature="visual-cavalo-astra")]
+        if self.gfx.is_some(){
+            let mut frame=self.alazao.borrow_mut();
+            let gallery=cfg!(feature="qa-alazao-foal-gallery")&&self.base_seed==7
+                &&self.world.dimension==Dimension::Overworld
+                &&self.current_world.as_ref().is_some_and(|w|w.slug=="astra-cavalos");
+            for (i,h) in self.horses.records().iter().enumerate(){
+                let d=(self.player.pos-h.pos).length();
+                if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
+                if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
+                frame.add(i,h,d,_time,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)),gallery);
+            }
+            return;
+        }
         for horse in self.horses.records() {
             if horse.health == 0. { continue; }
             let delta = horse.pos-self.player.pos;

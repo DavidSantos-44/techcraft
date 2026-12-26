@@ -214,6 +214,7 @@ mod ocaso;
 #[cfg(feature="visual-golem-astra")]mod forja;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
+#[cfg(feature="visual-cavalo-astra")]mod alazao;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -876,6 +877,7 @@ struct Gfx {
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
     #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
+    #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1770,6 +1772,7 @@ impl Gfx {
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1843,6 +1846,7 @@ impl Gfx {
             #[cfg(feature="visual-golem-astra")]forja,
             #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-aranha-astra")]trama,
+            #[cfg(feature="visual-cavalo-astra")]alazao,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2142,6 +2146,7 @@ impl Gfx {
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
         #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
+        #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2202,6 +2207,7 @@ impl Gfx {
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2389,6 +2395,7 @@ impl Gfx {
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2886,6 +2893,7 @@ struct App {
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
     #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
+    #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3280,6 +3288,7 @@ impl App {
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
             #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
+            #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -10796,6 +10805,7 @@ impl App {
         #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
         #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
         #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+        #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12625,6 +12635,7 @@ impl App {
                 #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
                 #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
                 #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+                #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -15876,6 +15887,7 @@ impl App {
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
             #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
             #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15922,6 +15934,10 @@ impl App {
             frame.clear();
             frame.deaths(self.player.eye(),time);
         }
+        #[cfg(feature="visual-cavalo-astra")]{
+            let mut frame=self.alazao.borrow_mut();
+            frame.clear();
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15953,7 +15969,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
-        self.horse_vertices(&mut out);
+        self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
@@ -18909,6 +18925,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
                             #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
