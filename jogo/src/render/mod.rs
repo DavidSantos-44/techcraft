@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod carving;
+mod ocaso;
+#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -853,6 +857,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    ocaso:ocaso::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1727,6 +1732,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1791,6 +1797,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            ocaso,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2079,6 +2086,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        specter:&ocaso::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2131,6 +2139,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2307,6 +2316,9 @@ impl Gfx {
                 }
             }
 
+            self.ocaso.draw(&mut pass,&self.bind_group);
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2766,6 +2778,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3149,6 +3162,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            ocaso:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -4102,6 +4116,7 @@ impl App {
     fn on_wither_death(&mut self, death_pos: Vec3) {
         self.audio.play(Sound::Boss, 1.0);
         self.audio.play(Sound::Explosion, 0.7);
+        self.ocaso.get_mut().die(self.wither,self.start.elapsed().as_secs_f32());
         self.wither = None;
         let star = ItemStack::new(&self.items, ITEM_NETHER_STAR, 1);
         self.drops.push(DroppedItem::new(star, death_pos, Vec3::new(0.0, 2.0, 0.0)));
@@ -4204,6 +4219,7 @@ impl App {
             self.redstone.notify(cell);
             self.fluids.notify(cell);
         }
+        *self.ocaso.get_mut()=Default::default();
         self.wither = Some(WitherBoss::new(spawn));
         self.audio.play(Sound::Boss, 1.0);
         println!("O chefe wither despertou! Afaste-se: ele carrega invencivel e explode ao terminar.");
@@ -10594,6 +10610,7 @@ impl App {
         std::mem::swap(&mut self.village, &mut inactive.village);
         std::mem::swap(&mut self.endgame, &mut inactive.endgame);
         std::mem::swap(&mut self.structures, &mut inactive.structures);
+        *self.ocaso.get_mut()=Default::default();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12370,6 +12387,7 @@ impl App {
                 self.village = loaded.village_state;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
+                *self.ocaso.get_mut()=Default::default();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -12598,6 +12616,17 @@ impl App {
                         crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
                     };
+                    // The bow step already shortened the segment at its first obstacle.
+                    if !matches!(event,ArrowEvent::Expired) {
+                        if let Some(boss)=self.wither.as_mut(){
+                            let path=projectile.pos-inicio_flecha;
+                            if path.length()>0. && ray_hit_aabb(boss.aabb(),inicio_flecha,path.normalized(),path.length()).is_some(){
+                                let hit=boss.pos;
+                                if boss.hurt(projectile.damage,true){self.on_wither_death(hit);}
+                                continue;
+                            }
+                        }
+                    }
                     #[cfg(feature="qa-cidade-ancestral")]
                     if self.flecha_guardiao(inicio_flecha,projectile.pos,projectile.damage) { continue; }
                     #[cfg(feature="qa-cidade-ancestral")]
@@ -14034,7 +14063,11 @@ impl App {
                 }
             }
             let target = pick_target(boss.pos, &candidates);
-            let outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            let mut outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            self.ocaso.get_mut().ground(&self.world,&boss);
+            if self.ocaso.get_mut().step(&boss,target,&candidates,dt,outcome.projectile.as_mut()){
+                self.audio.play(Sound::Boss,1.0);
+            }
             let boss_pos = boss.pos;
             self.wither = Some(boss);
             if let Some(radius) = outcome.initial_blast_radius {
@@ -15584,6 +15617,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15610,6 +15644,7 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        self.ocaso.borrow_mut().clear();
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15831,6 +15866,7 @@ impl App {
             } else if projectile.kind == ProjectileKind::GhastFireball {
                 0.30
             } else if projectile.kind == ProjectileKind::WitherSkull {
+                ocaso::trail(&mut out,projectile);
                 0.28
             } else {
                 0.16
@@ -15921,7 +15957,9 @@ impl App {
         #[cfg(feature="qa-aldeia")] self.desenhar_aldeia(&mut out);
         // Chefe wither e feixes dos faróis ativos (visíveis de longe
         // dentro dos chunks carregados; feixe fino até o teto do mundo).
-        if let Some(boss) = &self.wither {
+        if self.gfx.is_some(){
+            self.ocaso_frame(time,&mut out);
+        }else if let Some(boss) = &self.wither {
             self.wither_vertices(&mut out, boss, time);
         }
         // Teto de feixes desenhados: os 16 faróis mais próximos.
@@ -18526,6 +18564,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            &self.ocaso.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
