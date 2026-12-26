@@ -230,3 +230,20 @@ with zipfile.ZipFile(inner) as z:
     leaves=json.loads(z.read("data/minecraft/tags/block/leaves.json"))
     print("OCELOT_LEAVES_TAG_FACT",json.dumps(leaves["values"]))
 print("OCELOT_SPAWN_PLACEMENT_SOURCE_OK no_media=1")
+
+# Generic Animal breeding and AgeableMob lifecycle used by Ocelot; factual
+# methods, fields, NBT keys, time constants and branches only.
+animal="net.minecraft.world.entity.animal.Animal";ageable="net.minecraft.world.entity.AgeableMob";breed="net.minecraft.world.entity.ai.goal.BreedGoal"
+for c,names in [(animal,["mobInteract","setInLove","canFallInLove","canMate","spawnChildFromBreeding","finalizeSpawnChildFromBreeding","resetLove","aiStep","addAdditionalSaveData","readAdditionalSaveData"]),(ageable,["ageUp","getAge","setAge","aiStep","addAdditionalSaveData","readAdditionalSaveData"]),(breed,["canUse","canContinueToUse","tick","breed","stop"]),(ocelot,["getBreedOffspring"])]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in names:continue
+        rs=exact(c,n,args,alias);fact=member_fact(rs,c);nums=set();branches=[]
+        for i,(op,v) in enumerate(rs):
+            if op in ("bipush","sipush"):nums.add(v.strip())
+            if op.startswith("ldc"):
+                x=re.search(r"// (?:float|double|int|long) (-?[0-9.]+[dfl]?)$",v.strip())
+                if x:nums.add(x.group(1))
+            if op.startswith("if"):branches.append(op)
+        keep=lambda x:any(t in x.lower() for t in ["love","age","baby","breed","food","useplayer","distance","particle","offspring","cooldown","create","addfresh","xp","award","experience","trust"])
+        print("OCELOT_BREED_SOURCE_FACT",c.rsplit(".",1)[-1],n,"numbers="+",".join(sorted(nums)),"branches="+",".join(branches),json.dumps({k:([x for x in v if keep(x)] if k!="keys" else v) for k,v in fact.items()},sort_keys=True))
+print("OCELOT_BREED_SOURCE_OK no_media=1")
