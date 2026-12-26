@@ -1,0 +1,49 @@
+name: Actual signed water bank terminal and native App flow
+on:
+  push:
+    branches: ['dot/qa-creeper-water-bank-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general61-stage,qa-creeper-water-bank-app'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual terminal, frame flow, cold save and old stage
+        run: |
+          cargo test --locked --features "$FEATURES" --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/water-bank-core.log"
+          grep -q CREEPER_WATER_BANK_OK "$RUNNER_TEMP/water-bank-core.log"
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general61_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general61_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          python ../qa-trabalho/integracao/creeper_water_bank_process.py "$exe" | tee "$RUNNER_TEMP/water-bank-app.log"
+          grep -q CREEPER_WATER_BANK_APP_OK "$RUNNER_TEMP/water-bank-app.log"
+          "$ex" "$RUNNER_TEMP/g61-regression" | tee "$RUNNER_TEMP/g61-stage.log"
+          grep -q GENERAL61_STAGE_OK "$RUNNER_TEMP/g61-stage.log"
+          python ../qa-trabalho/integracao/general61_stage_process.py "$exe" "$RUNNER_TEMP/g61-regression" | tee "$RUNNER_TEMP/g61-open.log"
+          grep -q GENERAL61_OPEN_OK "$RUNNER_TEMP/g61-open.log"
