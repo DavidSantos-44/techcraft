@@ -647,6 +647,7 @@ print("TRAP_COOLDOWN_SUN_SOURCE_OK no_media=1")
 for c in [entity,living,sk]:
     for n,args,alias in methods.get(c,[]):
         if n not in ("addAdditionalSaveData","readAdditionalSaveData","saveWithoutId","load"):continue
+        if c==entity and n in ("addAdditionalSaveData","readAdditionalSaveData"):continue # abstract Entity declarations, no body
         rs=exact(c,n,args,alias);f=members(rs,c)
         timer_ops=[o for o,t in rs if o in ("getfield","putfield") and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(inv_alias)+r":",t)]
         last_ops=[o for o,t in rs if o in ("getfield","putfield") and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(last_alias)+r":",t)]
