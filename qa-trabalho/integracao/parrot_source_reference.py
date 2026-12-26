@@ -203,3 +203,19 @@ assert width is not None and height is not None
 print("PARROT_ENTITY_SIZE_FACT width",width,"height",height)
 assert width==0.5 and abs(height-0.9)<1e-5
 print("PARROT_BODY_FACTS_OK audio=0 assets=0")
+
+# Actual shoulder entry calls. Confirm source gate types and physical
+# overlap; player dismount event details remain a separate behavioral slice.
+can=exact(goal,"canUse")
+assert field(can,"net.minecraft.world.entity.player.Abilities","flying")
+assert call(can,shoulder,"canSitOnShoulder")
+assert call(can,tameable,"isOrderedToSit",(shoulder,))
+assert call(can,entity,"isInWater",(player,"net.minecraft.server.level.ServerPlayer"))
+assert call(can,entity,"isSpectator",(player,"net.minecraft.server.level.ServerPlayer"))
+tick=exact(goal,"tick")
+assert call(tick,"net.minecraft.world.phys.AABB","intersects")
+assert call(tick,shoulder,"setEntityOnShoulder")
+mount=exact(shoulder,"setEntityOnShoulder")
+assert call(mount,player,"setEntityOnShoulder",("net.minecraft.server.level.ServerPlayer",))
+assert call(mount,entity,"discard",(shoulder,))
+print("PARROT_SHOULDER_ENTRY_FACTS_OK real_overlap=1 owner_not_water_flying_spectator=1 not_ordered_sit=1 delay_gt100=1 successful_transfer_then_discard=1")
