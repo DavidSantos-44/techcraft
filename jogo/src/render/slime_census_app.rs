@@ -169,5 +169,21 @@ fn slime_weighted_admission_real_app_group_no_bias(){
     assert_eq!(a.ordinary_monster_counts(),Some(Counts{global:2,local:2}));
     let before=a.mobs.len();assert_eq!(a.admit_weighted_slime_group(&cat,&sites,&mut Draw{first:7,calls:vec![]}),Some(0));assert_eq!(a.mobs.len(),before);
     assert!(a.streamer.is_active(cp));
+    #[cfg(feature="qa-slime-origin-native")]
+    {
+        // Save actual admitted App bodies. Historical V100 cannot
+        // prove provenance; SOP1 must bind the exact resident bodies.
+        a.world.native_clock=a.native_clock;
+        assert!(a.world.set_qa_slimes(&a.mobs));
+        let bytes=crate::save::world_to_bytes(&a.world);
+        let mut loaded=crate::save::game_from_bytes(&bytes).unwrap();
+        let mut restored=Vec::new();
+        assert!(crate::slime::restore(&mut restored,&loaded.world.take_slime_records()));
+        a.world=loaded.world;a.mobs=restored;
+        a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,center,3);
+        assert_eq!(a.ordinary_monster_counts(),Some(Counts{global:2,local:2}));
+        assert!(a.mobs.iter().all(Mob::slime_origin_known));
+        println!("SLIME_ORIGIN_REAL_APP_OK spawned=2 cold_census=2 exact_source=1");
+    }
     println!("SLIME_WEIGHTED_REAL_APP_OK actual_group=2 unsupported_no_reroll=1 actual_census=2 ordered_draws=8 no_duplicate=1");
 }

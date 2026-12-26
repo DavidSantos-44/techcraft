@@ -14345,7 +14345,7 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = morte.slime.and_then(|(size,rng)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                let ghost = morte.slime.and_then(|(size,rng,ordinary)|Mob::dead_slime(morte.kind,morte.pos,morte.id,size,rng,ordinary)).or_else(|| (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
                     mob.restore_sheared(morte.sheared);

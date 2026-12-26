@@ -153,6 +153,7 @@ qa-slime-biome-catalog = ["qa-slime-population"]
 qa-slime-biome-projection = ["qa-slime-biome-catalog","qa-cidade-ancestral"]
 qa-slime-structure-catalog = ["qa-slime-biome-projection","qa-camaras"]
 qa-slime-weighted-admission = ["qa-slime-census-carriers","qa-slime-structure-catalog"]
+qa-slime-origin-native = ["qa-slime-weighted-admission"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

@@ -88,18 +88,21 @@ pub(crate) const VERSION:u32=100;
 pub(crate) struct Record{
     pub id:u64,pub rng:u64,pub kind:MobKind,pub state:State,pub effects:EffectSet,
     pub floats:[f32;16],
+    #[cfg(feature="qa-slime-origin-native")] pub ordinary:bool,
 }
 pub(crate) fn snapshot(mobs:&[Mob])->Vec<Record>{mobs.iter().filter_map(|m|m.slime_record()).collect()}
 pub(crate) fn valid(records:&[Record])->bool{
     if records.len()>256{return false;}
     let mut ids=std::collections::HashSet::new();
-    records.iter().all(|r|r.id!=0&&r.rng!=0&&ids.insert(r.id)&&r.kind.is_slime()&&valid_size(r.state.size)
+    records.iter().all(|r|{
+        #[cfg(feature="qa-slime-origin-native")] if r.ordinary&&r.kind!=MobKind::Slime{return false;}
+        r.id!=0&&r.rng!=0&&ids.insert(r.id)&&r.kind.is_slime()&&valid_size(r.state.size)
         &&r.state.clock.is_finite()&&(0. ..0.05).contains(&r.state.clock)
         &&r.state.squash.is_finite()&&(-0.5..=1.).contains(&r.state.squash)
         &&r.state.jump_left<=if r.kind==MobKind::MagmaCube{116}else{29}
         &&r.floats.into_iter().all(f32::is_finite)&&r.floats[0].abs()<=30_000_010.&&r.floats[2].abs()<=30_000_010.
         &&r.floats[1].abs()<=1_000_000.&&r.floats[7]>0.&&r.floats[7]<=max_health(r.state.size)
-        &&r.floats[8..14].iter().all(|&v|v>=0.)&&r.effects.iter().all(|e|!e.kind.is_instant()&&e.remaining.is_finite()&&e.remaining>0.&&e.tick_accum.is_finite()&&e.tick_accum>=0.))
+        &&r.floats[8..14].iter().all(|&v|v>=0.)&&r.effects.iter().all(|e|!e.kind.is_instant()&&e.remaining.is_finite()&&e.remaining>0.&&e.tick_accum.is_finite()&&e.tick_accum>=0.)})
 }
 pub(crate) fn restore(mobs:&mut Vec<Mob>,records:&[Record])->bool{
     if !valid(records)||records.iter().any(|r|mobs.iter().any(|m|m.id==r.id)){return false;}
@@ -141,7 +144,7 @@ impl<'a> Reader<'a>{
                 effects.restore(k,amp,dur,phase);
             }
             if !effects.restore_java_periodic_mask(mask){return Err(SaveError::CorruptChunk);}
-            rows.push(Record{id,rng,kind,state,effects,floats});
+            rows.push(Record{id,rng,kind,state,effects,floats,#[cfg(feature="qa-slime-origin-native")] ordinary:false});
         }
         if !valid(&rows){return Err(SaveError::CorruptChunk);}Ok(rows)
     }
