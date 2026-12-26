@@ -65,7 +65,11 @@ impl CampfireView {
         self.phase = self.phase.wrapping_add(1);
         for pos in self.nearby(eye).filter(|&p| {
             let dp = Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5) - eye;
-            dp.dot(dp) <= 22.0*22.0 && world.get_block(p)==crate::block::CAMPFIRE_LIT
+            #[cfg(feature="qa-hay-interactions")]
+            let range=if crate::hay_native::signal_support(world,p){48.}else{22.};
+            #[cfg(not(feature="qa-hay-interactions"))]
+            let range=22.;
+            dp.dot(dp) <= range*range && world.get_block(p)==crate::block::CAMPFIRE_LIT
         }).take(3) {
             let n = self.phase.wrapping_mul(0x9e3779b9)
                 ^ (pos.x as u32).wrapping_mul(0x85ebca6b)
@@ -79,6 +83,21 @@ impl CampfireView {
                 age: 0.0, life: 3.15,
                 size: 0.11+j(4)*0.035,
                 gravity: -0.04, drag: 0.22,
+            };
+            #[cfg(feature="qa-hay-interactions")]
+            let puff={
+                let mut puff=puff;
+                // Mojang's stated open-air columns: ordinary ~10 blocks,
+                // hay signal 24. The engine particle carrier is calibrated
+                // to those heights, not a clone of client particle physics.
+                let height=if crate::hay_native::signal_support(world,pos){24.}else{10.};
+                let clearance=crate::raycast::raycast_collision(world,puff.pos,Vec3::new(0.,1.,0.),height)
+                    .map_or(height,|hit|hit.distance);
+                if clearance<0.7{continue;}
+                puff.vel=Vec3::new(0.,1.6+j(20)*0.16,0.);
+                puff.life=(clearance-0.10)/puff.vel.y;
+                puff.gravity=0.;puff.drag=0.;
+                puff
             };
             particles.spawn_particle(puff);
         }
@@ -234,4 +253,39 @@ mod tests {
         assert!(vertices.is_empty());
         println!("CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0");
     }
+}
+
+#[cfg(all(test,feature="qa-hay-interactions"))]
+#[test]
+fn hay_native_smoke_live_emitter_and_particle_pool(){
+    use crate::{block::{STONE,AIR,CAMPFIRE_LIT,CAMPFIRE_UNLIT},hay_native as h};
+    let mut world=World::new(7);let pos=IVec3::new(8,160,8);let below=pos+IVec3::new(0,-1,0);
+    for y in 160..=187{world.set_block_quiet(IVec3::new(8,y,8),AIR);}
+    world.set_block_quiet(pos,CAMPFIRE_LIT);world.set_block_quiet(below,STONE);
+    let mut view=CampfireView::default();view.refresh(&world,pos);
+    let emit=|v:&mut CampfireView,w:&World,eye:Vec3|{
+        let mut ps=crate::anim::ParticleSystem::new(2,1);
+        for _ in 0..4{v.emit_smoke(w,eye,0.1,&mut ps);}ps
+    };
+    let eye=Vec3::new(8.5,161.,9.5);
+    let measure=|mut ps:crate::anim::ParticleSystem|{
+        assert_eq!(ps.len(),1);let origin=ps.particles()[0].pos.y;let mut height=0_f32;
+        for _ in 0..200{ps.update(0.1);for p in ps.particles(){height=height.max(p.pos.y-origin);}}
+        assert!(ps.is_empty());height
+    };
+    let ordinary=measure(emit(&mut view,&world,eye));assert!((9.6..=10.).contains(&ordinary),"{ordinary}");
+    for a in 0..3{
+        world.set_block_quiet(below,h::block(a));view.smoke_clock=0.;
+        let signal=measure(emit(&mut view,&world,eye));assert!((23.6..=24.).contains(&signal),"{signal}");
+    }
+    // Support is read at emission time, not cached or persisted.
+    world.set_block_quiet(below,STONE);view.smoke_clock=0.;
+    assert!((9.6..=10.).contains(&measure(emit(&mut view,&world,eye))));
+    world.set_block_quiet(below,h::block(1));view.smoke_clock=0.;
+    world.set_block_quiet(pos+IVec3::new(0,1,0),STONE);
+    assert!(emit(&mut view,&world,eye).is_empty());
+    world.set_block_quiet(pos+IVec3::new(0,1,0),AIR);view.smoke_clock=0.;
+    world.set_block_quiet(pos,CAMPFIRE_UNLIT);
+    assert!(emit(&mut view,&world,eye).is_empty());
+    println!("HAY_NATIVE_SIGNAL_OK ordinary={ordinary} signal=24 support_change=1 obstruction=1 unlit=1 actual_particles=1");
 }

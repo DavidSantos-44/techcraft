@@ -26,6 +26,8 @@ pub const CHANCES:&[(ItemId,f32)]=&[
     (ITEM_NETHER_WART,0.65),(crate::dye_palette::COCOA_BEANS_ITEM,0.65),
     (ITEM_BREAD,0.85),(ITEM_BAKED_POTATO,0.85),(ITEM_COOKIE,0.85),(ITEM_CRIMSON_LEAVES,0.85),
     (ITEM_CAKE,1.0),(ITEM_PUMPKIN_PIE,1.0),
+    // NeoForge 1.21.1 generated vanilla data-map: hay_block 0.85f.
+    #[cfg(feature="qa-hay-interactions")] (crate::hay_native::ITEM,0.85),
     // Explicit additional G31 identities from the 1.21.1 generated data map.
     (crate::betula::ITEM_LEAVES,0.3),(crate::betula::ITEM_SAPLING,0.3),
     (ITEM_MOSS_CARPET,0.3),(ITEM_HANGING_ROOTS,0.3),(ITEM_AZALEA_LEAVES,0.3),
@@ -254,11 +256,11 @@ mod tests{
                 assert_eq!(s.attempt(id,||threshold),Attempt::Accepted{raised:false});assert_eq!(s.level(),1);boundaries+=1;
             }
         }
-        assert_eq!(counts,[21,4,18,7,2]);
+        assert_eq!(counts,[21,4,18,7+usize::from(cfg!(feature="qa-hay-interactions")),2]);
         for id in [ITEM_STONE,ITEM_POISONOUS_POTATO,ITEM_DEAD_BUSH,ITEM_RAW_PORK,ITEM_COD,ITEM_BONE_MEAL,ITEM_TALL_GRASS]{
             let mut s=State::default();assert_eq!(s.attempt(id,||panic!("rejected item drew RNG")),Attempt::Refused);assert_eq!(s.level(),0);
         }
-        println!("COMPOSTER_CORE_RATES_OK items={} groups=21/4/18/7/2 first_no_rng=52 boundaries={boundaries} refused=7",CHANCES.len());
+        println!("COMPOSTER_CORE_RATES_OK items={} groups=21/4/18/{}/2 first_no_rng={} boundaries={boundaries} refused=7",CHANCES.len(),counts[3],CHANCES.len());
     }
     #[test]
     fn composter_java_twenty_ticks_semantic_only(){

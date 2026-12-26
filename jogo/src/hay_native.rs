@@ -20,6 +20,11 @@ pub fn grain_uv(id:BlockId,face_axis:usize,p:[f32;3])->Option<[f32;2]>{
     Some([p[3-axis-face_axis],-p[axis]])
 }
 /// Raw landing multiplier; apply before rounding and before armor/effects.
+#[cfg(feature="qa-hay-interactions")]
+pub(crate) fn signal_support(world:&crate::world::World,pos:crate::math::IVec3)->bool{
+    let below=pos+crate::math::IVec3::new(0,-1,0);
+    world.is_resident(below)&&axis(world.get_block(below)).is_some()
+}
 pub fn fall_damage(distance_after_jump_boost:f32)->f32{
     ((distance_after_jump_boost-3.)*0.2).ceil().max(0.)
 }
@@ -84,4 +89,23 @@ fn hay_native_mesh_separate_axis_caps(){
     }
     assert_eq!(fall_damage(3.),0.);assert_eq!(fall_damage(8.),1.);assert_eq!(fall_damage(8.01),2.);
     println!("HAY_NATIVE_MESH_OK axes=3 quads=18 caps=6 raw_fall=3");
+}
+
+#[cfg(all(test,feature="qa-hay-interactions"))]
+#[test]
+fn hay_native_compost_and_banjo_live_registry(){
+    use crate::{composter::{Attempt,PlayerUse},math::IVec3,world::World,item::{ItemRegistry,ItemStack},block::{COMPOSTER,AIR},note_block::{self,Instrument}};
+    let mut world=World::new(7);let pos=IVec3::new(8,170,8);
+    world.set_block_quiet(pos,COMPOSTER);let reg=ItemRegistry::new();
+    assert_eq!(crate::composter::chance(ITEM),Some(0.85_f32));
+    for a in 0..3{assert_eq!(note_block::selected(block(a),AIR),Some(Instrument::Banjo));}
+    let mut stack=Some(ItemStack::new(&reg,ITEM,3));
+    assert!(matches!(world.common_composter_use(pos,&mut stack,&reg,false,||panic!("first drew RNG")),PlayerUse::Success{debit:true,raised:Some(true),..}));
+    assert_eq!(world.common_composter_state(pos).unwrap().level(),1);assert_eq!(stack.unwrap().count,2);
+    let bound=f64::from(0.85_f32);
+    assert!(matches!(world.common_composter_use(pos,&mut stack,&reg,false,||bound),PlayerUse::Success{debit:true,raised:Some(false),..}));
+    assert_eq!(world.common_composter_state(pos).unwrap().level(),1);assert_eq!(stack.unwrap().count,1);
+    assert_eq!(world.common_composter_hopper_in(pos,IVec3::new(0,1,0),&mut stack,&reg,||f64::from_bits(bound.to_bits()-1)),Attempt::Accepted{raised:true});
+    assert_eq!(world.common_composter_state(pos).unwrap().level(),2);assert!(stack.is_none());
+    println!("HAY_NATIVE_INTERACTIONS_OK first_no_rng=1 exact_threshold_fail=1 hopper_below_threshold=1 debit=3 banjo_axes=3");
 }
