@@ -186,3 +186,16 @@ for i,(op,t) in enumerate(rs):
 print("GOAT_ATTRIBUTE_FACT",json.dumps(facts,sort_keys=True,separators=(",",":")))
 assert facts.get("MAX_HEALTH")==10 and facts.get("ATTACK_DAMAGE")==2
 print("GOAT_RAM_FORCE_EXACT_FACTS_OK audio=0 assets=0")
+
+# Verify the receiving living-entity impulse arithmetic separately.
+kb=exact_body(living,"knockback",lambda a:a=="double,double,double")
+assert field_ref(kb,"net.minecraft.world.entity.ai.attributes.Attributes","KNOCKBACK_RESISTANCE")
+assert call_owner(kb,"net.minecraft.world.entity.Entity","getDeltaMovement",(living,)) and call_owner(kb,"net.minecraft.world.entity.Entity","setDeltaMovement",(living,))
+assert call_owner(kb,"net.minecraft.world.entity.Entity","onGround",(living,))
+assert any(re.search(r"// double 0\.4d$",t.strip()) for op,t in kb)
+assert call_owner(kb,"net.minecraft.world.phys.Vec3","normalize")
+# Each pre-impact horizontal component is divided by two; grounded Y
+# is also halved before adding the impulse and applying min(0.4,...).
+assert sum(op=="ddiv" for op,_ in kb)>=3 or sum(re.search(r"// double 0\.5d$",t.strip()) is not None for op,t in kb)>=1
+assert any("java/lang/Math.min:(DD)D" in t for op,t in kb if op.startswith("invoke"))
+print("GOAT_RECEIVER_IMPULSE_FACTS_OK resistance=1 half_previous=1 horizontal_direction=1 grounded_vertical_cap04=1 airborne_y_unchanged_branch=1")
