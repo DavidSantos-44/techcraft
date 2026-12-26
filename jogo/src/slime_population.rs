@@ -126,3 +126,124 @@ fn slime_population_real_world_group_receipts(){
     assert_eq!(w.chunk_count(),6);
     println!("SLIME_POPULATION_GROUP_OK resident=6 eligible=5 cap=1 group=2 received=2 rejected_water=1 rejected_collision=1 subsequent_group_refused=1 no_new_chunks=1 normal_disabled=1");
 }
+
+/// Actual engine-active witness, not every chunk retained in World's
+/// cache, not the render frustum, not a requested/in-flight worker chunk.
+/// TechCraft has no distinct Java simulation-distance ticket manager yet.
+pub fn engine_eligible(world:&World,streamer:&crate::streaming::ChunkStreamer,player:crate::math::Vec3)->Option<Eligibility>{
+    if !crate::vehicle::finite(player){return None;}
+    let p=player.block_pos();let center=ChunkPos::from_world(p.x,p.z);
+    Eligibility::checked(world,center,(-8..=8).flat_map(|z|(-8..=8).map(move|x|center.offset(x,z))).filter(|&p|streamer.is_active(p)))
+}
+
+/// Typed persistence evidence instead of treating all retained mobs as
+/// Java isPersistenceRequired. The real native sources must supply it.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Persistence{No,Yes,Unknown}
+/// Categories in known Java 1.21.1 overlap only. Creaking is not part of
+/// that version; refuse claiming a census for it rather than misclassify.
+fn monster_kind(kind:crate::mobs::MobKind)->Option<bool>{
+    use crate::mobs::MobKind::*;
+    match kind{
+        Zombie|PigZombie|Enderman|Blaze|Spider|Ghast|WitherSkeleton|Skeleton|Creeper|Witch|Slime|MagmaCube|Husk|CaveSpider|Stray|
+        Piglin|PiglinBrute|Hoglin|Zoglin|Guardian|ElderGuardian|Pillager|Evoker|Vindicator|Vex|Drowned|ZombieVillager|Bogged|Ravager=>Some(true),
+        Pig|Sheep|Villager|Golem|Rabbit|Cow|Chicken|Squid|GlowSquid|MooshroomRed|MooshroomBrown|Wolf|Armadillo|Strider|Cat|
+        Camel|Sniffer|Allay|Axolotl|Goat|Turtle|Dolphin|Fox|PolarBear|Panda=>Some(false),
+        Creaking=>None,
+        #[cfg(feature="qa-bat-native")] Bat=>Some(false),
+        #[cfg(feature="qa-endermite-native")] Endermite=>Some(true),
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Counts{pub global:u32,pub local:u32}
+/// A census of the actual Mob carrier plus a separately authenticated
+/// snapshot of other entity carriers is needed for a full cap. This
+/// function measures just the Mob carrier, and explicitly excludes
+/// cached/non-active bodies. The external monster owners (phantom,
+/// shulker, silverfish, trial and bosses) are not implicitly zero.
+pub fn engine_mob_counts(world:&World,streamer:&crate::streaming::ChunkStreamer,eligible:&Eligibility,mobs:&[Mob],
+    mut evidence:impl FnMut(&Mob)->Persistence)->Option<Counts>{
+    let mut result=Counts{global:0,local:0};let mut seen=std::collections::HashSet::with_capacity(mobs.len());
+    for m in mobs{
+        if !m.health.is_finite()||!crate::vehicle::finite(m.pos)||!seen.insert(m.id){return None;}
+        if m.health<=0.{continue;}
+        let p=m.pos.block_pos();let chunk=ChunkPos::from_world(p.x,p.z);
+        if !streamer.is_active(chunk){continue;}
+        if world.chunk(chunk).is_none(){return None;}
+        if !monster_kind(m.kind)?{continue;}
+        match evidence(m){Persistence::Yes=>continue,Persistence::Unknown=>return None,Persistence::No=>{}}
+        result.global=result.global.checked_add(1)?;
+        if eligible.contains(chunk){result.local=result.local.checked_add(1)?;}
+    }
+    Some(result)
+}
+
+/// Ordinary complete-history candidate. Uses the existing Java occupation
+/// arithmetic with real engine-active chunks; the ledger is not yet saved
+/// or connected to new-world initialization. Cannot be initialized over
+/// an older world's elapsed clock and claim zeros for its prior history.
+#[derive(Clone,Default)]
+pub struct EngineOccupation{
+    sampled_ticks:u64,
+    body:crate::phantom_attempt::JavaChunkOccupation,
+}
+impl EngineOccupation{
+    pub fn new(clock:crate::native_world_clock::Clock)->Option<Self>{
+        (clock.simulated_ticks()==0).then(Self::default)
+    }
+    pub fn completed(&mut self,world:&World,streamer:&crate::streaming::ChunkStreamer,player:crate::math::Vec3,
+        clock:crate::native_world_clock::Clock)->bool{
+        let Some(delta)=clock.simulated_ticks().checked_sub(self.sampled_ticks)else{return false;};
+        // Never backfill omitted frames. Existing global clock contributes
+        // at most two completed game ticks per frame.
+        if delta>2{return false;}
+        let Some(eligible)=engine_eligible(world,streamer,player)else{return false;};
+        let center=eligible.center;
+        for z in -8..=8{for x in -8..=8{let p=center.offset(x,z);
+            if eligible.contains(p){self.body.record(delta,p,true,true,[[f64::from(player.x),f64::from(player.z)]]);}
+        }}
+        self.sampled_ticks=clock.simulated_ticks();true
+    }
+    pub fn at(&self,p:ChunkPos,world:&World,streamer:&crate::streaming::ChunkStreamer)->Option<u64>{
+        self.body.at(p,streamer.is_active(p)&&world.chunk(p).is_some())
+    }
+    pub fn records(&self)->Vec<(ChunkPos,u64)>{self.body.records()}
+}
+
+#[test]
+fn slime_population_engine_active_census_and_occupation(){
+    use crate::{chunk::Chunk,math::Vec3,mobs::MobKind,streaming::{ChunkStreamer,StreamConfig},native_world_clock::Clock};
+    let mut world=World::new(199);let mut streamer=ChunkStreamer::new(StreamConfig::default());
+    let center=ChunkPos::new(0,0);
+    for z in -1..=1{for x in -1..=1{world.insert_chunk(Chunk::new(ChunkPos::new(x,z)));}}
+    let cached=ChunkPos::new(2,0);world.insert_chunk(Chunk::new(cached));
+    let distant=ChunkPos::new(8,0);world.insert_chunk(Chunk::new(distant));
+    let beyond=ChunkPos::new(9,0);world.insert_chunk(Chunk::new(beyond));
+    streamer.prime(&mut world,center,1);streamer.prime(&mut world,distant,0);streamer.prime(&mut world,beyond,0);
+    assert_eq!(world.chunk_count(),12);assert_eq!(streamer.active_count(),11);
+    let p=Vec3::new(8.,80.,8.);let eligible=engine_eligible(&world,&streamer,p).unwrap();
+    assert_eq!(eligible.count(),10);assert!(!eligible.contains(cached));assert!(!eligible.contains(beyond));
+    let pos=|c:ChunkPos|Vec3::new(c.x as f32*16.+8.,80.,c.z as f32*16.+8.);
+    let mut mobs=vec![Mob::new(MobKind::Enderman,p,1),Mob::new(MobKind::PigZombie,pos(distant),3),
+      Mob::new(MobKind::Spider,pos(beyond),5),Mob::new(MobKind::Zombie,pos(cached),7),
+      Mob::new(MobKind::Golem,p,9),Mob::new(MobKind::Creeper,p,11),Mob::new(MobKind::Slime,p,13)];
+    mobs[6].health=0.;
+    let evidence=|m:&Mob|if m.id==11{Persistence::Yes}else{Persistence::No};
+    assert_eq!(engine_mob_counts(&world,&streamer,&eligible,&mobs,evidence),Some(Counts{global:3,local:2}));
+    assert!(engine_mob_counts(&world,&streamer,&eligible,&mobs,|_|Persistence::Unknown).is_none());
+    let copy=mobs[0];mobs.push(copy);
+    assert!(engine_mob_counts(&world,&streamer,&eligible,&mobs,evidence).is_none());mobs.pop();
+    let mut clock=Clock::fresh();let mut t=EngineOccupation::new(clock).unwrap();
+    clock.advance_completed_frame(0.02).unwrap();assert!(t.completed(&world,&streamer,p,clock));assert!(t.records().is_empty());
+    clock.advance_completed_frame(0.03).unwrap();assert!(t.completed(&world,&streamer,p,clock));
+    assert_eq!(t.records().len(),9);assert_eq!(t.at(center,&world,&streamer),Some(1));assert_eq!(t.at(distant,&world,&streamer),Some(0));
+    assert_eq!(t.at(cached,&world,&streamer),None);
+    assert!(EngineOccupation::new(clock).is_none());
+    clock.advance_completed_frame(0.05).unwrap();clock.set_daylight(false);assert!(t.completed(&world,&streamer,p,clock));
+    assert_eq!(t.at(center,&world,&streamer),Some(2));
+    let records=t.records();
+    for _ in 0..3{clock.advance_completed_frame(0.05).unwrap();}
+    assert!(!t.completed(&world,&streamer,p,clock));assert_eq!(t.records(),records);
+    assert_eq!(world.chunk_count(),12);
+    println!("SLIME_ENGINE_CENSUS_OK resident=12 active=11 eligible=10 global=3 local=2 neutral_monster=2 persistent_excluded=1 cached_excluded=1 unknown_refused=1 occupation=9 edge_strict=1 gap_refused=1 no_load=1 no_scheduler=1");
+}

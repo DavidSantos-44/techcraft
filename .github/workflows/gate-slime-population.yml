@@ -1,7 +1,7 @@
 name: Natural slime population eligibility and actual group receipt
 on:
   push:
-    branches: ['dot/qa-slime-population', 'dot/qa-slime-size-and-draws']
+    branches: ['dot/qa-slime-population', 'dot/qa-slime-size-and-draws', 'dot/qa-slime-engine-census']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,4 +51,5 @@ jobs:
           cargo test --locked --features "$FEATURES" --lib slime_population -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/slime-pop.log"
           grep -q SLIME_POPULATION_CAP_OK "$RUNNER_TEMP/slime-pop.log"
           grep -q SLIME_POPULATION_GROUP_OK "$RUNNER_TEMP/slime-pop.log"
+          grep -q SLIME_ENGINE_CENSUS_OK "$RUNNER_TEMP/slime-pop.log"
           cargo check --locked --features main-consolidada --bin jogo-voxel-david
