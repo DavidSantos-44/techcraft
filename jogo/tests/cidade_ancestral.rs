@@ -264,8 +264,8 @@ fn tesouro_e_atlas() {
     assert_eq!(ITENS.map(|i| i.0), [3100, 3101, 3102, 3103, 3104, 3105]);
     let offset=jogo_voxel::texture::ATLAS_PROFILE_OFFSET;
     assert_eq!((tile(0), tile(7)), ((1251+offset) as u16, (1258+offset) as u16));
-    // Atlas cresceu depois do merge (raposa/urso/panda/fauna/cerco/condutor): 1300.
-    assert_eq!(jogo_voxel::texture::atlas_layers(), (1300+offset) as u32+jogo_voxel::texture::SPECIES_LOG_END_LAYERS as u32+jogo_voxel::texture::qa_atlas_extra());
+    // A base 1300 preserva a faixa antiga; conte também a camada madura de chorus do End normal.
+    assert_eq!(jogo_voxel::texture::atlas_layers(), (1300+offset) as u32+jogo_voxel::texture::SPECIES_LOG_END_LAYERS as u32+jogo_voxel::texture::qa_atlas_extra()+jogo_voxel::texture::END_CHORUS_EXTRA);
     // Passo velado sobrevive ao pack do save sem ligar o Toque
     // Suave nem tocar nos bits 24..32 (enfeite/Camaras QA).
     use jogo_voxel::enchant::{EnchantSet, Enchantment};
