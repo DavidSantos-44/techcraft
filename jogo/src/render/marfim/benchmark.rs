@@ -110,7 +110,7 @@ fn marfim_offscreen() {
             u.light_mvp = u.mvp;
             u.camera_pos = [eye.x, eye.y, eye.z, 160.];
             queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-            let mut reference=None;
+            let mut reference: Option<Vec<u8>>=None;
             let mut timings=[Vec::new(),Vec::new()];
             for run in if portrait { if packed_compare {0..2}else{1..2} } else if packed_compare {0..14} else {0..8} {
                 let new = run % 2 == 1;
