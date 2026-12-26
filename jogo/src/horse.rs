@@ -112,6 +112,8 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
 #[derive(Default)]
 pub struct HorseFleet {
     rows: Vec<HorseRecord>,
+    #[cfg(feature="qa-equine-cargo-app")] equine_stage:bool,
+    #[cfg(feature="qa-equine-cargo-fleet")] equine_variants:std::collections::BTreeMap<HorseId,crate::equine_cargo::Variant>,
     ridden: Option<HorseId>,
     timer: f32,
     jump_charge: f32,
@@ -206,10 +208,12 @@ impl HorseFleet {
             .map(|h| seat(h.pos))
     }
     pub fn restore(&mut self, rows: &[HorseRecord]) -> bool {
+        #[cfg(feature="qa-equine-cargo-fleet")] if !self.equine_variants.is_empty(){return false;}
         if !validate_records(rows) {
             return false;
         }
         self.rows = rows.to_vec();
+        #[cfg(feature="qa-equine-cargo-app")] {self.equine_stage=false;}
         #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
         #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
@@ -221,6 +225,7 @@ impl HorseFleet {
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn restore_native(&mut self,archive:Option<crate::horse_breeding::Archive>)->bool{
         if archive.as_ref().is_some_and(|s|!s.valid(&self.rows)){return false;}
+        #[cfg(feature="qa-equine-cargo-fleet")] if self.equine_variants.iter().any(|(id,_)|self.rows.iter().any(|b|b.id==*id&&b.health>0.)&&!archive.as_ref().is_some_and(|s|s.records.iter().any(|r|r.id==*id))){return false;}
         self.native_life=archive;
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
         #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
@@ -298,6 +303,7 @@ impl HorseFleet {
     }
 
     pub fn equip_armor(&mut self, id: HorseId, armor: HorseArmor) -> bool {
+        #[cfg(feature="qa-equine-cargo-fleet")] if self.equine_variants.contains_key(&id){return false;}
         if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|h| h.id == id && h.health > 0. && h.tamed && h.armor.is_none()) else {
@@ -316,6 +322,7 @@ impl HorseFleet {
         cursor: &mut Option<ItemStack>,
         items: &ItemRegistry,
     ) -> bool {
+        #[cfg(feature="qa-equine-cargo-fleet")] if slot==HorseEquipmentSlot::Armor&&self.equine_variants.contains_key(&id){return false;}
         if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|horse| horse.id == id && horse.tamed && horse.health > 0.)
@@ -359,6 +366,7 @@ impl HorseFleet {
     }
     /// Chamar só ao carregar um chunk, não a cada quadro.
     pub fn spawn_chunk(&mut self, world: &World, chunk: ChunkPos) -> usize {
+        #[cfg(feature="qa-equine-cargo-app")] if self.equine_stage{return 0;}
         #[cfg(feature="qa-horse-spawn-native")]
         if self.native_spawn_enabled{return self.spawn_chunk_native(world,chunk);}
         if world.dimension != Dimension::Overworld {
@@ -399,6 +407,8 @@ impl HorseFleet {
         Some((if r.life.age<0{0.5}else{1.},r.phenotype.color,r.phenotype.markings))
     }
     pub(crate) fn body_for(&self,h:&HorseRecord)->crate::math::Aabb{
+        #[cfg(feature="qa-equine-cargo-controls")]
+        if let Some(v)=self.equine_variants.get(&h.id){let scale=if self.juvenile_native(h.id){0.5}else{1.};return vehicle::body(h.pos,v.species().width()*0.5*scale,v.species().height()*scale);}
         #[cfg(feature="qa-horse-body-native")]
         if let Some((scale,_,_))=self.native_visual(h.id){
             // EntityType.HORSE dimensions: 1.396484375f × 1.6f;
@@ -443,7 +453,7 @@ impl HorseFleet {
     /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
     pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {
         self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed&&!self.juvenile_native(h.id)
-            &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>h.armor.is_none()})
+            &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>{let ok=h.armor.is_none();#[cfg(feature="qa-equine-cargo-controls")] let ok=ok&&!self.equine_variants.contains_key(&h.id);ok}})
             &&self.body_for(h).intersects(area))
     }
     /// Retorna true uma vez: chamador só então consome a sela.
@@ -579,5 +589,171 @@ impl HorseFleet {
         self.phase = (self.phase + planar * 3.4).rem_euclid(std::f32::consts::TAU);
         self.stride = (planar / (speed * dt)).clamp(0., 1.);
         RidingEvent::None
+    }
+}
+
+#[cfg(feature="qa-equine-cargo-fleet")]
+impl HorseFleet{
+    /// Selected scope only; species belongs to an existing native body and life
+    /// record. Legacy IDs cannot guess age/species or claim a second body.
+    pub(crate) fn bind_equine(&mut self,id:HorseId,species:crate::equine_cargo::Species)->Result<(),crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::{Rejected,Variant};
+        if self.equine_variants.contains_key(&id)||self.native_record(id).is_none(){return Err(Rejected::WrongBody);}
+        let b=self.rows.iter().find(|r|r.id==id).ok_or(Rejected::WrongBody)?;
+        let v=Variant::bind(b,species)?;self.equine_variants.insert(id,v);Ok(())
+    }
+    pub(crate) fn equine(&self,id:HorseId)->Option<&crate::equine_cargo::Variant>{self.equine_variants.get(&id)}
+    pub(crate) fn attach_equine_chest(&mut self,id:HorseId,held:&mut Option<ItemStack>,creative:bool,r:&ItemRegistry)->Result<(),crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.attach(b,adult,held,creative,r)
+    }
+    pub(crate) fn click_equine_cargo(&mut self,id:HorseId,index:usize,cursor:&mut Option<ItemStack>,right:bool,r:&ItemRegistry)->Result<(),crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.click(b,adult,index,cursor,right,r)
+    }
+    pub(crate) fn collect_equine_dead_cargo(&mut self,id:HorseId,r:&ItemRegistry)->Result<Vec<ItemStack>,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.collect_dead_cargo(b,r)
+    }
+}
+#[cfg(all(test,feature="qa-equine-cargo-fleet"))]
+#[test]
+fn equine_fleet_selected_existing_native_body_cargo_death_and_legacy(){
+    use crate::{equine_cargo::{Rejected,Species},horse_breeding::{Archive,Attributes,Life,Phenotype,Record}};
+    let row=|id|HorseRecord{id,pos:Vec3::new(id as f32,70.,0.),yaw:0.,temper:100,tamed:true,saddled:false,health:15.,armor:None};
+    let rows=[row(1),row(2),row(3),row(4)];
+    let mut f=HorseFleet::new(77);assert!(f.restore(&rows));
+    assert_eq!(f.bind_equine(1,Species::Donkey),Err(Rejected::WrongBody)); // no native record yet
+    let rec=|id,life|Record{id,life,phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.5,movement_speed:0.17499999701976776}};
+    assert!(f.restore_native(Some(Archive{records:vec![rec(1,Life::default()),rec(2,Life::baby()),rec(3,Life::default()),rec(4,Life::default())],phase:0.})));
+    for (id,sp) in [(1,Species::Donkey),(2,Species::Mule),(3,Species::Skeleton)]{assert_eq!(f.bind_equine(id,sp),Ok(()));}
+    assert_eq!(f.bind_equine(1,Species::Mule),Err(Rejected::WrongBody));
+    assert_eq!(f.records(),&rows);assert!(!f.restore(&rows));assert!(!f.restore_native(None));
+    let r=ItemRegistry::new();let mut held=Some(ItemStack::new(&r,item::ITEM_CHEST,2));
+    assert_eq!(f.attach_equine_chest(1,&mut held,false,&r),Ok(()));assert_eq!(held.unwrap().count,1);
+    assert_eq!(f.attach_equine_chest(2,&mut held,false,&r),Err(Rejected::Young));assert_eq!(held.unwrap().count,1);
+    assert_eq!(f.attach_equine_chest(3,&mut held,false,&r),Err(Rejected::Unsupported));
+    assert_eq!(f.equine(1).unwrap().inventory_slots(),16);assert_eq!(f.equine(2).unwrap().inventory_slots(),1);
+    let mut cursor=Some(ItemStack::new(&r,item::ITEM_DIAMOND,13));
+    assert_eq!(f.click_equine_cargo(1,14,&mut cursor,false,&r),Ok(()));assert!(cursor.is_none());
+    assert_eq!(f.equine(1).unwrap().slots().unwrap()[14].unwrap().count,13);
+    let mut armor=Some(ItemStack::new(&r,item::ITEM_IRON_HORSE_ARMOR,1));let before=armor;
+    assert!(!f.exchange_equipment(1,HorseEquipmentSlot::Armor,&mut armor,&r));assert_eq!(armor,before);
+    assert!(!f.equip_armor(1,HorseArmor::Iron));
+    assert!(f.exchange_equipment(4,HorseEquipmentSlot::Armor,&mut armor,&r));assert!(armor.is_none());
+    let mut saddle=Some(ItemStack::new(&r,item::ITEM_SADDLE,1));assert!(f.exchange_equipment(1,HorseEquipmentSlot::Saddle,&mut saddle,&r));
+    let death=f.hurt(1,100.,true).unwrap();assert!(death.saddle&&death.armor.is_none());
+    let cargo=f.collect_equine_dead_cargo(1,&r).unwrap();
+    assert_eq!(cargo,vec![ItemStack::new(&r,item::ITEM_CHEST,1),ItemStack::new(&r,item::ITEM_DIAMOND,13)]);
+    assert_eq!(f.collect_equine_dead_cargo(1,&r),Err(Rejected::Collected));
+    assert_eq!(f.records().len(),4);assert_eq!(f.records()[0].health,0.);assert!(f.native_record(1).is_none());
+    println!("EQUINE_FLEET_CARGO_OK same_native_id=1 exact_debit=1 actual_death=1 no_armor=1 legacy_armor=1 juvenile_refused=1 no_duplicate=1");
+}
+
+#[cfg(feature="qa-equine-cargo-profile")]
+impl HorseFleet{
+    pub(crate) fn equine_archive(&self,reg:&ItemRegistry)->Result<Vec<crate::equine_cargo::Record>,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::{self,Rejected};
+        let mut rows=Vec::new();
+        for (id,v) in &self.equine_variants {
+            let b=self.rows.iter().find(|b|b.id==*id).ok_or(Rejected::WrongBody)?;
+            if let Some(r)=v.archive(b)?{rows.push(r)}
+        }
+        if !equine_cargo::valid_archive(&rows,&self.rows,self.native_life.as_ref(),reg){return Err(Rejected::InvalidStack)}
+        Ok(rows)
+    }
+    pub(crate) fn restore_equine_archive(&mut self,rows:&[crate::equine_cargo::Record],reg:&ItemRegistry)->bool{
+        use crate::equine_cargo::{self,Variant};
+        if !self.equine_variants.is_empty()||!equine_cargo::valid_archive(rows,&self.rows,self.native_life.as_ref(),reg){return false}
+        let mut next=std::collections::BTreeMap::new();
+        for row in rows{
+            let Some(b)=self.rows.iter().find(|b|b.id==row.id)else{return false};
+            let Ok(v)=Variant::restore_record(row,b)else{return false};
+            next.insert(row.id,v);
+        }
+        self.equine_variants=next;true
+    }
+}
+
+#[cfg(feature="qa-equine-cargo-controls")]
+impl HorseFleet{
+    pub(crate) fn shift_equine_in(&mut self,id:HorseId,source:&mut Option<ItemStack>,r:&ItemRegistry)->Result<u8,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.shift_in(b,adult,source,r)
+    }
+    pub(crate) fn shift_equine_out(&mut self,id:HorseId,index:usize,player:&mut item::Inventory,r:&ItemRegistry)->Result<u8,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.shift_out(b,adult,index,player,r)
+    }
+    pub(crate) fn drop_equine_slot(&mut self,id:HorseId,index:usize,all:bool,r:&ItemRegistry)->Result<Option<ItemStack>,crate::equine_cargo::Rejected>{
+        use crate::equine_cargo::Rejected;
+        let adult=self.native_record(id).is_some_and(|r|r.life.age>=0);
+        let b=self.rows.iter().find(|b|b.id==id).ok_or(Rejected::WrongBody)?;
+        self.equine_variants.get_mut(&id).ok_or(Rejected::Unsupported)?.take_drop(b,adult,index,all,r)
+    }
+}
+#[cfg(all(test,feature="qa-equine-cargo-controls"))]
+#[test]
+fn equine_controls_native_shift_partial_reverse_drop_and_body(){
+    use crate::{equine_cargo::Species,horse_breeding::{Archive,Attributes,Life,Phenotype,Record}};
+    let r=ItemRegistry::new();let mut f=HorseFleet::new(77);
+    let b=|id,x|HorseRecord{id,pos:Vec3::new(x,80.,8.5),yaw:0.,temper:100,tamed:true,saddled:false,health:15.,armor:None};
+    let rows=[b(1,6.5),b(2,9.5),b(3,12.5)];
+    assert!(f.restore(&rows));let rec=|id,life|Record{id,life,phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.5,movement_speed:0.175}};
+    assert!(f.restore_native(Some(Archive{records:vec![rec(1,Life::default()),rec(2,Life::baby()),rec(3,Life::default())],phase:0.})));
+    f.bind_equine(1,Species::Donkey).unwrap();f.bind_equine(2,Species::Mule).unwrap();
+    let mut hand=Some(ItemStack::new(&r,item::ITEM_CHEST,1));f.attach_equine_chest(1,&mut hand,false,&r).unwrap();
+    let mut cursor=Some(ItemStack::new(&r,item::ITEM_DIAMOND,63));f.click_equine_cargo(1,0,&mut cursor,false,&r).unwrap();
+    let mut src=Some(ItemStack::new(&r,item::ITEM_DIAMOND,5));assert_eq!(f.shift_equine_in(1,&mut src,&r),Ok(5));assert!(src.is_none());
+    assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,64);
+    assert_eq!(f.equine(1).unwrap().slots().unwrap()[1].unwrap().count,4);
+    let mut player=item::Inventory::new();player.slots.fill(Some(ItemStack::new(&r,item::ITEM_STONE,64)));
+    assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(0));assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,64);
+    player.slots[8]=Some(ItemStack::new(&r,item::ITEM_DIAMOND,63));assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(1));
+    assert_eq!(player.slots[8].unwrap().count,64);assert_eq!(f.equine(1).unwrap().slots().unwrap()[0].unwrap().count,63);
+    player.slots[7]=None;player.slots[35]=None;assert_eq!(f.shift_equine_out(1,0,&mut player,&r),Ok(63));
+    assert_eq!(player.slots[7],Some(ItemStack::new(&r,item::ITEM_DIAMOND,63)));assert!(player.slots[35].is_none());
+    assert_eq!(f.drop_equine_slot(1,1,false,&r),Ok(Some(ItemStack::new(&r,item::ITEM_DIAMOND,1))));
+    assert_eq!(f.drop_equine_slot(1,1,true,&r),Ok(Some(ItemStack::new(&r,item::ITEM_DIAMOND,3))));
+    let w=World::new(77);let _=w;
+    let a=f.body_for(&rows[0]);let baby=f.body_for(&rows[1]);let normal=f.body_for(&rows[2]);
+    assert!((a.max.y-a.min.y-1.5).abs()<1e-5);
+    assert!((baby.max.y-baby.min.y-0.8).abs()<1e-5);
+    assert!(normal.max.y-normal.min.y>1.5);
+    assert_eq!(f.equipment_candidates(a,HorseEquipmentSlot::Armor).count(),0);
+    assert_eq!(f.equipment_candidates(normal,HorseEquipmentSlot::Armor).count(),1);
+    println!("EQUINE_CONTROLS_OK native_shift=1 partial=1 reverse_order=1 no_loss=1 drop_one_all=1 donkey_adult_height=1 mule_baby_height=1 armor_dispenser_refused=1 ordinary_same=1");
+}
+
+#[cfg(feature="qa-equine-cargo-app")]
+impl HorseFleet{
+    pub(crate) fn set_equine_stage_active(&mut self,on:bool){self.equine_stage=on;}
+    pub(crate) fn equine_stage_active(&self)->bool{self.equine_stage}
+    pub(crate) fn has_equine_variants(&self)->bool{!self.equine_variants.is_empty()}
+}
+#[cfg(feature="qa-equine-birth-native")]
+impl HorseFleet{
+    /// None: rejected mating. Some(None): ordinary horse child.
+    /// Some(Some(kind)): distinct native variant; no coat lottery.
+    pub(crate) fn equine_child_kind(&self,a:HorseId,b:HorseId)->Option<Option<crate::equine_cargo::Species>>{
+        use crate::equine_cargo::Species;
+        if a==b||a==0||b==0{return None;}
+        let x=self.equine_variants.get(&a).map(|v|v.species());
+        let y=self.equine_variants.get(&b).map(|v|v.species());
+        match (x,y){
+            (None,None)=>Some(None),
+            (Some(Species::Donkey),Some(Species::Donkey))=>Some(Some(Species::Donkey)),
+            (Some(Species::Donkey),None)|(None,Some(Species::Donkey))=>Some(Some(Species::Mule)),
+            _=>None,
+        }
     }
 }

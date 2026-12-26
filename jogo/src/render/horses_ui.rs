@@ -108,6 +108,16 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-equine-cargo-app")]
+        if !sneak_pressed(self.mod_keys())&&held.is_some_and(|s|s.item==crate::item::ITEM_CHEST){
+            if let Some(id)=self.horses.target(&self.world,eye,dir,4.){
+                if self.horses.equine(id).is_some(){
+                    let creative=self.survival.mode.is_creative();let slot=self.survival.inventory.selected;
+                    let _=self.horses.attach_equine_chest(id,&mut self.survival.inventory.slots[slot],creative,&self.items);
+                    return true;
+                }
+            }
+        }
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
         let sneaking = sneak_pressed(self.mod_keys());
@@ -150,6 +160,19 @@ impl App {
         let death = self.horses.hurt(id, damage, creative);
         self.break_cooldown = 0.25;
         self.breaking.reset();
+        #[cfg(feature="qa-equine-cargo-app")]
+        if self.horses.equine(id).is_some(){
+            if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.1);}
+            if let Some(death)=death{
+                let pos=death.pos+Vec3::new(0.,0.45,0.);
+                if death.saddle{self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1),pos,Vec3::ZERO));}
+                match self.horses.collect_equine_dead_cargo(id,&self.items){
+                    Ok(items)=>for item in items{self.drops.push(DroppedItem::new(item,pos,Vec3::ZERO));},
+                    Err(e)=>crate::diag::warn(&format!("cargo do equino não coletado: {e:?}")),
+                }
+            }
+            return true;
+        }
         if self.survival.mode == GameMode::Survival {
             damage_held_tool(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.1);
@@ -189,7 +212,13 @@ impl App {
             for birth in births{
                 if birth.xp>0{self.orbs.push(XpOrb::new(u32::from(birth.xp),birth.pos));}
                 self.particles.burst_hearts(birth.pos+Vec3::new(0.,0.6,0.),crate::anim::HeartBurst::Birth);
-                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child:"minecraft:horse"});
+                let child="minecraft:horse";
+                #[cfg(feature="qa-equine-birth-native")] let child=match self.horses.equine(birth.id).map(|v|v.species()){
+                    Some(crate::equine_cargo::Species::Donkey)=>"minecraft:donkey",
+                    Some(crate::equine_cargo::Species::Mule)=>"minecraft:mule",
+                    _=>child,
+                };
+                self.observe_qa_advancement(crate::advancement::Event::BredAnimal{child});
             }
         }
 
@@ -253,6 +282,14 @@ impl App {
                 let d=(self.player.pos-h.pos).length();
                 if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
                 if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
+                #[cfg(feature="qa-equine-visual")]
+                if let Some(v)=self.horses.equine(h.id){
+                    let scale=self.horses.native_visual(h.id).map_or(1.,|n|n.0);
+                    let (stride,amount)=self.horses.visual_stride(h.id);
+                    let start=self.gfx.as_ref().and_then(|g|g.equine_atlas_start);
+                    equine_visual::vertices(out,h,v.species(),v.slots().is_some(),scale,stride,amount,start,self.light_at(h.pos+Vec3::new(0.,0.8,0.)));
+                    continue;
+                }
                 #[cfg(feature="qa-horse-body-native")]
                 let native=self.horses.native_visual(h.id);
                 #[cfg(not(feature="qa-horse-body-native"))]
@@ -266,6 +303,11 @@ impl App {
             let delta = horse.pos-self.player.pos;
             if delta.dot(delta) > 4096.0 || !self.world.is_resident(horse.pos.block_pos()) { continue; }
             let (stride,stride_amount) = self.horses.visual_stride(horse.id);
+            #[cfg(feature="qa-equine-visual")]
+            if let Some(v)=self.horses.equine(horse.id){
+                let scale=self.horses.native_visual(horse.id).map_or(1.,|n|n.0);
+                equine_visual::vertices(out,horse,v.species(),v.slots().is_some(),scale,stride,stride_amount,None,self.light_at(horse.pos+Vec3::new(0.,0.8,0.)));continue;
+            }
             #[allow(unused_mut)] let mut pose = HorseDrawPose {
                 pos: horse.pos, yaw: horse.yaw, stride, stride_amount,
                 coat: (horse.id%7) as u8, markings: ((horse.id>>12)%5) as u8, saddled: horse.saddled, armor: horse.armor,

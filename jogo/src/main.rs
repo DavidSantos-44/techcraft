@@ -215,6 +215,14 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-ocelot-natural-proof"{
         if let Err(e)=jogo_voxel::render::ocelot_natural_open_proof(){eprintln!("OCELOT_NATURAL_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-equine-breed-app")]
+    if args.len()==1&&args[0]=="--techcraft-equine-breed-proof"{
+        if let Err(e)=jogo_voxel::render::equine_breed_open_proof(){eprintln!("EQUINE_BREED_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-equine-cargo-app")]
+    if args.len()==1&&args[0]=="--techcraft-equine-cargo-proof"{
+        if let Err(e)=jogo_voxel::render::equine_cargo_open_proof(){eprintln!("EQUINE_CARGO_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-ocelot-app")]
     if args.len()==1&&args[0]=="--techcraft-ocelot-open-proof"{
         if let Err(e)=jogo_voxel::render::ocelot_open_proof(){eprintln!("OCELOT_OPEN_REFUSED {e}");std::process::exit(1);}return;

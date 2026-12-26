@@ -3158,6 +3158,7 @@ pub struct HudSprites {
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub hopper_panel: Option<HudSpriteMesh>,
     pub dispenser_panel:Option<HudSpriteMesh>,
+    #[cfg(feature="qa-equine-cargo-app")] pub equine_panels:[Option<HudSpriteMesh>;2],
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -3741,6 +3742,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|sheet|sheet.width>=256&&sheet.width==sheet.height)
             .map(|sheet|sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166))
             .map(|panel|HudSpriteMesh::bake(&panel)).filter(|mesh|!mesh.rects.is_empty()),
+        #[cfg(feature="qa-equine-cargo-app")] equine_panels: source.read_image(&texture_rel("gui/container/horse")).ok().map_or([None,None],|sheet|equine_panels_from_sheet(&sheet)),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
@@ -6131,4 +6133,101 @@ fn ocelot_local_sheet_synthetic_exact_path_and_rejections(){
     let bad=Image{width:32,height:32,rgba:vec![255;32*32*4]};std::fs::write(&path,png_bytes(&bad)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
     let transparent=Image{width:64,height:32,rgba:vec![0;64*32*4]};std::fs::write(&path,png_bytes(&transparent)).unwrap();assert!(load_local_ocelot_sheet(&root.0).is_err());
     println!("OCELOT_LOCAL_SHEET_OK exact_path=1 nearest_bytes=1 wrong_dimensions_refused=1 alpha_refused=1 missing_refused=1 synthetic_only=1");
+}
+
+#[cfg(feature="qa-equine-cargo-app")]
+fn equine_panels_from_sheet(sheet:&Image)->[Option<HudSpriteMesh>;2]{
+    if sheet.width<256||sheet.width!=sheet.height||sheet.width%256!=0{return [None,None];}
+    [false,true].map(|chested|{
+        let mut panel=sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166);
+        if chested{
+            let chest=sheet.crop_frac([0.,166./256.,90./256.,54./256.]).scaled_nearest(90,54);
+            for y in 0..54usize{for x in 0..90usize{
+                let src=(y*90+x)*4;let dst=((y+17)*176+x+79)*4;
+                if chest.rgba[src+3]!=0{panel.rgba[dst..dst+4].copy_from_slice(&chest.rgba[src..src+4]);}
+            }}
+        }
+        let mesh=HudSpriteMesh::bake(&panel);(!mesh.rects.is_empty()).then_some(mesh)
+    })
+}
+
+#[cfg(feature="qa-equine-visual")]
+pub(crate) const EQUINE_SHEETS:[&str;4]=["donkey","mule","horse_skeleton","horse_zombie"];
+#[cfg(feature="qa-equine-visual")]
+pub(crate) fn load_local_equine_sheets(path:&Path)->Result<[Image;4],String>{
+    let source=Source::open(path)?;
+    let mut rows=Vec::new();
+    for name in EQUINE_SHEETS{
+        let key=format!("assets/minecraft/textures/entity/horse/{name}.png");
+        let raw=source.read_exact_capped(&key,512*1024).ok_or_else(||format!("folha local ausente: {name}"))?;
+        let img=decode_png_capped(&raw,512,2*1024*1024).map_err(|e|format!("{name}: {e}"))?;
+        if img.width<64||img.width!=img.height||img.width%64!=0||img.width>512||!img.rgba.chunks_exact(4).any(|p|p[3]>0){return Err(format!("folha equina inválida: {name}"));}
+        rows.push(img.scaled_nearest(64,64));
+    }
+    rows.try_into().map_err(|_|"quatro folhas equinas".into())
+}
+#[cfg(feature="qa-equine-visual")]
+pub(crate) fn fallback_equine_sheets()->[Image;4]{
+    let palette=[[111i32,108,99],[101,66,40],[197,190,166],[92,119,58]];
+    std::array::from_fn(|k|{
+        let mut rgba=vec![0;64*64*4];
+        for y in 0..64usize{for x in 0..64usize{
+            let noise=((x*13+y*29+(x*y)%19+k*17)%19)as i32-9;
+            let stripe=if x<12&&y<12{-20}else if y<15||y>52{8}else{0};
+            let p=(y*64+x)*4;
+            for c in 0..3{rgba[p+c]=(palette[k][c]+noise+stripe).clamp(0,255)as u8;}
+            rgba[p+3]=255;
+        }}
+        Image{width:64,height:64,rgba}
+    })
+}
+#[cfg(all(test,feature="qa-equine-visual"))]
+#[test]
+fn equine_local_sheets_synthetic_four_paths_and_fallback(){
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    struct Owned(std::path::PathBuf);impl Drop for Owned{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Owned(std::env::temp_dir().join(format!("tc-equine-sheet-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let dir=root.0.join("assets/minecraft/textures/entity/horse");std::fs::create_dir_all(&dir).unwrap();
+    let sheets=fallback_equine_sheets();
+    for(i,n)in EQUINE_SHEETS.iter().enumerate(){std::fs::write(dir.join(format!("{n}.png")),png_bytes(&sheets[i])).unwrap();}
+    let got=load_local_equine_sheets(&root.0).unwrap();for i in 0..4{assert_eq!(got[i].rgba,sheets[i].rgba);}
+    assert_ne!(sheets[0].rgba,sheets[1].rgba);assert_ne!(sheets[2].rgba,sheets[3].rgba);
+    let bad=Image{width:64,height:32,rgba:vec![255;64*32*4]};std::fs::write(dir.join("donkey.png"),png_bytes(&bad)).unwrap();assert!(load_local_equine_sheets(&root.0).is_err());
+    std::fs::remove_file(dir.join("donkey.png")).unwrap();assert!(load_local_equine_sheets(&root.0).is_err());
+    println!("EQUINE_LOCAL_SHEETS_OK four_exact_paths=1 exact_synthetic=1 original_fallback=1 wrong_geometry_refused=1 no_media_embedded=1");
 }

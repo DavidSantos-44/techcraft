@@ -8,7 +8,9 @@ impl App {
         }
         self.horses.records().iter().copied().find(|horse| {
             let offset = horse.pos - self.player.pos;
-            horse.id == id
+            let allowed=true;
+            #[cfg(feature="qa-equine-cargo-app")] let allowed=self.horses.equine(id).is_none()||self.horses.native_record(id).is_some_and(|r|r.life.age>=0);
+            allowed&&horse.id == id
                 && horse.tamed
                 && horse.health > 0.0
                 && self.world.is_resident(horse.pos.block_pos())
@@ -49,6 +51,8 @@ impl App {
             .gfx
             .as_ref()
             .map_or((1280, 720), |gfx| (gfx.config.width, gfx.config.height));
+        #[cfg(feature="qa-equine-cargo-app")]
+        if let Some(variant)=self.horse_equipment_open.and_then(|id|self.horses.equine(id)){return crate::hud::equine_equipment_layout(w,h,variant.slots().is_some());}
         crate::hud::horse_equipment_layout(w, h)
     }
 
@@ -61,6 +65,8 @@ impl App {
             return;
         };
         let shift = ui_shift_pressed(self.mod_keys()) && self.cursor_stack.is_none();
+        #[cfg(feature="qa-equine-cargo-app")]
+        if self.horses.equine(id).is_some(){self.equine_equipment_click(id,horse,hit,right,shift);return;}
         match hit {
             ChestHit::Chest(i) if shift => {
                 let mut moved = None;
@@ -119,7 +125,14 @@ impl App {
 
     pub(super) fn horse_equipment_drop(&mut self, id: HorseId, all: bool) -> Option<ItemStack> {
         self.horse_equipment_target(id)?;
-        match chest_hit_test(&self.horse_equipment_layout(), self.mouse_ndc)? {
+        let hit=chest_hit_test(&self.horse_equipment_layout(),self.mouse_ndc)?;
+        #[cfg(feature="qa-equine-cargo-app")]
+        if self.horses.equine(id).is_some(){return match hit{
+            ChestHit::Inventory(i)=>take_for_drop(&mut self.survival.inventory.slots[i],all),
+            ChestHit::Chest(0)=>{let mut s=None;self.horses.exchange_equipment(id,HorseEquipmentSlot::Saddle,&mut s,&self.items);s},
+            ChestHit::Chest(i)=>self.horses.drop_equine_slot(id,i-1,all,&self.items).ok().flatten(),
+        };}
+        match hit {
             ChestHit::Inventory(i) => take_for_drop(&mut self.survival.inventory.slots[i], all),
             ChestHit::Chest(i) => {
                 let mut stack = None;
@@ -137,6 +150,15 @@ impl App {
         else {
             return Vec::new();
         };
+        #[cfg(feature="qa-equine-cargo-app")]
+        if let Some(v)=self.horses.equine(horse.id){
+            use crate::equine_cargo::Species;
+            let title=match v.species(){Species::Donkey=>"Burro",Species::Mule=>"Mula",Species::Skeleton=>"Cavalo esqueleto",Species::Zombie=>"Cavalo zumbi"};
+            let mut gear=Vec::with_capacity(16);gear.push(self.slot_view(horse.saddled.then(||ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1))));
+            if let Some(slots)=v.slots(){gear.extend(slots.iter().map(|s|self.slot_view(*s)));}
+            let inv=self.survival.inventory.slots.map(|s|self.slot_view(s));let cursor=self.cursor_stack.map(|s|self.slot_view(Some(s)));
+            return crate::hud::build_equine_equipment_ui(self.aspect(),&self.horse_equipment_layout(),&gear,&inv,cursor,self.mouse_ndc,title);
+        }
         let gear = [
             horse.saddled.then_some(crate::item::ITEM_SADDLE),
             horse.armor.map(HorseArmor::item),
@@ -301,5 +323,32 @@ mod tests {
         assert_eq!(app.horse_equipment_open, None);
         assert!(app.survival.inventory.slots.contains(&Some(saddle)));
         assert!(!app.horses.records()[0].saddled);
+    }
+}
+
+#[cfg(feature="qa-equine-cargo-app")]
+impl App{
+    fn equine_equipment_click(&mut self,id:HorseId,horse:HorseRecord,hit:ChestHit,right:bool,shift:bool){
+        match (hit,shift){
+            (ChestHit::Chest(0),true)=>{
+                let Some(s)=horse.saddled.then(||ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1))else{return;};
+                let mut inv=self.survival.inventory.clone();
+                if inv.add(s,&self.items).is_none(){
+                    let mut moved=None;
+                    if self.horses.exchange_equipment(id,HorseEquipmentSlot::Saddle,&mut moved,&self.items)&&moved==Some(s){self.survival.inventory=inv;}
+                }
+            }
+            (ChestHit::Chest(0),false)=>{self.horses.exchange_equipment(id,HorseEquipmentSlot::Saddle,&mut self.cursor_stack,&self.items);}
+            (ChestHit::Chest(i),true)=>{let _=self.horses.shift_equine_out(id,i-1,&mut self.survival.inventory,&self.items);}
+            (ChestHit::Chest(i),false)=>{let _=self.horses.click_equine_cargo(id,i-1,&mut self.cursor_stack,right,&self.items);}
+            (ChestHit::Inventory(i),true)=>{
+                let source=&mut self.survival.inventory.slots[i];
+                if !horse.saddled&&source.is_some_and(|s|s.item==crate::item::ITEM_SADDLE){
+                    if self.horses.exchange_equipment(id,HorseEquipmentSlot::Saddle,source,&self.items){return;}
+                }
+                let _=self.horses.shift_equine_in(id,source,&self.items);
+            }
+            (ChestHit::Inventory(i),false)=>{self.cursor_stack=self.survival.inventory.click_slot(i,self.cursor_stack.take(),right,&self.items);}
+        }
     }
 }
