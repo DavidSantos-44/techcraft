@@ -175,9 +175,21 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-creeper-farm-terminal-proof"{
         if let Err(e)=jogo_voxel::render::creeper_farm_process_proof(){eprintln!("CREEPER_FARM_APP_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general63-stage")]
+    if args.len()==1&&args[0]=="--techcraft-general63-open-proof"{
+        if let Err(e)=jogo_voxel::render::general63_open_proof(){eprintln!("GENERAL63_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-general62-stage")]
     if args.len()==1&&args[0]=="--techcraft-general62-open-proof"{
         if let Err(e)=jogo_voxel::render::general62_open_proof(){eprintln!("GENERAL62_OPEN_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-natural-app")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-natural-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_natural_process_proof(){eprintln!("ARMADILLO_NATURAL_APP_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-scute-app")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-scute-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_scute_process_proof(){eprintln!("ARMADILLO_SCUTE_APP_REFUSED {e}");std::process::exit(1);}return;
     }
     #[cfg(feature="qa-general61-stage")]
     if args.len()==1&&args[0]=="--techcraft-general61-open-proof"{

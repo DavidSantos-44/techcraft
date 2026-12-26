@@ -1,0 +1,18 @@
+TECHCRAFT - GERAL 63 - CENAS DESCARTAVEIS
+Extraia em pasta nova, nunca sobre seus mundos pessoais.
+Mantenha textures.zip local ao lado do executavel, se usava.
+Atualizador desligado; nenhum arquivo do Minecraft incluido.
+Abra Jogar-Geral.cmd. Apenas duas frentes novas.
+
+1. Tatu - escamas em tempo
+   Corra perto do tatu (Shift): ele deve se enrolar. Use a mao vazia
+   (slot 9) no tatu enrolado. O casco reduz o dano: mao nao tira vida,
+   espada de pedra (slot 1) tira dois pontos. Evite matar o tatu.
+   Aguarde aproximadamente 30 segundos de jogo ativo para uma escama;
+   salve e reabra durante a espera. Pausa nao conta. A escama
+   deve cair uma vez e o proximo intervalo sera muito maior.
+
+2. Tatus - grupo na savana
+   Observe os tres adultos em terreno gerado, sem plataforma artificial.
+   Salve e reabra; o grupo deve continuar presente.
+   Cena de admissao ponderada isolada; nao ativa geracao global.

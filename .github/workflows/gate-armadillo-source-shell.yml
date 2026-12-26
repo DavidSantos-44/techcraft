@@ -1,0 +1,57 @@
+name: Source Armadillo shell raw adjustment
+on:
+  push:
+    branches: ['dot/qa-armadillo-source-shell']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-armadillo-source-shell'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual hurt differential and old archives
+        run: |
+          cargo test --locked --features "$FEATURES" --test dot_armadillo -- --nocapture | tee "$RUNNER_TEMP/arm-shell.log"
+          grep -q ARMADILLO_SOURCE_SHELL_OK "$RUNNER_TEMP/arm-shell.log"
+          grep -q ARMADILLO_THREAT_CONTRACT_OK "$RUNNER_TEMP/arm-shell.log"
+          cargo test --locked --features "$FEATURES" --lib tatu_app_source_shell_real_melee -- --nocapture | tee "$RUNNER_TEMP/arm-shell-app.log"
+          grep -q ARMADILLO_SOURCE_SHELL_APP_OK "$RUNNER_TEMP/arm-shell-app.log"
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux' && !cancelled()
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Factual exact Java 1.21.1 shell guard, no audio
+        if: runner.os == 'Linux' && !cancelled()
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/armadillo-shell.XXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar -o "$root/server.jar"
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/03f8985492bda0afc0898465341eb0acef35f570/server.txt -o "$root/server.txt"
+          python ../qa-trabalho/integracao/armadillo_shell_reference.py "$root/server.jar" "$root/server.txt" "$root/inner.jar" | tee "$RUNNER_TEMP/arm-shell-source.log"
+          grep -q ARMADILLO_SHELL_SOURCE_OK "$RUNNER_TEMP/arm-shell-source.log"

@@ -1,0 +1,41 @@
+name: Exact scoped scute countdown and atomic drop codec
+on:
+  push:
+    branches: ['dot/qa-armadillo-scute-clock']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-armadillo-scute-clock'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source interval, pause and cold terminal atomicity
+        run: |
+          cargo test --locked --features "$FEATURES" --lib armadillo_scute -- --nocapture | tee "$RUNNER_TEMP/scute.log"
+          grep -q ARMADILLO_SCUTE_COUNTDOWN_OK "$RUNNER_TEMP/scute.log"
+          cargo test --locked --features "$FEATURES" --test dot_armadillo -- --nocapture | tee "$RUNNER_TEMP/old-arm.log"
+          grep -q ARMADILLO_BREED_CODEC_OK "$RUNNER_TEMP/old-arm.log"

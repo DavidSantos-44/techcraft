@@ -80,6 +80,8 @@ pub mod cat_qa;
 pub mod wolf;
 pub mod wolf_variant;
 pub mod armadillo;
+#[cfg(feature="qa-armadillo-natural-site")] pub mod armadillo_natural;
+#[cfg(feature="qa-armadillo-scute-clock")] pub mod armadillo_scute;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;

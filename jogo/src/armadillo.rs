@@ -110,3 +110,13 @@ fn source_undead_kind(kind:MobKind)->bool{
     legacy_undead(kind)||matches!(kind,MobKind::Husk|MobKind::Drowned|MobKind::ZombieVillager
         |MobKind::Stray|MobKind::Bogged|MobKind::Zoglin)
 }
+
+// Source-verified raw shell adjustment for the explicitly selected
+// rolled body. This does not claim a shared damage window, source
+// attribution, environmental damage, or hit animation at zero HP loss.
+#[cfg(feature="qa-armadillo-source-shell")]
+pub(crate) fn source_shell_raw(mob:&Mob,raw:f32)->f32{
+    if mob.armadillo_source_threat_selected()&&mob.armadillo_rolled(){
+        ((raw-1.)/2.).max(0.)
+    }else{raw}
+}
