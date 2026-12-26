@@ -1,7 +1,7 @@
-name: Native slime scheduler: actual cross-chunk admission
+name: Native slime scheduler - actual cross-chunk admission
 on:
   push:
-    branches: ['dot/qa-slime-scheduler-crosschunk']
+    branches: ['dot/qa-slime-scheduler-crosschunk-r2']
   workflow_dispatch:
 permissions:
   contents: read
