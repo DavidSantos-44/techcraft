@@ -87,9 +87,9 @@ fn armadillo_undead_families_and_roll_eligibility(){
         for y in 150..155{world.set_block_quiet(IVec3::new(x,y,z),jogo_voxel::block::AIR);}
     }}
     let p=Vec3::new(8.5,150.,8.5);let near=p+Vec3::new(2.,0.,0.);
-    let fresh=||Mob::new(MobKind::Armadillo,p,901);
+    let fresh=||{let mut m=Mob::new(MobKind::Armadillo,p,901);assert!(m.select_armadillo_source_threat_qa());m};
     for kind in [MobKind::Zombie,MobKind::PigZombie,MobKind::Skeleton,MobKind::WitherSkeleton,
-        MobKind::Husk,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Stray,MobKind::Bogged]{
+        MobKind::Husk,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Stray,MobKind::Bogged,MobKind::Zoglin]{
         let mut mobs=vec![fresh(),Mob::new(kind,near,903)];
         armadillo::update_threats(&mut mobs,&world,p,false,0.05);
         assert!(mobs[0].armadillo_rolled(),"{kind:?}");
@@ -126,5 +126,11 @@ fn armadillo_undead_families_and_roll_eligibility(){
     assert_eq!(&encoded[..4],b"ARD1");assert_eq!(encoded.len(),46);
     let mut cold=vec![];assert!(armadillo::restore(&mut cold,&armadillo::decode(&encoded).unwrap(),0));
     assert!(cold[0].armadillo_rolled());assert_eq!(armadillo::snapshot(&cold,0),r);
-    println!("ARMADILLO_THREAT_CONTRACT_OK represented_undead=9 non_undead=5 clear_ticks=80 lead_refused=1 flee_refused=1 air_refused=1 water_refused=1 cold_codec_same=1");
+    assert!(!cold[0].armadillo_source_threat_selected());
+    let mut unmarked=vec![Mob::new(MobKind::Armadillo,p,909),Mob::new(MobKind::Husk,near,911)];
+    armadillo::update_threats(&mut unmarked,&world,p,false,0.05);assert!(!unmarked[0].armadillo_rolled());
+    assert!(!unmarked[1].select_armadillo_source_threat_qa());
+    assert!(unmarked[0].select_armadillo_source_threat_qa());
+    armadillo::update_threats(&mut unmarked,&world,p,false,0.05);assert!(unmarked[0].armadillo_rolled());
+    println!("ARMADILLO_THREAT_CONTRACT_OK represented_undead=10 non_undead=5 clear_ticks=80 lead_refused=1 flee_refused=1 air_refused=1 water_refused=1 cold_codec_same=1 ordinary_unchanged=1 cold_marker_clear=1");
 }

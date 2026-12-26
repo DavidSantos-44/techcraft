@@ -166,6 +166,7 @@ fn tatu_app_undead_threat_lead_actual_input_and_cold(){
     }}
     let p=Vec3::new(8.5,150.,8.5);
     app.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Husk,p+Vec3::new(2.,0.,0.),903)];
+    assert!(app.mobs[0].select_armadillo_source_threat_qa());
     app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
     app.survival.mode=GameMode::Survival;app.player=Player::new(p+Vec3::new(0.,0.,2.5));
     app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_LEAD,1));
@@ -193,6 +194,8 @@ fn tatu_app_undead_threat_lead_actual_input_and_cold(){
     app.load_save_from(&path).unwrap();
     assert_eq!(app.mobs.iter().filter(|m|m.id==901).count(),1);
     assert_eq!(app.mobs[index(&app)].leash,Some(LeashAnchor::Player));assert!(!app.mobs[index(&app)].armadillo_rolled());
+    assert!(!app.mobs[index(&app)].armadillo_source_threat_selected());
+    let ix=index(&app);assert!(app.mobs[ix].select_armadillo_source_threat_qa());
     assert_eq!(app.survival.inventory.count_item(ITEM_LEAD),0);
     // Only the armadillo and its leash are under test. A new authored
     // threat after cold load exercises type classification again.

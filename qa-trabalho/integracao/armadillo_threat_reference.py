@@ -43,7 +43,7 @@ with zipfile.ZipFile(io.BytesIO(data)) as z:
         return result
     undead = resolve("undead")
     admitted = {"zombie", "zombified_piglin", "skeleton", "wither_skeleton",
-        "husk", "drowned", "zombie_villager", "stray", "bogged", "wither", "phantom"}
+        "husk", "drowned", "zombie_villager", "stray", "bogged", "zoglin", "wither", "phantom"}
     excluded = {"creeper", "spider", "cave_spider", "piglin", "cow"}
     assert admitted <= undead, sorted(admitted - undead)
     assert not (excluded & undead)
