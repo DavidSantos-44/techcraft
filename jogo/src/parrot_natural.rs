@@ -17,6 +17,7 @@ fn category(kind:MobKind)->Option<bool>{
         Pig|Sheep|Rabbit|Cow|Chicken|MooshroomRed|MooshroomBrown|Wolf|Armadillo|Strider|Cat|Camel|Sniffer|Allay|Goat|Turtle|Fox|PolarBear|Panda|Parrot=>true,
         Villager|Golem|Zombie|PigZombie|Enderman|Blaze|Spider|Ghast|WitherSkeleton|Skeleton|Creeper|Squid|GlowSquid|Witch|Slime|MagmaCube|Husk|CaveSpider|Stray|Piglin|PiglinBrute|Hoglin|Zoglin|Guardian|ElderGuardian|Pillager|Evoker|Vindicator|Vex|Drowned|ZombieVillager|Bogged|Axolotl|Dolphin|Ravager=>false,
         Creaking=>return None,
+        #[cfg(feature="qa-ocelot-body")] Ocelot=>true, // actual CREATURE body category, not its biome list
         #[cfg(feature="qa-bat-native")] Bat=>false,
         #[cfg(feature="qa-endermite-native")] Endermite=>false,
     })

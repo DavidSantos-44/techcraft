@@ -22,6 +22,7 @@ fn write_new(p:&Path,b:&[u8])->Result<(),String>{
 }
 fn header(p:&Path)->bool{let mut b=[0;8];std::fs::File::open(p).and_then(|mut f|f.read_exact(&mut b)).is_ok()&&matches!(save::save_version_of(&b),Some(v) if v==u32::from_le_bytes(*b"PRA1")||v==u32::from_le_bytes(*b"PSH1"))}
 pub(super) fn signed(path:&Path)->bool{
+    #[cfg(feature="qa-parrot-wander-app")] if parrot_wander_app::signed_wander(path){return true;}
     #[cfg(feature="qa-parrot-natural-app")] if parrot_natural_app::signed_natural(path){return true;}
     let Some(parent)=path.parent()else{return false;};let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let slug=crate::shell::sanitize_world_name(NAME);
@@ -32,6 +33,7 @@ pub(super) fn signed(path:&Path)->bool{
         &&!["goat-ram-cena.cfg","goat-repeat-cena.cfg","parrot-natural-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-parrot-wander-app")] if parrot_wander_app::claims_wander(path){return parrot_wander_app::prepare_wander_open(path);}
     #[cfg(feature="qa-parrot-natural-app")] if parrot_natural_app::claims_natural(path){return parrot_natural_app::prepare_natural_open(path);}
     let claimed=path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||header(path);
     if !claimed{return Ok(false);}if !signed(path){return Err("PRA1 fora da bancada descartável assinada".into());}
@@ -50,13 +52,15 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     Ok(true)
 }
 impl App{
-    fn selected_parrot_scope(&self)->bool{
+    pub(super) fn selected_parrot_scope(&self)->bool{
         let seed_match=self.base_seed==SEED;
         #[cfg(feature="qa-parrot-natural-app")] let seed_match=seed_match||self.parrot_natural_active();
+        #[cfg(feature="qa-parrot-wander-app")] let seed_match=seed_match||self.parrot_wander_active();
         self.world.dimension==Dimension::Overworld&&seed_match
             &&self.parrot_room.as_ref().is_some_and(|p|self.current_world.as_ref().is_some_and(|e|&e.save_path==p))
     }
     pub(super) fn bind_parrot_room(&mut self,path:&Path)->Result<(),String>{
+        #[cfg(feature="qa-parrot-wander-app")] if parrot_wander_app::signed_wander(path){return self.bind_parrot_wander(path);}
         #[cfg(feature="qa-parrot-natural-app")] if parrot_natural_app::signed_natural(path){return self.bind_parrot_natural(path);}
         if !signed(path)||self.world.dimension!=Dimension::Overworld||self.base_seed!=SEED||self.mobs.iter().any(|m|m.kind!=MobKind::Parrot||m.id!=ID){return Err("papagaio não admitido".into());}
         let clock=self.native_clock.ok_or("relógio ausente")?;
@@ -69,6 +73,7 @@ impl App{
     pub(super) fn use_selected_parrot(&mut self,index:usize)->bool{
         let natural=false;
         #[cfg(feature="qa-parrot-natural-app")] let natural=natural||self.parrot_natural_active();
+        #[cfg(feature="qa-parrot-wander-app")] let natural=natural||self.parrot_wander_active();
         if !self.selected_parrot_scope()||self.mobs.get(index).is_none_or(|m|m.kind!=MobKind::Parrot||(!natural&&m.id!=ID)){return false;}
         let m=&mut self.mobs[index];
         if m.health<=0.{return true;}
@@ -94,6 +99,7 @@ impl App{
         let owner=self.player.pos;let owner_valid=!self.survival.is_dead();
         let natural=false;
         #[cfg(feature="qa-parrot-natural-app")] let natural=natural||self.parrot_natural_active();
+        #[cfg(feature="qa-parrot-wander-app")] let natural=natural||self.parrot_wander_active();
         #[cfg(feature="qa-parrot-natural-app")] let due=self.parrot_natural_due(before,advanced);
         for tick in before+1..=advanced.simulated_ticks(){
             #[cfg(feature="qa-parrot-natural-app")] if due==Some(tick){self.run_parrot_natural_due(tick,advanced); }
@@ -102,6 +108,21 @@ impl App{
                 if m.kind!=MobKind::Parrot||(!natural&&m.id!=ID)||m.health<=0.{continue;}
                 let state=self.parrot_flights.entry(m.id).or_insert_with(||Flight::new(m.id,tick-1));
                 let _=m.tick_selected_parrot_follow(&self.world,state,tick,owner,owner_valid,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
+                #[cfg(feature="qa-parrot-wander-app")] if natural {
+                    if m.parrot_tamed||m.parrot_sitting{m.parrot_wander=None;}else{
+                        // Selected near-player source no-action subset.
+                        // Outside the known reset radius, do not invent
+                        // a noActionTime value or choose another target.
+                        let no_action=if owner_valid&&(owner-m.pos).length()<32.{Some(0)}else{None};
+                        let at=m.pos.block_pos();let mut rng=SchedulerRandom::for_chunk(self.world.seed^m.id,tick,ChunkPos::from_world(at.x,at.z));
+                        let mut s=m.parrot_wander.unwrap_or_else(||crate::parrot_wander::Wander::new(m.id,tick-1,(m.id&1)as i32+12));
+                        let _=s.tick(m,&self.world,tick,no_action,false,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)),|n|rng.bounded(n));
+                        m.parrot_wander=Some(s);
+                    }
+                }
+                #[cfg(feature="qa-parrot-party-app")] {
+                    let mut dance=m.parrot_party;dance.tick(m,&self.world,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));m.parrot_party=dance;
+                }
             }
             #[cfg(feature="qa-parrot-shoulder-app")] self.tick_parrot_shoulders(tick);
         }
@@ -120,6 +141,8 @@ impl App{
         let mut candidates=vec![ID];
         #[cfg(feature="qa-parrot-natural-app")]
         if self.parrot_natural_active(){candidates=self.mobs.iter().filter(|m|m.kind==MobKind::Parrot).map(|m|m.id).collect();}
+        #[cfg(feature="qa-parrot-wander-app")]
+        if self.parrot_wander_active(){candidates=self.mobs.iter().filter(|m|m.kind==MobKind::Parrot).map(|m|m.id).collect();}
         for id in candidates{if self.parrot_shoulders.mount(self.world.dimension,&mut self.mobs,id,owner,tick){self.parrot_flights.remove(&id);}}
     }
     #[cfg(feature="qa-parrot-shoulder-app")]
@@ -178,6 +201,7 @@ pub fn parrot_open_proof()->Result<(),String>{
     };
     let aim=|a:&mut App|{let d=a.mobs[0].pos+Vec3::new(0.,0.45,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
     let mut a=open()?;assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].parrot_tamed);
+    #[cfg(feature="qa-parrot-party-app")] parrot_party_app_proof(&mut a);
     let mut attempts=0;
     aim(&mut a);
     while !a.mobs[0].parrot_tamed&&attempts<64{a.use_right(true);attempts+=1;}
@@ -214,4 +238,37 @@ pub fn parrot_open_proof()->Result<(),String>{
         println!("PARROT_SHOULDER_APP_OK actual_overlap=1 actual_water_release=1 cold_shoulder_body_identity=1 second_cold=1");
     }
     println!("PARROT_APP_OPEN_OK actual_ray_click=1 seed_debit_exact=1 sit=1 follow_completed=1 cold_body_exact=1 inventory_exact=1 attempts={attempts}");Ok(())
+}
+
+#[cfg(feature="qa-parrot-party-app")]
+fn parrot_party_app_proof(a:&mut App){
+    use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id};
+    // This helper is invoked ONLY by the signed disposable process proof.
+    // An artificial metadata entry exercises gameplay and render state;
+    // it never supplies a recording or calls an audio playback backend.
+    let at=IVec3::new(8,220,7);
+    assert_eq!(a.world.get_block(at),crate::block::AIR);assert!(a.streamer.is_active(ChunkPos::from_world(at.x,at.z)));
+    a.world.set_block_quiet(at,JUKEBOX_BLOCK);
+    let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:state_only","description":"fixture","length_in_seconds":1,"comparator_output":6}"#.to_vec())]);
+    a.world.set_jukebox_catalog(&catalog);
+    let disc=ItemStack::new(&a.items,disc_id("cat").unwrap(),1);assert!(a.survival.inventory.slots[8].is_none());
+    a.survival.inventory.slots[8]=Some(disc);a.survival.inventory.set_selected(8);
+    let target=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
+    let aim=|a:&mut App|{let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let before=a.mobs[0];assert!(!before.parrot_party.dancing());
+    aim(a);a.use_right(true);assert_eq!(a.world.jukebox_record(at).unwrap().stack,disc);assert!(a.survival.inventory.slots[8].is_none());
+    assert!(a.mobs[0].parrot_party.dancing());
+    let mut calm=Vec::new();let mut dancing=Vec::new();
+    parrot_visual_app::vertices(&mut calm,&before,1312,[1.,0.]);parrot_visual_app::vertices(&mut dancing,&a.mobs[0],1312,[1.,0.]);
+    assert_eq!(calm.len(),dancing.len());assert!(calm.iter().zip(&dancing).any(|(x,y)|x.position!=y.position));
+    assert!(calm.iter().zip(&dancing).all(|(x,y)|x.tile==y.tile&&x.uv==y.uv));
+    for _ in 0..5{a.update(0.05);}assert!(a.mobs[0].parrot_party.dancing());assert!(a.world.jukebox_record(at).unwrap().playing);
+    for _ in 0..30{a.update(0.05);if !a.world.jukebox_record(at).unwrap().playing{break;}}
+    assert!(!a.world.jukebox_record(at).unwrap().playing);assert!(!a.mobs[0].parrot_party.dancing());
+    let drops=a.drops.len();aim(a);a.use_right(true);assert!(a.world.jukebox_record(at).is_none());assert_eq!(a.drops.len(),drops+1);
+    // Remove only the unique disposable proof drop, returning fixture to
+    // its original state before the existing taming/save/shoulder proof.
+    a.drops.pop();a.world.set_block_quiet(at,crate::block::AIR);a.world.set_jukebox_catalog(&SongCatalog::default());
+    a.survival.inventory.set_selected(0);
+    println!("PARROT_PARTY_APP_OK actual_ray_disc=1 actual_completed_stop=1 render_pose_uv_unchanged=1 proof_ejection=1 sound_assets=0");
 }

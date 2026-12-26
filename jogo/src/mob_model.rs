@@ -1448,6 +1448,7 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
         #[cfg(feature="qa-parrot-body")] Parrot=>Vec::new(), // body-only QA, never visible in ordinary worlds
+        #[cfg(feature="qa-ocelot-body")] Ocelot=>Vec::new(), // selected body, no unverified model
         #[cfg(feature="qa-bat-native")] Bat=>Vec::new(), // local verified model exclusively via QA renderer
         #[cfg(feature="qa-endermite-native")] Endermite=>Vec::new(), // local verified model exclusively via QA renderer
         Allay=>{

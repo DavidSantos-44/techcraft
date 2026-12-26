@@ -134,6 +134,7 @@ pub struct World {
     witch_archive:Vec<crate::witch::Record>,
     #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
     #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec<crate::endermite_ordinary::Record>,
+    #[cfg(feature="qa-ocelot-profile")] ocelot_records:Vec<crate::ocelot_record::Record>,
     #[cfg(feature="qa-parrot-archive")] parrot_archive:Vec<crate::parrot_archive::Record>,
     #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:Option<crate::pearl_ordinary_core::Snapshot>,
     slime_archive:Vec<crate::slime::Record>,
@@ -250,6 +251,7 @@ impl World {
             witch_archive:Vec::new(),
             #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec::new(),
             #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec::new(),
+            #[cfg(feature="qa-ocelot-profile")] ocelot_records:Vec::new(),
             #[cfg(feature="qa-parrot-archive")] parrot_archive:Vec::new(),
             #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:None,
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
@@ -978,6 +980,15 @@ impl World {
     #[cfg(feature="qa-hut-cat-native")]
     pub(crate) fn take_hut_cat_records(&mut self)->Vec<crate::hut_cat_native::Record>{std::mem::take(&mut self.hut_cat_archive)}
 
+    #[cfg(feature="qa-ocelot-profile")]
+    pub(crate) fn ocelot_records(&self)->&[crate::ocelot_record::Record]{&self.ocelot_records}
+    #[cfg(feature="qa-ocelot-profile")]
+    pub(crate) fn set_ocelot_records(&mut self,rows:&[crate::ocelot_record::Record])->bool{
+        if !crate::ocelot_record::valid(self.dimension,rows){return false;}
+        self.ocelot_records=rows.to_vec();self.ocelot_records.sort_unstable_by_key(|r|r.body.id);true
+    }
+    #[cfg(feature="qa-ocelot-profile")]
+    pub(crate) fn take_ocelot_records(&mut self)->Vec<crate::ocelot_record::Record>{std::mem::take(&mut self.ocelot_records)}
     #[cfg(feature="qa-parrot-archive")]
     pub(crate) fn parrot_records(&self)->&[crate::parrot_archive::Record]{&self.parrot_archive}
     #[cfg(feature="qa-parrot-archive")]

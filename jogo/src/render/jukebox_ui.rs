@@ -46,6 +46,13 @@ impl App{
         match event{Playback::Started{anchor,..}|Playback::Resumed{anchor,..}|Playback::Stopped{anchor,..}=>anchor}
     }
     pub(super) fn queue_jukebox_event(&mut self,event:Playback){
+        #[cfg(feature="qa-parrot-party-app")]
+        if self.selected_parrot_scope(){
+            let streamer=&self.streamer;
+            for m in self.mobs.iter_mut().filter(|m|m.kind==MobKind::Parrot){
+                let mut dance=m.parrot_party;dance.receive(m,&self.world,event,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));m.parrot_party=dance;
+            }
+        }
         let anchor=Self::jukebox_anchor_of(event);
         if let Some(existing)=self.jukebox_events.iter_mut().find(|e|Self::jukebox_anchor_of(**e)==anchor){
             // Inserção real ainda não consumida pelo backend tem
