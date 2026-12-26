@@ -16,6 +16,23 @@ impl Runtime{
 }
 fn v64(v:Vec3)->Vec3d{[v.x as f64,v.y as f64,v.z as f64]}
 fn v32(v:Vec3d)->Vec3{Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32)}
+/// The previously approved TechCraft platform is a void-stone interior
+/// bordered in obsidian, including the east rail at x=52. Do not require
+/// an obsidian center (that would refuse the genuine generated world),
+/// or accept arbitrary unsupported terrain as a valid arrival.
+#[cfg(feature="qa-pearl-end-transit-native")]
+fn native_end_pearl_arrival(world:&mut World)->Option<Vec3>{
+    if world.dimension!=Dimension::Final{return None;}
+    let landing=FINAL_ARRIVAL+Vec3::new(0.,1.,0.);
+    let p=landing.block_pos();let border=IVec3::new(52,crate::endgame::FINAL_ISLAND_TOP_Y,0);
+    world.ensure_chunk(ChunkPos::from_world(p.x,p.z));
+    if !world.is_resident(p)||!world.is_resident(border)||
+        world.get_block(p)!=crate::block::AIR||world.get_block(p+IVec3::new(0,-1,0))!=crate::block::AIR||
+        world.get_block(p+IVec3::new(0,-2,0))!=crate::block::VOID_STONE||
+        world.get_block(border)!=crate::block::OBSIDIAN{return None;}
+    Some(landing)
+}
+
 // Original independent replay-stable stream; never uses time or number of
 // rendered frames. Identity and dimension are persistent. Not Java RNG.
 fn mix(mut n:u64)->u64{
@@ -113,10 +130,7 @@ impl App{
             // Reference non-player End arrival is one block above the
             // player-adjusted arrival. Use the approved engine mapping,
             // generate the true destination chunk (Java sync or fallback).
-            let landing=FINAL_ARRIVAL+Vec3::new(0.,1.,0.);
-            let p=landing.block_pos();d.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));
-            if !d.world.is_resident(p)||d.world.get_block(p)!=crate::block::AIR||
-                d.world.get_block(p+IVec3::new(0,-2,0))!=crate::block::OBSIDIAN{continue;}
+            let Some(landing)=native_end_pearl_arrival(&mut d.world)else{continue;};
             if state.flights.transfer_to_end(dim,row,&mut dest.flights,v64(landing)){
                 assert!(d.world.set_native_pearl_archive(Some(dest)));
                 self.native_pearl.previous.retain(|(id,_)|*id!=row.id);
@@ -404,6 +418,20 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
         #[cfg(feature="qa-pearl-end-transit-native")]
         {
             a.ordinary_pearl_owner_dead();a.swap_to_dimension(Dimension::Overworld);a.mobs.clear();
+            // Use the real previous End, not a fabricated platform. The
+            // mapped non-player position is one block above player arrival.
+            let end=&mut a.inactive_mut(Dimension::Final).world;
+            let place=FINAL_ARRIVAL+Vec3::new(0.,1.,0.);
+            assert_eq!(native_end_pearl_arrival(end),Some(place));
+            let floor=place.block_pos()+IVec3::new(0,-2,0);
+            assert_eq!(end.get_block(floor),crate::block::VOID_STONE);
+            let border=IVec3::new(52,crate::endgame::FINAL_ISLAND_TOP_Y,0);
+            assert_eq!(end.get_block(border),crate::block::OBSIDIAN);
+            end.set_block_quiet(border,crate::block::AIR);assert!(native_end_pearl_arrival(end).is_none());
+            end.set_block_quiet(border,crate::block::OBSIDIAN);
+            end.set_block_quiet(place.block_pos(),STONE);assert!(native_end_pearl_arrival(end).is_none());
+            end.set_block_quiet(place.block_pos(),crate::block::AIR);
+            assert_eq!(native_end_pearl_arrival(end),Some(place));
             let portal=IVec3::new(5,250,5);
             for x in 2..10{for z in 3..8{for y in 249..255{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}}}
             a.world.set_block_quiet(portal,crate::block::FINAL_PORTAL);
@@ -436,7 +464,7 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
             assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
             assert_eq!(a.player.pos,v32(row.flight.position));assert_eq!(a.survival.health,previous_health);
             let arrived=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,arrived);
-            println!("PEARL_END_TRANSIT_APP_OK pre_move_contact=1 next_tick=1 same_id=1 motion=1 inactive_dormant=1 cold_reopen=1 owner_enters=1 terminal_once=1");
+            println!("PEARL_END_TRANSIT_APP_OK pre_move_contact=1 next_tick=1 same_id=1 motion=1 inactive_dormant=1 cold_reopen=1 owner_enters=1 terminal_once=1 genuine_platform=1 missing_border_refused=1 occupied_arrival_refused=1");
         }
 
     }

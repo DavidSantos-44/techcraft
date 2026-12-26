@@ -15,3 +15,4 @@ with tempfile.TemporaryDirectory(prefix="pearl-ordinary-") as tmp:
 
     if os.environ.get("TECHCRAFT_EXPECT_PEARL_TRANSIT")=="1":
         assert "PEARL_END_TRANSIT_APP_OK" in p.stdout
+        assert "genuine_platform=1 missing_border_refused=1 occupied_arrival_refused=1" in p.stdout
