@@ -29015,3 +29015,4 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-parrot-natural-app")] mod parrot_natural_app;
 #[cfg(feature="qa-parrot-natural-app")] pub use parrot_natural_app::parrot_natural_process_proof;
+#[cfg(feature="qa-parrot-natural-user-stage")] pub use parrot_natural_app::{prepare_parrot_natural_stage,parrot_natural_stage_open_proof};
