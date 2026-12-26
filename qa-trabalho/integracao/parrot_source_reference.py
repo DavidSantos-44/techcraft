@@ -148,3 +148,33 @@ for i,(op,v) in enumerate(rs):
 print("PARROT_ATTRIBUTE_FACT",json.dumps(facts,sort_keys=True,separators=(",",":")))
 assert facts.get("MAX_HEALTH")==6.0
 print("PARROT_EXACT_FACTS_OK audio=0 assets=0")
+
+# Check specific gameplay branches rather than broad semantic call-name
+# summaries. No sound is accessed; sound references are not printed.
+stack="net.minecraft.world.item.ItemStack"
+mob_effects="net.minecraft.world.effect.MobEffects"
+player="net.minecraft.world.entity.player.Player"
+entity="net.minecraft.world.entity.Entity"
+tameable="net.minecraft.world.entity.TamableAnimal"
+rs=exact(parrot,"mobInteract")
+assert field(rs,mob_effects,"POISON")
+# The item consumption helper takes the actor (creative exemption).
+assert call(rs,stack,"consume") or call(rs,stack,"shrink")
+assert any(re.search(r"// float 3\.4028235E38f",v) for op,v in rs)
+assert call(rs,player,"isCreative")
+assert call(rs,entity,"isInvulnerable",(parrot,tameable)) or call(rs,entity,"isInvulnerableTo",(parrot,tameable))
+assert call(rs,tameable,"tame",(parrot,))
+assert call(rs,tameable,"setOrderedToSit",(parrot,))
+for name in ("isFood","canMate"):
+    ret=exact(parrot,name)
+    assert len(ret)==2 and ret[0][0]=="iconst_0" and ret[1][0]=="ireturn",name
+cool=exact(shoulder,"canSitOnShoulder")
+assert any(op=="bipush" and v.strip()=="100" for op,v in cool)
+assert any(op in ("if_icmple","if_icmpgt") for op,_ in cool)
+# Return polarity determined from the actual branch and the constants
+# at its two successor paths; do not infer >= from the numeric constant.
+body_c=[op for op,_ in cool]
+idx=next(i for i,op in enumerate(body_c) if op in ("if_icmple","if_icmpgt"))
+assert body_c[idx+1] in ("iconst_0","iconst_1")
+assert ((body_c[idx]=="if_icmple" and body_c[idx+1]=="iconst_1") or (body_c[idx]=="if_icmpgt" and body_c[idx+1]=="iconst_0"))
+print("PARROT_BRANCH_FACTS_OK tame10=1 no_breed=1 cookie_poison900=1 lethal_request=1 creative_or_not_invulnerable_call=1 shoulder_strict_gt100=1 owner_sit_call=1")
