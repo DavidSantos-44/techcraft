@@ -239,7 +239,20 @@ for name,args in methods:
     level="net.minecraft.world.level.Level"
     server_level="net.minecraft.server.level.ServerLevel"
     getter=exact_call(rs,"getGameTime","","()J",[level,server_level])
-    assert any(i<h and h-i<8 for i in getter)
+    # Some versions read game time once near the start of the method.
+    # Trace the exact long local from its last store to the modulus rather
+    # than assuming the getter is adjacent.
+    def local_index(op,d,prefix):
+        if op==prefix:return int(d.strip())
+        if op.startswith(prefix+"_"):return int(op.rsplit("_",1)[1])
+        return None
+    direct=any(i==h-1 for i in getter)
+    slot=local_index(*rs[h-1],"lload")
+    stored=False
+    if slot is not None:
+        writes=[i for i,(op,d) in enumerate(rs[:h]) if local_index(op,d,"lstore")==slot]
+        stored=bool(writes and writes[-1]-1 in getter)
+    assert direct or stored,("getter_count",len(getter),"local_slot",slot,"from_game_time",stored)
     spawner="net.minecraft.world.level.NaturalSpawner"
     spawner_class=classes[spawner]
     assert any(i>h and op=="invokestatic" and re.search(r"// Method "+re.escape(spawner_class)+r"\.",d) for i,(op,d) in enumerate(rs))
