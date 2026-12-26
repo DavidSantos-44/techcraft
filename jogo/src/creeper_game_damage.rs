@@ -18,9 +18,20 @@ pub(crate) fn scaled_player_hp(raw:f32,difficulty:Difficulty)->Option<f32>{
 }
 pub(crate) fn admit_player(geometry:Geometry,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
     difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
-    if player.is_dead()||!player.health.is_finite()||player.mode.is_creative()||!geometry.game_motion.into_iter().all(f64::is_finite){return None;}
-    let adjusted=scaled_player_hp(geometry.raw_hp,difficulty)?;
-    let mut receipt=Receipt{adjusted_raw:adjusted,admission:None,reduced:0.,absorbed:0.,health_loss:0.,died:false,motion:geometry.game_motion};
+    admit_player_raw(geometry.raw_hp,geometry.game_motion,player,items,window,difficulty,shield_blocked)
+}
+/// Same generic LivingEntity.hurt admission used by the verified
+/// non-bypassing contact sources. No fabricated explosion geometry.
+#[cfg(feature="qa-player-shared-contact-damage")]
+pub(crate) fn admit_player_contact(raw_hp:f32,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
+    difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
+    admit_player_raw(raw_hp,[0.;3],player,items,window,difficulty,shield_blocked)
+}
+fn admit_player_raw(raw_hp:f32,motion:Point,player:&mut SurvivalState,items:&ItemRegistry,window:&mut DamageWindow,
+    difficulty:Difficulty,shield_blocked:bool)->Option<Receipt>{
+    if player.is_dead()||!player.health.is_finite()||player.mode.is_creative()||!motion.into_iter().all(f64::is_finite){return None;}
+    let adjusted=scaled_player_hp(raw_hp,difficulty)?;
+    let mut receipt=Receipt{adjusted_raw:adjusted,admission:None,reduced:0.,absorbed:0.,health_loss:0.,died:false,motion};
     // Separate explosion motion is returned even when generic damage is
     // shield-blocked or fails the shared hurt-admission window.
     if adjusted<=0.{return Some(receipt);}
@@ -35,7 +46,7 @@ pub(crate) fn admit_player(geometry:Geometry,player:&mut SurvivalState,items:&It
     receipt.admission=Some(admission);
     let amount=match admission{Admission::Full(n)|Admission::Difference(n)=>n};
     let hp=player.health;let absorb=player.absorption();
-    let (reduced,died)=player.damage_reduced_game_explosion(amount,items);
+    let (reduced,died)=player.damage_reduced_game_accepted(amount,items);
     let absorbed=absorb.min(reduced);
     if reduced>absorbed{player.add_exhaustion(0.1);}
     receipt.reduced=reduced;receipt.absorbed=absorbed;

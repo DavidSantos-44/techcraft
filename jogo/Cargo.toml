@@ -193,6 +193,7 @@ qa-creeper-terminal-app = ["qa-creeper-tick-app","qa-creeper-game-loot","qa-cree
 qa-creeper-native-visual-clock = ["qa-creeper-terminal-app"]
 qa-creeper-game-loot = ["qa-creeper-game-block-commit"]
 qa-creeper-game-shield = ["qa-creeper-game-damage-admission"]
+qa-player-shared-contact-damage = ["qa-creeper-game-shield"]
 qa-creeper-target-acquisition = ["qa-creeper-tick-app"]
 qa-creeper-float-native = ["qa-creeper-tick-app"]
 qa-creeper-ai-app = ["qa-creeper-target-acquisition","qa-creeper-float-native","qa-creeper-terminal-app"]
