@@ -149,8 +149,14 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     let mut touched=std::collections::BTreeSet::new();
     for x in -12..=30{for z in -12..=28{
         touched.insert(ChunkPos::from_world(x,z));
-        for y in 243..=255{
-            let block=if y==246{BEDROCK}else if y==249||y==247||y==248{STONE}else{AIR};
+        // Match the previously verified actual mixed carrier's
+        // single support floor. Lower stone layers would change the
+        // selected cells and source shuffle; a safety floor is placed
+        // well below the ordinary terminal reach instead.
+        for y in 242..=255{
+            let block=if kind==RoomKind::Mixed{
+                if y==242{BEDROCK}else if y==249{STONE}else{AIR}
+            }else if y==246{BEDROCK}else if y==249||y==247||y==248{STONE}else{AIR};
             w.set_block_quiet(IVec3::new(x,y,z),block);
         }
         if x==-12||x==30||z==-12||z==28{for y in 250..=253{w.set_block_quiet(IVec3::new(x,y,z),OBSIDIAN);}}
@@ -260,7 +266,7 @@ pub fn general60_open_proof()->Result<(),String>{
     let result=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().receipts.last().unwrap().as_ref().ok_or("mixed staged terminal refused")?;
     let f=result.farm.as_ref().ok_or("farm receipt missing")?;assert_eq!(f.deaths,vec![101,103]);assert_eq!(f.drops,1);assert_eq!(f.xp_points,0);
     let indirect=result.support.as_ref().unwrap().iter().filter(|r|b::ladder_facing(r.block).is_some()&&r.kind==crate::creeper_torch_support::RemovalKind::LostSupport).count();
-    assert!(indirect>0,"no indirect ladder from actual mixed stage");
+    assert!(indirect>0,"no indirect ladder from actual mixed stage: {:?}",result.support);
     assert!(a.orbs.is_empty());assert!(!a.mobs.iter().any(|m|m.id==931));
     for(p,id)in LADDERS{if a.world.get_block(p)==id{assert!(crate::building::ladder_supported(&a.world,p));}}
     let removed=result.destroyed.clone();let drops=a.drops.clone();let survivor=a.mobs.iter().find(|m|m.id==105).unwrap().health;
