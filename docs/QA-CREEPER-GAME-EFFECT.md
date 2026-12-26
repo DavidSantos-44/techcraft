@@ -9,3 +9,11 @@ A inspeção de Explosion e ExplosionDamageCalculator confirmou:
 * Fora do limite da potência virtual, ou direção nula, a consulta da entidade não gera recibo.
 
 O módulo calcula a grade em f64 original, usa as caixas e raios reais do motor em f32, rejeita chunk ausente em vez de inventar cobertura. Os testes distinguem ar livre, laje e parede inteira, além de valores fracionários e limites. Isso não prova identidade de raios na fronteira numérica Java, dano efetivamente admitido, encantamentos, dificuldade, aplicação de movimento, destruição de blocos, itens, nuvem ou cabeças. Nenhum desses efeitos foi habilitado ou alterado. A rotina legada continua intacta.
+
+## Células candidatas do efeito virtual (sem destruir)
+
+Auditoria adicional de Explosion e dos dados de propriedades dos blocos na mesma referência oficial sem áudio. O conjunto de direções usa a casca de uma grade cúbica de 16³ células; são 1.352 amostras. Convenções numéricas e ordenação do sorteio foram verificadas contra uma referência independente em Java, com seed fixa e ar conhecido, posições ordenadas e SHA-256.
+
+O adaptador de bloco resolve resistência virtual (diferente de dureza) explicitamente apenas para IDs de jogo auditados: pedra/pedregulho/ardósia/lajes de pedra, terra/areia, grama/cascalho, vidro, tábuas, obsidiana, rocha-base e fluidos água/lava. Blocos desconhecidos e chunks ausentes recusam o plano integral. O plano também guarda os bloqueadores consultados, mesmo quando não selecionados, para recusar estado alterado. A prova em geometria real confirma vidro/terra selecionados, obsidiana e líquido preservados, recusa de material desconhecido e ausência de mutações.
+
+Não há pressuposto de paridade de border/altura Java, RNG global, tabela inteira de materiais, callbacks de blocos, gotas, reações em cadeia ou regra de mobGriefing. Nenhuma modificação de terreno foi habilitada na prova.
