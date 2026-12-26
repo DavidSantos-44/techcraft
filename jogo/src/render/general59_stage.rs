@@ -78,16 +78,14 @@ fn validate_bodies(kind:RoomKind,mobs:&[Mob])->Result<bool,String>{
     for m in mobs{
         if m.id==kind.body()&&crate::creeper_native_archive::confirmed(m)&&!source{source=true;continue;}
         if kind!=RoomKind::Farm||!FARM_BODIES.iter().any(|(id,ty,_)|*id==m.id&&*ty==m.kind)
-            ||m.is_juvenile()||m.eco_id.is_some()||m.burn_timer>0.||!m.health.is_finite()||m.health<=0.
+            ||m.is_juvenile()||m.eco_id.is_some()||m.pig_saddled()||m.burn_timer>0.||!m.health.is_finite()||m.health<=0.
             ||mobs.iter().filter(|x|x.id==m.id).count()!=1{return Err("Entidade fora da cena Geral 59.".into());}
     }
-    // The transient native damage window and player credit are not
-    // serialized yet. Never invent them when reopening an unfinished
-    // wounded encounter. A completed encounter resumes normally.
-    if source&&kind==RoomKind::Farm&&FARM_BODIES.iter().any(|(id,_,_)|
-        !mobs.iter().any(|m|m.id==*id&&m.health==m.def().max_health)){
-        return Err("Cena de animais interrompida durante o combate. Abra uma cópia nova da prévia; o save ficou intacto.".into());
-    }
+    // Java 1.21.1 cold entity NBT stores Health/HurtTime/
+    // HurtByTimestamp/DeathTime/AbsorptionAmount, but not invulnerable
+    // ticks, lastHurt, lastHurtByPlayerTime or the referenced player.
+    // A restored living body therefore has a fresh admission window
+    // and no recent-player credit. Missing bodies stay missing.
     Ok(source)
 }
 // Native Creeper persistence and retained farm records have separate
@@ -101,15 +99,26 @@ fn loaded_bodies(loaded:&save::SaveGame)->Vec<Mob>{
 pub(super) fn prepare_open(path:&Path)->Result<Option<PreparedRoom>,String>{
     let Some(kind)=scoped_room(path)?else{return Ok(None);};
     let data=local_data(kind)?;
-    // Preflight identities and incomplete damage history before
+    // Preflight identities before
     // replacing the currently loaded ordinary world.
     let loaded=save::load_game(path).map_err(|e|e.to_string())?;
     if loaded.base_seed!=kind.seed()||loaded.world.seed!=kind.seed()||loaded.world.dimension!=Dimension::Overworld||loaded.world.native_clock.is_none()
-        ||loaded.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival){return Err("Seed/relógio da cena inválido.".into());}
+        ||!loaded.world.pig_saddle_ids().is_empty()||loaded.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival){return Err("Seed/relógio da cena inválido.".into());}
     validate_bodies(kind,&loaded_bodies(&loaded))?;
     Ok(Some(PreparedRoom{kind,data}))
 }
 impl App{
+    pub(super) fn general59_save_check(&self)->Result<(),String>{
+        let Some(entry)=self.current_world.as_ref()else{return Ok(());};
+        if scoped_room(&entry.save_path)?!=Some(RoomKind::Farm){return Ok(());}
+        // Current FAR archive does not carry the source Fire field.
+        // Never silently turn a burning receiver into a dry one.
+        if self.mobs.iter().any(|m|m.id!=RoomKind::Farm.body()&&m.burn_timer>0.){
+            return Err("Animal ainda queimando: o estado de fogo desta cena não pode ser salvo. Arquivo anterior mantido.".into());
+        }
+        validate_bodies(RoomKind::Farm,&self.mobs)?;
+        Ok(())
+    }
     pub(super) fn bind_general59_room(&mut self,room:PreparedRoom)->Result<(),String>{
         let kind=room.kind;
         if self.world.dimension!=Dimension::Overworld||self.base_seed!=kind.seed()||self.world.seed!=kind.seed()
@@ -182,7 +191,7 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     write_new(&entry.dir.join(WORLD_FILE),kind.marker())?;
     let loaded=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
     assert_eq!(loaded.world.seed,seed);assert!(loaded.world.native_clock.is_some());
-    assert!(validate_bodies(kind,&loaded_bodies(&loaded))?);
+    let restored=loaded_bodies(&loaded);assert!(validate_bodies(kind,&restored)?);assert_eq!(restored.len(),if kind==RoomKind::Farm{4}else{1});
     Ok(())
 }
 pub fn prepare_general59_stage(root:&Path)->Result<(),String>{
@@ -240,10 +249,26 @@ pub fn general59_open_proof()->Result<(),String>{
     assert!(a.creeper_tick_probe.as_ref().unwrap().room_active());
     assert!(a.load_save_from(&torch.save_path).is_err());assert_eq!(a.world.seed,RoomKind::Farm.seed());
     assert!(a.creeper_tick_probe.as_ref().unwrap().room_active(),"refused opening cannot clear current probe");
-    a.player=Player::new(Vec3::new(9.5,250.,8.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=-0.28;
-    a.player.on_ground=true;a.survival.inventory.selected=8;assert!(a.attack_tick());
+    let pristine=std::fs::read(&farm.save_path).map_err(|e|e.to_string())?;
+    a.mobs.iter_mut().find(|m|m.id==101).unwrap().burn_timer=1.;
+    assert!(!a.save_game());assert_eq!(std::fs::read(&farm.save_path).map_err(|e|e.to_string())?,pristine);
+    a.mobs.iter_mut().find(|m|m.id==101).unwrap().burn_timer=0.;play(&mut a);
+    fn wound(a:&mut App){
+        a.player=Player::new(Vec3::new(9.5,250.,8.5));a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=-0.28;
+        a.player.on_ground=true;a.survival.inventory.selected=8;assert!(a.attack_tick());
+    }
+    wound(&mut a);
     assert_eq!(a.mobs.iter().find(|m|m.id==101).unwrap().health,9.);
-    assert!(validate_bodies(RoomKind::Farm,&a.mobs).is_err(),"unfinished wounded state cannot fabricate credit on reopen");
+    let scope=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().farm.as_ref().unwrap();
+    assert_eq!(scope.receivers[&101].recent.loot_player_credit(),Some(true));
+    assert_eq!(scope.receivers[&101].window.last_hurt(),1.);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open_farm()?;
+    assert_eq!(a.mobs.iter().find(|m|m.id==101).unwrap().health,9.);
+    let scope=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().farm.as_ref().unwrap();
+    assert_eq!(scope.receivers[&101].recent.loot_player_credit(),Some(false));
+    assert_eq!(scope.receivers[&101].window,crate::damage_window::DamageWindow::default());
+    wound(&mut a);assert_eq!(a.mobs.iter().find(|m|m.id==101).unwrap().health,8.);
     let hp=a.survival.health;ignite(&mut a,RoomKind::Farm.body());
     let receipt=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap().receipts.last().unwrap().as_ref().ok_or("Farm terminal refused")?;
     let f=receipt.farm.as_ref().ok_or("farm receipt missing")?;
@@ -275,6 +300,6 @@ pub fn general59_open_proof()->Result<(),String>{
     a.mouse_right=false;assert!(a.save_game(),"{}",a.error_message);drop(a);
     let a=open_torch()?;assert_eq!(a.drops,drops);assert!(!a.mobs.iter().any(|m|m.id==RoomKind::Torch.body()));
     for(p,_)in removed{assert_eq!(a.world.get_block(p),AIR);}
-    println!("GENERAL59_OPEN_OK worlds=2 real_input=1 farm_deaths=2 credited_xp=1 indirect_torches={indirect} cold_save=1 missing_local_refusal=1 unfinished_refusal=1 no_replay=1");
+    println!("GENERAL59_OPEN_OK worlds=2 real_input=1 farm_deaths=2 credited_xp=1 indirect_torches={indirect} cold_save=1 missing_local_refusal=1 cold_wounded_history_reset=1 active_fire_save_refused=1 no_replay=1");
     Ok(())
 }

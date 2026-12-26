@@ -14,10 +14,12 @@ Abra Jogar-Geral.cmd e selecione um mundo. Nao repita a Geral 58.
      com o escudo no slot 1 se quiser. Animais perto sofrem dano e
      podem morrer, soltar seus itens e XP se voce os atingiu recentemente.
      Os mais distantes podem sobreviver. O terreno nao quebra nesta sala.
-   - Salve somente depois da explosao. Reabra e confira que os
-     sobreviventes e os itens/XP deixados no chao nao se duplicam.
-     A janela de dano temporaria no meio do combate ainda nao e salva;
-     para repetir ou recuperar uma cena interrompida, extraia outra copia.
+   - Salve e reabra antes ou depois da explosao. Vida e sobreviventes
+     devem persistir; a janela temporaria de dano e o credito de XP
+     recente reiniciam ao reabrir, como no Java 1.21.1.
+     Se houver um animal queimando, esta cena recusa o save para nao
+     perder o estado de fogo ainda nao modelado. Aguarde o fogo acabar.
+     Para repetir do comeco, extraia outra copia.
 
 2. Creeper - suporte das tochas
    - Observe o piso de terra com tochas. Mire no Creeper com o

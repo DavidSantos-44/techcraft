@@ -11789,6 +11789,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-general59-stage")]
+        if let Err(e)=self.general59_save_check(){
+            self.show_error("NÃO DEU PARA SALVAR",e,ShellScreen::Paused);return false;
+        }
         #[cfg(feature="qa-pearl-ordinary-runtime")]
         if self.has_ordinary_pearl_archive()&&(new_city.is_some()||!self.ordinary_pearl_scope()){
             self.show_error("PÉROLA NATIVA","Arquivo de voo fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
