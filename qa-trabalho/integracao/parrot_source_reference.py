@@ -307,3 +307,40 @@ assert any(n=="removeEntitiesOnShoulder" for n,_ in dismount)
 assert any(n=="aiStep" for n,_ in dismount)
 assert any(call(rs,player,"removeEntitiesOnShoulder") for _,rs in dismount)
 print("PARROT_SHOULDER_RELEASE_SOURCE_FACTS_OK identified_actual_player_methods=1 no_media=1")
+
+# Resolve inherited symbol names with descriptor, not just alias.
+living="net.minecraft.world.entity.LivingEntity"
+def actual_call(rs,owners,name,args):
+    aliases={o for c in owners for n,a,o in methods.get(c,[]) if n==name and a==args}
+    os={classes[c].replace(".","/") for c in owners}
+    d="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    out=[]
+    for i,(op,t) in enumerate(rs):
+        if not op.startswith("invoke"):continue
+        m=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(.+)$",t)
+        if m and (m.group(1) is None or m.group(1) in os) and m.group(2) in aliases and m.group(3).startswith(d):out.append(i)
+    return out
+ai=exact(player,"aiStep")
+owners=[player,living,entity]
+facts={}
+for name,args in [("isInWater",""),("isInWaterOrBubble",""),("isSleeping",""),("isInPowderSnow",""),("isSpectator",""),("canFallAtLeast","float"),("removeEntitiesOnShoulder","")]:
+    facts[name]=bool(actual_call(ai,owners,name,args))
+for n in ("fallDistance","isInPowderSnow","wasInPowderSnow"):
+    for c in owners:
+        if any(name==n for _,name,_ in fields.get(c,[])):facts[c.rsplit(".",1)[-1]+"."+n]=field(ai,c,n)
+facts["flying"]=field(ai,"net.minecraft.world.entity.player.Abilities","flying")
+facts["fall_threshold_half"]=any(op.startswith("ldc") and re.search(r"// float 0\.5f$",t.strip()) for op,t in ai)
+print("PARROT_RELEASE_AI_FACTS",json.dumps(facts,sort_keys=True))
+assert facts["removeEntitiesOnShoulder"] and facts["flying"] and facts["fall_threshold_half"]
+release=exact(player,"removeEntitiesOnShoulder")
+assert field(release,player,"timeEntitySatOnShoulder")
+assert any(op.startswith("ldc") and re.search(r"// long 20l$",t.strip()) for op,t in release)
+assert any(op=="lcmp" for op,_ in release)
+print("PARROT_RELEASE_LOCK_FACT delay20=1 clock_compared=1")
+# The player shoulder NBT tags are factual field names; verify whether
+# the shared time is read/written, without copying serialized content.
+for name in ["addAdditionalSaveData","readAdditionalSaveData"]:
+    rs=exact(player,name)
+    print("PARROT_SHOULDER_PERSIST_FACT",name,"shared_time_field="+str(field(rs,player,"timeEntitySatOnShoulder")),"left="+str(bool(actual_call(rs,owners,"getShoulderEntityLeft","") or actual_call(rs,owners,"setShoulderEntityLeft","net.minecraft.nbt.CompoundTag"))),"right="+str(bool(actual_call(rs,owners,"getShoulderEntityRight","") or actual_call(rs,owners,"setShoulderEntityRight","net.minecraft.nbt.CompoundTag"))))
+    assert not field(rs,player,"timeEntitySatOnShoulder")
+print("PARROT_RELEASE_PERSIST_SOURCE_OK no_media=1")
