@@ -489,3 +489,32 @@ pub fn native_stonecutter_process_proof()->Result<(),String>{
     println!("STONECUTTER_NATIVE_ACTUAL_PROCESS_OK craft=4 cardinal=4 collision=9/16 slabs=4 return_input=1 reopen=1 correct_tool_drop=1 wear=1 no_private_envelope=1");
     Ok(())
 }
+
+#[cfg(all(test,feature="qa-stonecutter-native"))]
+#[test]
+fn native_stonecutter_local_exact_art_and_catalog(){
+    use crate::{stonecutter_native as n,item::{ITEM_PURPUR_BLOCK,ITEM_PURPUR_SLAB}};
+    let root=std::env::temp_dir().join(format!("tc-stonecutter-native-art-{}",std::process::id()));
+    struct Cleanup(std::path::PathBuf);impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&root).unwrap();let _clean=Cleanup(root.clone());
+    let write=|name:&str,bytes:&[u8]|{let p=root.join(name);std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,bytes).unwrap();};
+    write("data/minecraft/recipe/synthetic_slab.json",br#"{"type":"minecraft:stonecutting","ingredient":"minecraft:purpur_block","result":{"id":"minecraft:purpur_slab","count":2}}"#);
+    write("assets/minecraft/textures/gui/container/stonecutter.png",&STONECUTTER_SYNTHETIC_PANEL);
+    for (_,name) in n::TILES{write(&format!("assets/minecraft/textures/{name}.png"),&STONECUTTER_SYNTHETIC_PANEL);}
+    write("assets/minecraft/blockstates/stonecutter.json",br#"{"variants":{"facing=north":{"model":"minecraft:block/stonecutter"},"facing=east":{"model":"minecraft:block/stonecutter","y":90},"facing=south":{"model":"minecraft:block/stonecutter","y":180},"facing=west":{"model":"minecraft:block/stonecutter","y":270}}}"#);
+    // Asymmetric synthetic model validates all four dispatches without
+    // sharing or embedding any original game texture/model bytes.
+    write("assets/minecraft/models/block/stonecutter.json",br##"{"textures":{"top":"minecraft:block/stonecutter_top","side":"minecraft:block/stonecutter_side","bottom":"minecraft:block/stonecutter_bottom","saw":"minecraft:block/stonecutter_saw"},"elements":[{"from":[0,0,0],"to":[16,9,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"west":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[2,9,4],"to":[6,12,12],"faces":{"east":{"texture":"#saw"},"west":{"texture":"#saw"}}}]}"##);
+    let pack=crate::texpack::load_from_path(&root).unwrap();assert!(pack.hud().stonecutter_panel.is_some());
+    for (t,name) in n::TILES{assert_eq!(crate::texpack::tile_for_texture_path(name),Some(t));assert!(pack.tile(t).is_some());}
+    let data=crate::vanilla_data::load_from_path(&root).unwrap();
+    let items=ItemRegistry::new();let input=ItemStack::new(&items,ITEM_PURPUR_BLOCK,1);
+    let row=data.stonecutting.for_input(Some(input)).next().unwrap();assert_eq!(row.stack(&items).item,ITEM_PURPUR_SLAB);assert_eq!(row.stack(&items).count,2);
+    let mut orientations=Vec::new();
+    for (id,_) in n::MAPPINGS{let q=data.models.quads(id).unwrap();assert_eq!(q.len(),8);assert!(q.iter().all(|q|n::TILES.iter().any(|(t,_)|*t==q.tile)));
+        let saw=q.iter().find(|q|q.tile==n::TILES[3].0).unwrap();
+        orientations.push(saw.corners);
+    }
+    for i in 0..4{for j in i+1..4{assert_ne!(orientations[i],orientations[j]);}}
+    println!("STONECUTTER_NATIVE_LOCAL_ART_OK models=4 exact_tiles=4 panel=1 compact_recipe=1 authored_fixture=1");
+}

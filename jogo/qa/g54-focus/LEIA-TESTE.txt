@@ -1,0 +1,14 @@
+TECHCRAFT - GERAL 54
+Mundo descartavel "Estacoes de pedra" (Sobrevivencia).
+Abra Jogar-Geral.cmd. Para a sua arte local, coloque textures.zip ao lado
+do TechCraft.exe; os arquivos locais nunca foram incluidos no pacote.
+
+1) Rebolo: use as duas picaretas danificadas e encantadas dos slots 1/2.
+   Repare, confira a retirada dos encantamentos, XP e durabilidade.
+   O livro encantado do slot 3 deve se tornar comum.
+2) Cortador de pedra: coloque os blocos purpur do slot 4 e escolha lajes.
+   Cada bloco gera duas lajes. Feche com entrada ainda no cortador;
+   ela deve voltar ao inventario. Salve e reabra.
+   Na bancada, use 1 ferro (slot 5) e 3 pedras (slot 6) para fabricar
+   outro cortador. Coloque, gire, quebre com a picareta e recupere.
+Somente estes dois testes novos; nao repita testes ja aprovados.

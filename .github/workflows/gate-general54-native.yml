@@ -1,0 +1,85 @@
+name: General 54 native stations full mixed regression
+on:
+  push:
+    branches: ['dot/qa-general54-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native'
+  PRIOR_FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native'
+  STATION_REFERENCE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general54-native
+          cache-on-failure: true
+      - name: Complete mixed profile and exact layered archive witnesses
+        run: |
+          export TECHCRAFT_HUT_CAT_WITNESS="$RUNNER_TEMP/g53-hct.dvxl"
+          export TECHCRAFT_NATIVE_CLOCK_WITNESS="$RUNNER_TEMP/g53-nwc.dvxl"
+          export TECHCRAFT_VINE_WITNESS="$RUNNER_TEMP/g53-vine.dvxl"
+          export TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/g53-worldgen.bin"
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/g53-hpc.dvxl"
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/g53-ejn.dvxl"
+          cargo test --locked --features "$FEATURES" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g53-mixed.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g53-mixed.log"; exit 1; }
+          grep -E 'HUT_CAT_|HCT1_|VINE_NATIVE_|VINE_WORLDGEN_|NATIVE_WORLD_CLOCK_|NWC1_|GENERAL51_ORIGINAL_MAIN_ATLAS|test result:' "$RUNNER_TEMP/g53-mixed.log"
+          for witness in HUT_CAT_NATIVE_APP_OK VINE_NATIVE_KERNEL_OK VINE_WORLDGEN_REAL_OK NATIVE_WORLD_CLOCK_APP_OK NWC1_HCT1_HPC1_MIX_OK GENERAL51_EJN1_HPC1_MIXED_OK; do
+            grep -q "$witness" "$RUNNER_TEMP/g53-mixed.log"
+          done
+          for file in "$TECHCRAFT_HUT_CAT_WITNESS" "$TECHCRAFT_NATIVE_CLOCK_WITNESS" "$TECHCRAFT_VINE_WITNESS" "$TECHCRAFT_VINE_WORLDGEN_WITNESS"; do test -s "$file"; done
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g53-mixed.log"; fi
+          TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/g53-prior-worldgen.bin" cargo test --locked --features "$PRIOR_FEATURES,qa-hut-cat-native,qa-vine-native,qa-native-world-clock" --lib vine_worldgen_existing_voxel_witness -- --nocapture
+          cmp "$TECHCRAFT_VINE_WORLDGEN_WITNESS" "$RUNNER_TEMP/g53-prior-worldgen.bin"
+          cargo test --locked --features "$PRIOR_FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g53-prior-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g53-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g53-prior-atlas.log")
+          for test in hut_cat_old_reader_refuses_actual_native_witness vine_native_old_reader_refuses_actual_witness native_world_clock_old_reader_refuses_actual_witness; do
+            cargo test --locked --features "$PRIOR_FEATURES" --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g53-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g53-$test.log"
+          done
+          cargo test --locked --features "$FEATURES" --test casca --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos -- --test-threads=1
+      - name: Actual executable and ordinary world builder
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general53_native_hut_clock_stage --example qa_general54_native_stations_stage
+          exe=target/debug/jogo-voxel-david
+          stage=target/debug/examples/qa_general53_native_hut_clock_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/g53-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_EJN1_OK "$RUNNER_TEMP/g53-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_FALLBACK_OK "$RUNNER_TEMP/g53-fresh-process.log"
+          "$stage" "$RUNNER_TEMP/g53-stage-proof"
+          TECHCRAFT_GENERAL53_STAGE="$RUNNER_TEMP/g53-stage-proof" cargo test --locked --features "$FEATURES" --lib general53_ordinary_stage_actual_app_open_and_bed -- --nocapture | tee "$RUNNER_TEMP/g53-stage-app.log"
+          grep -q GENERAL53_STAGE_APP_OK "$RUNNER_TEMP/g53-stage-app.log"
+          python ../qa-trabalho/integracao/grindstone_native_process.py "$exe"
+          export TECHCRAFT_STONECUTTER_NATIVE_WITNESS="$RUNNER_TEMP/g54-native-stonecutter.dvxl"
+          python ../qa-trabalho/integracao/stonecutter_native_process.py "$exe"
+          cargo test --locked --features "$FEATURES" --lib native_stonecutter_local_exact_art_and_catalog -- --nocapture | tee "$RUNNER_TEMP/g54-local-art.log"
+          grep -q STONECUTTER_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g54-local-art.log"
+          cargo test --locked --features "$STATION_REFERENCE" --lib native_stonecutter_old_reader_refuses_actual_witness -- --nocapture | tee "$RUNNER_TEMP/g54-old-reader.log"
+          grep -q STONECUTTER_NATIVE_OLD_READER_REFUSED "$RUNNER_TEMP/g54-old-reader.log"
+          newstage=target/debug/examples/qa_general54_native_stations_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then newstage="$newstage.exe"; fi
+          "$newstage" "$RUNNER_TEMP/g54-stage-proof"
