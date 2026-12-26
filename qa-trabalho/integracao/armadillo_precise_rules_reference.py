@@ -319,5 +319,23 @@ for n,a in ram_methods:
         except AssertionError:continue
         if any(op.startswith("invoke") and re.search(re.escape(classes[goat])+r"\."+re.escape(drop_alias)+r":\(\)Z",t) for op,t in r):drop_found=True
         if any(op=="getstatic" and re.search(re.escape(classes[tags])+r"\."+re.escape(tag_field)+r":",t) for op,t in r):tag_found=True
+# The tag check can be a mapped helper or an implementation lambda.
+# Identify the exact field reference's owning method, then require
+# the actual RamTarget tick calls that helper (or contains it).
+if not tag_found:
+    tag_methods=set();current=None
+    for line in disasm(ram).splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            m=re.search(r"\b([\w$]+)\(",line);current=m.group(1) if m else None
+        elif current and "getstatic" in line and re.search(re.escape(classes[tags])+r"\."+re.escape(tag_field)+r":",line):
+            tag_methods.add(current)
+    helper_names={name for (owner,name),vs in rows.items() if owner==ram for _,o in vs if o in tag_methods}
+    print("GOAT_HORN_TAG_HELPER_FACT names="+",".join(sorted(helper_names)))
+    for n,a in ram_methods:
+        if n!="tick":continue
+        for ret in ("void","boolean"):
+            try:r=method(ram,n,a,ret)
+            except AssertionError:continue
+            if any(op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(h)+r":\(",t) for h in tag_methods) for op,t in r):tag_found=True
 assert drop_found and tag_found,(drop_found,tag_found)
 print("GOAT_HORN_SOURCE_OK actual_ram_drop_call=1 exact_snapping_tag=1 audio=0")
