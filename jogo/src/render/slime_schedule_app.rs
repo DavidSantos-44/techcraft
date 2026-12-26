@@ -13,8 +13,8 @@ use crate::{native_world_clock::Clock,slime_population::{self as pop,Population}
     slime_biome_projection::ProjectionChunk,slime_spawn::{self,NaturalDraws,SchedulerRandom,SiteInput}};
 
 pub(super) struct Runtime{
-    catalog:Catalog,
-    _structures:StructureCatalog,
+    catalog:Option<Catalog>,
+    _structures:Option<StructureCatalog>,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:bool,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec<crate::math::Aabb>,
     last_tick:u64,
@@ -55,10 +55,39 @@ impl Runtime{
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
         #[cfg(feature="qa-creeper-scheduler-native")] let creeper_enabled=catalog.has_uncosted_creeper();
-        Self{catalog,_structures:structures,
+        Self{catalog:Some(catalog),_structures:Some(structures),
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
+    }
+    #[cfg(feature="qa-slime-factual-fallback")]
+    fn factual(last_tick:u64)->Self{
+        Self{catalog:None,_structures:None,
+            #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:false,
+            #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
+            last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,
+            #[cfg(feature="qa-slime-height-summary")] fast_height:true,
+            completed:0,sampled:0,admitted:0,crossed:0}
+    }
+    fn choose_group(&self,kind:crate::slime_biome_projection::Kind,rng:&mut impl NaturalDraws)->Option<(usize,MobKind)>{
+        if let Some(catalog)=self.catalog.as_ref(){
+            let b=catalog.biome(kind.local_key())?;
+            if b.total_weight()==0{return None;}
+            let (_,entry)=rng.bounded(b.total_weight()).and_then(|draw|b.choose(draw))?;
+            let draw=rng.bounded(u32::from(entry.max-entry.min)+1)?;
+            let attempts=usize::from(entry.min)+draw as usize;
+            if b.has_cost(&entry.id){return None;}
+            let species=match entry.id.as_str(){
+                "slime"=>MobKind::Slime,
+                #[cfg(feature="qa-creeper-scheduler-native")] "creeper" if self.creeper_enabled=>MobKind::Creeper,
+                _=>return None,
+            };
+            return Some((attempts,species));
+        }
+        #[cfg(feature="qa-slime-factual-fallback")]
+        {return factual_slime_group(kind,rng).map(|n|(n,MobKind::Slime));}
+        #[cfg(not(feature="qa-slime-factual-fallback"))]
+        None
     }
     fn tick(&mut self,a:&mut App,clock:Clock){
         let t=clock.simulated_ticks();
@@ -126,17 +155,8 @@ impl Runtime{
                         if chosen.is_none(){break;}continue;
                     };
                     if chosen.is_none(){
-                        let Some(b)=self.catalog.biome(kind.local_key())else{break;};
-                        if b.total_weight()==0{break;}
-                        let Some((_,entry))=rng.bounded(b.total_weight()).and_then(|draw|b.choose(draw))else{break;};
-                        let Some(draw)=rng.bounded(u32::from(entry.max-entry.min)+1)else{break;};
-                        attempts=usize::from(entry.min)+draw as usize;
-                        if b.has_cost(&entry.id){break;}
-                        let species=match entry.id.as_str(){
-                            "slime"=>MobKind::Slime,
-                            #[cfg(feature="qa-creeper-scheduler-native")] "creeper" if self.creeper_enabled=>MobKind::Creeper,
-                            _=>break,
-                        };
+                        let Some((group_attempts,species))=self.choose_group(kind,&mut rng)else{break;};
+                        attempts=group_attempts;
                         chosen=Some((kind,species));
                     }
                     // Java rechecks membership of the exact selected
@@ -174,6 +194,85 @@ impl Runtime{
             }
         }
     }
+}
+
+// Numeric factual projection audited against Java 1.21.1 in independent
+// gate 51985345291. No biome definitions, assets or entity lists embedded.
+// Only total weight, the slime selection intervals and the width of
+// the one subsequent group-size RNG draw are needed by this slice.
+// For unsupported outcomes consume that draw, then reject exactly as the
+// local catalogue does. In particular do not turn all rolls into slimes.
+#[cfg(feature="qa-slime-factual-fallback")]
+fn factual_slime_row(kind:crate::slime_biome_projection::Kind)->(u32,u32,u32,u32,Option<u32>){
+    use crate::slime_biome_projection::Kind::*;
+    // (total, slime start, slime end, variable group width start,
+    // optional additional one-member slime draw)
+    match kind{
+        Plains|Forest|SnowyTaiga|Savanna|Beach|DarkForest|LushCaves=>(515,400,500,500,None),
+        Desert=>(515,320,420,420,None),
+        Jungle=>(517,400,500,500,None),
+        Ocean|DeepOcean=>(520,400,500,500,None),
+        River=>(615,400,500,500,None),
+        Swamp=>(516,370,470,470,Some(485)),
+        DripstoneCaves=>(610,400,500,500,None),
+        DeepDark=>(0,0,0,0,None),
+    }
+}
+#[cfg(feature="qa-slime-factual-fallback")]
+fn factual_slime_group(kind:crate::slime_biome_projection::Kind,rng:&mut impl NaturalDraws)->Option<usize>{
+    let(total,start,end,variable,single)=factual_slime_row(kind);
+    if total==0{return None;}
+    let pick=rng.bounded(total)?;
+    if pick>=total{return None;}
+    let span=if (variable..variable+10).contains(&pick){4}
+        else if kind==crate::slime_biome_projection::Kind::Jungle&&(515..517).contains(&pick){3}else{1};
+    let draw=rng.bounded(span)?;
+    if draw>=span{return None;}
+    if (start..end).contains(&pick){Some(4)}
+    else if single==Some(pick){Some(1)}else{None}
+}
+
+#[cfg(all(test,feature="qa-slime-factual-fallback"))]
+#[test]
+fn slime_scheduler_factual_all_weights_and_rng_bounds(){
+    use crate::slime_biome_projection::Kind::*;
+    // Independent explicit expected facts, all weighted integer picks and
+    // all valid second draws. The negative deep-dark path draws nothing.
+    let expected=[
+        (Plains,515,400,500,500,None),(Forest,515,400,500,500,None),
+        (Desert,515,320,420,420,None),(SnowyTaiga,515,400,500,500,None),
+        (Jungle,517,400,500,500,None),(Savanna,515,400,500,500,None),
+        (Ocean,520,400,500,500,None),(DeepOcean,520,400,500,500,None),
+        (Beach,515,400,500,500,None),(River,615,400,500,500,None),
+        (DarkForest,515,400,500,500,None),(Swamp,516,370,470,470,Some(485)),
+        (LushCaves,515,400,500,500,None),(DripstoneCaves,610,400,500,500,None),
+        (DeepDark,0,0,0,0,None),
+    ];
+    struct Script{picks:std::collections::VecDeque<u32>,bounds:Vec<u32>}
+    impl NaturalDraws for Script{
+        fn unit(&mut self)->Option<f32>{panic!("unexpected float")}
+        fn bounded(&mut self,n:u32)->Option<u32>{self.bounds.push(n);self.picks.pop_front()}
+    }
+    let mut cases=0;
+    for (kind,total,start,end,variable,single) in expected{
+        assert_eq!(factual_slime_row(kind),(total,start,end,variable,single));
+        if total==0{
+            let mut r=Script{picks:Default::default(),bounds:vec![]};
+            assert_eq!(factual_slime_group(kind,&mut r),None);assert!(r.bounds.is_empty());continue;
+        }
+        for pick in 0..total{
+            let span=if (variable..variable+10).contains(&pick){4}else if kind==Jungle&&pick>=515{3}else{1};
+            for second in 0..span{
+                let mut r=Script{picks:[pick,second].into_iter().collect(),bounds:vec![]};
+                let want=if (start..end).contains(&pick){Some(4)}else if single==Some(pick){Some(1)}else{None};
+                assert_eq!(factual_slime_group(kind,&mut r),want);
+                assert_eq!(r.bounds,[total,span]);assert!(r.picks.is_empty());cases+=1;
+            }
+        }
+    }
+    let r=Runtime::factual(72);assert!(r.catalog.is_none()&&r._structures.is_none());assert_eq!(r.last_tick,72);
+    #[cfg(feature="qa-creeper-scheduler-native")] assert!(!r.creeper_enabled);
+    println!("SLIME_FACTUAL_WEIGHTS_OK mapped=15 exact_integer_cases={cases} extra_swamp_row=1 empty_deep_dark=1 no_reroll=1 no_creeper=1");
 }
 
 /// The source uses WORLD_SURFACE (any non-air, including fluids and
@@ -237,7 +336,15 @@ impl App{
         let candidates=local_catalog_candidates(crate::texpack::java_data_reference(),&crate::texpack::java_roots());
         match Runtime::load_first(candidates,clock.simulated_ticks()){
             Ok(runtime)=>{self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
-            Err(e)=>crate::diag::warn(&format!("Spawn de slime nativo desativado: {e}")),
+            Err(e)=>{
+                #[cfg(feature="qa-slime-factual-fallback")]
+                {
+                    self.slime_scheduler=Some(Runtime::factual(clock.simulated_ticks()));
+                    crate::diag::info(&format!("Spawn de slime nativo: regras numericas internas 1.21.1 (sem JAR local: {e}); somente biomas mapeados, sem creeper nativo"));
+                }
+                #[cfg(not(feature="qa-slime-factual-fallback"))]
+                crate::diag::warn(&format!("Spawn de slime nativo desativado: {e}"));
+            },
         }
     }
     pub(super) fn complete_slime_scheduler_ticks(&mut self,before:u64,advanced:Clock){
@@ -665,9 +772,43 @@ fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
     let bad=jar("1.21.8");let exact=jar("1.21.1");std::fs::write(&wrong,&bad).unwrap();std::fs::write(&right,&exact).unwrap();
     let candidates=local_catalog_candidates(Some(wrong.clone()),&[install.clone(),install.clone()]);
     assert_eq!(candidates,vec![wrong.clone(),right.clone()]);assert!(Runtime::load(&wrong,0).is_err());
-    let r=Runtime::load_first(candidates,721).unwrap();assert_eq!(r.catalog.count(),64);assert_eq!(r._structures.count(),6);assert_eq!(r.last_tick,721);
+    let r=Runtime::load_first(candidates,721).unwrap();assert_eq!(r.catalog.as_ref().unwrap().count(),64);assert_eq!(r._structures.as_ref().unwrap().count(),6);assert_eq!(r.last_tick,721);
     assert_eq!(std::fs::read(&wrong).unwrap(),bad);assert_eq!(std::fs::read(&right).unwrap(),exact);
     assert_eq!(local_catalog_candidates(None,&[install.clone()]),vec![right.clone()]);
     std::fs::remove_file(&right).unwrap();assert!(Runtime::load_first(local_catalog_candidates(Some(wrong.clone()),&[install]),0).is_err());
     println!("SLIME_EXACT_LOCAL_REF_OK wrong_pin_refused=1 exact_sibling=1 duplicate_roots=1 no_download=1 sources_unchanged=1");
+}
+
+#[cfg(feature="qa-general66-stage")]
+impl App{
+    pub(super) fn general66_factual_room_proof(&mut self)->Result<u64,String>{
+        let r=self.slime_scheduler.as_ref().ok_or("agendador ausente na abertura real")?;
+        if r.catalog.is_some()||r._structures.is_some(){return Err("prova requer raiz vazia sem Java local".into());}
+        let ox=(self.player.pos.x+31.5).round()as i32;let oz=(self.player.pos.z-8.5).round()as i32;
+        let cp=ChunkPos::from_world(ox,oz);
+        if cp.origin()!=(ox,oz)||!slime_spawn::slime_chunk(self.world.seed,cp.x,cp.z)||!slime_spawn::slime_chunk(self.world.seed,cp.x+1,cp.z){
+            return Err("geometria da sala invalida".into());
+        }
+        let in_room=|m:&Mob|m.kind==MobKind::Slime&&m.slime_origin_known()&&m.pos.x>=ox as f32&&m.pos.x<(ox+32)as f32&&m.pos.z>=oz as f32&&m.pos.z<(oz+16)as f32&&(72.0..104.0).contains(&m.pos.y);
+        if self.mobs.iter().any(in_room){return Err("slime pre-existente".into());}
+        // No synthetic catalogue, no injected mob, no clearing ordinary
+        // census or forcing time. Advance the same completed App frames
+        // as play. First exercise the difficulty gate.
+        self.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        for _ in 0..40{self.update(0.05);}
+        if self.mobs.iter().any(in_room)||self.slime_scheduler.as_ref().is_none_or(|r|r.admitted!=0){
+            return Err("spawn indevido em Pacifico".into());
+        }
+        self.settings.difficulty=crate::shell::Difficulty::Normal;
+        for tick in 1..=2400{
+            self.update(0.05);
+            if self.mobs.iter().any(in_room){
+                let r=self.slime_scheduler.as_ref().ok_or("agendador perdido")?;
+                println!("SLIME_FACTUAL_APP_ROOM_OK tick={tick} completed={} sampled={} admitted={} crossed={} actual_update=1 peaceful_negative=1 local_assets=0",r.completed,r.sampled,r.admitted,r.crossed);
+                return Ok(tick);
+            }
+        }
+        let diag=self.slime_scheduler.as_ref().map(|r|(r.completed,r.sampled,r.admitted,r.crossed,r.projection_bakes,r.projection_hits));
+        Err(format!("sem slime natural na sala apos 2400 ticks; scheduler={diag:?} census={:?} player={:?} spawn={:?} active_pair={}/{} clock={:?}",self.ordinary_monster_counts(),self.player.pos,self.world_spawn,self.streamer.is_active(cp),self.streamer.is_active(cp.offset(1,0)),self.native_clock))
+    }
 }

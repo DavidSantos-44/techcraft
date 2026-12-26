@@ -1,0 +1,62 @@
+name: General 66 factual natural slime fallback and real room
+on:
+  push:
+    branches: ['dot/qa-general66-slime-stage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: All factual integer picks and local legacy paths
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g66-slime.log"
+          for key in SLIME_FACTUAL_WEIGHTS_OK SLIME_SCHEDULE_CROSS_CHUNK_OK SLIME_HEIGHT_SUMMARY_EXACT_OK SLIME_HEIGHT_SUMMARY_AB_OK; do grep -q "$key" "$RUNNER_TEMP/g66-slime.log"; done
+      - name: Actual ordinary open without local Java and gameplay frames
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general66_stage --example qa_general65_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general66_stage
+          old=target/debug/examples/qa_general65_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; old="$old.exe"; fi
+          "$ex" "$RUNNER_TEMP/g66-stage" | tee "$RUNNER_TEMP/g66-stage.log"
+          grep -q GENERAL66_STAGE_OK "$RUNNER_TEMP/g66-stage.log"
+          python ../qa-trabalho/integracao/general66_stage_process.py "$exe" "$RUNNER_TEMP/g66-stage" | tee "$RUNNER_TEMP/g66-open.log"
+          grep -q GENERAL66_OPEN_OK "$RUNNER_TEMP/g66-open.log"
+          grep -q GENERAL66_EXPLICIT_OFF_OK "$RUNNER_TEMP/g66-open.log"
+          grep -q SLIME_FACTUAL_APP_ROOM_OK "$RUNNER_TEMP/g66-open.log"
+          "$old" "$RUNNER_TEMP/g65-regression" | tee "$RUNNER_TEMP/g65-stage.log"
+          grep -q GENERAL65_STAGE_OK "$RUNNER_TEMP/g65-stage.log"
+          python ../qa-trabalho/integracao/general65_stage_process.py "$exe" "$RUNNER_TEMP/g65-regression" | tee "$RUNNER_TEMP/g65-open.log"
+          grep -q GENERAL65_OPEN_OK "$RUNNER_TEMP/g65-open.log"
+      - name: Existing normal feature set no fallback
+        run: |
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

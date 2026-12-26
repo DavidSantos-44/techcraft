@@ -187,3 +187,38 @@ pub fn general57_open_proof()->Result<(),String>{
     assert!(a.mobs.iter().any(|m|m.kind==MobKind::Slime&&m.slime_origin_known()));
     println!("GENERAL57_OPEN_OK actual_end_exit=1 actual_hot_pearl=1 raw5=1 debit1=1 pearl_cold=1 authored_test_catalog_only=1 actual_room_natural_slime=1 slime_cold=1");Ok(())
 }
+
+#[cfg(feature="qa-general66-stage")]
+pub fn prepare_general66_stage(root:&Path)->Result<(),String>{
+    if !root.is_absolute(){return Err("nova raiz absoluta obrigatoria".into());}
+    std::fs::create_dir(root).map_err(|e|e.to_string())?;
+    let cp=prepare_slime(root)?;
+    println!("GENERAL66_STAGE_OK worlds=1 seeded_pair={},{} no_preexisting_slime=1 assets=0",cp.x,cp.z);Ok(())
+}
+#[cfg(feature="qa-general66-stage")]
+pub fn general66_open_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch")?;
+    if std::fs::read(root.join("qa-general66-open-proof.txt")).ok().as_deref()!=Some(b"TECHCRAFT GENERAL66 DISPOSABLE 1\n"){return Err("disposable marker required".into());}
+    let worlds=crate::shell::list_worlds(&root.join("mundos"));
+    if worlds.len()!=1||worlds[0].name!=SLIME_NAME{return Err("unexpected worlds".into());}
+    let entry=worlds[0].clone();
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("g66-audio.cfg"))));
+        a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.player.on_ground=true;a.ui_open=false;
+        a.reset_streaming_around_player();Ok(a)
+    };
+    let mut a=open()?;
+    if std::env::var("DADOS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){
+        assert!(a.slime_scheduler.is_none());assert!(a.world.slime_records().is_empty());
+        println!("GENERAL66_EXPLICIT_OFF_OK");return Ok(());
+    }
+    assert!(a.world.engine_occupation.as_ref().unwrap().known());
+    assert!(a.world.slime_records().is_empty());
+    let ticks=a.general66_factual_room_proof()?;
+    let mut positive:Vec<_>=a.mobs.iter().filter(|m|m.kind==MobKind::Slime&&m.slime_origin_known()).map(|m|m.id).collect();positive.sort_unstable();
+    assert!(!positive.is_empty());assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let a=open()?;let mut reopened:Vec<_>=a.mobs.iter().filter(|m|m.kind==MobKind::Slime&&m.slime_origin_known()).map(|m|m.id).collect();reopened.sort_unstable();
+    assert_eq!(positive,reopened);assert!(a.slime_scheduler.is_some());
+    println!("GENERAL66_OPEN_OK natural_slime={} ticks={ticks} cold_same_ids=1 actual_app=1 no_assets=1",positive.len());Ok(())
+}
