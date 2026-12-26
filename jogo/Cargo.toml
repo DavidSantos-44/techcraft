@@ -177,6 +177,7 @@ qa-endermite-native = ["render","qa-masmorra"]
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
 qa-grindstone-runtime = ["qa-grindstone-app"]
+qa-grindstone-native = ["qa-grindstone-runtime","qa-end-normal-world"]
 
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []

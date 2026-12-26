@@ -1,4 +1,4 @@
-//! Ordinary represented rebolo subset, only in authenticated disposable T or tests.
+//! Represented rebolo subset, signed QA and separately opt-in ordinary worlds.
 use super::*;
 impl App {
     pub(super) fn grindstone_qa_open(&self)->bool{
@@ -18,13 +18,13 @@ impl App {
     }
 }
 #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
-pub(super) struct Session{pub at:IVec3,pub station:crate::grindstone::Station}
+pub(super) struct Session{pub at:IVec3,pub dimension:Dimension,pub station:crate::grindstone::Station}
 #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
 impl App{
     pub(super) fn grindstone_station_reachable(&self,at:IVec3)->bool{
         let p=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
         let d=self.player.pos-p;
-        self.world.get_block(at)==crate::block::GRINDSTONE&&d.dot(d)<=64.
+        self.world.is_resident(at)&&!self.survival.is_dead()&&self.world.get_block(at)==crate::block::GRINDSTONE&&d.dot(d)<=64.
     }
     pub(super) fn grindstone_scope(&self,at:IVec3)->bool{
         #[cfg(feature="qa-golem-creation-app")]
@@ -32,6 +32,8 @@ impl App{
         if !self.grindstone_station_reachable(at){return false;}
         #[cfg(all(test,feature="qa-grindstone-app"))]
         if self.grindstone_trial{return true;}
+        #[cfg(feature="qa-grindstone-native")]
+        if self.current_world.as_ref().is_some_and(|e|!e.slug.starts_with("qa-")&&java_end_runtime::ordinary_path(&e.save_path)&&std::fs::read_dir(&e.dir).is_ok_and(|mut entries|entries.all(|f|f.is_ok_and(|f|!f.file_name().to_string_lossy().starts_with("qa-"))))) {return true;}
         #[cfg(feature="qa-grindstone-runtime")]
         {return at==ROOM_AT&&self.base_seed==ROOM_SEED&&self.world.seed==ROOM_SEED
             &&self.world.dimension==Dimension::Overworld&&self.world.get_block(ROOM_MARK)==crate::block::GLOWSTONE
@@ -41,7 +43,7 @@ impl App{
     }
     pub(super) fn open_grindstone_qa(&mut self,at:IVec3){
         if !self.grindstone_scope(at){return;}
-        self.open_ui(2,2);self.grindstone_qa=Some(Session{at,station:Default::default()});
+        self.open_ui(2,2);self.grindstone_qa=Some(Session{at,dimension:self.world.dimension,station:Default::default()});
     }
     fn grindstone_qa_layout(&self)->crate::hud::GrindstoneLayout{
         let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
@@ -51,7 +53,7 @@ impl App{
         use crate::hud::GrindstoneHit::*;
         let layout=self.grindstone_qa_layout();let Some(hit)=crate::hud::grindstone_hit(&layout,self.mouse_ndc)else{return;};
         let Some(mut s)=self.grindstone_qa.take()else{return;};
-        if !self.grindstone_scope(s.at){
+        if s.dimension!=self.world.dimension||!self.grindstone_scope(s.at){
             self.grindstone_qa=Some(s);self.close_ui();return;
         }
         let shift=!right&&ui_shift_pressed(self.mod_keys());
@@ -99,7 +101,7 @@ impl App{
     }
     pub(super) fn grindstone_qa_drop(&mut self){
         use crate::hud::GrindstoneHit::*;
-        if self.grindstone_qa.as_ref().is_some_and(|s|!self.grindstone_scope(s.at)){self.close_ui();return;}
+        if self.grindstone_qa.as_ref().is_some_and(|s|s.dimension!=self.world.dimension||!self.grindstone_scope(s.at)){self.close_ui();return;}
         if self.cursor_stack.is_some(){return;}
         let hit=crate::hud::grindstone_hit(&self.grindstone_qa_layout(),self.mouse_ndc);
         let all=sneak_pressed(self.mod_keys());
@@ -352,5 +354,67 @@ pub fn grindstone_process_probe()->Result<(),String>{
     assert_eq!(native.world.drop_records().iter().filter(|d|d.stack==pending).count(),1);
     assert_eq!(native.player.unwrap().survival.inventory,inv);
     println!("GRINDSTONE_RUNTIME_PROCESS_OK opens=4 repair_remaining=82 rod_remaining=53 book=1 repair_xp={repair_xp} book_xp={book_xp} native_reopen=1 pending_drop=1 repeated_save=1 full_shift_refused=1 occupied_refused=1 duplicate_refused=1");
+    Ok(())
+}
+
+/// The actual standalone binary creates a new ordinary world; no signed
+/// room, fixture loader, or test-only interaction authority is used.
+#[cfg(feature="qa-grindstone-native")]
+pub fn grindstone_native_process_probe()->Result<(),String>{
+    use crate::{block::{AIR,GRINDSTONE},item::ITEM_BOOK};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-grindstone-native-process.txt");
+    let expected=b"TECHCRAFT NATIVE GRINDSTONE DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-grindstone-audio.cfg"))));
+    if !app.create_world_with_proof(&worlds,"Ordinary grindstone",191,GameMode::Survival,None)?{return Err(app.error_message.clone());}
+    let entry=app.current_world.clone().ok_or("New world absent")?;
+    app.eco=None;app.eco_texto=None;app.mobs.clear();app.drops.clear();app.orbs.clear();
+    let cp=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
+    let at=IVec3::new(cp.x*16+8,150,cp.z*16+8);
+    if !app.world.is_resident(at){return Err("Proof station column absent".into());}
+    for x in at.x-2..=at.x+2{for z in at.z-2..=at.z+4{
+        app.world.set_block_quiet(IVec3::new(x,149,z),STONE);
+        for y in 150..=153{app.world.set_block_quiet(IVec3::new(x,y,z),AIR);}
+    }}
+    app.world.set_block_quiet(at,GRINDSTONE);
+    app.player.pos=Vec3::new(at.x as f32+0.5,150.,at.z as f32+3.5);
+    app.survival=room_inventory(&app.items);app.screen=ShellScreen::Playing;
+    assert!(app.grindstone_scope(at));
+    let open=|a:&mut App|{
+        let d=Vec3::new(at.x as f32+0.5,150.5,at.z as f32+0.5)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        a.survival.inventory.selected=8;a.grabbed=true;a.use_right(true);
+        assert!(a.grindstone_qa_open());assert!(!a.grindstone_qa_vertices().is_empty());
+    };
+    let tap=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(false);};
+    let input=|a:&mut App,i:usize,to:usize|{let l=a.grindstone_qa_layout();tap(a,l.inventory[i]);tap(a,l.inputs[to]);assert!(a.cursor_stack.is_none());};
+    open(&mut app);input(&mut app,0,0);input(&mut app,1,1);
+    let l=app.grindstone_qa_layout();
+    let wanted=app.grindstone_qa.as_ref().unwrap().station.preview(&app.items).unwrap().output;
+    assert_eq!(wanted.durability,Some(82));assert!(wanted.enchants.is_empty());
+    tap(&mut app,l.output);assert_eq!(app.cursor_stack,Some(wanted));tap(&mut app,l.inventory[0]);
+    assert!(app.close_ui_key(KeyCode::Escape));
+    open(&mut app);input(&mut app,2,1);let l=app.grindstone_qa_layout();
+    tap(&mut app,l.output);let converted=app.cursor_stack.unwrap();assert_eq!(converted.item,ITEM_BOOK);
+    tap(&mut app,l.inventory[2]);assert!(app.close_ui_key(KeyCode::Escape));
+    let total=app.orbs.iter().map(|o|o.amount).sum::<u32>();assert!((31..=60).contains(&total));
+    open(&mut app);let pending=app.survival.inventory.slots[5].unwrap();input(&mut app,5,0);
+    app.world.set_block_quiet(at,AIR);let l=app.grindstone_qa_layout();tap(&mut app,l.output);
+    assert!(!app.grindstone_qa_open());assert!(app.survival.inventory.slots.contains(&Some(pending)));
+    app.world.set_block_quiet(at,GRINDSTONE);
+    let oldpos=app.player.pos;app.player.pos=oldpos+Vec3::new(0.,0.,32.);
+    assert!(!app.grindstone_scope(at));app.player.pos=oldpos;
+    assert!(app.save_game());let before=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-grindstone-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;
+    assert!(cold.grindstone_scope(at));assert!(!cold.grindstone_qa_open());
+    assert!(cold.survival.inventory.slots.contains(&Some(wanted))&&cold.survival.inventory.slots.contains(&Some(converted))&&cold.survival.inventory.slots.contains(&Some(pending)));
+    assert_eq!(cold.orbs.iter().map(|o|o.amount).sum::<u32>(),total);
+    assert_eq!(fs::read(&entry.save_path).map_err(|e|e.to_string())?,before);
+    println!("GRINDSTONE_NATIVE_ACTUAL_PROCESS_OK repair=82 book=1 xp={total} scope_removed=1 input_returned=1 distant_refused=1 cold_reopen=1 source_unchanged=1");
     Ok(())
 }

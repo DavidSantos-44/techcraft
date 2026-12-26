@@ -13418,7 +13418,7 @@ impl App {
         }
         if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
-        if self.grindstone_qa.as_ref().is_some_and(|s|!self.grindstone_station_reachable(s.at)){self.close_ui();}
+        if self.grindstone_qa.as_ref().is_some_and(|s|s.dimension!=self.world.dimension||!self.grindstone_station_reachable(s.at)){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -28035,6 +28035,8 @@ pub use rod_runtime_room_app::rod_room_process_probe;
 mod grindstone_qa;
 #[cfg(feature="qa-grindstone-runtime")]
 pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
+#[cfg(feature="qa-grindstone-native")]
+pub use grindstone_qa::grindstone_native_process_probe;
 
 #[cfg(feature="qa-masmorra")] mod masmorra;
 #[cfg(feature="qa-tridente")] mod tridente;
