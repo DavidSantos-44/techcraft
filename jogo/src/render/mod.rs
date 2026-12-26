@@ -3840,6 +3840,7 @@ impl App {
         if kind==MobKind::Cat{return Sound::Silence;}
         Sound::MobAmbient(match kind {
             #[cfg(feature="qa-parrot-body")] MobKind::Parrot=>return Sound::Silence,
+            #[cfg(feature="qa-ocelot-body")] MobKind::Ocelot=>return Sound::Silence,
             #[cfg(feature="qa-bat-native")] MobKind::Bat=>return Sound::Silence,
             #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>return Sound::Silence,
             MobKind::Pig => MobVoice::Pig,
