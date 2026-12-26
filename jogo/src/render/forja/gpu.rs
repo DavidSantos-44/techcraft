@@ -6,6 +6,7 @@ struct Geometry {
     indices: Buffer,
     index_format: IndexFormat,
     spans: Vec<std::ops::Range<u32>>,
+    indirect: Option<super::super::carving::RigIndirect>,
 }
 pub(in crate::render) struct Renderer {
     geometry: [Geometry; 3],
@@ -85,10 +86,12 @@ impl Renderer {
             let (indices,index_format)=super::super::carving::rig_index_buffer(device,&mesh.indices,"forja mesh");
             let vertices=if let Some(all)=&mut packed{create(bytemuck::cast_slice(&all[i]),BufferUsages::VERTEX)}else{create(bytemuck::cast_slice(&mesh.vertices),BufferUsages::VERTEX)};
             #[cfg(test)]println!("RIG_VERTEX_STORAGE forja lod={i} vertices={} bytes={} reference_bytes={} mode={}",mesh.vertices.len(),mesh.vertices.len()*if use_packed{16}else{28},mesh.vertices.len()*28,if use_packed{"packed"}else{"reference"});
+            let indirect=super::super::carving::RigIndirect::new(device,&mesh.spans,|k|((i*N+k)*CAP)as u32,0,true,"forja");
             Geometry {
                 vertices,
                 indices,index_format,
                 spans: mesh.spans,
+                indirect,
             }
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -131,6 +134,7 @@ impl Renderer {
                 continue;
             }
             stats += self.geometry[l].spans.last().unwrap().end as usize * count;
+            if let Some(cmd)=self.geometry[l].indirect.as_mut(){cmd.update_count(q,count as u32);}
             for k in 0..N {
                 let start = (l * N + k) * CAP;
                 q.write_buffer(
@@ -154,6 +158,7 @@ impl Renderer {
             pass.set_vertex_buffer(0, g.vertices.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
             pass.set_index_buffer(g.indices.slice(..), g.index_format);
+            if let Some(cmd)=&g.indirect{cmd.draw(pass);continue;}
             for (k, r) in g.spans.iter().enumerate() {
                 if r.is_empty() {
                     continue;

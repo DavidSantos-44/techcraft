@@ -5,6 +5,7 @@ struct Geometry {
     vertices: Buffer,
     indices: Buffer,
     spans: Vec<std::ops::Range<u32>>,
+    indirect: Option<super::super::carving::RigIndirect>,
 }
 pub(in crate::render) struct Renderer {
     geometry: [Geometry; 3],
@@ -74,10 +75,12 @@ impl Renderer {
                     usage,
                 })
             };
+            let indirect=super::super::carving::RigIndirect::new(device,&mesh.spans,|k|k as u32,1,false,"prisma");
             Geometry {
                 vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
                 indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
                 spans: mesh.spans,
+                indirect,
             }
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -125,6 +128,7 @@ impl Renderer {
         pass.set_vertex_buffer(0, g.vertices.slice(..));
         pass.set_vertex_buffer(1, self.instances.slice(..));
         pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+        if let Some(cmd)=&g.indirect{cmd.draw(pass);return;}
         for (k, r) in g.spans.iter().enumerate() {
             let i = k as u32;
             pass.draw_indexed(r.clone(), 0, i..i + 1);

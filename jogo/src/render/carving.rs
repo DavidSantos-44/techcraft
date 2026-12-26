@@ -206,3 +206,63 @@ pub(super) fn assert_packed_rig_exact(vertices:&[Vertex],packed:&[PackedVertex])
         assert_eq!(original.material,new.mat_normal&((1<<29)-1));
     }
 }
+
+// Optional submission optimization only: same approved vertices, index
+// ranges, base vertex, instance intervals, shaders and draw order.
+fn indirect_requirements()->wgpu::Features{
+    wgpu::Features::MULTI_DRAW_INDIRECT|wgpu::Features::INDIRECT_FIRST_INSTANCE
+}
+pub(super) fn rig_indirect_features(adapter:&wgpu::Adapter)->wgpu::Features{
+    let req=indirect_requirements();
+    if cfg!(feature="qa-rig-indirect")&&adapter.features().contains(req){req}else{wgpu::Features::empty()}
+}
+fn rig_indirect_enabled(device:&wgpu::Device)->bool{
+    let enable=cfg!(feature="qa-rig-indirect")&&device.features().contains(indirect_requirements());
+    #[cfg(test)]let enable=enable&&std::env::var_os("TECHCRAFT_RIG_INDIRECT_REFERENCE").is_none();
+    enable
+}
+#[repr(C)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,bytemuck::Pod,bytemuck::Zeroable)]
+struct IndirectArgs{index_count:u32,instance_count:u32,first_index:u32,base_vertex:i32,first_instance:u32}
+const _:()=assert!(std::mem::size_of::<IndirectArgs>()==20);
+fn indirect_args(spans:&[std::ops::Range<u32>],first:impl Fn(usize)->u32,count:u32)->Vec<IndirectArgs>{
+    spans.iter().enumerate().filter(|(_,r)|!r.is_empty()).map(|(k,r)|IndirectArgs{
+        index_count:r.end-r.start,instance_count:count,first_index:r.start,base_vertex:0,first_instance:first(k)
+    }).collect()
+}
+pub(super) struct RigIndirect{buffer:wgpu::Buffer,args:Vec<IndirectArgs>,last_count:u32,
+    #[cfg(test)] used:std::sync::atomic::AtomicBool}
+impl RigIndirect{
+    pub(super) fn new(device:&wgpu::Device,spans:&[std::ops::Range<u32>],first:impl Fn(usize)->u32,count:u32,dynamic:bool,label:&str)->Option<Self>{
+        use wgpu::{util::{DeviceExt,BufferInitDescriptor},BufferUsages};
+        if !rig_indirect_enabled(device){return None;}
+        let args=indirect_args(spans,first,count);
+        if args.is_empty(){return None;}
+        let usage=BufferUsages::INDIRECT|if dynamic{BufferUsages::COPY_DST}else{BufferUsages::empty()};
+        let buffer=device.create_buffer_init(&BufferInitDescriptor{label:Some(label),contents:bytemuck::cast_slice(&args),usage});
+        #[cfg(test)]println!("RIG_INDIRECT_ACTIVE {label} commands={} bytes={} dynamic={}",args.len(),args.len()*20,dynamic);
+        Some(Self{buffer,args,last_count:count,#[cfg(test)] used:std::sync::atomic::AtomicBool::new(false)})
+    }
+    /// Forja's LOD populations may change; only the instance-count word
+    /// varies. Equal counts need zero command-buffer uploads, while pose
+    /// data still follows the existing upload every frame.
+    pub(super) fn update_count(&mut self,queue:&wgpu::Queue,count:u32){
+        if self.last_count==count{return;}
+        for a in &mut self.args{a.instance_count=count;}
+        queue.write_buffer(&self.buffer,0,bytemuck::cast_slice(&self.args));self.last_count=count;
+    }
+    pub(super) fn draw<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>){
+        #[cfg(test)] if !self.used.swap(true,std::sync::atomic::Ordering::Relaxed){println!("RIG_INDIRECT_DRAW count={}",self.args.len());}
+        pass.multi_draw_indexed_indirect(&self.buffer,0,self.args.len()as u32);
+    }
+}
+#[test]
+fn rig_indirect_exact_ranges_base_and_empty(){
+    let spans=[0..5,5..5,5..14,14..16];let a=indirect_args(&spans,|k|k as u32*256,10);
+    assert_eq!(a.len(),3);
+    assert_eq!(a[0],IndirectArgs{index_count:5,instance_count:10,first_index:0,base_vertex:0,first_instance:0});
+    assert_eq!(a[1],IndirectArgs{index_count:9,instance_count:10,first_index:5,base_vertex:0,first_instance:512});
+    assert_eq!(a[2],IndirectArgs{index_count:2,instance_count:10,first_index:14,base_vertex:0,first_instance:768});
+    assert_eq!(bytemuck::cast_slice::<_,u8>(&a).len(),60);
+    println!("RIG_INDIRECT_ARGUMENTS_OK exact_order=1 empty_skip=1 stride20=1 first_instance=1");
+}

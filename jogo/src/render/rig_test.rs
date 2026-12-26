@@ -80,7 +80,7 @@ pub(super) fn scene(u: &Uniforms) -> Scene {
     let (device, queue) = pollster::block_on(adapter.request_device(
         &DeviceDescriptor {
             label: Some("QA entity actual render"),
-            required_features: Features::empty(),
+            required_features: super::carving::rig_indirect_features(&adapter),
             required_limits: limits,
             memory_hints: MemoryHints::default(),
         },
