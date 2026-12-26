@@ -2842,6 +2842,7 @@ struct App {
     was_on_ground: bool,
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
+    #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:Option<goat_native_app::Session>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3259,6 +3260,7 @@ impl App {
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
+            #[cfg(feature="qa-goat-native-ram-app")] goat_native_session:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -8546,13 +8548,14 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
-            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let before=clock.simulated_ticks();
+            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app"))] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app"))] let advanced=*clock;
+                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app"))] let advanced=*clock;
                 #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
                 #[cfg(feature="qa-slime-scheduler-native")] self.complete_slime_scheduler_ticks(before,advanced);
                 #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
+                #[cfg(feature="qa-goat-native-ram-app")] self.complete_goat_native_ticks(before,advanced);
             }
         }
     }
@@ -11794,6 +11797,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-goat-native-ram-app")]
+        if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-contact-hostile-archive")]
         if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::contact_hostile_archive_marked)
             &&(new_city.is_some()||!self.current_world.as_ref().is_some_and(|e|player_contact_app::signed_archive_path(&e.save_path))){
@@ -12439,6 +12444,7 @@ impl App {
         // successfully loaded path before any signed room overrides it.
         #[cfg(feature="qa-slime-factual-fallback")]
         self.prepare_slime_scheduler_loaded(path);
+        #[cfg(feature="qa-goat-native-ram-app")] {self.goat_native_session=None;}
         #[cfg(feature="qa-general58-stage")]
         if let Some(room)=general58{self.bind_general58_room(room)?;}
         #[cfg(feature="qa-general59-stage")]
@@ -28940,3 +28946,5 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-general65-stage")] mod general65_stage;
 #[cfg(feature="qa-general65-stage")] pub use general65_stage::{prepare_general65_stage,general65_open_proof};
 #[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
+
+#[cfg(feature="qa-goat-native-ram-app")] mod goat_native_app;

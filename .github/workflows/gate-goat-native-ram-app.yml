@@ -1,0 +1,50 @@
+name: Selected goat actual App completed tick, body contact and shield
+on:
+  push:
+    branches: ['dot/qa-goat-native-ram-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage,qa-goat-native-ram-app'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source force, selected actual App damage/shield, one completed-tick cooldown
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib goat_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/goat-native-app.log"
+          for k in GOAT_FORCE_RECEIVER_CORE_OK GOAT_NATIVE_APP_OK GOAT_RAM_TERMINAL_OK GOAT_RUNUP_MOVEMENT_OK; do grep -q "$k" "$RUNNER_TEMP/goat-native-app.log"; done
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
+      - name: No regression to packaged horn lanes
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general65_stage
+          exe=target/debug/jogo-voxel-david
+          ex=target/debug/examples/qa_general65_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
+          "$ex" "$RUNNER_TEMP/g65-regression" | tee "$RUNNER_TEMP/g65-stage.log"
+          python ../qa-trabalho/integracao/general65_stage_process.py "$exe" "$RUNNER_TEMP/g65-regression" | tee "$RUNNER_TEMP/g65-open.log"
+          grep -q GENERAL65_OPEN_OK "$RUNNER_TEMP/g65-open.log"
