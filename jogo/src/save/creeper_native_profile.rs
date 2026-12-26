@@ -17,6 +17,7 @@ fn state(v:u8)->Result<MobState,SaveError>{Ok(match v{
 fn flag(v:u8)->Result<bool,SaveError>{match v{0=>Ok(false),1=>Ok(true),_=>Err(err())}}
 fn allowed_inner(v:u32)->bool{
     if v==VERSION||!supported_disk_version(v){return false;}
+    #[cfg(feature="qa-creeper-ignite-archive")] if v==creeper_ignite_profile::VERSION{return false;}
     #[cfg(feature="qa-horse-life-native")] if v==horse_life_profile::VERSION{return false;}
     #[cfg(feature="qa-endermite-ordinary")] if v==endermite_ordinary_profile::VERSION{return false;}
     #[cfg(feature="qa-pearl-ordinary-archive")] if v==pearl_ordinary_profile::VERSION{return false;}

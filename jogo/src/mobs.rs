@@ -849,6 +849,7 @@ pub struct Mob {
     // archive restoration must not manufacture a persistence decision.
     #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
     #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:Option<crate::creeper_finalize::Traits>,
+    #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:crate::creeper_fuse_native::Fuse,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     // Explicit transient origin only while a GQA1 body is borrowed by the
     // existing App mob step; never inferred from ID or sent to DVXL.
@@ -1060,6 +1061,7 @@ impl Mob {
         Self {
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
+            #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:Default::default(),
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
             #[cfg(feature="qa-golem-created-live")]
@@ -1202,6 +1204,20 @@ impl Mob {
         return self.kind == MobKind::Drowned && crate::tridente::equipado(self.id);
         #[cfg(not(feature="qa-tridente"))]
         return false;
+    }
+    #[cfg(feature="qa-creeper-ignite-archive")]
+    pub(crate) fn native_creeper_fuse_state(&self)->Option<crate::creeper_fuse_native::Persisted>{
+        self.creeper_native_fuse.persisted(self.creeper_charged)
+    }
+    #[cfg(feature="qa-creeper-ignite-archive")]
+    pub(crate) fn ignite_native_creeper(&mut self)->bool{
+        if !crate::creeper_native_archive::confirmed(self)||!self.health.is_finite()||self.health<=0.
+            ||self.native_creeper_fuse_state().is_none(){return false;}
+        self.creeper_native_fuse.ignite();true
+    }
+    #[cfg(all(test,feature="qa-creeper-ignite-archive"))]
+    pub(crate) fn native_creeper_fuse_probe(&mut self)->u8{
+        self.creeper_native_fuse.before_ai(self.creeper_charged);self.creeper_native_fuse.ticks()
     }
     #[cfg(feature="qa-creeper-finalize-native")]
     pub(crate) fn native_creeper_traits(&self)->Option<crate::creeper_finalize::Traits>{
