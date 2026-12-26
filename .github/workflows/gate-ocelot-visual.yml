@@ -37,10 +37,14 @@ jobs:
           cargo test --locked --features "$FEATURES" --lib ocelot_ -- --nocapture | tee "$RUNNER_TEMP/ocelot-visual.log"
           grep -q OCELOT_MODEL_OK "$RUNNER_TEMP/ocelot-visual.log"
           grep -q OCELOT_VISUAL_SHEET_OK "$RUNNER_TEMP/ocelot-visual.log"
+          grep -q OCELOT_LOCAL_SHEET_OK "$RUNNER_TEMP/ocelot-visual.log"
       - name: Actual Vulkan shader original fallback
         if: runner.os == 'Linux'
         run: |
           set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export WGPU_BACKEND=vulkan
           mkdir -p "$RUNNER_TEMP/xdg"
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
           cargo test --locked --features "$FEATURES" --lib ocelot_actual_gpu_original -- --ignored --nocapture | tee "$RUNNER_TEMP/ocelot-gpu.log"
