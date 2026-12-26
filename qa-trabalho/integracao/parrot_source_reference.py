@@ -344,3 +344,13 @@ for name in ["addAdditionalSaveData","readAdditionalSaveData"]:
     print("PARROT_SHOULDER_PERSIST_FACT",name,"shared_time_field="+str(field(rs,player,"timeEntitySatOnShoulder")),"left="+str(bool(actual_call(rs,owners,"getShoulderEntityLeft","") or actual_call(rs,owners,"setShoulderEntityLeft","net.minecraft.nbt.CompoundTag"))),"right="+str(bool(actual_call(rs,owners,"getShoulderEntityRight","") or actual_call(rs,owners,"setShoulderEntityRight","net.minecraft.nbt.CompoundTag"))))
     assert not field(rs,player,"timeEntitySatOnShoulder")
 print("PARROT_RELEASE_PERSIST_SOURCE_OK no_media=1")
+
+# Verify strict release after the twenty-tick threshold from operand
+# order and branch opcode, rather than inferring from BIPUSH alone.
+tm=next(o for _,n,o in fields[player] if n=="timeEntitySatOnShoulder")
+ti=next(i for i,(op,t) in enumerate(release) if op=="getfield" and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(tm)+r":J",t))
+add=next(i for i in range(ti+1,len(release)) if release[i][0]=="ladd")
+compare=next(i for i in range(add+1,len(release)) if release[i][0]=="lcmp")
+assert any(re.search(r"// long 20l",t) for op,t in release[ti:add])
+assert release[compare+1][0]=="ifge"
+print("PARROT_RELEASE_STRICT_FACT stored_plus20_ge_now_skips=1 strict_after20=1")
