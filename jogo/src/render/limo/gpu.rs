@@ -11,6 +11,7 @@ pub(in crate::render) struct Renderer {
     pipeline: RenderPipeline,
     instances: Buffer,
     counts: [[usize; N]; 3],
+    #[cfg(feature="qa-limo-front-sort")] ordered:Vec<Instance>,
 
     atlas: BindGroup,
 }
@@ -128,6 +129,7 @@ impl Renderer {
             pipeline,
             instances,
             counts: [[0; N]; 3],
+            #[cfg(feature="qa-limo-front-sort")] ordered:Vec::with_capacity(CAP),
 
             atlas,
         }
@@ -155,6 +157,24 @@ impl Renderer {
             }
         }
         stats
+    }
+    /// Candidate only: preserve every active instance and geometry, sort
+    /// stable along the view axis for early depth. No runtime activation.
+    #[cfg(feature="qa-limo-front-sort")]
+    pub(in crate::render) fn upload_sorted(&mut self,q:&Queue,f:&Frame,eye:Vec3,forward:Vec3)->usize{
+        self.counts=f.counts;let mut stats=0;
+        for (l,&count) in f.counts.iter().enumerate(){
+            if count[0]==0{continue;}
+            for k in 0..N{
+                let n=count[k];if n==0{continue;}
+                let start=(l*N+k)*CAP;
+                self.ordered.clear();self.ordered.extend_from_slice(&f.items[start..start+n]);
+                let depth=|a:&Instance|{let p=Vec3::new(a.origin[0],a.origin[1],a.origin[2]);(p-eye).dot(forward)};
+                self.ordered.sort_by(|a,b|depth(a).total_cmp(&depth(b)));
+                stats+=self.geometry[l].spans[k].len()*n;
+                q.write_buffer(&self.instances,(start*std::mem::size_of::<Instance>())as u64,bytemuck::cast_slice(&self.ordered));
+            }
+        }stats
     }
     pub(in crate::render) fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, bind: &'a BindGroup) {
         for (l, &count) in self.counts.iter().enumerate() {

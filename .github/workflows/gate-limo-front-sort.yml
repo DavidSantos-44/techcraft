@@ -1,0 +1,60 @@
+name: Limo stable front-to-back depth ordering independent A-B
+on:
+  push:
+    branches: ['dot/qa-limo-front-sort']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-creature-rigs-main
+      - name: Existing Limo animation and gameplay regressions
+        run: |
+          cargo test --locked --features main-consolidada,qa-limo-front-sort --lib limo -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-limo-front-sort --test aldeia_zumbi
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
+      - name: Nine identical back-to-front submitted scenes and portrait materials
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_LIMO_SORT_COMPARE: '1'
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/limo-sort-stage"
+          cargo run --locked --features qa-limo-front-sort --example astra_zumbi -- "$ASTRA_STAGE"
+          unset ASTRA_PORTRAIT ASTRA_RGBA
+          cargo test --locked --features qa-limo-front-sort --lib limo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-sort-ab.log"
+          test "$(grep -c LIMO_SORT_PIXELS_OK "$RUNNER_TEMP/limo-sort-ab.log")" -eq 9
+          grep -E 'LIMO_SORT_AB_RESULT (PASS|VETO)' "$RUNNER_TEMP/limo-sort-ab.log"
+          export ASTRA_PORTRAIT=1
+          for pose in 0 1 2 3 4 side three attack walk armor1 armor2 armor3 armor4 armor5; do
+            export ASTRA_RGBA="$RUNNER_TEMP/limo-sort-$pose.rgba"
+            cargo test --locked --features qa-limo-front-sort --lib limo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/limo-sort-$pose.log"
+            grep -q LIMO_SORT_PORTRAIT_OK "$RUNNER_TEMP/limo-sort-$pose.log"
+          done
