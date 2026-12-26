@@ -1,0 +1,30 @@
+name: Selected equine species and cargo transactions
+on:
+  push:
+    branches: ['dot/qa-equine-cargo-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Exactly selected new carrier plus legacy horse tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-core equine_cargo::tests -- --nocapture
+          cargo test --manifest-path jogo/Cargo.toml --lib --no-default-features --features qa-equine-cargo-core horse::tests -- --nocapture
+          cargo check --manifest-path jogo/Cargo.toml --lib --no-default-features
