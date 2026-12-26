@@ -76,7 +76,8 @@ fn growth_room(root:&Path)->Result<(),String>{
     w.relight_area(ChunkPos::new(0,0));
     let clock=Clock::from_parts(6000,0,0,false).map_err(|_|"clock stage")?;
     if !native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("clock recusado".into());}
-    w.engine_occupation=Some(EngineOccupation::new(clock));
+    w.engine_occupation=EngineOccupation::new(clock);
+    if w.engine_occupation.is_none(){return Err("ocupação recusada".into());}
     let mut a=Mob::new(MobKind::Armadillo,AT_A,ID_A);
     let mut b=Mob::new(MobKind::Armadillo,AT_B,ID_B);
     a.breeding=AnimalAge::Juvenile{until:AGE};b.breeding=AnimalAge::Juvenile{until:AGE};
