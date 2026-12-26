@@ -218,7 +218,7 @@ mod ocaso;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
-#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+#[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
