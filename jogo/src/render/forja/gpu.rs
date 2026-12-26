@@ -93,7 +93,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Forja"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl(super::super::carving::rig_palette_shader(include_str!("skin.wgsl"),&[0x406031, 0x412f25, 0x555149, 0x719141, 0x794631, 0x924626, 0xaba99d, 0xd4cec0, 0xed3523, 0xff190d, 0xffc043])),
         });
         let packed_attrs=vertex_attr_array![0=>Float32x3,2=>Uint32];
         let reference_attrs=vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Uint32];

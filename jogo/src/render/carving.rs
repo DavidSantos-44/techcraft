@@ -206,3 +206,26 @@ pub(super) fn assert_packed_rig_exact(vertices:&[Vertex],packed:&[PackedVertex])
         assert_eq!(original.material,new.mat_normal&((1<<29)-1));
     }
 }
+
+// Preserve the original WGSL pow and all input color codes. The
+// candidate only specializes known palette calls into literals so the
+// backend may fold the constant conversion. Unknown values use the
+// exact original function. No change to materials or shading equations.
+pub(super) fn rig_palette_shader(source:&'static str,colors:&[u32])->std::borrow::Cow<'static,str>{
+    let enabled=cfg!(feature="qa-rig-palette");
+    #[cfg(test)]let enabled=enabled&&std::env::var_os("TECHCRAFT_RIG_PALETTE_REFERENCE").is_none();
+    if !enabled{return std::borrow::Cow::Borrowed(source);}
+    let mut codes=colors.to_vec();codes.sort_unstable();codes.dedup();
+    let mut shader=source.replacen("fn dye(id:u32)->vec3f{","fn dye_reference(id:u32)->vec3f{",1);
+    assert_ne!(shader,source);
+    let i=shader.find("@fragment fn skin").expect("rig fragment entry");
+    let mut wrapper=String::from("fn dye(id:u32)->vec3f { switch id {\n");
+    for color in codes{
+        use std::fmt::Write;
+        writeln!(&mut wrapper,"case 0x{color:06x}u: {{ return dye_reference(0x{color:06x}u); }}").unwrap();
+    }
+    wrapper.push_str("default: { return dye_reference(id); }\n} }\n");
+    shader.insert_str(i,&wrapper);
+    #[cfg(test)]println!("RIG_PALETTE_SPECIALIZED count={}",colors.len());
+    std::borrow::Cow::Owned(shader)
+}

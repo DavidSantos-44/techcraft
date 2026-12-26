@@ -93,7 +93,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Ocaso"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl(super::super::carving::rig_palette_shader(include_str!("skin.wgsl"),&[0x0a0a0c, 0x1d0b2a, 0x26262d, 0x2b2b31, 0x4a4750, 0x77727c, 0x7b1fa2, 0xa855f7, 0xd8d4c8, 0xe9d5ff, 0xf3e8ff])),
         });
         let packed_attrs=vertex_attr_array![0=>Float32x3,2=>Uint32];
         let reference_attrs=vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Uint32];

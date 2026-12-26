@@ -93,7 +93,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Eco"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl(super::super::carving::rig_palette_shader(include_str!("skin.wgsl"),&[0x04141a, 0x061a20, 0x0a242b, 0x0b282f, 0x0e3038, 0x0f363d, 0x14484c, 0x150f2c, 0x211842, 0x232c4e, 0x2bd8cb, 0x2c2152, 0x2ee6d6, 0x37e8dc, 0xd8fffb])),
         });
         let packed_attrs=vertex_attr_array![0=>Float32x3,2=>Uint32];
         let reference_attrs=vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Uint32];
