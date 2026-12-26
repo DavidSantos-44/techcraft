@@ -848,6 +848,7 @@ pub struct Mob {
     // Positive admission witness only. A generic constructor or cold
     // archive restoration must not manufacture a persistence decision.
     #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
+    #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:Option<crate::creeper_finalize::Traits>,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
     // Explicit transient origin only while a GQA1 body is borrowed by the
     // existing App mob step; never inferred from ID or sent to DVXL.
@@ -1044,6 +1045,7 @@ impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
+            #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
             #[cfg(feature="qa-masmorra")]
             de_gerador:false,
             #[cfg(feature="qa-golem-created-live")]
@@ -1186,8 +1188,19 @@ impl Mob {
         #[cfg(not(feature="qa-tridente"))]
         return false;
     }
+    #[cfg(feature="qa-creeper-finalize-native")]
+    pub(crate) fn native_creeper_traits(&self)->Option<crate::creeper_finalize::Traits>{
+        (self.kind==MobKind::Creeper).then_some(self.creeper_native_traits).flatten()
+    }
+    #[cfg(feature="qa-creeper-finalize-native")]
+    pub(crate) fn set_native_creeper_traits(&mut self,traits:crate::creeper_finalize::Traits)->bool{
+        if self.kind!=MobKind::Creeper||!traits.valid(){return false;}
+        self.creeper_native_traits=Some(traits);true
+    }
     pub fn def(&self) -> MobDef {
         let mut def = mob_def(self.kind);
+        #[cfg(feature="qa-creeper-finalize-native")]
+        if let Some(traits)=self.native_creeper_traits(){def.aggro_range=traits.follow_range()as f32;}
         if self.kind.is_slime(){
             let n=self.slime.size;
             def.max_health=crate::slime::max_health(n);

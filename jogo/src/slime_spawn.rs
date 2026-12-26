@@ -258,6 +258,13 @@ pub trait NaturalDraws{
 pub(crate) struct SchedulerRandom(JavaRandom);
 #[cfg(feature="qa-slime-scheduler-native")]
 impl SchedulerRandom{
+    #[cfg(feature="qa-creeper-finalize-native")]
+    pub(crate) fn next_double(&mut self)->f64{
+        let a=u64::from(self.0.next(26));let b=u64::from(self.0.next(27));
+        ((a<<27)|b)as f64/9_007_199_254_740_992.0
+    }
+    #[cfg(all(test,feature="qa-creeper-finalize-native"))]
+    pub(crate) fn direct_reference_seed(seed:u64)->Self{Self(JavaRandom::new(seed))}
     pub(crate) fn for_chunk(seed:u64,tick:u64,cp:crate::chunk::ChunkPos)->Self{
         let key=seed^tick.wrapping_mul(0x9e3779b97f4a7c15)^
             (cp.x as i64 as u64).rotate_left(11)^(cp.z as i64 as u64).rotate_left(37);
