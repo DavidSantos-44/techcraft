@@ -371,3 +371,29 @@ c,n,b=facts_for(drop)
 print("GOAT_HORN_OUTCOME_FACT calls="+c+" numeric="+n+" branch_classes="+b)
 assert len(geometry)>0 and len(drop)>0
 print("GOAT_HORN_GEOMETRY_AUDIT_OK audio=0")
+
+# Resolve exact typed calls rather than aliases from unrelated overloads.
+vec="net.minecraft.world.phys.Vec3"
+entity="net.minecraft.world.entity.Entity"
+living="net.minecraft.world.entity.LivingEntity"
+animal="net.minecraft.world.entity.animal.Animal"
+mob="net.minecraft.world.entity.Mob"
+family=[entity,living,animal,mob,goat]
+v="L"+classes[vec].replace(".","/")+";"
+delta=exact_call(geometry,"getDeltaMovement","","()"+v,family)
+pos=exact_call(geometry,"position","","()"+v,family)
+mul=exact_call(geometry,"multiply","double,double,double","(DDD)"+v,[vec])
+norm=exact_call(geometry,"normalize","","()"+v,[vec])
+add=exact_call(geometry,"add",vec,"("+v+")"+v,[vec])
+assert len(delta)==len(pos)==len(mul)==len(norm)==len(add)==1
+assert delta[0]<mul[0]<norm[0]<add[0] and pos[0]<add[0]
+assert [x[0] for x in geometry[mul[0]-3:mul[0]]]==["dconst_1","dconst_0","dconst_1"]
+bp="net.minecraft.core.BlockPos"
+bp_ret="L"+classes[bp].replace(".","/")+";"
+above=exact_call(geometry,"above","","()"+bp_ret,[bp])
+assert len(above)==1 and above[0]>add[0]
+tag_hits=[i for i,(op,t) in enumerate(geometry) if op=="getstatic" and re.search(re.escape(classes[tags])+r"\."+re.escape(tag_field)+r":",t)]
+assert len(tag_hits)==2 and tag_hits[0]>add[0] and tag_hits[1]>above[0]
+left=exact_call(drop,"hasLeftHorn","","()Z",[goat]);right=exact_call(drop,"hasRightHorn","","()Z",[goat])
+assert left and right
+print("GOAT_RAM_VECTOR_SOURCE_OK horizontal_mask_101=1 unit_direction=1 position_plus_direction=1 candidate_and_above=1 exact_tag_queries2=1 horn_presence_checks=1 audio=0")
