@@ -272,3 +272,16 @@ for n,args,_ in methods.get(count,[]):
         print("GOAT_COOLDOWN_COUNTDOWN_SOURCE_OK actual_memory_operations=1 no_media=1")
         break
 else:raise AssertionError("actual cooldown body missing")
+
+# Verify the branch in the actual countdown behavior (including any
+# lambda). The previous broad alias audit alone is insufficient for zero.
+for n,args,_ in methods.get(count,[]):
+    if n!="tick" and "lambda" not in n:continue
+    rs=exact_body(count,n,lambda a:a==args)
+    comparators=[op for op,t in rs if op.startswith("if")]
+    print("GOAT_COUNTDOWN_BRANCH_FACT",n,"args="+args,"comparators="+",".join(comparators),"sub="+str(any(op=="isub" for op,t in rs)),"max="+str(any("Math.max" in t for op,t in rs if op.startswith("invoke"))))
+    for i,(op,t) in enumerate(rs):
+        if op.startswith("if"):
+            numeric=[v.strip() for o,v in rs[max(0,i-3):i] if o in ("bipush","sipush")]
+            print("GOAT_COUNTDOWN_COMPARE_FACT",n,op,"preceding_integer_constants="+",".join(numeric))
+print("GOAT_COUNTDOWN_BRANCH_SOURCE_OK no_media=1")
