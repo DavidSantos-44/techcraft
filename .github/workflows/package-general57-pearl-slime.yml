@@ -1,7 +1,7 @@
 name: General 57 native pearl and slime Windows preview
 on:
   push:
-    branches: ['dot/qa-general57-pearl-slime-package']
+    branches: ['dot/qa-general57-pearl-slime-package-r2']
   workflow_dispatch:
 permissions:
   contents: read

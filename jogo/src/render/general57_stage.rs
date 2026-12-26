@@ -55,7 +55,10 @@ fn prepare_pearl(root:&Path)->Result<(),String>{
         for y in 248..=255{ow.set_block_quiet(IVec3::new(x,y,z),if y==248{STONE}else{AIR});}
         if x==-6||x==14||z==0||z==12{ow.set_block_quiet(IVec3::new(x,249,z),GLASS);}
     }}
-    ow.set_block_quiet(SOURCE_PORTAL,FINAL_PORTAL);
+    // A full 3x3 opening like a playable portal, not one isolated block.
+    for dx in 0..3{for dz in -1..=1{
+        ow.set_block_quiet(SOURCE_PORTAL+IVec3::new(dx,0,dz),FINAL_PORTAL);
+    }}
     for cp in [ChunkPos::new(-1,0),ChunkPos::new(0,0)]{ow.relight_chunk(cp);}
     known_clock(&mut ow,Clock::fresh());
     let mut end=World::new_dimension(SEED,Dimension::Final);end.generate_area(ChunkPos::new(3,0),2);
@@ -68,7 +71,7 @@ fn prepare_pearl(root:&Path)->Result<(),String>{
     let mut endgame=EndgameState::default();endgame.boss_defeated=true;endgame.exit_portal_built=true;endgame.crystal_mask=0;
     let registry=ItemRegistry::new();let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
     survival.inventory.slots[0]=Some(ItemStack::new(&registry,ITEM_ENDER_PEARL,8));
-    let player=PlayerSave::new(END_START,-std::f32::consts::FRAC_PI_2,0.,SOURCE_STAND,survival);
+    let player=PlayerSave::new(END_START,-std::f32::consts::FRAC_PI_2,-0.07,SOURCE_STAND,survival);
     let entry=create_world_entry(&root.join("mundos"),PEARL_NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
     let(f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let active=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:Some(&endgame),structures:None,brewing:None,wither:None,beacons:None};
@@ -132,9 +135,35 @@ pub fn general57_open_proof()->Result<(),String>{
     a.mobs.clear();a.player.on_ground=true;a.keys.insert(KeyCode::KeyW);
     for _ in 0..30{a.update(0.05);if a.world.dimension==Dimension::Overworld{break;}}
     a.keys.remove(&KeyCode::KeyW);assert_eq!(a.world.dimension,Dimension::Overworld);assert_eq!(a.player.pos,SOURCE_STAND);
-    let hp=a.survival.health;assert_eq!(hp,20.);a.player.on_ground=true;a.use_right(true);
+    let hp=a.survival.health;assert_eq!(hp,20.);a.player.on_ground=true;
+    assert!(a.ordinary_pearl_scope(),"staged world must use native ordinary input");
+    assert_eq!(a.world.get_block(SOURCE_PORTAL),FINAL_PORTAL);
+    println!("G57_SOURCE eye={:?} dir={:?} vel={:?} yaw={} pitch={}",a.player.eye(),a.player.look_dir(),a.player.vel,a.player.yaw,a.player.pitch);
+    a.use_right(true);
     assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),7);
-    for _ in 0..10{a.tick_projectiles(0.05,false);if a.world.dimension==Dimension::Final{break;}}
+    let initial=a.world.native_pearl_archive().expect("native pearl archive after actual input").flights.rows()[0];
+    println!("G57_LAUNCH {:?}",initial.flight);
+    let mut contact=false;let mut remote=false;
+    for i in 0..10{
+        for row in a.world.native_pearl_archive().into_iter().flat_map(|s|s.flights.rows()){
+            let overlap=crate::pearl_kinematics::end_portal_contact(&a.world,row.flight);
+            println!("G57_TICK {i} active={:?} flight={:?} overlap={overlap}",a.world.dimension,row.flight);
+            contact|=overlap;
+        }
+        if let Some(d)=a.inactive.iter().find(|d|d.dimension==Dimension::Final){
+            if let Some(s)=d.world.native_pearl_archive(){
+                for row in s.flights.rows(){
+                    println!("G57_TICK {i} inactive={:?} flight={:?} wall={:?}",d.dimension,row.flight,d.world.get_block(END_WALL));
+                    assert_eq!(row.id,initial.id);
+                    assert!(matches!(crate::pearl_kinematics::resident_contact(&d.world,row.flight,&d.mobs),crate::pearl_kinematics::SegmentContact::Block(_)),"actual staged wall must intersect preserved flight");
+                    remote=true;
+                }
+            }
+        }
+        a.tick_projectiles(0.05,false);if a.world.dimension==Dimension::Final{break;}
+    }
+    assert!(contact,"actual projectile body never overlapped the source portal");
+    assert!(remote,"actual projectile never reached the inactive End");
     assert_eq!(a.world.dimension,Dimension::Final);assert_eq!(a.survival.health,hp-5.);
     assert_eq!(a.player.pos,FINAL_ARRIVAL+Vec3::new(0.,1.,0.));assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
     assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open(PEARL_NAME)?;
