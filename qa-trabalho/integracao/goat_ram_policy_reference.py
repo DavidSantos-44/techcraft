@@ -53,3 +53,39 @@ for c in [goatai,goat,prepare,ram]:
             provider=None;stack=[]
         else:stack=[];provider=None
 print("GOAT_RAM_POLICY_FACTS_OK audio=0 assets=0")
+
+# Map only semantic method/field references within the actual behaviour
+# methods. Keep numeric constants and identities, never instruction dumps.
+rev={v.replace(".","/"):k for k,v in classes.items()}
+def summarize(cls):
+    label=cls.rsplit(".",1)[-1]
+    chosen={"start","stop","tick","canStillUse","checkExtraStartConditions","calculateRammingStartPosition",
+            "chooseRamPosition","getRamCandidate","finishRam","initMemories","initRamActivity","updateActivity"}
+    mapped={}
+    for name,args,obf in methods.get(cls,[]):
+        if name in chosen:mapped.setdefault(obf,set()).add(name)
+    active=None;summary={}
+    for line in dump(cls,"-c").splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            m=re.search(r"\b([\w$]+)\(",line);active=m.group(1) if m and m.group(1) in mapped else None
+        elif active:
+            m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if not m:continue
+            op,t=m.groups();calls,fs,nums=summary.setdefault(active,(set(),set(),set()))
+            if op in ("bipush","sipush"):nums.add(t.strip())
+            elif op.startswith("ldc") and re.search(r"// (?:int|float|double|long) [-0-9.]+[dfl]?$",t.strip()):nums.add(t.strip().split()[-1])
+            elif op.startswith("invoke"):
+                a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+                if a:
+                    owner=rev.get(a.group(1),cls) if a.group(1) else cls
+                    calls.update(owner.rsplit(".",1)[-1]+"."+n for n,_,o in methods.get(owner,[]) if o==a.group(2))
+            elif op in ("getfield","getstatic","putfield","putstatic"):
+                a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",t)
+                if a:
+                    owner=rev.get(a.group(1),cls) if a.group(1) else cls
+                    fs.update(owner.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(owner,[]) if o==a.group(2))
+    for obf,(calls,fs,nums) in summary.items():
+        print("GOAT_RAM_BEHAVIOR",label,",".join(sorted(mapped[obf])),"calls="+",".join(sorted(calls)),"fields="+",".join(sorted(fs)),"numbers="+",".join(sorted(nums)))
+    assert summary,cls
+for cls in [goatai,prepare,ram]:summarize(cls)
+print("GOAT_RAM_BEHAVIOR_FACTS_OK actual_methods=1 audio=0 assets=0")
