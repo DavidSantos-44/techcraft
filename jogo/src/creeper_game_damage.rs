@@ -117,9 +117,13 @@ pub(crate) fn stage_unarmored_farm(geometry:Geometry,original:&crate::mobs::Mob,
     let mut body=*original;let mut window=window;
     let admission=window.admit(geometry.raw_hp,false);
     let amount=match admission{Some(Admission::Full(n)|Admission::Difference(n))=>n,None=>0.};
-    // Same resistance reduction already used for the engine's player
-    // health path. Attribution and other effects are not guessed here.
-    let reduced=amount*body.effects.resistance_factor();
+    // Java 1.21.1 LivingEntity.getDamageAfterMagicAbsorb: perform
+    // the multiplication before division in f32, not a rounded factor.
+    // This narrow receipt handles only unarmored farm bodies.
+    let reduced=match body.effects.amplifier(EffectKind::Resistance){
+        Some(level)=>(amount*(25-5*(i32::from(level)+1))as f32/25.).max(0.),
+        None=>amount,
+    };
     if !reduced.is_finite()||reduced<0.{return None;}
     body.health=(body.health-reduced).max(0.);
     if matches!(admission,Some(Admission::Full(_))){
@@ -176,4 +180,48 @@ fn creeper_game_damage_farm_receivers_stage_actual_bodies(){
     let pig=Mob::new(MobKind::Pig,Vec3::ZERO,35);
     assert!(stage_unarmored_farm(g(f32::NAN),&pig,DamageWindow::default()).is_none());
     println!("CREEPER_GAME_FARM_STAGE_OK bodies=5 raw_unscaled=1 hurt_difference=1 motion_independent=1 no_duplicate_melee=1 resistance=1 lethal_not_removed=1 unsupported_refused=1");
+}
+
+/// Adult source dimensions from Java 1.21.1 EntityType registration.
+/// Never replace an engine body AABB just for a damage calculation:
+/// an unmatched collision shape or age is explicitly unsupported.
+pub(crate) fn adult_farm_geometry(world:&crate::world::World,power:crate::creeper_game_effect::Power,
+    center:crate::math::Vec3,body:&crate::mobs::Mob)->crate::creeper_game_effect::Admission{
+    use crate::{mobs::MobKind,creeper_game_effect::{Admission as Geometric, classify_actual_geometry}};
+    let (width,height,eye):(f32,f32,f32)=match body.kind{
+        MobKind::Cow=>(0.9,1.4,1.3),
+        MobKind::Sheep=>(0.9,1.3,1.235),
+        MobKind::Pig=>(0.9,0.9,0.9f32*0.85),
+        MobKind::Chicken=>(0.4,0.7,0.644),
+        MobKind::Rabbit=>(0.4,0.5,0.5f32*0.85),
+        _=>return Geometric::Unknown,
+    };
+    let def=body.def();
+    if body.is_juvenile()||def.half_width!=width*0.5||def.height!=height{return Geometric::Unknown;}
+    // Default knockback-resistance is zero for the supported body kinds.
+    classify_actual_geometry(world,power,center,body.pos,body.pos.y+eye,body.aabb(),0.)
+}
+#[test]
+fn creeper_game_damage_adult_farm_geometry_real_body_dimensions(){
+    use crate::{mobs::{Mob,MobKind},math::{Vec3,IVec3},world::World,chunk::ChunkPos,
+        creeper_game_effect::{Power,Admission as Geometric},block::AIR};
+    let mut w=World::new(73);w.ensure_chunk(ChunkPos::new(0,0));
+    for x in 3..13{for z in 3..13{for y in 248..254{w.set_block_quiet(IVec3::new(x,y,z),AIR);}}}
+    let center=Vec3::new(5.5,250.,8.5);let feet=Vec3::new(8.5,250.,8.5);
+    for (kind,eye) in [(MobKind::Cow,1.3f32),(MobKind::Sheep,1.235),(MobKind::Pig,0.9*0.85),(MobKind::Chicken,0.644)]{
+        let mut body=Mob::new(kind,feet,101);
+        let Geometric::Known(r)=adult_farm_geometry(&w,Power::Ordinary,center,&body)else{panic!("actual adult body unmatched: {kind:?}")};
+        assert_eq!(r.coverage.visible,r.coverage.total);
+        assert_eq!(r.raw_hp,16.75);
+        let expected=crate::creeper_game_effect::from_coverage(Power::Ordinary,[5.5,250.,8.5],[8.5,250.,8.5],
+            [8.5,f64::from(250.+eye),8.5],0.,r.coverage).unwrap();
+        assert_eq!(r,expected);
+        body.make_juvenile();
+        assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&body),Geometric::Unknown);
+    }
+    // Rabbit's current collision width is 0.5, but source is 0.4.
+    // A fake narrower receipt must not masquerade as actual geometry.
+    let rabbit=Mob::new(MobKind::Rabbit,feet,102);
+    assert_eq!(adult_farm_geometry(&w,Power::Ordinary,center,&rabbit),Geometric::Unknown);
+    println!("CREEPER_GAME_FARM_GEOMETRY_OK adults=4 source_eye_height=1 actual_aabb=1 juvenile_mismatch_refused=4 rabbit_width_mismatch_refused=1");
 }

@@ -35,6 +35,7 @@ jobs:
           cargo test --locked --features main-consolidada,qa-creeper-game-damage-admission --lib creeper_game_damage -- --nocapture | tee "$RUNNER_TEMP/game-damage.log"
           grep -q CREEPER_GAME_DAMAGE_WINDOW_OK "$RUNNER_TEMP/game-damage.log"
           grep -q CREEPER_GAME_FARM_STAGE_OK "$RUNNER_TEMP/game-damage.log"
+          grep -q CREEPER_GAME_FARM_GEOMETRY_OK "$RUNNER_TEMP/game-damage.log"
           grep -q CREEPER_GAME_DAMAGE_GEARED_OK "$RUNNER_TEMP/game-damage.log"
           cargo test --locked --features main-consolidada,qa-creeper-game-damage-admission --lib damage_window -- --nocapture
           cargo check --locked --features main-consolidada,qa-creeper-game-damage-admission --bin jogo-voxel-david
