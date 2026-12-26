@@ -876,6 +876,7 @@ pub struct Mob {
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_variant:crate::parrot_contract::Variant,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_tamed:bool,
     #[cfg(feature="qa-parrot-body")] pub(crate) parrot_sitting:bool,
+    #[cfg(feature="qa-parrot-body")] pub(crate) parrot_ride_ticks:u16,
     #[cfg(feature="qa-endermite-native")] pub(crate) endermite_lifetime:crate::endermite_native::Life,
     /// Posição dos pés (centro da base), igual ao jogador.
     pub pos: Vec3,
@@ -1093,6 +1094,7 @@ impl Mob {
             #[cfg(feature="qa-parrot-body")] parrot_variant:crate::parrot_contract::Variant::RedBlue,
             #[cfg(feature="qa-parrot-body")] parrot_tamed:false,
             #[cfg(feature="qa-parrot-body")] parrot_sitting:false,
+            #[cfg(feature="qa-parrot-body")] parrot_ride_ticks:0,
             #[cfg(feature="qa-endermite-native")] endermite_lifetime:Default::default(),
             pos,
             vel: Vec3::ZERO,

@@ -431,3 +431,5 @@ pub mod slime_population;
 #[cfg(feature="qa-slime-biome-projection")] pub mod slime_biome_projection;
 
 #[cfg(feature="qa-parrot-contract")] pub(crate) mod parrot_contract;
+
+#[cfg(feature="qa-parrot-archive")] pub(crate) mod parrot_archive;

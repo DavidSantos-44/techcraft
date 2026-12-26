@@ -380,7 +380,9 @@ mod brasa;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
+#[cfg(feature="qa-parrot-archive")] mod parrot_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-parrot-archive")] if version==parrot_profile::VERSION{return true;}
     #[cfg(feature="qa-armadillo-scute-archive")] if version==armadillo_scute_profile::VERSION{return true;}
     #[cfg(feature="qa-contact-hostile-archive")] if version==contact_hostile_profile::VERSION{return true;}
     #[cfg(feature="qa-slime-origin-native")] if version==slime_origin_profile::VERSION{return true;}
@@ -1312,6 +1314,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-pearl-end-transit-native")] let out=pearl_transit_profile::wrap(out,world,others);
     #[cfg(feature="qa-contact-hostile-archive")] let out=contact_hostile_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-armadillo-scute-archive")] let out=armadillo_scute_profile::wrap(out,world,others);
+    #[cfg(feature="qa-parrot-archive")] let out=parrot_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3785,20 +3788,25 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-parrot-archive")] let parrot_outer=save_version_of(data)==Some(parrot_profile::VERSION);
+    #[cfg(not(feature="qa-parrot-archive"))] let parrot_outer=false;
+    #[cfg(feature="qa-parrot-archive")]
+    if !parrot_outer&&(!game.world.parrot_records().is_empty()||game.others.iter().any(|d|!d.world.parrot_records().is_empty())){return Err(SaveError::CorruptChunk);}
+
     #[cfg(feature="qa-contact-hostile-archive")]
     let contact_outer=save_version_of(data)==Some(contact_hostile_profile::VERSION);
     #[cfg(not(feature="qa-contact-hostile-archive"))]
     let contact_outer=false;
     #[cfg(feature="qa-contact-hostile-archive")]
     if game.village_mobs.iter().chain(game.others.iter().flat_map(|d|&d.village_mobs))
-        .any(Mob::contact_hostile_archive_marked)&&!contact_outer{return Err(SaveError::CorruptChunk);}
+        .any(Mob::contact_hostile_archive_marked)&&!contact_outer&&!parrot_outer{return Err(SaveError::CorruptChunk);}
 
     #[cfg(feature="qa-pearl-end-transit-native")]
     let transit_outer=save_version_of(data)==Some(pearl_transit_profile::VERSION);
     #[cfg(not(feature="qa-pearl-end-transit-native"))]
     let transit_outer=false;
     #[cfg(feature="qa-pearl-ordinary-archive")]
-    if !contact_outer&&!transit_outer&&save_version_of(data)!=Some(pearl_ordinary_profile::VERSION)
+    if !contact_outer&&!transit_outer&&!parrot_outer&&save_version_of(data)!=Some(pearl_ordinary_profile::VERSION)
         &&(game.world.native_pearl_archive().is_some()||game.others.iter().any(|d|d.world.native_pearl_archive().is_some())){
         return Err(SaveError::CorruptChunk);
     }
@@ -3807,7 +3815,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(all(feature="qa-endermite-ordinary",not(feature="qa-pearl-ordinary-archive")))]
     let endermite_outer=save_version_of(data)==Some(endermite_ordinary_profile::VERSION);
     #[cfg(feature="qa-endermite-ordinary")]
-    if !contact_outer&&!endermite_outer&&!transit_outer
+    if !contact_outer&&!endermite_outer&&!transit_outer&&!parrot_outer
         &&(!game.world.ordinary_endermite_records().is_empty()||game.others.iter().any(|d|!d.world.ordinary_endermite_records().is_empty())){
         return Err(SaveError::CorruptChunk); // an EMD1 body cannot be hidden inside older native wrappers
     }
@@ -3821,7 +3829,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-endermite-ordinary")] {outer|=v==Some(endermite_ordinary_profile::VERSION);}
         #[cfg(feature="qa-pearl-ordinary-archive")] {outer|=v==Some(pearl_ordinary_profile::VERSION);}
         #[cfg(feature="qa-pearl-end-transit-native")] {outer|=v==Some(pearl_transit_profile::VERSION);}
-        if !outer&&!contact_outer{return Err(SaveError::CorruptChunk);}
+        if !outer&&!contact_outer&&!parrot_outer{return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-creeper-ignite-archive")]
     if game.village_mobs.iter().chain(game.others.iter().flat_map(|d|&d.village_mobs))
@@ -3831,13 +3839,14 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-endermite-ordinary")] {outer|=v==Some(endermite_ordinary_profile::VERSION);}
         #[cfg(feature="qa-pearl-ordinary-archive")] {outer|=v==Some(pearl_ordinary_profile::VERSION);}
         #[cfg(feature="qa-pearl-end-transit-native")] {outer|=v==Some(pearl_transit_profile::VERSION);}
-        if !outer&&!contact_outer{return Err(SaveError::CorruptChunk);}
+        if !outer&&!contact_outer&&!parrot_outer{return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-parrot-archive")] if save_version_of(data)==Some(parrot_profile::VERSION){return parrot_profile::open(data);}
     #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(data)==Some(armadillo_scute_profile::VERSION){return armadillo_scute_profile::open(data);}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(data)==Some(contact_hostile_profile::VERSION){return contact_hostile_profile::open(data);}
     #[cfg(feature="qa-slime-origin-native")] if save_version_of(data)==Some(slime_origin_profile::VERSION){return slime_origin_profile::open(data);}
@@ -6214,6 +6223,7 @@ fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(bytes)==Some(armadillo_scute_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-parrot-archive")] if save_version_of(bytes)==Some(parrot_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(bytes)==Some(contact_hostile_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-slime-origin-native")] if save_version_of(bytes)==Some(slime_origin_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-slime-occupation-native")] if save_version_of(bytes)==Some(occupation_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9332,4 +9342,14 @@ fn armadillo_scute_old_reader_refuses_exact_witness(){
     assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"ASC1")));
     assert!(game_from_bytes(&bytes).is_err());
     println!("ARMADILLO_SCUTE_OLD_READER_REFUSED");
+}
+
+#[cfg(all(test,not(feature="qa-parrot-archive")))]
+#[test]
+fn parrot_archive_old_reader_refuses_exact_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_PARROT_ARCHIVE_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();
+    assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"PRA1")));
+    assert!(game_from_bytes(&bytes).is_err());
+    println!("PARROT_ARCHIVE_OLD_READER_REFUSED");
 }

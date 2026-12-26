@@ -1,0 +1,45 @@
+name: Native parrot archive exact inner and old reader refusal
+on:
+  push:
+    branches: ['dot/qa-parrot-archive']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general66-stage'
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual multi-dimension parrot body archive and exact previous inner
+        run: |
+          set -o pipefail
+          export TECHCRAFT_PARROT_ARCHIVE_WITNESS="$RUNNER_TEMP/parrot-native.dvxl"
+          cargo test --locked --features "$OLD,qa-parrot-archive" --lib parrot_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/parrot-archive.log"
+          grep -q PARROT_ARCHIVE_BODY_OK "$RUNNER_TEMP/parrot-archive.log"
+          grep -q PARROT_ARCHIVE_PROFILE_OK "$RUNNER_TEMP/parrot-archive.log"
+          test -s "$TECHCRAFT_PARROT_ARCHIVE_WITNESS"
+          cargo test --locked --features "$OLD" --lib parrot_archive_old_reader_refuses_exact_witness -- --nocapture | tee "$RUNNER_TEMP/parrot-old.log"
+          grep -q PARROT_ARCHIVE_OLD_READER_REFUSED "$RUNNER_TEMP/parrot-old.log"
+          cargo check --locked --features "$OLD,qa-parrot-archive" --bin jogo-voxel-david
