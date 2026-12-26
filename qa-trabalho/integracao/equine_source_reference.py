@@ -588,3 +588,22 @@ if am in classes:
                 break
             window=[]
 print("TRAP_GEAR_ENCHANTABILITY_SOURCE_OK no_media=1")
+
+# Establish order of slots at the two enchant provider calls; output
+# mapped slot names only, not instructions.
+rs=exact(trap,"createSkeleton","net.minecraft.world.DifficultyInstance,net.minecraft.world.entity.animal.horse.AbstractHorse")
+slot_class="net.minecraft.world.entity.EquipmentSlot"
+slot_names={o:n for _,n,o in fields[slot_class]}
+last=None;slot_order=[]
+for op,t in rs:
+    if op=="getstatic":
+        a=re.search(r"// Field "+re.escape(classes[slot_class].replace(".","/"))+r"\.(\w+):",t)
+        if a:last=slot_names.get(a.group(1))
+    if op.startswith("invoke"):
+        a=re.search(r"// Method (?:[\w/$]+\.)?(\w+):",t)
+        if a:
+            if any(n=="enchant" and a.group(1)==alias and t.strip().split(":")[-1].startswith("("+ "".join(desc(v) for v in args.split(",") if v)+")") for n,args,alias in methods[trap]):
+                slot_order.append(last)
+assert len(slot_order)==2 and set(slot_order)=={"HEAD","MAINHAND"},slot_order
+print("TRAP_EQUIPMENT_SLOT_ORDER_FACT",json.dumps(slot_order))
+print("TRAP_EQUIPMENT_SLOT_SOURCE_OK no_media=1")
