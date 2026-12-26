@@ -54,6 +54,11 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
         let c=natural::choose(SourceBiome::Savanna,&mut rng)?;
         (c==(Choice::Armadillo{requested:3})).then_some((t,c))
     }).ok_or("weighted due ticket fixture absent")?;
+    #[cfg(feature="qa-creature-shared-distance-app")]
+    let witness=natural::SharedOrigin{player:a.player.pos,spawn:a.world_spawn.block_pos(),origin:cp};
+    #[cfg(feature="qa-creature-shared-distance-app")]
+    let plan=natural::plan_distance_group(&a.world,&a.mobs,choice,3,&sites,witness,|p|a.streamer.is_active(p),|p|a.streamer.is_active(p)).ok_or("actual distance group absent")?;
+    #[cfg(not(feature="qa-creature-shared-distance-app"))]
     let plan=natural::plan_group(&a.world,&a.mobs,choice,3,&sites,|p|a.streamer.is_active(p)).ok_or("actual group absent")?;
     assert_eq!(plan.requested,3);assert_eq!(plan.len(),3);
     let initial_chunks=a.world.chunk_count();let replay=plan.clone();
@@ -92,7 +97,17 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
         let mut permit=population.begin(cp,3).ok_or("actual group permit refused")?;
         assert!(permit.try_armadillo_group(&a.world,&mut a.mobs,plan.clone(),|_|false).is_none());
         assert!(a.mobs.is_empty());
+        #[cfg(not(feature="qa-creature-shared-distance-app"))]
         let ids=permit.try_armadillo_group(&a.world,&mut a.mobs,plan,|p|a.streamer.is_active(p)).ok_or("actual group commit refused")?;
+        #[cfg(feature="qa-creature-shared-distance-app")]
+        let ids={
+            let p=sites[0].0;
+            let stale=natural::SharedOrigin{player:Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),..witness};
+            assert!(permit.try_armadillo_group_with_distance(&a.world,&mut a.mobs,plan.clone(),stale,|p|a.streamer.is_active(p),|p|a.streamer.is_active(p)).is_none());
+            assert!(a.mobs.is_empty());
+            let ids=permit.try_armadillo_group_with_distance(&a.world,&mut a.mobs,plan,witness,|p|a.streamer.is_active(p),|p|a.streamer.is_active(p)).ok_or("actual shared distance commit refused")?;
+            println!("CREATURE_DISTANCE_APP_OK actual_shared_world_spawn=1 actual_player=1 stale_refused=1 cap_group3=1 normal_off=1");ids
+        };
         drop(permit);assert_eq!(population.counts(),(3,3));assert!(population.begin(cp,3).is_none());
         ids
     };

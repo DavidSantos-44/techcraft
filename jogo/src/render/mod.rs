@@ -12408,6 +12408,8 @@ impl App {
         let scute_room=armadillo_scute_app::prepare_open(path)?;
         #[cfg(feature="qa-general64-stage")]
         let growth_room=general64_stage::prepare_open(path)?;
+        #[cfg(feature="qa-general65-stage")]
+        let goat_room=general65_stage::prepare_open(path)?;
 
         #[cfg(feature="qa-contact-hostile-archive")]
         if save::contact_hostile_header(path)&&!player_contact_app::signed_archive_path(path){
@@ -12446,6 +12448,8 @@ impl App {
         if scute_room{self.bind_armadillo_scute_room()?;}
         #[cfg(feature="qa-general64-stage")]
         if growth_room{self.bind_armadillo_growth_room()?;}
+        #[cfg(feature="qa-general65-stage")]
+        if let Some(seed)=goat_room{self.bind_goat_horn_room(seed)?;}
         Ok(())
     }
 
@@ -28888,3 +28892,45 @@ impl App{
 
 #[cfg(feature="qa-general64-stage")] mod general64_stage;
 #[cfg(feature="qa-general64-stage")] pub use general64_stage::{prepare_general64_stage,general64_open_proof};
+
+#[cfg(all(test,feature="qa-goat-horn-atomic"))]
+#[test]
+fn goat_source_horn_app_actual_drop_cold(){
+    use crate::item::ITEM_GOAT_HORN;
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+    a.world=World::new(20);a.world.generate_area(ChunkPos::new(0,0),1);
+    for x in 4..=14{for z in 4..=14{
+        a.world.set_block_quiet(IVec3::new(x,249,z),crate::block::GRASS);
+        for y in 250..=255{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    a.world.set_block_quiet(IVec3::new(9,250,8),crate::block::STONE);
+    a.world.relight_area(ChunkPos::new(0,0));
+    a.player=Player::new(Vec3::new(13.5,250.,8.5));a.player.on_ground=true;
+    a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.loading=None;a.ui_open=false;a.grabbed=true;
+    a.survival.mode=GameMode::Survival;a.reset_streaming_around_player();a.mobs.clear();a.drops.clear();a.orbs.clear();
+    let mut goat=Mob::new(MobKind::Goat,Vec3::new(8.5,250.,8.5),21);
+    let id=goat.id;let initial=goat.goat_horns();assert!(goat.arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));
+    a.mobs.push(goat);a.farm_active=true;
+    a.update(0.05);
+    assert_eq!(a.mobs.iter().find(|m|m.id==id).unwrap().goat_horns(),initial-1);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_GOAT_HORN).count(),1);
+    let dir=std::env::temp_dir().join(format!("techcraft-goat-horn-atomic-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    a.current_world=Some(crate::shell::WorldEntry{name:"QA cabra".into(),slug:"qa-cabra-horn".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+    a.current_world=Some(crate::shell::WorldEntry{name:"QA cabra".into(),slug:"qa-cabra-horn".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    a.load_save_from(&path).unwrap();
+    assert_eq!(a.mobs.iter().find(|m|m.kind==MobKind::Goat&&m.id==id).unwrap().goat_horns(),initial-1);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_GOAT_HORN).count(),1);
+    a.screen=ShellScreen::Playing;a.loading=None;a.ui_open=false;a.grabbed=true;a.eco=None;
+    a.update(0.05);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_GOAT_HORN).count(),1);
+    drop(a);std::fs::remove_dir_all(dir).unwrap();
+    println!("GOAT_HORN_ATOMIC_APP_OK actual_update=1 horn_debit=1 actual_ground_item=1 farm_cold=1 no_replay=1");
+}
+
+#[cfg(feature="qa-general65-stage")] mod general65_stage;
+#[cfg(feature="qa-general65-stage")] pub use general65_stage::{prepare_general65_stage,general65_open_proof};

@@ -1,0 +1,18 @@
+TECHCRAFT - GERAL 65 - CENAS DESCARTAVEIS
+Extraia em pasta nova. Nao use em seus mundos pessoais.
+Mantenha textures.zip local se usava. Atualizador desligado.
+Abra Jogar-Geral.cmd. Dois lados do mesmo novo teste de cabra.
+
+1. Cabra - chifre na pedra
+   A cabra comeca a investir em direcao a parede de pedra.
+   Observe a colisao: ela deve perder um dos dois chifres e
+   soltar um item. Salve e reabra antes de coletar, confira
+   que o chifre nao volta e o item permanece sem duplicar.
+
+2. Cabra - parede de terra
+   Observe a mesma investida contra terra. O material nao
+   pertence ao conjunto de blocos que arrancam chifres.
+   A cabra deve manter os dois, sem item no chao.
+   Salve e reabra se quiser conferir a persistencia.
+
+Apenas os contatos novos sao testados. Nao repita os testes anteriores.

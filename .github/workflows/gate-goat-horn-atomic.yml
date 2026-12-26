@@ -1,0 +1,44 @@
+name: Goat atomic ground receipt with actual App and cold save
+on:
+  push:
+    branches: ['dot/qa-goat-horn-atomic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-goat-horn-atomic'
+jobs:
+  signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual selected goat ram contact, exact block tag and legacy regression
+        run: |
+          cargo test --locked --features "$FEATURES" --lib goat_source_horn -- --nocapture | tee "$RUNNER_TEMP/horn.log"
+          grep -q GOAT_SOURCE_HORN_GEOMETRY_OK "$RUNNER_TEMP/horn.log"
+          grep -q GOAT_SOURCE_HORN_RAM_OK "$RUNNER_TEMP/horn.log"
+          grep -q GOAT_HORN_ATOMIC_OK "$RUNNER_TEMP/horn.log"
+          grep -q GOAT_HORN_ATOMIC_APP_OK "$RUNNER_TEMP/horn.log"
+          cargo test --locked --features "$FEATURES" --lib cabra_investe_no_jogador_e_bate_chifre_na_pedra -- --nocapture
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david

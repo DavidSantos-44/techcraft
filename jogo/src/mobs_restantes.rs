@@ -544,3 +544,64 @@ mod tests {
         assert_eq!(back[2].extra, rows[2].extra);
     }
 }
+
+/// Source Java 1.21.1 snaps_goat_horn contains fourteen block names:
+/// stone, packed ice, four non-deepslate ores and eight unstripped logs.
+/// The engine currently represents six of those log species. Treat oak
+/// axis states as the same original block; do not substitute pale oak,
+/// stripped wood, cobble, deepslate, or an unrepresented log.
+#[cfg(feature="qa-goat-source-horn")]
+pub(crate) fn source_horn_block(id:crate::block::BlockId)->bool{
+    use crate::block::*;
+    matches!(id,STONE|LOG|OAK_LOG_X|OAK_LOG_Z|SPRUCE_LOG|JUNGLE_LOG|ACACIA_LOG|DARK_OAK_LOG
+        |COAL_ORE|COPPER_ORE|IRON_ORE|EMERALD_ORE)
+        ||id==crate::betula::LOG||id==crate::estruturas_restantes::PACKED_ICE
+}
+/// Source ram contact queries the block one normalized horizontal
+/// direction ahead of the body and the block above it. Use the actual
+/// engine motion vector as the adapter input, without a general
+/// horizontal AABB collision substituting for the tag predicate.
+/// The absent chunk is never loaded here.
+#[cfg(feature="qa-goat-source-horn")]
+pub(crate) fn source_horn_contact(world:&crate::world::World,pos:crate::math::Vec3,velocity:crate::math::Vec3)->Option<crate::math::IVec3>{
+    use crate::math::IVec3;
+    if !crate::vehicle::finite(pos)||!crate::vehicle::finite(velocity){return None;}
+    let(dx,dz)=(f64::from(velocity.x),f64::from(velocity.z));
+    let length=(dx*dx+dz*dz).sqrt();
+    if !length.is_finite()||length<1.0e-4{return None;}
+    let x=(f64::from(pos.x)+dx/length).floor();let y=f64::from(pos.y).floor();let z=(f64::from(pos.z)+dz/length).floor();
+    if x.abs()>30_000_000.||z.abs()>30_000_000.||y<0.||y>=f64::from(crate::chunk::WORLD_HEIGHT){return None;}
+    let at=IVec3::new(x as i32,y as i32,z as i32);
+    [at,at+IVec3::new(0,1,0)].into_iter().find(|&p|world.is_resident(p)&&source_horn_block(world.get_block(p)))
+}
+#[cfg(all(test,feature="qa-goat-source-horn"))]
+#[test]
+fn goat_source_horn_exact_tags_and_vector(){
+    use crate::{block::*,math::{IVec3,Vec3},world::World};
+    for id in [STONE,LOG,OAK_LOG_X,OAK_LOG_Z,SPRUCE_LOG,JUNGLE_LOG,ACACIA_LOG,DARK_OAK_LOG,COAL_ORE,COPPER_ORE,IRON_ORE,EMERALD_ORE,crate::betula::LOG,crate::estruturas_restantes::PACKED_ICE]{assert!(source_horn_block(id));}
+    for id in [DIRT,GLASS,COBBLESTONE,DEEPSLATE_IRON_ORE,SMOOTH_STONE,STRIPPED_OAK_Y,crate::mobs_novos::PALE_OAK_LOG]{assert!(!source_horn_block(id));}
+    let mut w=World::new(9);let p=Vec3::new(-0.5,101.,0.5);let v=Vec3::new(-20.,5.,0.);
+    let first=IVec3::new(-2,101,0);let above=first+IVec3::new(0,1,0);
+    w.set_block_quiet(first,DIRT);w.set_block_quiet(above,STONE);
+    assert_eq!(source_horn_contact(&w,p,v),Some(above));
+    w.set_block_quiet(first,IRON_ORE);assert_eq!(source_horn_contact(&w,p,v),Some(first));
+    w.set_block_quiet(first,GLASS);w.set_block_quiet(above,COBBLESTONE);
+    assert_eq!(source_horn_contact(&w,p,v),None);
+    assert_eq!(source_horn_contact(&w,p,Vec3::new(0.,10.,0.)),None);
+    let n=w.chunk_count();assert_eq!(source_horn_contact(&w,Vec3::new(4000.,101.,4000.),v),None);assert_eq!(w.chunk_count(),n);
+    println!("GOAT_SOURCE_HORN_GEOMETRY_OK mapped14_states=1 wrong_materials_refused=1 normalized_horizontal=1 candidate_and_above=1 negative_coord=1 no_load=1");
+}
+
+/// Stage one actual ground-item record before the selected goat loses
+/// a horn. Engine archive capacity is a safety guard, not a Java rule.
+#[cfg(feature="qa-goat-horn-atomic")]
+pub(crate) fn stage_source_horn_drop(world:&crate::world::World,pos:crate::math::Vec3,
+    drops:&mut Vec<crate::drops::DroppedItem>)->bool{
+    use crate::{drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive},item::{ItemRegistry,ItemStack,ITEM_GOAT_HORN},math::Vec3};
+    if drops.len()>=DROP_ARCHIVE_LIMIT||!crate::vehicle::finite(pos)||!world.is_resident(pos.block_pos()){return false;}
+    let registry=ItemRegistry::new();
+    if validate_archive(drops,&registry).is_err(){return false;}
+    let item=DroppedItem::new(ItemStack::new(&registry,ITEM_GOAT_HORN,1),pos,Vec3::new(0.,1.6,0.));
+    if validate_archive(std::slice::from_ref(&item),&registry).is_err(){return false;}
+    drops.push(item);true
+}

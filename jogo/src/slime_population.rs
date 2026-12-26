@@ -90,6 +90,15 @@ impl Permit<'_>{
         self.budget.global=global;self.budget.local=local;self.left-=n as u8;
         Some(ids)
     }
+    /// Revalidate the shared spawn origin immediately before the
+    /// category receipt; no count or body mutation on stale distance.
+    #[cfg(feature="qa-creature-shared-distance-app")]
+    pub(crate) fn try_armadillo_group_with_distance(&mut self,world:&World,mobs:&mut Vec<Mob>,
+        plan:crate::armadillo_natural::GroupPlan,origin:crate::armadillo_natural::SharedOrigin,
+        active:impl Fn(ChunkPos)->bool,crossing_allowed:impl Fn(ChunkPos)->bool)->Option<Vec<u64>>{
+        if !plan.distance_valid(origin,crossing_allowed){return None;}
+        self.try_armadillo_group(world,mobs,plan,active)
+    }
     #[cfg(feature="qa-slime-weighted-admission")]
     pub(crate) fn try_native(&mut self,world:&World,mobs:&mut Vec<Mob>,input:SiteInput,
       biome:crate::slime_biome_projection::Kind,effective:f32,rng:&mut impl slime_spawn::NaturalDraws)->Option<Route>{
