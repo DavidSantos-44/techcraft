@@ -29,6 +29,21 @@ fn safe_neighbor(id:BlockId)->bool{
 const NEIGHBORS:[IVec3;6]=[IVec3{x:0,y:1,z:0},IVec3{x:0,y:-1,z:0},IVec3{x:1,y:0,z:0},
     IVec3{x:-1,y:0,z:0},IVec3{x:0,y:0,z:1},IVec3{x:0,y:0,z:-1}];
 const UP:IVec3=IVec3{x:0,y:1,z:0};
+/// Source 1.21.1 Util.shuffle uses descending Fisher–Yates with
+/// nextInt(i) and the exchange at i-1. The caller explicitly owns
+/// the original order and bounded random stream; this does NOT assert
+/// that TechCraft's canonical ray set is Java's HashSet iteration order.
+pub(crate) fn source_shuffle_order(plan:&Plan,mut draw:impl FnMut(u32)->Option<u32>)->Option<Vec<IVec3>>{
+    if plan.cells.len()>32768||plan.cells.windows(2).any(|w|key(w[0].0)>=key(w[1].0)){return None;}
+    let mut order:Vec<_>=plan.cells.iter().map(|&(p,_)|p).collect();
+    for i in (2..=order.len()).rev(){
+        let j=usize::try_from(draw(i as u32)?).ok()?;
+        if j>=i{return None;}
+        order.swap(i-1,j);
+    }
+    Some(order)
+}
+
 #[derive(Clone,Debug)]
 pub(crate) struct SupportPlan{
     original:Plan,
@@ -221,4 +236,34 @@ fn creeper_torch_support_loot_context_and_archive_transaction(){
     assert_eq!(ground.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),16);
     let n=ground.len();assert!(blast.commit(&mut world,&items,&mut ground).is_none());assert_eq!(ground.len(),n);
     println!("CREEPER_TORCH_SUPPORT_LOOT_OK actual_local_fixture=1 support_no_decay=16 direct_decay_less=1 missing_no_draw=1 archive_atomic=1 no_replay=1");
+}
+
+#[test]
+fn creeper_torch_support_source_shuffle_all_selected_air_and_bounds(){
+    use crate::creeper_game_block_effect as select;
+    use crate::slime_spawn::{NaturalDraws,SchedulerRandom};
+    let cells=(0..5).map(|x|(IVec3::new(x,10,0),if x==2{b::TORCH}else{b::AIR})).collect();
+    let p=Plan{cells,observed:Vec::new(),draws:1352};
+    let mut bounds=Vec::new();let mut values=[0,1,0,1].into_iter();
+    let ordered=source_shuffle_order(&p,|n|{bounds.push(n);values.next()}).unwrap();
+    assert_eq!(bounds,vec![5,4,3,2]);assert_eq!(ordered.iter().map(|p|p.x).collect::<Vec<_>>(),vec![2,3,4,1,0]);
+    assert!(source_shuffle_order(&p,|n|Some(n)).is_none());
+    let empty=Plan{cells:vec![],observed:Vec::new(),draws:1352};
+    assert!(source_shuffle_order(&empty,|_|panic!("no draw for zero")).unwrap().is_empty());
+    let single=Plan{cells:vec![(IVec3::new(0,0,0),b::AIR)],observed:Vec::new(),draws:1352};
+    assert_eq!(source_shuffle_order(&single,|_|panic!("no draw for one")).unwrap().len(),1);
+    let mut world=source_world();let base=IVec3::new(8,247,8);let torch=base+UP;
+    world.set_block_quiet(base,b::STONE);world.set_block_quiet(torch,b::TORCH);
+    let plan=select::select(Power::Ordinary,[8.5,248.2,8.5],|p|select::actual_cell(&world,p),||Some(0.5)).unwrap();
+    let mut support_first=false;let mut torch_first=false;
+    for seed in 0..32{
+        let mut rng=SchedulerRandom::direct_reference_seed(seed);
+        let order=source_shuffle_order(&plan,|n|rng.bounded(n)).unwrap();
+        let effect=SupportPlan::prepare(&world,&plan,&order).unwrap();
+        let kind=effect.removals().iter().find(|r|r.pos==torch).unwrap().kind;
+        support_first|=kind==RemovalKind::LostSupport;torch_first|=kind==RemovalKind::Direct;
+        if support_first&&torch_first{break;}
+    }
+    assert!(support_first&&torch_first);
+    println!("CREEPER_TORCH_SUPPORT_SHUFFLE_OK source_descending_bounds=1 selected_air_included=1 no_draw_zero_one=1 invalid_refused=1 actual_both_orders=1 canonical_initial_not_java_hashset=1");
 }

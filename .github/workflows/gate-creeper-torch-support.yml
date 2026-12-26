@@ -37,6 +37,7 @@ jobs:
           cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_torch_support -- --nocapture | tee "$RUNNER_TEMP/torch-support.log"
           grep -q CREEPER_TORCH_SUPPORT_ORDER_OK "$RUNNER_TEMP/torch-support.log"
           grep -q CREEPER_TORCH_SUPPORT_LOOT_OK "$RUNNER_TEMP/torch-support.log"
+          grep -q CREEPER_TORCH_SUPPORT_SHUFFLE_OK "$RUNNER_TEMP/torch-support.log"
           cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_game_block -- --nocapture
           cargo test --locked --features main-consolidada,qa-creeper-torch-support --lib creeper_materials -- --nocapture
           cargo test --locked --features main-consolidada,qa-creeper-materials --lib creeper_materials -- --nocapture
