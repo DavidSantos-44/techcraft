@@ -90,6 +90,14 @@ fn validate_bodies(kind:RoomKind,mobs:&[Mob])->Result<bool,String>{
     }
     Ok(source)
 }
+// Native Creeper persistence and retained farm records have separate
+// archives. Mirror the actual ordinary App restore before validating
+// identities; do not mistake the village/native vector for the farm.
+fn loaded_bodies(loaded:&save::SaveGame)->Vec<Mob>{
+    let mut mobs=loaded.village_mobs.clone();
+    crate::farm_save::restore(&mut mobs,&loaded.world.farm_records(),0);
+    mobs
+}
 pub(super) fn prepare_open(path:&Path)->Result<Option<PreparedRoom>,String>{
     let Some(kind)=scoped_room(path)?else{return Ok(None);};
     let data=local_data(kind)?;
@@ -98,7 +106,7 @@ pub(super) fn prepare_open(path:&Path)->Result<Option<PreparedRoom>,String>{
     let loaded=save::load_game(path).map_err(|e|e.to_string())?;
     if loaded.base_seed!=kind.seed()||loaded.world.seed!=kind.seed()||loaded.world.dimension!=Dimension::Overworld||loaded.world.native_clock.is_none()
         ||loaded.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival){return Err("Seed/relógio da cena inválido.".into());}
-    validate_bodies(kind,&loaded.village_mobs)?;
+    validate_bodies(kind,&loaded_bodies(&loaded))?;
     Ok(Some(PreparedRoom{kind,data}))
 }
 impl App{
@@ -155,6 +163,9 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     let mut mobs=vec![body];
     if kind==RoomKind::Farm{for(id,ty,pos)in FARM_BODIES{let mut m=Mob::new(ty,pos,id);m.farm_kept=true;if ty==MobKind::Sheep{m.restore_sheared(true);}mobs.push(m);}}
     validate_bodies(kind,&mobs)?;
+    let farm_records=crate::farm_save::snapshot(&mobs,0);
+    assert_eq!(farm_records.len(),if kind==RoomKind::Farm{3}else{0});
+    w.set_farm_records(&farm_records).map_err(|e|format!("farm archive: {e:?}"))?;
     let village=crate::village::VillageState::default();
     let(f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,
@@ -171,14 +182,14 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     write_new(&entry.dir.join(WORLD_FILE),kind.marker())?;
     let loaded=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
     assert_eq!(loaded.world.seed,seed);assert!(loaded.world.native_clock.is_some());
-    assert!(validate_bodies(kind,&loaded.village_mobs)?);
+    assert!(validate_bodies(kind,&loaded_bodies(&loaded))?);
     Ok(())
 }
 pub fn prepare_general59_stage(root:&Path)->Result<(),String>{
     if !root.is_absolute(){return Err("raiz absoluta nova obrigatória".into());}
     std::fs::create_dir(root).map_err(|e|e.to_string())?;write_new(&root.join(ROOT_FILE),ROOT_SIGN)?;
     stage_room(root,RoomKind::Farm)?;stage_room(root,RoomKind::Torch)?;
-    println!("GENERAL59_STAGE_OK worlds=2 signed=1 native_body=1 no_assets=1");Ok(())
+    println!("GENERAL59_STAGE_OK worlds=2 signed=1 native_body=1 farm_archive=3 no_assets=1");Ok(())
 }
 
 // Process proof uses only its own disposable copy and authored synthetic
