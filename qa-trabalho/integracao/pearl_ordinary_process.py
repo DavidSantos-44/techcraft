@@ -10,3 +10,5 @@ with tempfile.TemporaryDirectory(prefix="pearl-ordinary-") as tmp:
     env.update(TECHCRAFT_UPDATE_URL="off",JOGO_SEM_PAUSA="1",DADOS_MINECRAFT="off",TEXTURAS_MINECRAFT="off",SONS_MINECRAFT="off")
     p=subprocess.run([str(root/"TechCraft.exe"),"--techcraft-pearl-ordinary-proof"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",timeout=300)
     print(p.stdout);assert p.returncode==0 and "PEARL_ORDINARY_APP_OK" in p.stdout and "PEARL_ORDINARY_HANGING_APP_OK" in p.stdout
+    if os.environ.get("TECHCRAFT_EXPECT_PEARL_TICKETS")=="1":
+        assert "PEARL_COLLISION_WORKER_OK" in p.stdout and "PEARL_GATEWAY_REAL_APP_OK" in p.stdout

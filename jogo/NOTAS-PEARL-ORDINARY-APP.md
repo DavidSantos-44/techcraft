@@ -39,3 +39,19 @@ carrier, quadros fixed/NBT, dano zero a outros mobs, ou limitação de
 tickets entre dimensões. Novo processo verifica contato real na
 moldura ocupada/vazia e pintura, três drops exatos e criativo sem
 drop adicional, save/reopen. Feature opt-in permanece.
+
+
+## Tickets de colisão e gateway (novo candidato)
+Apenas 32 coordenadas distintas (2 por corpo no máximo) podem solicitar
+presença para pérola ordinária, no orçamento normal de geração e de
+inserção, no máximo 2 novos pedidos por frame. Não criam atividade de
+malha ou spawn comum fora do raio, liberam chunk gerado não editado e
+cancelam trabalho abandonado. Chunk editado permanece intacto. A
+coleção solicita a célula atual e primeira fronteira ausente; nenhuma
+colisão inventada, a trajetória retoma com dados residentes. Chunks
+são fornecidos pelo worker existente, não geração síncrona por frame.
+Prova App real distingue chunk remoto residente de ativo/renderizado.
+Prova fallback End: gateway move a pérola sozinha, cooldown de 40 ticks,
+salvar/reabrir antes do impacto, confirmar um impacto no piso.
+Não afirma paridade completa dos tickets Java, do End procedural
+local (EJN1), nem transferência de jogador entre dimensões.

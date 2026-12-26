@@ -8,9 +8,10 @@ use crate::{damage_window::DamageWindow,pearl_kinematics::{Flight,Impact,Cooldow
 #[derive(Default)]
 pub(super) struct Runtime{
     clock:Clock,cooldown:Cooldown,damage:DamageWindow,previous:Vec<(u64,Vec3d)>,
+    #[cfg(feature="qa-pearl-stream-tickets")] pending_tickets:Vec<ChunkPos>,
 }
 impl Runtime{
-    pub(super) fn reset_view(&mut self){self.previous.clear();}
+    pub(super) fn reset_view(&mut self){self.previous.clear();#[cfg(feature="qa-pearl-stream-tickets")] self.pending_tickets.clear();}
 }
 fn v64(v:Vec3)->Vec3d{[v.x as f64,v.y as f64,v.z as f64]}
 fn v32(v:Vec3d)->Vec3{Vec3::new(v[0]as f32,v[1]as f32,v[2]as f32)}
@@ -74,6 +75,18 @@ impl App{
         self.fall_peak_y=self.player.pos.y;
         apply_fall_damage_qa(&mut self.survival,&mut self.native_pearl.damage,raw_fall_damage,0);
     }
+    #[cfg(feature="qa-pearl-stream-tickets")]
+    pub(super) fn ordinary_pearl_tickets(&mut self){
+        let mut rows=self.native_pearl.pending_tickets.clone();
+        if let Some(s)=self.world.native_pearl_archive(){
+            for row in s.flights.rows(){
+                let p=v32(row.flight.position).block_pos();rows.push(ChunkPos::from_world(p.x,p.z));
+            }
+            if s.flights.rows().is_empty(){rows.clear();}
+        }else{rows.clear();}
+        // At most one current and one blocked chunk per live row.
+        assert!(self.streamer.set_collision_tickets(rows));
+    }
     pub(super) fn ordinary_pearl_tick(&mut self,dt:f32){
         if self.screen!=ShellScreen::Playing{return;}
         let Some(mut state)=self.world.take_native_pearl_archive()else{
@@ -89,6 +102,7 @@ impl App{
             self.native_pearl.cooldown.tick();self.native_pearl.damage.tick();
             if !state.flights.rows().is_empty(){
                 self.native_pearl.previous.clear();
+                #[cfg(feature="qa-pearl-stream-tickets")] self.native_pearl.pending_tickets.clear();
                 self.native_pearl.previous.extend(state.flights.rows().iter().map(|r|(r.id,r.flight.position)));
                 let mut notices=Vec::new();state.flights.step(&self.world,&self.mobs,!self.survival.is_dead(),true,&mut notices);
                 for n in notices{
@@ -125,6 +139,8 @@ impl App{
                             };
                             if let Some(r)=state.flights.resolve_hanging(token,committed){self.ordinary_pearl_impact(r);}
                         }
+                        #[cfg(feature="qa-pearl-stream-tickets")]
+                        Notice::Pending(at)=>self.native_pearl.pending_tickets.push(ChunkPos::from_world(at.x,at.z)),
                         Notice::Discarded(_)=>{}
                     }
                 }
@@ -278,6 +294,66 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
     assert_eq!(count_drop(&a,ITEM_IRON_INGOT),1);assert_eq!(count_drop(&a,ITEM_ITEM_FRAME),1);assert_eq!(count_drop(&a,ITEM_PAINTING),1);
     let p=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,p);assert_eq!(a.survival.health,5.);
     println!("PEARL_ORDINARY_HANGING_APP_OK occupied=1 empty=1 painting=1 creative=1 cold_reopens=2 exact_drops=3 terminal_once=1");
+    #[cfg(feature="qa-pearl-stream-tickets")]
+    {
+        fn await_resident(a:&mut App,p:ChunkPos){
+            for _ in 0..1200{
+                a.plan_streaming();
+                a.insert_ready(&mut FrameBudget::new([true,false,false],crate::streaming::STREAM_EST_FLOOR_MS));
+                if a.world.contains_chunk(p){return;}
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("real worker did not resolve pearl collision ticket");
+        }
+        // Inject a disposable flight beyond display radius, to isolate
+        // the actual worker/ticket path without moving the owner.
+        let owner=a.player.pos;
+        let p=owner.block_pos();let far=ChunkPos::from_world(p.x,p.z).offset(25,0);
+        assert!(!a.world.contains_chunk(far));let mut snapshot=a.world.take_native_pearl_archive().unwrap();
+        let id=snapshot.flights.highwater()+1;let flight=Flight::new([f64::from(far.x)*16.+8.5,250.5,f64::from(far.z)*16.+8.5],[0.5,0.,0.]).unwrap();
+        assert!(snapshot.flights.insert(Dimension::Overworld,Row{id,flight}));assert!(a.world.set_native_pearl_archive(Some(snapshot)));
+        a.tick_projectiles(0.1,false);assert_eq!(a.player.pos,owner);
+        assert_eq!(a.world.native_pearl_archive().unwrap().flights.rows()[0].flight,flight);
+        await_resident(&mut a,far);assert!(!a.streamer.is_active(far));
+        assert!(!a.mesh_queued.contains(&far));
+        a.tick_projectiles(0.05,false);assert_eq!(a.world.native_pearl_archive().unwrap().flights.rows()[0].flight,flight.advance_clear(false).unwrap());
+        assert_eq!(a.player.pos,owner);a.ordinary_pearl_owner_dead();a.plan_streaming();assert!(!a.world.contains_chunk(far));
+        println!("PEARL_COLLISION_WORKER_OK pending_frozen=1 async_resident=1 no_mesh=1 real_resume=1 release=1");
+        // Gateway from the genuine fallback End route, with actual pearl
+        // input and safe arrival. An in-flight cold reopen must not move
+        // its owner or cause a second origin event at the gateway.
+        a.swap_to_dimension(Dimension::Final);a.survival.mode=GameMode::Creative;a.mobs.clear();
+        let pair=crate::endgame::EndGatewayPair::for_seed(a.world.seed);let at=pair.inner;
+        a.endgame.boss_defeated=true;a.endgame.boss=None;a.endgame.crystal_mask=0;
+        for dx in -5..=1{for dz in -1..=1{for dy in -2..=2{
+            let p=at+IVec3::new(dx,dy,dz);a.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));a.world.set_block_quiet(p,crate::block::AIR);
+        }}}
+        assert!(crate::endgame::build_gateway(&mut a.world,at).is_some());
+        let stand=Vec3::new(at.x as f32-3.5,at.y as f32+0.5-(a.player.eye().y-a.player.pos.y),at.z as f32+0.5);
+        a.player=Player::new(stand);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.on_ground=true;
+        a.reset_streaming_around_player();
+        let from=a.player.pos;a.use_right(true);
+        let mut moved=None;
+        for _ in 0..8{
+            a.tick_projectiles(0.05,false);
+            assert_eq!(a.player.pos,from,"gateway cannot teleport the owner itself");
+            let row=a.world.native_pearl_archive().unwrap().flights.rows()[0];
+            if row.flight.motion==[0.,-1.,0.]{moved=Some(row);break;}
+        }
+        let moved=moved.expect("actual gateway flight transfer");assert_eq!(a.endgame.gateway_cooldown,2.);
+        assert!((v32(moved.flight.position)-from).length()>32.);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+        assert_eq!(a.world.dimension,Dimension::Final);assert_eq!(a.player.pos,from);
+        assert_eq!(a.world.native_pearl_archive().unwrap().flights.rows(),&[moved]);
+        let d=v32(moved.flight.position).block_pos();let dest=ChunkPos::from_world(d.x,d.z);
+        if !a.world.contains_chunk(dest){await_resident(&mut a,dest);}
+        a.tick_projectiles(0.05,false);
+        assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+        assert_eq!(a.player.pos,v32(moved.flight.position));
+        assert_eq!(a.survival.health,5.); // creative fall damage suppressed
+        let arrived=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,arrived);
+        println!("PEARL_GATEWAY_REAL_APP_OK fallback_gateway=1 pearl_only=1 cooldown40=1 cold_reopen=1 actual_floor=1 terminal_once=1");
+    }
     if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_PEARL_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
     println!("PEARL_ORDINARY_APP_OK ordinary=1 debit=1 cooldown20=1 split=1 sprite=12 interpolation=1 cold_reopens=2 terminal=1 fall_raw5=1 endermite_preteleport=1 persisted=1 no_replay=1 creative=1 death_discard=1 watermark=2");
     Ok(())

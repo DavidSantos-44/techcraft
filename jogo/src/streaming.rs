@@ -262,6 +262,9 @@ pub struct ChunkStreamer {
     active: HashSet<ChunkPos>,
     loading: HashSet<ChunkPos>,
     pending: VecDeque<ChunkPos>,
+    #[cfg(feature="qa-pearl-stream-tickets")] collision_tickets:Vec<ChunkPos>,
+    #[cfg(feature="qa-pearl-stream-tickets")] ticket_loading:HashSet<ChunkPos>,
+    #[cfg(feature="qa-pearl-stream-tickets")] ticket_resident:HashSet<ChunkPos>,
 }
 
 impl ChunkStreamer {
@@ -273,9 +276,20 @@ impl ChunkStreamer {
             active: HashSet::new(),
             loading: HashSet::new(),
             pending: VecDeque::new(),
+            #[cfg(feature="qa-pearl-stream-tickets")] collision_tickets:Vec::new(),
+            #[cfg(feature="qa-pearl-stream-tickets")] ticket_loading:HashSet::new(),
+            #[cfg(feature="qa-pearl-stream-tickets")] ticket_resident:HashSet::new(),
         }
     }
 
+    #[cfg(feature="qa-pearl-stream-tickets")]
+    pub fn set_collision_tickets(&mut self,mut positions:Vec<ChunkPos>)->bool{
+        positions.sort_unstable_by_key(|p|(p.x,p.z));positions.dedup();
+        if positions.len()>32{return false;}
+        self.collision_tickets=positions;true
+    }
+    #[cfg(feature="qa-pearl-stream-tickets")]
+    fn has_ticket(&self,p:ChunkPos)->bool{self.collision_tickets.binary_search_by_key(&(p.x,p.z),|q|(q.x,q.z)).is_ok()}
     pub fn config(&self) -> StreamConfig {
         self.config
     }
@@ -316,6 +330,7 @@ impl ChunkStreamer {
             for dx in -prime_radius..=prime_radius {
                 let pos = center.offset(dx, dz);
                 if self.active.insert(pos) {
+                    #[cfg(feature="qa-pearl-stream-tickets")] {self.ticket_loading.remove(&pos);self.ticket_resident.remove(&pos);}
                     self.loading.remove(&pos);
                     world.ensure_chunk(pos);
                     loaded.push(pos);
@@ -359,24 +374,39 @@ impl ChunkStreamer {
             .copied()
             .filter(|p| p.chebyshev(center) > limit)
             .collect();
+        #[cfg(feature="qa-pearl-stream-tickets")]
+        {
+            let release:Vec<_>=self.ticket_resident.iter().copied().filter(|p|!self.has_ticket(*p)).collect();
+            for p in release{
+                self.ticket_resident.remove(&p);
+                if !self.active.contains(&p)&&p.chebyshev(center)>self.config.radius
+                    &&world.chunk(p).is_some_and(|c|!c.edited){world.remove_chunk(p);}
+            }
+        }
         let mut unloaded = Vec::new();
         for pos in leaving {
             self.active.remove(&pos);
             unloaded.push(pos);
             let edited = world.chunk(pos).map(|c| c.edited).unwrap_or(false);
-            if !edited {
-                world.remove_chunk(pos);
-            }
+            #[cfg(feature="qa-pearl-stream-tickets")] let retained=self.has_ticket(pos);
+            #[cfg(not(feature="qa-pearl-stream-tickets"))] let retained=false;
+            #[cfg(feature="qa-pearl-stream-tickets")]
+            if retained{self.ticket_resident.insert(pos);}
+            if !edited&&!retained {world.remove_chunk(pos);}
             // Editado: fica guardado no World, fora do ativo.
         }
         let cancelled: Vec<ChunkPos> = self
             .loading
             .iter()
             .copied()
-            .filter(|p| p.chebyshev(center) > limit)
+            .filter(|p| {
+                #[cfg(feature="qa-pearl-stream-tickets")] {p.chebyshev(center)>limit&&!self.has_ticket(*p)}
+                #[cfg(not(feature="qa-pearl-stream-tickets"))] {p.chebyshev(center)>limit}
+            })
             .collect();
         for pos in &cancelled {
             self.loading.remove(pos);
+            #[cfg(feature="qa-pearl-stream-tickets")] self.ticket_loading.remove(pos);
         }
         if self.center != Some(center) {
             self.center = Some(center);
@@ -405,6 +435,17 @@ impl ChunkStreamer {
         let (unloaded, cancelled) = self.housekeeping(world, center);
         let mut plan = StreamPlan { unloaded, cancelled, ..Default::default() };
         let mut budget = max_requests;
+        #[cfg(feature="qa-pearl-stream-tickets")]
+        {
+            let mut ticket_budget=budget.min(2);
+            for &pos in &self.collision_tickets{
+                if ticket_budget==0||budget==0{break;}
+                if self.active.contains(&pos)||self.loading.contains(&pos)||world.contains_chunk(pos){continue;}
+                self.loading.insert(pos);
+                self.ticket_loading.insert(pos);
+                plan.load_requests.push(pos);ticket_budget-=1;budget-=1;
+            }
+        }
         while budget > 0 {
             let Some(pos) = self.pending.pop_front() else { break };
             if self.active.contains(&pos)
@@ -416,6 +457,7 @@ impl ChunkStreamer {
             if world.contains_chunk(pos) {
                 // Editado guardado: ativa na hora, sem gerar de novo.
                 self.active.insert(pos);
+                #[cfg(feature="qa-pearl-stream-tickets")] self.ticket_resident.remove(&pos);
                 plan.loaded.push(pos);
             } else {
                 self.loading.insert(pos);
@@ -432,7 +474,13 @@ impl ChunkStreamer {
     /// chamador descarta o chunk em vez de inserir no mundo).
     pub fn complete_load(&mut self, pos: ChunkPos) -> bool {
         if self.loading.remove(&pos) {
+            #[cfg(feature="qa-pearl-stream-tickets")]
+            if self.ticket_loading.remove(&pos)&&self.center.is_some_and(|c|pos.chebyshev(c)>self.config.radius){
+                if !self.has_ticket(pos){return false;}
+                self.ticket_resident.insert(pos);return true;
+            }
             self.active.insert(pos);
+            #[cfg(feature="qa-pearl-stream-tickets")] self.ticket_resident.remove(&pos);
             true
         } else {
             false
@@ -461,4 +509,28 @@ impl ChunkStreamer {
         report.pending = self.pending.len() + self.loading.len();
         report
     }
+}
+
+#[cfg(all(test,feature="qa-pearl-stream-tickets"))]
+#[test]
+fn pearl_collision_tickets_async_bounded_no_render_and_release(){
+    use crate::chunk::Chunk;
+    let mut world=World::new(73);let mut stream=ChunkStreamer::new(StreamConfig{radius:1,unload_margin:1,load_budget:2});
+    let center=ChunkPos::new(0,0);let a=ChunkPos::new(20,0);let b=ChunkPos::new(21,0);let c=ChunkPos::new(22,0);
+    assert!(stream.set_collision_tickets(vec![c,b,a,a]));
+    let first=stream.plan(&mut world,center,2);assert_eq!(first.load_requests,vec![a,b]);assert_eq!(world.chunk_count(),0);
+    assert!(stream.complete_load(a));world.insert_chunk(Chunk::new(a));
+    assert!(!stream.is_active(a));assert!(world.contains_chunk(a));
+    // A pending job is retained outside display radius while the flight owns it.
+    let next=stream.plan(&mut world,center,1);assert_eq!(next.load_requests,vec![c]);assert!(!next.cancelled.contains(&b));
+    assert!(stream.complete_load(b));world.insert_chunk(Chunk::new(b));assert!(!stream.is_active(b));
+    // Release one loaded chunk and a pending request; no distant mesh or
+    // late worker insertion allowed. Existing edited chunks remain safe.
+    assert!(stream.set_collision_tickets(vec![b]));
+    let release=stream.plan(&mut world,center,0);assert!(release.cancelled.contains(&c));assert!(!stream.complete_load(c));
+    assert!(!world.contains_chunk(a));assert!(world.contains_chunk(b));
+    let arrival=stream.plan(&mut world,b,2);assert!(arrival.loaded.contains(&b));assert!(stream.is_active(b));
+    assert!(stream.set_collision_tickets(vec![]));stream.plan(&mut world,b,0);assert!(world.contains_chunk(b));
+    assert!(!stream.set_collision_tickets((0..33).map(|x|ChunkPos::new(x,5)).collect()));
+    println!("PEARL_COLLISION_TICKETS_OK request_budget=2 dedup=1 far_resident=2 render_excluded=2 cancelled=1 released=1 active_arrival=1 cap32=1");
 }

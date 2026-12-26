@@ -198,6 +198,8 @@ impl App{
             let t=Instant::now();
             let p=match result{Ok(p)=>p,Err(e)=>{self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}};
             if let Err(e)=session.install(&mut self.world,&mut self.endgame,p){self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}
+            #[cfg(feature="qa-pearl-stream-tickets")]
+            if !self.streamer.is_active(pos){self.queue_arrival_light_repairs();budget.spend(StreamQueue::Insert,t.elapsed().as_secs_f32()*1000.);inserted+=1;continue;}
             self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world,pos);
             if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world,pos);}

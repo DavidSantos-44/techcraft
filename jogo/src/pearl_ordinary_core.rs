@@ -19,7 +19,9 @@ pub struct GatewayToken{row:Row,pub block:IVec3}
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct HangingToken{row:Row,pub target:HangingTarget}
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub enum Notice{Terminal(ImpactReceipt),Gateway(GatewayToken),Hanging(HangingToken),Discarded(u64)}
+pub enum Notice{Terminal(ImpactReceipt),Gateway(GatewayToken),Hanging(HangingToken),Discarded(u64),
+    #[cfg(feature="qa-pearl-stream-tickets")] Pending(IVec3),
+}
 #[derive(Default,Clone,Debug,PartialEq)]
 pub struct Collection{rows:Vec<Row>,highwater:u64}
 fn valid(dim:Dimension,row:Row)->bool{
@@ -54,7 +56,10 @@ impl Collection{
             if !owner_alive&&vanish_on_death{out.push(Notice::Discarded(row.id));return false;}
             match pearl_kinematics::resident_contact(world,row.flight,mobs){
                 SegmentContact::Clear(next)=>{let changed=Row{id:row.id,flight:next};if !valid(world.dimension,changed){out.push(Notice::Discarded(row.id));false}else{*row=changed;true}},
-                SegmentContact::Pending(_)=>true,
+                SegmentContact::Pending(_at)=>{
+                    #[cfg(feature="qa-pearl-stream-tickets")] out.push(Notice::Pending(_at));
+                    true
+                },
                 SegmentContact::Gateway(hit)=>{out.push(Notice::Gateway(GatewayToken{row:*row,block:hit.block}));true},
                 SegmentContact::Hanging(target)=>{out.push(Notice::Hanging(HangingToken{row:*row,target}));true},
                 SegmentContact::Block(_)=>{out.push(Notice::Terminal(ImpactReceipt{id:row.id,kind:TerminalKind::Block,before:row.flight}));false},
@@ -117,7 +122,10 @@ fn pearl_ordinary_collection_actual_contact_pending_and_gateway(){
     let pending=Row{id:8,flight:Flight::new([15.5,100.5,2.5],[1.5,0.,0.]).unwrap()};
     world.set_block_quiet(IVec3::new(15,100,2),AIR);assert!(c.insert(Dimension::Final,pending));
     assert_eq!(Collection::restore(Dimension::Final,c.highwater(),c.rows()).unwrap(),c);
-    c.step(&world,&[],true,true,&mut out);assert!(out.is_empty());assert_eq!(c.rows(),&[pending]);
+    c.step(&world,&[],true,true,&mut out);
+    #[cfg(not(feature="qa-pearl-stream-tickets"))] assert!(out.is_empty());
+    #[cfg(feature="qa-pearl-stream-tickets")] {assert!(matches!(out.as_slice(),[Notice::Pending(_)]));out.clear();}
+    assert_eq!(c.rows(),&[pending]);
     c.step(&world,&[],false,true,&mut out);assert_eq!(out,[Notice::Discarded(8)]);assert!(c.rows().is_empty());out.clear();
     world.set_block_quiet(wall,END_GATEWAY);assert!(!c.insert(Dimension::Final,row));let row=Row{id:9,flight:f};assert!(c.insert(Dimension::Final,row));
     c.step(&world,&[],true,true,&mut out);let [Notice::Gateway(token)]=out.as_slice()else{panic!("expected real gateway")};let token=*token;

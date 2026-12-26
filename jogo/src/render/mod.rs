@@ -3396,6 +3396,7 @@ impl App {
         let room=self.config.load_budget.saturating_sub(in_flight);
         #[cfg(feature="qa-end-java-runtime")]
         let room=if self.java_end_active(){room.min(16usize.saturating_sub(in_flight))}else{room};
+        #[cfg(feature="qa-pearl-stream-tickets")] self.ordinary_pearl_tickets();
         let plan = self.streamer.plan(&mut self.world, center, room);
         #[cfg(feature="qa-end-java-runtime")]
         let java_changed=!plan.unloaded.is_empty()||!plan.loaded.is_empty();
@@ -3475,6 +3476,12 @@ impl App {
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
                 self.queue_arrival_light_repairs();
+                #[cfg(feature="qa-pearl-stream-tickets")]
+                if !self.streamer.is_active(pos){
+                    // Collision-only resident, not visual/ordinary spawn
+                    // activation. Keep the same measured insertion budget.
+                    budget.spend(StreamQueue::Insert,t.elapsed().as_secs_f32()*1000.0);inserted+=1;continue;
+                }
                 self.check_block_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
