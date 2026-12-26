@@ -190,9 +190,10 @@ for line in dump(etype,"-c").splitlines():
     op,t=a.groups();window.append((op,t));window=window[-55:]
     if op=="putstatic" and re.search(r"// Field "+re.escape(parrot_field)+r":",t):
         rs=window.copy();break
-assert rs
+    if op=="putstatic":window=[]
+assert rs and any("// String parrot" in t for _,t in rs)
 sized=next(o for n,a,o in methods[builder] if n=="sized" and a=="float,float")
-sized_index=next(i for i,(op,t) in enumerate(rs) if op.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(sized)+r":\(FF\)",t))
+sized_index=next(i for i,(op,t) in reversed(list(enumerate(rs))) if op.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(sized)+r":\(FF\)",t))
 def number(op,t):
     if op.startswith("fconst_"):return float(op.removeprefix("fconst_"))
     a=re.search(r"// float (-?[0-9.]+)f$",t.strip())
