@@ -1384,7 +1384,7 @@ impl Mob {
             ||crate::vehicle::blocked(w,crate::vehicle::body(next,def.half_width,def.height),true){
             self.vel=Vec3::ZERO;return Event::Blocked;
         }
-        let(old,vel)=(self.pos,step/0.05);
+        let(old,vel)=(self.pos,step*20.0);
         let(pos,vel,_,wall)=move_aabb(w,self.pos,vel,def.half_width,def.height,0.05,0.);
         self.pos=pos;self.vel=vel;
         if wall||(pos-next).length()>0.02{self.vel=Vec3::ZERO;return Event::Blocked;}
