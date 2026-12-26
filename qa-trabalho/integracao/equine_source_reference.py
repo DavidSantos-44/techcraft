@@ -153,3 +153,43 @@ for name in ["AbstractHorse","AbstractChestedHorse","Horse","Donkey","Mule","Ske
         rows=exact(c,n,args,alias)
         print("EQUINE_PRECISE_FACT",name,n,args,json.dumps(members(rows,c),sort_keys=True,separators=(",",":")))
 print("EQUINE_CHEST_SOURCE_OK no_media=1")
+
+# Type admission: classify pair checks and offspring registry references;
+# do not use inherited methods of an unrelated class with alias collisions.
+def types(rs):
+    out=set()
+    for op,t in rs:
+        if op not in ("instanceof","checkcast"):continue
+        a=re.search(r"// class ([\w/$]+)",t)
+        if a and a.group(1) in rev:out.add(rev[a.group(1)].rsplit(".",1)[-1])
+    return out
+for name in ("Horse","Donkey"):
+    c=prefix+name
+    mate=exact(c,"canMate","net.minecraft.world.entity.animal.Animal")
+    off_args=next(a for n,a,o in methods[c] if n=="getBreedOffspring")
+    off=exact(c,"getBreedOffspring",off_args)
+    found=types(mate); offs=types(off)
+    assert {"Horse","Donkey"}.issubset(found),found
+    print("EQUINE_PAIR_FACT",name,"types="+",".join(sorted(found)),"offspring_type_test="+",".join(sorted(offs)))
+    print("EQUINE_OFFSPRING_FACT",name,json.dumps(members(off,c)["fields"]))
+assert not any(n=="canMate" for n,a,o in methods[prefix+"Mule"])
+abstract_mate=exact(h,"canMate","net.minecraft.world.entity.animal.Animal")
+assert any(o=="iconst_0" for o,v in abstract_mate) and not any(o=="iconst_1" for o,v in abstract_mate)
+print("EQUINE_MULE_STERILE_FACT inherited_false=1")
+# Check inherited life gates via exact name and descriptor candidate mapping.
+parent=exact(h,"canParent","")
+entities=["net.minecraft.world.entity.Entity","net.minecraft.world.entity.LivingEntity","net.minecraft.world.entity.AgeableMob","net.minecraft.world.entity.animal.Animal",h,ch]
+def actual_alias_fact(rs,classes,n):
+    found=[]
+    for cl in classes:
+        for name,args,alias in methods.get(cl,[]):
+            if name!=n:continue
+            pre="("+"".join(desc(x) for x in args.split(",") if x)+")"
+            for op,v in rs:
+                if not op.startswith("invoke"):continue
+                a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(\([^)]*\).+)$",v.strip())
+                if a and a.group(2)==alias and a.group(3).startswith(pre) and (not a.group(1) or rev.get(a.group(1)) in entities):found.append(cl.rsplit(".",1)[-1]+"."+name)
+    return sorted(set(found))
+print("EQUINE_PARENT_ELIGIBILITY_FACT",json.dumps({n:actual_alias_fact(parent,entities,n) for n in ["isTamed","isBaby","isVehicle","isPassenger","getHealth","getMaxHealth","isInLove"]}))
+print("EQUINE_CHEST_AGE_FACT",json.dumps({n:actual_alias_fact(inter,entities,n) for n in ["isTamed","isBaby","isVehicle","isPassenger","isFood"]}))
+print("EQUINE_BREED_SOURCE_OK no_media=1")
