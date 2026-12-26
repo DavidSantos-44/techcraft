@@ -28755,5 +28755,7 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(feature="qa-creeper-ignite-app")] mod creeper_ignite_app;
 #[cfg(feature="qa-creeper-ignite-app")] pub use creeper_ignite_app::creeper_ignite_process_proof;
 
+#[cfg(feature="qa-creeper-terminal-app")] mod creeper_terminal_app;
+#[cfg(feature="qa-creeper-terminal-app")] pub use creeper_terminal_app::creeper_terminal_process_proof;
 #[cfg(feature="qa-creeper-tick-app")] mod creeper_tick_app;
 #[cfg(feature="qa-creeper-tick-app")] pub use creeper_tick_app::creeper_tick_process_proof;

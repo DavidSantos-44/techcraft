@@ -7,11 +7,15 @@ use crate::creeper_fuse_native::{Observation,Event};
 pub(super) struct Probe{
     next_id:i32,primed:u32,stopped_navigation:u32,terminal:Vec<(u64,Vec3,u8)>,
     completed:u64,
+    #[cfg(feature="qa-creeper-terminal-app")]
+    pub(super) effects:Option<super::creeper_terminal_app::TerminalEffects>,
 }
 impl App{
     pub(super) fn complete_creeper_probe_tick(&mut self,t:u64){
         let Some(mut probe)=self.creeper_tick_probe.take()else{return;};
         probe.completed+=1;
+        #[cfg(feature="qa-creeper-terminal-app")]
+        let first_new_terminal=probe.terminal.len();
         let targetable=self.survival.mode==GameMode::Survival&&!self.survival.is_dead();
         let player_pos=self.player.pos;let player_eye=self.player.eye();
         // One local player identity for this one signed process. Mob IDs
@@ -56,6 +60,14 @@ impl App{
             }
             true
         });
+        #[cfg(feature="qa-creeper-terminal-app")]
+        if let Some(effects)=probe.effects.as_mut(){
+            effects.window.tick();
+            for &(id,pos,power) in &probe.terminal[first_new_terminal..]{
+                let result=self.apply_creeper_terminal_probe(id,pos,power,t,&mut effects.window,effects.rule);
+                effects.receipts.push(result);
+            }
+        }
         self.creeper_tick_probe=Some(probe);
     }
 }
