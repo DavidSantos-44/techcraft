@@ -50,7 +50,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     Ok(true)
 }
 impl App{
-    fn selected_parrot_scope(&self)->bool{
+    pub(super) fn selected_parrot_scope(&self)->bool{
         let seed_match=self.base_seed==SEED;
         #[cfg(feature="qa-parrot-natural-app")] let seed_match=seed_match||self.parrot_natural_active();
         self.world.dimension==Dimension::Overworld&&seed_match
@@ -102,6 +102,9 @@ impl App{
                 if m.kind!=MobKind::Parrot||(!natural&&m.id!=ID)||m.health<=0.{continue;}
                 let state=self.parrot_flights.entry(m.id).or_insert_with(||Flight::new(m.id,tick-1));
                 let _=m.tick_selected_parrot_follow(&self.world,state,tick,owner,owner_valid,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));
+                #[cfg(feature="qa-parrot-party-app")] {
+                    let mut dance=m.parrot_party;dance.tick(m,&self.world,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));m.parrot_party=dance;
+                }
             }
             #[cfg(feature="qa-parrot-shoulder-app")] self.tick_parrot_shoulders(tick);
         }
@@ -178,6 +181,7 @@ pub fn parrot_open_proof()->Result<(),String>{
     };
     let aim=|a:&mut App|{let d=a.mobs[0].pos+Vec3::new(0.,0.45,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
     let mut a=open()?;assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].parrot_tamed);
+    #[cfg(feature="qa-parrot-party-app")] parrot_party_app_proof(&mut a);
     let mut attempts=0;
     aim(&mut a);
     while !a.mobs[0].parrot_tamed&&attempts<64{a.use_right(true);attempts+=1;}
@@ -214,4 +218,37 @@ pub fn parrot_open_proof()->Result<(),String>{
         println!("PARROT_SHOULDER_APP_OK actual_overlap=1 actual_water_release=1 cold_shoulder_body_identity=1 second_cold=1");
     }
     println!("PARROT_APP_OPEN_OK actual_ray_click=1 seed_debit_exact=1 sit=1 follow_completed=1 cold_body_exact=1 inventory_exact=1 attempts={attempts}");Ok(())
+}
+
+#[cfg(feature="qa-parrot-party-app")]
+fn parrot_party_app_proof(a:&mut App){
+    use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id};
+    // This helper is invoked ONLY by the signed disposable process proof.
+    // An artificial metadata entry exercises gameplay and render state;
+    // it never supplies a recording or calls an audio playback backend.
+    let at=IVec3::new(8,220,7);
+    assert_eq!(a.world.get_block(at),crate::block::AIR);assert!(a.streamer.is_active(ChunkPos::from_world(at.x,at.z)));
+    a.world.set_block_quiet(at,JUKEBOX_BLOCK);
+    let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:state_only","description":"fixture","length_in_seconds":1,"comparator_output":6}"#.to_vec())]);
+    a.world.set_jukebox_catalog(&catalog);
+    let disc=ItemStack::new(&a.items,disc_id("cat").unwrap(),1);assert!(a.survival.inventory.slots[8].is_none());
+    a.survival.inventory.slots[8]=Some(disc);a.survival.inventory.set_selected(8);
+    let target=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
+    let aim=|a:&mut App|{let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let before=a.mobs[0];assert!(!before.parrot_party.dancing());
+    aim(a);a.use_right(true);assert_eq!(a.world.jukebox_record(at).unwrap().stack,disc);assert!(a.survival.inventory.slots[8].is_none());
+    assert!(a.mobs[0].parrot_party.dancing());
+    let mut calm=Vec::new();let mut dancing=Vec::new();
+    parrot_visual_app::vertices(&mut calm,&before,1312,[1.,0.]);parrot_visual_app::vertices(&mut dancing,&a.mobs[0],1312,[1.,0.]);
+    assert_eq!(calm.len(),dancing.len());assert!(calm.iter().zip(&dancing).any(|(x,y)|x.position!=y.position));
+    assert!(calm.iter().zip(&dancing).all(|(x,y)|x.tile==y.tile&&x.uv==y.uv));
+    for _ in 0..5{a.update(0.05);}assert!(a.mobs[0].parrot_party.dancing());assert!(a.world.jukebox_record(at).unwrap().playing);
+    for _ in 0..30{a.update(0.05);if !a.world.jukebox_record(at).unwrap().playing{break;}}
+    assert!(!a.world.jukebox_record(at).unwrap().playing);assert!(!a.mobs[0].parrot_party.dancing());
+    let drops=a.drops.len();aim(a);a.use_right(true);assert!(a.world.jukebox_record(at).is_none());assert_eq!(a.drops.len(),drops+1);
+    // Remove only the unique disposable proof drop, returning fixture to
+    // its original state before the existing taming/save/shoulder proof.
+    a.drops.pop();a.world.set_block_quiet(at,crate::block::AIR);a.world.set_jukebox_catalog(&SongCatalog::default());
+    a.survival.inventory.set_selected(0);
+    println!("PARROT_PARTY_APP_OK actual_ray_disc=1 actual_completed_stop=1 render_pose_uv_unchanged=1 proof_ejection=1 sound_assets=0");
 }

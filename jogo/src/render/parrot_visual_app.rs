@@ -4,12 +4,21 @@ use super::*;
 pub(super) fn vertices(out:&mut Vec<GpuVertex>,mob:&Mob,start:u32,light:[f32;2]){
     let tile=start+mob.parrot_variant as u32;
     let (sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
+    // Original visual feedback for the verified dance state, not a
+    // claim that the client model's exact animation curves were audited.
+    #[cfg(feature="qa-parrot-party-app")]
+    let (dance_sin,dance_cos,dance_bob)=if mob.parrot_party.dancing(){
+        let p=mob.age*10.;let(s,c)=(0.18*p.cos()).sin_cos();(s,c,0.025*(1.+p.sin()))
+    }else{(0.,1.,0.)};
+    #[cfg(feature="qa-parrot-party-app")] let dance_rot=|v:Vec3|Vec3::new(v.x*dance_cos-v.y*dance_sin,v.x*dance_sin+v.y*dance_cos,v.z);
     let flying=!mob.parrot_sitting&&mob.vel.length()>0.03;
     for part in crate::mob_model::parrot_local_parts(flying,mob.parrot_sitting,mob.age){
         for face in crate::mob_model::part_faces(&part){
-            let n=rot(face.normal);
+            #[cfg(not(feature="qa-parrot-party-app"))] let n=rot(face.normal);
+            #[cfg(feature="qa-parrot-party-app")] let n=if mob.parrot_party.dancing(){rot(dance_rot(face.normal))}else{rot(face.normal)};
             for &i in &[0usize,1,2,0,2,3]{
-                let p=mob.pos+rot(face.corners[i]);
+                #[cfg(not(feature="qa-parrot-party-app"))] let p=mob.pos+rot(face.corners[i]);
+                #[cfg(feature="qa-parrot-party-app")] let p=if mob.parrot_party.dancing(){mob.pos+Vec3::new(0.,dance_bob,0.)+rot(dance_rot(face.corners[i]))}else{mob.pos+rot(face.corners[i])};
                 out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],tile,light});
             }
         }
