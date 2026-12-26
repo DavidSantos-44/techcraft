@@ -9,3 +9,9 @@ A inspeção de Explosion e ExplosionDamageCalculator confirmou:
 * Fora do limite da potência virtual, ou direção nula, a consulta da entidade não gera recibo.
 
 O módulo calcula a grade em f64 original, usa as caixas e raios reais do motor em f32, rejeita chunk ausente em vez de inventar cobertura. Os testes distinguem ar livre, laje e parede inteira, além de valores fracionários e limites. Isso não prova identidade de raios na fronteira numérica Java, dano efetivamente admitido, encantamentos, dificuldade, aplicação de movimento, destruição de blocos, itens, nuvem ou cabeças. Nenhum desses efeitos foi habilitado ou alterado. A rotina legada continua intacta.
+
+## Admissão do dano virtual do jogador (sem hook global)
+
+Consulta adicional à distribuição oficial, mesmas SHA-1 verificadas, sem áudio e temporários removidos. Os tipos de dano explosion/player_explosion têm escala de dificuldade sempre e exaustão 0,1. O ajuste da entidade jogador é fácil min(bruto, bruto/2+1), normal bruto, difícil bruto×3/2 (ordem em f32), pacífico zero. O tipo não pula armadura, efeitos ou resistência e pertence à tag no_knockback: o movimento do efeito é calculado separadamente da admissão de HP. As tags não autorizam ignorar a janela de dano. Escudo continua uma decisão distinta de bloqueio, não é presumido nesta camada.
+
+O adaptador recebe um relógio transitório DamageWindow comum do futuro chamador e o resultado explícito do escudo. Aplica HP ao SurvivalState real com a redução, absorção e desgaste já disponíveis no motor; o helper compartilhado mantém a rotina anterior de flecha sem alteração de comportamento. Testes de dificuldade, dano fracionário, recusa, movimento separado, escudo, exaustão, armadura real e absorção. Encantamento específico de proteção contra explosão, a rolagem de desgaste completa, regra da direção do escudo, totem e integração efetivamente compartilhada da janela e do movimento ainda não foram validados. Não há ativação em jogo comum.

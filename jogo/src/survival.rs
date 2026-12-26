@@ -470,6 +470,13 @@ impl SurvivalState {
     /// equipment damage is int(max(1, raw/4)); preserve the legacy
     /// reduction/Unbreaking implementation and all other sources.
     pub(crate) fn damage_reduced_direct_arrow(&mut self, amount:f32, registry:&ItemRegistry)->(f32,bool){
+        self.damage_reduced_accepted_source(amount,registry)
+    }
+    #[cfg(feature="qa-creeper-game-damage-admission")]
+    pub(crate) fn damage_reduced_game_explosion(&mut self,amount:f32,registry:&ItemRegistry)->(f32,bool){
+        self.damage_reduced_accepted_source(amount,registry)
+    }
+    fn damage_reduced_accepted_source(&mut self, amount:f32, registry:&ItemRegistry)->(f32,bool){
         if self.mode.is_creative()||!amount.is_finite()||amount<=0.||self.is_dead(){return (0.,false);}
         let applied=amount*self.damage_factor_for(amount,registry);
         self.wear_armor_points((amount/4.).max(1.) as u16);
