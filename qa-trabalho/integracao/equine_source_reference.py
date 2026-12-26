@@ -213,7 +213,14 @@ def bytecode_ctor(c,args):
             a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
             if a:out.append(a.groups())
     return out
-ctors=[a for n,a,o in methods[menu] if n=="<init>"]
+ctors=[];active_ctor=False
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):
+        active_ctor=line.startswith(menu+" -> ")
+    elif active_ctor:
+        m=re.search(r"<init>\(([^)]*)\).* -> (\S+)$",line)
+        if m:ctors.append(m.group(1))
+ctors=list(dict.fromkeys(ctors))
 assert ctors
 for args in ctors:
     rows=bytecode_ctor(menu,args)
