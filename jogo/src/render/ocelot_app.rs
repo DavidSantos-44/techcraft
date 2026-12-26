@@ -1,7 +1,7 @@
 //! Signed disposable selected Ocelot room. Actual player input, completed
 //! ticks, native ground movement and OCA1. No ordinary natural registration.
 use super::*;
-use crate::{native_world_clock::{self,Clock},slime_population::EngineOccupation,slime_spawn::SchedulerRandom,
+use crate::{native_world_clock::{self,Clock},slime_population::EngineOccupation,slime_spawn::{NaturalDraws,SchedulerRandom},
     ocelot_goal::Target,ocelot_ground,ocelot_contract::UseResult,shell::create_world_entry,save::PlayerSave};
 use std::io::Write;
 const ROOT:&str="ocelot-bancada.cfg";const SCENE:&str="ocelot-cena.cfg";
