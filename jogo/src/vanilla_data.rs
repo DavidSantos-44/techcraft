@@ -1644,6 +1644,10 @@ impl IdResolver {
         }
         #[cfg(feature="qa-hay-native")]
         {by_vanilla_id.insert("hay_block".into(),crate::hay_native::NAME);}
+        #[cfg(feature="qa-creeper-plant-support")]
+        if by_our_name.contains_key("muda de betula"){
+            by_vanilla_id.insert("birch_sapling".into(),"muda de betula");
+        }
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -1654,6 +1658,8 @@ impl IdResolver {
         // Variantes unificadas também contam como membro de tag de
         // bloco (ex.: birch_log na tag logs aponta para o tronco).
         for (id, our_name) in RECIPE_ID_ALIASES {
+            #[cfg(feature="qa-creeper-plant-support")]
+            if *id=="birch_sapling"{continue;}
             if let Some(item) = by_our_name.get(our_name) {
                 if let Some(block) = registry.get(*item).and_then(|d| d.places) {
                     let entry = blocks_by_vanilla_id.entry((*id).to_string()).or_default();
