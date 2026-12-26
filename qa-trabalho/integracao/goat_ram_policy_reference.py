@@ -199,3 +199,26 @@ assert call_owner(kb,"net.minecraft.world.phys.Vec3","normalize")
 assert sum(op=="ddiv" for op,_ in kb)>=3 or sum(re.search(r"// double 0\.5d$",t.strip()) is not None for op,t in kb)>=1
 assert any("java/lang/Math.min:(DD)D" in t for op,t in kb if op.startswith("invoke"))
 print("GOAT_RECEIVER_IMPULSE_FACTS_OK resistance=1 half_previous=1 horizontal_direction=1 grounded_vertical_cap04=1 airborne_y_unchanged_branch=1")
+
+# Source brain memory codecs distinguish durable cooldown and transient
+# target. Report registration arity only, not serialized data or code.
+memory="net.minecraft.world.entity.ai.memory.MemoryModuleType"
+for name in ("RAM_COOLDOWN_TICKS","RAM_TARGET"):
+    alias=next(o for _,n,o in fields[memory] if n==name)
+    window=[]
+    for line in dump(memory,"-c").splitlines():
+        m=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+        if not m:continue
+        op,t=m.groups();window.append((op,t));window=window[-16:]
+        if op=="putstatic" and re.search(r"// Field "+re.escape(alias)+r":",t):break
+        if op=="putstatic":window=[]
+    assert window and window[-1][0]=="putstatic"
+    registrations=[t for op,t in window if op=="invokestatic" and "Ljava/lang/String;" in t]
+    assert registrations
+    codec=any("Lcom/mojang/serialization/Codec;" in t for t in registrations)
+    print("GOAT_RAM_MEMORY_CODEC_FACT",name,"codec="+str(int(codec)))
+    if name=="RAM_COOLDOWN_TICKS":assert codec
+    if name=="RAM_TARGET":assert not codec
+core=exact_body(goatai,"initCoreActivity",lambda a:True)
+assert field_ref(core,memory,"RAM_COOLDOWN_TICKS")
+print("GOAT_RAM_MEMORY_SOURCE_OK cooldown_persistent=1 target_transient=1 actual_core_activity=1 audio=0")
