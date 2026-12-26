@@ -354,3 +354,36 @@ compare=next(i for i in range(add+1,len(release)) if release[i][0]=="lcmp")
 assert any(re.search(r"// long 20l",t) for op,t in release[ti:add])
 assert release[compare+1][0]=="ifge"
 print("PARROT_RELEASE_STRICT_FACT stored_plus20_ge_now_skips=1 strict_after20=1")
+
+# Creature category and natural cadence (facts only, no decompiled code
+# retained). Shared passive cap is not a parrot-only cap.
+category="net.minecraft.world.entity.MobCategory"
+d=dump(category,"-c").splitlines();ops=[]
+for line in d:
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if a:ops.append(a.groups())
+alias=next(o for _,n,o in fields[category] if n=="CREATURE")
+i=next(i for i,(op,t) in enumerate(ops) if op=="putstatic" and re.search(r"// Field (?:[\w/$]+\.)?"+re.escape(alias)+r":",t))
+constructor=ops[max(0,i-18):i]
+numbers=[]
+for op,t in constructor:
+    if op.startswith("iconst_"):numbers.append(op[-1])
+    if op in ("bipush","sipush"):numbers.append(t.strip())
+    if op.startswith("ldc"):
+        a=re.search(r"// (?:int|long|float|double) (-?[0-9.]+[dfl]?)$",t.strip())
+        if a:numbers.append(a.group(1))
+print("PARROT_NATURAL_CREATURE_CATEGORY_FACT constructor_numbers="+",".join(numbers))
+assert "10" in numbers
+chunk_cache="net.minecraft.server.level.ServerChunkCache"
+cadence=[]
+for n,args,_ in methods[chunk_cache]:
+    if "tickChunks" not in n:continue
+    try:rs=exact(chunk_cache,n,lambda a:a==args)
+    except AssertionError:continue
+    has400=any((op in ("bipush","sipush") and t.strip()=="400") or (op.startswith("ldc") and re.search(r"// (?:int|long) 400l?$",t.strip())) for op,t in rs)
+    if has400:
+        mods=[op for op,_ in rs if op in ("lrem","irem")]
+        print("PARROT_NATURAL_CREATURE_CADENCE_FACT",n,"modulo400="+str(bool(mods)),"game_clock="+str(any(actual_call(rs,[c for c in classes if c in ("net.minecraft.server.level.ServerLevel","net.minecraft.world.level.Level","net.minecraft.world.level.storage.ServerLevelData","net.minecraft.world.level.storage.LevelData")],"getGameTime",""))))
+        cadence.append(bool(mods))
+assert any(cadence)
+print("PARROT_NATURAL_CADENCE_SOURCE_OK shared_creature_cap10=1 modulo400=1 no_media=1")
