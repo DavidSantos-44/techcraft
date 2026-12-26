@@ -19,7 +19,7 @@ fn decode(r:&mut Reader<'_>)->Result<(u8,Record),SaveError>{
     let rows=body.records_for(6.)?;if rows.len()!=1{return Err(err());}r.at+=body.at;
     Ok((dim,Record{body:rows[0],variant,tamed:flags&1!=0,sitting:flags&2!=0,ride_ticks}))
 }
-fn collision(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>)->bool{
+pub(super) fn collision(w:&World,mobs:&[Mob],ids:&std::collections::HashSet<u64>)->bool{
     if mobs.iter().any(|m|ids.contains(&m.id))||w.farm_records().iter().any(|m|ids.contains(&m.id))
         ||w.squid_records().iter().any(|m|ids.contains(&m.id))||w.wolf_records().iter().any(|m|ids.contains(&m.id))
         ||w.armadillo_records().iter().any(|m|ids.contains(&m.id))||w.witch_records().iter().any(|m|ids.contains(&m.id))

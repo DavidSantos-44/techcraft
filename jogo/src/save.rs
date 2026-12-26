@@ -381,7 +381,9 @@ mod brasa;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 #[cfg(feature="qa-parrot-archive")] mod parrot_profile;
+#[cfg(feature="qa-parrot-shoulder-profile")] mod parrot_shoulder_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-parrot-shoulder-profile")] if version==parrot_shoulder_profile::VERSION{return true;}
     #[cfg(feature="qa-parrot-archive")] if version==parrot_profile::VERSION{return true;}
     #[cfg(feature="qa-armadillo-scute-archive")] if version==armadillo_scute_profile::VERSION{return true;}
     #[cfg(feature="qa-contact-hostile-archive")] if version==contact_hostile_profile::VERSION{return true;}
@@ -565,11 +567,12 @@ pub struct PlayerSave {
     pub pitch: f32,
     pub spawn: Vec3,
     pub survival: SurvivalState,
+    #[cfg(feature="qa-parrot-shoulder-profile")] pub(crate) parrot_shoulders:crate::parrot_shoulders::Shoulders,
 }
 
 impl PlayerSave {
     pub fn new(pos: Vec3, yaw: f32, pitch: f32, spawn: Vec3, survival: SurvivalState) -> Self {
-        Self { pos, yaw, pitch, spawn, survival }
+        Self { pos, yaw, pitch, spawn, survival, #[cfg(feature="qa-parrot-shoulder-profile")] parrot_shoulders:Default::default() }
     }
 }
 
@@ -1315,6 +1318,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-contact-hostile-archive")] let out=contact_hostile_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-armadillo-scute-archive")] let out=armadillo_scute_profile::wrap(out,world,others);
     #[cfg(feature="qa-parrot-archive")] let out=parrot_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-parrot-shoulder-profile")] let out=parrot_shoulder_profile::wrap(out,world,player,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3788,7 +3792,11 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
-    #[cfg(feature="qa-parrot-archive")] let parrot_outer=save_version_of(data)==Some(parrot_profile::VERSION);
+    #[cfg(feature="qa-parrot-shoulder-profile")] let shoulder_outer=save_version_of(data)==Some(parrot_shoulder_profile::VERSION);
+    #[cfg(not(feature="qa-parrot-shoulder-profile"))] let shoulder_outer=false;
+    #[cfg(feature="qa-parrot-shoulder-profile")]
+    if !shoulder_outer&&game.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some)){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-parrot-archive")] let parrot_outer=shoulder_outer||save_version_of(data)==Some(parrot_profile::VERSION);
     #[cfg(not(feature="qa-parrot-archive"))] let parrot_outer=false;
     #[cfg(feature="qa-parrot-archive")]
     if !parrot_outer&&(!game.world.parrot_records().is_empty()||game.others.iter().any(|d|!d.world.parrot_records().is_empty())){return Err(SaveError::CorruptChunk);}
@@ -3846,6 +3854,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(data)==Some(parrot_shoulder_profile::VERSION){return parrot_shoulder_profile::open(data);}
     #[cfg(feature="qa-parrot-archive")] if save_version_of(data)==Some(parrot_profile::VERSION){return parrot_profile::open(data);}
     #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(data)==Some(armadillo_scute_profile::VERSION){return armadillo_scute_profile::open(data);}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(data)==Some(contact_hostile_profile::VERSION){return contact_hostile_profile::open(data);}
@@ -4780,7 +4789,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
                 }
             }
         }
-        player = Some(PlayerSave { pos, yaw, pitch, spawn, survival });
+        player = Some(PlayerSave::new(pos,yaw,pitch,spawn,survival));
     }
 
     let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, mut village_mobs, mut endgame, structures, brewing, wither, beacons) =
@@ -6222,6 +6231,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(bytes)==Some(parrot_shoulder_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-armadillo-scute-archive")] if save_version_of(bytes)==Some(armadillo_scute_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-parrot-archive")] if save_version_of(bytes)==Some(parrot_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-contact-hostile-archive")] if save_version_of(bytes)==Some(contact_hostile_profile::VERSION){validate_save_bytes(bytes)?;}

@@ -12715,6 +12715,8 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-parrot-shoulder-profile")]
+                if loaded.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().any(Option::is_some)){return Err("PSH1 exige proprietario de ombro nativo ainda não habilitado.".into());}
                 #[cfg(feature="qa-parrot-native-app")]
                 if (!loaded.world.parrot_records().is_empty()||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty()))
                     &&(!parrot_app::signed(path)||profile.is_some()||shulker_session.is_some()||loaded.dimension!=Dimension::Overworld||loaded.others.iter().any(|d|!d.world.parrot_records().is_empty())){

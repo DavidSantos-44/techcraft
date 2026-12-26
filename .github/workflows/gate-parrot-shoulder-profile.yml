@@ -1,0 +1,38 @@
+name: Native player shoulder positive save envelope
+on:
+  push:
+    branches: ['dot/qa-parrot-shoulder-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native player slot archive bound across dimensions
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-parrot-shoulder-profile --lib parrot_shoulder_profile -- --nocapture | tee "$RUNNER_TEMP/parrot-shoulder-profile.log"
+          grep -q PARROT_SHOULDER_PROFILE_OK "$RUNNER_TEMP/parrot-shoulder-profile.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
