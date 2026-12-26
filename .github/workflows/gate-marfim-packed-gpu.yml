@@ -47,8 +47,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y mesa-vulkan-drivers
           export ASTRA_STAGE="$RUNNER_TEMP/marfim-packed-stage"
-          cargo run --locked --features main-consolidada,qa-marfim-packed-gpu --example astra_esqueleto -- "$ASTRA_STAGE"
+          cargo run --locked --features qa-marfim-packed-gpu --example astra_esqueleto -- "$ASTRA_STAGE"
           unset ASTRA_PORTRAIT ASTRA_RGBA
-          cargo test --locked --features main-consolidada,qa-marfim-packed-gpu --lib marfim_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/marfim-packed-ab.log"
+          cargo test --locked --features qa-marfim-packed-gpu --lib marfim_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/marfim-packed-ab.log"
           test "$(grep -c MARFIM_PACKED_GPU_PIXELS_OK "$RUNNER_TEMP/marfim-packed-ab.log")" -eq 9
           grep -E 'MARFIM_PACKED_AB_RESULT (PASS|VETO)' "$RUNNER_TEMP/marfim-packed-ab.log"
