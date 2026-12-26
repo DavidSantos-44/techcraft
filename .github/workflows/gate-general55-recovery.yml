@@ -1,7 +1,7 @@
 name: General 55 mixed ordinary recovery regression
 on:
   push:
-    branches: ['dot/qa-general55-recovery']
+    branches: ['dot/qa-general55-recovery', 'dot/qa-general55-recovery-r2']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,11 +35,16 @@ jobs:
           shared-key: general55-mixed
           cache-on-failure: true
       - name: Full mixed profile and exact archive witnesses
+        env:
+          # Existing actual App connectivity gate requires the same explicit
+          # dense-BFS opt-in as the G54 gate. No release default is changed.
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
         run: |
-          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g55-full.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g55-full.log"; exit 1; }
+          cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g55-full.log" 2>&1 || { grep -n -A12 -B4 -E "panicked at|FAILED|failures:" "$RUNNER_TEMP/g55-full.log" | tail -180; tail -500 "$RUNNER_TEMP/g55-full.log"; exit 1; }
           grep -E 'RECOVERY_NATIVE_|STONECUTTER_NATIVE_|GENERAL51_ORIGINAL_MAIN_ATLAS|test result:' "$RUNNER_TEMP/g55-full.log"
           grep -q RECOVERY_NATIVE_ITEMS_CORE_OK "$RUNNER_TEMP/g55-full.log"
           grep -q STONECUTTER_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g55-full.log"
+          grep -q CONNECTIVITY_MAP_ACTUAL_APP_OK "$RUNNER_TEMP/g55-full.log"
       - name: Native exact assets, local loot projection and fallback HUD
         run: |
           cargo test --locked --features "$PRIOR,qa-recovery-native-items" --lib native_recovery_registry_recipe_local_projection_and_atlas -- --nocapture | tee "$RUNNER_TEMP/recovery-native-items.log"
