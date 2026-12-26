@@ -1,0 +1,107 @@
+"""Factual equine mechanics audit, no assets or implementation copied."""
+import hashlib,json,re,subprocess,sys,zipfile
+from pathlib import Path
+inner,mapping=map(Path,sys.argv[1:3]);raw=mapping.read_bytes()
+assert hashlib.sha1(raw).hexdigest()=="03f8985492bda0afc0898465341eb0acef35f570"
+with zipfile.ZipFile(inner) as z:
+    assert not any(n.lower().endswith((".ogg",".mp3",".wav",".mid",".midi",".flac",".opus")) for n in z.namelist())
+    hits=[]
+    for n in sorted(z.namelist()):
+        if not(n.startswith("data/minecraft/worldgen/biome/") and n.endswith(".json")):continue
+        d=json.loads(z.read(n))
+        for cat,rows in d["spawners"].items():
+            for row in rows:
+                if row["type"] in ("minecraft:horse","minecraft:donkey","minecraft:mule","minecraft:skeleton_horse","minecraft:zombie_horse"):
+                    hits.append((n.rsplit("/",1)[-1][:-5],cat,row["type"],row["weight"],row["minCount"],row["maxCount"]))
+    print("EQUINE_SPAWN_FACT",json.dumps(hits,separators=(",",":")))
+classes={};fields={};methods={};active=None
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):
+        a=re.match(r"(.+) -> (.+):$",line);active=a.group(1) if a else None
+        if a:classes[active]=a.group(2)
+    elif active:
+        a=re.match(r"    ([\w.$<>\[\]]+) ([\w$]+) -> (\w+)$",line)
+        if a:fields.setdefault(active,[]).append(a.groups())
+        a=re.search(r"\b([\w$]+)\(([^)]*)\).* -> (\w+)$",line)
+        if a:methods.setdefault(active,[]).append(a.groups())
+rev={v.replace(".","/"):k for k,v in classes.items()}
+ocelot="net.minecraft.world.entity.animal.Ocelot"
+def desc(a):
+    if a.endswith("[]"):return "["+desc(a[:-2])
+    p={"long":"J","int":"I","boolean":"Z","double":"D","float":"F","byte":"B","short":"S","char":"C","void":"V"}
+    return p[a] if a in p else "L"+classes.get(a,a).replace(".","/")+";"
+def exact(c,n,args,selected_alias=None):
+    entries=[o for name,a,o in methods[c] if name==n and a==args and (selected_alias is None or o==selected_alias)];assert len(entries)==1,(c,n,args,entries)
+    alias=entries[0];prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
+    body=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
+    pending=False;active=False;out=[]
+    for line in body.splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+            if active:break
+            pending=bool(re.search(r"\b"+re.escape(alias)+r"\(",line))
+        elif pending and line.strip().startswith("descriptor:"):
+            active=line.strip().split(" ",1)[1].startswith(prefix);pending=False
+        elif active:
+            a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+            if a:out.append(a.groups())
+    assert out,(c,n,args)
+    return out
+
+prefix="net.minecraft.world.entity.animal.horse."
+names=["AbstractHorse","AbstractChestedHorse","Horse","Donkey","Mule","SkeletonHorse","ZombieHorse"]
+wanted={"mobInteract","isInventoryChanged","getInventorySize","getInventoryColumns","getInventorySlotCount","createInventory","hasChest","setChest","dropEquipment","addAdditionalSaveData","readAdditionalSaveData","canMate","getBreedOffspring","isFood","canWearArmor","isArmor","getRandomJumpStrength","getRandomMaxHealth","getRandomSpeed","generateRandomMaxHealth","generateRandomSpeed","generateRandomJumpStrength","getMaxHealth","createBaseHorseAttributes","createAttributes","finalizeSpawn","getRiddenSpeed","isSaddleable","isTamed","handleEating","canBeLeashed"}
+def members(rs,c):
+    calls=set(); fs=set(); constants=set(); keys=set()
+    for op,t in rs:
+        if op.startswith("invoke"):
+            a=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                for cl in [owner]+[prefix+n for n in names]:
+                    calls.update(cl.rsplit(".",1)[-1]+"."+n for n,args,o in methods.get(cl,[]) if o==a.group(2) and t.strip().split(":")[-1].startswith("("+ "".join(desc(a) for a in args.split(",") if a)+")"))
+        if op in ("getfield","getstatic","putfield","putstatic"):
+            a=re.search(r"// Field (?:([\w/$]+)\.)?([\w$]+):",t)
+            if a:
+                owner=rev.get(a.group(1),c) if a.group(1) else c
+                fs.update(owner.rsplit(".",1)[-1]+"."+n for _,n,o in fields.get(owner,[]) if o==a.group(2))
+        if op in ("bipush","sipush") or op.startswith(("iconst_","dconst_","fconst_")):constants.add(op+":"+t.strip())
+        if op.startswith("ldc"):
+            if "// String " in t:keys.add(t.split("// String ",1)[1].strip())
+            a=re.search(r"// (?:float|double|int|long) (-?[0-9.]+[dfl]?)$",t.strip())
+            if a:constants.add(a.group(1))
+    return dict(calls=sorted(calls),fields=sorted(fs),constants=sorted(constants),keys=sorted(keys))
+seen=set()
+for name in names:
+    c=prefix+name
+    assert c in classes,c
+    for n,args,alias in methods.get(c,[]):
+        if n not in wanted:continue
+        rs=exact(c,n,args,alias)
+        print("EQUINE_METHOD_FACT",name,n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+        seen.add((name,n))
+for n in ("Donkey","Mule","Horse"):
+    assert any(a==n for a,b in seen),n
+assert ("AbstractChestedHorse","hasChest") in seen and ("AbstractChestedHorse","setChest") in seen
+etype="net.minecraft.world.entity.EntityType";builder=etype+"$Builder"
+sized=next(o for n,a,o in methods[builder] if n=="sized" and a=="float,float")
+def number(op,t):
+    if op.startswith("fconst_"):return float(op.removeprefix("fconst_"))
+    a=re.search(r"// float (-?[0-9.]+)f$",t.strip());return float(a.group(1)) if a else None
+window=[];out={}
+aliases={o:n for _,n,o in fields[etype] if n in ("DONKEY","MULE","HORSE","SKELETON_HORSE","ZOMBIE_HORSE")}
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[etype]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not a:continue
+    op,t=a.groups();window.append((op,t));window=window[-70:]
+    if op!="putstatic":continue
+    a=re.search(r"// Field (\w+):",t)
+    if a and a.group(1) in aliases:
+        name=aliases[a.group(1)]
+        indices=[i for i,(op,t) in enumerate(window) if op.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(sized)+r":\(FF\)",t)]
+        assert indices,name
+        i=indices[-1];w=number(*window[i-2]);h=number(*window[i-1]);assert w is not None and h is not None
+        out[name]=[w,h]
+    window=[]
+assert len(out)==5,out
+print("EQUINE_BODY_FACT",json.dumps(out,sort_keys=True))
+print("EQUINE_SOURCE_FACTS_OK no_media=1")
