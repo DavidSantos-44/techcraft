@@ -75,6 +75,8 @@ mod native_spawn;
 pub(crate) use native_spawn::qa_generated_spawn_candidate;
 #[cfg(feature="qa-horse-motion-native")]
 mod native_motion;
+#[cfg(feature="qa-horse-approach-native")]
+mod native_approach;
 
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,6 +123,7 @@ pub struct HorseFleet {
     #[cfg(feature="qa-horse-life-native")] native_life:Option<crate::horse_breeding::Archive>,
     // AI goal progress is transient (the reference does not archive it).
     #[cfg(feature="qa-horse-birth-native")] strong_pairs:std::collections::BTreeMap<(HorseId,HorseId),u8>,
+    #[cfg(feature="qa-horse-approach-native")] approaches:std::collections::BTreeMap<(HorseId,HorseId),native_approach::Approach>,
     #[cfg(feature="qa-horse-spawn-native")] native_spawn_enabled:bool,
     #[cfg(feature="qa-horse-motion-native")] native_ride:native_motion::Ride,
 }
@@ -209,6 +212,7 @@ impl HorseFleet {
         self.rows = rows.to_vec();
         #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
+        #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
         self.detach();
         true
     }
@@ -219,6 +223,7 @@ impl HorseFleet {
         if archive.as_ref().is_some_and(|s|!s.valid(&self.rows)){return false;}
         self.native_life=archive;
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
+        #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
         true
     }
     #[cfg(feature="qa-horse-life-native")]

@@ -69,6 +69,8 @@ impl HorseFleet{
     pub(crate) fn advance_native_births(&mut self,dt:f32,world:&World,mut active:impl FnMut(Vec3)->bool,mob_loot:bool,mut xp_slots:usize)->Vec<Birth>{
         let mut births=Vec::new();
         for _ in 0..self.native_ticks_due(dt){
+            #[cfg(feature="qa-horse-approach-native")]
+            let mut old_approaches=std::mem::take(&mut self.approaches);
             self.tick_native_life(&mut active);
             let Some(s)=self.native_life.as_ref()else{self.strong_pairs.clear();continue;};
             // Most frames have no eligible horse. Only tamed, healthy and
@@ -80,26 +82,49 @@ impl HorseFleet{
             }).collect();
             candidates.sort_unstable_by_key(|h|h.id);
             if candidates.len()<2{self.strong_pairs.clear();continue;}
-            // Three-block grid, 27 adjacent cells. A crowded cell can
+            // Goal-range grid, 27 adjacent cells. A crowded cell can
             // still be quadratic in its contents, bounded by HorseFleet CAP.
-            let cell=|p:Vec3|((p.x/3.).floor()as i32,(p.y/3.).floor()as i32,(p.z/3.).floor()as i32);
+            let range=if cfg!(feature="qa-horse-approach-native"){8.}else{3.};
+            let cell=|p:Vec3|((p.x/range).floor()as i32,(p.y/range).floor()as i32,(p.z/range).floor()as i32);
             let mut cells:BTreeMap<(i32,i32,i32),Vec<usize>>=BTreeMap::new();
             for (i,h) in candidates.iter().enumerate(){cells.entry(cell(h.pos)).or_default().push(i);}
             let mut used=BTreeSet::new();let mut next=BTreeMap::new();let mut due=Vec::new();
+            // At most one bounded new search each completed native tick.
+            #[cfg(feature="qa-horse-approach-native")] let mut plans=1u8;
             for a in &candidates{
                 if used.contains(&a.id){continue;}
                 let (x,y,z)=cell(a.pos);
-                let mut best:Option<(f32,HorseId)>=None;
+                let mut best:Option<(f32,HorseId,Vec3)>=None;
                 for dx in -1..=1{for dy in -1..=1{for dz in -1..=1{
                     if let Some(rows)=cells.get(&(x+dx,y+dy,z+dz)){for i in rows{
                         let b=&candidates[*i];if a.id==b.id||used.contains(&b.id){continue;}
                         let delta=b.pos-a.pos;let dist=delta.dot(delta);
-                        if dist>=9.||best.is_some_and(|(d,id)|dist>d||dist==d&&b.id>=id){continue;}
-                        if clear_contact(world,a.pos,b.pos){best=Some((dist,b.id));}
+                        if dist>=range*range||best.is_some_and(|(d,id,_)|dist>d||dist==d&&b.id>=id){continue;}
+                        #[cfg(feature="qa-horse-approach-native")]
+                        let nav=dist>=9.||old_approaches.contains_key(&(a.id.min(b.id),a.id.max(b.id)));
+                        #[cfg(not(feature="qa-horse-approach-native"))]
+                        let nav=false;
+                        if clear_contact(world,a.pos,b.pos)||nav{best=Some((dist,b.id,b.pos));}
                     }}
                 }}}
-                let Some((_,b))=best else{continue;};used.insert(a.id);used.insert(b);
+                let Some((distance,b,target))=best else{continue;};used.insert(a.id);used.insert(b);
                 let key=(a.id.min(b),a.id.max(b));
+                #[cfg(feature="qa-horse-approach-native")]
+                if distance>=9.||!clear_contact(world,a.pos,target){
+                    let mut approach=old_approaches.remove(&key).unwrap_or_default();
+                    let speed=self.native_record(a.id).unwrap().attributes.movement_speed;
+                    let moved=approach.advance(world,a.pos,target,speed,&mut active,&mut plans);
+                    self.approaches.insert(key,approach);
+                    if let Some(pos)=moved{
+                        if let Some(row)=self.rows.iter_mut().find(|h|h.id==a.id){
+                            let d=pos-row.pos;
+                            if d.length()>1e-5{row.yaw=(-d.x).atan2(-d.z);}
+                            row.pos=pos;
+                        }
+                    }else{continue;}
+                }
+                #[cfg(not(feature="qa-horse-approach-native"))]
+                let _=(distance,target);
                 let ticks=self.strong_pairs.get(&key).copied().unwrap_or(0).saturating_add(1).min(COURTSHIP_TICKS);
                 if ticks==COURTSHIP_TICKS{due.push(key);}else{next.insert(key,ticks);}
             }
@@ -167,4 +192,48 @@ mod tests{
         assert!(blocked.native_record(11).unwrap().life.love>0);
         println!("HORSE_NATIVE_BIRTH_CORE_OK wait59=1 birth_once=1 parent_cooldown=6000 baby=-24000 xp=1..7 capacity_refusal=1 loot_off=1 blocked=1 inactive=1");
     }
+}
+
+#[cfg(all(test,feature="qa-horse-approach-native"))]
+#[test]
+fn horse_native_approach_actual_nav(){
+    use crate::horse_breeding::{Archive,Life,Phenotype,Attributes};
+    let mut world=World::new(127);
+    for x in 0..16{for z in 0..16{
+        world.set_block_quiet(IVec3::new(x,249,z),crate::block::STONE);
+        for y in 250..254{world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    // Obstacle three blocks long; full adult body must take a detour.
+    for z in 6..9{for y in 250..253{world.set_block_quiet(IVec3::new(7,y,z),crate::block::STONE);}}
+    let first=HorseRecord{id:1,pos:Vec3::new(4.5,250.,7.5),yaw:0.,temper:90,tamed:true,saddled:false,health:24.,armor:None};
+    let second=HorseRecord{id:2,pos:Vec3::new(10.5,250.,7.5),..first};
+    let prepare=|q:HorseRecord|{
+        let mut f=HorseFleet::new(127);assert!(f.restore(&[first,q]));
+        let rec=|h:HorseRecord|Record{id:h.id,life:Life{age:0,love:600},phenotype:Phenotype{color:1,markings:2},attributes:Attributes{health:24.,jump_strength:0.65,movement_speed:0.28}};
+        assert!(f.restore_native(Some(Archive{records:vec![rec(first),rec(q)],phase:0.})));f
+    };
+    let mut f=prepare(second);let mut previous=first.pos;let mut detour=false;let mut birth=None;
+    for tick in 1..=60{
+        let result=f.advance_native_births(0.05,&world,|_|true,true,1);
+        let p=f.records()[0].pos;
+        assert!((p-previous).length()<=0.2801);
+        assert!(!vehicle::blocked(&world,vehicle::body(p,1.396484375_f32*0.5,1.6),true));
+        assert_eq!(p.y,250.);detour|=(p.z-first.pos.z).abs()>1.7;previous=p;
+        if tick<60{assert!(result.is_empty(),"early birth at {tick}");}else{birth=result.first().copied();}
+    }
+    assert!(detour);let b=birth.expect("no birth after actual approach");assert_eq!(b.pos,f.records()[0].pos);
+    assert!((b.pos-second.pos).length()<3.);
+    // No out-of-range or inactive movement and no imaginary route across a void.
+    let mut far=prepare(HorseRecord{pos:Vec3::new(13.5,250.,7.5),..second});
+    for _ in 0..60{assert!(far.advance_native_births(0.05,&world,|_|true,true,1).is_empty());}
+    assert_eq!(far.records()[0].pos,first.pos);
+    let mut inactive=prepare(second);
+    for _ in 0..60{assert!(inactive.advance_native_births(0.05,&world,|p|p.x<8.,true,1).is_empty());}
+    assert_eq!(inactive.records()[0].pos,first.pos);
+    // Entire separating column of floor missing; no horizontal bridging.
+    for z in 0..16{world.set_block_quiet(IVec3::new(7,249,z),crate::block::AIR);}
+    let mut gap=prepare(second);
+    for _ in 0..70{assert!(gap.advance_native_births(0.05,&world,|p|p.x>=1.&&p.x<15.&&p.z>=1.&&p.z<15.,true,1).is_empty());}
+    assert_eq!(gap.records()[0].pos,first.pos);
+    println!("HORSE_NATIVE_APPROACH_CORE_OK detour=1 no_teleport=1 birth60=1 inactive=1 range=1 unsupported=1");
 }

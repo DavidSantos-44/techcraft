@@ -130,6 +130,30 @@ pub fn horse_life_process_proof()->Result<(),String>{
         assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_archive().unwrap().records.len(),3);
         assert_eq!(a.horses.native_record(child_id).unwrap().life.age,crate::horse_breeding::BABY_AGE+1);
         println!("HORSE_NATIVE_BIRTH_APP_OK feed_debit=2 wait59=1 paused=1 born=1 xp={xp} cold_reopen=1 duplicate=0");
+        #[cfg(feature="qa-horse-approach-native")]
+        {
+            let mut p=horse(71,2.5,true);p.health=24.;
+            let mut q=horse(73,8.5,true);q.health=24.;
+            assert!(a.horses.restore(&[p,q])&&a.horses.restore_native(Some(Archive{records:vec![rec(71,0),rec(73,0)],phase:0.})));
+            a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_GOLDEN_CARROT,3));
+            a.orbs.clear();aim(&mut a,2.5);a.use_right(true);aim(&mut a,8.5);a.use_right(true);
+            assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),1);
+            let mut previous=p.pos;
+            for _ in 0..59{
+                assert!(a.update_world_if_playing(0.05));
+                assert_eq!(a.horses.records().len(),2);
+                let pos=a.horses.records()[0].pos;assert!((pos-previous).length()<=0.1801);previous=pos;
+            }
+            assert!((previous-p.pos).length()>3.);
+            a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert_eq!(a.horses.records()[0].pos,previous);
+            a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));
+            assert_eq!(a.horses.records().len(),3);let child=a.horses.records()[2];
+            assert_eq!(child.pos,a.horses.records()[0].pos);assert!((child.pos-q.pos).length()<3.);
+            let expected=a.horses.native_archive();assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
+            assert_eq!(a.horses.native_archive(),expected);assert_eq!(a.horses.records()[2],child);
+            println!("HORSE_NATIVE_APPROACH_APP_OK feed_debit=2 moved=1 pause=1 birth60=1 cold_reopen=1");
+        }
+
     }
     if let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS"){std::fs::write(p,witness).map_err(|e|e.to_string())?;}
     println!("HORSE_LIFE_APP_OK ordinary=1 native_adult_mature=1 baby_mount_refused=1 wheat_debit=1 gold_debit=1 no_reset=1 pause=1 split=1 cold_reopens=2 persisted_phenotype=1");
