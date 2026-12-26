@@ -238,7 +238,12 @@ for name,args in methods:
     assert any(op in ("ifeq","ifne") for op,d in rs[h+2:h+6])
     level="net.minecraft.world.level.Level"
     server_level="net.minecraft.server.level.ServerLevel"
-    getter=exact_call(rs,"getGameTime","","()J",[level,server_level])
+    # Server chunk spawning may read the level-data interface rather
+    # than the convenience Level getter. Resolve all mapped no-arg
+    # declarations of the semantic getter with its exact descriptor.
+    getter_owners=[owner for (owner,n),entries in rows.items()
+        if n=="getGameTime" and any(a=="" for a,_ in entries)]
+    getter=exact_call(rs,"getGameTime","","()J",getter_owners)
     # Some versions read game time once near the start of the method.
     # Trace the exact long local from its last store to the modulus rather
     # than assuming the getter is adjacent.
@@ -252,7 +257,15 @@ for name,args in methods:
     if slot is not None:
         writes=[i for i,(op,d) in enumerate(rs[:h]) if local_index(op,d,"lstore")==slot]
         stored=bool(writes and writes[-1]-1 in getter)
-    assert direct or stored,("getter_count",len(getter),"local_slot",slot,"from_game_time",stored)
+    before_op,before_detail=rs[h-1]
+    ref=re.search(r"// (?:InterfaceMethod|Method) ([\w/$]+)\.([\w$]+):\(\)J$",before_detail.strip())
+    mapped_before=[];owner=None
+    if ref:
+        owner=next((n for n,o in classes.items() if o.replace(".","/")==ref.group(1)),None)
+        if owner:
+            mapped_before=[name for (cls,name),entries in rows.items() if cls==owner and ("",ref.group(2)) in entries]
+    assert direct or stored,("getter_count",len(getter),"local_slot",slot,"source_before",mapped_before)
+    assert not direct or "getGameTime" in mapped_before or (owner in (level,server_level,"net.minecraft.world.level.storage.ServerLevelData","net.minecraft.world.level.storage.LevelData") and ref is not None and any(name=="getGameTime" and any(a=="" and o==ref.group(2) for a,o in entries) for (cls,name),entries in rows.items() if cls in getter_owners))
     spawner="net.minecraft.world.level.NaturalSpawner"
     spawner_class=classes[spawner]
     assert any(i>h and op=="invokestatic" and re.search(r"// Method "+re.escape(spawner_class)+r"\.",d) for i,(op,d) in enumerate(rs))
