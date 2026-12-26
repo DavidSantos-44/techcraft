@@ -144,7 +144,7 @@ jobs:
           }finally{Pop-Location}
           [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
           $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
-          [ordered]@{tipo='previa-geral-57';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=2;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral58.json')
+          [ordered]@{tipo='previa-geral-58';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=2;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral58.json')
           "root=$root" >> $env:GITHUB_OUTPUT
 
       - name: Actual interactive Creeper rooms, damage and cold save
@@ -194,6 +194,9 @@ jobs:
         run: |
           $root=$env:PACKAGE
           $files=Get-ChildItem $root -Recurse -File
+          $manifest=Get-Content (Join-Path $root 'versao-geral58.json') -Raw|ConvertFrom-Json
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($manifest.tipo -ne 'previa-geral-58' -or $manifest.fonte -ne $env:GITHUB_SHA -or $manifest.sha256 -ne $exeSha -or $manifest.atualizador -ne 'off' -or $manifest.mundos -ne 2 -or $manifest.executaveis -ne 1){throw 'G58 manifest mismatch'}
           if(@($files|Where-Object Name -eq 'geral58-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 2 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'jogo.log|\.jar$|textures\.zip$|java-local\.json$'}).Count){throw 'Unexpected or external package file'}
           $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-58.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem

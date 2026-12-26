@@ -187,7 +187,8 @@ pub fn creeper_terminal_process_proof()->Result<(),String>{
     cold.eco=None;cold.eco_texto=None;cold.screen=ShellScreen::Playing;cold.settings.difficulty=crate::shell::Difficulty::Easy;
     cold.survival=crate::survival::SurvivalState::new();cold.player=Player::new(feet);
     cold.player.yaw=-std::f32::consts::FRAC_PI_2;cold.player.on_ground=true;cold.reset_streaming_around_player();cold.mobs.clear();
-    let mut m=Mob::new(MobKind::Creeper,at,932);
+    let mut m=Mob::new(MobKind::Creeper,at,933);
+    assert_eq!(m.id,933);
     let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(199,12,ChunkPos::new(0,0));
     assert!(crate::creeper_finalize::apply(&mut m,&mut rng));m.positive_ordinary_spawn();cold.mobs.push(m);
     let mut probe=super::creeper_tick_app::Probe::default();probe.effects=Some(TerminalEffects::new(TerrainRule::Keep));cold.creeper_tick_probe=Some(probe);
@@ -209,7 +210,7 @@ pub fn creeper_terminal_process_proof()->Result<(),String>{
     assert_eq!(hit.admission,Some(crate::damage_window::Admission::Full(0.)));
     assert_eq!(hit.health_loss,0.);assert_eq!(cold.survival.health,hp);assert_eq!(effects.window.remaining(),20);assert_eq!(effects.window.last_hurt(),0.);
     assert_eq!(cold.survival.offhand().unwrap().durability,Some(shield.durability.unwrap()-wear));
-    assert!(cold.player.knockback.x<0.&&cold.player.knockback.y>0.);assert!(cold.mobs.iter().all(|m|m.id!=932));assert!(receipt.destroyed.is_empty());
+    assert!(cold.player.knockback.x<0.&&cold.player.knockback.y>0.);assert!(cold.mobs.iter().all(|m|m.id!=933));assert!(receipt.destroyed.is_empty());
     println!("CREEPER_TERMINAL_SHIELD_APP_OK actual_offhand_raise=1 actual_clock=1 zero_hp=1 actual_wear=1 zero_window20=1 separate_motion=1");
     println!("CREEPER_TERMINAL_LOOT_APP_OK far_player_no_veto=1 missing_catalog_no_mutation=1 actual_drop_once=1 ground_cold=1");
     println!("CREEPER_TERMINAL_APP_OK actual_clock=1 actual_use=1 terrain_keep=1 unknown_no_mutation=1 actual_hp_motion=1 cell_edits_journal=1 relight_mesh_notify=1 no_replay=1 cold=1");

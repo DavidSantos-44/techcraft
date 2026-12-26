@@ -22,7 +22,7 @@ impl RoomKind{
     fn name(self)->&'static str{match self{Self::Keep=>KEEP_NAME,Self::Change=>CHANGE_NAME}}
     fn marker(self)->&'static [u8]{match self{Self::Keep=>KEEP_SIGN,Self::Change=>CHANGE_SIGN}}
     fn seed(self)->u64{match self{Self::Keep=>199,Self::Change=>200}}
-    fn body(self)->u64{match self{Self::Keep=>931,Self::Change=>932}}
+    fn body(self)->u64{match self{Self::Keep=>931,Self::Change=>933}}
     fn terrain(self)->TerrainRule{match self{Self::Keep=>TerrainRule::Keep,Self::Change=>TerrainRule::Change}}
 }
 pub(super) struct PreparedRoom{kind:RoomKind,data:Option<VanillaData>}
@@ -128,6 +128,7 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     if !native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("clock stage recusado".into());}
     w.engine_occupation=EngineOccupation::new(clock);
     let mut body=Mob::new(MobKind::Creeper,BODY,kind.body());
+    assert_eq!(body.id,kind.body(),"reserved odd body identity");
     let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(seed,11,ChunkPos::new(0,0));
     if !crate::creeper_finalize::apply(&mut body,&mut rng){return Err("Creeper stage recusado".into());}
     body.positive_ordinary_spawn();
@@ -146,7 +147,7 @@ fn stage_room(root:&Path,kind:RoomKind)->Result<(),String>{
     write_new(&entry.dir.join(WORLD_FILE),kind.marker())?;
     let loaded=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
     assert_eq!(loaded.world.seed,seed);assert!(loaded.world.native_clock.is_some());
-    assert!(loaded.village_mobs.iter().any(|m|m.id==kind.body()&&crate::creeper_native_archive::confirmed(m)));
+    assert!(loaded.village_mobs.iter().any(|m|m.id==kind.body()&&crate::creeper_native_archive::confirmed(m)),"missing staged native body {:?} ID {}",kind,kind.body());
     Ok(())
 }
 pub fn prepare_general58_stage(root:&Path)->Result<(),String>{
@@ -222,8 +223,8 @@ pub fn general58_open_proof()->Result<(),String>{
         a.survival.inventory.selected=0;a.mouse_right=true;a.use_right(true);
     }
     let mut a=open_change()?;manual(&mut a);
-    for _ in 0..60{a.update(0.05);if a.mobs.iter().all(|m|m.id!=932){break;}}
-    assert!(a.mobs.iter().all(|m|m.id!=932),"actual manual terminal not reached");
+    for _ in 0..60{a.update(0.05);if a.mobs.iter().all(|m|m.id!=RoomKind::Change.body()){break;}}
+    assert!(a.mobs.iter().all(|m|m.id!=RoomKind::Change.body()),"actual manual terminal not reached");
     let effects=a.creeper_tick_probe.as_ref().unwrap().effects.as_ref().unwrap();
     let receipt=effects.receipts.last().and_then(|r|r.as_ref()).ok_or("no Change receipt")?;
     assert!(!receipt.destroyed.is_empty());
@@ -231,7 +232,7 @@ pub fn general58_open_proof()->Result<(),String>{
     assert_eq!(a.world.get_block(IVec3::new(12,250,8)),OBSIDIAN);
     assert!(!a.drops.is_empty());let saved=a.drops.iter().map(|d|d.stack.count as usize).sum::<usize>();
     a.mouse_right=false;assert!(a.save_game(),"{}",a.error_message);drop(a);
-    let a=open_change()?;assert!(a.mobs.iter().all(|m|m.id!=932));assert_eq!(a.drops.iter().map(|d|d.stack.count as usize).sum::<usize>(),saved);drop(a);
+    let a=open_change()?;assert!(a.mobs.iter().all(|m|m.id!=RoomKind::Change.body()));assert_eq!(a.drops.iter().map(|d|d.stack.count as usize).sum::<usize>(),saved);drop(a);
     // Restore only this disposable process's own staged file, then
     // demonstrate failure semantics with an unsupported block.
     std::fs::write(&change.save_path,original).map_err(|e|e.to_string())?;
@@ -239,7 +240,7 @@ pub fn general58_open_proof()->Result<(),String>{
     for x in 8..=10{for z in 7..=9{a.world.set_block_quiet(IVec3::new(x,250,z),crate::block::TORCH);}}
     manual(&mut a);let hp=a.survival.health;let shield=a.survival.inventory.held();
     for _ in 0..60{a.update(0.05);if a.screen==ShellScreen::Error{break;}}
-    assert_eq!(a.screen,ShellScreen::Error);let body=a.mobs.iter().find(|m|m.id==932).ok_or("refused terminal ate its body")?;
+    assert_eq!(a.screen,ShellScreen::Error);let body=a.mobs.iter().find(|m|m.id==RoomKind::Change.body()).ok_or("refused terminal ate its body")?;
     assert!(body.native_creeper_fuse_state().is_some());assert_eq!(a.survival.health,hp);assert_eq!(a.survival.inventory.held(),shield);
     assert!(a.drops.is_empty());assert_eq!(a.world.get_block(IVec3::new(9,250,8)),crate::block::TORCH);
     println!("GENERAL58_OPEN_OK actual_update=1 target_pursuit=1 held_shield=1 keep_terrain=1 shield_cold=1 missing_catalog_refused=1 manual_debit=1 real_change=1 authored_ci_only_loot=1 ground_cold=1 unknown_terminal_body_retained=1");
