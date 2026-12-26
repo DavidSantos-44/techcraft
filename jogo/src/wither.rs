@@ -220,22 +220,22 @@ pub fn update_wither(
 
     // Voo: paira alguns blocos acima do alvo, mantendo distância de
     // tiro; sem alvo, fica onde está com leve balanço.
-    let (desired, speed) = match target {
+    let desired = match target {
         Some(t) => {
-            let hover = t.pos + Vec3::new(0.0, 3.5, 0.0);
+            let armored=boss.projectile_immune();
+            let hover = t.pos + Vec3::new(0.0, if armored {1.5} else {3.5}, 0.0);
             let to_hover = hover - boss.pos;
             let horizontal = (to_hover.x * to_hover.x + to_hover.z * to_hover.z).sqrt();
             if horizontal < 6.0 {
                 // Perto demais: recua um pouco para não colar no alvo.
                 let away = Vec3::new(-to_hover.x, 0.0, -to_hover.z).normalized();
-                (away * 4.0 + Vec3::new(0.0, to_hover.y.clamp(-2.0, 2.0), 0.0), 5.0)
+                away * (if armored {5.0} else {4.0}) + Vec3::new(0.0, to_hover.y.clamp(-2.0, 2.0), 0.0)
             } else {
-                (to_hover.normalized() * 9.0, 9.0)
+                to_hover.normalized() * if armored {11.0} else {9.0}
             }
         }
-        None => (Vec3::new(0.0, (boss.age * 0.8).sin() * 0.6, 0.0), 2.0),
+        None => Vec3::new(0.0, (boss.age * 0.8).sin() * 0.6, 0.0),
     };
-    let _ = speed;
     let steer = (desired - boss.vel) * (dt * 2.2).min(1.0);
     boss.vel = boss.vel + steer;
     boss.pos = boss.pos + boss.vel * dt;

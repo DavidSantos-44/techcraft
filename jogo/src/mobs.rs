@@ -867,6 +867,9 @@ pub struct Mob {
     /// Direção de passeio atual (x, z normalizada ou zero).
     pub wander_dir: Vec3,
     pub attack_cooldown: f32,
+    /// Transient preparation for a throw. Never written into the save.
+    #[cfg(feature="visual-golem-astra")]
+    pub(crate) throw_ready: f32,
     /// Tempo restante de raiva (mob neutro que apanhou).
     pub aggro_timer: f32,
     /// Pisca vermelho ao apanhar; também é a janela de invencibilidade.
@@ -1040,6 +1043,8 @@ impl Mob {
             think_timer: 0.0,
             wander_dir: Vec3::ZERO,
             attack_cooldown: 0.0,
+            #[cfg(feature="visual-golem-astra")]
+            throw_ready: 0.,
             aggro_timer: 0.0,
             hurt_timer: 0.0,
             burn_timer: 0.0,
@@ -4315,7 +4320,14 @@ pub fn apply_mob_hits(
     let mut deaths = Vec::new();
     for (id, damage, dir, source) in hits {
         if let Some(index) = mobs.iter().position(|m| m.id == *id) {
+            #[cfg(feature="visual-golem-astra")]
+            let before=mobs[index].health;
             let died = mobs[index].hurt_physical(*damage, *dir);
+            #[cfg(feature="visual-golem-astra")]
+            if !died && mobs[index].health < before &&
+                source.is_some_and(|src| mobs.iter().any(|m|m.id==src&&m.kind==MobKind::Golem)) {
+                mobs[index].vel.y=mobs[index].vel.y.max(8.5);
+            }
             if !died && mobs[index].kind == MobKind::Dolphin {
                 // Quem feriu foi um mob: o grupo revida nele, não
                 // no jogador (hurt assume jogador por padrão).
@@ -5470,12 +5482,25 @@ fn update_mobs_full_impl(
                     mob.state = MobState::Chase;
                     let (dir, _) = toward(mob.pos, pos);
                     wish = dir;
-                    if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                    #[cfg(feature="visual-golem-astra")]
+                    let ready = {
+                        mob.throw_ready = if dist<=def.attack_range && mob.attack_cooldown<=0.14 {
+                            (mob.throw_ready + dt / 0.14).min(1.)
+                        }else{0.};
+                        mob.throw_ready>=1.
+                    };
+                    #[cfg(not(feature="visual-golem-astra"))]
+                    let ready=true;
+                    if ready && dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                        #[cfg(feature="visual-golem-astra")]
+                        {mob.throw_ready=0.;}
                         mob.attack_cooldown = def.attack_cooldown_secs;
                         strike = Some((id, dir));
                     }
                 }
                 None => {
+                    #[cfg(feature="visual-golem-astra")]
+                    {mob.throw_ready=0.;}
                     let (dir, dist) = toward(mob.pos, center);
                     if dist > 22.0 {
                         mob.state = MobState::Home;

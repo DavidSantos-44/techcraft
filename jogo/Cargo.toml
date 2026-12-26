@@ -78,6 +78,7 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
 main-consolidada = [
+    "visual-golem-astra",
     "render", "audio", "qa-end-native", "qa-cat-arena",
     "experimental-end-new-world", "experimental-natural-springs", "experimental-mesh-sections-app", "qa-entity-face-array",
     "qa-f3-region-cache", "qa-hud-scratch", "experimental-jukebox-audio", "experimental-jukebox-loot",
@@ -103,6 +104,7 @@ qa-end-chorus-runtime = ["qa-end-long-view"]
 qa-end-local-sky = ["qa-end-chorus-runtime", "render"]
 qa-end-panorama = ["qa-end-local-sky"]
 qa-end-normal-world = ["qa-end-panorama"]
+visual-golem-astra = ["render", "qa-golem-repair"]
 qa-composter-core = []
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
@@ -367,3 +369,7 @@ required-features = ["qa-endermite-native"]
 [[example]]
 name = "qa_end_city_region_catalog"
 required-features = ["qa-end-city-region-catalog"]
+
+[[example]]
+name = "astra_eco"
+required-features = ["qa-cidade-ancestral"]

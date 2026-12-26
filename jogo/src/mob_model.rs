@@ -3580,3 +3580,25 @@ pub(crate) fn lhama(l:&crate::aldeia_zumbi::Lhama)->Vec<MobPart>{
     if let Some(cor)=l.cor{let t=cor.tile();partes.push(MobPart::bx(0.,17.,-2.,11.,2.,10.,t,t));}
     partes
 }
+
+/// Visual do ferro. Derivado da vida, sem estado adicional no save.
+pub fn golem_crack_stage(health: f32) -> u8 {
+    let quarter = crate::mobs::mob_def(crate::mobs::MobKind::Golem).max_health * 0.25;
+    if health > 3. * quarter {
+        0
+    } else if health > 2. * quarter {
+        1
+    } else if health > quarter {
+        2
+    } else {
+        3
+    }
+}
+
+#[test]
+fn golem_crack_boundaries() {
+    assert_eq!(
+        [100., 75.01, 75., 50.01, 50., 25.01, 25., 0.].map(golem_crack_stage),
+        [0, 0, 1, 1, 2, 2, 3, 3]
+    );
+}

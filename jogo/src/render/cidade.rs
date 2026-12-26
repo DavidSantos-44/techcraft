@@ -21,6 +21,7 @@ impl App {
                 .play(Sound::NoteBlock(Instrument::BaseDrum, 2), 1.);
         }
         if let Some(a) = r.ataque {
+            self.resonance.get_mut().attack(a,self.start.elapsed().as_secs_f32(),self.player.eye());
             match a {
                 Ataque::Golpe => {
                     self.survival.damage_reduced(30., &self.items);
@@ -160,6 +161,7 @@ impl App {
         };
         let pos = g.pos;
         if g.ferir(dano, origem) {
+            self.resonance.get_mut().die(g,self.start.elapsed().as_secs_f32());
             self.world.cidade.guardiao = None;
             let item = cidade::ITEM_CATALISADOR;
             self.drops.push(DroppedItem::new(
