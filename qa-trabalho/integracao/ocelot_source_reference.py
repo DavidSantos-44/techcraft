@@ -110,3 +110,34 @@ def ref(rs,c,name):
 assert ref(interact,ocelot,"isTrusting") and ref(interact,ocelot,"setTrusting") and ref(interact,ocelot,"isFood")
 assert any(re.search(r"// double 9\.0d$",t.strip()) for op,t in interact)
 print("OCELOT_TRUST_ELIGIBILITY_FACT strict_squared9=1 actual_trust_method=1 food_method=1")
+
+# Registry builder exact body size and actual natural spawn random gate.
+etype="net.minecraft.world.entity.EntityType";builder=etype+"$Builder"
+alias=next(o for _,n,o in fields[etype] if n=="OCELOT")
+window=[];rs=[]
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[etype]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.match(r"\s*\d+:\s+(\w+)(.*)",line)
+    if not a:continue
+    op,t=a.groups();window.append((op,t));window=window[-55:]
+    if op=="putstatic" and re.search(r"// Field "+re.escape(alias)+r":",t):rs=window.copy();break
+    if op=="putstatic":window=[]
+assert rs and any("// String ocelot" in t for _,t in rs)
+sized=next(o for n,a,o in methods[builder] if n=="sized" and a=="float,float")
+i=next(i for i,(op,t) in reversed(list(enumerate(rs))) if op.startswith("invoke") and re.search(r"// Method "+re.escape(classes[builder].replace(".","/"))+r"\."+re.escape(sized)+r":\(FF\)",t))
+def number(op,t):
+    if op.startswith("fconst_"):return float(op.removeprefix("fconst_"))
+    a=re.search(r"// float (-?[0-9.]+)f$",t.strip());return float(a.group(1)) if a else None
+width=number(*rs[i-2]);height=number(*rs[i-1]);assert width is not None and height is not None
+print("OCELOT_ENTITY_SIZE_FACT",width,height)
+spawn_args=next(a for n,a,_ in methods[ocelot] if n=="checkOcelotSpawnRules")
+sp=exact(ocelot,"checkOcelotSpawnRules",spawn_args)
+assert any(op=="iconst_3" and i+1<len(sp) and sp[i+1][0].startswith("invoke") and re.search(r"\."+re.escape(next(o for n,a,o in methods[random] if n=="nextInt" and a=="int"))+r":\(I\)I",sp[i+1][1]) for i,(op,t) in enumerate(sp))
+for i,(op,t) in enumerate(sp):
+    if op in ("ifeq","ifne"):
+        print("OCELOT_SPAWN_RANDOM_POLARITY_FACT",op,"fallthrough="+sp[i+1][0])
+# For actual trust conditional, inherited TemptGoal.isRunning is a
+# separate mapped goal method. Confirm non-null goal and squared range.
+goal="net.minecraft.world.entity.ai.goal.Goal"
+tempt="net.minecraft.world.entity.ai.goal.TemptGoal"
+print("OCELOT_TEMPTATION_FACT goal_field="+str(any("temptGoal" in name for _,name,_ in fields[ocelot])),"running_method="+str(ref(interact,tempt,"isRunning") if any(n=="isRunning" for n,_,_ in methods.get(tempt,[])) else ref(interact,goal,"isRunning")))
+print("OCELOT_BODY_SPAWN_SOURCE_OK media=0")
