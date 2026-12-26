@@ -449,3 +449,5 @@ pub mod slime_population;
 #[cfg(feature="qa-ocelot-breed-core")] pub(crate) mod ocelot_breed;
 
 #[cfg(feature="qa-ocelot-court-core")] pub(crate) mod ocelot_court;
+
+#[cfg(feature="qa-ocelot-breed-profile")] pub(crate) mod ocelot_lifecycle;

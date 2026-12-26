@@ -1,0 +1,44 @@
+name: Native Ocelot positive lifecycle OCB1 profile
+on:
+  push:
+    branches: ['dot/qa-ocelot-breed-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  record:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Selected record and real body transactions
+        run: |
+          set -o pipefail
+          export TECHCRAFT_OCB_WITNESS="$RUNNER_TEMP/ocelot-life.dvxl"
+          cargo test --locked --features main-consolidada,qa-ocelot-breed-profile --lib ocelot_ -- --nocapture | tee "$RUNNER_TEMP/ocelot-record.log"
+          grep -q OCELOT_RECORD_OK "$RUNNER_TEMP/ocelot-record.log"
+          grep -q OCELOT_NATIVE_BODY_OK "$RUNNER_TEMP/ocelot-record.log"
+          grep -q OCELOT_TRUST_CORE_OK "$RUNNER_TEMP/ocelot-record.log"
+          grep -q OCB_PROFILE_OK "$RUNNER_TEMP/ocelot-record.log"
+          cargo test --locked --features main-consolidada,qa-ocelot-profile --lib ocelot_breed_profile_old_reader_refuses_positive -- --nocapture | tee "$RUNNER_TEMP/ocb-old.log"
+          grep -q OCB_OLD_READER_REFUSED "$RUNNER_TEMP/ocb-old.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david

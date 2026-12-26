@@ -383,9 +383,11 @@ mod brasa;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
 #[cfg(feature="qa-parrot-archive")] mod parrot_profile;
 #[cfg(feature="qa-ocelot-profile")] mod ocelot_profile;
+#[cfg(feature="qa-ocelot-breed-profile")] mod ocelot_breed_profile;
 #[cfg(feature="qa-parrot-shoulder-profile")] mod parrot_shoulder_profile;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-ocelot-profile")] if version==ocelot_profile::VERSION{return true;}
+    #[cfg(feature="qa-ocelot-breed-profile")] if version==ocelot_breed_profile::VERSION{return true;}
     #[cfg(feature="qa-goat-cooldown-profile")] if version==goat_cooldown_profile::VERSION{return true;}
     #[cfg(feature="qa-parrot-shoulder-profile")] if version==parrot_shoulder_profile::VERSION{return true;}
     #[cfg(feature="qa-parrot-archive")] if version==parrot_profile::VERSION{return true;}
@@ -1332,6 +1334,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-parrot-archive")] let out=parrot_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-parrot-shoulder-profile")] let out=parrot_shoulder_profile::wrap(out,world,player,extras,others);
     #[cfg(feature="qa-ocelot-profile")] let out=ocelot_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-ocelot-breed-profile")] let out=ocelot_breed_profile::wrap(out,world,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3805,8 +3808,12 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-ocelot-profile")] let ocelot_outer=save_version_of(data)==Some(ocelot_profile::VERSION);
+    #[cfg(feature="qa-ocelot-breed-profile")] let ocelot_outer=ocelot_outer||save_version_of(data)==Some(ocelot_breed_profile::VERSION);
     #[cfg(feature="qa-ocelot-profile")]
-    if save_version_of(data)!=Some(ocelot_profile::VERSION)&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
+    if !ocelot_outer&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-ocelot-breed-profile")]
+    if save_version_of(data)!=Some(ocelot_breed_profile::VERSION)&&(!game.world.ocelot_lifecycles().is_empty()||game.others.iter().any(|d|!d.world.ocelot_lifecycles().is_empty())){return Err(SaveError::CorruptChunk);}
     #[cfg(all(feature="qa-goat-cooldown-profile",feature="qa-parrot-archive"))]
     if std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.goat_cooldowns.is_empty()){
         let bodies=std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.parrot_records().is_empty());
@@ -3875,6 +3882,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-ocelot-breed-profile")] if save_version_of(data)==Some(ocelot_breed_profile::VERSION){return ocelot_breed_profile::open(data);}
     #[cfg(feature="qa-ocelot-profile")] if save_version_of(data)==Some(ocelot_profile::VERSION){return ocelot_profile::open(data);}
     #[cfg(feature="qa-goat-cooldown-profile")] if save_version_of(data)==Some(goat_cooldown_profile::VERSION){return goat_cooldown_profile::open(data);}
     #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(data)==Some(parrot_shoulder_profile::VERSION){return parrot_shoulder_profile::open(data);}
@@ -6254,6 +6262,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-ocelot-breed-profile")] if save_version_of(bytes)==Some(ocelot_breed_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-ocelot-profile")] if save_version_of(bytes)==Some(ocelot_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-goat-cooldown-profile")] if save_version_of(bytes)==Some(goat_cooldown_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-parrot-shoulder-profile")] if save_version_of(bytes)==Some(parrot_shoulder_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9416,4 +9425,12 @@ fn ocelot_profile_old_reader_refuses_actual_witness(){
 #[cfg(feature="qa-ocelot-profile")]
 pub(crate) fn ocelot_profile_header(path:&std::path::Path)->bool{
     let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(ocelot_profile::VERSION)
+}
+
+#[cfg(all(test,not(feature="qa-ocelot-breed-profile")))]
+#[test]
+fn ocelot_breed_profile_old_reader_refuses_positive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_OCB_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"OCB1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("OCB_OLD_READER_REFUSED");
 }
