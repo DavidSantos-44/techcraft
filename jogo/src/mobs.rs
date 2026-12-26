@@ -1527,9 +1527,74 @@ impl Mob {
         if wind.ready(tick)==Some(true){
             // A one-shot ready receipt; the actual ram target/hit/terminal
             // adapter is a separate step, not a fabricated strike.
-            s.done=true;self.goat_prepare=0.;return Event::Ready(dir);
+            s.done=true;self.goat_prepare=0.;
+            #[cfg(feature="qa-goat-ram-terminal")] {s.ready_dir=Some(dir);}
+            return Event::Ready(dir);
         }
         Event::Preparing
+    }
+    #[cfg(feature="qa-goat-ram-terminal")]
+    pub(crate) fn begin_goat_ram(&mut self,s:&mut crate::mobs_restantes::goat_runup_movement::Session)->Option<crate::mobs_restantes::goat_ram_terminal::Ram>{
+        use crate::mobs_restantes::{goat_ram_terminal::Ram,ram_policy};
+        if self.id!=s.id||!s.done||!self.goat_source_horn_selected||self.goat_ramming()||self.health<=0.{return None;}
+        let dir=s.ready_dir.take()?;
+        let target=s.plan.target;
+        let goal=Vec3::new(target.x as f32+0.5,target.y as f32,target.z as f32+0.5);
+        // Exact engine center target for this bounded flat adapter, not a
+        // claim about Java's edge-coordinate or pathfinder implementation.
+        if !dir.x.is_finite()||!dir.z.is_finite()||dir.length()<0.99{return None;}
+        self.goat_ram_dir=dir;self.goat_ram_hit=false;
+        self.goat_ram_left=f32::from(ram_policy::RAM_TIMEOUT)/20.;
+        self.goat_prepare=0.;self.state=MobState::Chase;
+        Some(Ram{id:self.id,dir,goal,started:s.last,last:s.last,done:false})
+    }
+    #[cfg(feature="qa-goat-ram-terminal")]
+    pub(crate) fn tick_goat_ram(&mut self,w:&World,r:&mut crate::mobs_restantes::goat_ram_terminal::Ram,tick:u64,
+        target_body:Option<Aabb>,ground:&mut Vec<crate::drops::DroppedItem>,
+        mut active:impl FnMut(IVec3)->bool,mut bounded:impl FnMut(u32)->Option<u32>)->crate::mobs_restantes::goat_ram_terminal::Event{
+        use crate::mobs_restantes::{self as mr,goat_ram_terminal::{Event,Reason},ram_policy};
+        if r.done||r.id!=self.id||!self.goat_source_horn_selected||self.health<=0.||self.kind!=MobKind::Goat{return Event::Refused;}
+        if r.last.checked_add(1)!=Some(tick){return Event::ClockGap;}
+        r.last=tick;self.goat_ram_left=(self.goat_ram_left-0.05).max(0.);
+        let mut finish=|m:&mut Mob,r:&mut crate::mobs_restantes::goat_ram_terminal::Ram,mut reason:Reason,bounded:&mut dyn FnMut(u32)->Option<u32>|{
+            r.done=true;m.goat_ram_left=0.;m.vel=Vec3::ZERO;m.state=MobState::Idle;
+            // Validate the bounded delay before any horn or hit receipt.
+            let Some(cooldown)=ram_policy::sample_cooldown(m.goat_screaming,bounded)else{return Event::Refused;};
+            if matches!(reason,Reason::Horn{..}){
+                let dropped=mr::stage_source_horn_drop(w,m.pos+Vec3::new(0.,0.8,0.),ground);
+                if dropped{m.goat_horns-=1;}
+                reason=Reason::Horn{dropped};
+            }
+            if matches!(reason,Reason::Hit{..}){m.goat_ram_hit=true;}
+            // The selected App adapter must store and honor this receipt.
+            Event::Finished{reason,cooldown}
+        };
+        if tick.saturating_sub(r.started)>=u64::from(ram_policy::RAM_TIMEOUT){return finish(self,r,Reason::Timeout,&mut bounded);}
+        if !active(self.pos.block_pos())||!w.is_resident(self.pos.block_pos()){
+            r.done=true;self.goat_ram_left=0.;self.vel=Vec3::ZERO;return Event::Refused;
+        }
+        // Actual body contact precedes the block snap predicate. Do not
+        // synthesize a strike merely because the target block was reached.
+        if target_body.is_some_and(|b|b.intersects(self.aabb())){
+            let reason=Reason::Hit{raw_damage:self.def().damage,dir:r.dir};
+            return finish(self,r,reason,&mut bounded);
+        }
+        let speed=self.def().speed*ram_policy::RAM_SPEED_MULTIPLIER;
+        let horizontal=r.dir*speed;
+        if self.goat_horns>0&&!self.is_juvenile()&&mr::source_horn_contact(w,self.pos,horizontal).is_some(){
+            return finish(self,r,Reason::Horn{dropped:false},&mut bounded);
+        }
+        let remaining=(r.goal-self.pos).dot(r.dir);
+        if remaining<=0.02{return finish(self,r,Reason::Reached,&mut bounded);}
+        let delta=r.dir*(remaining.min(speed*0.05));let next=self.pos+delta;
+        if !active(next.block_pos())||!w.is_resident(next.block_pos()){
+            r.done=true;self.goat_ram_left=0.;self.vel=Vec3::ZERO;return Event::Refused;
+        }
+        let def=self.def();
+        let (pos,vel,_,wall)=move_aabb(w,self.pos,Vec3::new(delta.x/0.05,-0.1,delta.z/0.05),def.half_width,def.height,0.05,0.);
+        self.pos=pos;self.vel=vel;self.yaw=(-r.dir.x).atan2(-r.dir.z);self.walk_phase+=delta.length()*4.;self.state=MobState::Chase;
+        if wall{return finish(self,r,Reason::Blocked,&mut bounded);}
+        Event::Running
     }
     pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
@@ -7790,4 +7855,58 @@ fn goat_runup_real_body_tick_and_target_replan(){
     assert_eq!(goat.tick_goat_runup(&world,&mut s,changed,n+1,|_|true),Event::Refused);
     assert_eq!(goat.goat_horns(),horns);assert!(!goat.goat_ramming());
     println!("GOAT_RUNUP_MOVEMENT_OK actual_body=1 max_step=1 moved_target_replan=1 windup20=1 one_ready=1 no_fake_ram=1");
+}
+
+#[cfg(all(test,feature="qa-goat-ram-terminal"))]
+#[test]
+fn goat_ram_actual_body_hit_and_stone_dirt_terminal(){
+    use crate::{block::{STONE,DIRT,AIR},mobs_restantes::{goat_runup_movement::Event as Prep,goat_ram_terminal::{Event,Reason}},vehicle};
+    let mk_world=||{
+        let mut w=World::new(73);w.generate_area(crate::chunk::ChunkPos::new(0,0),1);
+        for x in -6..=22{for z in -6..=22{for y in 219..224{
+            w.set_block_quiet(IVec3::new(x,y,z),if y==219{STONE}else{AIR});
+        }}}w
+    };
+    let ready=|w:&World|{
+        let mut goat=Mob::new(MobKind::Goat,Vec3::new(2.5,220.,10.5),21);
+        let target=IVec3::new(8,220,8);let mut s=goat.start_goat_runup(w,target,0,|_|true).unwrap();
+        for n in 1..160u64{
+            match goat.tick_goat_runup(w,&mut s,target,n,|_|true){
+                Prep::Ready(_)=>{
+                    let r=goat.begin_goat_ram(&mut s).unwrap();assert!(goat.begin_goat_ram(&mut s).is_none());
+                    return(goat,r);
+                },
+                Prep::Approaching|Prep::Preparing=>{},
+                e=>panic!("unexpected prep {e:?}"),
+            }
+        }
+        panic!("windup not ready")
+    };
+    for wall in [None,Some(STONE),Some(DIRT)]{
+        let mut w=mk_world();let(mut goat,mut r)=ready(&w);
+        let horns=goat.goat_horns();let mut drops=Vec::new();let t=r.last;
+        if let Some(b)=wall{
+            // Insert obstruction AFTER ready receipt; the source run-up
+            // corridor was valid until the actual ram.
+            let at=(goat.pos+r.dir*3.).block_pos();
+            for y in at.y..at.y+2{w.set_block_quiet(IVec3::new(at.x,y,at.z),b);}
+        }
+        let target=wall.is_none().then(||vehicle::body(Vec3::new(8.5,220.,8.5),0.3,1.8));
+        assert_eq!(goat.tick_goat_ram(&w,&mut r,t+2,target,&mut drops,|_|true,|_|panic!("gap cannot draw")),Event::ClockGap);
+        let mut terminal=None;let mut draws=0;
+        for n in t+1..=t+200{
+            let e=goat.tick_goat_ram(&w,&mut r,n,target,&mut drops,|_|true,|b|{draws+=1;assert!(b==5401||b==201);Some(0)});
+            if let Event::Finished{reason,cooldown}=e{assert_eq!(cooldown,if goat.goat_screaming(){100}else{600});terminal=Some((n,reason));break;}
+            assert_eq!(e,Event::Running);
+        }
+        let(n,reason)=terminal.expect("terminal");
+        assert_eq!(draws,1);assert_eq!(goat.tick_goat_ram(&w,&mut r,n+1,target,&mut drops,|_|true,|_|panic!("terminal cannot draw again")),Event::Refused);
+        assert!(!goat.goat_ramming());
+        match wall{
+            None=>{assert!(matches!(reason,Reason::Hit{raw_damage:2.,..}));assert_eq!(goat.goat_horns(),horns);assert!(drops.is_empty());},
+            Some(b) if b==STONE=>{assert_eq!(reason,Reason::Horn{dropped:true});assert_eq!(goat.goat_horns(),horns-1);assert_eq!(drops.len(),1);},
+            Some(_)=>{assert_eq!(reason,Reason::Blocked);assert_eq!(goat.goat_horns(),horns);assert!(drops.is_empty());},
+        }
+    }
+    println!("GOAT_RAM_TERMINAL_OK actual_body=1 hit_receipt=1 tagged_horn=1 dirt_blocked=1 cooldown_once=1 no_replay=1");
 }

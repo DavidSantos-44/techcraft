@@ -860,11 +860,29 @@ pub(crate) mod goat_runup_movement{
         pub(crate) id:u64,pub(crate) plan:Plan,pub(crate) next:usize,
         pub(crate) started:u64,pub(crate) last:u64,
         pub(crate) windup:Option<Windup>,pub(crate) done:bool,
+        #[cfg(feature="qa-goat-ram-terminal")] pub(crate) ready_dir:Option<Vec3>,
         pub(crate) replans:u8,
     }
     impl Session{
         pub(crate) fn new(id:u64,plan:Plan,tick:u64)->Self{
-            Self{id,plan,next:0,started:tick,last:tick,windup:None,done:false,replans:0}
+            Self{id,plan,next:0,started:tick,last:tick,windup:None,done:false,replans:0,#[cfg(feature="qa-goat-ram-terminal")] ready_dir:None}
         }
+    }
+}
+
+// Native selected ram movement and one-shot terminal outcome. The future
+// App must admit hit damage/defense and retain cooldown; no ordinary AI
+// scheduling or source Java trajectory parity is claimed.
+#[cfg(feature="qa-goat-ram-terminal")]
+pub(crate) mod goat_ram_terminal{
+    use crate::math::Vec3;
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Reason{Hit{raw_damage:f32,dir:Vec3},Horn{dropped:bool},Blocked,Reached,Timeout}
+    #[derive(Clone,Copy,Debug,PartialEq)]
+    pub enum Event{Running,Finished{reason:Reason,cooldown:u16},ClockGap,Refused}
+    #[derive(Debug)]
+    pub struct Ram{
+        pub(crate) id:u64,pub(crate) dir:Vec3,pub(crate) goal:Vec3,
+        pub(crate) started:u64,pub(crate) last:u64,pub(crate) done:bool,
     }
 }
