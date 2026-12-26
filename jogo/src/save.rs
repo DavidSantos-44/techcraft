@@ -375,7 +375,9 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
+#[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
@@ -1265,7 +1267,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
-    brasa::wrap(out,world,extras,others)
+    let out=brasa::wrap(out,world,extras,others);
+    #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
+    out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let worlds=||std::iter::once(world).chain(others.iter().map(|(w,_)|*w));
@@ -3715,6 +3719,7 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
@@ -6056,6 +6061,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
@@ -8936,4 +8942,12 @@ fn end_normal_feature_off_archive_refused(){
         let bytes=std::fs::read(path).unwrap();assert_eq!(&bytes[..4],b"EJN1");assert!(game_from_bytes(&bytes).is_err());
         println!("END_NORMAL_FEATURE_OFF_REFUSED=1");
     }
+}
+
+#[cfg(all(test,not(feature="qa-horse-life-native")))]
+#[test]
+fn horse_life_old_reader_refuses_witness(){
+    let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS")else{return;};
+    let bytes=std::fs::read(p).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("HORSE_LIFE_OLD_READER_REFUSED");
 }

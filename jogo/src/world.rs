@@ -133,6 +133,7 @@ pub struct World {
     orb_archive: Vec<crate::drops::XpOrb>,
     boat_archive: Vec<crate::boat::BoatRecord>,
     horse_archive: Vec<crate::horse::HorseRecord>,
+    #[cfg(feature="qa-horse-life-native")] horse_life_archive:Option<crate::horse_breeding::Archive>,
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
     squid_archive:Vec<crate::squid::SquidRecord>,
@@ -233,6 +234,7 @@ impl World {
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
             horse_archive: Vec::new(),
+            #[cfg(feature="qa-horse-life-native")] horse_life_archive:None,
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
             squid_archive:Vec::new(),
@@ -810,6 +812,16 @@ impl World {
     }
 
     pub fn horse_records(&self) -> &[crate::horse::HorseRecord] { &self.horse_archive }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn horse_life_archive(&self)->Option<&crate::horse_breeding::Archive>{self.horse_life_archive.as_ref()}
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn set_horse_life_archive(&mut self,s:Option<crate::horse_breeding::Archive>)->bool{
+        if s.as_ref().is_some_and(|s|!s.valid(&self.horse_archive)){return false;}
+        self.horse_life_archive=s;true
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn take_horse_life_archive(&mut self)->Option<crate::horse_breeding::Archive>{self.horse_life_archive.take()}
+
 
     pub fn take_horse_records(&mut self) -> Vec<crate::horse::HorseRecord> {
         std::mem::take(&mut self.horse_archive)

@@ -88,6 +88,24 @@ impl App {
             return false;
         }
         let held = self.held_stack();
+        #[cfg(feature="qa-horse-life-native")]
+        if let Some(stack)=held{
+            use crate::{horse_breeding::Food,item::*};
+            let food=match stack.item{
+                ITEM_WHEAT=>Some(Food::Wheat),ITEM_SUGAR=>Some(Food::Sugar),ITEM_APPLE=>Some(Food::Apple),
+                ITEM_GOLDEN_CARROT=>Some(Food::GoldenCarrot),ITEM_GOLDEN_APPLE=>Some(Food::GoldenApple),
+                ITEM_ENCHANTED_GOLDEN_APPLE=>Some(Food::EnchantedGoldenApple),_=>None,
+            };
+            if let Some(food)=food{
+                if let Some(id)=self.horses.target(&self.world,eye,dir,4.){
+                    let creative=self.survival.mode.is_creative();let slot=self.survival.inventory.selected;
+                    let inventory=&mut self.survival.inventory;
+                    if self.horses.feed_native(id,food,||creative||inventory.consume_from(slot,1)){
+                        return true;
+                    }
+                }
+            }
+        }
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
         let sneaking = sneak_pressed(self.mod_keys());
@@ -149,6 +167,14 @@ impl App {
 
     pub(super) fn update_horses(&mut self, dt: f32) -> bool {
         use crate::horse::{RidingEvent, RidingInput};
+        #[cfg(feature="qa-horse-life-native")]
+        {
+            let world=&self.world;let streamer=&self.streamer;
+            self.horses.advance_native_life(dt,|p|world.is_resident(p.block_pos())&&{
+                let pos=p.block_pos();streamer.is_active(ChunkPos::from_world(pos.x,pos.z))
+            });
+        }
+
         if self.horses.ridden().is_none() { return false; }
         let steer = self.grabbed && !self.ui_open;
         if steer && sneak_pressed(self.mod_keys()) {

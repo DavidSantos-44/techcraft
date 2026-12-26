@@ -190,3 +190,41 @@ fn horse_breeding_attribute_reference_grid(){
     assert_eq!(sha,"ad44fd4f079daf1d42ed4167ae5aceb99327b743ede9ba9d3bd84dec909a0f81");
     println!("HORSE_ATTRIBUTE_REFERENCE_OK rows=38400 sha={sha}");
 }
+
+
+/// Explicit native phenotype/age/attributes carrier. A legacy ID is
+/// never interpreted as juvenile or used to synthesize age history.
+#[cfg(feature="qa-horse-life-native")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Record{
+    pub id:u32,pub life:Life,pub phenotype:Phenotype,pub attributes:Attributes,
+}
+#[cfg(feature="qa-horse-life-native")]
+#[derive(Clone,Debug,PartialEq)]
+pub(crate) struct Archive{pub records:Vec<Record>,pub phase:f64}
+#[cfg(feature="qa-horse-life-native")]
+impl Record{
+    fn valid(self,h:&crate::horse::HorseRecord)->bool{
+        let a=self.attributes;
+        let in_range=|v:f64,r:[f64;2]|v.is_finite()&&v>=r[0]&&v<=r[1];
+        // The theoretical natural upper bounds are f32-rounded for
+        // inheritance; natural initialization can exceed the rounded
+        // bound by a tiny double amount (before casting), so accept
+        // exact physical range from both formulas, not arbitrary epsilon.
+        let jump_max=((JUMP_BASE+0.2)+0.2)+0.2;
+        let speed_max=(((SPEED_BASE+0.3)+0.3)+0.3)*0.25;
+        self.id!=0&&self.id==h.id&&h.health>0.&&self.life.valid()&&self.phenotype.valid()
+            &&in_range(a.health,HEALTH_RANGE)&&in_range(a.jump_strength,[JUMP_RANGE[0],jump_max.max(JUMP_RANGE[1])])
+            &&in_range(a.movement_speed,[SPEED_RANGE[0].min(SPEED_BASE*0.25),speed_max.max(SPEED_RANGE[1])])
+            &&h.health<=a.health as f32&&(self.life.age>=0||(!h.saddled&&h.armor.is_none()))
+    }
+}
+#[cfg(feature="qa-horse-life-native")]
+impl Archive{
+    pub fn valid(&self,base:&[crate::horse::HorseRecord])->bool{
+        if self.records.is_empty()||self.records.len()>crate::horse::CAP||!self.phase.is_finite()||!(0.0..0.05).contains(&self.phase)
+            ||self.records.windows(2).any(|r|r[0].id>=r[1].id){return false;}
+        let map:std::collections::HashMap<_,_>=base.iter().map(|h|(h.id,h)).collect();
+        self.records.iter().all(|r|map.get(&r.id).is_some_and(|h|r.valid(h)))
+    }
+}

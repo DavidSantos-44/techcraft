@@ -107,6 +107,7 @@ pub struct HorseFleet {
     seed: u64,
     phase: f32,
     stride: f32,
+    #[cfg(feature="qa-horse-life-native")] native_life:Option<crate::horse_breeding::Archive>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -191,8 +192,50 @@ impl HorseFleet {
             return false;
         }
         self.rows = rows.to_vec();
+        #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
         self.detach();
         true
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn native_archive(&self)->Option<crate::horse_breeding::Archive>{self.native_life.clone()}
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn restore_native(&mut self,archive:Option<crate::horse_breeding::Archive>)->bool{
+        if archive.as_ref().is_some_and(|s|!s.valid(&self.rows)){return false;}
+        self.native_life=archive;true
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn native_record(&self,id:HorseId)->Option<&crate::horse_breeding::Record>{
+        let s=self.native_life.as_ref()?;let i=s.records.binary_search_by_key(&id,|r|r.id).ok()?;s.records.get(i)
+    }
+    fn juvenile_native(&self,id:HorseId)->bool{
+        #[cfg(feature="qa-horse-life-native")] {self.native_record(id).is_some_and(|r|r.life.age<0)}
+        #[cfg(not(feature="qa-horse-life-native"))] {let _=id;false}
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn feed_native(&mut self,id:HorseId,food:crate::horse_breeding::Food,commit:impl FnOnce()->bool)->bool{
+        use crate::horse_breeding::{self as n,Body};
+        let Some(i)=self.rows.iter().position(|h|h.id==id&&h.health>0.)else{return false;};
+        let Some(s)=self.native_life.as_mut()else{return false;};
+        let Ok(k)=s.records.binary_search_by_key(&id,|r|r.id)else{return false;};
+        let h=self.rows[i];let record=s.records[k];
+        let body=Body{health:h.health,max_health:record.attributes.health as f32,temper:h.temper,max_temper:100,tamed:h.tamed,passenger:false,vehicle:self.ridden==Some(id)};
+        let Some(fed)=n::feed(body,record.life,food)else{return false;};
+        if !commit(){return false;}
+        self.rows[i].health=fed.body.health;self.rows[i].temper=fed.body.temper;s.records[k].life=fed.life;true
+    }
+    #[cfg(feature="qa-horse-life-native")]
+    pub(crate) fn advance_native_life(&mut self,dt:f32,mut active:impl FnMut(Vec3)->bool){
+        let Some(s)=self.native_life.as_mut()else{return;};
+        if !dt.is_finite()||dt<=0.{return;}
+        s.phase+=f64::from(dt.min(0.1));let mut due=0;
+        while s.phase+1e-8>=0.05{s.phase=(s.phase-0.05).max(0.);due+=1;}
+        if due==0{return;}
+        for h in &self.rows{
+            if h.health<=0.{continue;}
+            if let Ok(i)=s.records.binary_search_by_key(&h.id,|r|r.id){
+                if active(h.pos){for _ in 0..due{s.records[i].life.tick();}}
+            }
+        }
     }
     pub fn visual_stride(&self, id: HorseId) -> (f32, f32) {
         if self.ridden == Some(id) {
@@ -218,10 +261,13 @@ impl HorseFleet {
             armor: horse.armor.take(),
         };
         if self.ridden == Some(id) { self.detach(); }
+        #[cfg(feature="qa-horse-life-native")]
+        if let Some(s)=self.native_life.as_mut(){s.records.retain(|r|r.id!=id);if s.records.is_empty(){self.native_life=None;}}
         Some(death)
     }
 
     pub fn equip_armor(&mut self, id: HorseId, armor: HorseArmor) -> bool {
+        if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|h| h.id == id && h.health > 0. && h.tamed && h.armor.is_none()) else {
             return false;
@@ -239,6 +285,7 @@ impl HorseFleet {
         cursor: &mut Option<ItemStack>,
         items: &ItemRegistry,
     ) -> bool {
+        if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|horse| horse.id == id && horse.tamed && horse.health > 0.)
         else {
@@ -326,6 +373,7 @@ impl HorseFleet {
     }
     /// Chamador filtra mão vazia e interações de outras montarias.
     pub fn board(&mut self, world: &World, id: HorseId, player: Vec3) -> bool {
+        if self.juvenile_native(id){return false;}
         if self.ridden.is_some() {
             return false;
         }
@@ -346,12 +394,13 @@ impl HorseFleet {
     /// Usa a caixa de interação existente e seleciona apenas um slot
     /// de equipamento vazio. O chamador resolve (ou recusa) ambiguidades.
     pub(crate) fn equipment_candidates(&self, area: crate::math::Aabb, slot:HorseEquipmentSlot) -> impl Iterator<Item=HorseRecord> + '_ {
-        self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed
+        self.rows.iter().copied().filter(move |h|h.health>0.&&h.tamed&&!self.juvenile_native(h.id)
             &&(match slot{HorseEquipmentSlot::Saddle=>!h.saddled,HorseEquipmentSlot::Armor=>h.armor.is_none()})
             &&vehicle::body(h.pos, HALF, HEIGHT).intersects(area))
     }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
+        if self.juvenile_native(id){return false;}
         let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.) else {
             return false;
         };

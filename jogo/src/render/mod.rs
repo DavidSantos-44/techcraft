@@ -11742,13 +11742,20 @@ impl App {
             );
             return false;
         }
+        #[cfg(feature="qa-horse-life-native")]
+        if (self.horses.native_archive().is_some()||self.inactive.iter().any(|d|d.horses.native_archive().is_some()))
+            &&!self.current_world.as_ref().is_some_and(|e|java_end_runtime::ordinary_path(&e.save_path)){
+            self.show_error("CAVALO NATIVO","HLF1 fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         let archive_vehicles = |world: &mut World,
                                 boats: &crate::boat::BoatFleet,
                                 carts: &crate::minecart::CartFleet,
                                 horses: &crate::horse::HorseFleet| {
-            world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
+            let ok=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
                 && world.set_cart_records(&carts.records().collect::<Vec<_>>())
-                && world.set_horse_records(horses.records())
+                && world.set_horse_records(horses.records());
+            #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
+            #[cfg(not(feature="qa-horse-life-native"))] ok
         };
         if !archive_vehicles(&mut self.world, &self.boats, &self.carts, &self.horses)
             || self.inactive.iter_mut().any(|dim|
@@ -12375,6 +12382,11 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-horse-life-native")]
+                if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
+                    &&(profile.is_some()||shulker_session.is_some()||!java_end_runtime::ordinary_path(path)){
+                    return Err("HLF1 exige mundo ordinário".into());
+                }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
                     ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
@@ -12526,6 +12538,8 @@ impl App {
                 self.horses = crate::horse::HorseFleet::new(self.base_seed);
                 let restored = self.horses.restore(&self.world.take_horse_records());
                 debug_assert!(restored, "o leitor de save já validou HOR1");
+                #[cfg(feature="qa-horse-life-native")]
+                assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
                 debug_assert!(restored, "o leitor de save já validou CFI1");
                 // The school graph is transient and cannot leak across saves.
@@ -12560,6 +12574,8 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou CRT1");
                         let restored = state.horses.restore(&state.world.take_horse_records());
                         debug_assert!(restored, "o leitor de save já validou HOR1");
+                        #[cfg(feature="qa-horse-life-native")]
+                        assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
                         let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
                         debug_assert!(restored, "o leitor de save já validou CFI1");
                         let restored = state.cod.restore(&state.world.take_cod_records());
@@ -28061,3 +28077,6 @@ pub fn java_end_runtime_process_proof()->Result<(),String>{java_end_runtime::pro
 
 #[cfg(feature="qa-end-normal-world")]
 pub fn end_normal_runtime_process_proof(refuse:bool,fallback:bool)->Result<(),String>{java_end_runtime::normal_process_proof(refuse,fallback)}
+
+#[cfg(feature="qa-horse-life-native")] mod horse_life_app;
+#[cfg(feature="qa-horse-life-native")] pub use horse_life_app::horse_life_process_proof;

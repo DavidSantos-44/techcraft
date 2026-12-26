@@ -1,0 +1,59 @@
+//! Ordinary disposable App proof: real inventory feed and native lifetime,
+//! not yet natural reproduction or juvenile collision routing.
+use super::*;
+use crate::{horse::HorseRecord,horse_breeding::{Archive,Record,Life,Phenotype,Attributes}};
+pub fn horse_life_process_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-horse-life-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT HORSE LIFE DISPOSABLE 1\n"){return Err("Disposable marker required".into());}
+    let worlds=root.join("mundos");if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary horse life",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.mobs.clear();
+    for x in 1..10{for z in 1..10{
+        a.world.set_block_quiet(IVec3::new(x,249,z),crate::block::STONE);
+        for y in 250..254{a.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    let horse=|id,z,tamed|HorseRecord{id,pos:Vec3::new(5.5,250.,z),yaw:0.,temper:3,tamed,saddled:false,health:20.,armor:None};
+    let baby=horse(51,2.5,false);let adult=horse(53,7.5,true);
+    let rec=|id,age|Record{id,life:Life{age,love:0},phenotype:Phenotype{color:4,markings:2},attributes:Attributes{health:24.,jump_strength:0.65,movement_speed:0.18}};
+    let original=Archive{records:vec![rec(51,-41),rec(53,0)],phase:0.};
+    assert!(a.horses.restore(&[baby,adult])&&a.horses.restore_native(Some(original.clone())));
+    fn aim(a:&mut App,z:f32){
+        a.player=Player::new(Vec3::new(2.5,250.,z));a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=-0.16;a.player.on_ground=true;
+    }
+    aim(&mut a,2.5);a.reset_streaming_around_player();
+    assert!(!a.horses.board(&a.world,51,a.player.pos));assert!(!a.horses.equip_saddle(51));
+    a.survival=SurvivalState::new();a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,3));
+    a.update(0.02);let partial=a.horses.native_archive().unwrap();assert_eq!(partial.records,original.records);assert!(partial.phase>0.);
+    assert!(a.save_game(),"{}",a.error_message);
+    let witness=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(crate::save::save_version_of(&witness),Some(u32::from_le_bytes(*b"HLF1")));
+    let open=||->Result<Box<App>,String>{
+        let mut b=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-life-audio.cfg"))));
+        b.current_world=Some(entry.clone());b.load_save_from(&entry.save_path)?;
+        b.eco=None;b.eco_texto=None;b.screen=ShellScreen::Playing;b.mobs.clear();Ok(b)
+    };
+    drop(a);let mut a=open()?;assert_eq!(a.horses.native_archive(),Some(partial));a.update(0.03);
+    assert_eq!(a.horses.native_record(51).unwrap().life.age,-40);
+    aim(&mut a,2.5);a.use_right(true);
+    assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),2);
+    assert_eq!(a.horses.native_record(51).unwrap().life.age,0);
+    let body=a.horses.records().iter().find(|h|h.id==51).unwrap();assert_eq!((body.health,body.temper),(22.,6));
+    // A real golden carrot first heals and enters love, then a second
+    // full-health in-love use cannot duplicate/reset it or spend food.
+    aim(&mut a,7.5);a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_GOLDEN_CARROT,3));
+    a.use_right(true);assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),2);
+    let body=a.horses.records().iter().find(|h|h.id==53).unwrap();assert_eq!((body.health,body.temper),(24.,8));
+    assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
+    a.use_right(true);assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
+    assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),2);
+    a.screen=ShellScreen::Paused;a.update(0.1);assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
+    a.screen=ShellScreen::Playing;a.update(0.05);assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
+    let expected=a.horses.native_archive().unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
+    assert_eq!(a.horses.native_archive(),Some(expected));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
+    if let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS"){std::fs::write(p,witness).map_err(|e|e.to_string())?;}
+    println!("HORSE_LIFE_APP_OK ordinary=1 native_adult_mature=1 baby_mount_refused=1 wheat_debit=1 gold_debit=1 no_reset=1 pause=1 split=1 cold_reopens=2 persisted_phenotype=1");
+    Ok(())
+}

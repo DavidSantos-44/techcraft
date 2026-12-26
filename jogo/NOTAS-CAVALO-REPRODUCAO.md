@@ -36,3 +36,19 @@ salto, movimento. Testemunho Java independente de 38.400 combinações
 gera SHA-256 ad44fd4f079daf1d42ed4167ae5aceb99327b743ede9ba9d3bd84dec909a0f81.
 Ainda não liga as características ao corpo registrado nem altera
 velocidade/jump do cavalo atual. Sem arquivo Java original retido.
+
+## HLF1, carrier de vida nativa e alimentação no App
+Registros esparsos indexados por HorseId existente, idade, amor,
+fenótipo e atributos explícitos, fase de 20 Hz por dimensão; legado
+sem extensão permanece byte por byte. Recusa vida sem corpo, duplicata,
+idade/atributos inválidos, potro com sela/armadura e arquivo antigo
+que tentaria reinterpretar HLF1. Morte elimina registro só do corpo vivo,
+tombstone legado preservado; não cria corpo/fenótipo só pelo ID.
+A alimentação real usa os seis alimentos já presentes no registro
+(exceto feno, que precisa de bloco/item/receita próprios, não inventado).
+Débito somente após proposta válida; potro cresce, amor e idade
+contam em chunks ativos, pausa não avança, HLF1 persiste fase e atributos.
+A prova injeta dois corpos em mundo novo descartável e usa mouse/uso
+real para alimentar, reabre duas vezes. Não cria descendente, não muda
+caixa de colisão do potro/a aparência ordinária, não liga atributos
+a física de montaria ou spawn natural. Feature permanece opcional.
