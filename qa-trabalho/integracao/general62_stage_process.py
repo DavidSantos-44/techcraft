@@ -1,8 +1,9 @@
 """Actual disposable package open; no external assets or personal saves."""
-import os,shutil,subprocess,sys,tempfile
+import os,shutil,subprocess,sys
+from disposable_stage_cleanup import owned_stage_dir
 from pathlib import Path
 exe=Path(sys.argv[1]).resolve();stage=Path(sys.argv[2]).resolve()
-with tempfile.TemporaryDirectory(prefix="general62-") as tmp:
+with owned_stage_dir(prefix="general62-") as tmp:
     root=Path(tmp)/"stage";shutil.copytree(stage,root);shutil.copy2(exe,root/"TechCraft.exe")
     (root/"atualizador.txt").write_text("off",encoding="ascii")
     (root/"qa-general62-open-proof.txt").write_bytes(b"TECHCRAFT GENERAL62 DISPOSABLE PROCESS 1\n")
