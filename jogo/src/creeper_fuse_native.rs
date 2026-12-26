@@ -122,3 +122,84 @@ fn creeper_fuse_native_ignition_cold_state_and_fall(){
     for p in [Persisted{max_ticks:29,..data},Persisted{radius:4,..data}]{assert!(Fuse::restore(p).is_none());}
     println!("CREEPER_FUSE_IGNITER_OK flint_cost=1 charge_cost=1 manual_latch=1 fall_trunc=1 cap25=1 cold_progress_zero=1 powered6=1");
 }
+
+/// The native server's completed-entity tick and runtime integer entity ID
+/// are explicit witnesses; the engine's random persistent Mob.id cannot
+/// silently stand in for the Java session's sequential entity ID.
+pub(crate) fn full_goal_selection(entity_tick:i32,runtime_entity_id:i32)->bool{
+    entity_tick<=1||entity_tick.wrapping_add(runtime_entity_id)%2==0
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Observation{pub identity:u64,pub distance_sq:f64,pub visible:bool}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub(crate) struct GoalReceipt{pub started:bool,pub stopped:bool,pub halt_navigation:bool,pub ticked:bool}
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub(crate) struct Selector{running:bool,cached:Option<u64>}
+impl Selector{
+    pub(crate) fn running(self)->bool{self.running}
+    /// Full selector pass performs cleanup and admission; alternate pass
+    /// ticks a running every-tick goal only. Control/priority eligibility
+    /// and target observations come from the real carrier. Do not treat a
+    /// target changed by target-selector as the retained goal target.
+    pub(crate) fn after_pre_ai(&mut self,fuse:&mut Fuse,entity_tick:i32,runtime_entity_id:i32,
+        movement_control_enabled:bool,can_claim_movement:bool,current_target:Option<Observation>,
+        mut resolve:impl FnMut(u64)->Option<Observation>)->GoalReceipt{
+        let mut r=GoalReceipt::default();
+        if fuse.terminal{self.running=false;self.cached=None;return r;}
+        if full_goal_selection(entity_tick,runtime_entity_id){
+            let may_run=fuse.goal_can_start(current_target.map(|x|x.distance_sq));
+            if self.running&&(!movement_control_enabled||!can_claim_movement||!may_run){
+                self.running=false;self.cached=None;r.stopped=true;
+            }
+            if !self.running&&movement_control_enabled&&can_claim_movement&&may_run{
+                self.running=true;self.cached=current_target.map(|t|t.identity);
+                r.started=true;r.halt_navigation=true;
+            }
+        }
+        if self.running{
+            let cached=self.cached.and_then(|k|resolve(k).filter(|o|o.identity==k));
+            fuse.goal_tick(cached.map(|o|o.distance_sq),cached.is_some_and(|o|o.visible));
+            r.ticked=true;
+        }
+        r
+    }
+}
+
+#[test]
+fn creeper_fuse_native_selector_cadence_identity_and_cleanup(){
+    for id in [-3,-2,0,1,2,i32::MAX]{for t in 0..20{
+        assert_eq!(full_goal_selection(t,id),t<=1||(t.wrapping_add(id)&1)==0);
+    }}
+    assert!(full_goal_selection(i32::MAX,1)); // signed wrapping i32 addition
+    let mut f=Fuse::default();let mut s=Selector::default();
+    let a=Observation{identity:10,distance_sq:8.,visible:true};
+    let b=Observation{identity:20,distance_sq:1.,visible:true};
+    let observe=|id|if id==a.identity{Some(a)}else if id==b.identity{Some(b)}else{None};
+    assert_eq!(f.before_ai(false),Event::Silent);
+    assert_eq!(s.after_pre_ai(&mut f,1,1,true,true,Some(a),observe),GoalReceipt{started:true,halt_navigation:true,ticked:true,stopped:false});
+    assert_eq!(f.before_ai(false),Event::Primed);
+    // Alternate pass must not rerun start/cleanup even with changed
+    // current target and blocked controls; it uses the cached original.
+    let removed=|_:u64|None;
+    assert_eq!(s.after_pre_ai(&mut f,2,1,false,false,Some(b),removed),GoalReceipt{started:false,stopped:false,halt_navigation:false,ticked:true});
+    assert!(s.running());assert_eq!(f.before_ai(false),Event::Silent);assert_eq!(f.ticks(),0);
+    assert_eq!(s.after_pre_ai(&mut f,3,1,false,false,Some(b),observe),GoalReceipt{started:false,stopped:true,halt_navigation:false,ticked:false});
+    assert!(!s.running());
+    // Alternate pass cannot start even an immediately eligible target.
+    assert_eq!(s.after_pre_ai(&mut f,4,1,true,true,Some(b),observe),GoalReceipt::default());
+    assert!(!s.running());
+    // Higher-priority control owner on a full pass prevents admission.
+    assert_eq!(s.after_pre_ai(&mut f,5,1,true,false,Some(b),observe),GoalReceipt::default());
+    assert_eq!(s.after_pre_ai(&mut f,6,1,true,true,Some(b),observe),GoalReceipt::default());
+    assert_eq!(s.after_pre_ai(&mut f,7,1,true,true,Some(b),observe),GoalReceipt{started:true,stopped:false,halt_navigation:true,ticked:true});
+    assert_eq!(f.before_ai(false),Event::Primed);
+    // A resolver returning a different identity is unknown, not a cached
+    // target switch, even when it is a valid accessible target.
+    assert!(s.after_pre_ai(&mut f,8,1,true,true,Some(a),|_|Some(a)).ticked);
+    assert_eq!(f.before_ai(false),Event::Silent);assert_eq!(f.ticks(),0);
+    // On a full pass, a higher-priority MOVE goal can displace the
+    // running goal. The caller supplies this ownership result.
+    assert_eq!(s.after_pre_ai(&mut f,9,1,true,false,Some(a),observe),GoalReceipt{started:false,stopped:true,halt_navigation:false,ticked:false});
+    assert!(!s.running());
+    println!("CREEPER_FUSE_SELECTOR_OK full_parity=1 alternate_running_only=1 retained_identity=1 cleanup=1 movement_claim=1 actual_navigation_receipt=1");
+}

@@ -1,0 +1,42 @@
+name: Creeper native cached target and goal cadence
+on:
+  push:
+    branches: ['dot/qa-creeper-goal-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fuse:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native fuse state and source-backed goal cadence, archive regression
+        run: |
+          cargo test --locked --features main-consolidada,qa-creeper-fuse-core --lib creeper_fuse_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/fuse.log"
+          grep -q CREEPER_FUSE_GOAL_OK "$RUNNER_TEMP/fuse.log"
+          grep -q CREEPER_FUSE_IGNITER_OK "$RUNNER_TEMP/fuse.log"
+          grep -q CREEPER_FUSE_SELECTOR_OK "$RUNNER_TEMP/fuse.log"
+          cargo test --locked --features main-consolidada,qa-creeper-fuse-core --lib creeper_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/archive.log"
+          grep -q CREEPER_NATIVE_ARCHIVE_CORE_OK "$RUNNER_TEMP/archive.log"
+          grep -q CREEPER_NATIVE_PROFILE_OK "$RUNNER_TEMP/archive.log"
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
