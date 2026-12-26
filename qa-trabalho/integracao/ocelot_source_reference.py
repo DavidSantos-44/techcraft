@@ -38,8 +38,8 @@ def desc(a):
     if a.endswith("[]"):return "["+desc(a[:-2])
     p={"long":"J","int":"I","boolean":"Z","double":"D","float":"F","byte":"B","short":"S","char":"C","void":"V"}
     return p[a] if a in p else "L"+classes.get(a,a).replace(".","/")+";"
-def exact(c,n,args):
-    entries=[o for name,a,o in methods[c] if name==n and a==args];assert len(entries)==1,(c,n,args,entries)
+def exact(c,n,args,selected_alias=None):
+    entries=[o for name,a,o in methods[c] if name==n and a==args and (selected_alias is None or o==selected_alias)];assert len(entries)==1,(c,n,args,entries)
     alias=entries[0];prefix="("+"".join(desc(a) for a in args.split(",") if a)+")"
     body=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
     pending=False;active=False;out=[]
@@ -79,9 +79,9 @@ def facts(c,n,args,rs):
     print("OCELOT_SOURCE_METHOD",c.rsplit(".",1)[-1],n,"numbers="+",".join(sorted(nums)),"calls="+",".join(sorted(x for x in calls if keep(x))),"fields="+",".join(sorted(x for x in fs if keep(x))),"new="+",".join(sorted(new)),"branches="+",".join(sorted(branch)))
 for c in [ocelot,ocelot+"$OcelotAvoidEntityGoal",ocelot+"$OcelotTemptGoal"]:
     if c not in classes:continue
-    for n,args,_ in methods.get(c,[]):
+    for n,args,alias in methods.get(c,[]):
         if n not in ("mobInteract","isFood","isTrusting","setTrusting","reassessTrustingGoals","registerGoals","checkOcelotSpawnRules","checkSpawnObstruction","getBreedOffspring","canUse","canContinueToUse","canScare","removeWhenFarAway","customServerAiStep","calculateFallDamage"):continue
-        rs=exact(c,n,args);facts(c,n,args,rs)
+        rs=exact(c,n,args,alias);facts(c,n,args,rs)
 attrs="net.minecraft.world.entity.ai.attributes.Attributes"
 rows=exact(ocelot,"createAttributes","")
 fmap={o:n for _,n,o in fields[attrs]};values={}
@@ -100,3 +100,13 @@ interact=exact(ocelot,"mobInteract","net.minecraft.world.entity.player.Player,ne
 random="net.minecraft.util.RandomSource";alias=next(o for n,a,o in methods[random] if n=="nextInt" and a=="int")
 assert any(op=="iconst_3" and i+1<len(interact) and interact[i+1][0].startswith("invoke") and re.search(r"\."+re.escape(alias)+r":\(I\)I",interact[i+1][1]) for i,(op,t) in enumerate(interact))
 print("OCELOT_SOURCE_FACTS_OK actual_trust_bound3=1 no_media=1")
+
+# Source eligibility uses squared distance nine, a running temptation
+# goal (when present), not trusting and fish. Check actual mapped calls.
+def ref(rs,c,name):
+    aliases={o for n,a,o in methods[c] if n==name}
+    owner=classes[c].replace(".","/")
+    return any(op.startswith("invoke") and any(re.search(r"// (?:InterfaceMethod|Method) (?:"+re.escape(owner)+r"\.)?"+re.escape(o)+r":",t) for o in aliases) for op,t in rs)
+assert ref(interact,ocelot,"isTrusting") and ref(interact,ocelot,"setTrusting") and ref(interact,ocelot,"isFood")
+assert any(re.search(r"// double 9\.0d$",t.strip()) for op,t in interact)
+print("OCELOT_TRUST_ELIGIBILITY_FACT strict_squared9=1 actual_trust_method=1 food_method=1")
