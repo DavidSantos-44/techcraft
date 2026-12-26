@@ -272,3 +272,37 @@ for name,args in methods:
     success=True
 assert success
 print("CREATURE_CADENCE_SOURCE_OK game_time_mod400=1 natural_spawn_call=1 audio=0")
+
+# Shared natural spawn geometry. The creature-specific range must be
+# independently verified; no assumption that the monster cap applies.
+spawner = "net.minecraft.world.level.NaturalSpawner"
+distance_methods = [(n, args) for (owner,n), variants in rows.items()
+                    if owner == spawner and "distance" in n.lower() and "spawnpoint" in n.lower()
+                    for args,_ in variants]
+assert len(distance_methods)==1
+name,args=distance_methods[0]
+d=method(spawner,name,args,"boolean")
+ops=[op for op,_ in d]
+def numeric_const(d, value):
+    return [i for i,(op,tail) in enumerate(d) if op.startswith("ldc") and re.search(r"// (?:double|float) "+re.escape(str(value))+r"(?:\.0)?[df]?$",tail.strip())]
+player= numeric_const(d,576)
+spawn= numeric_const(d,24)
+assert len(player)==1 and len(spawn)==1
+# Confirm the shared spawn-point comparison is the semantic center
+# distance predicate. This excludes an origin/corner approximation.
+vec_owners=["net.minecraft.core.Vec3i","net.minecraft.core.BlockPos","net.minecraft.core.BlockPos$MutableBlockPos"]
+center_names={n for (owner,n), variants in rows.items() if owner in vec_owners and n=="closerToCenterThan"}
+assert center_names
+center_aliases={obf for (owner,n), variants in rows.items() if owner in vec_owners and n in center_names for _,obf in variants}
+center_calls=[i for i,(op,t) in enumerate(d) if op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(alias)+r":\(",t) for alias in center_aliases)]
+assert len(center_calls)==1 and center_calls[0]>spawn[0]
+assert any(op in ("dcmpg","dcmpl") for op in ops[player[0]+1:player[0]+3])
+assert any(op in ("ifgt","ifle","iflt","ifge") for op in ops[player[0]+1:player[0]+5])
+assert any(op in ("ifeq","ifne") for op in ops[center_calls[0]+1:center_calls[0]+4])
+# The shared gate also checks crossing into a chunk that is explicitly
+# allowed to spawn. Record only the presence of the semantic method.
+level_owners=[owner for (owner,n) in rows if n=="isNaturalSpawningAllowed"]
+assert level_owners
+allowed_aliases={obf for owner in level_owners for _,obf in rows[(owner,"isNaturalSpawningAllowed")]}
+assert any(op.startswith("invoke") and any(re.search(r"(?:\.|Method\s+)"+re.escape(alias)+r":\(",t) for alias in allowed_aliases) for op,t in d)
+print("CREATURE_SHARED_DISTANCE_SOURCE_OK player_squared_boundary=576 spawn_center_radius=24 crossing_allowed_check=1 audio=0")
