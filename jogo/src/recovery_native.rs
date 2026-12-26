@@ -96,3 +96,39 @@ fn native_recovery_registry_recipe_local_projection_and_atlas(){
     assert_eq!(table,vec![ItemStack::new(&items,ECHO,2)]);assert_eq!(local.native_echo_catalog.unwrap().count(7),2);
     println!("RECOVERY_NATIVE_ITEMS_CORE_OK ids=2 distinct_disc=1 receipt=8 local_loot=1 marginal=1 capacity_atomic=1 frame_pixels=8192 fallback=1");
 }
+
+#[test]
+fn native_recovery_local_frame_import_and_echo(){
+    // A completely authored PNG fixture: uncompressed zlib, distinct
+    // colors per frame, no original client pixels in the repository.
+    fn png(color:[u8;4])->Vec<u8>{
+        fn chunk(out:&mut Vec<u8>,tag:&[u8;4],data:&[u8]){
+            out.extend_from_slice(&(data.len()as u32).to_be_bytes());let start=out.len();out.extend_from_slice(tag);out.extend_from_slice(data);
+            let crc=crate::texpack::crc32(&out[start..]);out.extend_from_slice(&crc.to_be_bytes());
+        }
+        let mut scan=Vec::new();for _ in 0..16{scan.push(0);for _ in 0..16{scan.extend_from_slice(&color);}}
+        let n=scan.len()as u16;let mut z=vec![0x78,0x01,0x01];z.extend_from_slice(&n.to_le_bytes());z.extend_from_slice(&(!n).to_le_bytes());z.extend_from_slice(&scan);
+        let(mut a,mut b)=(1u32,0u32);for v in scan{a=(a+u32::from(v))%65521;b=(b+a)%65521;}
+        z.extend_from_slice(&((b<<16)|a).to_be_bytes());
+        let mut out=b"\x89PNG\r\n\x1a\n".to_vec();let mut hdr=Vec::new();hdr.extend_from_slice(&16u32.to_be_bytes());hdr.extend_from_slice(&16u32.to_be_bytes());hdr.extend_from_slice(&[8,6,0,0,0]);
+        chunk(&mut out,b"IHDR",&hdr);chunk(&mut out,b"IDAT",&z);chunk(&mut out,b"IEND",&[]);out
+    }
+    let root=std::env::temp_dir().join(format!("tc-recovery-native-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
+    let dir=root.join("assets/minecraft/textures/item");std::fs::create_dir_all(&dir).unwrap();
+    let color=|i:u8|[i*7,51,186,255];
+    for i in 0..32u8{std::fs::write(dir.join(format!("recovery_compass_{i:02}.png")),png(color(i))).unwrap();}
+    std::fs::write(dir.join("echo_shard.png"),png([14,88,92,255])).unwrap();
+    let pack=crate::texpack::load_from_path(&root).unwrap();
+    for frame in 0..32u8{let(t,x,y)=frame_cell(frame);let page=pack.tile(t).unwrap();let q=color((frame+16)%32);
+        assert_eq!(page.pixel(x,y),q);assert_eq!(page.pixel(x-2,y-2),q);assert_eq!(page.pixel(x+17,y+17),q);
+        assert_eq!(pack.native_recovery_sprite(frame).unwrap().rects[0].color,q);
+    }
+    assert_eq!(pack.item_icon(COMPASS_NAME).unwrap().pixel(0,0),color(16));assert_eq!(pack.tile(echo_tile()).unwrap().pixel(0,0),[14,88,92,255]);
+    std::fs::remove_file(dir.join("recovery_compass_19.png")).unwrap();
+    let partial=crate::texpack::load_from_path(&root).unwrap();let(t,x,y)=frame_cell(3);
+    assert_eq!(partial.tile(t).unwrap().pixel(x+7,y+7),compass_image(3).pixel(7,7));
+    let(t,x,y)=frame_cell(4);assert_eq!(partial.tile(t).unwrap().pixel(x,y),color(20));
+    println!("RECOVERY_NATIVE_LOCAL_ART_OK frames=32 mapping=1 gutters=1 echo=1 partial_fallback=1 authored=1");
+}

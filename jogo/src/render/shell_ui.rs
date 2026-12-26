@@ -3393,3 +3393,34 @@ pub fn recovery_native_items_process_proof()->Result<(),String>{
     println!("RECOVERY_NATIVE_ITEMS_ACTUAL_OK recipe=8+1 output=1 death_target=1 held=1 offhand=1 frame_turn=1 reopen=1 wrong_dim=1 native_drop=1");
     Ok(())
 }
+
+#[cfg(feature="qa-recovery-native-items")]
+pub fn recovery_native_city_loot_process_proof()->Result<(),String>{
+    use crate::{recovery_native as n,cidade_ancestral::ruinas,structures::activate_structures};
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-city-process.txt");let expected=b"TECHCRAFT NATIVE CITY ECHO DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||std::fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-city-echo-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary echo loot",7,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;
+    let c=ruinas::centro(7,0,0);
+    for p in ruinas::baus(c){a.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));assert!(a.world.cidade_qa_em(p));assert!(crate::block::is_chest(a.world.get_block(p)));}
+    let data=crate::vanilla_data::global().ok_or("Authored local data missing")?;
+    assert!(data.native_echo_catalog.is_some());assert!(data.chest_loot(crate::vanilla_loot::ChestLootKind::AncientCity).is_some());
+    let n1=activate_structures(7,&a.world,&mut a.chests,&mut a.structures,&a.items,c.x as f32,c.z as f32);
+    assert_eq!(n1,4);
+    for p in ruinas::baus(c){let chest=&a.chests[&p];assert_eq!(chest.slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),2);
+        assert!(chest.slots.iter().flatten().all(|s|s.item==n::ECHO));}
+    // Ordinary generated chest delivery is one-shot, and its native
+    // inventory survives cold save/open without re-rolling the table.
+    assert_eq!(activate_structures(7,&a.world,&mut a.chests,&mut a.structures,&a.items,c.x as f32,c.z as f32),0);
+    assert!(a.save_game());let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-city-echo-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;
+    for p in ruinas::baus(c){cold.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));assert!(cold.structures.delivered.contains(&p));
+        assert_eq!(cold.chests[&p].slots.iter().flatten().filter(|s|s.item==n::ECHO).map(|s|u32::from(s.count)).sum::<u32>(),2);}
+    assert_eq!(activate_structures(7,&cold.world,&mut cold.chests,&mut cold.structures,&cold.items,c.x as f32,c.z as f32),0);
+    println!("RECOVERY_NATIVE_CITY_LOCAL_OK ordinary=1 actual_city=1 chests=4 echo=8 reopen=1 no_reroll=1 authored_loot=1");
+    Ok(())
+}

@@ -1,0 +1,46 @@
+name: Native recovery compass local asset and generated city proof
+on:
+  push:
+    branches: ['dot/qa-recovery-native-local']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items'
+jobs:
+  local:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-recovery-local
+          cache-on-failure: true
+      - name: Exact local frame import and missing frame fallback
+        run: |
+          cargo test --locked --features "$FEATURES" --lib native_recovery_local_frame_import_and_echo -- --nocapture | tee "$RUNNER_TEMP/recovery-local-frames.log"
+          grep -q RECOVERY_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/recovery-local-frames.log"
+      - name: Actual generated natural city chest and persisted echo receipt
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/recovery_native_city_process.py "$exe"
