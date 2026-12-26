@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod carving;
+#[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -853,6 +857,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1727,6 +1732,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1791,6 +1797,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            #[cfg(feature="visual-golem-astra")]forja,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2079,6 +2086,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2131,6 +2139,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2307,6 +2316,9 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-golem-astra")]pass.set_pipeline(&self.pipeline);
+            #[cfg(feature="visual-golem-astra")]pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2766,6 +2778,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3149,6 +3162,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            #[cfg(feature="visual-golem-astra")]forja:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -3856,6 +3870,10 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="visual-golem-astra")]
+        if kind==MobKind::Golem {
+            self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
         #[cfg(feature="qa-bat-native")]
         if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
         #[cfg(feature="qa-camaras")]
@@ -6532,7 +6550,9 @@ impl App {
                 #[cfg(feature="qa-golem-repair")]
                 if !block_closer && self.mobs[index].kind==MobKind::Golem
                     && self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_IRON_INGOT)
-                    && (self.golem_repair_scope()||created_scope) {
+                    && (self.golem_repair_scope()||created_scope||
+                        (cfg!(feature="visual-golem-astra") && self.eco.is_none() &&
+                        self.current_world.as_ref().is_some_and(|entry| !entry.slug.starts_with("qa-")))) {
                     let stage = crate::mob_model::golem_crack_stage(self.mobs[index].health);
                     if crate::golem_repair::repair_held(&mut self.mobs[index], &mut self.survival, &self.items) {
                         let body = &self.mobs[index];
@@ -10601,6 +10621,7 @@ impl App {
         std::mem::swap(&mut self.village, &mut inactive.village);
         std::mem::swap(&mut self.endgame, &mut inactive.endgame);
         std::mem::swap(&mut self.structures, &mut inactive.structures);
+        #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12377,6 +12398,7 @@ impl App {
                 self.village = loaded.village_state;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
+                #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -13940,6 +13962,8 @@ impl App {
         for (eco_id, _kind, pos, stacks, xp) in
             apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
         {
+            #[cfg(feature="visual-golem-astra")]
+            if _kind==MobKind::Golem {self.forja.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
             if let Some(eco_id) = eco_id {
                 if let Some(eco) = &self.eco {
                     eco.remover_animal(eco_id, EcoCause::Ambiente);
@@ -15591,6 +15615,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15617,6 +15642,11 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        #[cfg(feature="visual-golem-astra")]{
+            let mut frame=self.forja.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time,&mut out);
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15728,13 +15758,22 @@ impl App {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.75,0.),3.5)){continue;}
                 if self.umbra_instance(mob,time,&mut out){continue;}
             }
+            #[cfg(feature="visual-golem-astra")]
+            if mob.kind==MobKind::Golem && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
+                if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
             self.mob_vertices(&mut out, mob);
         }
         #[cfg(feature="qa-golem-creation-app")]
         if let Some(session)=&self.golem_creation_session{
             for golem in session.created(){
                 let mob=golem.display_mob();
-                if (mob.pos-self.player.pos).length()<=80.{self.mob_vertices(&mut out,mob);}
+                if (mob.pos-self.player.pos).length()<=80.{
+                    #[cfg(feature="visual-golem-astra")]
+                    if self.gfx.is_some() && self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+                    self.mob_vertices(&mut out,mob);
+                }
             }
         }
         // Corda: linha com barriga do pescoco do mob ate a ancora
@@ -18533,6 +18572,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
