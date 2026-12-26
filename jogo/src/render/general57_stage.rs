@@ -200,8 +200,9 @@ pub fn general66_open_proof()->Result<(),String>{
     let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch")?;
     if std::fs::read(root.join("qa-general66-open-proof.txt")).ok().as_deref()!=Some(b"TECHCRAFT GENERAL66 DISPOSABLE 1\n"){return Err("disposable marker required".into());}
     let worlds=crate::shell::list_worlds(&root.join("mundos"));
-    if worlds.len()!=1||worlds[0].name!=SLIME_NAME{return Err("unexpected worlds".into());}
-    let entry=worlds[0].clone();
+    let combined=worlds.len()==3&&worlds.iter().any(|w|w.name=="Cabra - chifre na pedra")&&worlds.iter().any(|w|w.name=="Cabra - parede de terra");
+    if worlds.len()!=1&&!combined{return Err("unexpected worlds".into());}
+    let entry=worlds.iter().find(|w|w.name==SLIME_NAME).ok_or("slime world absent")?.clone();
     let open=||->Result<Box<App>,String>{
         let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("g66-audio.cfg"))));
         a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
@@ -221,4 +222,15 @@ pub fn general66_open_proof()->Result<(),String>{
     let a=open()?;let mut reopened:Vec<_>=a.mobs.iter().filter(|m|m.kind==MobKind::Slime&&m.slime_origin_known()).map(|m|m.id).collect();reopened.sort_unstable();
     assert_eq!(positive,reopened);assert!(a.slime_scheduler.is_some());
     println!("GENERAL66_OPEN_OK natural_slime={} ticks={ticks} cold_same_ids=1 actual_app=1 no_assets=1",positive.len());Ok(())
+}
+
+#[cfg(feature="qa-general66-stage")]
+pub fn prepare_general66_combined_stage(root:&Path)->Result<(),String>{
+    super::general65_stage::prepare_general65_stage(root)?;
+    let cp=prepare_slime(root)?;
+    let guide=root.join("COORDENADAS.txt");
+    let old=std::fs::read_to_string(&guide).map_err(|e|e.to_string())?;
+    let only_slime=old.lines().take(2).collect::<Vec<_>>().join("\n")+"\n";
+    std::fs::write(guide,only_slime).map_err(|e|e.to_string())?;
+    println!("GENERAL66_COMBINED_STAGE_OK worlds=3 natural_slime_room=1 goat_lanes=2 seeded_pair={},{} no_assets=1",cp.x,cp.z);Ok(())
 }

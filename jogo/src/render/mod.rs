@@ -28939,4 +28939,4 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-general65-stage")] mod general65_stage;
 #[cfg(feature="qa-general65-stage")] pub use general65_stage::{prepare_general65_stage,general65_open_proof};
-#[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,general66_open_proof};
+#[cfg(feature="qa-general66-stage")] pub use general57_stage::{prepare_general66_stage,prepare_general66_combined_stage,general66_open_proof};

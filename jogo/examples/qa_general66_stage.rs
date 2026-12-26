@@ -1,5 +1,9 @@
 fn main()->Result<(),String>{
-    let root=std::path::PathBuf::from(std::env::args_os().nth(1).ok_or("raiz nova absoluta")?);
-    if std::env::args_os().count()!=2{return Err("raiz nova absoluta".into());}
-    jogo_voxel::render::prepare_general66_stage(&root)
+    let mut args=std::env::args_os().skip(1);
+    let root=std::path::PathBuf::from(args.next().ok_or("raiz nova absoluta")?);
+    match (args.next(),args.next()){
+        (None,None)=>jogo_voxel::render::prepare_general66_stage(&root),
+        (Some(mode),None) if mode=="--combined"=>jogo_voxel::render::prepare_general66_combined_stage(&root),
+        _=>Err("raiz nova absoluta [--combined]".into())
+    }
 }
