@@ -114,8 +114,11 @@ pub fn goat_ram_open_proof()->Result<(),String>{
         let e=worlds.iter().find(|e|e.name==name).ok_or("room missing")?.clone();
         let mut a=open(&e)?;let before=std::fs::read(&e.save_path).map_err(|x|x.to_string())?;
         assert!(!a.save_game());assert_eq!(std::fs::read(&e.save_path).unwrap(),before);
-        a.screen=ShellScreen::Playing;
-        if shield{a.mouse_right=true;a.use_right(true);}
+        // The actual error screen releases the cursor. Resume exactly as
+        // the player does before holding right click; otherwise update
+        // correctly cancels the shield for an ungrabbed cursor.
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;
+        if shield{a.mouse_right=true;a.use_right(true);assert!(a.shield.is_active_in_hands(&a.survival));}
         for _ in 0..200{a.update(0.05);if a.goat_native_session.as_ref().is_some_and(|s|s.terminal.is_some()){break;}}
         let hit=a.goat_native_session.as_ref().and_then(|s|s.hit).ok_or("native contact missing")?;
         assert_eq!(hit.blocked,shield);assert_eq!(a.survival.health,if shield{20.}else{18.});
