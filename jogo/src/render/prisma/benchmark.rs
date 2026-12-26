@@ -5,6 +5,8 @@ fn prisma_offscreen() {
     use wgpu::*;
     let mut u = Uniforms::zeroed();
     let portrait = std::env::var_os("ASTRA_PORTRAIT").is_some();
+    let paired=std::env::var_os("ASTRA_PRISMA_INDIRECT_PAIR").is_some();
+    assert!(!paired||!portrait);
     u.fog_color = [0.09, 0.055, 0.15, 300.];
     u.light_color = [1.; 4];
     u.sun_dir = [-0.5, 0.77, 0.39, 0.];
@@ -160,8 +162,9 @@ fn prisma_offscreen() {
         u.light_mvp = u.mvp;
         u.camera_pos = [eye.x, eye.y, eye.z, 160.];
         queue.write_buffer(&ub, 0, bytemuck::bytes_of(&u));
-        for run in if portrait { 1..2 } else { 0..8 } {
-            let new = run % 2 == 1;
+        for run in if paired {0..16} else if portrait { 1..2 } else { 0..8 } {
+            let new=paired||run%2==1;
+            let indirect=matches!(run%4,1|2);
             let start = Instant::now();
             for frame in 0..if portrait { 1 } else { 16 } {
                 vertices.clear();
@@ -226,7 +229,7 @@ fn prisma_offscreen() {
                         occlusion_query_set: None,
                     });
                     if new {
-                        rig.draw(&mut pass, &ib);
+                        if paired{rig.draw_mode(&mut pass,&ib,indirect);}else{rig.draw(&mut pass,&ib);}
                     }
                     if !vertices.is_empty() {
                         pass.set_pipeline(&opaque);
@@ -239,14 +242,16 @@ fn prisma_offscreen() {
                 device.poll(Maintain::Wait);
             }
             if !portrait {
-                let ms = start.elapsed().as_secs_f64() * 1000. / 16.;
-                println!(
-                    "LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",
-                    1000. / ms
-                );
+                let ms=start.elapsed().as_secs_f64()*1000./16.;
+                if paired{
+                    println!("PRISMA_INDIRECT_PAIR lod={lod} run={run} indirect={indirect} ms={ms:.5}");
+                    capture_batch(&format!("pair-lod-{lod}-run-{run}"));
+                }else{
+                    println!("LOD {lod} run {run} new {new} ms {ms:.4} fps {:.2}",1000./ms);
+                }
             }
         }
-        capture_batch(&format!("lod-{lod}"));
+        if !paired{capture_batch(&format!("lod-{lod}"));}
     }
     if !portrait {
         return;

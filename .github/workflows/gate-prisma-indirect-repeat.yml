@@ -1,0 +1,49 @@
+name: Prisma-only same-device indirect paired exact regression
+on:
+  push:
+    branches: ['dot/qa-prisma-indirect-repeat']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  WGPU_BACKEND: vulkan
+  FEATURES: 'render,visual-enderman-astra,qa-rig-prisma-indirect'
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-prisma-indirect-repeat
+      - name: Same-device alternating ABBA cohorts, exact RGBA and medians
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export ASTRA_STAGE="$RUNNER_TEMP/prisma-stage"
+          cargo run --locked --features "$FEATURES" --example dot_qa_pouso_dragao -- "$ASTRA_STAGE"
+          export ASTRA_PRISMA_INDIRECT_PAIR=1
+          for pose in flight perch; do
+            export ASTRA_RGBA="$RUNNER_TEMP/prisma-$pose"
+            cargo test --locked --features "$FEATURES" --lib prisma_offscreen -- --ignored --nocapture --test-threads=1 | tee "$ASTRA_RGBA.log"
+            grep -Fq 'test result: ok. 1 passed;' "$ASTRA_RGBA.log"
+            test "$(grep -c 'RIG_INDIRECT_ACTIVE prisma ' "$ASTRA_RGBA.log")" -eq 3
+            test "$(grep -c 'RIG_INDIRECT_DRAW count=' "$ASTRA_RGBA.log")" -eq 3
+            python ../qa-trabalho/integracao/prisma_indirect_pair.py "$ASTRA_RGBA"
+          done
+      - name: Feature off build
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

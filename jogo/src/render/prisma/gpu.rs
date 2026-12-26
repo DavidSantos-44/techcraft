@@ -120,6 +120,9 @@ impl Renderer {
         self.geometry[f.level].spans.last().unwrap().end as usize
     }
     pub(in crate::render) fn draw<'a>(&'a self, pass: &mut RenderPass<'a>, bind: &'a BindGroup) {
+        self.draw_mode(pass,bind,true);
+    }
+    pub(super) fn draw_mode<'a>(&'a self,pass:&mut RenderPass<'a>,bind:&'a BindGroup,allow_indirect:bool){
         let Some(l) = self.level else { return };
         let g = &self.geometry[l];
         pass.set_pipeline(&self.pipeline);
@@ -128,7 +131,7 @@ impl Renderer {
         pass.set_vertex_buffer(0, g.vertices.slice(..));
         pass.set_vertex_buffer(1, self.instances.slice(..));
         pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
-        if let Some(cmd)=&g.indirect{cmd.draw(pass);return;}
+        if allow_indirect{if let Some(cmd)=&g.indirect{cmd.draw(pass);return;}}
         for (k, r) in g.spans.iter().enumerate() {
             let i = k as u32;
             pass.draw_indexed(r.clone(), 0, i..i + 1);

@@ -214,10 +214,10 @@ fn indirect_requirements()->wgpu::Features{
 }
 pub(super) fn rig_indirect_features(adapter:&wgpu::Adapter)->wgpu::Features{
     let req=indirect_requirements();
-    if cfg!(feature="qa-rig-indirect")&&adapter.features().contains(req){req}else{wgpu::Features::empty()}
+    if (cfg!(feature="qa-rig-indirect")||cfg!(feature="qa-rig-prisma-indirect"))&&adapter.features().contains(req){req}else{wgpu::Features::empty()}
 }
-fn rig_indirect_enabled(device:&wgpu::Device)->bool{
-    let enable=cfg!(feature="qa-rig-indirect")&&device.features().contains(indirect_requirements());
+fn rig_indirect_enabled(device:&wgpu::Device,label:&str)->bool{
+    let enable=(cfg!(feature="qa-rig-indirect")||(cfg!(feature="qa-rig-prisma-indirect")&&label=="prisma"))&&device.features().contains(indirect_requirements());
     #[cfg(test)]let enable=enable&&std::env::var_os("TECHCRAFT_RIG_INDIRECT_REFERENCE").is_none();
     enable
 }
@@ -235,7 +235,7 @@ pub(super) struct RigIndirect{buffer:wgpu::Buffer,args:Vec<IndirectArgs>,last_co
 impl RigIndirect{
     pub(super) fn new(device:&wgpu::Device,spans:&[std::ops::Range<u32>],first:impl Fn(usize)->u32,count:u32,dynamic:bool,label:&str)->Option<Self>{
         use wgpu::{util::{DeviceExt,BufferInitDescriptor},BufferUsages};
-        if !rig_indirect_enabled(device){return None;}
+        if !rig_indirect_enabled(device,label){return None;}
         let args=indirect_args(spans,first,count);
         if args.is_empty(){return None;}
         let usage=BufferUsages::INDIRECT|if dynamic{BufferUsages::COPY_DST}else{BufferUsages::empty()};
