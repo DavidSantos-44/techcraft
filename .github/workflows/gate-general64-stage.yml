@@ -73,9 +73,9 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; ex="$ex.exe"; fi
           python ../qa-trabalho/integracao/armadillo_brush_clock_process.py "$exe" | tee "$RUNNER_TEMP/g64-brush.log"
           grep -q ARMADILLO_BRUSH_CLOCK_APP_OK "$RUNNER_TEMP/g64-brush.log"
-          python ../qa-trabalho/integracao/armadillo_natural_process.py "$exe" | tee "$RUNNER_TEMP/g64-cadence-app.log"
-          grep -q CREATURE_CADENCE_APP_OK "$RUNNER_TEMP/g64-cadence-app.log"
           "$ex" "$RUNNER_TEMP/g64-stage" | tee "$RUNNER_TEMP/g64-stage.log"
           grep -q GENERAL64_STAGE_OK "$RUNNER_TEMP/g64-stage.log"
           python ../qa-trabalho/integracao/general64_stage_process.py "$exe" "$RUNNER_TEMP/g64-stage" | tee "$RUNNER_TEMP/g64-open.log"
           grep -q GENERAL64_OPEN_OK "$RUNNER_TEMP/g64-open.log"
+          python ../qa-trabalho/integracao/armadillo_natural_process.py "$exe" | tee "$RUNNER_TEMP/g64-cadence-app.log"
+          grep -q CREATURE_CADENCE_APP_OK "$RUNNER_TEMP/g64-cadence-app.log"

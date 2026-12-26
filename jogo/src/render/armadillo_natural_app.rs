@@ -75,8 +75,10 @@ pub fn armadillo_natural_process_proof()->Result<(),String>{
         assert_eq!(population.cap(),1);
         let initial=Clock::from_parts(6000,due-1,0,false).map_err(|_|"fixture clock")?;
         a.native_clock=Some(initial);initial.project(&mut a.day);
-        a.world.engine_occupation=EngineOccupation::new(initial);
-        assert!(a.world.engine_occupation.is_some());
+        // The fixture starts near an explicitly chosen due tick. Its prior
+        // occupation history is unknown, never fabricated as zero.
+        a.world.engine_occupation=EngineOccupation::restore(initial,false,due-1,&[]);
+        assert!(a.world.engine_occupation.as_ref().is_some_and(|o|!o.known()&&o.sampled_ticks()==due-1));
         let mut gate=natural::CreatureCadence::cold(initial);
         a.screen=ShellScreen::Paused;
         a.advance_native_world_clock(0.1);assert_eq!(a.native_clock,Some(initial));
