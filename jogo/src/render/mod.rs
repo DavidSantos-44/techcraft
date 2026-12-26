@@ -202,6 +202,10 @@ mod horses_ui;
 mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
+mod carving;
+#[cfg(feature="visual-creeper-astra")]mod brasa;
+#[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
+mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
 mod wolf_visual;
 #[cfg(feature="visual-enderman-astra")]
@@ -853,6 +857,7 @@ struct Gfx {
     hud_buffer: wgpu::Buffer,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1727,6 +1732,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1791,6 +1797,7 @@ impl Gfx {
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
+            #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2079,6 +2086,7 @@ impl Gfx {
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
+        #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2131,6 +2139,7 @@ impl Gfx {
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
+        #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2307,6 +2316,9 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-creeper-astra")]pass.set_pipeline(&self.pipeline);
+            #[cfg(feature="visual-creeper-astra")]pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
             {
                 self.umbra.draw(&mut pass,&self.bind_group);
@@ -2766,6 +2778,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3149,6 +3162,7 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -3856,6 +3870,10 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="visual-creeper-astra")]
+        if kind==MobKind::Creeper {
+            self.brasa.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
         #[cfg(feature="qa-bat-native")]
         if kind==MobKind::Bat{return;} // ambient: no XP/items, no other loot owner
         #[cfg(feature="qa-camaras")]
@@ -10594,6 +10612,7 @@ impl App {
         std::mem::swap(&mut self.village, &mut inactive.village);
         std::mem::swap(&mut self.endgame, &mut inactive.endgame);
         std::mem::swap(&mut self.structures, &mut inactive.structures);
+        #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -12370,6 +12389,7 @@ impl App {
                 self.village = loaded.village_state;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
+                #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -13439,6 +13459,11 @@ impl App {
                         self.queue_affected_many(&changed);
                     }
                 }
+                #[cfg(feature="visual-creeper-astra")]
+                {
+                    let surface=self.world.surface_height(strike.x.floor() as i32,strike.z.floor() as i32);
+                    crate::mobs::charge_at_strike(&mut self.mobs,Vec3::new(strike.x,surface as f32,strike.z));
+                }
                 self.lightning_pos = Some(strike);
                 self.weather.flash = 1.0;
                 // Trovão com atraso pela distância (v11): ~343 m/s
@@ -13834,6 +13859,10 @@ impl App {
             self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
+            #[cfg(feature="visual-creeper-astra")]
+            for tile in [crate::texture::TILE_LEAVES,crate::texture::TILE_LAVA] {
+                self.particles.spawn_burst(center,tile,30,4.8,1.2,0.62);
+            }
             self.creeper_blast(center);
         }
         if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
@@ -13933,6 +13962,8 @@ impl App {
         for (eco_id, _kind, pos, stacks, xp) in
             apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
         {
+            #[cfg(feature="visual-creeper-astra")]
+            if _kind==MobKind::Creeper {self.brasa.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
             if let Some(eco_id) = eco_id {
                 if let Some(eco) = &self.eco {
                     eco.remover_animal(eco_id, EcoCause::Ambiente);
@@ -15584,6 +15615,7 @@ impl App {
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -15610,6 +15642,11 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        #[cfg(feature="visual-creeper-astra")]{
+            let mut frame=self.brasa.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15720,6 +15757,11 @@ impl App {
                 // silhouette and arms; never cull a partly visible rig.
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.75,0.),3.5)){continue;}
                 if self.umbra_instance(mob,time,&mut out){continue;}
+            }
+            #[cfg(feature="visual-creeper-astra")]
+            if mob.kind==MobKind::Creeper && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
+                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -18526,6 +18568,7 @@ impl ApplicationHandler for App {
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
+                            #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
