@@ -73,6 +73,49 @@ fn forja_offscreen() {
     } else {
         Vec3::new(0., 0., 1.)
     };
+    // Read back only after each timed cohort, preserving original benchmark timings.
+    let capture_batch = |suffix: &str| {
+        if portrait || path.is_empty() { return; }
+        let read = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: u64::from(width * height * 4),
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut e = device.create_command_encoder(&Default::default());
+        e.copy_texture_to_buffer(
+            ImageCopyTexture {
+                texture: &tex,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            ImageCopyBuffer {
+                buffer: &read,
+                layout: ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([e.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        read.slice(..).map_async(MapMode::Read, move |r| {
+            tx.send(r).unwrap();
+        });
+        device.poll(Maintain::Wait);
+        rx.recv().unwrap().unwrap();
+        let image = read.slice(..).get_mapped_range();
+            assert_eq!(image.len(), (width * height * 4) as usize);
+        assert!(image.chunks_exact(4).any(|p| p != &image[0..4]));
+        std::fs::write(format!("{path}-{suffix}.rgba"), &*image).unwrap();
+    };
     for count in [1, 10] {
         if portrait && count != 1 {
             break;
@@ -233,6 +276,7 @@ fn forja_offscreen() {
                     );
                 }
             }
+            capture_batch(&format!("count-{count}-lod-{lod}"));
         }
         if !portrait {
             continue;
