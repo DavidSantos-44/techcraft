@@ -50,7 +50,7 @@ pub(crate) fn dry_surface_site(w:&World,s:&ChunkStreamer,ledger:&EngineOccupatio
     // The source rod POI search reaches 128 blocks. The native helper
     // has a different visual radius; refuse any registered candidate in
     // the source radius until full POI redirection is certified.
-    if w.para_raios.iter().any(|p|{let d=*p-at;let x=i64::from(d.x);let y=i64::from(d.y);let z=i64::from(d.z);x*x+y*y+z*z<=128*128})||crate::cobre::atrair_raio(w,at).is_some(){return None}
+    if w.para_raios.iter().any(|p|{let x=i64::from(p.x)-i64::from(at.x);let y=i64::from(p.y)-i64::from(at.y);let z=i64::from(p.z)-i64::from(at.z);x*x+y*y+z*z<=128*128})||crate::cobre::atrair_raio(w,at).is_some(){return None}
     // The source may redirect to a sky-visible living entity in the
     // selected vertical column's inflated AABB. Refuse that complex case.
     if mobs.iter().any(|m|m.health>0.&&(m.pos.x-(at.x as f32+0.5)).abs()<=3.5
