@@ -459,6 +459,22 @@ fn creeper_egg_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
         a.use_right(true);assert_eq!(a.world.egg_spawner_clocks[&k],original);
         assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+1);
     }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    {
+        let machine=cell(24,220,8);let lever=cell(24,220,9);
+        // The earlier actual machine proof left the lever on. Power down,
+        // prepare a disposable one-item stack, and send a real new pulse.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));
+        for _ in 0..6{a.tick_scoped_redstone(0.05);}
+        let one=ItemStack::new(&a.items,spawn_egg::CREEPER,1);
+        a.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(one);
+        let n=a.mobs.len();let sequence=a.survival.use_counter;
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.dispensers.inventories[&machine].slots[0],Some(one));
+        assert_eq!(a.mobs.len(),n);assert_eq!(a.survival.use_counter,sequence);
+        println!("CREEPER_EGG_DISPENSER_REFUSED_OK real_powered_machine=1 stack_retained=1 no_body=1");
+    }
     a.toggle_mode();assert!(a.survival.mode.is_creative());
     aim(&mut a,p(7.5,220.,30.5),p(7.5,219.99,28.5));a.use_right(true);
     assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+2);assert_eq!(a.mobs.len(),count+2);

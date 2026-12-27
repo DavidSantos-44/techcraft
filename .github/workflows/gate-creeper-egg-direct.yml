@@ -57,6 +57,7 @@ jobs:
           "$stage" "$RUNNER_TEMP/spawn-egg-stage"
           python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/spawn-egg-stage" | tee "$RUNNER_TEMP/app.log"
           grep -q 'CREEPER_EGG_APP_OK' "$RUNNER_TEMP/app.log"
+          grep -q 'CREEPER_EGG_DISPENSER_REFUSED_OK' "$RUNNER_TEMP/app.log"
           grep -q 'SPAWN_EGG_APP_OK' "$RUNNER_TEMP/app.log"
       - name: Exact feature-off reader refuses outer and stripped native origin
         run: |
