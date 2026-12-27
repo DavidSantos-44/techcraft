@@ -245,13 +245,14 @@ pub(crate) enum DamageClass{Melee,Projectile,Explosion,Fire,Other}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct DamageSource{
     pub class:DamageClass,pub bypass_armor:bool,pub bypass_cooldown:bool,pub bypass_enchantments:bool,
-    pub bypass_invulnerability:bool,pub bypass_resistance:bool,
+    pub bypass_invulnerability:bool,pub bypass_resistance:bool,pub no_knockback:bool,
 }
 #[cfg(feature="qa-skeleton-trap-combat")]
 impl DamageSource{
-    pub(crate) const MELEE:Self=Self{class:DamageClass::Melee,bypass_armor:false,bypass_cooldown:false,bypass_enchantments:false,bypass_invulnerability:false,bypass_resistance:false};
+    pub(crate) const MELEE:Self=Self{class:DamageClass::Melee,bypass_armor:false,bypass_cooldown:false,bypass_enchantments:false,bypass_invulnerability:false,bypass_resistance:false,no_knockback:false};
     pub(crate) const ARROW:Self=Self{class:DamageClass::Projectile,..Self::MELEE};
     pub(crate) const EXPLOSION:Self=Self{class:DamageClass::Explosion,..Self::MELEE};
+    pub(crate) const ON_FIRE:Self=Self{class:DamageClass::Fire,bypass_armor:true,no_knockback:true,..Self::MELEE};
 }
 #[cfg(feature="qa-skeleton-trap-combat")]
 impl NativeGear{
@@ -289,10 +290,54 @@ impl crate::mobs::Mob{
             self.hurt_timer=0.35;
             // Existing native mob knockback adapter; source exact
             // displacement/anti-knockback attributes are separate.
-            let kb=crate::math::Vec3::new(dir.x,0.,dir.z).normalized();
-            self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);
+            if !source.no_knockback{let kb=crate::math::Vec3::new(dir.x,0.,dir.z).normalized();
+                self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);}
         }
         Some(self.health<=0.)
+    }
+}
+
+#[cfg(feature="qa-skeleton-trap-sun")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct SunObservation{
+    pub day:bool,pub sky_visible:bool,pub wet:bool,pub brightness:f32,
+}
+#[cfg(feature="qa-skeleton-trap-sun")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum SunOutcome{NoCandidate,Helmet,HelmetBroke,Ignited,Dead}
+#[cfg(feature="qa-skeleton-trap-sun")]
+pub(crate) fn source_sun_candidate(o:SunObservation,draw:&mut impl NaturalDraws)->Option<bool>{
+    if !o.brightness.is_finite()||!(0.0..=1.0).contains(&o.brightness){return None}
+    if !o.day||o.brightness<=0.5{return Some(false)}
+    let roll=unit(draw)?;
+    Some(roll*30.0_f32<(o.brightness-0.4_f32)*2.0_f32&&!o.wet&&o.sky_visible)
+}
+#[cfg(feature="qa-skeleton-trap-sun")]
+impl crate::mobs::Mob{
+    /// One actual completed resident native tick. Selected equipped body
+    /// stores positive remaining fire ticks in its already archived body
+    /// fire field. The legacy sunlight seconds path is bypassed only
+    /// for the selected native owner. Source baseTick burns before
+    /// AbstractSkeleton's new sunlight ignition candidate.
+    pub(crate) fn complete_selected_trap_sun(&mut self,o:SunObservation,draw:&mut impl NaturalDraws)->Option<SunOutcome>{
+        if !self.trap_rider||self.kind!=crate::mobs::MobKind::Skeleton||self.health<=0.||self.trap_equipment.is_none(){return None;}
+        if !self.burn_timer.is_finite()||self.burn_timer<0.||self.burn_timer>32767.||self.burn_timer.fract()!=0.{return None;}
+        let mut fire=self.burn_timer as u16;
+        if o.wet{fire=0;}
+        if fire>0{
+            if fire%20==0&&self.hurt_selected_trap(1.,crate::math::Vec3::ZERO,DamageSource::ON_FIRE)==Some(true){
+                self.burn_timer=f32::from(fire.saturating_sub(1));return Some(SunOutcome::Dead);
+            }
+            fire-=1;
+        }
+        self.burn_timer=f32::from(fire);
+        if !source_sun_candidate(o,draw)?{return Some(SunOutcome::NoCandidate)}
+        match self.selected_trap_helmet_tick(true,draw)?{
+            HelmetTick::Protected=>Some(SunOutcome::Helmet),
+            HelmetTick::Broke=>Some(SunOutcome::HelmetBroke),
+            HelmetTick::Absent=>{self.burn_timer=self.burn_timer.max(160.);Some(SunOutcome::Ignited)},
+            HelmetTick::NotSun=>None,
+        }
     }
 }
 #[cfg(test)]
@@ -407,6 +452,27 @@ mod tests{
         assert!((g.mitigate(2.,DamageSource{bypass_enchantments:true,..DamageSource::ARROW},1.)-1.92).abs()<1e-5);
         assert!((g.mitigate(2.,DamageSource{bypass_armor:true,bypass_invulnerability:true,..DamageSource::ARROW},1.)-2.).abs()<1e-5);
         println!("SKELETON_TRAP_TYPED_COMBAT_OK raw_delta=1 actual_helmet2=1 projectile_epf8=1 melee_no_projectile_prot=1 no_mob_armor_wear=1 bypass=1");
+    }
+
+    #[cfg(feature="qa-skeleton-trap-sun")]
+    #[test]fn skeleton_trap_equipment_actual_native_sun_helmet_and_fire(){
+        use crate::{horse::HorseFleet,world::World,math::{Vec3,IVec3},horse_breeding::{Record,Life,Phenotype,Attributes},slime_spawn::SchedulerRandom};
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..14{for z in 5..14{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let reg=ItemRegistry::new();let mut f=HorseFleet::new(11);let r=Record{id:81,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.6,movement_speed:0.20000000298023224}};
+        f.arm_selected_skeleton_trap(81,p,r,0).unwrap();let mut mobs=Vec::new();let receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5).unwrap();
+        let mut rng=SchedulerRandom::direct_reference_seed(73);assert!(equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut rng));
+        let o=SunObservation{day:true,sky_visible:true,wet:false,brightness:1.};
+        let mut fail=Script::new(&[],&[0.5]);assert_eq!(mobs[0].complete_selected_trap_sun(o,&mut fail),Some(SunOutcome::NoCandidate));
+        let mut wet=Script::new(&[],&[0.]);assert_eq!(mobs[0].complete_selected_trap_sun(SunObservation{wet:true,..o},&mut wet),Some(SunOutcome::NoCandidate));
+        let g=mobs[0].trap_equipment.as_mut().unwrap();g.helmet.as_mut().unwrap().durability=Some(1);
+        let mut one=Script::new(&[(2,1)],&[0.]);assert_eq!(mobs[0].complete_selected_trap_sun(o,&mut one),Some(SunOutcome::HelmetBroke));
+        assert_eq!(mobs[0].burn_timer,0.);assert!(mobs[0].trap_equipment.as_ref().unwrap().helmet().is_none());
+        let mut ignite=Script::new(&[],&[0.]);assert_eq!(mobs[0].complete_selected_trap_sun(o,&mut ignite),Some(SunOutcome::Ignited));assert_eq!(mobs[0].burn_timer,160.);
+        let mut shade=Script::new(&[],&[]);assert_eq!(mobs[0].complete_selected_trap_sun(SunObservation{day:false,..o},&mut shade),Some(SunOutcome::NoCandidate));
+        assert_eq!(mobs[0].burn_timer,159.);assert_eq!(mobs[0].health,19.);assert_eq!(mobs[0].vel,Vec3::ZERO);
+        assert_eq!(mobs[0].complete_selected_trap_sun(SunObservation{day:false,wet:true,..o},&mut shade),Some(SunOutcome::NoCandidate));assert_eq!(mobs[0].burn_timer,0.);
+        println!("SKELETON_TRAP_NATIVE_SUN_OK source_random=1 wet_rejected=1 helmet_break_tick_protected=1 next_ignition160=1 shade_fire=1 wet_extinguish=1 actual_native_health=1");
     }
 
 }
