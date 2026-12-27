@@ -29,7 +29,7 @@ def exact(c,n,args,selected_alias=None):
     body=subprocess.run(["javap","-p","-c","-s","-classpath",str(inner),classes[c]],check=True,capture_output=True,text=True).stdout
     pending=False;active=False;out=[]
     for line in body.splitlines():
-        if line.startswith("  ") and not line.startswith("    ") and "(" in line and line.rstrip().endswith(";"):
+        if line.startswith("  ") and not line.startswith("    ") and ("(" in line or line.strip()=="static {};") and line.rstrip().endswith(";"):
             if active:break
             pending=bool(re.search(r"\b"+re.escape(alias)+r"\(",line))
         elif pending and line.strip().startswith("descriptor:"):
@@ -114,7 +114,7 @@ with zipfile.ZipFile(inner) as z:
     for n in z.namelist():
         if (n.startswith("data/minecraft/tags/block/") or n.startswith("data/minecraft/tags/worldgen/biome/")) and any(k in n for k in ("goats_spawnable","polar_bears_spawn","mooshrooms_spawn","mushroom_cows_spawn")):
             print("EXTENDED_EGG_PLACEMENT_TAG",n,json.dumps(json.loads(z.read(n))["values"]))
-objects=["net.minecraft.world.entity.animal.Animal","net.minecraft.world.entity.animal.PolarBear","net.minecraft.world.entity.animal.MushroomCow","net.minecraft.world.entity.animal.goat.Goat","net.minecraft.world.entity.SpawnPlacements"]
+objects=["net.minecraft.world.entity.animal.Animal","net.minecraft.world.entity.animal.PolarBear","net.minecraft.world.entity.animal.MushroomCow","net.minecraft.world.entity.animal.goat.Goat"]
 for c in objects:
     assert c in classes,c
     selected=[(n,a,o) for n,a,o in methods.get(c,[]) if n in ("checkAnimalSpawnRules","checkPolarBearSpawnRules","checkMushroomSpawnRules","checkGoatSpawnRules","checkSpawnRules","checkSpawnObstruction","isBrightEnoughToSpawn")]
@@ -132,3 +132,25 @@ for c in objects:
         ns=[integer(op,t) for op,t in r if integer(op,t) is not None]
         print("EXTENDED_EGG_PLACEMENT_FACT",c,n,a,json.dumps({"refs":refs,"called":calls_exact(r,c),"integer_facts":ns,"predicate_ops":[op for op,t in r if op.startswith("if") or op=="ireturn"]},sort_keys=True))
 print("EXTENDED_EGG_PLACEMENT_SOURCE_OK no_media=1")
+
+# javap may use a subclass methodref for inherited static methods.
+# Resolve those references along the known animal hierarchy and print
+# only verified method names and descriptors, not implementation.
+animal="net.minecraft.world.entity.animal.Animal"
+cow="net.minecraft.world.entity.animal.Cow"
+for c in ("net.minecraft.world.entity.animal.PolarBear","net.minecraft.world.entity.animal.MushroomCow","net.minecraft.world.entity.animal.goat.Goat"):
+    for n,a,o in methods[c]:
+        if n not in ("checkPolarBearSpawnRules","checkMushroomSpawnRules","checkGoatSpawnRules"):continue
+        r=exact(c,n,a,o);found=[]
+        for op,t in r:
+            if not op.startswith("invoke"):continue
+            v=re.search(r"// (?:InterfaceMethod|Method) (?:([\w/$]+)\.)?([\w$]+):(\([^)]*\).+)$",t.strip())
+            if not v:continue
+            owner=rev.get(v.group(1),c) if v.group(1) else c
+            for k in (owner,cow,animal):
+                if k!=owner and owner not in (c,cow,animal):continue
+                for name,args,o in methods.get(k,[]):
+                    if o==v.group(2) and v.group(3).startswith("("+"".join(desc(x) for x in args.split(",") if x)+")"):
+                        found.append((k,name,args))
+        print("EXTENDED_EGG_RESOLVED_PLACEMENT",c,n,json.dumps(list(dict.fromkeys(found))))
+print("EXTENDED_EGG_RESOLVED_SOURCE_OK no_media=1")
