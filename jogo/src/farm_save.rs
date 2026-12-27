@@ -831,7 +831,7 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
     let mut w=World::new(98765);w.set_farm_records(&rows).unwrap();
     let raw=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());assert!(!raw.is_empty());
     let cold=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(cold.world.farm_records(),rows);
-    let mut live=Vec::new();restore(&mut live,cold.world.farm_records(),5000);assert_eq!(snapshot(&live,5000),rows);
+    let mut live=Vec::new();restore(&mut live,&cold.world.farm_records(),5000);assert_eq!(snapshot(&live,5000),rows);
     assert!(live[0].egg_spawned()&&live[1].egg_spawned()&&!live[2].egg_spawned());assert_eq!(live[0].aabb(),adult.aabb());assert_eq!(live[1].aabb(),baby.aabb());
     if let Some(p)=std::env::var_os("TECHCRAFT_EGG_RECORD_WITNESS"){std::fs::write(p,raw).unwrap();}
     println!("SPAWN_EGG_RECORD_OK actual_save=1 cold_geometry=2 legacy=1 baby_age=24000 wool=1");
