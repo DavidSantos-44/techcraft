@@ -11851,7 +11851,9 @@ impl App {
         } else {
             WeatherKind::Clear
         };
-        if novo_kind != self.weather.kind {
+        #[cfg(feature="qa-skeleton-trap-storm-app")] let selected_storm=self.skeleton_storm_active();
+        #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let selected_storm=false;
+        if !selected_storm&&novo_kind != self.weather.kind {
             self.weather.kind = novo_kind;
             match novo_kind {
                 WeatherKind::Clear => println!("O tempo abriu."),
@@ -11859,8 +11861,10 @@ impl App {
                 WeatherKind::Thunder => println!("Tempestade com raios! Hostis podem aparecer de dia."),
             }
         }
-        self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
-        self.weather.remaining = 60.0;
+        if !selected_storm{
+            self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
+            self.weather.remaining = 60.0;
+        }
         // Superfícies: 3x3 chunks ao redor, passo de 1 s ativo.
         let (cx, cz) = (px.div_euclid(16), pz.div_euclid(16));
         for dz in -1..=1 {
@@ -14267,8 +14271,10 @@ impl App {
         // determinísticas; raio quando o núcleo de tempestade passa.
         self.amb_tick(dt);
         self.weather.flash = (self.weather.flash - dt * 3.5).max(0.0);
+        #[cfg(feature="qa-skeleton-trap-storm-app")] let selected_storm=self.skeleton_storm_active();
+        #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let selected_storm=false;
         if self.world.dimension == Dimension::Overworld
-            && self.weather.kind == WeatherKind::Thunder
+            && self.weather.kind == WeatherKind::Thunder && !selected_storm
         {
             let t = self.start.elapsed().as_secs_f32();
             if (t * 0.37).fract() < dt * 0.12 * self.amb_env.tempestade {

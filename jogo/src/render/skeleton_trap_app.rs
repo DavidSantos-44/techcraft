@@ -9,9 +9,13 @@ use std::io::Write;
 const ROOT:&str="skeleton-trap-bancada.cfg";const SCENE:&str="skeleton-trap-cena.cfg";
 const ROOT_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP DISPOSABLE ROOT 1\n";const SCENE_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP ROOM 1\n";
 const NAME:&str="Cavalo esqueleto - armadilha e cavaleiros";const SEED:u64=956;
+#[cfg(feature="qa-skeleton-trap-storm-app")] const STORM_NAME:&str="Cavalo esqueleto - tempestade natural";
+#[cfg(feature="qa-skeleton-trap-storm-app")] const STORM_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP STORM ROOM 1\n";
 const HORSE:u32=956101;
 const P:Vec3=Vec3::new(16.5,220.,16.5);
-pub(super) struct Runtime{path:std::path::PathBuf,clocks:Vec<TrapClock>,receipt:Option<TrapReceipt>,lightning_count:u32}
+pub(super) struct Runtime{path:std::path::PathBuf,clocks:Vec<TrapClock>,receipt:Option<TrapReceipt>,lightning_count:u32,
+    #[cfg(feature="qa-skeleton-trap-storm-app")] storm:bool,
+    #[cfg(feature="qa-skeleton-trap-storm-app")] storm_strikes:u32}
 fn plain(p:&Path,dir:bool)->bool{
     let Ok(m)=p.symlink_metadata()else{return false};
     #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false}}
@@ -24,10 +28,18 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
 pub(super) fn claims(path:&Path)->bool{path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::skeleton_trap_header(path)}
+#[cfg(feature="qa-skeleton-trap-storm-app")]
+fn storm_path(path:&Path)->bool{
+    path.parent().is_some_and(|p|p.file_name().and_then(|v|v.to_str())==Some(crate::shell::sanitize_world_name(STORM_NAME).as_str())&&marker(&p.join(SCENE),STORM_SIGN))
+}
 pub(super) fn signed(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
-    let slug=crate::shell::sanitize_world_name(NAME);
-    marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),SCENE_SIGN)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
+    #[cfg(feature="qa-skeleton-trap-storm-app")] let storm=storm_path(path);
+    #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let storm=false;
+    #[cfg(feature="qa-skeleton-trap-storm-app")] let (name,sign)=if storm{(STORM_NAME,STORM_SIGN)}else{(NAME,SCENE_SIGN)};
+    #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let (name,sign)=(NAME,SCENE_SIGN);
+    let _=storm;let slug=crate::shell::sanitize_world_name(name);
+    marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),sign)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
         &&path.file_name().and_then(|n|n.to_str())==Some(crate::shell::WORLD_SAVE_FILE)
         &&parent.canonicalize().ok()==root.join("mundos").join(slug).canonicalize().ok()
@@ -39,10 +51,12 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     let w=&g.world;let a=w.skeleton_trap_archive();let clock=w.native_clock.ok_or("relógio ausente")?;
     if !a.riders.is_empty()&&w.skeleton_gear_archive().len()!=a.riders.len(){return Err("Cavaleiros sem equipamento nativo".into());}
+    #[cfg(feature="qa-skeleton-trap-storm-app")] let storm=storm_path(path);
+    #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let storm=false;
     if g.base_seed!=SEED||w.seed!=SEED||g.dimension!=Dimension::Overworld
         ||g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival)
         ||!g.village_mobs.is_empty()||!w.farm_records().is_empty()
-        ||!matches!(w.horse_records().len(),1|4)
+        ||!(matches!(w.horse_records().len(),1|4)||storm&&w.horse_records().is_empty())
         ||w.horse_records().iter().any(|b|!(HORSE..=HORSE+3).contains(&b.id))
         ||w.horse_records().iter().filter(|b|b.health>0.).any(|b|!w.equine_archive().iter().any(|v|v.id==b.id&&v.species==Species::Skeleton))
         ||w.equine_archive().iter().any(|v|v.species!=Species::Skeleton)
@@ -71,10 +85,16 @@ impl App{
         let gear=self.world.take_skeleton_gear_archive();let a=self.world.take_skeleton_trap_archive();
         let clocks=self.horses.restore_skeleton_trap_archive(&mut self.mobs,&a,&self.items).ok_or("vínculo nativo inválido")?;
         if !crate::horse::skeleton_equipment::restore_gear_records(&mut self.mobs,&gear,&self.items){return Err("Equipamento sem proprietário nativo".into());}
-        self.skeleton_trap=Some(Runtime{path:path.to_path_buf(),clocks,receipt:None,lightning_count:0});
+        self.skeleton_trap=Some(Runtime{path:path.to_path_buf(),clocks,receipt:None,lightning_count:0,
+            #[cfg(feature="qa-skeleton-trap-storm-app")] storm:storm_path(path),
+            #[cfg(feature="qa-skeleton-trap-storm-app")] storm_strikes:0});
         self.eco=None;self.eco_texto=None;
         #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
         Ok(())
+    }
+    #[cfg(feature="qa-skeleton-trap-storm-app")]
+    pub(super) fn skeleton_storm_active(&self)->bool{
+        self.skeleton_trap_active()&&self.skeleton_trap.as_ref().is_some_and(|r|r.storm)
     }
     pub(super) fn complete_skeleton_trap_ticks(&mut self,before:u64,clock:crate::native_world_clock::Clock){
         if !self.skeleton_trap_active(){return}
@@ -128,6 +148,25 @@ impl App{
                 }else if result==TrapTick::Expired{let _=self.horses.discard_expired_skeleton_trap(id,&self.items);}
             }
             state.clocks.retain(|c|c.armed()&&self.horses.records().iter().any(|h|h.id==c.horse&&h.health>0.));
+            #[cfg(feature="qa-skeleton-trap-storm-app")] if state.storm&&self.horses.records().is_empty()&&self.weather.kind==WeatherKind::Thunder{
+                use crate::horse::skeleton_weather::{self,Decision};
+                let mut chunks:Vec<_>=self.streamer.active_positions().into_iter().collect();chunks.sort_by_key(|c|(c.x,c.z));
+                if let Some(ledger)=&self.world.engine_occupation{
+                    for cp in chunks{
+                        let decision=skeleton_weather::completed_chunk_candidate(&self.world,&self.streamer,ledger,clock,tick,self.settings.difficulty,
+                            self.weather.kind,cp,player,&self.mobs,self.horses.records(),self.settings.difficulty!=crate::shell::Difficulty::Peaceful);
+                        if let Decision::Trap(at)=decision{
+                            let mut seed=self.base_seed^tick.rotate_left(17)^u64::from(HORSE);
+                            if let Some(trap)=skeleton_weather::admit_selected(&self.world,&mut self.horses,decision,tick,HORSE,
+                                ||next_unit(&mut seed),|p|self.streamer.is_active(ChunkPos::from_world(p.x,p.z))){
+                                state.clocks.push(trap);state.storm_strikes+=1;
+                                self.lightning_pos=Some(Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5));self.weather.flash=1.;
+                                self.audio.play(Sound::Thunder,0.9);break
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.skeleton_trap=Some(state);
     }
@@ -148,6 +187,70 @@ impl App{
         self.world.replace_skeleton_trap_and_gear_archives(self.horses.records(),self.horses.native_archive(),&v,a,&gear,&self.items)
     }
 }
+#[cfg(feature="qa-skeleton-trap-storm-app")]
+fn prepare_storm_room(root:&Path)->Result<(),String>{
+    use crate::{horse::skeleton_weather::{self,Decision},streaming::{ChunkStreamer,StreamConfig},slime_population::EngineOccupation,shell::Difficulty};
+    let initial=crate::native_world_clock::Clock::from_parts(18000,0,0,false).map_err(|_|"clock")?;
+    let mut chosen=None;
+    for &(cx,cz) in skeleton_weather::STAGE_WITNESSES{
+        let cp=ChunkPos::new(cx,cz);let (x,z)=skeleton_weather::selected_column(SEED,1,cp).ok_or("column")?;
+        if crate::weather::precipitation_at(WeatherKind::Thunder,crate::biome::biome_at(SEED,x,z))!=crate::weather::Precipitation::Rain{continue}
+        let mut w=World::new(SEED);let mut streamer=ChunkStreamer::new(StreamConfig{radius:3,unload_margin:0,load_budget:2});
+        streamer.prime(&mut w,cp,2);w.relight_area(cp);
+        let at=IVec3::new(x,w.surface_height(x,z)+1,z);
+        let feet=Vec3::new(x as f32+14.5,(w.surface_height(x+14,z)+1)as f32,z as f32+0.5);
+        if feet.y<1.||w.get_block(feet.block_pos())!=crate::block::AIR||w.get_block(feet.block_pos()+IVec3::new(0,1,0))!=crate::block::AIR{continue}
+        let player=PlayerObservation{pos:feet,alive:true,spectator:false};
+        let mut clock=initial;let mut ledger=EngineOccupation::new(clock).ok_or("known initial occupation")?;
+        clock.advance_completed_frame(0.05).map_err(|_|"tick")?;
+        if !ledger.completed(&w,&streamer,feet,clock){continue}
+        if skeleton_weather::completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true)!=Decision::Trap(at){continue}
+        // The saved history is genuinely empty at tick zero; the witness
+        // above only verified the future generated dry candidate.
+        if !crate::native_world_clock::prepare_ordinary_preview(&mut w,initial){continue}
+        w.engine_occupation=EngineOccupation::new(initial);
+        chosen=Some((w,at,feet));break
+    }
+    let (w,at,feet)=chosen.ok_or("nenhum local natural válido da tempestade")?;
+    assert!(w.horse_records().is_empty());
+    let reg=ItemRegistry::new();let mut st=SurvivalState::new();st.mode=GameMode::Survival;
+    st.inventory.slots[0]=Some(ItemStack::new(&reg,crate::item::ITEM_DIAMOND_SWORD,1));
+    st.inventory.slots[1]=Some(ItemStack::new(&reg,crate::item::ITEM_SADDLE,3));
+    let v=Vec3::new(at.x as f32+0.5,at.y as f32+0.75,at.z as f32+0.5)-(feet+Vec3::new(0.,1.62,0.));
+    let player=PlayerSave::new(feet,(-v.x).atan2(-v.z),v.y.atan2(v.x.hypot(v.z)),feet,st);
+    let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let extras=save::SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let bytes=save::game_to_bytes_dimensions_weather(SEED,&w,Some(&player),&extras,&[],&Weather::from_save(WeatherKind::Thunder,120.,SEED));
+    let e=create_world_entry(&root.join("mundos"),STORM_NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
+    save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),STORM_SIGN)?;
+    println!("SKELETON_TRAP_STORM_STAGE_OK no_preplaced=1 seed=956 tick=0 target={at:?}");Ok(())
+}
+#[cfg(feature="qa-skeleton-trap-storm-app")]
+fn storm_open_proof(root:&Path)->Result<(),String>{
+    let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==STORM_NAME).ok_or("storm room missing")?;
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("skeleton-trap-audio.cfg"))));
+        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.settings.difficulty=crate::shell::Difficulty::Normal;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)
+    };
+    let mut a=open()?;assert!(a.skeleton_storm_active());assert!(a.horses.records().is_empty());assert!(a.mobs.is_empty());
+    assert_eq!(a.native_clock.unwrap().simulated_ticks(),0);assert_eq!(a.weather.kind,WeatherKind::Thunder);
+    a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert!(a.horses.records().is_empty());
+    a.screen=ShellScreen::Playing;assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert!(a.horses.records().is_empty());assert!(a.update_world_if_playing(0.05));
+    assert_eq!(a.horses.records().len(),1,"actual unmodified chunk tick did not admit the trap");assert!(a.mobs.is_empty());
+    let state=a.skeleton_trap.as_ref().unwrap();assert_eq!(state.storm_strikes,1);assert_eq!(state.clocks.len(),1);assert_eq!(state.clocks[0].elapsed(),0);
+    let body=a.horses.records()[0];assert!(!body.tamed);assert_eq!(a.horses.equine(body.id).unwrap().species(),Species::Skeleton);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.horses.records(),&[body]);assert_eq!(a.skeleton_trap.as_ref().unwrap().storm_strikes,0);assert_eq!(a.native_clock.unwrap().simulated_ticks(),1);
+    a.player.pos=body.pos+Vec3::new(0.,0.,8.);a.player.on_ground=true;
+    assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),4);assert_eq!(a.mobs.iter().filter(|m|m.trap_rider).count(),4);
+    assert_eq!(a.skeleton_trap.as_ref().unwrap().lightning_count,1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
+    assert_eq!(a.horses.records().len(),4);assert_eq!(a.mobs.iter().filter(|m|m.trap_rider).count(),4);assert_eq!(a.skeleton_trap.as_ref().unwrap().storm_strikes,0);
+    println!("SKELETON_TRAP_STORM_APP_OK no_preplaced=1 genuine_draw=1 completed_clock=1 cold_armed=1 group=4 no_replay=1 old_ambience_isolated=1");Ok(())
+}
+
 pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
     if !root.is_absolute(){return Err("raiz absoluta nova".into())}
     std::fs::create_dir(root).map_err(|e|e.to_string())?;put(&root.join(ROOT),ROOT_SIGN)?;
@@ -170,6 +273,7 @@ pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
     let bytes=save::game_to_bytes(&w,Some(&player),&HashMap::new());save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
     put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),SCENE_SIGN)?;
+    #[cfg(feature="qa-skeleton-trap-storm-app")] prepare_storm_room(root)?;
     println!("SKELETON_TRAP_STAGE_OK worlds=1 armed=1 no_preplaced_riders=1");Ok(())
 }
 pub fn skeleton_trap_open_proof()->Result<(),String>{
@@ -205,5 +309,6 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
     assert!(a.horses.records().iter().skip(1).any(|h|(h.pos-P).length()>0.2));
     let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
     assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-skeleton-trap-storm-app")] {drop(a);storm_open_proof(root)?;}
     println!("SKELETON_TRAP_ARROW_APP_OK actual_clock=1 native_group=4 cold_STG1_STA1=1 equipped4=1 actual_native_volley=1 cold_flight_exact=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())
 }
