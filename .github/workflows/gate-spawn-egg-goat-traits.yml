@@ -1,0 +1,33 @@
+name: Factual source goat egg traits and cold side mask
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-goat-traits']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact source RNG order horn sides and cold trait record
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-goat-traits spawn_egg_goat_source_traits -- --nocapture | tee "$RUNNER_TEMP/goat-egg.log"
+          grep -q SPAWN_EGG_GOAT_TRAITS_OK "$RUNNER_TEMP/goat-egg.log"
