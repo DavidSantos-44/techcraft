@@ -210,7 +210,9 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-mycelium-app")]
-    {a=mycelium_app_proof(a,&open)?;let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+    {a=mycelium_app_proof(a,&open)?;
+        #[cfg(feature="qa-mycelium-mining-app")] {a=mycelium_mining_proof(a,&open)?;}
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
         let foreign=root.join("foreign-mycelium-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     }
@@ -445,5 +447,89 @@ fn mycelium_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->
     assert_eq!(a.native_clock.unwrap(),clock);assert_eq!(a.survival.inventory.slots[2].unwrap().count,1);
     assert_eq!(a.world.get_block(placed),m::SNOWY);
     println!("MYCELIUM_APP_OK real_survival_place=1 debit=1 snow_neighbor=1 paused=1 native_section_spread_tick={positive} cold_exact=1 no_load=1");
+    Ok(a)
+}
+
+#[cfg(feature="qa-mycelium-mining-app")]
+fn mycelium_mining_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    use crate::{block::{AIR,GRASS,SNOW_LAYER},enchant::Enchantment,item::{ITEM_DIRT,ITEM_IRON_SHOVEL,ItemId},mycelium_native as m};
+    if a.survival.mode.is_creative(){a.toggle_mode();}
+    assert!(a.spawn_egg_active());assert_eq!(a.survival.mode,GameMode::Survival);
+    assert!(!a.survival.is_dead());
+    let inv_count=|a:&App,id:ItemId|a.survival.inventory.slots.iter().flatten().filter(|s|s.item==id).map(|s|u32::from(s.count)).sum::<u32>();
+    let drop_count=|a:&App,id:ItemId|a.drops.iter().filter(|d|d.stack.item==id).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    let block_a=cell(20,220,33);let block_b=cell(26,220,33);
+    // These two independent fixture cells are outside the spread bed and
+    // all authored spawn stations. The proof uses actual mouse mining,
+    // inventory wear and drop physics, never edits the mined cells to air.
+    for pos in [block_a,block_b]{
+        assert_eq!(a.world.get_block(pos),AIR);
+        assert_eq!(a.world.get_block(pos+IVec3::new(0,-1,0)),GRASS);
+        a.world.set_block(pos,m::DRY);
+    }
+    a.world.set_block(block_b+IVec3::new(0,1,0),SNOW_LAYER);
+    assert_eq!(a.world.get_block(block_a),m::DRY);
+    assert_eq!(a.world.get_block(block_b),m::SNOWY);
+    let mut silk=ItemStack::new(&a.items,ITEM_IRON_SHOVEL,1);
+    silk.enchants.set(Enchantment::SilkTouch,1);
+    let shovel=ItemStack::new(&a.items,ITEM_IRON_SHOVEL,1);
+    let durability=shovel.durability.unwrap();
+    a.survival.inventory.slots[3]=Some(shovel);
+    a.survival.inventory.slots[4]=Some(silk);
+    let initial_dirt=inv_count(&a,ITEM_DIRT);let initial_myc=inv_count(&a,m::ITEM);
+    assert_eq!(drop_count(&a,ITEM_DIRT),0);assert_eq!(drop_count(&a,m::ITEM),0);
+    let starting_xp=a.orbs.len();
+    for (slot,at,x) in [(3,block_a,20.5),(4,block_b,26.5)]{
+        a.survival.inventory.set_selected(slot);
+        // Approach from the south and aim at the block side below the snow
+        // layer so Silk Touch is applied to the mycelium, not the snow.
+        aim(&mut a,p(x,220.,36.),p(x,220.25,33.5));
+        let hit=raycast_selection(&a.world,a.player.eye(),a.player.look_dir(),6.).ok_or("mina de micélio sem alvo")?;
+        assert_eq!(hit.block,at);assert_eq!(hit.id,if slot==3{m::DRY}else{m::SNOWY});
+        let before=a.drops.len();
+        a.mouse_left=true;
+        for _ in 0..40{a.break_tick(0.05);if a.world.get_block(at)==AIR{break;}}
+        a.mouse_left=false;a.break_tick(0.);
+        assert_eq!(a.world.get_block(at),AIR,"actual survival mine did not remove {at:?}");
+        assert!(a.drops.len()>before);
+        assert_eq!(a.survival.inventory.slots[slot].unwrap().durability,Some(durability-1));
+        assert_eq!(inv_count(&a,ITEM_DIRT),initial_dirt);
+        assert_eq!(inv_count(&a,m::ITEM),initial_myc);
+        if slot==3{assert_eq!(drop_count(&a,ITEM_DIRT),1);assert_eq!(drop_count(&a,m::ITEM),0);}
+    }
+    assert_eq!(a.orbs.len(),starting_xp);
+    assert_eq!(drop_count(&a,ITEM_DIRT),1);assert_eq!(drop_count(&a,m::ITEM),1);
+    let dirt=a.drops.iter().find(|d|d.stack.item==ITEM_DIRT).copied().unwrap();
+    let myc=a.drops.iter().find(|d|d.stack.item==m::ITEM).copied().unwrap();
+    assert!(dirt.pickup_delay>0.&&myc.pickup_delay>0.);
+    let pending=a.drops.clone();let slots=a.survival.inventory.slots;
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.drops,pending);assert_eq!(a.survival.inventory.slots,slots);
+    assert_eq!(a.world.get_block(block_a),AIR);assert_eq!(a.world.get_block(block_b),AIR);
+    // Actual playing frames perform pickup, respecting delay instead of
+    // clearing pickup_delay or calling the inventory mutation manually.
+    for (id,initial) in [(ITEM_DIRT,initial_dirt),(m::ITEM,initial_myc)]{
+        let d=*a.drops.iter().find(|d|d.stack.item==id).ok_or("drop de mineração ausente após reabrir")?;
+        a.player.pos=Vec3::new(d.pos.x,220.,d.pos.z);
+        a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+        let delay=d.pickup_delay;
+        if delay>0.15{
+            for _ in 0..3{assert!(a.update_world_if_playing(0.05));}
+            assert_eq!(inv_count(&a,id),initial);
+            assert_eq!(drop_count(&a,id),1);
+        }
+        for _ in 0..40{if drop_count(&a,id)==0{break;}assert!(a.update_world_if_playing(0.05));}
+        assert!(!a.survival.is_dead());assert_eq!(drop_count(&a,id),0);
+        assert_eq!(inv_count(&a,id),initial+1);
+    }
+    let collected=a.survival.inventory.slots;
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.survival.inventory.slots,collected);
+    assert_eq!(drop_count(&a,ITEM_DIRT),0);assert_eq!(drop_count(&a,m::ITEM),0);
+    for _ in 0..12{assert!(a.update_world_if_playing(0.05));}
+    assert_eq!(inv_count(&a,ITEM_DIRT),initial_dirt+1);
+    assert_eq!(inv_count(&a,m::ITEM),initial_myc+1);
+    assert!(a.save_game(),"{}",a.error_message);
+    println!("MYCELIUM_MINING_APP_OK actual_survival_dry_normal_dirt=1 actual_snowy_silk_self=1 native_tool_wear=2 no_xp=1 cold_ground_drops=2 actual_pickup=2 cold_inventory=1 no_replay=1");
     Ok(a)
 }
