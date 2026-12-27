@@ -111,7 +111,7 @@ fn mooshroom_stew_native_actual_ray_save_cold(){
     // Eat the actual output of the cold-reopened cow, not an injected item.
     let bowl_count=app.survival.inventory.count_item(ITEM_BOWL);
     let slot=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==item)).unwrap();
-    assert!(slot<9);app.survival.inventory.set_selected(slot);app.survival.hunger=10;app.survival.health=10.;
+    assert!(slot<9);app.survival.inventory.set_selected(slot);app.survival.hunger=10.;app.survival.health=10.;
     app.player.pitch=1.5;app.mouse_right=true;app.grabbed=true;app.ui_open=false;
     app.use_right(true);assert!(app.eating.is_active());
     for _ in 1..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
