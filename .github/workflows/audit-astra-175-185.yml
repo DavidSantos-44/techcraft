@@ -37,6 +37,8 @@ jobs:
         with:
           workspaces: jogo -> target
       - name: Full combined selected source tests
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
         working-directory: jogo
         run: cargo test --locked --features main-consolidada --lib -- --test-threads=1
       - name: Linux independent GPU draws of all new rigs
