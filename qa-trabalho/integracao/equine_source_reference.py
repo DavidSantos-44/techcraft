@@ -689,3 +689,33 @@ for c in [arrow,"net.minecraft.world.entity.monster.AbstractSkeleton","net.minec
         rs=exact(c,n,args,alias)
         print("TRAP_ARROW_EFFECT_SOURCE_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("TRAP_GEAR_EFFECT_SOURCE_OK no_media=1")
+
+# Exact damage tag membership and source entity fire tick order. Report
+# selected game-damage types only, never entire external data files.
+with zipfile.ZipFile(inner) as z:
+    def dmg_tag(name,seen=None):
+        seen=set() if seen is None else seen
+        if name in seen:return set()
+        seen=seen|{name}
+        try:values=json.loads(z.read("data/minecraft/tags/damage_type/"+name+".json"))["values"]
+        except KeyError:return set()
+        out=set()
+        for v in values:
+            v=v if isinstance(v,str) else v["id"]
+            if v.startswith("#minecraft:"):out|=dmg_tag(v[11:],seen)
+            elif v.startswith("minecraft:"):out.add(v[10:])
+        return out
+    names=("player_attack","mob_attack","arrow","on_fire","in_fire","lava","explosion","player_explosion","fall","magic","generic_kill","out_of_world")
+    for name in ("bypasses_armor","bypasses_cooldown","bypasses_enchantments","bypasses_invulnerability","bypasses_effects","bypasses_resistance","is_fire","is_projectile","is_explosion"):
+        selected=[x for x in names if x in dmg_tag(name)]
+        print("TRAP_DAMAGE_TAG_FACT",name,json.dumps(selected))
+for n,args,alias in methods[entity]:
+    if n not in ("baseTick","igniteForSeconds","setRemainingFireTicks"):continue
+    rs=exact(entity,n,args,alias);f=members(rs,entity)
+    print("TRAP_ENTITY_FIRE_FACT",n,args,json.dumps({"constants":f["constants"],"fields":[x for x in f["fields"] if "fire" in x.lower()],"calls":[x for x in f["calls"] if any(k in x.lower() for k in ("fire","hurt","ignite","water"))]},separators=(",",":")))
+for c in [arrow, "net.minecraft.world.entity.projectile.ProjectileUtil", "net.minecraft.world.entity.projectile.Projectile"]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("getMobArrow","shoot","setBaseDamage","addAdditionalSaveData","readAdditionalSaveData"):continue
+        rs=exact(c,n,args,alias)
+        print("TRAP_ARROW_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
+print("TRAP_FIRE_TAG_SOURCE_OK no_media=1")
