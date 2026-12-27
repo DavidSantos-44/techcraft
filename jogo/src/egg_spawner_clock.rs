@@ -19,6 +19,8 @@ pub(crate) enum Attempt{Skipped,Spawned,Reset}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub last_tick:u64}
 fn supported_station(id:ItemId)->bool{
+    #[cfg(feature="qa-ocelot-egg-native")] if id==spawn_egg::OCELOT{return false}
+    #[cfg(feature="qa-creeper-egg-direct")] if id==spawn_egg::CREEPER{return false} // direct only
     #[cfg(all(feature="qa-spawn-egg-mooshroom",not(feature="qa-mycelium-mooshroom-station")))] if id==spawn_egg::MOOSHROOM{return false}
     #[cfg(all(feature="qa-spawn-egg-polar-bear",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::POLAR_BEAR{return false}
     #[cfg(all(feature="qa-spawn-egg-goat-native",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::GOAT{return false}

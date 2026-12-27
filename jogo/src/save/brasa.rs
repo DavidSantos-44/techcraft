@@ -28,6 +28,9 @@ pub(super) fn wrap(
                 .filter(|m| m.kind == MobKind::Creeper && m.creeper_charged && m.health > 0.)
             {
                 #[cfg(feature="qa-creeper-archive-native")] if crate::creeper_native_archive::confirmed(m){continue;}
+                // Direct egg native origin is not a natural census
+                // receipt, but NCR1 still owns its charged body exactly.
+                #[cfg(feature="qa-creeper-egg-direct")] if m.creeper_egg_body(){continue;}
                 let a=[m.pos.x,m.pos.y,m.pos.z,m.vel.x,m.vel.y,m.vel.z,m.yaw,m.health];
                 if !valid(w.dimension,m.id,&a)||!ids.insert((w.dimension.id(),m.id))
                     ||v.mobs.iter().filter(|other|other.id==m.id).count()!=1||count>=MAX_RECORDS{return Vec::new();}

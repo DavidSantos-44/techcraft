@@ -128,8 +128,16 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     READING.with(|c|c.set(true));let _reset=WriterInner;
     let mut g=game_from_bytes(&base)?;
     if g.base_seed!=spawn_egg_profile::SEED||!scope(&g.world)||g.dimension!=Dimension::Overworld{return Err(err())}
-    if spawn_egg_profile::has_claims(&g)&&!matches!(inner,spawn_egg_profile::VERSION|egg_spawner_profile::VERSION){return Err(err())}
-    if egg_spawner_profile::has_claims(&g)&&inner!=egg_spawner_profile::VERSION{return Err(err())}
+    let egg_inner=matches!(inner,spawn_egg_profile::VERSION|egg_spawner_profile::VERSION);
+    let station_inner=inner==egg_spawner_profile::VERSION;
+    #[cfg(feature="qa-general79-composite")] let egg_inner=egg_inner||(inner==creeper_egg_profile::VERSION&&(selected_egg_chain_owns(&base,spawn_egg_profile::VERSION)||selected_egg_chain_owns(&base,egg_spawner_profile::VERSION)));
+    #[cfg(feature="qa-general79-composite")] let station_inner=station_inner||(inner==creeper_egg_profile::VERSION&&selected_egg_chain_owns(&base,egg_spawner_profile::VERSION));
+    if spawn_egg_profile::has_claims(&g)&&!egg_inner{return Err(err())}
+    if egg_spawner_profile::has_claims(&g)&&!station_inner{return Err(err())}
+    #[cfg(feature="qa-general79-composite")] {
+        if (!g.world.ocelot_records().is_empty()||g.others.iter().any(|d|!d.world.ocelot_records().is_empty()))&&!spawn_egg_profile::ocelot_claims_valid(&g){return Err(err())}
+        if creeper_egg_profile::has_claims(&g)&&inner!=creeper_egg_profile::VERSION{return Err(err())}
+    }
     #[cfg(feature="qa-parrot-egg-native")]
     if (!g.world.parrot_records().is_empty()||g.others.iter().any(|d|!d.world.parrot_records().is_empty()))&&!spawn_egg_profile::parrot_claims_valid(&g){return Err(err())}
     let(i,b)=loaded(&g)?;if i.is_empty()&&b.is_empty(){return Err(err())}
@@ -194,4 +202,64 @@ fn mycelium_parrot_old_reader_refuses_combined_witness(){
     assert_eq!(save_version_of(&raw),Some(VERSION));assert!(owns_inner(&raw,parrot_profile::VERSION));
     assert!(game_from_bytes(&raw).is_err());
     println!("MYCELIUM_PARROT_FEATURE_OFF_OK exact_positive_refused=1");
+}
+
+#[cfg(all(test,feature="qa-general79-composite"))]
+#[test]
+fn mycelium_composite_egg_exact_native_chain_and_refusals(){
+    use crate::{chunk::{Chunk,ChunkPos},math::Vec3,mobs::{Mob,MobKind},mycelium_native as m,spawn_egg,creeper_finalize,slime_spawn::SchedulerRandom};
+    let mut w=World::new(spawn_egg_profile::SEED);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let at=IVec3::new(5,219,5);w.set_block_quiet(at,m::DRY);
+    let pos=Vec3::new(5.5,220.,5.5);
+    let mut st=SurvivalState::new();st.use_counter=3;
+    let mut p=PlayerSave::new(pos,0.,0.,pos,st);
+    let id=|n:u64|0x0000_6800_0000_0001+2*n;
+    let bird=Mob::new_selected_parrot(pos,id(1),|_|Some(4)).unwrap();
+    let cat=Mob::new_selected_ocelot(pos+Vec3::new(2.,0.,0.),id(2)).unwrap();
+    let mut creeper=Mob::new(MobKind::Creeper,pos+Vec3::new(4.,0.,0.),id(3));let mut rng=SchedulerRandom::direct_reference_seed(73);
+    assert!(creeper_finalize::apply(&mut creeper,&mut rng)&&creeper.mark_creeper_egg_body());
+    let bodies=[bird,cat,creeper];let birds=crate::parrot_archive::snapshot(&bodies);let cats=crate::ocelot_record::snapshot(&bodies);
+    assert!(w.set_parrot_records(&birds));assert!(w.set_ocelot_records(&cats));
+    let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let village=crate::village::VillageState::default();
+    let encode=|w:&World,p:&PlayerSave,mobs:&[Mob]|{
+        let ex=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:Some(VillageSave{state:&village,mobs}),endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        game_to_bytes_dimensions(w.seed,w,Some(p),&ex,&[])
+    };
+    let raw=encode(&w,&p,&bodies);assert_eq!(save_version_of(&raw),Some(VERSION));assert!(owns_inner(&raw,creeper_egg_profile::VERSION));
+    for v in [creeper_egg_profile::VERSION,ocelot_profile::VERSION,parrot_profile::VERSION,creeper_native_profile::VERSION]{assert!(selected_egg_chain_owns(&raw,v));}
+    let g=game_from_bytes(&raw).unwrap();assert_eq!(g.world.parrot_records(),&birds);assert_eq!(g.world.ocelot_records(),&cats);
+    assert_eq!(crate::creeper_native_archive::snapshot(Dimension::Overworld,&g.village_mobs),crate::creeper_native_archive::snapshot(Dimension::Overworld,&bodies));
+    assert!(!spawn_egg_profile::has_claims(&g));assert!(!egg_spawner_profile::has_claims(&g));assert_eq!(g.player.as_ref().unwrap().survival.use_counter,3);
+    assert_eq!(voxels(&g.world).unwrap(),vec![(at,m::DRY)]);
+    fn strip(x:&[u8])->Vec<u8>{let f=x.len()-16;let n=u32::from_le_bytes(x[f..f+4].try_into().unwrap())as usize;let mut b=x[..f-n].to_vec();b[4..8].copy_from_slice(&x[f+4..f+8]);b.extend(crc32(&b).to_le_bytes());b}
+    assert!(game_from_bytes(&strip(&raw)).is_err());
+    let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;let mut inner=strip(&raw);
+    let cf=inner.len()-16;inner[cf-1]^=1;let end=inner.len()-4;let crc=crc32(&inner[..end]).to_le_bytes();inner[end..].copy_from_slice(&crc);
+    assert!(game_from_bytes(&inner).is_err());
+    fn reseal_myc(mut i:Vec<u8>,payload:&[u8])->Vec<u8>{let v=save_version_of(&i).unwrap();i.truncate(i.len()-4);i.extend(payload);i.extend((payload.len()as u32).to_le_bytes());i.extend(v.to_le_bytes());i.extend(FOOT);i[4..8].copy_from_slice(&VERSION.to_le_bytes());i.extend(crc32(&i).to_le_bytes());i}
+    assert!(game_from_bytes(&reseal_myc(inner,&raw[f-n..f])).is_err());
+    assert!(game_from_bytes(&reseal_myc(strip(&strip(&raw)),&raw[f-n..f])).is_err());
+    p.survival.use_counter=2;assert!(encode(&w,&p,&bodies).is_empty());p.survival.use_counter=3;
+    let foreign_bird=Mob::new_selected_parrot(pos,91701,|_|Some(4)).unwrap();assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[foreign_bird])));
+    assert!(encode(&w,&p,&[foreign_bird,cat,creeper]).is_empty());assert!(w.set_parrot_records(&birds));
+    let collision=Mob::new_selected_ocelot(cat.pos,id(1)).unwrap();assert!(w.set_ocelot_records(&crate::ocelot_record::snapshot(&[collision])));
+    assert!(encode(&w,&p,&[bird,collision,creeper]).is_empty());assert!(w.set_ocelot_records(&cats));
+    let mut ordinary=Mob::new(MobKind::Creeper,creeper.pos,73);assert!(creeper_finalize::apply(&mut ordinary,&mut rng));ordinary.positive_ordinary_spawn();
+    assert!(encode(&w,&p,&[bird,cat,creeper,ordinary]).is_empty());
+    assert!(w.place_egg_spawner_qa(IVec3::new(7,220,8),0));assert!(w.place_egg_spawner_qa(IVec3::new(9,220,8),0));
+    let reg=ItemRegistry::new();p.survival.inventory.slots[13]=Some(ItemStack::new(&reg,spawn_egg::PARROT,1));
+    let stations=encode(&w,&p,&bodies);assert_eq!(save_version_of(&stations),Some(VERSION));assert!(selected_egg_chain_owns(&stations,spawn_egg_profile::VERSION));assert!(selected_egg_chain_owns(&stations,egg_spawner_profile::VERSION));
+    let open=game_from_bytes(&stations).unwrap();assert_eq!(open.world.egg_spawner_clocks,w.egg_spawner_clocks);assert_eq!(open.world.parrot_records(),&birds);assert_eq!(open.world.ocelot_records(),&cats);
+    assert_eq!(open.player.as_ref().unwrap().survival.inventory.slots,p.survival.inventory.slots);
+    if let Some(path)=std::env::var_os("TECHCRAFT_COMPOSITE_EGG_WITNESS"){std::fs::write(path,raw).unwrap();}
+    println!("MYCELIUM_COMPOSITE_EGG_OK exact_body_only_chain=1 native_three=3 stations_and_stacks_chain=1 stripped=2 digest_tamper=1 counter_refused=1 foreign_identity=1 collision=1 unrelated_native=1");
+}
+#[cfg(all(test,not(feature="qa-general79-composite"),feature="qa-parrot-egg-native"))]
+#[test]
+fn mycelium_composite_old_reader_refuses_exact_native_chain(){
+    let Some(path)=std::env::var_os("TECHCRAFT_COMPOSITE_EGG_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(VERSION));
+    assert!(owns_inner(&raw,u32::from_le_bytes(*b"CGE1")));assert!(game_from_bytes(&raw).is_err());
+    println!("MYCELIUM_COMPOSITE_FEATURE_OFF_OK exact_positive_refused=1");
 }

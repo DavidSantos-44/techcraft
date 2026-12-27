@@ -77,6 +77,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     let _=bounded(draw,2)?;Ok(parent)
 }
 fn supported(egg:Egg)->bool{
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{return true}
     #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{return true}
     #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return true}
@@ -110,6 +111,11 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     cap:usize,draw:&mut impl NaturalDraws)->Result<Mob,Rejected>{
     let egg=spawn_egg::by_item(stack.item).ok_or(Rejected::NotEgg)?;
     if !supported(egg){return Err(Rejected::UnsupportedRabbit)}
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{
+        if matches!(site,Site::Offspring{..}){return Err(Rejected::NoParent)}
+        #[cfg(feature="qa-spawn-egg-dispenser")] if matches!(site,Site::Dispenser{..}){return Err(Rejected::InvalidSite)}
+        if w.ocelot_records().iter().any(|r|r.body.id==id){return Err(Rejected::Duplicate)}
+    }
     // Adult direct spawn only: no unverified offspring or machine path.
     #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{
         if matches!(site,Site::Offspring{..}){return Err(Rejected::NoParent)}
@@ -142,7 +148,9 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
     #[cfg(feature="qa-parrot-egg-native")] let bird=m.kind==MobKind::Parrot;
     #[cfg(not(feature="qa-parrot-egg-native"))] let bird=false;
-    if !bird&&!m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
+    #[cfg(feature="qa-ocelot-egg-native")] let selected=m.kind==MobKind::Ocelot;
+    #[cfg(not(feature="qa-ocelot-egg-native"))] let selected=false;
+    if !bird&&!selected&&!m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
     match site{
         Site::Block{clicked,face}=>{
             let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
@@ -166,6 +174,7 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
         },
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
+    #[cfg(feature="qa-ocelot-egg-native")] if selected{let mut body=Mob::new_selected_ocelot(m.pos,id).ok_or(Rejected::InvalidSite)?;body.yaw=m.yaw;return Ok(body)}
     #[cfg(feature="qa-parrot-egg-native")]
     if bird{let mut b=Mob::new_selected_parrot(m.pos,id,|n|draw.bounded(n)).ok_or(Rejected::Random)?;b.yaw=m.yaw;return Ok(b);}
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
@@ -194,6 +203,47 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
 }
 
+/// Selected direct Creeper egg endpoint. The actual block alignment and
+/// fluid-source route are shared with existing direct eggs. Source
+/// EntityType.create draws yaw before generic Mob.finalizeSpawn; audit
+/// 52042274763 lists only the permanent FOLLOW_RANGE triangle and handed
+/// draw in that finalizer, with no spawn-reason branch. Creeper inherits
+/// it. No natural placement, category cap, cage/dispenser or offspring.
+#[cfg(feature="qa-creeper-egg-direct")]
+pub(crate) fn use_creeper_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:GameMode,site:Site,id:u64,
+    cap:usize,draw:&mut impl crate::creeper_finalize::FinalizeDraws)->Result<Receipt,Rejected>{
+    if w.seed!=crate::save::spawn_egg_profile::SEED||w.dimension!=crate::dimension::Dimension::Overworld{return Err(Rejected::Unknown)}
+    let selected=inventory.selected;let stack=inventory.held().ok_or(Rejected::NotEgg)?;
+    if stack.item!=spawn_egg::CREEPER{return Err(Rejected::NotEgg)}
+    if !plain(stack){return Err(Rejected::Named)}
+    #[cfg(feature="qa-item-components-live")] if !stack.components.is_empty(){return Err(Rejected::Named)}
+    if mobs.len()>=cap{return Err(Rejected::Capacity)}
+    if id==0||id&1==0||id>u64::MAX>>1||mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|m|m.id==id){return Err(Rejected::Duplicate)}
+    let mut m=Mob::new(MobKind::Creeper,Vec3::ZERO,id);
+    match site{
+        Site::Block{clicked,face}=>{
+            if !face_valid(face)||!inside_world(w,clicked){return Err(Rejected::Unknown)}
+            let b=w.get_block(clicked);if b==block::AIR{return Err(Rejected::InvalidSite)}
+            if station(w,b){return Err(Rejected::UnsupportedStation)}
+            let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
+            aligned(w,&mut m,target,target!=clicked&&face==IVec3::new(0,1,0))?;
+        },
+        Site::LiquidSource(at)=>{
+            if !inside_world(w,at){return Err(Rejected::Unknown)}
+            if !matches!(w.get_block(at),block::WATER|block::LAVA){return Err(Rejected::InvalidSite)}
+            m.pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+            if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}
+            if crate::physics::aabb_collides(w,m.aabb()){return Err(Rejected::Blocked)}
+        },
+        Site::Offspring{..}=>return Err(Rejected::NoParent),
+        #[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return Err(Rejected::InvalidSite),
+    }
+    if !crate::creeper_finalize::apply(&mut m,draw)||!m.mark_creeper_egg_body(){return Err(Rejected::Random)}
+    if inventory.held()!=Some(stack){return Err(Rejected::StackChanged)}
+    let consumed=!mode.is_creative();if consumed&&!inventory.consume_from(selected,1){return Err(Rejected::StackChanged)}
+    let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:false,consumed};mobs.push(m);Ok(receipt)
+}
+
 /// Native dispenser endpoint. Slot choice and one-item debit remain in the
 /// real scheduled redstone machine transaction; this endpoint only admits
 /// the body when the concrete source/facing/slot are still present.
@@ -215,6 +265,8 @@ pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt_sky(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,sky_darken:u8,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{return Attempt::Skipped}
+    #[cfg(feature="qa-creeper-egg-direct")] if egg.item==spawn_egg::CREEPER{return Attempt::Skipped}
     #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{return Attempt::Skipped}
     #[cfg(all(feature="qa-spawn-egg-polar-bear",not(feature="qa-spawn-egg-extended-stations")))] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped}
     #[cfg(all(feature="qa-spawn-egg-goat-native",not(feature="qa-spawn-egg-extended-stations")))] if egg.item==spawn_egg::GOAT{return Attempt::Skipped}
@@ -312,6 +364,22 @@ mod tests{
         let player=crate::save::PlayerSave::new(pos,0.,0.,pos,st);
         let raw=crate::save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());let g=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.parrot_records(),rows);assert_eq!(g.player.unwrap().survival.inventory.held(),before);
         println!("PARROT_EGG_NATIVE_OK five_variants=1 exact_native_carrier=1 no_farm_duplicate=1 refused_atomic=1 cold_SEG1=1");
+    }
+    #[cfg(feature="qa-ocelot-egg-native")]
+    #[test]fn ocelot_egg_adult_exact_native_body_and_atomic_refusals(){
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let at=IVec3::new(8,220,8);w.set_block_quiet(at,block::GRASS);let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::OCELOT,3));let mut mobs=Vec::new();
+        let site=Site::Block{clicked:at,face:IVec3::new(0,1,0)};let id=0x0000_6800_0000_0003;
+        let r=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut Script::new(&[],&[0.25])).unwrap();
+        assert_eq!(r.kind,MobKind::Ocelot);assert_eq!(r.pos,Vec3::new(8.5,221.,8.5));assert!(!r.baby&&r.consumed);assert!(!mobs[0].ocelot_trusting&&!mobs[0].farm_kept);assert_eq!(mobs[0].health,10.);
+        let before=inv.held();assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:id},id+2,0,256,&mut Script::new(&[],&[])),Err(Rejected::NoParent));
+        assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut Script::new(&[],&[])),Err(Rejected::Duplicate));assert_eq!(inv.held(),before);assert_eq!(mobs.len(),1);
+        let r=use_egg(&w,&mut mobs,&mut inv,GameMode::Creative,site,id+2,0,256,&mut Script::new(&[],&[0.75])).unwrap();assert!(!r.consumed);assert_eq!(inv.held(),before);
+        assert!(crate::ocelot_record::can_snapshot(w.dimension,&mobs));let rows=crate::ocelot_record::snapshot(&mobs);assert!(w.set_ocelot_records(&rows));
+        let pos=Vec3::new(8.5,224.,8.5);let mut st=crate::survival::SurvivalState::new();st.inventory=inv;st.use_counter=2;
+        let player=crate::save::PlayerSave::new(pos,0.,0.,pos,st);
+        let raw=crate::save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());let g=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.ocelot_records(),rows);assert_eq!(g.player.unwrap().survival.inventory.held(),before);
+        println!("OCELOT_EGG_NATIVE_OK adult=1 creative_no_debit=1 no_farm_duplicate=1 refused_atomic=1 cold_SEG1=1");
     }
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     #[test]fn spawn_egg_mooshroom_default_and_same_type_mutation_native_cold(){
@@ -508,3 +576,36 @@ fn spawn_egg_mycelium_station_source_tag_light_and_same_class(){
     assert_eq!(configured_spawner_attempt_sky(&w,anchor,&mut mobs,egg,pos,&mut seq,256,0,&mut d),Attempt::Reset);assert_eq!(seq,1);
     println!("MYCELIUM_MOOSHROOM_STATION_OK grass_refused=1 dark_refused=1 red_native=1 shared_red_brown_cap6=1");
 }
+
+#[cfg(all(test,feature="qa-creeper-egg-direct"))]
+#[test]
+fn creeper_egg_direct_source_transaction(){
+    use crate::{creeper_finalize,creeper_native_archive,slime_spawn::SchedulerRandom,chunk::{Chunk,ChunkPos},item::ItemRegistry,slime_population::Persistence};
+    let reg=ItemRegistry::new();let cp=ChunkPos::new(0,0);let mut w=World::new(crate::save::spawn_egg_profile::SEED);w.insert_chunk(Chunk::new(cp));
+    let plate=IVec3::new(5,150,5);w.set_block_quiet(plate,block::STONE_SLAB_BOTTOM);
+    let water=IVec3::new(7,150,5);w.set_block_quiet(water,block::WATER);
+    let cage=IVec3::new(9,150,5);w.set_block_quiet(cage,block::BLAZE_SPAWNER);
+    let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::CREEPER,3));
+    let mut mobs=Vec::new();let mut draw=SchedulerRandom::direct_reference_seed(991);let mut expected=SchedulerRandom::direct_reference_seed(991);
+    let (yaw,t)=creeper_finalize::sample(None,&mut expected).unwrap();
+    let r=use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:plate,face:IVec3::new(0,1,0)},81,256,&mut draw).unwrap();
+    assert!(r.consumed&&!r.baby);assert_eq!(r.pos,Vec3::new(5.5,150.5,5.5));assert_eq!(inv.held().unwrap().count,2);
+    assert_eq!(mobs[0].native_creeper_traits(),Some(t));assert_eq!(mobs[0].yaw,(std::f32::consts::PI-yaw.to_radians()).rem_euclid(std::f32::consts::TAU));
+    assert!(mobs[0].creeper_egg_body());assert!(!creeper_native_archive::confirmed(&mobs[0]));assert_eq!(mobs[0].native_census_persistence(),Persistence::Unknown);
+    assert_eq!(draw.bounded(997),expected.bounded(997));
+    let r=use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Creative,Site::LiquidSource(water),83,256,&mut draw).unwrap();
+    assert!(!r.consumed&&!r.baby);assert_eq!(r.pos,Vec3::new(7.5,150.,5.5));assert_eq!(inv.held().unwrap().count,2);
+    let old=inv.held();
+    for (site,id,want) in [(Site::Offspring{parent:81},85,Rejected::NoParent),(Site::Block{clicked:cage,face:IVec3::new(0,1,0)},87,Rejected::UnsupportedStation),
+        (Site::Block{clicked:plate,face:IVec3::new(0,1,0)},81,Rejected::Duplicate)]{
+        assert_eq!(use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,256,&mut draw),Err(want));
+        assert_eq!(inv.held(),old);assert_eq!(mobs.len(),2);
+    }
+    assert!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::LiquidSource(water),89,0,256,&mut draw).is_err());
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    assert_eq!(use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Dispenser{target:water,face:IVec3::new(0,1,0)},91,256,&mut draw),Err(Rejected::InvalidSite));
+    assert_eq!(inv.held(),old);assert_eq!(mobs.len(),2);assert!(crate::farm_save::snapshot(&mobs,0).is_empty());
+    assert_eq!(creeper_native_archive::snapshot(w.dimension,&mobs).unwrap().iter().filter(|r|r.egg).count(),2);
+    println!("CREEPER_EGG_DIRECT_OK slab_align=1 source_water=1 survival_debit=1 creative_no_debit=1 exact_native_draws=1 no_natural=1 no_farm=1 offspring_cage_dispenser_refused=3 duplicate_refused=1");
+}
+

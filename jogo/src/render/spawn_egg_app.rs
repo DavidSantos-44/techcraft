@@ -37,6 +37,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     if g.base_seed!=SEED||g.world.seed!=SEED||g.dimension!=Dimension::Overworld||g.player.is_none(){
         return Err("Estado incompatível com a bancada dos ovos".into());
     }
+    #[cfg(feature="qa-ocelot-egg-native")] if !crate::save::spawn_egg_profile::ocelot_claims_valid(&g){return Err("Jaguatirica de ovo fora do contador assinado".into());}
     Ok(true)
 }
 fn room_origin()->(i32,i32){
@@ -75,15 +76,20 @@ impl App{
         }
         self.spawn_egg_room=Some(path.to_path_buf());self.eco=None;self.eco_texto=None;
         #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
+        #[cfg(feature="qa-ocelot-egg-native")] self.bind_ocelot_egg(path)?;
         Ok(())
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
         if owned{
+            #[cfg(feature="qa-creeper-egg-direct")] if self.inactive.iter().any(|d|d.mobs.iter().any(Mob::creeper_egg_body)){return false;}
+            #[cfg(feature="qa-general79-composite")] if self.mobs.iter().any(|m|m.creeper_egg_body()&&!crate::save::spawn_egg_profile::parrot_id(m.id,self.survival.use_counter)){return false;}
             #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_valid()||self.world.egg_spawner_clocks.values().any(|c|self.native_clock.is_none_or(|n|c.last_tick!=n.simulated_ticks()))||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false}
             return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
         }
         #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_clocks.is_empty()||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false;}
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::creeper_egg_body){return false;}
         #[cfg(feature="qa-mycelium-native")]
         if !crate::save::mycelium_profile::voxels(&self.world).is_some_and(|v|v.is_empty())
             ||self.inactive.iter().any(|d|!crate::save::mycelium_profile::voxels(&d.world).is_some_and(|v|v.is_empty())){return false}
@@ -110,6 +116,13 @@ impl App{
         let id=0x0000_6800_0000_0001u64+(counter<<1);
         let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return},#[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return};
         let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(at.x,at.z));
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if self.survival.inventory.held().is_some_and(|s|s.item==spawn_egg::CREEPER){
+            if spawn_egg_farm::use_creeper_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,256,&mut draw).is_ok(){
+                self.survival.use_counter=counter;
+            }
+            return;
+        }
         if let Ok(receipt)=spawn_egg_farm::use_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,self.farm_clock,256,&mut draw){
             self.survival.use_counter=counter;if receipt.baby{self.farm_active=true;}
         }
@@ -142,6 +155,8 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-polar-bear")] {st.inventory.slots[7]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,5));}
     #[cfg(feature="qa-spawn-egg-goat-native")] {st.inventory.slots[8]=Some(ItemStack::new(&reg,spawn_egg::GOAT,5));}
     #[cfg(feature="qa-parrot-egg-native")] {st.inventory.slots[13]=Some(ItemStack::new(&reg,spawn_egg::PARROT,5));}
+    #[cfg(feature="qa-ocelot-egg-native")] {st.inventory.slots[14]=Some(ItemStack::new(&reg,spawn_egg::OCELOT,5));}
+    #[cfg(feature="qa-creeper-egg-direct")] {st.inventory.slots[15]=Some(ItemStack::new(&reg,spawn_egg::CREEPER,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -231,10 +246,32 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         assert_eq!(a.survival.inventory.held().unwrap().count,4);assert_eq!(a.survival.use_counter,seq+1);
         println!("PARROT_EGG_APP_OK direct_adult=1 exact_variant=1 one_debit=1 offspring_refused=1 cold_native_identity=1");
     }
+    #[cfg(feature="qa-ocelot-egg-native")] {
+        a.survival.inventory.slots.swap(5,14);a.survival.inventory.set_selected(5);
+        aim(&mut a,p(16.5,220.,32.5),p(16.5,219.99,30.5));let seq=a.survival.use_counter;
+        a.use_right(true);let cat=a.mobs.last().ok_or("jaguatirica ausente")?;assert_eq!(cat.kind,MobKind::Ocelot);assert!(!cat.ocelot_trusting&&!cat.farm_kept&&!cat.is_juvenile());
+        assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);let id=cat.id;let pos=cat.pos;
+        let mut mesh=Vec::new();a.mob_vertices(&mut mesh,cat);assert!(!mesh.is_empty());
+        aim(&mut a,p(16.5,220.,32.5),pos+Vec3::new(0.,0.35,0.));a.use_right(true);assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
+        a.toggle_mode();assert!(a.survival.mode.is_creative());a.open_ui(2,2);let layout=creative_layout(a.aspect());a.mouse_ndc=mid(crate::hud::CreativeTab::SpawnEggs.rect(layout.panel));a.creative_click(false);
+        let index=a.creative_filtered().iter().position(|o|*o==CreativeOffer::Item(spawn_egg::OCELOT)).ok_or("jaguatirica na aba")?;a.mouse_ndc=mid(layout.catalog[index]);a.creative_click(false);assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::OCELOT);a.mouse_ndc=mid(layout.inventory[5]);a.creative_click(false);a.close_ui();a.survival.inventory.set_selected(5);
+        let held=a.survival.inventory.held();aim(&mut a,p(20.5,220.,32.5),p(20.5,219.99,30.5));a.use_right(true);assert_eq!(a.mobs.last().unwrap().kind,MobKind::Ocelot);assert_eq!(a.survival.use_counter,seq+2);assert_eq!(a.survival.inventory.held(),held);
+        a.toggle_mode();let cats=crate::ocelot_record::snapshot(&a.mobs);assert_eq!(cats.len(),2);assert!(cats.iter().any(|c|c.body.id==id));assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;assert_eq!(crate::ocelot_record::snapshot(&a.mobs),cats);assert_eq!(a.survival.use_counter,seq+2);
+        println!("OCELOT_EGG_APP_OK actual_adult=1 actual_creative=1 exact_debit=1 native_mesh=1 offspring_refused=1 cold_native_identity=2");
+    }
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-creeper-egg-direct")]
+    {
+        a=creeper_egg_app_proof(a,&open)?;
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+        assert_eq!(save::save_version_of(&raw),Some(crate::save::creeper_egg_profile::VERSION));
+        let foreign=root.join("foreign-creeper-egg-proof.dvxl");put(&foreign,&raw)?;
+        assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);
+        std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    }
     #[cfg(feature="qa-mycelium-app")]
     {a=mycelium_app_proof(a,&open)?;
         #[cfg(feature="qa-mycelium-small-mushroom")] {a=mycelium_small_mushroom_proof(a,&open)?;}
@@ -372,6 +409,7 @@ fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);crate::spawn_egg
     static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]>=std::sync::OnceLock::new();
     MESHES.get_or_init(||std::array::from_fn(|i|{
         let e=spawn_egg::EGGS[i];
+        #[cfg(feature="qa-ocelot-egg-native")] if e.item==spawn_egg::OCELOT{return (Vec::new(),0.);}
         #[cfg(feature="qa-parrot-egg-native")] if e.item==spawn_egg::PARROT{return (Vec::new(),0.);}
         let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
         for part in crate::mob_model::live_mob_parts(&m,&crate::mob_model::MobModelParams::idle()){
@@ -412,6 +450,7 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
 #[test]fn spawn_egg_spawner_display_cached_five_native_models(){
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
     for (i,(mesh,scale)) in a.iter().enumerate(){
+        #[cfg(feature="qa-ocelot-egg-native")] if spawn_egg::EGGS[i].item==spawn_egg::OCELOT{assert!(mesh.is_empty());assert_eq!(*scale,0.);continue;}
         #[cfg(feature="qa-parrot-egg-native")] if spawn_egg::EGGS[i].item==spawn_egg::PARROT{assert!(mesh.is_empty());assert_eq!(*scale,0.);continue;}
         let _=i;assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
     println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
@@ -562,8 +601,10 @@ pub fn prepare_station_focus_stage(root:&Path)->Result<(),String>{
     std::fs::write(&e.save_path,&raw).map_err(|e|e.to_string())?;
     let(a,b)=room_origin();
     let guide=format!("NOVOS TESTES — uma sala só\n1. Gerador em X={} Y=220 Z={} sobre grama: use o ovo de cabra (atalho 9) ou urso polar (8); chegue perto e aguarde a onda.\n2. Segundo gerador em X={} Y=220 Z={} sobre micélio: use o ovo de coguvaca (7), aproxime-se e aguarde.\n3. Micélio e terra estão no inventário pessoal. Coloque blocos de micélio ao lado da terra; de dia aguarde alguns minutos. A neve acima muda a lateral. Cogumelos marrom e vermelho no inventário: plante sobre micélio ao sol (não sobre grama clara).\n4. Salve e reabra: os dois geradores, seus tipos, os blocos e os animais devem permanecer.\nUtilize somente este mundo descartável. As coordenadas são da sala preparada.\n",a+32,b+8,a+32,b+32);
-    #[cfg(feature="qa-parrot-egg-native")]
+    #[cfg(all(feature="qa-parrot-egg-native",not(feature="qa-general79-composite")))]
     let guide=guide+"\n5. Ovo de papagaio no inventário pessoal: mova à barra de atalhos, clique no chão e confirme o papagaio adulto. Salve e reabra; a mesma variante deve persistir. Não funciona ainda no gerador.\n";
+    #[cfg(feature="qa-general79-composite")]
+    let guide=guide+"\n5. Ovos de papagaio, jaguatirica e creeper no inventário pessoal: mova um por vez à barra de atalhos, clique no chão e confirme o animal adulto. Salve e reabra; os três devem persistir sem duplicar. Estes ovos são de uso direto; não funcionam no gerador, ejetor ou para criar filhotes.\n";
     put(&root.join("ESTACOES-NOVAS.txt"),guide.as_bytes())?;
     println!("GENERAL78_STATION_FOCUS_STAGE_OK actual_two_cages=1 native_mycelium=1 exact_cold=1");Ok(())
 }
@@ -601,15 +642,55 @@ pub fn station_focus_open_proof()->Result<(),String>{
         assert_eq!(bird.kind,MobKind::Parrot);assert!(!bird.farm_kept&&!bird.is_juvenile()&&!bird.parrot_tamed);
         assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
         assert!(crate::save::spawn_egg_profile::parrot_id(bird.id,seq+1));let pos=bird.pos;
+        #[cfg(feature="qa-general79-composite")] {let mut mesh=Vec::new();a.mob_vertices(&mut mesh,bird);assert!(!mesh.is_empty());}
         let birds=crate::parrot_archive::snapshot(&a.mobs);
         aim(&mut a,p(10.5,220.,32.5),pos+Vec3::new(0.,0.45,0.));a.use_right(true);
         assert_eq!(a.survival.inventory.held().unwrap().count,4);assert_eq!(a.survival.use_counter,seq+1);
+        #[cfg(feature="qa-general79-composite")] {
+            aim(&mut a,p(32.5,222.,8.5),p(32.5,220.99,8.5));
+            assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Block{clicked,..}) if clicked==cell(32,220,8)));
+            a.use_right(true);assert_eq!(a.world.egg_spawner_clocks,clocks);
+            assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
+        }
         assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
         assert_eq!(crate::parrot_archive::snapshot(&a.mobs),birds);
         assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),mobs);
         assert_eq!(a.world.egg_spawner_clocks,clocks);assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
         assert_eq!(a.survival.inventory.slots[9].unwrap().item,crate::mycelium_native::ITEM);
         assert_eq!(a.survival.use_counter,seq+1);
+        #[cfg(feature="qa-general79-composite")] {
+            assert_eq!(a.survival.inventory.slots[14].unwrap().item,spawn_egg::OCELOT);
+            assert_eq!(a.survival.inventory.slots[15].unwrap().item,spawn_egg::CREEPER);
+            let prior=a.survival.use_counter;
+            for (slot,egg,kind,x,z) in [(14,spawn_egg::OCELOT,MobKind::Ocelot,16.5,30.5),(15,spawn_egg::CREEPER,MobKind::Creeper,23.5,26.5)] {
+                a.survival.inventory.slots.swap(5,slot);a.survival.inventory.set_selected(5);
+                let count=a.survival.inventory.held().unwrap().count;assert_eq!(a.survival.inventory.held().unwrap().item,egg);
+                let before=a.survival.use_counter;let n=a.mobs.len();
+                aim(&mut a,p(x,220.,z+2.),p(x,219.99,z));a.use_right(true);
+                let body=a.mobs.last().unwrap();assert_eq!(body.kind,kind);assert!(!body.farm_kept&&!body.is_juvenile());
+                let id=body.id;let pos=body.pos;assert!(crate::save::spawn_egg_profile::parrot_id(id,before+1));
+                assert_eq!(a.mobs.len(),n+1);assert_eq!(a.survival.use_counter,before+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+                if kind==MobKind::Creeper {assert!(body.creeper_egg_body()&&!crate::creeper_native_archive::confirmed(body));}
+                let mut mesh=Vec::new();a.mob_vertices(&mut mesh,body);assert!(!mesh.is_empty());
+                aim(&mut a,p(x,220.,z+2.),pos+Vec3::new(0.,if kind==MobKind::Creeper{0.7}else{0.35},0.));a.use_right(true);
+                assert_eq!(a.survival.use_counter,before+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+                aim(&mut a,p(32.5,222.,8.5),p(32.5,220.99,8.5));
+                let site=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()).unwrap();
+                assert!(matches!(site,Site::Block{clicked,..} if clicked==cell(32,220,8)));
+                a.use_right(true);assert_eq!(a.world.egg_spawner_clocks,clocks);
+                assert_eq!(a.survival.use_counter,before+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+            }
+            let cats=crate::ocelot_record::snapshot(&a.mobs);let creepers=crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap();
+            assert_eq!(cats.len(),1);assert_eq!(creepers.iter().filter(|r|r.egg).count(),1);
+            let inventory=a.survival.inventory.slots;
+            assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+            assert_eq!(crate::parrot_archive::snapshot(&a.mobs),birds);
+            assert_eq!(crate::ocelot_record::snapshot(&a.mobs),cats);assert_eq!(crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap(),creepers);
+            assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),mobs);assert_eq!(a.world.egg_spawner_clocks,clocks);
+            assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
+            assert_eq!(a.survival.inventory.slots,inventory);assert_eq!(a.survival.use_counter,prior+2);
+            println!("GENERAL79_COMPOSITE_FOCUS_APP_OK direct_parrot=1 direct_ocelot=1 direct_creeper=1 native_mesh=3 exact_cold=3 old_farm=1 two_cages=1 mycelium=1 direct_cage_refused=3");
+        }
         let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
         let foreign=root.join("foreign-station-parrot.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
@@ -641,3 +722,84 @@ fn mycelium_small_mushroom_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>
     assert_eq!(a.survival.inventory.slots[3].unwrap().count,1);assert_eq!(a.survival.inventory.slots[4].unwrap().count,1);
     println!("MYCELIUM_SMALL_MUSHROOM_APP_OK actual_brown_red=2 exact_debit=2 bright_grass_refused=1 cold_exact=1");Ok(a)
 }
+
+#[cfg(feature="qa-creeper-egg-direct")]
+fn creeper_egg_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    use crate::{creeper_native_archive,creeper_finalize,slime_spawn::SchedulerRandom,slime_population::Persistence};
+    if !a.survival.mode.is_creative(){a.toggle_mode();}
+    a.open_ui(2,2);let layout=creative_layout(a.aspect());
+    a.mouse_ndc=mid(crate::hud::CreativeTab::SpawnEggs.rect(layout.panel));a.creative_click(false);
+    let offers=a.creative_filtered();let i=offers.iter().position(|o|*o==CreativeOffer::Item(spawn_egg::CREEPER)).ok_or("ovo de creeper ausente da aba")?;
+    assert_eq!(i,2);
+    // Disposable input slot; create actual held stack via the real UI.
+    a.survival.inventory.slots[2]=None;
+    a.mouse_ndc=mid(layout.catalog[i]);a.creative_click(false);
+    assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::CREEPER);assert_eq!(a.cursor_stack.unwrap().count,64);
+    a.mouse_ndc=mid(layout.inventory[2]);a.creative_click(false);a.close_ui();a.survival.inventory.set_selected(2);
+    assert_eq!(a.survival.inventory.held().unwrap().count,64);
+    a.toggle_mode();assert!(!a.survival.mode.is_creative());
+    let before=a.survival.use_counter;let count=a.mobs.len();
+    let id=0x0000_6800_0000_0001u64+((before+1)<<1);
+    let clicked=cell(24,219,30);
+    let mut rng=SchedulerRandom::for_chunk(a.base_seed^id,a.farm_clock,ChunkPos::from_world(clicked.x,clicked.z));
+    let (yaw,traits)=creeper_finalize::sample(None,&mut rng).ok_or("creeper source draw")?;
+    aim(&mut a,p(24.5,220.,32.5),p(24.5,219.99,30.5));
+    assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Block{clicked:c,..}) if c==clicked));
+    a.use_right(true);
+    assert_eq!(a.survival.use_counter,before+1);assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.mobs.len(),count+1);
+    let m=a.mobs.last().unwrap();
+    assert_eq!(m.id,id);assert_eq!(m.kind,MobKind::Creeper);assert_eq!(m.pos,p(24.5,220.,30.5));
+    assert_eq!(m.native_creeper_traits(),Some(traits));assert_eq!(m.yaw,(std::f32::consts::PI-yaw.to_radians()).rem_euclid(std::f32::consts::TAU));
+    assert_eq!(m.def().aggro_range,traits.follow_range()as f32);
+    assert!(m.creeper_egg_body()&&!m.egg_spawned()&&!m.farm_kept&&!creeper_native_archive::confirmed(m));
+    assert_eq!(m.native_census_persistence(),Persistence::Unknown);
+    // A same-type direct entity interaction never fabricates offspring.
+    aim(&mut a,p(24.5,220.,32.5),p(24.5,220.7,30.5));
+    assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Offspring{parent}) if parent==id));
+    a.use_right(true);assert_eq!(a.mobs.len(),count+1);assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+1);
+    #[cfg(feature="qa-spawn-egg-spawner-app")]
+    {
+        let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);let original=a.world.egg_spawner_clocks[&k];
+        aim(&mut a,p(32.5,222.,8.5),p(32.5,220.99,8.5));
+        assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Block{clicked,..}) if clicked==anchor));
+        a.use_right(true);assert_eq!(a.world.egg_spawner_clocks[&k],original);
+        assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+1);
+    }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    {
+        let machine=cell(24,220,8);let lever=cell(24,220,9);
+        // The earlier actual machine proof left the lever on. Power down,
+        // prepare a disposable one-item stack, and send a real new pulse.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));
+        for _ in 0..6{a.tick_scoped_redstone(0.05);}
+        let one=ItemStack::new(&a.items,spawn_egg::CREEPER,1);
+        a.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(one);
+        let n=a.mobs.len();let sequence=a.survival.use_counter;
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.dispensers.inventories[&machine].slots[0],Some(one));
+        assert_eq!(a.mobs.len(),n);assert_eq!(a.survival.use_counter,sequence);
+        println!("CREEPER_EGG_DISPENSER_REFUSED_OK real_powered_machine=1 stack_retained=1 no_body=1");
+    }
+    a.toggle_mode();assert!(a.survival.mode.is_creative());
+    aim(&mut a,p(26.5,220.,32.5),p(26.5,219.99,30.5));a.use_right(true);
+    assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+2);assert_eq!(a.mobs.len(),count+2);
+    assert!(a.mobs.last().is_some_and(|m|m.creeper_egg_body()));
+    let before_tick=a.mobs.iter().find(|m|m.id==id).unwrap().age;
+    // Real existing Mob update, not a pose-only preview. The direct-egg
+    // slice does not claim the complete native fuse/AI special-scene path.
+    assert!(a.update_world_if_playing(0.05));
+    assert!(a.mobs.iter().find(|m|m.id==id).unwrap().age>before_tick);
+    let rows=creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap();
+    assert_eq!(rows.iter().filter(|r|r.egg).count(),2);
+    assert!(!crate::farm_save::snapshot(&a.mobs,a.farm_clock).iter().any(|r|r.kind==MobKind::Creeper));
+    let sequence=a.survival.use_counter;assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap(),rows);
+    assert_eq!(a.mobs.iter().filter(|m|m.creeper_egg_body()).count(),2);
+    assert!(a.mobs.iter().filter(|m|m.creeper_egg_body()).all(|m|!creeper_native_archive::confirmed(m)&&m.native_census_persistence()==Persistence::Unknown));
+    assert!(!a.world.farm_records().iter().any(|r|r.kind==MobKind::Creeper));
+    assert_eq!(a.survival.use_counter,sequence);assert_eq!(a.survival.inventory.slots[2].unwrap().count,63);
+    println!("CREEPER_EGG_APP_OK real_ui=1 survival_ray_debit=1 creative_ray_no_debit=1 no_offspring=1 no_cage=1 live_tick=1 exact_NCR1_CGE1_cold=2 no_farm=1 no_natural=1");
+    Ok(a)
+}
+

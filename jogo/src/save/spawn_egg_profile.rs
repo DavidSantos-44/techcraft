@@ -105,6 +105,17 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if foreign||(items.is_empty()&&native.is_empty())||witness(&items,&native)?.as_slice()!=&bytes[start..f]{return Err(err())}
     game.versao=VERSION;Ok(game)
 }
+#[cfg(feature="qa-ocelot-egg-native")]
+pub(crate) fn ocelot_id(id:u64,counter:u64)->bool{
+    let Some(d)=id.checked_sub(0x0000_6800_0000_0001)else{return false};d>0&&d&1==0&&d/2<=counter&&d/2<(1u64<<45)
+}
+#[cfg(feature="qa-ocelot-egg-native")]
+pub(crate) fn ocelot_claims_valid(g:&SaveGame)->bool{
+    g.base_seed==SEED&&g.dimension==Dimension::Overworld&&g.world.seed==SEED
+        &&g.player.as_ref().is_some_and(|p|g.world.ocelot_records().iter().all(|r|ocelot_id(r.body.id,p.survival.use_counter)))
+        &&g.others.iter().all(|d|d.world.ocelot_records().is_empty())
+        &&{#[cfg(feature="qa-ocelot-breed-profile")] {!g.world.ocelot_lifecycles().iter().next().is_some()&&g.others.iter().all(|d|d.world.ocelot_lifecycles().is_empty())} #[cfg(not(feature="qa-ocelot-breed-profile"))] {true}}
+}
 #[cfg(test)]
 mod tests{
     use super::*;use crate::{spawn_egg,item::ItemRegistry,math::Vec3,mobs::{Mob,MobKind},drops::DroppedItem};

@@ -16,15 +16,21 @@ pub(crate) const SHEEP:ItemId=ItemId(FIRST+4);
 #[cfg(feature="qa-spawn-egg-polar-bear")] pub(crate) const POLAR_BEAR:ItemId=ItemId(FIRST+6);
 #[cfg(feature="qa-spawn-egg-goat-native")] pub(crate) const GOAT:ItemId=ItemId(FIRST+7);
 #[cfg(feature="qa-parrot-egg-native")] pub(crate) const PARROT:ItemId=ItemId(FIRST+8);
+#[cfg(feature="qa-ocelot-egg-native")] pub(crate) const OCELOT:ItemId=ItemId(FIRST+9);
+#[cfg(feature="qa-creeper-egg-direct")] pub(crate) const CREEPER:ItemId=ItemId(FIRST+10);
 // Subsequence of the exact Java 1.21.1 SPAWN_EGGS creative display order.
 // Only these actual native farm carriers are in this selected slice.
-pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize+cfg!(feature="qa-spawn-egg-polar-bear") as usize+cfg!(feature="qa-spawn-egg-goat-native") as usize+cfg!(feature="qa-parrot-egg-native") as usize]=[
+pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize+cfg!(feature="qa-spawn-egg-polar-bear") as usize+cfg!(feature="qa-spawn-egg-goat-native") as usize+cfg!(feature="qa-parrot-egg-native") as usize+cfg!(feature="qa-ocelot-egg-native") as usize+cfg!(feature="qa-creeper-egg-direct") as usize]=[
     Egg{item:CHICKEN,kind:MobKind::Chicken,name:"ovo gerador de galinha",key:"item.minecraft.chicken_spawn_egg",rgb:[10592673,16711680]},
     Egg{item:COW,kind:MobKind::Cow,name:"ovo gerador de vaca",key:"item.minecraft.cow_spawn_egg",rgb:[4470310,10592673]},
+    #[cfg(feature="qa-creeper-egg-direct")]
+    Egg{item:CREEPER,kind:MobKind::Creeper,name:"ovo gerador de creeper",key:"item.minecraft.creeper_spawn_egg",rgb:[10592673,894731]},
     #[cfg(feature="qa-spawn-egg-goat-native")]
     Egg{item:GOAT,kind:MobKind::Goat,name:"ovo gerador de cabra",key:"item.minecraft.goat_spawn_egg",rgb:[10851452,5589310]},
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     Egg{item:MOOSHROOM,kind:MobKind::MooshroomRed,name:"ovo gerador de coguvaca",key:"item.minecraft.mooshroom_spawn_egg",rgb:[10489616,12040119]},
+    #[cfg(feature="qa-ocelot-egg-native")]
+    Egg{item:OCELOT,kind:MobKind::Ocelot,name:"ovo gerador de jaguatirica",key:"item.minecraft.ocelot_spawn_egg",rgb:[15720061,5653556]},
     #[cfg(feature="qa-parrot-egg-native")]
     Egg{item:PARROT,kind:MobKind::Parrot,name:"ovo gerador de papagaio",key:"item.minecraft.parrot_spawn_egg",rgb:[894731,16711680]},
     Egg{item:PIG,kind:MobKind::Pig,name:"ovo gerador de porco",key:"item.minecraft.pig_spawn_egg",rgb:[15771042,14377823]},
@@ -56,6 +62,11 @@ fn spawn_egg_catalog_exact_source_subset_and_native_registry(){
     #[cfg(feature="qa-spawn-egg-polar-bear")] {let i=kinds.iter().position(|k|*k==MobKind::Rabbit).unwrap();kinds.insert(i,MobKind::PolarBear);}
     #[cfg(feature="qa-spawn-egg-goat-native")] kinds.insert(2,MobKind::Goat);
     #[cfg(feature="qa-parrot-egg-native")] {let i=kinds.iter().position(|k|*k==MobKind::Pig).unwrap();kinds.insert(i,MobKind::Parrot);}
+    #[cfg(feature="qa-ocelot-egg-native")] {let i=kinds.iter().position(|k|*k==MobKind::Parrot||*k==MobKind::Pig).unwrap();kinds.insert(i,MobKind::Ocelot);}
+    #[cfg(feature="qa-creeper-egg-direct")] {
+        kinds.insert(2,MobKind::Creeper);
+        let e=by_item(CREEPER).unwrap();assert_eq!(e.item,ItemId(5010));assert_eq!(e.rgb,[10592673,894731]);
+    }
     assert_eq!(EGGS.map(|e|e.kind).as_slice(),kinds.as_slice());
     let pig=by_item(PIG).unwrap();assert_eq!(pig.color(0),[240,165,162]);assert_eq!(pig.color(1),[219,99,95]);
     for e in EGGS{let d=reg.get(e.item).unwrap();assert_eq!(d.max_stack,64);assert!(d.places.is_none()&&d.food.is_none());

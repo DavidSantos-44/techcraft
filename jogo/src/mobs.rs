@@ -876,6 +876,7 @@ pub struct Mob {
     // archive restoration must not manufacture a persistence decision.
     #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:Option<MobKind>,
     #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:Option<crate::creeper_finalize::Traits>,
+    #[cfg(feature="qa-creeper-egg-direct")] creeper_egg_body:bool,
     #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:crate::creeper_fuse_native::Fuse,
     #[cfg(feature="qa-creeper-tick-app")] creeper_native_entity:Option<crate::creeper_entity_native::EntityTicks>,
     #[cfg(feature="qa-masmorra")] pub de_gerador:bool,
@@ -1069,6 +1070,7 @@ pub struct Mob {
 impl Mob {
     #[cfg(feature="qa-slime-census-native")]
     pub(crate) fn positive_ordinary_spawn(&mut self){
+        #[cfg(feature="qa-creeper-egg-direct")] if self.creeper_egg_body{return;}
         use MobKind::*;
         if matches!(self.kind,Zombie|Spider|Skeleton|Creeper|Enderman|Slime){
             self.ordinary_spawn_kind=Some(self.kind);
@@ -1113,6 +1115,7 @@ impl Mob {
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
             #[cfg(feature="qa-creeper-finalize-native")] creeper_native_traits:None,
+            #[cfg(feature="qa-creeper-egg-direct")] creeper_egg_body:false,
             #[cfg(feature="qa-creeper-ignite-archive")] creeper_native_fuse:Default::default(),
             #[cfg(feature="qa-creeper-tick-app")] creeper_native_entity:None,
             #[cfg(feature="qa-masmorra")]
@@ -1346,6 +1349,18 @@ impl Mob {
     pub(crate) fn set_native_creeper_traits(&mut self,traits:crate::creeper_finalize::Traits)->bool{
         if self.kind!=MobKind::Creeper||!traits.valid(){return false;}
         self.creeper_native_traits=Some(traits);true
+    }
+    /// Explicit direct egg origin; not a natural ordinary census receipt.
+    /// The body remains its real native Creeper and has a single NCR1
+    /// carrier under the signed CGE1 outer witness. Never a farm row.
+    #[cfg(feature="qa-creeper-egg-direct")]
+    pub(crate) fn creeper_egg_body(&self)->bool{self.creeper_egg_body}
+    #[cfg(feature="qa-creeper-egg-direct")]
+    pub(crate) fn mark_creeper_egg_body(&mut self)->bool{
+        if self.kind!=MobKind::Creeper||self.id==0||self.id&1==0||self.native_creeper_traits().is_none()
+            ||self.ordinary_spawn_kind.is_some()||self.farm_kept||self.eco_id.is_some()||self.egg_spawned||self.is_juvenile(){return false;}
+        #[cfg(feature="qa-masmorra")] if self.de_gerador{return false;}
+        self.creeper_egg_body=true;true
     }
     #[cfg(feature="qa-farm-source-dimensions")]
     pub(crate) fn select_source_farm_dimensions(&mut self)->bool{

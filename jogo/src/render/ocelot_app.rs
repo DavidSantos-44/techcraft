@@ -21,6 +21,7 @@ fn write_new(p:&Path,b:&[u8])->Result<(),String>{
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
 pub(super) fn visual_root_authenticated()->bool{
+    #[cfg(feature="qa-ocelot-egg-native")] if spawn_egg_app::visual_root_authenticated(){return true;}
     #[cfg(feature="qa-ocelot-breed-app")] if ocelot_breed_app::visual_root_authenticated(){return true;}
     #[cfg(feature="qa-ocelot-natural-app")] if ocelot_natural_app::visual_root_authenticated(){return true;}
     crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))
@@ -35,6 +36,7 @@ fn signed(path:&Path)->bool{
         &&!["skeleton-trap-cena.cfg","equine-cargo-cena.cfg","equine-breed-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg" ,"ocelot-breed-cena.cfg" ,"ocelot-natural-cena.cfg","donkey-natural-cena.cfg","equine-ride-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-ocelot-egg-native")] if spawn_egg_app::signed(path){return Ok(false);}
     #[cfg(feature="qa-ocelot-breed-app")]
     if ocelot_breed_app::claims_breed(path){return ocelot_breed_app::prepare_breed_open(path);}
     #[cfg(feature="qa-ocelot-natural-app")] if ocelot_natural_app::claims_natural(path){return ocelot_natural_app::prepare_natural_open(path);}
