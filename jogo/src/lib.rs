@@ -463,3 +463,6 @@ pub mod slime_population;
 
 #[cfg(feature="qa-ocelot-cross-admission")] pub(crate) mod ocelot_admission;
 #[cfg(feature="qa-ocelot-natural-core")] pub(crate) mod ocelot_natural;
+
+#[cfg(feature="qa-spawn-egg-catalog")]
+pub(crate) mod spawn_egg;

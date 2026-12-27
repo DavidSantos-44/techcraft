@@ -2145,6 +2145,8 @@ impl ItemRegistry {
         if crate::recovery_native::enabled(){for d in crate::recovery_native::item_defs(){assert!(defs.iter().all(|old|old.id!=d.id));defs.push(d);}}
         #[cfg(feature="qa-hay-native")]
         {assert!(defs.iter().all(|d|d.id!=crate::hay_native::ITEM));defs.push(crate::hay_native::item_def());}
+        #[cfg(feature="qa-spawn-egg-catalog")]
+        for e in crate::spawn_egg::EGGS{assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
         Self { defs }
     }
 

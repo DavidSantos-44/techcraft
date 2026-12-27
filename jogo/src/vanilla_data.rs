@@ -417,6 +417,11 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de galinha",&["item.minecraft.chicken_spawn_egg"]),
+    #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de vaca",&["item.minecraft.cow_spawn_egg"]),
+    #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de porco",&["item.minecraft.pig_spawn_egg"]),
+    #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de coelho",&["item.minecraft.rabbit_spawn_egg"]),
+    #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de ovelha",&["item.minecraft.sheep_spawn_egg"]),
     ("pocao persistente de regeneracao", &["item.minecraft.lingering_potion.effect.regeneration"]),
     ("pocao persistente de regeneracao longa", &["item.minecraft.lingering_potion.effect.regeneration"]),
     ("pocao persistente de regeneracao ii", &["item.minecraft.lingering_potion.effect.regeneration"]),

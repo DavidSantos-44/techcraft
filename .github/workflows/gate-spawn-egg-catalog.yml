@@ -1,0 +1,35 @@
+name: Source farm spawn egg catalog and local layered native art
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-catalog']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  catalog:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Selected exact source catalog, creative and local art paths
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-catalog spawn_egg -- --nocapture | tee "$RUNNER_TEMP/eggs.log"
+          grep -q SPAWN_EGG_CATALOG_OK "$RUNNER_TEMP/eggs.log"
+          grep -q SPAWN_EGG_LOCAL_ART_OK "$RUNNER_TEMP/eggs.log"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-catalog criativo_abas -- --nocapture

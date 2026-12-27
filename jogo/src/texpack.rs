@@ -4358,6 +4358,16 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
 
+    #[cfg(feature="qa-spawn-egg-catalog")]
+    let mut spawn_egg_local:HashMap<crate::item::ItemId,Image>=HashMap::new();
+    #[cfg(feature="qa-spawn-egg-catalog")]
+    if let (Ok(base),Ok(overlay))=(source.read_image(&texture_rel("item/spawn_egg")),source.read_image(&texture_rel("item/spawn_egg_overlay"))){
+        let base=base.first_frame();let overlay=overlay.first_frame().scaled_nearest(base.width,base.height);
+        for egg in crate::spawn_egg::EGGS{
+            let image=base.tinted(egg.color(0)).composite(&overlay.tinted(egg.color(1))).scaled_nearest(16,16);
+            item_icons.insert(egg.name,image.clone());spawn_egg_local.insert(egg.item,image);
+        }
+    }
     let mut inventory_cubes = HashMap::new();
     for spec in ITEM_ICON_SPECS {
         if spec.name=="bloco de redstone"&&!crate::block::qa_redstone_block_enabled(){continue;}
@@ -4476,6 +4486,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         if let Some(mut sprite)=lingering_local.get(&tile).and_then(|img|inventory_models::finish(img.scaled_nearest(16,16))){
             sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(name,sprite);
         }
+    }
+    #[cfg(feature="qa-spawn-egg-catalog")]
+    for egg in crate::spawn_egg::EGGS{
+        if let Some(mut sprite)=spawn_egg_local.get(&egg.item).and_then(|img|inventory_models::finish(img.clone())){
+            // Do not change the already approved packed atlas UVs.
+            sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(egg.name,sprite);
+        }
+        if let Some(image)=spawn_egg_local.get(&egg.item){drop_icons.push((egg.item,image.clone()));}
     }
     let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
     report.inventory_placement_icons = baked.placement.len();
@@ -6268,4 +6286,28 @@ fn skeleton_trap_visual_helmet_padding_exact_pixels(){
     let fallback=fallback_skeleton_helmet();assert!(fallback.rgba.chunks_exact(4).any(|v|v[3]==255));
     assert!(fallback.rgba[64*32*4..].iter().all(|&v|v==0));assert_eq!(fallback.rgba[(13*64+12)*4+3],0);
     println!("SKELETON_TRAP_HELMET_SHEET_OK exact_padding=1 fallback_alpha=1 wrong_geometry_refused=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-catalog"))]
+#[test]
+fn spawn_egg_local_art_two_tints_all_native_views_no_atlas_change(){
+    let tmp=std::env::temp_dir().join(format!("techcraft-spawn-egg-art-{}",std::process::id()));
+    let p=tmp.join(texture_rel("item/spawn_egg"));std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    // Original synthetic two-pixel fixtures: opaque white base, transparent
+    // left and opaque white right overlay. No external artwork.
+    std::fs::write(p,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,20,73,68,65,84,120,1,1,9,0,246,255,0,255,255,255,255,255,255,255,255,35,229,7,249,117,246,51,182,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    std::fs::write(tmp.join(texture_rel("item/spawn_egg_overlay")),[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,20,73,68,65,84,120,1,1,9,0,246,255,0,255,255,255,0,255,255,255,255,30,234,6,250,181,182,56,71,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();
+    let original=tex::generate_atlas();let mut terrain=original.clone();apply_pack_to_atlas(&pack,&mut terrain);
+    assert_eq!(terrain,original,"egg item sprites must preserve terrain atlas");
+    for egg in crate::spawn_egg::EGGS{
+        let [r,g,b]=egg.color(0);let primary=[r,g,b,255];let[r,g,b]=egg.color(1);let secondary=[r,g,b,255];
+        let image=pack.item_icon(egg.name).unwrap();assert_eq!(image.pixel(0,0),primary);assert_eq!(image.pixel(15,0),secondary);
+        let inv=pack.inventory_model_sprite(egg.name).unwrap();assert!(inv.rects.iter().any(|r|r.color==primary));assert!(inv.rects.iter().any(|r|r.color==secondary));
+        let creative=pack.creative_model_sprite(egg.name).unwrap();assert!(creative.rects.iter().any(|r|r.color==primary));assert!(creative.rects.iter().any(|r|r.color==secondary));
+        assert!(pack.menu_icon_atlas_uv(egg.name).is_none());
+        let drop=&pack.drop_icons.iter().find(|(i,_)|*i==egg.item).unwrap().1;assert_eq!(drop.pixel(0,0),primary);assert_eq!(drop.pixel(15,0),secondary);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("SPAWN_EGG_LOCAL_ART_OK five_items=1 source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1");
 }

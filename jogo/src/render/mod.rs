@@ -15858,6 +15858,9 @@ impl App {
                     accent: def.and_then(|d| d.places).map(|block| {
                         let c = self.world.registry.get(block).face_color(1);
                         [c[0], c[1], c[2], 1.0]
+                    }).or_else(||{
+                        #[cfg(feature="qa-spawn-egg-catalog")] {crate::spawn_egg::by_item(stack.item).map(|e|e.accent())}
+                        #[cfg(not(feature="qa-spawn-egg-catalog"))] {None}
                     }),
                     tile: def.map(|d| d.tile).unwrap_or(0),
                     count: stack.count,

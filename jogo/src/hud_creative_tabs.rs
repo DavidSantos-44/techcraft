@@ -16,13 +16,14 @@ pub enum CreativeTab {
     Combat,
     Food,
     Ingredients,
+    #[cfg(feature="qa-spawn-egg-catalog")] SpawnEggs,
     Personal,
 }
 
-pub const CREATIVE_TABS: [CreativeTab; 11] = [
+pub const CREATIVE_TABS: [CreativeTab; 11+cfg!(feature="qa-spawn-egg-catalog") as usize] = [
     CreativeTab::Building, CreativeTab::Colored, CreativeTab::Natural, CreativeTab::Functional,
     CreativeTab::Redstone, CreativeTab::Search, CreativeTab::Tools, CreativeTab::Combat,
-    CreativeTab::Food, CreativeTab::Ingredients, CreativeTab::Personal,
+    CreativeTab::Food, CreativeTab::Ingredients, #[cfg(feature="qa-spawn-egg-catalog")] CreativeTab::SpawnEggs, CreativeTab::Personal,
 ];
 
 impl CreativeTab {
@@ -31,7 +32,7 @@ impl CreativeTab {
             Self::Building => (0, 0), Self::Colored => (0, 1), Self::Natural => (0, 2),
             Self::Functional => (0, 3), Self::Redstone => (0, 4), Self::Search => (0, 6),
             Self::Tools => (1, 0), Self::Combat => (1, 1), Self::Food => (1, 2),
-            Self::Ingredients => (1, 3), Self::Personal => (1, 6),
+            Self::Ingredients => (1, 3), #[cfg(feature="qa-spawn-egg-catalog")] Self::SpawnEggs=>(1,4), Self::Personal => (1, 6),
         }
     }
 
@@ -42,6 +43,7 @@ impl CreativeTab {
             Self::Redstone => "Blocos de redstone", Self::Search => "Buscar itens",
             Self::Tools => "Ferramentas e utilidades", Self::Combat => "Combate",
             Self::Food => "Comidas e bebidas", Self::Ingredients => "Ingredientes",
+            #[cfg(feature="qa-spawn-egg-catalog")] Self::SpawnEggs=>"Ovos de geração",
             Self::Personal => "Inventário pessoal",
         }
     }
@@ -53,6 +55,7 @@ impl CreativeTab {
             Self::Redstone => ITEM_REDSTONE, Self::Search => ITEM_COMPASS,
             Self::Tools => ITEM_DIAMOND_PICKAXE, Self::Combat => ITEM_DIAMOND_SWORD,
             Self::Food => ITEM_GOLDEN_APPLE, Self::Ingredients => ITEM_IRON_INGOT,
+            #[cfg(feature="qa-spawn-egg-catalog")] Self::SpawnEggs=>crate::spawn_egg::PIG,
             Self::Personal => ITEM_CHEST,
         }
     }
@@ -76,6 +79,8 @@ pub fn creative_tab_hit(panel: Rect, point: (f32, f32)) -> Option<CreativeTab> {
 
 fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
     use CreativeTab::*;
+    #[cfg(feature="qa-spawn-egg-catalog")] if crate::spawn_egg::by_item(def.id).is_some(){return matches!(tab,SpawnEggs|Search)}
+    #[cfg(feature="qa-spawn-egg-catalog")] if tab==SpawnEggs{return false}
     let possible_keys = crate::vanilla_data::vanilla_keys_for(def.name).unwrap_or_default();
     let has = |f: fn(&str) -> bool| possible_keys.iter().any(|key|
         key.rsplit('.').next().is_some_and(f));
@@ -157,6 +162,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         Ingredients => !(building || colored || natural || function || redstone || utility || combat || food)
             || matches!(id, ITEM_REDSTONE | ITEM_NETHER_WART | ITEM_SPIDER_EYE),
         Search => true,
+        #[cfg(feature="qa-spawn-egg-catalog")] SpawnEggs=>false,
         Personal => false,
     }
 }

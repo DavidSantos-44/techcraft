@@ -161,6 +161,7 @@ qa-skeleton-trap-storm-app = ["qa-skeleton-trap-weather","qa-skeleton-trap-visua
 qa-skeleton-trap-player-bow = ["qa-skeleton-trap-items"]
 qa-skeleton-trap-player-helmet = ["qa-skeleton-trap-items"]
 qa-skeleton-trap-combined-app = ["qa-skeleton-trap-credit","qa-skeleton-trap-storm-app","qa-skeleton-trap-player-bow","qa-skeleton-trap-player-helmet"]
+qa-spawn-egg-catalog = []
 qa-equine-cargo-app = ["qa-equine-cargo-controls","qa-native-clock-new-world"]
 qa-equine-visual = ["qa-equine-cargo-app"]
 qa-equine-birth-native = ["qa-equine-cargo-fleet","qa-horse-birth-native"]
