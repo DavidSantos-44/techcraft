@@ -249,6 +249,8 @@ pub use armadillo_ui::armadillo_ordinary_interaction_process_proof;
 pub use armadillo_ui::armadillo_ordinary_shell_melee_process_proof;
 #[cfg(feature="qa-armadillo-ordinary-leash-proof")]
 pub use armadillo_ui::armadillo_ordinary_leash_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-undead-proof")]
+pub use armadillo_ui::armadillo_ordinary_undead_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -3070,7 +3072,16 @@ impl App{
         let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
             .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
         let player_threat=self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some();
-        #[cfg(feature="qa-armadillo-ordinary-leash")]
+        #[cfg(feature="qa-armadillo-ordinary-undead")]
+        {
+            let streamer=&self.streamer;
+            crate::armadillo::update_threats_with_ordinary_undead(&mut self.mobs,world,self.player.pos,player_threat,dt,extra,|m|{
+                if !ordinary_leash||m.eco_id.is_some(){return false;}
+                let p=m.pos.block_pos();
+                streamer.is_active(ChunkPos::from_world(p.x,p.z))
+            });
+        }
+        #[cfg(all(feature="qa-armadillo-ordinary-leash",not(feature="qa-armadillo-ordinary-undead")))]
         {
             let streamer=&self.streamer;
             crate::armadillo::update_threats_with_ordinary_leash(&mut self.mobs,world,self.player.pos,player_threat,dt,extra,|m|{
