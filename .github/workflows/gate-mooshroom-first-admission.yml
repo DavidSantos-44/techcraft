@@ -1,0 +1,42 @@
+name: First adult mooshroom body and actual creature admission receipt
+on:
+  push:
+    branches: ['dot/qa-mooshroom-first-admission']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-mooshroom-first-admission'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual first body, real resident site and shared category census
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mooshroom_natural -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mooshroom-first.log"
+          for marker in MOOSHROOM_CREATURE_GROUP_OK MOOSHROOM_NATURAL_SITE_OK MOOSHROOM_FIRST_ADULT_ADMISSION_OK; do grep -q "$marker" "$RUNNER_TEMP/mooshroom-first.log"; done
+          cargo test --locked --features "$FEATURES" --lib creature_group_actual_category_budget_and_receipt -- --nocapture | tee "$RUNNER_TEMP/mooshroom-group.log"
+          grep -q CREATURE_GROUP_CAP_OK "$RUNNER_TEMP/mooshroom-group.log"
+      - name: Feature-off normal compile, no ordinary spawning enrollment
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

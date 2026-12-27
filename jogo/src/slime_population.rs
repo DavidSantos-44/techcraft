@@ -61,6 +61,17 @@ impl Population{
 }
 pub struct Permit<'a>{budget:&'a mut Population,left:u8}
 impl Permit<'_>{
+    #[cfg(feature="qa-mooshroom-first-admission")]
+    pub(crate) fn try_mooshroom_first(&mut self,w:&World,mobs:&mut Vec<Mob>,extra:&[crate::math::Aabb],
+        group:&mut crate::mooshroom_natural_site::FirstAdult,at:crate::math::IVec3,sky:u8,id:u64,
+        origin:crate::armadillo_natural::SharedOrigin,active:impl Fn(ChunkPos)->bool,draw:&mut impl slime_spawn::NaturalDraws)->bool{
+        if self.left==0||self.budget.limit!=crate::armadillo_natural::CREATURE_LIMIT||group.committed()||
+            !self.budget.eligible.contains(ChunkPos::from_world(at.x,at.z)){return false;}
+        let Some(global)=self.budget.global.checked_add(1)else{return false;};let Some(local)=self.budget.local.checked_add(1)else{return false;};
+        let eligible=&self.budget.eligible;
+        let Some(body)=group.stage(w,mobs,extra,at,sky,id,origin,|p|eligible.contains(p)&&active(p),draw)else{return false;};
+        mobs.push(body);group.mark_committed();self.budget.global=global;self.budget.local=local;self.left-=1;true
+    }
     /// Commit actual resident geometry and mob insertion before advancing
     /// counts. A refused candidate spends no group receipt. The legacy cap
     /// is intentionally not rechecked per member; local group limits are

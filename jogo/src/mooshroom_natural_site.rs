@@ -2,7 +2,8 @@
 //! The source Mooshroom ground tag and raw light >8 were audited by
 //! 52047948081; 4ea21f58's source receipt verifies red default and adult
 //! dimensions. Full natural age/group finalization and Mushroom Fields
-//! biome projection remain separate: this module never inserts mobs.
+//! biome projection remain separate. First-admission proof is a separately
+//! selected, body-only candidate; not an ordinary-world scheduler.
 use crate::{armadillo_natural::SharedOrigin,block::{self,AIR},chunk::{ChunkPos,WORLD_HEIGHT},dimension::Dimension,math::{Aabb,IVec3,Vec3},
     mobs::{Mob,MobKind},mycelium_native as m,slime_biome_catalog::CreatureCatalog,slime_spawn::NaturalDraws,world::World};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -47,6 +48,34 @@ pub(crate) fn adult_site(w:&World,mobs:&[Mob],extra:&[Aabb],choice:GroupChoice,a
     if crate::physics::aabb_collides(w,bounds)||mobs.iter().any(|v|v.id==body.id||(v.health>0.&&bounds.intersects(v.aabb())))||extra.iter().any(|b|b.intersects(bounds)){return None;}
     Some(AdultSite{pos,bounds})
 }
+/// Body-only first adult admission token. The existing source receipt
+/// proves the red adult default and dimensions; the exact subsequent
+/// Ageable group chance and all ordinary biome projection/finalization
+/// remain unimplemented. Never use a missing or costed row as fallback.
+#[cfg(feature="qa-mooshroom-first-admission")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct FirstAdult{choice:GroupChoice,done:bool}
+#[cfg(feature="qa-mooshroom-first-admission")]
+impl FirstAdult{
+    pub(crate) fn selected(choice:GroupChoice)->Option<Self>{
+        (choice.selected==Selected::Mooshroom&&choice.attempts>0).then_some(Self{choice,done:false})
+    }
+    pub(crate) fn committed(self)->bool{self.done}
+    pub(crate) fn mark_committed(&mut self){self.done=true;}
+    pub(crate) fn stage(self,w:&World,mobs:&[Mob],extra:&[Aabb],at:IVec3,sky:u8,id:u64,
+        origin:SharedOrigin,active:impl Fn(ChunkPos)->bool,draw:&mut impl NaturalDraws)->Option<Mob>{
+        if self.done||id==0||id&1==0||id>u64::MAX>>1{return None;}
+        let site=adult_site(w,mobs,extra,self.choice,at,sky,id,origin,active)?;
+        let mut body=Mob::new(MobKind::MooshroomRed,site.pos,id);
+        if body.id!=id||body.is_juvenile()||!body.select_source_farm_dimensions()||body.aabb()!=site.bounds{return None;}
+        // Body orientation follows the already-audited EntityType spawn
+        // yaw coordinate contract; no subsequent passive group draws are
+        // invented. This is not a full passive finalization.
+        let yaw=draw.unit()?;if !yaw.is_finite()||!(0.0..1.0).contains(&yaw){return None;}
+        body.yaw=(std::f32::consts::PI-yaw*std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
+        Some(body)
+    }
+}
 #[cfg(test)]
 mod tests{
     use super::*;use crate::{chunk::{Chunk,ChunkPos},block::{DIRT,STONE,GRASS}};
@@ -69,6 +98,58 @@ mod tests{
         let mut r=Script::new([]);assert!(choose_group(&c,"plains",&mut r).is_none());assert!(r.seen.is_empty());
         let mut r=Script::new([(6,6)]);assert!(choose_group(&c,"mushroom_fields",&mut r).is_none());
         println!("MOOSHROOM_CREATURE_GROUP_OK fixture_weighted=1 duplicate_entry_distinct=1 group_draw_once=1 costed_no_reroll=1 unknown_biome_no_draw=1");
+    }
+
+    #[cfg(feature="qa-mooshroom-first-admission")]
+    #[test]
+    fn mooshroom_natural_first_body_actual_creature_census(){
+        use crate::{slime_population::{self as pop,Population,Persistence},streaming::{ChunkStreamer,StreamConfig},
+            parrot_natural,armadillo_natural::CREATURE_LIMIT};
+        struct Yaw{calls:u8}
+        impl NaturalDraws for Yaw{
+            fn unit(&mut self)->Option<f32>{self.calls+=1;Some(0.25)}
+            fn bounded(&mut self,_:u32)->Option<u32>{panic!("first body must not draw missing age/group initializer")}
+        }
+        let c=catalog();let mut r=Script::new([(6,0),(5,4)]);
+        let q=choose_group(&c,"mushroom_fields",&mut r).unwrap();assert_eq!(q.attempts(),8);
+        let mut first=FirstAdult::selected(q).unwrap();
+        let mut other=Script::new([(6,3),(1,0)]);assert!(FirstAdult::selected(choose_group(&c,"mushroom_fields",&mut other).unwrap()).is_none());
+        let cp=ChunkPos::new(-3,7);let(x,z)=cp.origin();let at=IVec3::new(x+8,220,z+8);
+        let under=at+IVec3::new(0,-1,0);let pos=Vec3::new(at.x as f32+0.5,220.,at.z as f32+0.5);
+        let player=pos+Vec3::new(35.,0.,0.);let origin=SharedOrigin{player,spawn:at+IVec3::new(0,0,35),origin:cp};
+        let mut w=World::new(73);let mut streamer=ChunkStreamer::new(StreamConfig{radius:5,unload_margin:1,load_budget:2});
+        streamer.prime(&mut w,ChunkPos::from_world(player.block_pos().x,player.block_pos().z),3);
+        assert!(streamer.is_active(cp));let chunks=w.chunk_count();
+        w.set_block_quiet(at,AIR);w.set_block_quiet(at+IVec3::new(0,1,0),AIR);w.set_block_quiet(under,m::DRY);w.relight_area(cp);
+        let eligible=pop::engine_eligible(&w,&streamer,player).unwrap();assert!(eligible.contains(cp));
+        let mut mobs=vec![];let horses=vec![];
+        let census=|v:&[Mob]|parrot_natural::actual_census(&w,&streamer,&eligible,v,&horses,|_|Persistence::Unknown).unwrap();
+        let before=census(&mobs);assert_eq!(before.upper.global,0);
+        let mut wrong=Population::new(eligible.clone(),70,0,0).unwrap();
+        let mut wrong_permit=wrong.begin(cp,1).unwrap();let mut yaw=Yaw{calls:0};
+        assert!(!wrong_permit.try_mooshroom_first(&w,&mut mobs,&[],&mut first,at,0,123,origin,|p|streamer.is_active(p),&mut yaw));
+        assert_eq!(yaw.calls,0);assert!(mobs.is_empty());assert!(!first.committed());
+        let mut pop=Population::new(eligible.clone(),CREATURE_LIMIT,before.upper.global,before.upper.local).unwrap();
+        let cap=pop.cap();assert!(cap>0);
+        let mut permit=pop.begin(cp,1).unwrap();let near=SharedOrigin{player:pos,..origin};
+        assert!(!permit.try_mooshroom_first(&w,&mut mobs,&[],&mut first,at,0,123,near,|p|streamer.is_active(p),&mut yaw));
+        assert!(!permit.try_mooshroom_first(&w,&mut mobs,&[],&mut first,at,0,122,origin,|p|streamer.is_active(p),&mut yaw));
+        assert!(!permit.try_mooshroom_first(&w,&mut mobs,&[Aabb::block(at)],&mut first,at,0,123,origin,|p|streamer.is_active(p),&mut yaw));
+        assert_eq!(yaw.calls,0);assert!(mobs.is_empty());assert!(!first.committed());
+        assert!(permit.try_mooshroom_first(&w,&mut mobs,&[],&mut first,at,0,123,origin,|p|streamer.is_active(p),&mut yaw));
+        assert_eq!(yaw.calls,1);assert!(first.committed());drop(permit);
+        assert_eq!(mobs.len(),1);let m=&mobs[0];assert_eq!((m.id,m.kind,m.pos),(123,MobKind::MooshroomRed,pos));
+        assert!(!m.is_juvenile()&&!m.egg_spawned()&&!m.farm_kept);
+        assert_eq!(m.yaw,std::f32::consts::FRAC_PI_2);
+        assert!((m.aabb().max.y-m.aabb().min.y-1.4).abs()<0.0001);
+        let after=census(&mobs);assert_eq!(after.upper.global,1);assert_eq!(after.upper.local,1);assert_eq!(after.unresolved,1);
+        assert_eq!(pop.counts(),(after.upper.global,after.upper.local));assert_eq!(w.chunk_count(),chunks);
+        // No subsequent body/reroll/guessed age even if a new permit
+        // is supplied by a caller with capacity.
+        let mut spare=Population::new(eligible.clone(),CREATURE_LIMIT,0,0).unwrap();let mut p=spare.begin(cp,1).unwrap();
+        assert!(!p.try_mooshroom_first(&w,&mut mobs,&[],&mut first,at,0,125,origin,|p|streamer.is_active(p),&mut yaw));assert_eq!(yaw.calls,1);
+        let closed=Population::new(eligible,CREATURE_LIMIT,cap,cap).unwrap();let mut closed=closed;assert!(closed.begin(cp,1).is_none());
+        println!("MOOSHROOM_FIRST_ADULT_ADMISSION_OK actual_native_body=1 actual_creature_upper=1 adult_source_geometry=1 source_yaw_draw=1 rejected_no_draw=3 wrong_category=1 one_group_member_only=1 exact_cap=1 no_load=1 biome_projection_not_claimed=1");
     }
     #[test]
     fn mooshroom_natural_site_actual_mycelium_light_and_body_clearance(){
