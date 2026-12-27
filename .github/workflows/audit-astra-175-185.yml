@@ -1,4 +1,4 @@
-name: Audit approved Astra 175-185 visual cohort
+name: Validate combined user-approved Astra visuals 175-185
 on:
   push:
     branches: ['dot/qa-visual-175-185-candidate']
@@ -6,25 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
-  identities:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Exact already-tracked source blob identities
-        run: python qa-trabalho/integracao/astra_visual_175_185.py
   mixed:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-      - name: Hydrate exact reviewed PR objects inside disposable checkout
-        run: python qa-trabalho/integracao/astra_visual_175_185.py --hydrate
+        with:
+          persist-credentials: false
+      - name: Exact integrated identities from approved PR heads
+        run: python qa-trabalho/integracao/astra_visual_175_185_verify.py
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux ordinary rendering dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
@@ -37,11 +37,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -y
-          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+          cargo test --locked --features main-consolidada --lib -- --list > "$RUNNER_TEMP/astra-rigs-list.txt"
           for rig in marcha malha pluma velo faisca lamento gel fenda basalto argento aurum; do
-            cargo test --locked --features main-consolidada --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1
+            name="render::${rig}::benchmark::${rig}_offscreen"
+            grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+            cargo test --locked --features main-consolidada --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            grep -Fq "1 passed; 0 failed" "$RUNNER_TEMP/astra-${rig}-gpu.log"
           done
+          echo 'ASTRA_11_GPU_OFFSCREEN_OK actual_software_GPU_only=1'
       - name: Combined executable smoke build
         working-directory: jogo
         run: cargo build --locked --features main-consolidada --bin jogo-voxel-david
+      - name: Windows actual first frame with all rigs and no installed external assets
+        if: runner.os == 'Windows'
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'astra-all-rigs-smoke'
+          New-Item -ItemType Directory $root -Force|Out-Null
+          Copy-Item 'target/debug/jogo-voxel-david.exe' (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),'off',[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process (Join-Path $root 'TechCraft.exe') -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try {
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Combined first frame failed'}
+            Write-Output 'ASTRA_11_WINDOWS_FIRST_FRAME_OK'
+          } finally { $proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null} }

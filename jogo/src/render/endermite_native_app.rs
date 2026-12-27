@@ -48,6 +48,7 @@ impl App{
         if p.parent().and_then(|d|d.file_name()).and_then(|d|d.to_str())!=Some(endermite::SLUG){return None;}
         let Some(root)=crate::launch_root::authenticated_endermite_root()else{return Some(Err("EMQ1 requires signed T capability".into()));};
         if !scoped(root,p){return Some(Err("EMQ1 root invalid".into()));}
+        #[cfg(not(feature="visual-endermite-astra"))]
         if self.gfx.is_some()&&!self.gfx.as_ref().is_some_and(|g|g.endermite_tile.is_some()){return Some(Err("EMQ1 precisa da folha local do endermite e espaço no atlas".into()));}
         Some(read(p).and_then(|raw|{let(g,m)=endermite::open(&raw)?;Ok((g,Session{root:root.into(),path:p.into(),sha:crate::updater::sha256_hex(&raw)},m))}))
     }
