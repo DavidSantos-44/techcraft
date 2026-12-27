@@ -22,6 +22,7 @@ fn supported_station(id:ItemId)->bool{
     #[cfg(feature="qa-spawn-egg-mooshroom")] if id==spawn_egg::MOOSHROOM{return false} // native mycelium placement not represented yet
     #[cfg(feature="qa-spawn-egg-polar-bear")] if id==spawn_egg::POLAR_BEAR{return false} // source habitat not yet represented
     #[cfg(feature="qa-spawn-egg-goat-native")] if id==spawn_egg::GOAT{return false} // selected habitat not verified
+    #[cfg(feature="qa-parrot-egg-native")] if id==spawn_egg::PARROT{return false}
     spawn_egg::by_item(id).is_some()
 }
 fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}

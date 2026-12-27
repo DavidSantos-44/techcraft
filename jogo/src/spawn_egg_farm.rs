@@ -77,6 +77,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     let _=bounded(draw,2)?;Ok(parent)
 }
 fn supported(egg:Egg)->bool{
+    #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{return true}
     #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return true}
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return true}
@@ -109,6 +110,12 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     cap:usize,draw:&mut impl NaturalDraws)->Result<Mob,Rejected>{
     let egg=spawn_egg::by_item(stack.item).ok_or(Rejected::NotEgg)?;
     if !supported(egg){return Err(Rejected::UnsupportedRabbit)}
+    // Adult direct spawn only: no unverified offspring or machine path.
+    #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{
+        if matches!(site,Site::Offspring{..}){return Err(Rejected::NoParent)}
+        #[cfg(feature="qa-spawn-egg-dispenser")] if matches!(site,Site::Dispenser{..}){return Err(Rejected::InvalidSite)}
+        if w.parrot_records().iter().any(|r|r.body.id==id){return Err(Rejected::Duplicate)}
+    }
     if !plain(stack){return Err(Rejected::Named)}
     #[cfg(feature="qa-item-components-live")] if !stack.components.is_empty(){return Err(Rejected::Named)}
     if mobs.len()>=cap{return Err(Rejected::Capacity)}
@@ -133,7 +140,9 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     let mut m=Mob::new(kind,Vec3::ZERO,id);
     if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
-    if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
+    #[cfg(feature="qa-parrot-egg-native")] let bird=m.kind==MobKind::Parrot;
+    #[cfg(not(feature="qa-parrot-egg-native"))] let bird=false;
+    if !bird&&!m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
     match site{
         Site::Block{clicked,face}=>{
             let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
@@ -157,6 +166,8 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
         },
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
+    #[cfg(feature="qa-parrot-egg-native")]
+    if bird{let mut b=Mob::new_selected_parrot(m.pos,id,|n|draw.bounded(n)).ok_or(Rejected::Random)?;b.yaw=m.yaw;return Ok(b);}
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
     #[cfg(feature="qa-spawn-egg-goat-native")]
     if m.kind==MobKind::Goat{
@@ -200,6 +211,7 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    #[cfg(feature="qa-parrot-egg-native")] if egg.item==spawn_egg::PARROT{return Attempt::Skipped}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
@@ -252,6 +264,29 @@ mod tests{
     impl NaturalDraws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
         fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[cfg(feature="qa-parrot-egg-native")]
+    #[test]fn parrot_egg_adult_native_variants_and_atomic_refusals(){
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let at=IVec3::new(8,220,8);w.set_block_quiet(at,block::GRASS);
+        let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::PARROT,5));let mut mobs=Vec::new();
+        let site=Site::Block{clicked:at,face:IVec3::new(0,1,0)};
+        for v in 0..5{
+            let id=0x0000_6800_0000_0001+2*(v as u64+1);
+            let mut d=Script::new(&[(5,v)],&[0.25]);let r=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut d).unwrap();
+            assert_eq!(r.kind,MobKind::Parrot);assert_eq!(r.pos,Vec3::new(8.5,221.,8.5));assert!(!r.baby);assert!(r.consumed);
+            assert_eq!(mobs.last().unwrap().parrot_variant as u32,v);assert!(!mobs.last().unwrap().farm_kept);assert!(d.ints.is_empty()&&d.floats.is_empty());
+        }
+        assert!(inv.held().is_none());inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::PARROT,1));
+        let before=inv.held();let id=mobs[0].id;
+        assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:id},0x0000_6800_0000_0015,0,256,&mut Script::new(&[],&[])),Err(Rejected::NoParent));
+        assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut Script::new(&[],&[])),Err(Rejected::Duplicate));
+        assert_eq!(inv.held(),before);assert_eq!(mobs.len(),5);
+        assert!(crate::parrot_archive::can_snapshot(w.dimension,&mobs));let rows=crate::parrot_archive::snapshot(&mobs);assert!(w.set_parrot_records(&rows));
+        let pos=Vec3::new(8.5,224.,8.5);let mut st=crate::survival::SurvivalState::new();st.inventory=inv;st.use_counter=5;
+        let player=crate::save::PlayerSave::new(pos,0.,0.,pos,st);
+        let raw=crate::save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());let g=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.parrot_records(),rows);assert_eq!(g.player.unwrap().survival.inventory.held(),before);
+        println!("PARROT_EGG_NATIVE_OK five_variants=1 exact_native_carrier=1 no_farm_duplicate=1 refused_atomic=1 cold_SEG1=1");
     }
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     #[test]fn spawn_egg_mooshroom_default_and_same_type_mutation_native_cold(){

@@ -3925,7 +3925,11 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-parrot-archive")] let parrot_outer=shoulder_outer||save_version_of(data)==Some(parrot_profile::VERSION);
     #[cfg(not(feature="qa-parrot-archive"))] let parrot_outer=false;
     #[cfg(feature="qa-parrot-archive")]
-    if !parrot_outer&&(!game.world.parrot_records().is_empty()||game.others.iter().any(|d|!d.world.parrot_records().is_empty())){return Err(SaveError::CorruptChunk);}
+    if !parrot_outer&&(!game.world.parrot_records().is_empty()||game.others.iter().any(|d|!d.world.parrot_records().is_empty())){
+        #[cfg(feature="qa-parrot-egg-native")] let egg_birds=egg_outer&&spawn_egg_profile::parrot_claims_valid(&game);
+        #[cfg(not(feature="qa-parrot-egg-native"))] let egg_birds=false;
+        if !egg_birds{return Err(SaveError::CorruptChunk);}
+    }
 
     #[cfg(feature="qa-goat-ram-memory-profile")]
     if std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.goat_ram_memories.is_empty())

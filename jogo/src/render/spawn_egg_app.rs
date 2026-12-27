@@ -33,6 +33,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     #[cfg(all(feature="qa-spawn-egg-spawner-profile",not(feature="qa-spawn-egg-spawner-app")))] if !g.world.egg_spawner_clocks.is_empty(){return Err("Gerador selecionado exige executável de gerador".into())}
     #[cfg(feature="qa-spawn-egg-spawner-app")] if !g.world.egg_spawner_clocks.is_empty(){let Some(clock)=g.world.native_clock else{return Err("Gerador sem relógio nativo".into())};if g.world.egg_spawner_clocks.values().any(|c|c.last_tick!=clock.simulated_ticks()){return Err("Gerador e relógio sem a mesma fronteira concluída".into())}}
+    #[cfg(feature="qa-parrot-egg-native")] if !crate::save::spawn_egg_profile::parrot_claims_valid(&g){return Err("Papagaio com identidade fora dos ovos nativos".into());}
     if g.base_seed!=SEED||g.world.seed!=SEED||g.dimension!=Dimension::Overworld||g.player.is_none(){
         return Err("Estado incompatível com a bancada dos ovos".into());
     }
@@ -125,6 +126,7 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-mooshroom")] {st.inventory.slots[6]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,5));}
     #[cfg(feature="qa-spawn-egg-polar-bear")] {st.inventory.slots[7]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,5));}
     #[cfg(feature="qa-spawn-egg-goat-native")] {st.inventory.slots[8]=Some(ItemStack::new(&reg,spawn_egg::GOAT,5));}
+    #[cfg(feature="qa-parrot-egg-native")] {st.inventory.slots[9]=Some(ItemStack::new(&reg,spawn_egg::PARROT,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -197,6 +199,20 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
     }
     #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
+    #[cfg(feature="qa-parrot-egg-native")] {
+        a.survival.inventory.slots.swap(5,9);a.survival.inventory.set_selected(5);
+        aim(&mut a,p(10.5,220.,32.5),p(10.5,219.99,30.5));let seq=a.survival.use_counter;
+        a.use_right(true);let bird=a.mobs.last().ok_or("papagaio ausente")?;
+        assert_eq!(bird.kind,MobKind::Parrot);assert!(!bird.is_juvenile());assert!(!bird.farm_kept);assert!(!bird.parrot_tamed);
+        assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
+        let id=bird.id;let pos=bird.pos;let variant=bird.parrot_variant;
+        aim(&mut a,p(10.5,220.,32.5),pos+Vec3::new(0.,0.45,0.));a.use_right(true);
+        assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+        let birds=crate::parrot_archive::snapshot(&a.mobs);assert_eq!(birds.len(),1);assert_eq!(birds[0].body.id,id);assert_eq!(birds[0].variant,variant);
+        assert_eq!(a.survival.inventory.held().unwrap().count,4);assert_eq!(a.survival.use_counter,seq+1);
+        println!("PARROT_EGG_APP_OK direct_adult=1 exact_variant=1 one_debit=1 offspring_refused=1 cold_native_identity=1");
+    }
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
