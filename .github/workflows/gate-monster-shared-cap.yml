@@ -1,0 +1,48 @@
+name: Ordinary surface shared MONSTER ceiling candidate
+on:
+  push:
+    branches: [dot/qa-monster-mix-shared-cap]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-monster-mix-shared-cap'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Real legacy admission, active census, fallback and special spawner
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib monster_shared -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/shared.log"
+          grep -q MONSTER_SHARED_CAP_OK "$RUNNER_TEMP/shared.log"
+          grep -q MONSTER_SHARED_SPECIAL_OK "$RUNNER_TEMP/shared.log"
+      - name: Actual mixed producers and source regression in resident open and covered fixtures
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib monster_mix_actual_producers_authored_ab -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mix.log"
+          grep -q MONSTER_MIX_PARTITION_AB_OK "$RUNNER_TEMP/mix.log"
+          grep -q MONSTER_SHARED_FREQUENCY_OK "$RUNNER_TEMP/mix.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native_actual_high_y_weighted_shared_cap -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib slime_census_app_actual_external_and_trial_carriers -- --nocapture --test-threads=1
