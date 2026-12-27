@@ -882,3 +882,13 @@ with zipfile.ZipFile(inner) as z:
     for name in ("bypasses_armor","bypasses_enchantments","bypasses_invulnerability","is_fire","is_projectile","is_explosion"):
         print("TRAP_HELMET_TAG_FACT",name,json.dumps([x for x in ("drown","in_wall","campfire","on_fire","in_fire","lava","arrow","mob_attack","explosion","player_explosion") if x in dmg_tag(name)]))
 print("TRAP_PLAYER_HELMET_SOURCE_OK no_media=1")
+
+# Burning duration is modified at the living override, not the base
+# Entity setter. Confirm exact integer conversion and current-fire max.
+for klass in (living, player, mob):
+    for n,a,o in methods.get(klass,[]):
+        if n not in ("igniteForTicks","igniteForSeconds","setRemainingFireTicks"):continue
+        rs=exact(klass,n,a,o);f=members(rs,klass)
+        print("TRAP_LIVING_IGNITION_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
+        print("TRAP_LIVING_IGNITION_NUMERIC",n,json.dumps([op for op,t in rs if op in ("dmul","fmul","d2i","f2i","i2d","i2f","if_icmple","if_icmpge")]))
+print("TRAP_LIVING_IGNITION_SOURCE_OK no_media=1")
