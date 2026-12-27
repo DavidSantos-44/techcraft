@@ -868,6 +868,7 @@ pub struct Mob {
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
+    #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:bool,
     #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:bool,
     #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
     // Positive admission witness only. A generic constructor or cold
@@ -1103,6 +1104,7 @@ impl Mob {
             #[cfg(feature="qa-skeleton-trap-damage")] trap_damage:None,
             #[cfg(feature="qa-skeleton-trap-credit")] trap_player_credit:0,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
+            #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:false,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
@@ -1340,6 +1342,13 @@ impl Mob {
         let selected=crate::creeper_game_damage::source_farm_dimensions(self.kind,self.is_juvenile()).is_some();
         self.source_farm_dimensions_selected=selected;selected
     }
+    #[cfg(feature="qa-spawn-egg-farm")]
+    pub(crate) fn mark_egg_spawned(&mut self)->bool{
+        if !matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep)||!self.select_source_farm_dimensions(){return false;}
+        self.egg_spawned=true;true
+    }
+    #[cfg(feature="qa-spawn-egg-farm")]
+    pub(crate) fn egg_spawned(&self)->bool{self.egg_spawned}
     #[cfg(feature="qa-farm-source-dimensions")]
     pub(crate) fn source_farm_dimensions_selected(&self)->bool{self.source_farm_dimensions_selected}
     pub fn def(&self) -> MobDef {

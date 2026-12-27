@@ -82,7 +82,7 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let mut m=Mob::new(egg.kind,Vec3::ZERO,id);
     if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
-    if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
+    if !m.mark_egg_spawned(){return Err(Rejected::InvalidSite)}
     match site{
         Site::Block{clicked,face}=>{
             let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};

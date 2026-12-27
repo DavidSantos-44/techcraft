@@ -58,6 +58,9 @@ pub struct FarmRecord {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarmExtra {
+    /// Explicit native source geometry retained through cold saves, not inferred from kind.
+    #[cfg(feature="qa-spawn-egg-farm")]
+    SpawnEgg,
     Goat { horns: u8, screaming: bool },
     Axolotl { variant: u8 },
     Allay {
@@ -186,6 +189,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             // extra: aceitar None perderia identidade/estado essencial.
             (MobKind::Fox | MobKind::Turtle, None) => !require_extra,
             (_, None) => true,
+            #[cfg(feature="qa-spawn-egg-farm")]
+            (MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
             (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
             (MobKind::Axolotl, Some(FarmExtra::Axolotl { variant })) => {
                 variant < crate::mobs_restantes::AXOLOTL_VARIANTS
@@ -239,6 +244,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         return Err(FarmCodecError::Duplicate);
     }
     let new_mobs=ordered.iter().any(|r|r.kind.is_new_farm_mob());
+    #[cfg(feature="qa-spawn-egg-farm")]
+    let new_mobs=new_mobs||ordered.iter().any(|r|r.extra==Some(FarmExtra::SpawnEgg));
     let mut out = Vec::with_capacity(6 + ordered.len() * if new_mobs{ROW_BYTES_NEW}else{ROW_BYTES});
     let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
     let mooshroom=ordered.iter().any(|r|r.kind.is_mooshroom());
@@ -286,6 +293,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         for (index, extra) in extras {
             out.extend_from_slice(&(index as u16).to_le_bytes());
             match extra {
+                #[cfg(feature="qa-spawn-egg-farm")]
+                FarmExtra::SpawnEgg=>out.push(8),
                 FarmExtra::Goat { horns, screaming } => {
                     out.push(1);
                     out.push(horns);
@@ -529,6 +538,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
                 Ok(bytes)
             }
             let extra = match tag {
+                #[cfg(feature="qa-spawn-egg-farm")]
+                8=>FarmExtra::SpawnEgg,
                 1 => {
                     let b = take(suffix, &mut pos, 2)?;
                     FarmExtra::Goat { horns: b[0], screaming: b[1] != 0 }
@@ -661,6 +672,8 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 wool_color: mob.wool_color(),
                 egg_seconds_left: mob.egg_remaining_secs(),
                 extra: match mob.kind {
+                    #[cfg(feature="qa-spawn-egg-farm")]
+                    MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
                     MobKind::Goat => Some(FarmExtra::Goat {
                         horns: mob.goat_horns(),
                         screaming: mob.goat_screaming(),
@@ -715,6 +728,8 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         mob.health = r.health;
         if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
         match r.extra {
+            #[cfg(feature="qa-spawn-egg-farm")]
+            Some(FarmExtra::SpawnEgg)=>{}, // applied after actual age restoration below
             Some(FarmExtra::Goat { horns, screaming }) => {
                 mob.restore_goat(horns, screaming)
             }
@@ -745,6 +760,8 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         } else {
             AnimalAge::Adult
         };
+        #[cfg(feature="qa-spawn-egg-farm")]
+        if r.extra==Some(FarmExtra::SpawnEgg){assert!(mob.mark_egg_spawned());}
         mobs.push(mob);
     }
 }
@@ -801,4 +818,25 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
         record.extra=Some(FarmExtra::Fox{variant,held:Some(bad),trusting});assert!(encode(&badrows).is_err());
     }
     println!("COMPACT_CARRIER_CODEC_OK invalid=10 allay_slots=20 fox_slots=10 canonical_roundtrip=1 bytes_exact=1 no_new_schema=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-farm"))]
+#[test]fn spawn_egg_farm_record_native_cold_geometry_and_save(){
+    use crate::{mobs::Mob,math::Vec3,world::World,breeding::AnimalAge};
+    let mut adult=Mob::new(MobKind::Cow,Vec3::new(5.5,150.,5.5),31);assert!(adult.mark_egg_spawned());adult.farm_kept=true;
+    let mut baby=Mob::new(MobKind::Sheep,Vec3::new(7.5,150.,5.5),33);baby.breeding=AnimalAge::Juvenile{until:24000};assert!(baby.mark_egg_spawned());baby.farm_kept=true;baby.restore_wool_color(DyeColor::Pink);
+    let mut ordinary=Mob::new(MobKind::Pig,Vec3::new(9.5,150.,5.5),35);ordinary.farm_kept=true;
+    let rows=snapshot(&[adult,baby,ordinary],0);assert_eq!(rows[0].extra,Some(FarmExtra::SpawnEgg));assert_eq!(rows[1].extra,Some(FarmExtra::SpawnEgg));assert_eq!(rows[2].extra,None);
+    let encoded=encode(&rows).unwrap();assert_eq!(decode(&encoded).unwrap(),(rows.clone(),encoded.len()));
+    let mut w=World::new(98765);w.set_farm_records(&rows).unwrap();
+    let raw=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());assert!(!raw.is_empty());
+    let cold=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(cold.world.farm_records(),rows);
+    let mut live=Vec::new();restore(&mut live,cold.world.farm_records(),5000);assert_eq!(snapshot(&live,5000),rows);
+    assert!(live[0].egg_spawned()&&live[1].egg_spawned()&&!live[2].egg_spawned());assert_eq!(live[0].aabb(),adult.aabb());assert_eq!(live[1].aabb(),baby.aabb());
+    if let Some(p)=std::env::var_os("TECHCRAFT_EGG_RECORD_WITNESS"){std::fs::write(p,raw).unwrap();}
+    println!("SPAWN_EGG_RECORD_OK actual_save=1 cold_geometry=2 legacy=1 baby_age=24000 wool=1");
+}
+#[cfg(all(test,not(feature="qa-spawn-egg-farm")))]
+#[test]fn spawn_egg_farm_record_old_reader_refuses(){
+    let Some(p)=std::env::var_os("TECHCRAFT_EGG_RECORD_WITNESS")else{return};let raw=std::fs::read(p).unwrap();assert!(crate::save::game_from_bytes(&raw).is_err());println!("SPAWN_EGG_RECORD_OLD_REFUSED");
 }
