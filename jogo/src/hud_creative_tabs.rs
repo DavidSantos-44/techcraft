@@ -79,7 +79,7 @@ pub fn creative_tab_hit(panel: Rect, point: (f32, f32)) -> Option<CreativeTab> {
 
 fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
     use CreativeTab::*;
-    #[cfg(feature="qa-spawn-egg-catalog")] if crate::spawn_egg::by_item(def.id).is_some(){return matches!(tab,SpawnEggs|Search)}
+    #[cfg(feature="qa-spawn-egg-catalog")] if crate::spawn_egg::catalog_by_item(def.id).is_some(){return matches!(tab,SpawnEggs|Search)}
     #[cfg(feature="qa-spawn-egg-catalog")] if tab==SpawnEggs{return false}
     let possible_keys = crate::vanilla_data::vanilla_keys_for(def.name).unwrap_or_default();
     let has = |f: fn(&str) -> bool| possible_keys.iter().any(|key|

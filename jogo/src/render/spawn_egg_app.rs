@@ -17,8 +17,11 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
     if b.is_empty(){return Err("arquivo vazio".into())}let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
     f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
 }
-pub(super) fn claims(path:&Path)->bool{path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::spawn_egg_header(path)}
+pub(super) fn claims(path:&Path)->bool{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return true;}
+    path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::spawn_egg_header(path)}
 pub(super) fn signed(path:&Path)->bool{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return equine_egg_app::signed(path);}
     let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};let slug=crate::shell::sanitize_world_name(NAME);
     marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),SCENE_SIGN)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
@@ -28,6 +31,7 @@ pub(super) fn signed(path:&Path)->bool{
 }
 pub(super) fn visual_root_authenticated()->bool{crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))}
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return equine_egg_app::prepare_open(path);}
     if !claims(path){return Ok(false)}
     if !signed(path){return Err("SEG1 fora da bancada descartável assinada".into())}
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
@@ -57,9 +61,17 @@ fn aim(a:&mut App,feet:Vec3,target:Vec3){
 pub(super) fn signed_room_item(id:crate::item::ItemId)->bool{
     #[cfg(feature="qa-mycelium-native")]
     if id==crate::mycelium_native::ITEM{return true}
-    spawn_egg::by_item(id).is_some()
+    spawn_egg::catalog_by_item(id).is_some()
 }
 impl App{
+    pub(super) fn qa_room_item_visible(&self,id:crate::item::ItemId)->bool{
+        #[cfg(feature="qa-skeleton-egg-app")] if id==spawn_egg::SKELETON_HORSE{return self.equine_egg_active()}
+        !signed_room_item(id)||self.spawn_egg_active()
+    }
+    pub(super) fn egg_tab_active(&self)->bool{
+        #[cfg(feature="qa-skeleton-egg-app")] if self.equine_egg_active(){return true;}
+        self.spawn_egg_active()
+    }
     pub(super) fn spawn_egg_active(&self)->bool{
         self.base_seed==SEED&&self.world.dimension==Dimension::Overworld&&self.spawn_egg_room.as_ref().is_some_and(|r|self.current_world.as_ref().is_some_and(|e|&e.save_path==r))
     }
@@ -68,6 +80,10 @@ impl App{
         #[cfg(feature="qa-spawn-egg-spawner-app")] self.egg_spawner_spin.clear();
         if self.creative_tab==crate::hud::CreativeTab::SpawnEggs{self.switch_creative_tab(crate::hud::CreativeTab::Building,false);}
         if !active{return Ok(())}
+        #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){
+            if !equine_egg_app::signed(path)||self.base_seed!=crate::save::equine_egg_profile::SEED||self.world.dimension!=Dimension::Overworld||!self.horses.equine_stage_active(){return Err("Bancada de ovo de equino inválida".into())}
+            self.spawn_egg_room=Some(path.to_path_buf());self.eco=None;self.eco_texto=None;self.slime_scheduler=None;return Ok(());
+        }
         if self.base_seed!=SEED||self.world.dimension!=Dimension::Overworld||!signed(path){return Err("Bancada dos ovos inválida".into())}
         if self.gfx.as_ref().is_some_and(|g|g.rabbit_egg_atlas_start.is_none()){
             crate::diag::warn("Ovos: folha selecionada sem margem; a mecânica e o corpo nativo continuam disponíveis.");
@@ -79,6 +95,7 @@ impl App{
     pub(super) fn spawn_egg_save_scope(&self)->bool{
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
         if owned{
+            #[cfg(feature="qa-skeleton-egg-app")] if self.equine_egg_active(){return self.current_world.as_ref().is_some_and(|e|equine_egg_app::signed(&e.save_path))}
             #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_valid()||self.world.egg_spawner_clocks.values().any(|c|self.native_clock.is_none_or(|n|c.last_tick!=n.simulated_ticks()))||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false}
             return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
         }
@@ -99,6 +116,7 @@ impl App{
         if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
     }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
+        #[cfg(feature="qa-skeleton-egg-app")] if self.held_stack().is_some_and(|s|s.item==spawn_egg::SKELETON_HORSE){if self.equine_egg_active(){self.use_equine_egg_crosshair();}return}
         if !self.spawn_egg_active(){return}
         let Ok(site)=spawn_egg_farm::ray_site(&self.world,&self.mobs,self.survival.mode,self.player.eye(),self.player.look_dir())else{return};
         #[cfg(feature="qa-spawn-egg-spawner-app")]

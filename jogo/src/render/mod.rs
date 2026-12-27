@@ -6646,7 +6646,7 @@ impl App {
     }
     fn use_right_body(&mut self, initial_click: bool,_created_repair:bool) {
         #[cfg(feature="qa-spawn-egg-app")]
-        if self.held_stack().is_some_and(|s|crate::spawn_egg::by_item(s.item).is_some()){
+        if self.held_stack().is_some_and(|s|crate::spawn_egg::catalog_by_item(s.item).is_some()){
             if initial_click{self.use_spawn_egg_crosshair();}return;
         }
         #[cfg(feature="qa-player-snowball-runtime")]
@@ -9720,13 +9720,13 @@ impl App {
         let query = if tab == crate::hud::CreativeTab::Search { &self.creative_search } else { "" };
         if let Some((stored_tab, stored_query, items)) = self.creative_results.as_ref() {
             #[cfg(feature="qa-spawn-egg-app")]
-            let allowed=self.spawn_egg_active()||!items.iter().any(|o|matches!(o,CreativeOffer::Item(id) if spawn_egg_app::signed_room_item(*id)));
+            let allowed=!items.iter().any(|o|matches!(o,CreativeOffer::Item(id) if !self.qa_room_item_visible(*id)));
             #[cfg(not(feature="qa-spawn-egg-app"))]let allowed=true;
             if allowed&&*stored_tab == tab && stored_query == query { return Arc::clone(items); }
         }
         let offered=crate::hud::creative_tab_offers(&self.items, tab, query, &nome_exibido);
         #[cfg(feature="qa-spawn-egg-app")]
-        let offered=if self.spawn_egg_active(){offered}else{offered.into_iter().filter(|o|!matches!(o,CreativeOffer::Item(id) if spawn_egg_app::signed_room_item(*id))).collect()};
+        let offered=offered.into_iter().filter(|o|!matches!(o,CreativeOffer::Item(id) if !self.qa_room_item_visible(*id))).collect::<Vec<_>>();
         let items: Arc<[CreativeOffer]> = offered.into();
         self.creative_results = Some((tab, query.to_owned(), Arc::clone(&items)));
         items
@@ -9734,7 +9734,7 @@ impl App {
 
     fn switch_creative_tab(&mut self, tab: crate::hud::CreativeTab, focus_search: bool) {
         use crate::hud::CreativeTab;
-        #[cfg(feature="qa-spawn-egg-app")] if tab==CreativeTab::SpawnEggs&&!self.spawn_egg_active(){return;}
+        #[cfg(feature="qa-spawn-egg-app")] if tab==CreativeTab::SpawnEggs&&!self.egg_tab_active(){return;}
         if self.creative_tab != tab {
             self.creative_page = 0;
             self.creative_search.clear();
@@ -9746,7 +9746,8 @@ impl App {
 
     fn creative_tab_icons(&self) -> [SlotView; crate::hud::CREATIVE_TABS.len()] {
         crate::hud::CREATIVE_TABS.map(|tab| {
-            #[cfg(feature="qa-spawn-egg-app")] if tab==crate::hud::CreativeTab::SpawnEggs&&!self.spawn_egg_active(){return SlotView::default();}
+            #[cfg(feature="qa-spawn-egg-app")] if tab==crate::hud::CreativeTab::SpawnEggs&&!self.egg_tab_active(){return SlotView::default();}
+            #[cfg(feature="qa-skeleton-egg-app")] if tab==crate::hud::CreativeTab::SpawnEggs&&self.equine_egg_active(){return self.slot_view(Some(ItemStack::new(&self.items,crate::spawn_egg::SKELETON_HORSE,1)));}
             self.slot_view(Some(ItemStack::new(&self.items, tab.icon(), 1)))
         })
     }
@@ -11995,6 +11996,10 @@ impl App {
         }
         #[cfg(feature="qa-spawn-egg-app")]
         if !self.spawn_egg_save_scope(){self.show_error("NÃO DEU PARA SALVAR","Ovos fora da bancada assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
+        #[cfg(feature="qa-skeleton-egg-app")] let _equine_egg_writer=if self.equine_egg_active(){
+            if new_city.is_some(){self.show_error("OVO DE EQUINO","Bancada não pode misturar dimensão ou cidade.".into(),ShellScreen::Paused);return false;}
+            let Some(guard)=crate::save::equine_egg_profile::begin_room_write()else{return false};Some(guard)
+        }else{None};
         #[cfg(feature="qa-skeleton-trap-app")]
         if !self.archive_skeleton_trap(){self.show_error("NÃO DEU PARA SALVAR","Armadilha fora da bancada assinada ou vínculo inválido; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-ocelot-app")]
@@ -12747,6 +12752,7 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(not(feature="qa-skeleton-egg-app"))] if path.parent().is_some_and(|p|p.join("equine-egg-cena.cfg").symlink_metadata().is_ok()){return Err("Ovo de equino exige executável QA".into());}
         #[cfg(not(feature="qa-spawn-egg-app"))] if path.parent().is_some_and(|p|p.join("spawn-egg-cena.cfg").symlink_metadata().is_ok()){return Err("Ovos de geração exigem executável QA".into());}
         #[cfg(all(feature="qa-spawn-egg-profile",not(feature="qa-spawn-egg-app")))] if save::spawn_egg_header(path){return Err("SEG1 fora da bancada assinada".into());}
         #[cfg(feature="qa-spawn-egg-app")] if spawn_egg_app::claims(path)&&!spawn_egg_app::signed(path){return Err("SEG1 fora da bancada assinada".into());}
@@ -15933,7 +15939,7 @@ impl App {
                         let c = self.world.registry.get(block).face_color(1);
                         [c[0], c[1], c[2], 1.0]
                     }).or_else(||{
-                        #[cfg(feature="qa-spawn-egg-catalog")] {crate::spawn_egg::by_item(stack.item).map(|e|e.accent())}
+                        #[cfg(feature="qa-spawn-egg-catalog")] {crate::spawn_egg::catalog_by_item(stack.item).map(|e|e.accent())}
                         #[cfg(not(feature="qa-spawn-egg-catalog"))] {None}
                     }),
                     tile: def.map(|d| d.tile).unwrap_or(0),
@@ -29393,6 +29399,8 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-skeleton-trap-visual")] mod skeleton_trap_visual;
 
 #[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
+#[cfg(feature="qa-skeleton-egg-app")] mod equine_egg_app;
+#[cfg(feature="qa-skeleton-egg-app")] pub use equine_egg_app::{prepare_equine_egg_stage,equine_egg_open_proof};
 #[cfg(feature="qa-mycelium-app")] mod mycelium_app;
 #[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};
 #[cfg(feature="qa-general78-candidate")] pub use spawn_egg_app::{prepare_station_focus_stage,station_focus_open_proof};

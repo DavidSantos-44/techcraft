@@ -15,32 +15,32 @@ fn selected(r:&FarmRecord)->bool{
     #[cfg(feature="qa-spawn-egg-goat-native")] if matches!(r.extra,Some(FarmExtra::GoatSource{..})){return true;}
     matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..}))
 }
-fn collect_dim(w:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,mobs:&[Mob],end:Option<&EndgameState>,out:&mut Vec<ItemStack>){
-    dimension_component_claims(w,slots,tech,None,out,egg,true);
-    for &(_,s) in &w.dispensers.orphaned{push_component_claim(out,Some(s),egg);}
-    for stand in w.armor_stands(){for &s in &stand.armor{push_component_claim(out,s,egg);}}
-    for row in w.wolf_records(){push_component_claim(out,row.armor,egg);}
+pub(super) fn collect_dim(w:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,mobs:&[Mob],end:Option<&EndgameState>,out:&mut Vec<ItemStack>,accept:fn(ItemStack)->bool){
+    dimension_component_claims(w,slots,tech,None,out,accept,true);
+    for &(_,s) in &w.dispensers.orphaned{push_component_claim(out,Some(s),accept);}
+    for stand in w.armor_stands(){for &s in &stand.armor{push_component_claim(out,s,accept);}}
+    for row in w.wolf_records(){push_component_claim(out,row.armor,accept);}
     for row in w.farm_records(){match row.extra{
-        Some(FarmExtra::Allay{given,carry})=>{push_component_claim(out,given,egg);push_component_claim(out,carry,egg);}
-        Some(FarmExtra::Fox{held,..})=>push_component_claim(out,held,egg),
+        Some(FarmExtra::Allay{given,carry})=>{push_component_claim(out,given,accept);push_component_claim(out,carry,accept);}
+        Some(FarmExtra::Fox{held,..})=>push_component_claim(out,held,accept),
         _=>{}
     }}
-    if let Some(farm)=&w.villager_farm{for inv in farm.inventories.values(){for &s in &inv.slots{push_component_claim(out,s,egg);}}}
-    for m in mobs{for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(out,s,egg);}}
-    if let Some(end)=end{for p in &end.projectiles{push_component_claim(out,p.arrow_pickup,egg);}}
+    if let Some(farm)=&w.villager_farm{for inv in farm.inventories.values(){for &s in &inv.slots{push_component_claim(out,s,accept);}}}
+    for m in mobs{for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(out,s,accept);}}
+    if let Some(end)=end{for p in &end.projectiles{push_component_claim(out,p.arrow_pickup,accept);}}
     #[cfg(feature="experimental-jukebox")]
-    for r in w.jukeboxes.occupied.values(){push_component_claim(out,Some(r.stack),egg);}
+    for r in w.jukeboxes.occupied.values(){push_component_claim(out,Some(r.stack),accept);}
     #[cfg(feature="qa-equine-cargo-profile")]
-    for r in w.equine_archive(){if let Some(cargo)=r.cargo.as_ref(){for &s in cargo.iter(){push_component_claim(out,s,egg);}}}
+    for r in w.equine_archive(){if let Some(cargo)=r.cargo.as_ref(){for &s in cargo.iter(){push_component_claim(out,s,accept);}}}
 }
 fn live_dim(w:&World,e:&SaveExtras<'_>,out:&mut Vec<ItemStack>){
-    collect_dim(w,&VanillaSavedSlots::from(e),e.tech,e.village.as_ref().map_or(&[],|v|v.mobs),e.endgame,out);
+    collect_dim(w,&VanillaSavedSlots::from(e),e.tech,e.village.as_ref().map_or(&[],|v|v.mobs),e.endgame,out,egg);
 }
 fn loaded_dim(w:&World,slots:VanillaSavedSlots<'_>,t:&TechState,mobs:&[Mob],end:&EndgameState,out:&mut Vec<ItemStack>){
-    collect_dim(w,&slots,Some(t),mobs,Some(end),out);
+    collect_dim(w,&slots,Some(t),mobs,Some(end),out,egg);
 }
 fn rows(w:&World)->Vec<FarmRecord>{w.farm_records().into_iter().filter(selected).collect()}
-fn stack_bytes(claims:&[ItemStack])->Result<Vec<u8>,SaveError>{
+pub(super) fn stack_bytes(claims:&[ItemStack])->Result<Vec<u8>,SaveError>{
     if claims.len()>MAX_STACKS{return Err(err())}
     let registry=ItemRegistry::new();
     let mut rows=Vec::with_capacity(claims.len());

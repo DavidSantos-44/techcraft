@@ -19,6 +19,7 @@ fn put(p:&Path,b:&[u8])->Result<(),String>{
 }
 #[cfg(feature="qa-equine-visual")]
 pub(super) fn visual_root_authenticated()->bool{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::visual_root_authenticated(){return true;}
     #[cfg(feature="qa-skeleton-trap-app")] if super::skeleton_trap_app::visual_root_authenticated(){return true;}
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::visual_root_authenticated(){return true;}
     #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::visual_root_authenticated(){return true;}
@@ -35,6 +36,7 @@ fn signed_cargo(path:&Path)->bool{
         &&!["skeleton-trap-cena.cfg","donkey-natural-cena.cfg","equine-ride-cena.cfg","equine-breed-cena.cfg","ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn signed(path:&Path)->bool{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return equine_egg_app::signed(path);}
     #[cfg(feature="qa-skeleton-trap-app")] if super::skeleton_trap_app::claims(path){return super::skeleton_trap_app::signed(path);}
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::signed(path){return true;}
     #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::signed(path){return true;}
@@ -42,6 +44,7 @@ pub(super) fn signed(path:&Path)->bool{
     signed_cargo(path)
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return equine_egg_app::prepare_open(path);}
     #[cfg(feature="qa-skeleton-trap-app")] if super::skeleton_trap_app::claims(path){return super::skeleton_trap_app::prepare_open(path);}
     #[cfg(feature="qa-equine-breed-app")] if super::equine_breed_app::claims(path){return super::equine_breed_app::prepare_open(path);}
     #[cfg(feature="qa-donkey-natural-app")] if super::donkey_natural_app::claims(path){return super::donkey_natural_app::prepare_open(path);}

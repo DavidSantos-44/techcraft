@@ -35,7 +35,7 @@ impl HorseFleet{
     /// Physical native body only, existing owner archives. The eventual
     /// signed App transaction must validate held egg and allocate an ID
     /// from a persisted egg counter before calling; no exposed item yet.
-    pub(super) fn admit_selected_skeleton_egg(&mut self,w:&World,clicked:IVec3,face:IVec3,id:HorseId,
+    pub(crate) fn admit_selected_skeleton_egg(&mut self,w:&World,clicked:IVec3,face:IVec3,id:HorseId,
         yaw_draw:impl FnOnce()->Option<f32>,jump_draw:impl FnMut()->f64)->Option<HorseRecord>{
         if id==0||self.rows.len()>=CAP||self.rows.iter().any(|r|r.id==id)
             ||self.equine_variants.contains_key(&id)||self.native_life.as_ref().is_some_and(|a|a.records.iter().any(|r|r.id==id))
@@ -60,7 +60,8 @@ impl HorseFleet{
 }
 #[test]
 fn skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1(){
-    let reg=ItemRegistry::new();assert!(reg.get(PROSPECTIVE_ITEM).is_none());assert_eq!(reg.ids().filter(|id|*id==PROSPECTIVE_ITEM).count(),0);
+    let reg=ItemRegistry::new();#[cfg(not(feature="qa-skeleton-egg-app"))] {assert!(reg.get(PROSPECTIVE_ITEM).is_none());assert_eq!(reg.ids().filter(|id|*id==PROSPECTIVE_ITEM).count(),0);}
+    #[cfg(feature="qa-skeleton-egg-app")] {assert_eq!(reg.ids().filter(|id|*id==PROSPECTIVE_ITEM).count(),1);assert_eq!(reg.get(PROSPECTIVE_ITEM).unwrap().name,"ovo gerador de cavalo-esqueleto");}
     let fact=crate::spawn_egg::source_catalog::SOURCE_EGGS.iter().find(|e|e.key==SOURCE_KEY).unwrap();assert_eq!(fact.tint,SOURCE_TINT);assert_eq!(fact.creative,Some(SOURCE_ORDER as u8));
     let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
     let at=IVec3::new(8,219,8);w.set_block_quiet(at,GRASS);let up=IVec3::new(0,1,0);
@@ -86,5 +87,5 @@ fn skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1(){
     assert_eq!(cold.world.horse_records(),original);assert_eq!(cold.world.equine_archive(),variants);
     let mut loaded=HorseFleet::new(98765);assert!(loaded.restore(cold.world.horse_records()));assert!(loaded.restore_native(cold.world.horse_life_archive().cloned()));assert!(loaded.restore_equine_archive(cold.world.equine_archive(),&reg));
     assert_eq!(loaded.records(),original);assert_eq!(loaded.native_archive(),before);assert_eq!(loaded.equine_archive(&reg).unwrap(),variants);
-    println!("SKELETON_EGG_CORE_OK native_body=1 source_attributes=1 adult=1 trap_unarmed=1 obstruction_refused=1 cold_EQC1=1 no_item_registration=1");
+    println!("SKELETON_EGG_CORE_OK native_body=1 source_attributes=1 adult=1 trap_unarmed=1 obstruction_refused=1 cold_EQC1=1 typed_registration={}",usize::from(cfg!(feature="qa-skeleton-egg-app")));
 }

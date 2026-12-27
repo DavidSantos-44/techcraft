@@ -2148,7 +2148,7 @@ impl ItemRegistry {
         #[cfg(feature="qa-mycelium-native")]
         {assert!(defs.iter().all(|d|d.id!=crate::mycelium_native::ITEM));defs.push(crate::mycelium_native::item_def());}
         #[cfg(feature="qa-spawn-egg-catalog")]
-        for e in crate::spawn_egg::EGGS{assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
+        for e in crate::spawn_egg::catalog(){assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
         Self { defs }
     }
 

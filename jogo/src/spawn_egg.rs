@@ -57,13 +57,43 @@ fn spawn_egg_catalog_exact_source_subset_and_native_registry(){
     for e in EGGS{let d=reg.get(e.item).unwrap();assert_eq!(d.max_stack,64);assert!(d.places.is_none()&&d.food.is_none());
         assert_eq!(by_item(e.item),Some(e));assert_eq!(crate::vanilla_data::vanilla_keys_for(e.name),Some(&[e.key][..]));
         assert_eq!(reg.ids().filter(|id|*id==e.item).count(),1);}
-    let expected=EGGS.map(|e|CreativeOffer::Item(e.item));
+    let expected:Vec<_>=catalog().map(|e|CreativeOffer::Item(e.item)).collect();
     assert_eq!(creative_tab_offers(&reg,CreativeTab::SpawnEggs,"",&str::trim),expected);
     assert_eq!(CreativeTab::SpawnEggs.icon(),PIG);assert_eq!(CreativeTab::SpawnEggs.position(),(1,4));
     for tab in [CreativeTab::Ingredients,CreativeTab::Food,CreativeTab::Combat,CreativeTab::Natural]{
         assert!(creative_tab_offers(&reg,tab,"",&str::trim).into_iter().all(|x|!expected.contains(&x)));}
+    #[cfg(feature="qa-skeleton-egg-app")] {
+        let horse=catalog_by_item(SKELETON_HORSE).unwrap();assert!(matches!(horse.carrier,Carrier::Equine(crate::equine_cargo::Species::Skeleton)));assert!(by_item(SKELETON_HORSE).is_none());assert_eq!(reg.ids().filter(|id|*id==SKELETON_HORSE).count(),1);assert!(reg.get(SKELETON_HORSE).is_some_and(|d|d.max_stack==64&&d.places.is_none()));
+    }
     let all=creative_tab_offers(&reg,CreativeTab::Search,"ovo gerador",&str::trim);assert_eq!(all,expected);
     println!("SPAWN_EGG_CATALOG_OK source_order={} distinct_ids={} stack64={} tab=1 search={}",EGGS.len(),EGGS.len(),EGGS.len(),EGGS.len());
 }
 
 #[path="spawn_egg_source_catalog.rs"] pub(crate) mod source_catalog;
+
+#[cfg(feature="qa-skeleton-egg-app")]
+pub(crate) const SKELETON_HORSE:ItemId=ItemId(FIRST+11);
+/// Presentation/registry type; existing Egg remains the Mob-only
+/// gameplay route for cages, farm transactions and dispensers.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Carrier{Mob(MobKind),#[cfg(feature="qa-skeleton-egg-app")] Equine(crate::equine_cargo::Species)}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct CatalogEgg{pub item:ItemId,pub name:&'static str,pub key:&'static str,pub rgb:[u32;2],pub carrier:Carrier}
+impl From<Egg> for CatalogEgg{fn from(e:Egg)->Self{Self{item:e.item,name:e.name,key:e.key,rgb:e.rgb,carrier:Carrier::Mob(e.kind)}}}
+#[cfg(feature="qa-skeleton-egg-app")]
+const HORSE_EGG:CatalogEgg=CatalogEgg{item:SKELETON_HORSE,name:"ovo gerador de cavalo-esqueleto",key:"item.minecraft.skeleton_horse_spawn_egg",rgb:[6842447,15066584],carrier:Carrier::Equine(crate::equine_cargo::Species::Skeleton)};
+impl CatalogEgg{
+    pub(crate) fn color(self,index:usize)->[u8;3]{let rgb=self.rgb[index];[(rgb>>16)as u8,(rgb>>8)as u8,rgb as u8]}
+    pub(crate) fn primary(self)->[f32;3]{self.color(0).map(|v|f32::from(v)/255.)}
+    pub(crate) fn accent(self)->[f32;4]{let [r,g,b]=self.color(1).map(|v|f32::from(v)/255.);[r,g,b,1.]}
+    pub(crate) fn definition(self)->ItemDef{ItemDef{id:self.item,name:self.name,max_stack:64,places:None,tool:None,armor:None,food:None,color:self.primary(),tile:crate::texture::TILE_WOOL}}
+}
+pub(crate) fn catalog()->impl Iterator<Item=CatalogEgg>{
+    let mob=EGGS.into_iter().map(CatalogEgg::from);
+    #[cfg(feature="qa-skeleton-egg-app")] let mob=mob.chain(std::iter::once(HORSE_EGG));
+    mob
+}
+pub(crate) fn catalog_by_item(id:ItemId)->Option<CatalogEgg>{
+    #[cfg(feature="qa-skeleton-egg-app")] if id==SKELETON_HORSE{return Some(HORSE_EGG)}
+    by_item(id).map(CatalogEgg::from)
+}

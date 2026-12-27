@@ -358,6 +358,7 @@ impl App{
                     #[cfg(feature="qa-spawn-egg-dispenser")]
                     let egg_used=crate::spawn_egg::by_item(one.item).map(|_|self.dispense_spawn_egg(p,slot,one));
                     #[cfg(not(feature="qa-spawn-egg-dispenser"))] let egg_used:Option<bool>=None;
+                    #[cfg(feature="qa-skeleton-egg-app")] let egg_used=if one.item==crate::spawn_egg::SKELETON_HORSE{Some(false)}else{egg_used};
                     if let Some(used)=egg_used{used}else if let Some(mut shot)=dispenser::projectile(one.item,p,state.facing,random){
                         if self.endgame.projectiles.len()>=64{
                             // Existing engine cap: leave the item in place

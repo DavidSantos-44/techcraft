@@ -140,6 +140,8 @@ qa-equine-cargo-core = []
 qa-equine-cargo-fleet = ["qa-equine-cargo-core","qa-horse-life-native"]
 qa-equine-cargo-profile = ["qa-equine-cargo-fleet"]
 qa-skeleton-egg-core = ["qa-equine-cargo-profile","qa-equine-native-riding","qa-spawn-egg-farm"]
+qa-skeleton-egg-app = ["qa-skeleton-egg-core","qa-equine-cargo-app","qa-equine-visual","qa-spawn-egg-app"]
+
 qa-equine-cargo-controls = ["qa-equine-cargo-profile","qa-horse-body-native"]
 qa-skeleton-trap-core = ["qa-equine-cargo-controls"]
 qa-skeleton-trap-links = ["qa-skeleton-trap-core"]
@@ -794,3 +796,7 @@ required-features = ["main-consolidada","qa-general76-stage"]
 [[example]]
 name = "qa_general77_stage"
 required-features = ["main-consolidada","qa-general77-stage"]
+
+[[example]]
+name = "qa_equine_egg_stage"
+required-features = ["qa-skeleton-egg-app"]
