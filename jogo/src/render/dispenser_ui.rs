@@ -355,7 +355,10 @@ impl App{
                 Kind::Dispenser=>{
                     // Verified bucket behavior uses existing fluid implementation.
                     // Do not consume a special item whose behavior is not yet implemented.
-                    if let Some(mut shot)=dispenser::projectile(one.item,p,state.facing,random){
+                    #[cfg(feature="qa-spawn-egg-dispenser")]
+                    let egg_used=crate::spawn_egg::by_item(one.item).map(|_|self.dispense_spawn_egg(p,slot,one));
+                    #[cfg(not(feature="qa-spawn-egg-dispenser"))] let egg_used:Option<bool>=None;
+                    if let Some(used)=egg_used{used}else if let Some(mut shot)=dispenser::projectile(one.item,p,state.facing,random){
                         if self.endgame.projectiles.len()>=64{
                             // Existing engine cap: leave the item in place
                             // rather than silently consume a lost projectile.

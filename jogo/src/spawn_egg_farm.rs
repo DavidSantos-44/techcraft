@@ -3,7 +3,7 @@
 //! source-biome variant; rendering is a separate local-sheet stage.
 use crate::{block::{self,BlockId},item::{Inventory,ItemStack},math::{Aabb,IVec3,Vec3},mobs::{Mob,MobKind},slime_spawn::NaturalDraws,survival::GameMode,world::World,spawn_egg::{self,Egg}};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Site{Block{clicked:IVec3,face:IVec3},LiquidSource(IVec3),Offspring{parent:u64}}
+pub(crate) enum Site{Block{clicked:IVec3,face:IVec3},LiquidSource(IVec3),Offspring{parent:u64},#[cfg(feature="qa-spawn-egg-dispenser")] Dispenser{target:IVec3,face:IVec3}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Rejected{NotEgg,UnsupportedRabbit,Named,Unknown,UnsupportedStation,InvalidSite,Blocked,NoParent,Capacity,Duplicate,Random,StackChanged}
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -89,9 +89,8 @@ fn plain(s:ItemStack)->bool{
 /// Actual body transaction. Body, source geometry and food/offspring state
 /// are prepared before the stack and vector change. Eggs never use the
 /// natural spawn cap/placement; the explicit engine capacity is a bound.
-pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:GameMode,site:Site,id:u64,now:u64,
-    cap:usize,draw:&mut impl NaturalDraws)->Result<Receipt,Rejected>{
-    let selected=inventory.selected;let stack=inventory.held().ok_or(Rejected::NotEgg)?;
+fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
+    cap:usize,draw:&mut impl NaturalDraws)->Result<Mob,Rejected>{
     let egg=spawn_egg::by_item(stack.item).ok_or(Rejected::NotEgg)?;
     if !supported(egg){return Err(Rejected::UnsupportedRabbit)}
     if !plain(stack){return Err(Rejected::Named)}
@@ -128,6 +127,15 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
             if crate::physics::aabb_collides(w,m.aabb()){return Err(Rejected::Blocked)}
             m.yaw=(unit(draw)?*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
         },
+        #[cfg(feature="qa-spawn-egg-dispenser")]
+        Site::Dispenser{target,face}=>{
+            if !face_valid(face)||!inside_world(w,target){return Err(Rejected::Unknown)}
+            // Source EntityType.spawn alignment only if face is not UP;
+            // second boolean false. Positive known-clear body only.
+            if face==IVec3::new(0,1,0){m.pos=Vec3::new(target.x as f32+0.5,target.y as f32,target.z as f32+0.5);if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}if crate::physics::aabb_collides(w,m.aabb()){return Err(Rejected::Blocked)}}
+            else{aligned(w,&mut m,target,false)?;}
+            m.yaw=(unit(draw)?*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
+        },
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
@@ -138,10 +146,28 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     }else if !m.mark_egg_spawned(){return Err(Rejected::InvalidSite)}
     // Existing native farm carrier is persisted. Single source spawn is
     // adult; only same-type interaction creates offspring.
-    m.farm_kept=true;
+    m.farm_kept=true;Ok(m)
+}
+pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:GameMode,site:Site,id:u64,now:u64,
+    cap:usize,draw:&mut impl NaturalDraws)->Result<Receipt,Rejected>{
+    #[cfg(feature="qa-spawn-egg-dispenser")] if matches!(site,Site::Dispenser{..}){return Err(Rejected::InvalidSite)}
+    let selected=inventory.selected;let stack=inventory.held().ok_or(Rejected::NotEgg)?;
+    let m=prepare_body(w,mobs,stack,site,id,now,cap,draw)?;
     if inventory.held()!=Some(stack){return Err(Rejected::StackChanged)}
     let consumed=!mode.is_creative();if consumed&&!inventory.consume_from(selected,1){return Err(Rejected::StackChanged)}
     let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
+}
+
+/// Native dispenser endpoint. Slot choice and one-item debit remain in the
+/// real scheduled redstone machine transaction; this endpoint only admits
+/// the body when the concrete source/facing/slot are still present.
+#[cfg(feature="qa-spawn-egg-dispenser")]
+pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:ItemStack,id:u64,now:u64,cap:usize,draw:&mut impl NaturalDraws)->Result<Receipt,Rejected>{
+    let s=crate::dispenser::state(w.get_block(p)).filter(|s|s.kind==crate::dispenser::Kind::Dispenser).ok_or(Rejected::InvalidSite)?;
+    if !w.is_resident(p)||one.count!=1||w.dispensers.inventories.get(&p).and_then(|i|i.one(slot))!=Some(one){return Err(Rejected::StackChanged)}
+    let face=crate::observer::offset(s.facing);let target=p+face;let m=prepare_body(w,mobs,one,Site::Dispenser{target,face},id,now,cap,draw)?;
+    if w.dispensers.inventories.get(&p).and_then(|i|i.one(slot))!=Some(one){return Err(Rejected::StackChanged)}
+    let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:false,consumed:false};mobs.push(m);Ok(receipt)
 }
 
 /// Resolve the actual crosshair route before any native transaction.
@@ -186,6 +212,18 @@ mod tests{
         let rows=crate::farm_save::snapshot(&mobs,0);let raw=crate::farm_save::encode(&rows).unwrap();let(cold,n)=crate::farm_save::decode(&raw).unwrap();assert_eq!(n,raw.len());assert_eq!(cold,rows);let mut restored=Vec::new();crate::farm_save::restore(&mut restored,&cold,5);
         assert_eq!(restored[0].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].aabb(),mobs[1].aabb());assert_eq!(Salt.local_key(),"salt");
         println!("SPAWN_EGG_RABBIT_VARIANT_OK source100=200 source_gold=1 parent_random=1 actual_native_adult_baby=2 cold_variant=2");
+    }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    #[test]fn spawn_egg_dispenser_actual_state_six_faces(){
+        use crate::dispenser::{self,Kind,State};let items=ItemRegistry::new();let mut w=World::new(44);
+        w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));let p=IVec3::new(8,220,8);let one=ItemStack::new(&items,spawn_egg::PIG,1);
+        for facing in 0..6{let block=dispenser::block(State{kind:Kind::Dispenser,facing,triggered:false});w.set_block_quiet(p,block);w.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(one);
+            let mut mobs=Vec::new();let rr=dispenser_body(&w,&mut mobs,p,0,one,11+u64::from(facing)*2,0,256,&mut Script::new(&[],&[0.25])).unwrap();
+            let q=p+crate::observer::offset(facing);assert_eq!(rr.pos,Vec3::new(q.x as f32+0.5,q.y as f32,q.z as f32+0.5));assert!(!rr.baby);
+            assert_eq!(w.dispensers.inventories.get(&p).unwrap().one(0),Some(one)); // owner is actual redstone caller
+            w.dispensers.inventories.get_mut(&p).unwrap().consume(0);assert!(w.dispensers.inventories.get(&p).unwrap().one(0).is_none());
+        }
+        println!("SPAWN_EGG_DISPENSER_BODY_OK six_native_faces=1 real_source_slot=1 owner_debit_once=1");
     }
     #[test]fn spawn_egg_farm_station_ids_not_coal_generator(){
         let w=World::new(3);assert!(station(&w,block::BLAZE_SPAWNER));assert!(station(&w,block::CAVE_SPIDER_SPAWNER));assert!(station(&w,crate::bastiao::MAGMA_CUBE_SPAWNER));

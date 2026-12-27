@@ -66,12 +66,20 @@ impl App{
             &&!self.survival.inventory.slots.iter().flatten().any(|s|spawn_egg::by_item(s.item).is_some())
             &&!self.survival.offhand().is_some_and(|s|spawn_egg::by_item(s.item).is_some())
     }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    pub(super) fn dispense_spawn_egg(&mut self,p:IVec3,slot:usize,one:ItemStack)->bool{
+        if !self.spawn_egg_active(){return false}
+        let Some(counter)=self.survival.use_counter.checked_add(1).filter(|&v|v<(1u64<<45))else{return false};
+        let id=0x0000_6800_0000_0001u64+(counter<<1);
+        let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(p.x,p.z));
+        if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
+    }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
         if !self.spawn_egg_active(){return}
         let Ok(site)=spawn_egg_farm::ray_site(&self.world,&self.mobs,self.survival.mode,self.player.eye(),self.player.look_dir())else{return};
         let Some(counter)=self.survival.use_counter.checked_add(1).filter(|&v|v<(1u64<<45))else{return};
         let id=0x0000_6800_0000_0001u64+(counter<<1);
-        let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return}};
+        let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return},#[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return};
         let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(at.x,at.z));
         if let Ok(receipt)=spawn_egg_farm::use_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,self.farm_clock,256,&mut draw){
             self.survival.use_counter=counter;if receipt.baby{self.farm_active=true;}
@@ -125,6 +133,19 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;let count=a.survival.use_counter;
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),before);assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.survival.use_counter,count);assert_eq!(a.mobs.iter().find(|m|m.kind==MobKind::Rabbit).unwrap().egg_rabbit_variant(),Some(rabbit));
+    #[cfg(feature="qa-spawn-egg-dispenser")] {
+        use crate::dispenser::{self,Kind,State};
+        let machine=cell(24,220,8);let lever=cell(24,220,9);
+        a.world.set_block_quiet(machine,dispenser::block(State{kind:Kind::Dispenser,facing:0,triggered:false}));a.world.set_block_quiet(lever,crate::block::LEVER_OFF);
+        a.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(ItemStack::new(&a.items,spawn_egg::PIG,2));
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.05);
+        let old=a.mobs.len();assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+        for _ in 0..5{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.mobs.len(),old+1);assert_eq!(a.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        for _ in 0..6{a.tick_scoped_redstone(0.05);}assert_eq!(a.mobs.len(),old+1);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;assert_eq!(a.mobs.len(),old+1);assert_eq!(a.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
+    }
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     // Native blank world is valid and cannot see or pick any egg in creative.
