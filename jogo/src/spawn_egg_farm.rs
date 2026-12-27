@@ -76,7 +76,20 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     // parent in the spawn-egg interaction; preserve that consumed draw.
     let _=bounded(draw,2)?;Ok(parent)
 }
-fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)}
+fn supported(egg:Egg)->bool{
+    #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
+    matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)
+}
+fn matches_source_type(egg:Egg,kind:MobKind)->bool{
+    #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return kind.is_mooshroom()}
+    egg.kind==kind
+}
+#[cfg(feature="qa-spawn-egg-mooshroom")]
+fn mooshroom_offspring(parent:MobKind,draw:&mut impl NaturalDraws)->Result<MobKind,Rejected>{
+    if !parent.is_mooshroom(){return Err(Rejected::NoParent)}
+    if bounded(draw,1024)?==0{return Ok(if parent==MobKind::MooshroomRed{MobKind::MooshroomBrown}else{MobKind::MooshroomRed})}
+    let _=bounded(draw,2)?;Ok(parent)
+}
 fn station(_w:&World,id:BlockId)->bool{
     if matches!(id,block::BLAZE_SPAWNER|block::CAVE_SPIDER_SPAWNER|crate::bastiao::MAGMA_CUBE_SPAWNER){return true}
     #[cfg(feature="qa-masmorra")] if id==crate::masmorra::GERADOR{return true}
@@ -98,7 +111,7 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     if mobs.len()>=cap{return Err(Rejected::Capacity)}
     if id==0||id&1==0||id>u64::MAX>>1||mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|m|m.id==id){return Err(Rejected::Duplicate)}
     let offspring=if let Site::Offspring{parent}=site{
-        let Some(p)=mobs.iter().find(|m|m.id==parent&&m.health>0.&&m.eco_id.is_none()&&m.kind==egg.kind)else{return Err(Rejected::NoParent)};
+        let Some(p)=mobs.iter().find(|m|m.id==parent&&m.health>0.&&m.eco_id.is_none()&&matches_source_type(egg,m.kind))else{return Err(Rejected::NoParent)};
         if !w.is_resident(p.pos.block_pos()){return Err(Rejected::Unknown)}Some(*p)
     }else{None};
     if let Site::Block{clicked,face}=site{
@@ -111,7 +124,10 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
         if !inside_world(w,at){return Err(Rejected::Unknown)}
         if !matches!(w.get_block(at),block::WATER|block::LAVA){return Err(Rejected::InvalidSite)}
     }
-    let mut m=Mob::new(egg.kind,Vec3::ZERO,id);
+    let kind=egg.kind;
+    #[cfg(feature="qa-spawn-egg-mooshroom")]
+    let kind=if egg.item==spawn_egg::MOOSHROOM{if let Some(parent)=offspring{mooshroom_offspring(parent.kind,draw)?}else{MobKind::MooshroomRed}}else{kind};
+    let mut m=Mob::new(kind,Vec3::ZERO,id);
     if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
     if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
@@ -193,6 +209,26 @@ mod tests{
     impl NaturalDraws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
         fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[cfg(feature="qa-spawn-egg-mooshroom")]
+    #[test]fn spawn_egg_mooshroom_default_and_same_type_mutation_native_cold(){
+        use crate::item::ItemRegistry;
+        assert_eq!(mooshroom_offspring(MobKind::MooshroomRed,&mut Script::new(&[(1024,0)],&[])),Ok(MobKind::MooshroomBrown));
+        assert_eq!(mooshroom_offspring(MobKind::MooshroomBrown,&mut Script::new(&[(1024,0)],&[])),Ok(MobKind::MooshroomRed));
+        assert_eq!(mooshroom_offspring(MobKind::MooshroomBrown,&mut Script::new(&[(1024,1023),(2,1)],&[])),Ok(MobKind::MooshroomBrown));
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let at=IVec3::new(8,220,8);w.set_block_quiet(at,block::GRASS);let reg=ItemRegistry::new();let mut inv=Inventory::new();
+        inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,3));let mut mobs=Vec::new();
+        let adult=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:at,face:IVec3::new(0,1,0)},41,0,256,&mut Script::new(&[],&[0.25])).unwrap();
+        assert_eq!(adult.kind,MobKind::MooshroomRed);assert!(!adult.baby);assert_eq!(inv.held().unwrap().count,2);
+        let baby=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:41},43,0,256,&mut Script::new(&[(1024,0)],&[])).unwrap();
+        assert_eq!(baby.kind,MobKind::MooshroomBrown);assert!(baby.baby);
+        let next=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:43},45,0,256,&mut Script::new(&[(1024,1023),(2,1)],&[])).unwrap();
+        assert_eq!(next.kind,MobKind::MooshroomBrown);assert!(next.baby);assert!(inv.held().is_none());
+        let rows=crate::farm_save::snapshot(&mobs,0);assert!(rows.iter().all(|v|v.extra==Some(crate::farm_save::FarmExtra::SpawnEgg)));
+        w.set_farm_records(&rows).unwrap();let bytes=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());let game=crate::save::game_from_bytes(&bytes).unwrap();assert_eq!(game.world.farm_records(),rows);
+        let mut loaded=Vec::new();crate::farm_save::restore(&mut loaded,&rows,0);assert_eq!(loaded.iter().map(|m|m.kind).collect::<Vec<_>>(),vec![MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::MooshroomBrown]);assert_eq!(loaded[1].aabb(),mobs[1].aabb());
+        println!("SPAWN_EGG_MOOSHROOM_OK native_red_default=1 mutation_1_1024=1 brown_same_entity=1 actual_baby=2 cold_variant_age_geometry=1");
     }
     #[test]fn spawn_egg_farm_rabbit_source_variant_and_cold_body(){
         use RabbitVariant::*;let mut counts=[0;6];

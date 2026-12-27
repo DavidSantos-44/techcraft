@@ -222,13 +222,15 @@ pub(crate) fn source_farm_dimensions(kind:crate::mobs::MobKind,juvenile:bool)->O
     use crate::mobs::MobKind;
     let (width,height,eye):(f32,f32,f32)=match kind{
         MobKind::Cow=>(0.9,1.4,1.3),
+        #[cfg(feature="qa-spawn-egg-mooshroom")]
+        MobKind::MooshroomRed|MobKind::MooshroomBrown=>(0.9,1.4,1.3),
         MobKind::Sheep=>(0.9,1.3,1.235),
         MobKind::Pig=>(0.9,0.9,0.9f32*0.85),
         MobKind::Chicken=>(0.4,0.7,0.644),
         MobKind::Rabbit=>(0.4,0.5,0.5f32*0.85),
         _=>return None,
     };
-    Some(if juvenile{(width*0.5,height*0.5,match kind{MobKind::Cow=>0.665,MobKind::Chicken=>0.2975,_=>eye*0.5})}
+    Some(if juvenile{(width*0.5,height*0.5,match kind{MobKind::Cow=>0.665,#[cfg(feature="qa-spawn-egg-mooshroom")] MobKind::MooshroomRed|MobKind::MooshroomBrown=>0.665,MobKind::Chicken=>0.2975,_=>eye*0.5})}
         else{(width,height,eye)})
 }
 

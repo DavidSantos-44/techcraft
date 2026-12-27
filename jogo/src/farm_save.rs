@@ -193,6 +193,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             (_, None) => true,
             #[cfg(feature="qa-spawn-egg-farm")]
             (MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
+            #[cfg(feature="qa-spawn-egg-mooshroom")]
+            (MobKind::MooshroomRed|MobKind::MooshroomBrown,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
             #[cfg(feature="qa-spawn-egg-farm")]
             (MobKind::Rabbit,Some(FarmExtra::SpawnEggRabbit{variant})) => variant<6 && r.id&1!=0 && r.id<=u64::MAX>>1,
             (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
@@ -687,6 +689,8 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 extra: match mob.kind {
                     #[cfg(feature="qa-spawn-egg-farm")]
                     MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
+                    #[cfg(feature="qa-spawn-egg-mooshroom")]
+                    MobKind::MooshroomRed|MobKind::MooshroomBrown if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
                     #[cfg(feature="qa-spawn-egg-farm")]
                     MobKind::Rabbit=>mob.egg_rabbit_variant().map(|v|FarmExtra::SpawnEggRabbit{variant:v as u8}),
                     MobKind::Goat => Some(FarmExtra::Goat {
