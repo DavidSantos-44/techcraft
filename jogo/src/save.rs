@@ -384,6 +384,7 @@ mod brasa;
 #[cfg(feature="qa-skeleton-trap-arrow-profile")] mod skeleton_arrow_profile;
 #[cfg(feature="qa-skeleton-trap-items")] pub(crate) mod skeleton_item_profile;
 #[cfg(feature="qa-skeleton-trap-player-bow")] mod player_gear_arrow_profile;
+#[cfg(feature="qa-skeleton-trap-embedded-arrow")] mod embedded_arrow_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
@@ -417,6 +418,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if version==skeleton_arrow_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-items")] if version==skeleton_item_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if version==player_gear_arrow_profile::VERSION{return true;}
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if version==embedded_arrow_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
     #[cfg(feature="qa-creeper-ignite-archive")] if version==creeper_ignite_profile::VERSION{return true;}
@@ -1376,6 +1378,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(all(feature="qa-skeleton-trap-arrows",not(feature="qa-skeleton-trap-arrow-profile")))] if std::iter::once(extras).chain(others.iter().map(|(_,e)|*e)).filter_map(|e|e.endgame).any(|s|s.projectiles.iter().any(|p|p.trap_arrow.is_some())){return Vec::new();}
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] let out=skeleton_arrow_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-skeleton-trap-player-bow")] let out=player_gear_arrow_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] let out=embedded_arrow_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3858,6 +3861,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){equine_outer=true;}
         #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(data)==Some(skeleton_item_profile::VERSION){equine_outer=true;}
         #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(data)==Some(player_gear_arrow_profile::VERSION){equine_outer=true;}
+        #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(data)==Some(embedded_arrow_profile::VERSION){equine_outer=true;}
         if !equine_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-skeleton-trap-profile")] {
@@ -3866,6 +3870,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){trap_outer=true;}
         #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(data)==Some(skeleton_item_profile::VERSION){trap_outer=true;}
         #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(data)==Some(player_gear_arrow_profile::VERSION){trap_outer=true;}
+        #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(data)==Some(embedded_arrow_profile::VERSION){trap_outer=true;}
         if !trap_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_trap_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-skeleton-trap-gear-profile")] {
@@ -3873,14 +3878,18 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){gear_outer=true;}
         #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(data)==Some(skeleton_item_profile::VERSION){gear_outer=true;}
         #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(data)==Some(player_gear_arrow_profile::VERSION){gear_outer=true;}
+        #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(data)==Some(embedded_arrow_profile::VERSION){gear_outer=true;}
         if !gear_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_gear_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] let arrow_outer=save_version_of(data)==Some(skeleton_arrow_profile::VERSION);
     #[cfg(feature="qa-skeleton-trap-items")] let arrow_outer=arrow_outer||save_version_of(data)==Some(skeleton_item_profile::VERSION);
     #[cfg(feature="qa-skeleton-trap-player-bow")] let arrow_outer=arrow_outer||save_version_of(data)==Some(player_gear_arrow_profile::VERSION);
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] let arrow_outer=arrow_outer||save_version_of(data)==Some(embedded_arrow_profile::VERSION);
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if !arrow_outer&&std::iter::once(&game.endgame).chain(game.others.iter().map(|d|&d.endgame)).any(|s|s.projectiles.iter().any(|p|p.trap_arrow.is_some())){return Err(SaveError::CorruptChunk);}
-    #[cfg(feature="qa-skeleton-trap-player-bow")] if !matches!(save_version_of(data),Some(player_gear_arrow_profile::VERSION|skeleton_item_profile::VERSION))
-        &&std::iter::once(&game.endgame).chain(game.others.iter().map(|d|&d.endgame)).any(|s|s.projectiles.iter().any(|p|p.player_gear_arrow.is_some())){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-skeleton-trap-player-bow")] let player_gear_outer=matches!(save_version_of(data),Some(player_gear_arrow_profile::VERSION|skeleton_item_profile::VERSION));
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] let player_gear_outer=player_gear_outer||save_version_of(data)==Some(embedded_arrow_profile::VERSION);
+    #[cfg(feature="qa-skeleton-trap-player-bow")] if !player_gear_outer&&std::iter::once(&game.endgame).chain(game.others.iter().map(|d|&d.endgame)).any(|s|s.projectiles.iter().any(|p|p.player_gear_arrow.is_some())){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if !matches!(save_version_of(data),Some(embedded_arrow_profile::VERSION|skeleton_item_profile::VERSION))&&std::iter::once(&game.endgame).chain(game.others.iter().map(|d|&d.endgame)).any(|s|s.projectiles.iter().any(|p|p.player_gear_ground.is_some())){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")]
     if !ocelot_outer&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-breed-profile")]
@@ -3993,6 +4002,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){return skeleton_arrow_profile::open(data);}
     #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(data)==Some(skeleton_item_profile::VERSION){return skeleton_item_profile::open(data);}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(data)==Some(player_gear_arrow_profile::VERSION){return player_gear_arrow_profile::open(data);}
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(data)==Some(embedded_arrow_profile::VERSION){return embedded_arrow_profile::open(data);}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(data)==Some(creeper_ignite_profile::VERSION){return creeper_ignite_profile::open(data);}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(data)==Some(creeper_native_profile::VERSION){return creeper_native_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
@@ -6368,6 +6378,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(bytes)==Some(skeleton_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(bytes)==Some(skeleton_item_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(bytes)==Some(player_gear_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(bytes)==Some(embedded_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(bytes)==Some(creeper_ignite_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9649,6 +9660,7 @@ pub(crate) fn skeleton_trap_header(path:&std::path::Path)->bool{
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if v==Some(skeleton_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-items")] if v==Some(skeleton_item_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if v==Some(player_gear_arrow_profile::VERSION){return true;}
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if v==Some(embedded_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if v==Some(skeleton_gear_profile::VERSION){return true;}
     v==Some(skeleton_trap_profile::VERSION)
 }
@@ -9659,4 +9671,12 @@ fn skeleton_trap_player_gear_arrow_old_reader_refuses_positive(){
     let Some(path)=std::env::var_os("TECHCRAFT_SPB_WITNESS")else{return;};
     let b=std::fs::read(path).unwrap();assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"SPB1")));
     assert!(game_from_bytes(&b).is_err());println!("SKELETON_TRAP_PLAYER_GEAR_FEATURE_OFF_OK");
+}
+
+#[cfg(all(test,feature="qa-skeleton-trap-player-bow",not(feature="qa-skeleton-trap-embedded-arrow")))]
+#[test]
+fn skeleton_trap_embedded_arrow_old_reader_refuses_positive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_PGE_WITNESS")else{return;};
+    let b=std::fs::read(path).unwrap();assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"PGE1")));
+    assert!(game_from_bytes(&b).is_err());println!("SKELETON_TRAP_EMBEDDED_ARROW_FEATURE_OFF_OK");
 }
