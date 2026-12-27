@@ -244,6 +244,8 @@ pub const MIXER: BlockId = BlockId(173);
 pub const SAW: BlockId = BlockId(174);
 pub const BELT: BlockId = BlockId(175); // 175..179 direção
 pub const HOPPER: BlockId = BlockId(179);
+#[cfg(feature="qa-lily-pad")]
+pub const LILY_PAD:BlockId=BlockId(3690);
 // Isolated oriented hopper IDs: free in the current main and QA trees.
 // Original 179 remains the exact down-facing legacy block.
 #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -1451,6 +1453,10 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(id).is_some(){return Vec::new();}
+    #[cfg(feature="qa-lily-pad")]
+    if id==LILY_PAD{return vec![(crate::lily_pad::MIN,crate::lily_pad::MAX)];}
     #[cfg(feature="qa-end-chorus-runtime")]
     if let Some(b)=crate::end_chorus_java_qa::state_id::boxes(id){return b;}
 
@@ -1470,6 +1476,8 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     }
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if let Some(s)=crate::stonecutter_station_qa::state(id) {return s.shape_boxes().to_vec();}
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some(s)=crate::stonecutter_native::state(id){return s.shape_boxes().to_vec();}
     #[cfg(feature="qa-camaras")]
     if let Some(bounds) = crate::camara_desafio::folha(id) { return vec![bounds]; }
     if let Some(s)=crate::cave_vine::State::from_id(id){return vec![s.bounds()];}
@@ -1998,6 +2006,8 @@ pub fn conductor_boxes(
 pub fn is_full_cube(id: BlockId) -> bool {
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::state(id).is_some(){return false;}
+    #[cfg(feature="qa-stonecutter-native")]
+    if crate::stonecutter_native::state(id).is_some(){return false;}
     const COMMON: usize = 1024;
     static TABLE: [bool; COMMON] = {
         let mut table = [false; COMMON];
@@ -2012,11 +2022,17 @@ pub fn is_full_cube(id: BlockId) -> bool {
 }
 
 const fn is_full_cube_reference(id: BlockId) -> bool {
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(id).is_some(){return false;}
+    #[cfg(feature="qa-lily-pad")]
+    if id.0==LILY_PAD.0{return false;}
     #[cfg(feature="qa-end-chorus-runtime")]
     if crate::end_chorus_java_qa::state_id::registered(id){return id.0>=3710+64;}
 
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if id.0>=4190&&id.0<=4193{return false;}
+    #[cfg(feature="qa-stonecutter-native")]
+    if id.0>=4194&&id.0<=4197{return false;}
     #[cfg(feature="qa-camaras")]
     if crate::camara_desafio::folha(id).is_some() { return false; }
     !matches!(
@@ -4219,6 +4235,24 @@ impl BlockRegistry {
             let base=r.defs[door_block(superior,aberta,0).0 as usize];
             r.defs[3630+superior as usize+2*aberta as usize]=BlockDef{name:"porta de ferro",tiles:[tex::TILE_PORTA_FERRO+superior as u16;3],hardness:5.,drop:None,..base};
         }}
+        #[cfg(feature="qa-vine-native")]
+        {
+            if r.defs.len()<3672{r.defs.resize(3672,reserved);}
+            for mask in 1..32u8{
+                let id=crate::vine_native::Vine::from_mask(mask).unwrap().block();
+                assert_eq!(r.defs[id.0 as usize],reserved,"reserved vine mask collision");
+                r.defs[id.0 as usize]=BlockDef{name:"trepadeira",solid:false,opaque:false,breakable:true,
+                    colors:[[0.32,0.64,0.22];3],alpha:1.,light_attenuation:1,tiles:[tex::TILE_VINE;3],hardness:0.2,drop:None,..reserved};
+            }
+        }
+        #[cfg(feature="qa-lily-pad")]
+        {
+            if r.defs.len()<=LILY_PAD.0 as usize{r.defs.resize(LILY_PAD.0 as usize+1,reserved);}
+            assert_eq!(r.defs[LILY_PAD.0 as usize],reserved,"reserved lily pad id collision");
+            r.defs[LILY_PAD.0 as usize]=BlockDef{name:"nenufar",solid:true,opaque:false,breakable:true,
+                colors:[[0.28,0.53,0.16];3],alpha:1.,light_attenuation:1,tiles:[tex::TILE_LILY_PAD;3],
+                hardness:0.,drop:Some((crate::item::ITEM_LILY_PAD,1,1)),..reserved};
+        }
         #[cfg(feature="qa-end-chorus-runtime")]
         {
             use crate::end_chorus_java_qa::state_id as c;
@@ -4244,6 +4278,8 @@ impl BlockRegistry {
             r.defs.resize(4190,reserved);
             r.defs.extend([def;4]);
         }
+        #[cfg(feature="qa-stonecutter-native")]
+        {assert_eq!(r.defs.len(),4194);r.defs.extend([crate::stonecutter_native::block_def();4]);}
         r
     }
 

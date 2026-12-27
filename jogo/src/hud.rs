@@ -3012,6 +3012,13 @@ fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, as
     push_slot_contents_style(verts, rect, view, aspect, false);
 }
 
+#[cfg(feature="qa-recovery-native-items")]
+fn push_native_recovery_icon(verts:&mut Vec<HudVertex>,rect:Rect,view:SlotView,pack:Option<&crate::texpack::TexturePack>)->bool{
+    use crate::recovery_native as n;
+    if !n::enabled(){return false;}
+    let sprite=match view.name{Some(n::COMPASS_NAME)=>n::hud_sprite(view.tile as u8,pack),Some(n::ECHO_NAME)=>n::echo_hud(pack),_=>return false};
+    push_baked_hud_sprite(verts,rect,sprite);true
+}
 fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool) {
     if view.color.is_none() {
         return;
@@ -3019,6 +3026,8 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
     let inset_x = (rect.2 - rect.0) * 0.11;
     let inset_y = (rect.3 - rect.1) * 0.11;
     let icon_rect = (rect.0 + inset_x, rect.1 + inset_y, rect.2 - inset_x, rect.3 - inset_y);
+    #[cfg(feature="qa-recovery-native-items")]
+    if push_native_recovery_icon(verts,icon_rect,view,crate::texpack::global()){push_slot_details(verts,rect,view,aspect);push_cooldown_overlay(verts,icon_rect,view);return;}
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     if view.name==Some(crate::chiseled_bookshelf_runtime::ITEM_NAME){
         if let Some(mesh)=crate::texpack::global().and_then(|p|p.inventory_model_sprite(crate::chiseled_bookshelf_runtime::ITEM_NAME)){push_baked_hud_sprite(verts,icon_rect,mesh);}
@@ -3572,6 +3581,8 @@ fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
 fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>,
 ) {
+    #[cfg(feature="qa-recovery-native-items")]
+    if push_native_recovery_icon(v,rect,view,pack){return;}
     if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
         push_baked_hud_sprite(v, rect, mesh);
     } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
@@ -4174,6 +4185,8 @@ pub(crate) fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::Te
 fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>)
 {
+    #[cfg(feature="qa-recovery-native-items")]
+    if push_native_recovery_icon(v,rect,view,pack){return;}
     if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
         push_baked_hud_sprite(v,rect,model);
     } else if push_menu_atlas_icon(v,rect,view.name,pack) {
@@ -7561,3 +7574,15 @@ mod chorus_overlay_geometry_tests{
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 #[path="hud/stonecutter_qa.rs"]
 pub(crate) mod stonecutter_qa;
+
+#[cfg(all(test,feature="qa-recovery-native-items"))]
+#[test]
+fn recovery_native_hud_fallback_dynamic(){
+    use crate::recovery_native as n;
+    let view=|frame|SlotView{color:Some([1.;4]),count:1,icon:IconKind::Compass,tile:frame,name:Some(n::COMPASS_NAME),..Default::default()};
+    let mut a=Vec::new();let mut b=Vec::new();
+    push_menu_item_visual(&mut a,(-0.1,-0.1,0.1,0.1),view(0),None);
+    push_menu_item_visual(&mut b,(-0.1,-0.1,0.1,0.1),view(8),None);
+    assert!(!a.is_empty()&&!b.is_empty());assert_ne!(bytemuck::cast_slice::<HudVertex,u8>(&a),bytemuck::cast_slice::<HudVertex,u8>(&b));
+    println!("RECOVERY_NATIVE_HUD_FALLBACK_OK frames=2 different=1");
+}

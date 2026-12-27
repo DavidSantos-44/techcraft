@@ -1,0 +1,50 @@
+name: Fresh native world clock in actual ordinary standalone process
+on:
+  push:
+    branches: ['dot/qa-native-clock-new-world']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world'
+jobs:
+  fresh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-clock-fresh-world
+          cache-on-failure: true
+      - name: Native clock, layered save and original atlas
+        run: |
+          cargo test --locked --features "$FEATURES" --lib native_world_clock -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture
+      - name: Real standalone creation with authored End and local-data fallback
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/clock-fresh.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_EJN1_OK "$RUNNER_TEMP/clock-fresh.log"
+          grep -q 'NATIVE_CLOCK_NEW_WORLD_FALLBACK_OK new_clock=1 first_tick=1 cold_reopen=1 incomplete_world=1 marked_room_refused=1 outside_refused=1' "$RUNNER_TEMP/clock-fresh.log"
+          grep -q 'END_NORMAL_WRONG_LOCAL_SOURCE_PROCESS_REFUSED save_unchanged=1' "$RUNNER_TEMP/clock-fresh.log"
+          grep -q END_NORMAL_STANDALONE_INTEGRATION_OK "$RUNNER_TEMP/clock-fresh.log"

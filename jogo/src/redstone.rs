@@ -108,6 +108,8 @@ struct ComparatorInventories<'a> {
     shulker: Option<BoxComparator<'a>>,
     #[cfg(feature="qa-common-hopper-runtime")]
     common_hoppers:Option<(&'a crate::kinetic::KineticState,&'a dyn Fn(ChunkPos)->bool)>,
+    #[cfg(feature="qa-common-hopper-brewing")]
+    brewing:Option<&'a HashMap<IVec3,crate::alchemy::BrewingStandState>>,
 }
 type ComparatorContext<'a> = Option<ComparatorInventories<'a>>;
 #[inline]
@@ -193,6 +195,15 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
             let weight=slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
             Some(crate::item::inventory_analog_signal(weight,5))
         }).unwrap_or(0)
+    } else if cfg!(feature="qa-common-hopper-brewing")&&id==crate::block::BREWING_STAND {
+        #[cfg(feature="qa-common-hopper-brewing")]
+        {ctx.and_then(|c|c.brewing?.get(&rear).map(|b|{
+            let weight=b.bottles.iter().copied().flatten().chain(b.ingredient).chain(b.fuel)
+                .map(|s|crate::item::analog_stack_weight(s,c.items)).sum();
+            crate::item::inventory_analog_signal(weight,5)
+        })).unwrap_or(0)}
+        #[cfg(not(feature="qa-common-hopper-brewing"))]
+        {0}
     } else if crate::furnace::FurnaceKind::from_block(id).is_some() {
         ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
     } else if crate::block::is_chest(id)||crate::barrel::is_barrel(id) {
@@ -855,14 +866,22 @@ impl Redstone {
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
         items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
     ) -> bool {
-        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None});
+        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None,#[cfg(feature="qa-common-hopper-brewing")] brewing:None});
         self.cycle_comparator_context(world,pos,context)
     }
     #[cfg(feature="qa-common-hopper-runtime")]
     pub(crate) fn cycle_comparator_with_common_hoppers(&mut self,world:&mut World,pos:IVec3,
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
         shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool)->bool{
-        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active))});
+        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active)),#[cfg(feature="qa-common-hopper-brewing")] brewing:None});
+        self.cycle_comparator_context(world,pos,context)
+    }
+    #[cfg(feature="qa-common-hopper-brewing")]
+    pub(crate) fn cycle_comparator_with_common_brewing(&mut self,world:&mut World,pos:IVec3,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
+        shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool,
+        brewing:&HashMap<IVec3,crate::alchemy::BrewingStandState>)->bool{
+        let context=Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active)),brewing:Some(brewing)});
         self.cycle_comparator_context(world,pos,context)
     }
     fn cycle_comparator_context(&mut self,world:&mut World,pos:IVec3,context:ComparatorContext<'_>)->bool{
@@ -999,7 +1018,7 @@ impl Redstone {
     pub fn tick_for_furnaces(&mut self,world:&mut World,dt:f32,
         furnaces:&HashMap<IVec3,FurnaceState>,items:&ItemRegistry)->Vec<IVec3>
     {
-        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items, shulker:None, #[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None }))
+        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items, shulker:None, #[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None,#[cfg(feature="qa-common-hopper-brewing")] brewing:None }))
     }
     pub fn tick_for_containers(&mut self, world: &mut World, dt: f32,
         furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
@@ -1012,14 +1031,21 @@ impl Redstone {
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
         items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
     ) -> Vec<IVec3> {
-        self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None}))
+        self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker,#[cfg(feature="qa-common-hopper-runtime")] common_hoppers:None,#[cfg(feature="qa-common-hopper-brewing")] brewing:None}))
     }
     #[cfg(feature="qa-common-hopper-runtime")]
     pub(crate) fn tick_with_common_hoppers(&mut self,world:&mut World,dt:f32,
         furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
         shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool,
     )->Vec<IVec3>{
-        self.tick_inner(world,dt,Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active))}))
+        self.tick_inner(world,dt,Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active)),#[cfg(feature="qa-common-hopper-brewing")] brewing:None}))
+    }
+    #[cfg(feature="qa-common-hopper-brewing")]
+    pub(crate) fn tick_with_common_brewing(&mut self,world:&mut World,dt:f32,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,items:&ItemRegistry,
+        shulker:Option<BoxComparator<'_>>,kinetic:&crate::kinetic::KineticState,active:&dyn Fn(ChunkPos)->bool,
+        brewing:&HashMap<IVec3,crate::alchemy::BrewingStandState>)->Vec<IVec3>{
+        self.tick_inner(world,dt,Some(ComparatorInventories{furnaces,chests:Some(chests),items,shulker,common_hoppers:Some((kinetic,active)),brewing:Some(brewing)}))
     }
     fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>,budget:usize)->usize{
         use crate::observer as o;

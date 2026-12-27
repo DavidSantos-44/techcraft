@@ -1482,6 +1482,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_LOG_SIDE, "block/oak_log"),
     t!(tex::TILE_LOG_TOP, "block/oak_log_top"),
     tt!(tex::TILE_LEAVES, "block/oak_leaves", TINT_FOLIAGE),
+    #[cfg(feature="qa-vine-native")]
+    tt!(tex::TILE_VINE,"block/vine",TINT_FOLIAGE),
     t!(tex::TILE_PLANKS, "block/oak_planks"),
     t!(tex::TILE_GLASS, "block/glass"),
     t!(tex::TILE_BEDROCK, "block/bedrock"),
@@ -1934,6 +1936,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 
     #[cfg(feature="qa-composter-common-mesh")]
     (tex::TILE_COMPOSTER_READY,"block/composter_ready"),
+    #[cfg(feature="qa-lily-pad")]
+    (tex::TILE_LILY_PAD,"block/lily_pad"),
     #[cfg(feature="qa-local-log-ends")]
     (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
     #[cfg(feature="qa-local-log-ends")]
@@ -2366,6 +2370,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
 pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some((id,_))=crate::stonecutter_native::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -2852,6 +2858,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bigorna", "block/anvil"),
     ib!("obsidiana", "block/obsidian", "block/obsidian"),
     i!("cana-de-acucar", "block/sugar_cane"),
+    #[cfg(feature="qa-vine-native")]
+    ItemIconSpec{name:"trepadeira",paths:&["item/vine","block/vine"],tint:Some(TINT_FOLIAGE),overlay:None,crop:None,iso_top:None,iso_height:1.0},
+    #[cfg(feature="qa-lily-pad")]
+    ItemIconSpec{name:"nenufar",paths:&["item/lily_pad","block/lily_pad"],tint:None,overlay:None,crop:None,iso_top:None,iso_height:1.0},
     ib!("bloco de ferro", "block/iron_block", "block/iron_block"),
     ib!("bloco de ouro", "block/gold_block", "block/gold_block"),
     ib!("bloco de diamante", "block/diamond_block", "block/diamond_block"),
@@ -3265,6 +3275,8 @@ pub struct TexturePack {
     compass_hud: Vec<HudSpriteMesh>,
     #[cfg(feature="qa-recovery-compass-runtime")]
     recovery_hud:Vec<HudSpriteMesh>,
+    #[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec<HudSpriteMesh>,
+    #[cfg(feature="qa-recovery-native-items")] native_echo_hud:Option<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
     pub paintings: crate::painting::Catalog,
@@ -3309,6 +3321,10 @@ impl TexturePack {
     }
     #[cfg(feature="qa-recovery-compass-runtime")]
     pub fn recovery_compass_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.recovery_hud.get(usize::from(frame))}
+    #[cfg(feature="qa-recovery-native-items")]
+    pub fn native_recovery_sprite(&self,frame:u8)->Option<&HudSpriteMesh>{self.native_recovery_hud.get(usize::from(frame))}
+    #[cfg(feature="qa-recovery-native-items")]
+    pub fn native_echo_sprite(&self)->Option<&HudSpriteMesh>{self.native_echo_hud.as_ref()}
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
     }
@@ -4114,6 +4130,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
         }
     }
+    #[cfg(feature="qa-stonecutter-native")]
+    for (tile,name) in crate::stonecutter_native::TILES {
+        report.tiles_mapped+=1;
+        match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+            Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+            None=>report.tiles_missing.push(name.into()),
+        }
+    }
     // Portal do End: a spec genérica mapeia `entity/end_portal`
     // direto no tile, mas essa folha é só uma camada do starfield
     // (ver `compose_end_portal_tile`). Se ela existe no pacote, o
@@ -4282,6 +4306,31 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
         }
     }
+    #[cfg(feature="qa-recovery-native-items")]
+    let (native_recovery_hud,native_echo_hud)=if crate::recovery_native::enabled(){
+        use crate::recovery_native as n;
+        // Procedural recovery pages already exist in generate_atlas().
+        // Only replace a page if at least one valid local sprite contributed
+        // to it. Missing frames in an imported page retain exact fallback.
+        let mut imported=[false;5];
+        let frames:[Image;32]=std::array::from_fn(|f|{
+            let path=format!("item/recovery_compass_{:02}",(f+16)%32);
+            if let Some(image)=build_spec_image(&source,&[&path],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16){
+                let(tile,_,_)=n::frame_cell(f as u8);imported[usize::from(tile-n::START)]=true;image
+            }else{n::compass_image(f as u8)}
+        });
+        let echo=if let Some(image)=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16){
+            imported[4]=true;image
+        }else{n::echo_image()};
+        if imported.iter().any(|v|*v){
+            for (i,page) in n::pages(&frames,&echo).into_iter().enumerate(){
+                if imported[i]&&tiles.insert(n::START+i as u16,page).is_none(){report.tiles_loaded+=1;}
+            }
+        }
+        let echo_hud=HudSpriteMesh::bake(&echo);
+        item_icons.insert(n::COMPASS_NAME,frames[0].clone());item_icons.insert(n::ECHO_NAME,echo);
+        (frames.iter().map(HudSpriteMesh::bake).collect(),Some(echo_hud))
+    }else{(Vec::new(),None)};
     let mut lingering_local:HashMap<u16,Image>=HashMap::new();
     if let (Ok(overlay),Ok(base))=(source.read_image(&texture_rel("item/potion_overlay")),source.read_image(&texture_rel("item/lingering_potion"))){
         let overlay=overlay.first_frame();let base=base.first_frame().scaled(overlay.width,overlay.height);
@@ -4474,6 +4523,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
+    #[cfg(feature="qa-vine-native")]
+    if let Some(image)=item_icons.get("trepadeira"){drop_icons.push((crate::item::ITEM_VINE,image.clone()));}
+    #[cfg(feature="qa-lily-pad")]
+    if let Some(image)=item_icons.get("nenufar"){drop_icons.push((crate::item::ITEM_LILY_PAD,image.clone()));}
     #[cfg(feature="qa-recovery-compass-runtime")]
     if crate::recovery_qa::active(){
         for (id,name) in [(crate::recovery_qa::COMPASS,crate::recovery_qa::COMPASS_NAME),(crate::recovery_qa::ECHO,crate::recovery_qa::ECHO_NAME)]{
@@ -4481,7 +4534,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, hud, sheets, paintings })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_echo_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -4921,7 +4974,7 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
     let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
         tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
         inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
-        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),hud:HudSprites::default(),
+        menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_echo_hud:None,hud:HudSprites::default(),
         sheets:HashMap::new(),paintings:crate::painting::Catalog::default()};
     let mut before=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut before);
     let mut after=before.clone();
@@ -5688,7 +5741,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5792,7 +5845,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize)*n; // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize+tex::LILY_PAD_EXTRA as usize+tex::VINE_EXTRA as usize)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
     assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);
@@ -5825,4 +5878,47 @@ fn local_log_end_grain_scope_and_prefix() {
         }
     }else{assert_eq!(after,before);assert_eq!(tex::TILE_JUNGLE_LOG_TOP,tex::TILE_LOG_TOP);assert_eq!(tex::TILE_ACACIA_LOG_TOP,tex::TILE_LOG_TOP);}
     println!("LOG_END_PREFIX_OK bytes={prefix} fnv={fnv:016x} added={}",tex::SPECIES_LOG_END_LAYERS);
+}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_local_distinct_block_and_item_paths(){
+    use crate::item::ITEM_LILY_PAD;
+    let tmp=std::env::temp_dir().join(format!("tc-lily-pad-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    let block=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let item=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for (asset,data) in [("block/lily_pad",block),("item/lily_pad",item)]{
+        let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,data).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let index=tex::TILE_LILY_PAD as usize*n;assert_eq!(&atlas[index..index+4],&[80,120,40,255]);
+    let rgba=[40,80,120,255];assert_eq!(pack.item_icon("nenufar").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("nenufar").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("nenufar").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM_LILY_PAD).unwrap().1.pixel(0,0),rgba);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let sprite=hand.itens.get(&ITEM_LILY_PAD).unwrap();
+    assert_eq!(sprite.categoria,crate::viewmodel::Categoria::Plano);
+    println!("LILY_PAD_ART_OK distinct_world_item=1 inventory=1 creative=1 hotbar=1 ground=1 hand=1 synthetic=1");
+}
+
+#[cfg(all(test,feature="qa-vine-native"))]
+#[test]
+fn vine_native_local_world_and_flat_icon_tinted(){
+    use crate::item::ITEM_VINE;
+    let tmp=std::env::temp_dir().join(format!("tc-vine-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    let block=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let item=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for(asset,data)in [("block/vine",block),("item/vine",item)]{let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,data).unwrap();}
+    let tint=|rgb:[u8;3]|[(rgb[0]as u16*TINT_FOLIAGE[0]as u16/255)as u8,(rgb[1]as u16*TINT_FOLIAGE[1]as u16/255)as u8,(rgb[2]as u16*TINT_FOLIAGE[2]as u16/255)as u8,255];
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;let at=tex::TILE_VINE as usize*stride;
+    assert_eq!(&atlas[at..at+4],&tint([80,120,40]));
+    let rgba=tint([40,80,120]);assert_eq!(pack.item_icon("trepadeira").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("trepadeira").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("trepadeira").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM_VINE).unwrap().1.pixel(0,0),rgba);
+    let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));assert_eq!(hand.itens[&ITEM_VINE].categoria,crate::viewmodel::Categoria::Plano);
+    println!("VINE_NATIVE_LOCAL_ART_OK world=1 item=1 tint=1 inventory=1 creative=1 ground=1 hand=1 synthetic=1");
 }

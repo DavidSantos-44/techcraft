@@ -1,0 +1,48 @@
+name: Native ordinary grindstone interaction
+on:
+  push:
+    branches: ['dot/qa-grindstone-native']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-grindstone
+          cache-on-failure: true
+      - name: Actual legacy App and native transaction tests
+        run: |
+          cargo test --locked --features "$FEATURES" --lib grindstone -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/native-grindstone-unit.log"
+          grep -q GRINDSTONE_APP_OK "$RUNNER_TEMP/native-grindstone-unit.log"
+          cargo test --locked --features "$FEATURES" --test pacote_texturas -- --test-threads=1
+          cargo check --locked --no-default-features
+      - name: Standalone ordinary world, no local data or signed room
+        run: |
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/grindstone_native_process.py "$exe"

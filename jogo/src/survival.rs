@@ -58,7 +58,7 @@ pub struct InvalidEnderSlot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
-    #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+    #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
     pub last_death:Option<crate::compass::LastDeath>,
     pub mode: GameMode,
     pub health: f32,
@@ -113,7 +113,7 @@ impl Default for SurvivalState {
 impl SurvivalState {
     pub fn new() -> Self {
         Self {
-            #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+            #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
             last_death:None,
             mode: GameMode::Survival,
             health: MAX_HEALTH,
@@ -1338,6 +1338,10 @@ pub fn block_drops_with(
         let silk=held.is_some_and(|stack|stack.enchants.level(Enchantment::SilkTouch)>0);
         return if silk{vec![ItemStack::new(registry,crate::item::ITEM_TURTLE_EGG,count)]}
             else{Vec::new()};
+    }
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(block).is_some(){
+        return if held.is_some_and(|s|s.item==crate::item::ITEM_SHEARS){vec![ItemStack::new(registry,crate::item::ITEM_VINE,1)]}else{Vec::new()};
     }
     if block==crate::tartaruga::SEAGRASS {
         let shears=held.is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS);

@@ -199,6 +199,8 @@ fn cor_terreno(x: i32, z: i32) -> [u8; 3] {
     let base = match biome_from(clima, h) {
         Biome::Plains => [110, 175, 80],
         Biome::Forest | Biome::DarkForest => [70, 140, 70],
+        #[cfg(feature="qa-swamp-native")]
+        Biome::Swamp => [64, 94, 62],
         Biome::Jungle => [45, 130, 60],
         Biome::Savanna => [185, 175, 95],
         Biome::Desert => [225, 200, 140],

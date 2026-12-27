@@ -1,0 +1,28 @@
+TECHCRAFT - GERAL 52 (candidata)
+Extraia em uma pasta NOVA. Nao copie saves pessoais.
+Se tiver textures.zip, coloque ao lado de TechCraft.exe.
+Abra Jogar-Geral.cmd. Escolha "Automacao e pantano".
+O mundo de teste e criativo para facilitar o voo entre a plataforma e o pantano.
+COORDENADAS.txt indica os tres pontos. Aprovacoes antigas nao precisam de reteste.
+
+A. Funis no suporte de pocoes: coloque uma verruga infernal no bau acima.
+   Coloque po de blaze e depois a garrafa com agua no bau que alimenta
+   o funil lateral. Aguarde o preparo (cerca de 20 segundos).
+   O bau abaixo deve ficar vazio enquanto a alavanca estiver ligada.
+   Desligue a alavanca: exatamente uma pocao estranha deve chegar ao bau.
+
+B. Ejetor e dispensador: o bau superior tem 3 carvoes. Aguarde a entrada
+   no ejetor. Acione e desligue a alavanca tres vezes; os 3 carvoes
+   devem aparecer no bau lateral. No dispensador proximo, o funil de
+   baixo deve recolher tambem a semente colocada no nono slot.
+   Salve e reabra; confira que nenhum item duplicou.
+
+C. Pantano/vitoria-regia: voe ate o ponto C em COORDENADAS.txt.
+   O bioma natural tem carvalhos, orquideas azuis e folhas sobre a agua.
+   Use F3 em terra firme. Coloque uma vitoria-regia sobre agua fonte e
+   retire a fonte com balde: a folha deve cair, sem ficar suspensa.
+   Passe de barco por uma folha: a folha atingida quebra; as demais ficam.
+   A geracao ainda nao inclui todos os elementos do pantano do Java.
+
+Atualizador desligado; nenhum plugin ou recurso externo embutido.
+Nao ha teste de FPS exigido nesta rodada.

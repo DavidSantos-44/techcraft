@@ -376,6 +376,8 @@ mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
+    #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
@@ -1269,6 +1271,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
     #[cfg(feature="qa-composter-common-native")] let out=composter_common_profile::wrap(out,world,others);
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
+    #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
+    #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
     brasa::wrap(out,world,extras,others)
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -2905,10 +2909,13 @@ match player {
         let recovery_room=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_room=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
         if st.last_death.is_some()||recovery_room{
-            out.push(2);
-            out.extend_from_slice(b"RCP1");
+            // Distinct ordinary record: a signed RCP1 room never borrows
+            // native authority, and old ordinary readers still refuse it.
+            let native=cfg!(feature="qa-recovery-death-native")&&!recovery_room;
+            out.push(if native{3}else{2});
+            out.extend_from_slice(if native{b"RCD1"}else{b"RCP1"});
             if let Some(death)=st.last_death{
                 out.push(death.dimension.id());
                 for coordinate in [death.block.x,death.block.y,death.block.z]{
@@ -2916,7 +2923,7 @@ match player {
                 }
             }else{out.push(255);out.extend_from_slice(&[0;12]);}
         }else{out.push(1);}
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native")))]
         {let _=recovery_room;out.push(1);}
         out.push(match st.mode {
             GameMode::Survival => 0,
@@ -3519,6 +3526,8 @@ impl<'a> Reader<'a> {
     }
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
+        if item.0==3641&&!cfg!(feature="qa-vine-native"){return Err(SaveError::CorruptChunk);}
+        if item.0==3690&&!cfg!(feature="qa-lily-pad"){return Err(SaveError::CorruptChunk);}
         if matches!(item.0,4100|4101){
             #[cfg(feature="qa-recovery-compass-runtime")]
             let allowed=crate::recovery_qa::private_read();
@@ -3533,6 +3542,8 @@ impl<'a> Reader<'a> {
             let allowed=false;
             if !allowed{return Err(SaveError::CorruptChunk);}
         }
+        if item.0==4194&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
+        if (4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"){return Err(SaveError::CorruptChunk);}
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3594,7 +3605,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if matches!(item.0,3700|3800|4100|4101){return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3604,7 +3615,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if matches!(output.0,3700|3800|4100|4101){return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -3722,6 +3733,10 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
 mod composter_common_profile;
 #[cfg(feature="qa-common-hopper-native")]
 mod common_hopper_profile;
+#[cfg(feature="qa-hut-cat-native")]
+mod hut_cat_profile;
+#[cfg(feature="qa-native-world-clock")]
+mod native_clock_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-common-hopper-oriented-block")]
@@ -3729,6 +3744,10 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-native-world-clock")]
+    if save_version_of(data)==Some(native_clock_profile::VERSION){return native_clock_profile::open(data);}
+    #[cfg(feature="qa-hut-cat-native")]
+    if save_version_of(data)==Some(hut_cat_profile::VERSION){return hut_cat_profile::open(data);}
     #[cfg(feature="qa-common-hopper-native")]
     if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]
@@ -4573,13 +4592,15 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     let recovery_room=crate::recovery_qa::active();
     #[cfg(not(feature="qa-recovery-compass-runtime"))]
     let recovery_room=false;
-    if player_flag>2||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
+    if player_flag>3||player_flag==3&&(!cfg!(feature="qa-recovery-death-native")||recovery_room)
+        ||player_flag==2&&!recovery_room&&!cfg!(all(test,feature="qa-recovery-compass-death")){
         return Err(SaveError::CorruptChunk);
     }
     if player_flag!=0{
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
-        let last_death=if player_flag==2{
-            if version<SAVE_VERSION||dy!=0||r.take(4)?!=b"RCP1"{return Err(SaveError::CorruptChunk);}
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
+        let last_death=if player_flag==2||player_flag==3{
+            let magic=if player_flag==3{b"RCD1"}else{b"RCP1"};
+            if version<SAVE_VERSION||dy!=0||r.take(4)?!=magic{return Err(SaveError::CorruptChunk);}
             let dim=r.u8()?;
             let block=IVec3::new(r.i32()?,r.i32()?,r.i32()?);
             let death=if dim==255&&recovery_room&&block==IVec3::new(0,0,0){None}
@@ -4603,7 +4624,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
             *slot = r.slot(version)?;
         }
         let mut survival = SurvivalState::new();
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
         { survival.last_death=last_death; }
         survival.mode = mode;
         survival.health = health;
@@ -5465,6 +5486,8 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            if (3641..=3671).contains(&id.0)&&!cfg!(feature="qa-vine-native"){return Err(SaveError::CorruptChunk);}
+            if id.0==3690&&!cfg!(feature="qa-lily-pad"){return Err(SaveError::CorruptChunk);}
             if (3710..=3779).contains(&id.0){
                 #[cfg(feature="qa-end-chorus-runtime")]
                 let allowed=crate::end_chorus_java_qa::state_id::private_read()&&world.dimension==Dimension::Final;
@@ -5472,6 +5495,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
                 let allowed=false;
                 if !allowed{return Err(SaveError::CorruptChunk);}
             }
+            if (4194..=4197).contains(&id.0)&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
             if (4190..=4193).contains(&id.0){
                 #[cfg(feature="qa-common-hopper-oriented-block")]
                 let allowed=common_hopper_profile::decoding_inner();
@@ -6081,6 +6105,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
@@ -7307,7 +7333,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7315,9 +7341,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA+crate::texture::LILY_PAD_EXTRA+crate::texture::VINE_EXTRA); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -8932,12 +8958,13 @@ mod recovery_compass_g37_codec_test {
         let read=game_from_bytes(&bytes).unwrap();
         assert_eq!(read.player.as_ref().unwrap().survival.last_death,p.survival.last_death);
         assert_eq!(read.player.unwrap().survival.inventory.slots,p.survival.inventory.slots);
-        let marker=bytes.windows(4).position(|b|b==b"RCP1").unwrap();
-        assert_eq!(bytes[marker-1],2);
+        let native=cfg!(feature="qa-recovery-death-native");
+        let marker=bytes.windows(4).position(|b|b==if native{b"RCD1"}else{b"RCP1"}).unwrap();
+        assert_eq!(bytes[marker-1],if native{3}else{2});
         for case in 0..4{
             let mut bad=bytes.clone();
             match case{
-                0=>bad[marker-1]=3,
+                0=>bad[marker-1]=4,
                 1=>bad[marker]=b'X',
                 2=>bad[marker+4]=255,
                 _=>bad[marker+5..marker+9].copy_from_slice(&i32::MAX.to_le_bytes()),
@@ -8998,6 +9025,72 @@ fn common_hopper_side_raw_dvxl_rejected_without_native_envelope(){
     println!("COMMON_HOPPER_RAW_SIDE_REFUSED all=4");
 }
 
+
+#[cfg(all(test,not(feature="qa-lily-pad")))]
+#[test]
+fn lily_pad_old_reader_refuses_actual_native_witness(){
+    let mut w=World::new(73);let p=IVec3::new(5,150,8);w.set_block_quiet(p,BlockId(3690));
+    assert!(world_from_bytes(&world_to_bytes(&w)).is_err());
+    if let Some(path)=std::env::var_os("TECHCRAFT_LILY_PAD_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();assert!(game_from_bytes(&bytes).is_err());
+        println!("LILY_PAD_OLD_READER_OK raw=1 actual_save=1");
+    }
+}
+
+
+#[cfg(all(test,not(feature="qa-hut-cat-native")))]
+#[test]
+fn hut_cat_old_reader_refuses_actual_native_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_HUT_CAT_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HCT1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("HCT1_OLD_READER_REFUSES_NATIVE_WITNESS");
+}
+
+#[cfg(all(test,not(feature="qa-vine-native")))]
+#[test]
+fn vine_native_old_reader_refuses_actual_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_VINE_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert!(game_from_bytes(&bytes).is_err());
+    println!("VINE_NATIVE_OLD_READER_OK actual_witness=1");
+}
+
+#[cfg(all(test,not(feature="qa-native-world-clock")))]
+#[test]
+fn native_world_clock_old_reader_refuses_actual_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_CLOCK_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"NWC1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("NWC1_OLD_READER_REFUSES_NATIVE_WITNESS");
+}
+
+#[cfg(all(test,not(feature="qa-stonecutter-native")))]
+#[test]
+fn native_stonecutter_old_reader_refuses_actual_witness(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_STONECUTTER_NATIVE_WITNESS"){
+        let raw=std::fs::read(path).unwrap();
+        assert!(game_from_bytes(&raw).is_err());
+        println!("STONECUTTER_NATIVE_OLD_READER_REFUSED");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-recovery-death-native")))]
+#[test]
+fn recovery_native_death_old_reader_actual_witness(){
+    let (Some(before),Some(after))=(std::env::var_os("TECHCRAFT_NATIVE_DEATH_BEFORE"),std::env::var_os("TECHCRAFT_NATIVE_DEATH_AFTER"))else{return;};
+    let before=std::fs::read(before).unwrap();let after=std::fs::read(after).unwrap();
+    assert!(!before.windows(4).any(|b|b==b"RCD1"));assert!(game_from_bytes(&before).is_ok());
+    assert_eq!(after.windows(4).filter(|b|*b==b"RCD1").count(),1);assert!(game_from_bytes(&after).is_err());
+    println!("RECOVERY_NATIVE_DEATH_OLD_READER_OK no_death_read=1 death_record_refused=1");
+}
+
+#[cfg(all(test,not(feature="qa-recovery-native-items")))]
+#[test]
+fn recovery_native_items_old_reader_refuses_actual_drop(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS"){
+        let raw=std::fs::read(path).unwrap();
+        assert!(game_from_bytes(&raw).is_err());println!("RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED");
+    }
+}
+
 #[cfg(all(test,feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
 #[test]
 fn approved_g51_brasa_hopper_composter_combined_archive(){
@@ -9055,4 +9148,58 @@ fn approved_g51_brasa_native_inner_old_reader_refuses(){
         assert!(game_from_bytes(&bytes).is_err());
         println!("G51_BRASA_MIXED_OLD_READER_REFUSED");
     }
+}
+
+#[cfg(all(test,feature="qa-hut-cat-native",feature="qa-native-world-clock",feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g55_brasa_clock_cat_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let cats=crate::hut_cat_native::snapshot(&[Mob::new(MobKind::Cat,Vec3::new(-30.,170.,18.),73)]);
+    assert!(w.set_hut_cat_records(&cats));
+    let clock=crate::native_world_clock::Clock::from_parts(73_000,192,500_000_000,true).unwrap();
+    w.native_clock=Some(clock);
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"NWC1");
+    let n=u64::from_le_bytes(bytes[ftr..ftr+8].try_into().unwrap()) as usize;
+    let nwc=&bytes[..n];assert_eq!(&nwc[nwc.len()-8..nwc.len()-4],b"NWCF");
+    assert_eq!(&nwc[nwc.len()-12..nwc.len()-8],b"HCT1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,brasa::VERSION);
+    assert_eq!(game.world.native_clock,Some(clock));
+    assert_eq!(game.world.hut_cat_records(),cats.as_slice());
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G55_BRASA_MIXED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=5 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
 }

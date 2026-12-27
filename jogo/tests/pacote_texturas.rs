@@ -651,7 +651,11 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let reserved_redstone=spec.tile==tex::TILE_REDSTONE_BLOCK
             && spec.paths==["block/redstone_block"];
         let appended_muse=muse_appended.iter().any(|&(tile,path)| spec.tile==tile&&spec.paths==[path]);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_muse || fortaleza || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
+        #[cfg(feature="qa-vine-native")]
+        let appended_vine=spec.tile==tex::TILE_VINE&&spec.paths==["block/vine"]&&spec.tint==Some([0x77,0xab,0x2f])&&spec.overlay.is_none();
+        #[cfg(not(feature="qa-vine-native"))]
+        let appended_vine=false;
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_vine || appended_muse || fortaleza || reserved_redstone || appended_slime || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile) || (tex::TILE_BARREL_TOP..=tex::TILE_NOTE_BLOCK).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -2832,4 +2836,47 @@ fn chorus_overlay_java_inventory_16px_exact_no_asset(){
     }
     std::fs::remove_dir_all(dir).unwrap();
     println!("CHORUS_OVERLAY_JAVA_INVENTORY_OK full=16 half=8 last=1 zero=0 others_unchanged=1");
+}
+
+#[cfg(feature="qa-recovery-native-items")]
+#[test]
+fn recovery_native_local_pages_are_imported_only_when_source_contributes(){
+    use jogo_voxel::recovery_native as n;
+    let dir=temp_dir("recovery-native-page-isolation");
+    let blocks=dir.join("assets/minecraft/textures/block");
+    let items=dir.join("assets/minecraft/textures/item");
+    std::fs::create_dir_all(&blocks).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    std::fs::write(blocks.join("smoker_side.png"),solid_png(16,16,[23,55,98,255])).unwrap();
+    let procedural=generate_atlas();
+    let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    let range=|id:u16|usize::from(id)*stride..(usize::from(id)+1)*stride;
+    let pack=load_from_path(&dir).unwrap();
+    assert!(pack.native_recovery_sprite(0).is_some());
+    assert!(pack.native_echo_sprite().is_some());
+    assert!((0..5u16).all(|i|pack.tile(n::START+i).is_none()));
+    let before_count=pack.report.tiles_loaded;
+    let mut base=procedural.clone();
+    assert_eq!(apply_pack_to_atlas(&pack,&mut base),before_count);
+    for i in 0..5u16{assert_eq!(base[range(n::START+i)],procedural[range(n::START+i)]);}
+    // One local recovery frame and echo. Other compass pages stay exact.
+    let compass=[8,123,211,255];let echo=[75,41,13,255];
+    std::fs::write(items.join("recovery_compass_16.png"),solid_png(16,16,compass)).unwrap();
+    std::fs::write(items.join("echo_shard.png"),solid_png(16,16,echo)).unwrap();
+    let partial=load_from_path(&dir).unwrap();
+    let(tile,x,y)=n::frame_cell(0);
+    assert_eq!(partial.tile(tile).unwrap().pixel(x,y),compass);
+    assert_eq!(partial.tile(n::echo_tile()).unwrap().pixel(0,0),echo);
+    let(t1,x1,y1)=n::frame_cell(1);assert_eq!(t1,tile);
+    assert_eq!(partial.tile(t1).unwrap().pixel(x1+7,y1+7),n::compass_image(1).pixel(7,7));
+    assert_eq!(partial.report.tiles_loaded,before_count+2);
+    let mut atlas=procedural.clone();
+    assert_eq!(apply_pack_to_atlas(&partial,&mut atlas),before_count+2);
+    for i in 0..5u16{
+        let id=n::START+i;
+        if id==tile||id==n::echo_tile(){assert_ne!(atlas[range(id)],base[range(id)]);}
+        else{assert!(partial.tile(id).is_none());assert_eq!(atlas[range(id)],base[range(id)]);}
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RECOVERY_NATIVE_LOCAL_PAGE_ISOLATION_OK absent=0 partial=2 fallback_frame=1 exact_other_pages=3");
 }

@@ -30,6 +30,17 @@ pub(crate) fn blocked_except_rail_support(
     lava: bool,
     support: Option<IVec3>,
 ) -> bool {
+    blocked_inner(world,bounds,lava,support,false)
+}
+
+#[cfg(feature="qa-lily-pad")]
+pub(crate) fn blocked_boat_hull(world:&World,bounds:Aabb)->bool {
+    blocked_inner(world,bounds,true,None,true)
+}
+
+fn blocked_inner(world:&World,bounds:Aabb,lava:bool,support:Option<IVec3>,ignore_lily:bool)->bool {
+    #[cfg(not(feature="qa-lily-pad"))]
+    let _=ignore_lily;
     let min = bounds.min.block_pos();
     let max = (bounds.max - Vec3::new(1e-5, 1e-5, 1e-5)).block_pos();
     for z in min.z..=max.z {
@@ -39,6 +50,12 @@ pub(crate) fn blocked_except_rail_support(
                 if !world.is_resident(pos)
                     || (lava && is_lava(world.get_block(pos)))
                     || world.collision_boxes(pos).into_iter().any(|b| {
+                        #[cfg(feature="qa-lily-pad")]
+                        if ignore_lily&&world.get_block(pos)==crate::block::LILY_PAD{
+                            let base=Vec3::new(pos.x as f32,pos.y as f32,pos.z as f32);
+                            let [x0,y0,z0]=crate::lily_pad::MIN;let [x1,y1,z1]=crate::lily_pad::MAX;
+                            if b.min==base+Vec3::new(x0,y0,z0)&&b.max==base+Vec3::new(x1,y1,z1){return false;}
+                        }
                         b.intersects(bounds)
                             && !support
                                 .map(Aabb::block)

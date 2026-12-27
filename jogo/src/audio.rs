@@ -168,6 +168,8 @@ pub enum Material {
 }
 
 pub fn material_for_block(id: BlockId) -> Material {
+    #[cfg(feature="qa-lily-pad")]
+    if id==crate::block::LILY_PAD{return Material::Leaves;}
     #[cfg(feature="experimental-jukebox")]
     if id==crate::jukebox::JUKEBOX_BLOCK{return Material::Wood;}
     if crate::note_block::is_note(id)||crate::barrel::is_barrel(id)||crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }

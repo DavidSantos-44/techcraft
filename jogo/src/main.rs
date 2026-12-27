@@ -171,6 +171,26 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-recovery-native-items")]
+    if args.len()==1&&args[0]=="--techcraft-native-city-echo-proof"{
+        if let Err(e)=jogo_voxel::render::recovery_native_city_loot_process_proof(){eprintln!("RECOVERY_NATIVE_CITY_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-recovery-native-items")]
+    if args.len()==1&&args[0]=="--techcraft-native-recovery-items-proof"{
+        if let Err(e)=jogo_voxel::render::recovery_native_items_process_proof(){eprintln!("RECOVERY_NATIVE_ITEMS_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-recovery-death-native")]
+    if args.len()==1&&args[0]=="--techcraft-native-death-proof"{
+        if let Err(e)=jogo_voxel::render::recovery_native_death_process_proof(){eprintln!("RECOVERY_NATIVE_DEATH_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-stonecutter-native")]
+    if args.len()==1&&args[0]=="--techcraft-stonecutter-native-proof"{
+        if let Err(e)=jogo_voxel::render::native_stonecutter_process_proof(){eprintln!("STONECUTTER_NATIVE_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-grindstone-native")]
+    if args.len()==1&&args[0]=="--techcraft-grindstone-native-proof"{
+        if let Err(e)=jogo_voxel::render::grindstone_native_process_probe(){eprintln!("GRINDSTONE_NATIVE_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-grindstone-runtime")]
     if args.len()==1&&args[0]=="--techcraft-qa-grindstone-probe"{
         if let Err(e)=jogo_voxel::render::grindstone_process_probe(){eprintln!("GRINDSTONE_RUNTIME_REFUSED {e}");std::process::exit(1);}return;
@@ -314,7 +334,7 @@ fn main() {
             // G37: fixed trailing reservations, independent of the Golem adapter.
             // Masmorra occupies +4..+7; Tridente occupies +8.
             let reserved_extra=if cfg!(feature="qa-tridente"){9}else if cfg!(feature="qa-masmorra"){8}else{0};
-            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+texture::END_CHORUS_EXTRA+texture::COMMON_COMPOSTER_EXTRA+stc_layers.max(reserved_extra),(836+offset) as usize,(837+offset) as u16));
+            assert_eq!((texture::atlas_layers(),reserved,texture::TILE_COBWEB),((1300+offset) as u32+texture::SPECIES_LOG_END_LAYERS as u32+texture::END_CHORUS_EXTRA+texture::COMMON_COMPOSTER_EXTRA+texture::LILY_PAD_EXTRA+texture::VINE_EXTRA+stc_layers.max(reserved_extra),(836+offset) as usize,(837+offset) as u16));
             assert_eq!(atlas.len(),texture::atlas_layers() as usize*stride);
             let (prefix,rest)=atlas.split_at(reserved*stride);
             let (tile,suffix)=rest.split_at(stride);

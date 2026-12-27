@@ -583,6 +583,9 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("baú do Ender", &["block.minecraft.ender_chest"]),
     ("cabeça de dragão", &["block.minecraft.dragon_head", "block.minecraft.dragon_wall_head"]),
     ("cana-de-acucar", &["block.minecraft.sugar_cane"]),
+    #[cfg(feature="qa-lily-pad")]
+    ("nenufar",&["block.minecraft.lily_pad"]),
+    ("trepadeira",&["block.minecraft.vine"]),
     ("bloco de ferro", &["block.minecraft.iron_block"]),
     ("minerio de carvao", &["block.minecraft.coal_ore"]),
     ("minerio de cobre", &["block.minecraft.copper_ore"]),
@@ -1287,6 +1290,8 @@ pub struct VanillaData {
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
     #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
     pub stonecutting: crate::stonecutter_core::Catalog,
+    #[cfg(feature="qa-recovery-native-items")]
+    pub(crate) native_echo_catalog:Option<crate::recovery_echo_catalog::Catalog>,
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     pub(crate) stonecutter_acquisition:Option<Recipe>,
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
@@ -1627,6 +1632,14 @@ impl IdResolver {
         }
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra (QA)");}
+        #[cfg(feature="qa-stonecutter-native")]
+        if !crate::stonecutter_station_qa::active(){by_vanilla_id.insert("stonecutter".into(),"cortador de pedra");}
+        #[cfg(feature="qa-recovery-native-items")]
+        if crate::recovery_native::enabled(){
+            by_vanilla_id.insert("recovery_compass".into(),crate::recovery_native::COMPASS_NAME);
+            by_vanilla_id.insert("echo_shard".into(),crate::recovery_native::ECHO_NAME);
+            by_vanilla_id.insert("disc_fragment_5".into(),"Fragmento de disco");
+        }
         let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
         for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
             blocks_by_vanilla_id
@@ -3422,6 +3435,13 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
         }else{data.warnings.push("catálogo de avanços inválido".into());}
     }
     if let Some((label, files)) = loot {
+        #[cfg(feature="qa-recovery-native-items")]
+        if crate::recovery_native::enabled(){
+            if files.iter().filter(|(k,_)|k=="chests/ancient_city").count()==1{
+                data.native_echo_catalog=files.iter().find(|(k,_)|k=="chests/ancient_city")
+                    .and_then(|(_,b)|crate::recovery_echo_catalog::Catalog::from_bytes(b).ok());
+            }
+        }
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if crate::stonecutter_station_qa::active(){
             data.stonecutter_break_verified=crate::stonecutter_station_qa::exact_tool_tags(&data.tags)
@@ -3746,6 +3766,9 @@ pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("tronco de acacia", "Tronco de acácia"),
     ("folhas de acacia", "Folhas de acácia"),
     ("cana-de-acucar", "Cana-de-açúcar"),
+    #[cfg(feature="qa-lily-pad")]
+    ("nenufar","Nenúfar"),
+    ("trepadeira","Trepadeira"),
 ];
 
 /// Nome próprio de exibição, se tabelado.

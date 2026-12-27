@@ -263,6 +263,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     if crate::stonecutter_station_qa::active(){
         for (id,name) in crate::stonecutter_station_qa::MAPPINGS {push(id,"stonecutter",vec![("facing",name)]);}
     }
+    #[cfg(feature="qa-stonecutter-native")]
+    for (id,name) in crate::stonecutter_native::MAPPINGS {push(id,"stonecutter",vec![("facing",name)]);}
     // Tochas, plantas e culturas (cross/crop do modelo real).
     push(TORCH, "torch", vec![]);
     push(REDSTONE_TORCH_ON, "redstone_torch", vec![("lit", "true")]);
@@ -270,6 +272,10 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    #[cfg(feature="qa-vine-native")]
+    for mask in 1..32u8{let vine=crate::vine_native::Vine::from_mask(mask).unwrap();push(vine.block(),"vine",vine.properties().into_iter().map(|(key,on)|(key,if on{"true"}else{"false"})).collect());}
+    #[cfg(feature="qa-lily-pad")]
+    push(crate::block::LILY_PAD,"lily_pad",vec![]);
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
     push(crate::block::CLAY,"clay",vec![]);
     for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
