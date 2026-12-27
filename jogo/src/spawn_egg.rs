@@ -14,11 +14,14 @@ pub(crate) const RABBIT:ItemId=ItemId(FIRST+3);
 pub(crate) const SHEEP:ItemId=ItemId(FIRST+4);
 #[cfg(feature="qa-spawn-egg-mooshroom")] pub(crate) const MOOSHROOM:ItemId=ItemId(FIRST+5);
 #[cfg(feature="qa-spawn-egg-polar-bear")] pub(crate) const POLAR_BEAR:ItemId=ItemId(FIRST+6);
+#[cfg(feature="qa-spawn-egg-goat-native")] pub(crate) const GOAT:ItemId=ItemId(FIRST+7);
 // Subsequence of the exact Java 1.21.1 SPAWN_EGGS creative display order.
 // Only these actual native farm carriers are in this selected slice.
-pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize+cfg!(feature="qa-spawn-egg-polar-bear") as usize]=[
+pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize+cfg!(feature="qa-spawn-egg-polar-bear") as usize+cfg!(feature="qa-spawn-egg-goat-native") as usize]=[
     Egg{item:CHICKEN,kind:MobKind::Chicken,name:"ovo gerador de galinha",key:"item.minecraft.chicken_spawn_egg",rgb:[10592673,16711680]},
     Egg{item:COW,kind:MobKind::Cow,name:"ovo gerador de vaca",key:"item.minecraft.cow_spawn_egg",rgb:[4470310,10592673]},
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    Egg{item:GOAT,kind:MobKind::Goat,name:"ovo gerador de cabra",key:"item.minecraft.goat_spawn_egg",rgb:[10851452,5589310]},
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     Egg{item:MOOSHROOM,kind:MobKind::MooshroomRed,name:"ovo gerador de coguvaca",key:"item.minecraft.mooshroom_spawn_egg",rgb:[10489616,12040119]},
     Egg{item:PIG,kind:MobKind::Pig,name:"ovo gerador de porco",key:"item.minecraft.pig_spawn_egg",rgb:[15771042,14377823]},
@@ -48,6 +51,7 @@ fn spawn_egg_catalog_exact_source_subset_and_native_registry(){
     let mut kinds=vec![MobKind::Chicken,MobKind::Cow,MobKind::Pig,MobKind::Rabbit,MobKind::Sheep];
     #[cfg(feature="qa-spawn-egg-mooshroom")] kinds.insert(2,MobKind::MooshroomRed);
     #[cfg(feature="qa-spawn-egg-polar-bear")] {let i=kinds.iter().position(|k|*k==MobKind::Rabbit).unwrap();kinds.insert(i,MobKind::PolarBear);}
+    #[cfg(feature="qa-spawn-egg-goat-native")] kinds.insert(2,MobKind::Goat);
     assert_eq!(EGGS.map(|e|e.kind).as_slice(),kinds.as_slice());
     let pig=by_item(PIG).unwrap();assert_eq!(pig.color(0),[240,165,162]);assert_eq!(pig.color(1),[219,99,95]);
     for e in EGGS{let d=reg.get(e.item).unwrap();assert_eq!(d.max_stack,64);assert!(d.places.is_none()&&d.food.is_none());

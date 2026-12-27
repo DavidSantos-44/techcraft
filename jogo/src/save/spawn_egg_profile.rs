@@ -11,7 +11,10 @@ const MAX_STACKS:usize=4096;
 const MAX_PAYLOAD:usize=2*1024*1024;
 fn err()->SaveError{SaveError::CorruptChunk}
 fn egg(s:ItemStack)->bool{crate::spawn_egg::by_item(s.item).is_some()}
-fn selected(r:&FarmRecord)->bool{matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..}))}
+fn selected(r:&FarmRecord)->bool{
+    #[cfg(feature="qa-spawn-egg-goat-native")] if matches!(r.extra,Some(FarmExtra::GoatSource{..})){return true;}
+    matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..}))
+}
 fn collect_dim(w:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,mobs:&[Mob],end:Option<&EndgameState>,out:&mut Vec<ItemStack>){
     dimension_component_claims(w,slots,tech,None,out,egg,true);
     for &(_,s) in &w.dispensers.orphaned{push_component_claim(out,Some(s),egg);}

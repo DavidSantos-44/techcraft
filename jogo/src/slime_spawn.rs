@@ -251,6 +251,8 @@ fn slime_spawn_site_real_swamp_light_and_moon(){
 pub trait NaturalDraws{
     fn unit(&mut self)->Option<f32>;
     fn bounded(&mut self,limit:u32)->Option<u32>;
+    #[cfg(feature="qa-spawn-egg-goat-native")] fn source_double(&mut self)->Option<f64>{None}
+    #[cfg(feature="qa-spawn-egg-goat-native")] fn source_boolean(&mut self)->Option<bool>{self.bounded(2).filter(|v|*v<2).map(|v|v!=0)}
 }
 /// Independent replayable per-chunk completed-tick RNG. JavaRandom
 /// bounded/unit arithmetic, not the global Java level RNG sequence.
@@ -275,6 +277,8 @@ impl SchedulerRandom{
 }
 #[cfg(feature="qa-slime-scheduler-native")]
 impl NaturalDraws for SchedulerRandom{
+    #[cfg(feature="qa-spawn-egg-goat-native")] fn source_double(&mut self)->Option<f64>{Some(self.next_double())}
+    #[cfg(feature="qa-spawn-egg-goat-native")] fn source_boolean(&mut self)->Option<bool>{Some(self.0.next(1)!=0)}
     fn unit(&mut self)->Option<f32>{Some(self.0.next(24)as f32/16_777_216.)}
     fn bounded(&mut self,n:u32)->Option<u32>{if n==0||n>i32::MAX as u32{None}else{Some(self.0.bounded(n))}}
 }

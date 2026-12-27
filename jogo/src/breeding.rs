@@ -413,6 +413,14 @@ fn birth_at_contact(
         baby.breeding = AnimalAge::Juvenile {
             until: now.saturating_add(GROW_TICKS),
         };
+        #[cfg(feature="qa-spawn-egg-goat-native")]
+        if baby.kind==MobKind::Goat&&(mobs[i].egg_spawned()||mobs[j].egg_spawned()){
+            // Same source-finalization state on a naturally food-bred
+            // selected offspring; the existing birth ID remains intact.
+            let p=baby.pos.block_pos();let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(world.seed^id,now,crate::chunk::ChunkPos::from_world(p.x,p.z));
+            let Some(t)=crate::goat_egg_traits::Traits::child_from_parents(mobs[i].goat_parent_traits(),mobs[j].goat_parent_traits(),&mut draw)else{continue};
+            if !baby.mark_goat_source(t){continue;}
+        }
         let cooldown = AnimalAge::Cooldown {
             until: now.saturating_add(COOLDOWN_TICKS),
         };
@@ -494,6 +502,7 @@ pub fn advance_with_birth_events(
     let mut kept = 0;
     for (i, mob) in mobs.iter_mut().enumerate() {
         mob.breeding = mob.breeding.at(now);
+        #[cfg(feature="qa-spawn-egg-goat-native")] mob.sync_goat_source_age();
         mob.courtship_target = None;
         active |= mob.breeding != AnimalAge::Adult;
         kept += usize::from(mob.farm_kept);

@@ -63,6 +63,8 @@ pub enum FarmExtra {
     SpawnEgg,
     #[cfg(feature="qa-spawn-egg-farm")]
     SpawnEggRabbit{variant:u8},
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    GoatSource{traits:crate::goat_egg_traits::Traits},
     Goat { horns: u8, screaming: bool },
     Axolotl { variant: u8 },
     Allay {
@@ -199,6 +201,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             (MobKind::PolarBear,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
             #[cfg(feature="qa-spawn-egg-farm")]
             (MobKind::Rabbit,Some(FarmExtra::SpawnEggRabbit{variant})) => variant<6 && r.id&1!=0 && r.id<=u64::MAX>>1,
+            #[cfg(feature="qa-spawn-egg-goat-native")]
+            (MobKind::Goat,Some(FarmExtra::GoatSource{traits}))=>r.id&1!=0&&traits.valid()&&traits.baby==(r.juvenile_ticks>0),
             (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
             (MobKind::Axolotl, Some(FarmExtra::Axolotl { variant })) => {
                 variant < crate::mobs_restantes::AXOLOTL_VARIANTS
@@ -305,6 +309,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
                 FarmExtra::SpawnEgg=>out.push(8),
                 #[cfg(feature="qa-spawn-egg-farm")]
                 FarmExtra::SpawnEggRabbit{variant}=>{out.push(9);out.push(variant);},
+                #[cfg(feature="qa-spawn-egg-goat-native")]
+                FarmExtra::GoatSource{traits}=>{out.push(10);out.extend_from_slice(&traits.bytes().ok_or(FarmCodecError::InvalidRecord)?);},
                 FarmExtra::Goat { horns, screaming } => {
                     out.push(1);
                     out.push(horns);
@@ -551,6 +557,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
                 8=>FarmExtra::SpawnEgg,
                 #[cfg(feature="qa-spawn-egg-farm")]
                 9=>FarmExtra::SpawnEggRabbit{variant:take(suffix,&mut pos,1)?[0]},
+                #[cfg(feature="qa-spawn-egg-goat-native")]
+                10=>FarmExtra::GoatSource{traits:crate::goat_egg_traits::Traits::decode(take(suffix,&mut pos,11)?).ok_or(FarmCodecError::InvalidRecord)?},
                 1 => {
                     let b = take(suffix, &mut pos, 2)?;
                     FarmExtra::Goat { horns: b[0], screaming: b[1] != 0 }
@@ -697,6 +705,8 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                     MobKind::PolarBear if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
                     #[cfg(feature="qa-spawn-egg-farm")]
                     MobKind::Rabbit=>mob.egg_rabbit_variant().map(|v|FarmExtra::SpawnEggRabbit{variant:v as u8}),
+                    #[cfg(feature="qa-spawn-egg-goat-native")]
+                    MobKind::Goat if mob.egg_spawned()=>mob.goat_source_traits_for_age(juvenile_ticks>0).map(|traits|FarmExtra::GoatSource{traits}),
                     MobKind::Goat => Some(FarmExtra::Goat {
                         horns: mob.goat_horns(),
                         screaming: mob.goat_screaming(),
@@ -753,6 +763,8 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         match r.extra {
             #[cfg(feature="qa-spawn-egg-farm")]
             Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})=>{}, // applied after actual age restoration below
+            #[cfg(feature="qa-spawn-egg-goat-native")]
+            Some(FarmExtra::GoatSource{..})=>{},
             Some(FarmExtra::Goat { horns, screaming }) => {
                 mob.restore_goat(horns, screaming)
             }
@@ -787,6 +799,8 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         match r.extra{
             Some(FarmExtra::SpawnEgg)=>assert!(mob.mark_egg_spawned()),
             Some(FarmExtra::SpawnEggRabbit{variant})=>assert!(mob.mark_egg_rabbit(crate::spawn_egg_farm::RabbitVariant::from_byte(variant).unwrap())),
+            #[cfg(feature="qa-spawn-egg-goat-native")]
+            Some(FarmExtra::GoatSource{traits})=>assert!(mob.mark_goat_source(traits)),
             _=>{}
         }
         mobs.push(mob);

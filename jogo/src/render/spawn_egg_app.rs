@@ -122,6 +122,7 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     for(i,id)in [spawn_egg::COW,spawn_egg::SHEEP,spawn_egg::CHICKEN,spawn_egg::RABBIT,spawn_egg::PIG].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&reg,id,5));}
     #[cfg(feature="qa-spawn-egg-mooshroom")] {st.inventory.slots[6]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,5));}
     #[cfg(feature="qa-spawn-egg-polar-bear")] {st.inventory.slots[7]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,5));}
+    #[cfg(feature="qa-spawn-egg-goat-native")] {st.inventory.slots[8]=Some(ItemStack::new(&reg,spawn_egg::GOAT,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -167,6 +168,15 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         let child=a.mobs.last().ok_or("filhote de urso polar ausente")?;assert!(child.kind==MobKind::PolarBear&&child.is_juvenile());assert_eq!(child.def().half_width,0.35);assert_eq!(child.def().height,0.7);
         assert_eq!(a.survival.inventory.held().unwrap().count,3);
         println!("SPAWN_EGG_POLAR_BEAR_APP_OK actual_adult=1 actual_child=1 survival_debit=2 authoritative_body=1");
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    {
+        a.survival.inventory.set_selected(8);aim(&mut a,p(30.5,220.,29.5),p(30.5,219.99,27.5));a.use_right(true);
+        let goat=a.mobs.last().ok_or("cabra ausente")?;let pos=goat.pos;assert_eq!(goat.kind,MobKind::Goat);assert!(matches!(goat.goat_source_horn_mask(),Some(1|2|3)));
+        aim(&mut a,p(30.5,220.,29.5),pos+Vec3::new(0.,0.65,0.));a.use_right(true);
+        let child=a.mobs.last().ok_or("filhote de cabra ausente")?;assert!(child.kind==MobKind::Goat&&child.is_juvenile());assert_eq!(child.goat_source_horn_mask(),Some(0));assert_eq!(child.def().damage,1.);
+        assert_eq!(a.survival.inventory.held().unwrap().count,3);
+        println!("SPAWN_EGG_GOAT_APP_OK actual_adult=1 actual_child=1 source_side_and_age=1 survival_debit=2");
     }
     let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;let count=a.survival.use_counter;
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
@@ -260,6 +270,11 @@ impl App{
         {
             let partial=clock.remainder()as f32/1_000_000_000.;let ticks=clock.simulated_ticks().saturating_sub(before);
             for mob in &mut self.mobs{mob.complete_selected_bear_visual(ticks,partial);}
+        }
+        #[cfg(feature="qa-spawn-egg-goat-native")]
+        {
+            let ticks=clock.simulated_ticks().saturating_sub(before);
+            if ticks>0{for mob in &mut self.mobs{let p=mob.pos.block_pos();if self.world.is_resident(p)&&self.streamer.is_active(ChunkPos::from_world(p.x,p.z)){mob.complete_selected_goat_memory(ticks);}}}
         }
         if self.world.egg_spawner_clocks.is_empty(){return}
         let mut rows=std::mem::take(&mut self.world.egg_spawner_clocks);let mut sequence=self.survival.use_counter;

@@ -21,6 +21,7 @@ pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub
 fn supported_station(id:ItemId)->bool{
     #[cfg(feature="qa-spawn-egg-mooshroom")] if id==spawn_egg::MOOSHROOM{return false} // native mycelium placement not represented yet
     #[cfg(feature="qa-spawn-egg-polar-bear")] if id==spawn_egg::POLAR_BEAR{return false} // source habitat not yet represented
+    #[cfg(feature="qa-spawn-egg-goat-native")] if id==spawn_egg::GOAT{return false} // selected habitat not verified
     spawn_egg::by_item(id).is_some()
 }
 fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}

@@ -79,6 +79,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
 fn supported(egg:Egg)->bool{
     #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return true}
+    #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return true}
     matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)
 }
 fn matches_source_type(egg:Egg,kind:MobKind)->bool{
@@ -157,6 +158,12 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    if m.kind==MobKind::Goat{
+        use crate::goat_egg_traits::Traits;
+        let t=if let Some(p)=offspring{Traits::same_parent_child(p.goat_parent_traits(),draw)}else{Traits::adult(draw)}.ok_or(Rejected::Random)?;
+        if !m.mark_goat_source(t){return Err(Rejected::InvalidSite)}m.farm_kept=true;return Ok(m);
+    }
     if m.kind==MobKind::Rabbit{
         let b=rabbit_biome(w,m.pos)?;
         let v=if let Some(parent)=offspring{rabbit_offspring(b,parent.egg_rabbit_variant().ok_or(Rejected::UnsupportedRabbit)?,draw)?}else{rabbit_variant(b,draw)?};
@@ -194,6 +201,7 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
+    #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
     let pos=Vec3::new(pos[0]as f32,pos[1]as f32,pos[2]as f32);let cell=pos.block_pos();let support=cell+IVec3::new(0,-1,0);
     if !inside_world(w,cell)||!inside_world(w,support){return Attempt::Skipped}
@@ -284,6 +292,47 @@ mod tests{
         assert_eq!(restored[1].def().half_width,0.7);assert_eq!(restored[1].def().height,1.4);
         assert!(!restored[1].is_juvenile()&&restored[1].egg_spawned());
         println!("SPAWN_EGG_POLAR_BEAR_OK actual_native_adult=1 same_type_child=1 authoritative_age_dimensions=1 cold_origin=1 maturity24000=1");
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    #[test]fn spawn_egg_goat_source_native_body_model_memory_and_cold(){
+        use crate::{goat_egg_traits::Traits,mob_model::{self,MobModelParams,PartTex}};
+        struct GDraw{script:Script,doubles:std::collections::VecDeque<f64>}
+        impl NaturalDraws for GDraw{
+            fn bounded(&mut self,n:u32)->Option<u32>{self.script.bounded(n)}
+            fn unit(&mut self)->Option<f32>{self.script.unit()}
+            fn source_double(&mut self)->Option<f64>{self.doubles.pop_front()}
+        }
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        for x in 5..=12{for z in 5..=12{w.set_block_quiet(IVec3::new(x,220,z),block::GRASS);}}
+        let at=IVec3::new(8,220,8);let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::GOAT,4));let mut mobs=Vec::new();
+        let mut d=GDraw{script:Script::new(&[(601,0),(5401,0),(2,1)],&[0.25,0.05]),doubles:[0.01].into()};
+        let a=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:at,face:IVec3::new(0,1,0)},81,0,256,&mut d).unwrap();assert!(!a.baby);
+        let initial=Traits{horns:2,screaming:true,baby:false,long_jump:600,ram:600};
+        assert_eq!(mobs[0].goat_source_traits_for_age(false),Some(initial));assert_eq!(mobs[0].goat_horns(),1);assert_eq!(mobs[0].def().damage,2.);
+        assert!(d.script.ints.is_empty()&&d.script.floats.is_empty()&&d.doubles.is_empty());
+        let horns=|m:&Mob|mob_model::live_mob_parts(m,&MobModelParams::idle()).into_iter().filter(|p|matches!(p.tex,PartTex::Tile{side,..} if side==crate::texture::TILE_GOAT_HORN)).collect::<Vec<_>>();
+        let h=horns(&mobs[0]);assert_eq!(h.len(),2);assert!(h.iter().all(|p|p.min.x+p.max.x>0.));
+        let mut d=GDraw{script:Script::new(&[(601,1),(5401,1),(2,0)],&[]),doubles:Default::default()};
+        let child=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:81},83,0,256,&mut d).unwrap();assert!(child.baby);
+        assert!(mobs[1].goat_screaming());assert_eq!(mobs[1].goat_source_horn_mask(),Some(0));assert!(horns(&mobs[1]).is_empty());assert_eq!(mobs[1].def().damage,1.);assert_eq!(mobs[1].def().half_width,0.225);assert_eq!(mobs[1].def().height,0.65);
+        assert_eq!(inv.held().unwrap().count,2);
+        for m in &mut mobs{m.complete_selected_goat_memory(17);}
+        let rows=crate::farm_save::snapshot(&mobs,17);assert!(rows.iter().all(|r|matches!(r.extra,Some(crate::farm_save::FarmExtra::GoatSource{..}))));
+        w.set_farm_records(&rows).unwrap();let raw=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());let game=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(game.world.farm_records(),rows);
+        let mut restored=Vec::new();crate::farm_save::restore(&mut restored,&rows,17);
+        assert_eq!(restored[0].goat_source_traits_for_age(false).unwrap().ram,583);assert_eq!(restored[0].goat_source_traits_for_age(false).unwrap().long_jump,583);
+        assert_eq!(horns(&restored[0]),h);assert_eq!(restored[1].aabb(),mobs[1].aabb());
+        assert!(!crate::breeding::advance_with_birth_events(&mut restored,&w,24000,false,|_,_|panic!("no birth")));
+        assert_eq!(restored[1].goat_source_horn_mask(),Some(3));assert_eq!(horns(&restored[1]).len(),4);assert_eq!(restored[1].def().damage,2.);
+        // Existing food-birth transaction uses selected source child
+        // state when either genuine adult is from the source cohort.
+        restored[1].pos=restored[0].pos+Vec3::new(0.2,0.,0.);
+        for m in &mut restored{assert!(crate::breeding::feed(m,crate::item::ITEM_WHEAT,24001));}
+        let mut births=0;
+        crate::breeding::advance_with_birth_events(&mut restored,&w,24001+crate::breeding::COURTSHIP_TICKS,true,|_,k|{assert_eq!(k,MobKind::Goat);births+=1;});
+        assert_eq!(births,1);let baby=restored.last().unwrap();assert!(baby.is_juvenile());assert!(baby.goat_screaming());assert_eq!(baby.goat_source_horn_mask(),Some(0));assert!(baby.egg_spawned());
+        assert!(crate::farm_save::encode(&crate::farm_save::snapshot(&restored,24001+crate::breeding::COURTSHIP_TICKS)).is_ok());
+        println!("SPAWN_EGG_GOAT_NATIVE_OK actual_adult=1 same_parent_child=1 both_horn_segments=1 selected_age_damage=1 completed_memory=17 cold=1 food_child=1");
     }
     #[test]fn spawn_egg_farm_rabbit_source_variant_and_cold_body(){
         use RabbitVariant::*;let mut counts=[0;6];

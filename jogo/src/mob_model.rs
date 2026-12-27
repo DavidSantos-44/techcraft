@@ -918,6 +918,14 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
         // Chifres conforme os restantes; preparando a investida
         // abaixa a cabeça.
         let mut parts=goat_parts(params,mob.goat_preparing()||mob.goat_ramming());
+        #[cfg(feature="qa-spawn-egg-goat-native")]
+        if let Some(mask)=mob.goat_source_horn_mask(){
+            // Remove every segment of the missing side, not just one
+            // segment. Model faces forward -Z: negative local x is left.
+            parts.retain(|part|!matches!(part.tex,PartTex::Tile{side,..} if side==tex::TILE_GOAT_HORN)||{
+                let bit=if part.min.x+part.max.x<0.{1}else{2};mask&bit!=0
+            });return parts;
+        }
         let horns=mob.goat_horns();
         parts.retain(|part|!matches!(part.tex,PartTex::Tile{side,..}
             if side==tex::TILE_GOAT_HORN&&horns==0));

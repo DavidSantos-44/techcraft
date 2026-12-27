@@ -1005,6 +1005,7 @@ pub struct Mob {
     /// (recarga/preparo/carga/direção travada).
     goat_horns:u8,
     goat_screaming:bool,
+    #[cfg(feature="qa-spawn-egg-goat-native")] goat_source_traits:Option<crate::goat_egg_traits::Traits>,
     goat_ram_cooldown:f32,
     goat_prepare:f32,
     goat_ram_left:f32,
@@ -1185,6 +1186,7 @@ impl Mob {
             axolotl_play_dead:0.,axolotl_air:crate::mobs_restantes::AXOLOTL_AIR_SECS,
             goat_horns:crate::mobs_restantes::goat_horns_from_roll(seed),
             goat_screaming:crate::mobs_restantes::goat_screaming_from_roll(seed),
+            #[cfg(feature="qa-spawn-egg-goat-native")] goat_source_traits:None,
             goat_ram_cooldown:6.,goat_prepare:0.,goat_ram_left:0.,
             goat_ram_dir:Vec3::ZERO,goat_ram_hit:false,
             #[cfg(feature="qa-goat-source-horn")] goat_source_horn_selected:false,
@@ -1271,6 +1273,8 @@ impl Mob {
             if self.source_farm_dimensions_selected&&crate::creeper_game_damage::source_farm_dimensions(self.kind,true).is_some(){return 0.5;}
             #[cfg(feature="qa-spawn-egg-polar-bear")]
             if self.source_farm_dimensions_selected&&self.kind==MobKind::PolarBear{return 0.5;}
+            #[cfg(feature="qa-spawn-egg-goat-native")]
+            if self.source_farm_dimensions_selected&&self.kind==MobKind::Goat{return 0.5;}
             if self.kind==MobKind::Turtle{crate::tartaruga::BABY_SCALE}else{0.55}
         } else { 1.0 }
     }
@@ -1349,6 +1353,7 @@ impl Mob {
         // The bear has its own verified age scale, without enlarging the
         // creeper farm damage classification to unverified body types.
         #[cfg(feature="qa-spawn-egg-polar-bear")] let selected=selected||self.kind==MobKind::PolarBear;
+        #[cfg(feature="qa-spawn-egg-goat-native")] let selected=selected||self.kind==MobKind::Goat;
         self.source_farm_dimensions_selected=selected;selected
     }
     #[cfg(feature="qa-spawn-egg-farm")]
@@ -1365,6 +1370,64 @@ impl Mob {
     pub(crate) fn egg_rabbit_variant(&self)->Option<crate::spawn_egg_farm::RabbitVariant>{self.egg_rabbit_variant}
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn egg_spawned(&self)->bool{self.egg_spawned}
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn mark_goat_source(&mut self,t:crate::goat_egg_traits::Traits)->bool{
+        if self.kind!=MobKind::Goat||!t.valid()||t.baby!=self.is_juvenile()||!self.select_source_farm_dimensions()||!self.select_goat_source_horn_qa(){return false;}
+        self.egg_spawned=true;self.apply_goat_source_traits(t);true
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    fn apply_goat_source_traits(&mut self,t:crate::goat_egg_traits::Traits){
+        self.goat_horns=t.horns.count_ones()as u8;self.goat_screaming=t.screaming;
+        self.goat_ram_cooldown=f32::from(t.ram)/20.;self.goat_source_traits=Some(t);
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn goat_source_traits_for_age(&self,baby:bool)->Option<crate::goat_egg_traits::Traits>{
+        self.goat_source_traits.map(|mut t|{t.age_boundary(baby);t})
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn goat_parent_traits(&self)->crate::goat_egg_traits::Traits{
+        self.goat_source_traits_for_age(self.is_juvenile()).unwrap_or(crate::goat_egg_traits::Traits{
+            // Legacy parent supplies only its known screaming bit; horns
+            // are irrelevant to child finalization, not reconstructed.
+            horns:0,screaming:self.goat_screaming(),baby:self.is_juvenile(),long_jump:0,ram:0})
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn goat_source_horn_mask(&self)->Option<u8>{self.goat_source_traits_for_age(self.is_juvenile()).map(|t|t.horns)}
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn sync_goat_source_age(&mut self){
+        if let Some(t)=self.goat_source_traits_for_age(self.is_juvenile()){self.apply_goat_source_traits(t);}
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    pub(crate) fn complete_selected_goat_memory(&mut self,ticks:u64){
+        if let Some(mut t)=self.goat_source_traits_for_age(self.is_juvenile()){t.advance_memory(ticks);self.apply_goat_source_traits(t);}
+    }
+    #[cfg(feature="qa-spawn-egg-goat-native")]
+    fn reset_selected_goat_ram(&mut self)->bool{
+        let Some(mut t)=self.goat_source_traits else{return false};
+        let p=self.pos.block_pos();let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.next_rand(),0,crate::chunk::ChunkPos::from_world(p.x,p.z));
+        if t.reset_ram(&mut draw){self.apply_goat_source_traits(t);}
+        true
+    }
+    fn reset_goat_ram_cooldown(&mut self){
+        #[cfg(feature="qa-spawn-egg-goat-native")] if self.reset_selected_goat_ram(){return}
+        let(lo,hi)=if self.goat_screaming{crate::mobs_restantes::GOAT_SCREAMING_COOLDOWN_SECS}else{crate::mobs_restantes::GOAT_RAM_COOLDOWN_SECS};
+        self.goat_ram_cooldown=lo+self.rand_f32()*(hi-lo);
+    }
+    /// Called only after the real horn drop has committed. Selected
+    /// side masks never drift from the legacy count bridge.
+    fn commit_goat_horn_loss(&mut self){
+        #[cfg(feature="qa-spawn-egg-goat-native")]
+        if let Some(mut t)=self.goat_source_traits{
+            use crate::goat_egg_traits::Side;
+            let side=match t.horns{
+                1=>Side::Left,2=>Side::Right,3=>{
+                    let p=self.pos.block_pos();let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(self.next_rand(),0,crate::chunk::ChunkPos::from_world(p.x,p.z));
+                    let Some(side)=t.dropped_side(&mut rng)else{return};side
+                },_=>return};
+            if t.commit_horn(side){self.apply_goat_source_traits(t);}return;
+        }
+        self.goat_horns-=1;
+    }
     #[cfg(feature="qa-farm-source-dimensions")]
     pub(crate) fn source_farm_dimensions_selected(&self)->bool{self.source_farm_dimensions_selected}
     pub fn def(&self) -> MobDef {
@@ -1389,6 +1452,8 @@ impl Mob {
         if let Some((width,height,_))=self.source_farm_dimensions_selected.then(||crate::creeper_game_damage::source_farm_dimensions(self.kind,self.is_juvenile())).flatten(){
             def.half_width=width*0.5;def.height=height;return def;
         }
+        #[cfg(feature="qa-spawn-egg-goat-native")]
+        if let Some(t)=self.goat_source_traits_for_age(self.is_juvenile()){def.damage=t.attack_damage();}
         let scale = self.visual_scale();
         def.half_width *= scale;
         def.height *= scale;
@@ -1807,9 +1872,11 @@ impl Mob {
             r.done=true;m.goat_ram_left=0.;m.vel=Vec3::ZERO;m.state=MobState::Idle;
             // Validate the bounded delay before any horn or hit receipt.
             let Some(cooldown)=ram_policy::sample_cooldown(m.goat_screaming,bounded)else{return Event::Refused;};
+            #[cfg(feature="qa-spawn-egg-goat-native")]
+            if let Some(mut t)=m.goat_source_traits{t.ram=cooldown;m.apply_goat_source_traits(t);}
             if matches!(reason,Reason::Horn{..}){
                 let dropped=mr::stage_source_horn_drop(w,m.pos+Vec3::new(0.,0.8,0.),ground);
-                if dropped{m.goat_horns-=1;}
+                if dropped{m.commit_goat_horn_loss();}
                 reason=Reason::Horn{dropped};
             }
             if matches!(reason,Reason::Hit{..}){m.goat_ram_hit=true;}
@@ -6351,12 +6418,10 @@ fn update_mobs_full_impl(
             // a investida em bloco sólido pode arrancar o chifre
             // (tratado depois da física, com hit_wall).
             use crate::mobs_restantes as mr;
-            mob.goat_ram_cooldown=(mob.goat_ram_cooldown-dt).max(0.);
-            let reset_cooldown=|mob:&mut Mob|{
-                let (lo,hi)=if mob.goat_screaming{mr::GOAT_SCREAMING_COOLDOWN_SECS}
-                    else{mr::GOAT_RAM_COOLDOWN_SECS};
-                mob.goat_ram_cooldown=lo+mob.rand_f32()*(hi-lo);
-            };
+            #[cfg(feature="qa-spawn-egg-goat-native")] let source_goat=mob.goat_source_traits.is_some();
+            #[cfg(not(feature="qa-spawn-egg-goat-native"))] let source_goat=false;
+            if !source_goat{mob.goat_ram_cooldown=(mob.goat_ram_cooldown-dt).max(0.);}
+            let reset_cooldown=|mob:&mut Mob|mob.reset_goat_ram_cooldown();
             if mob.goat_ram_left>0.{
                 mob.state=MobState::Chase;
                 mob.goat_ram_left=(mob.goat_ram_left-dt).max(0.);
@@ -6369,7 +6434,7 @@ fn update_mobs_full_impl(
                     let kb=if mob.goat_screaming{17.}else{13.};
                     outcome.add_player_strike(PlayerStrike {
                         #[cfg(feature="qa-player-contact-app")] identified_zombie:None,
-                        source:mob.pos,damage:mr::GOAT_RAM_DAMAGE,
+                        source:mob.pos,damage:def.damage,
                         knockback:mob.goat_ram_dir*kb+Vec3::new(0.,3.5,0.),
                         wither_secs:0.,husk_unarmed:false,cave_spider_bite:false,
                     });
@@ -6745,10 +6810,7 @@ fn update_mobs_full_impl(
             // Investida bateu em bloco sólido: pode arrancar um
             // chifre (item cai onde bateu).
             mob.goat_ram_left=0.;
-            let (lo,hi)=if mob.goat_screaming{
-                crate::mobs_restantes::GOAT_SCREAMING_COOLDOWN_SECS
-            }else{crate::mobs_restantes::GOAT_RAM_COOLDOWN_SECS};
-            mob.goat_ram_cooldown=lo+mob.rand_f32()*(hi-lo);
+            mob.reset_goat_ram_cooldown();
             if mob.goat_horns>0&&!mob.is_juvenile(){
                 #[cfg(feature="qa-goat-source-horn")]
                 let drop_horn=if mob.goat_source_horn_selected{source_goat_snap}else{crate::mobs_restantes::horn_drops_from_roll(mob.next_rand())};
@@ -6763,10 +6825,10 @@ fn update_mobs_full_impl(
                     if directly{
                         #[cfg(feature="qa-goat-horn-atomic")]
                         if crate::mobs_restantes::stage_source_horn_drop(world,pos,ground_items){
-                            mob.goat_horns-=1;
+                            mob.commit_goat_horn_loss();
                         }
                     }else{
-                        mob.goat_horns-=1;
+                        mob.commit_goat_horn_loss();
                         outcome.horn_drops.push(pos);
                     }
                 }
@@ -8372,4 +8434,29 @@ fn ocelot_court_motion_source_speed_real_wall_no_teleport(){
     for y in 220..223{w.set_block_quiet(IVec3::new(7,y,5),STONE);}
     let mut stopped=false;for _ in 0..40{if b.tick_selected_ocelot_court_motion(&w,partner,|_|true)==Event::Blocked{stopped=true;break;}}
     assert!(stopped&&b.pos.x<7.);println!("OCELOT_COURT_MOTION_OK source08=1 actual_ground=1 wall_refused=1 no_teleport=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-goat-native"))]
+#[test]
+fn spawn_egg_goat_selected_side_commits_only_native_drop(){
+    use crate::{drops::{DroppedItem,DROP_ARCHIVE_LIMIT},item::{ItemStack,ITEM_GOAT_HORN},goat_egg_traits::Traits};
+    let mut w=World::new(20);
+    for x in 5..=13{for z in 5..=13{
+        w.set_block_quiet(IVec3::new(x,100,z),crate::block::GRASS);
+        for y in 101..=104{w.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    w.set_block_quiet(IVec3::new(9,101,8),crate::block::STONE);
+    let stack=ItemStack::new(&ItemRegistry::new(),ITEM_GOAT_HORN,1);
+    let item=DroppedItem::new(stack,Vec3::new(6.5,101.,6.5),Vec3::ZERO);
+    let mut m=Mob::new(MobKind::Goat,Vec3::new(8.5,101.,8.5),91);
+    assert!(m.mark_goat_source(Traits{horns:2,screaming:true,baby:false,long_jump:500,ram:0}));
+    assert!(m.arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));
+    let mut mobs=vec![m];let mut drops=vec![item;DROP_ARCHIVE_LIMIT];let player=Vec3::new(16.5,101.,8.5);
+    let out=update_mobs_full(&mut mobs,&w,player,false,0.5,0.05,false,None,None,None,None,&mut drops,crate::golfinho::PlayerWater::Dry,false,|_|{});
+    assert_eq!(mobs[0].goat_source_horn_mask(),Some(2));assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);assert!(out.horn_drops.is_empty());
+    drops.clear();mobs[0].pos=Vec3::new(8.5,101.,8.5);assert!(mobs[0].arm_goat_ram_fixture(Vec3::new(1.,0.,0.)));
+    let out=update_mobs_full(&mut mobs,&w,player,false,0.5,0.05,false,None,None,None,None,&mut drops,crate::golfinho::PlayerWater::Dry,false,|_|{});
+    assert_eq!(mobs[0].goat_source_horn_mask(),Some(0));assert_eq!(mobs[0].goat_horns(),0);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);assert!(out.horn_drops.is_empty());
+    assert!((100..=300).contains(&mobs[0].goat_source_traits_for_age(false).unwrap().ram));
+    println!("SPAWN_EGG_GOAT_SIDE_DROP_OK actual_source_tag=1 full_archive_refusal=1 selected_right_once=1 source_scream_delay=1");
 }
