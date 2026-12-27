@@ -5,10 +5,10 @@ use std::path::Path;
 use wgpu::{Buffer,Device,CommandEncoder,Texture};
 
 #[derive(Default)]
-pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;17]}
-pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;17]}
+pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19]}
+pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;19]}
 impl PhaseTimer{
-    pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;17]}}
+    pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;19]}}
     pub fn mark(&mut self,i:usize){if let Some(p)=self.previous{let t=Instant::now();self.samples[i]=t.duration_since(p).as_secs_f64()*1e6;self.previous=Some(t);}}
 }
 #[derive(Default)]
@@ -167,7 +167,7 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
     let conn=app.gfx.as_ref().unwrap().connectivity_map();
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
     crate::diag::info(&format!("SYSTEMIC_DRAW_BASELINE actual_app=1 generated_chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
-    const NAMES:[&str;17]=["enqueue_uploads","surface_acquire","encoder+frustum","shadow_list_sort","shadow_encode","world_begin","world_list_sort","opaque_encode","entity_sky_encode","transparent_sort","transparent_encode","viewmodel_hud_encode","capture_setup","encoder_finish","queue_submit","capture_finish","present"];
+    const NAMES:[&str;19]=["enqueue_uploads","surface_acquire","encoder+frustum","shadow_list_sort","shadow_pass_drop","world_begin","world_list_sort","opaque_encode","entity_sky_encode","transparent_sort","world_pass_drop","viewmodel_hud_encode","capture_setup","encoder_finish","queue_submit","capture_finish","present","shadow_draw_loop","transparent_draw_loop"];
     for (label,n) in [("ordinary",0usize),("sparse",1),("mixed",10),("overflow",40)]{
         stage(app,n);
         if n==0{app.drops.clear();app.orbs.clear();}
@@ -181,7 +181,7 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
         let source_vertices=f.vertices.len();
         if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
         app.recycle_entity_frame(f.vertices);
-        let mut phases:[[Vec<f64>;17];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
+        let mut phases:[[Vec<f64>;19];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
         let mut overhead:[[Vec<f64>;2];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
         let mut entity=Vec::new();
         for sample in 0..66{

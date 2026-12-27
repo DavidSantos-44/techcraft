@@ -2442,6 +2442,7 @@ impl Gfx {
                 stats.shadow_sections += 1;
                 stats.shadow_quads += (*count / 6) as usize;
             }
+            phase!(17);
         }
 
         if shadow_enabled && shadow_redraw && self.shadow_resolution > 0 { phase!(4); }
@@ -2568,6 +2569,7 @@ impl Gfx {
                 pass.draw_indexed(0..*count, 0, 0..1);
                 stats.quads_drawn += (*count / 6) as usize;
             }
+            phase!(18);
 
         }
         phase!(10);
