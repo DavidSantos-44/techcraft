@@ -212,6 +212,11 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-creeper-astra")]mod brasa;
+#[cfg(feature="visual-aranha-astra")]mod trama;
+#[cfg(feature="visual-cavalo-astra")]mod alazao;
+#[cfg(feature="visual-esqueleto-astra")]mod marfim;
+#[cfg(feature="visual-zumbi-astra")]mod limo;
 #[cfg(feature="visual-porco-astra")]mod marcha;
 #[cfg(feature="visual-vaca-astra")]mod malha;
 #[cfg(feature="visual-galinha-astra")]mod pluma;
@@ -883,6 +888,11 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
+    #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
+    #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
+    #[cfg(feature="visual-esqueleto-astra")]marfim:marfim::Renderer,
+    #[cfg(feature="visual-zumbi-astra")]limo:limo::Renderer,
     #[cfg(feature="visual-porco-astra")]marcha:marcha::Renderer,
     #[cfg(feature="visual-vaca-astra")]malha:malha::Renderer,
     #[cfg(feature="visual-galinha-astra")]pluma:pluma::Renderer,
@@ -1786,6 +1796,11 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-esqueleto-astra")]let marfim=marfim::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-zumbi-astra")]let limo=limo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-porco-astra")]let marcha=marcha::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-vaca-astra")]let malha=malha::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-galinha-astra")]let pluma=pluma::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1868,6 +1883,11 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-creeper-astra")]brasa,
+            #[cfg(feature="visual-aranha-astra")]trama,
+            #[cfg(feature="visual-cavalo-astra")]alazao,
+            #[cfg(feature="visual-esqueleto-astra")]marfim,
+            #[cfg(feature="visual-zumbi-astra")]limo,
             #[cfg(feature="visual-porco-astra")]marcha,
             #[cfg(feature="visual-vaca-astra")]malha,
             #[cfg(feature="visual-galinha-astra")]pluma,
@@ -2176,6 +2196,11 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
+        #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
+        #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
+        #[cfg(feature="visual-esqueleto-astra")]bone_frame:&marfim::Frame,
+        #[cfg(feature="visual-zumbi-astra")]decay_frame:&limo::Frame,
         #[cfg(feature="visual-porco-astra")]pig_frame:&marcha::Frame,
         #[cfg(feature="visual-vaca-astra")]cow_frame:&malha::Frame,
         #[cfg(feature="visual-galinha-astra")]hen_frame:&pluma::Frame,
@@ -2245,6 +2270,11 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
+        #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
+        #[cfg(feature="visual-esqueleto-astra")]{stats.entity_vertices+=self.marfim.upload(&self.queue,bone_frame);}
+        #[cfg(feature="visual-zumbi-astra")]{stats.entity_vertices+=self.limo.upload(&self.queue,decay_frame);}
         #[cfg(feature="visual-porco-astra")]{stats.entity_vertices+=self.marcha.upload(&self.queue,pig_frame);}
         #[cfg(feature="visual-vaca-astra")]{stats.entity_vertices+=self.malha.upload(&self.queue,cow_frame);}
         #[cfg(feature="visual-galinha-astra")]{stats.entity_vertices+=self.pluma.upload(&self.queue,hen_frame);}
@@ -2441,6 +2471,11 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-esqueleto-astra")]self.marfim.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-zumbi-astra")]self.limo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-porco-astra")]self.marcha.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-vaca-astra")]self.malha.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-galinha-astra")]self.pluma.draw(&mut pass,&self.bind_group);
@@ -2948,6 +2983,11 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
+    #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
+    #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
+    #[cfg(feature="visual-esqueleto-astra")]marfim:std::cell::RefCell<marfim::Frame>,
+    #[cfg(feature="visual-zumbi-astra")]limo:std::cell::RefCell<limo::Frame>,
     #[cfg(feature="visual-porco-astra")]marcha:std::cell::RefCell<marcha::Frame>,
     #[cfg(feature="visual-vaca-astra")]malha:std::cell::RefCell<malha::Frame>,
     #[cfg(feature="visual-galinha-astra")]pluma:std::cell::RefCell<pluma::Frame>,
@@ -3351,6 +3391,11 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
+            #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
+            #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
+            #[cfg(feature="visual-esqueleto-astra")]marfim:Default::default(),
+            #[cfg(feature="visual-zumbi-astra")]limo:Default::default(),
             #[cfg(feature="visual-porco-astra")]marcha:Default::default(),
             #[cfg(feature="visual-vaca-astra")]malha:Default::default(),
             #[cfg(feature="visual-galinha-astra")]pluma:Default::default(),
@@ -4095,6 +4140,18 @@ impl App {
         #[cfg(feature="visual-golem-astra")]
         if kind==MobKind::Golem {
             self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-creeper-astra")]
+        if kind==MobKind::Creeper {
+            self.brasa.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-aranha-astra")]
+        if matches!(kind,MobKind::Spider|MobKind::CaveSpider) {
+            self.trama.get_mut().die(kind,pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
+        }
+        #[cfg(feature="visual-esqueleto-astra")]
+        if let Some(variant)=marfim::variant(kind){
+            self.marfim.get_mut().die(variant,pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
         }
         #[cfg(feature="visual-porco-astra")]
         if kind==MobKind::Pig{self.marcha.get_mut().die(pos,self.start.elapsed().as_secs_f32());}
@@ -10884,6 +10941,10 @@ impl App {
         *self.ocaso.get_mut()=Default::default();
         #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
         #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+        #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+        #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
+        #[cfg(feature="visual-esqueleto-astra")]self.marfim.get_mut().reset();
         #[cfg(feature="visual-porco-astra")]self.marcha.get_mut().reset();
         #[cfg(feature="visual-vaca-astra")]self.malha.get_mut().reset();
         #[cfg(feature="visual-galinha-astra")]self.pluma.get_mut().reset();
@@ -12719,6 +12780,10 @@ impl App {
                 *self.ocaso.get_mut()=Default::default();
                 #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
                 #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+                #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+                #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+                #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
+                #[cfg(feature="visual-esqueleto-astra")]self.marfim.get_mut().reset();
                 #[cfg(feature="visual-porco-astra")]self.marcha.get_mut().reset();
                 #[cfg(feature="visual-vaca-astra")]self.malha.get_mut().reset();
                 #[cfg(feature="visual-galinha-astra")]self.pluma.get_mut().reset();
@@ -13815,6 +13880,11 @@ impl App {
                         self.queue_affected_many(&changed);
                     }
                 }
+                #[cfg(feature="visual-creeper-astra")]
+                {
+                    let surface=self.world.surface_height(strike.x.floor() as i32,strike.z.floor() as i32);
+                    crate::mobs::charge_at_strike(&mut self.mobs,Vec3::new(strike.x,surface as f32,strike.z));
+                }
                 self.lightning_pos = Some(strike);
                 self.weather.flash = 1.0;
                 // Trovão com atraso pela distância (v11): ~343 m/s
@@ -14210,6 +14280,10 @@ impl App {
             self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
+            #[cfg(feature="visual-creeper-astra")]
+            for tile in [crate::texture::TILE_LEAVES,crate::texture::TILE_LAVA] {
+                self.particles.spawn_burst(center,tile,30,4.8,1.2,0.62);
+            }
             self.creeper_blast(center);
         }
         if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
@@ -14311,6 +14385,12 @@ impl App {
         {
             #[cfg(feature="visual-golem-astra")]
             if _kind==MobKind::Golem {self.forja.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-creeper-astra")]
+            if _kind==MobKind::Creeper {self.brasa.get_mut().die(pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-aranha-astra")]
+            if matches!(_kind,MobKind::Spider|MobKind::CaveSpider) {self.trama.get_mut().die(_kind,pos,0.,self.start.elapsed().as_secs_f32());}
+            #[cfg(feature="visual-esqueleto-astra")]
+            if let Some(variant)=marfim::variant(_kind){self.marfim.get_mut().die(variant,pos,0.,self.start.elapsed().as_secs_f32());}
             #[cfg(feature="visual-porco-astra")]
             if _kind==MobKind::Pig{self.marcha.get_mut().die(pos,self.start.elapsed().as_secs_f32());}
             #[cfg(feature="visual-vaca-astra")]
@@ -15977,6 +16057,10 @@ impl App {
             *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+            #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
+            #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
+            #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
+            #[cfg(feature="visual-esqueleto-astra")]self.marfim.get_mut().reset();
             #[cfg(feature="visual-porco-astra")]self.marcha.get_mut().reset();
             #[cfg(feature="visual-vaca-astra")]self.malha.get_mut().reset();
             #[cfg(feature="visual-galinha-astra")]self.pluma.get_mut().reset();
@@ -16020,6 +16104,35 @@ impl App {
             let mut frame=self.forja.borrow_mut();
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
+        }
+        #[cfg(feature="visual-creeper-astra")]{
+            let mut frame=self.brasa.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+        }
+        #[cfg(feature="visual-aranha-astra")]{
+            let mut frame=self.trama.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+        }
+        #[cfg(feature="visual-cavalo-astra")]{
+            let mut frame=self.alazao.borrow_mut();
+            frame.clear();
+        }
+        #[cfg(feature="visual-esqueleto-astra")]{
+            let mut frame=self.marfim.borrow_mut();
+            frame.clear();
+            frame.deaths(self.player.eye(),time);
+            if self.base_seed==20261215 && self.current_world.as_ref().is_some_and(|w|w.slug=="astra-marfim"){
+                frame.gallery(self.player.eye(),time);
+            }
+        }
+        #[cfg(feature="visual-zumbi-astra")]{
+            let mut frame=self.limo.borrow_mut();
+            frame.clear();
+            if self.base_seed==20261215 && self.current_world.as_ref().is_some_and(|w|w.slug=="astra-limo"){
+                frame.gallery(self.player.eye(),time);
+            }
         }
         #[cfg(feature="visual-porco-astra")]{
             let mut frame=self.marcha.borrow_mut();
@@ -16103,7 +16216,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
-        self.horse_vertices(&mut out);
+        self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
@@ -16191,6 +16304,37 @@ impl App {
             if mob.kind==MobKind::Golem && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
                 if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
+            #[cfg(feature="visual-creeper-astra")]
+            if mob.kind==MobKind::Creeper && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.3,0.),1.6)){continue;}
+                if self.brasa.borrow_mut().add(mob,self.player.eye(),time){continue;}
+            }
+            #[cfg(feature="visual-aranha-astra")]
+            if matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider) && self.gfx.is_some() {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.5,0.),2.0)){continue;}
+                if self.trama.borrow_mut().add(mob,self.player.eye(),time,&self.world){continue;}
+            }
+            #[cfg(feature="visual-esqueleto-astra")]
+            if self.gfx.is_some() && marfim::variant(mob.kind).is_some(){
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.2,0.),1.8)){continue;}
+                if self.marfim.borrow_mut().add(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,1.4,0.))){continue;}
+            }
+            #[cfg(feature="visual-zumbi-astra")]
+            if self.gfx.is_some() && limo::variant(mob.kind).is_some(){
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.2,0.),1.8)){continue;}
+                let eye=self.player.eye();
+                let light=self.light_at(mob.pos+Vec3::new(0.,1.4,0.));
+                let swim=mob.kind==MobKind::Drowned && crate::block::is_water(self.world.get_block(mob.pos.block_pos()));
+                let mut frame=self.limo.borrow_mut();
+                if frame.add(mob,eye,swim,light){
+                    #[cfg(feature="qa-tridente")]
+                    if mob.has_trident(){
+                        let hand=frame.last_hand((mob.pos-eye).length());
+                        push_flat_drop(&mut out,hand,mob.yaw,crate::tridente::tile(),light);
+                    }
+                    continue;
+                }
             }
             #[cfg(feature="visual-porco-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Pig{
@@ -19107,6 +19251,11 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
+                            #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
+                            #[cfg(feature="visual-esqueleto-astra")]&self.marfim.borrow(),
+                            #[cfg(feature="visual-zumbi-astra")]&self.limo.borrow(),
                             #[cfg(feature="visual-porco-astra")]&self.marcha.borrow(),
                             #[cfg(feature="visual-vaca-astra")]&self.malha.borrow(),
                             #[cfg(feature="visual-galinha-astra")]&self.pluma.borrow(),

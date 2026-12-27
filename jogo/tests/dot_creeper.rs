@@ -9,7 +9,7 @@ use jogo_voxel::{
         CREEPER_FUSE_SECS,
     },
     soundpack::candidate_stems,
-    texture::{generate_atlas, ATLAS_LAYERS, TILE_BONE_MEAL, TILE_SIZE},
+    texture::{generate_atlas, atlas_layers, ATLAS_LAYERS, TILE_BONE_MEAL, TILE_SIZE},
     world::World,
 };
 
@@ -146,7 +146,14 @@ fn modelo_e_aviso_originais_sem_instalacao() {
     assert_eq!(EntitySheet::Creeper.layer(), TILE_BONE_MEAL + 1);
     let len = (TILE_SIZE * TILE_SIZE * 4) as usize;
     let atlas = generate_atlas();
-    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * len);
+    // The core prefix is unchanged by later optional rooms, but the
+    // consolidated profile reserves 8 dungeon slots + 1 trident slot.
+    // Exact total, not a lower bound; the Creeper pixels below still
+    // have to match their historical layer byte-for-byte.
+    let suffix = if cfg!(feature="qa-tridente") { 9 } else if cfg!(feature="qa-masmorra") { 8 } else { 0 };
+    #[cfg(not(any(feature="qa-stonecutter-runtime",feature="qa-recovery-compass-runtime",feature="qa-chiseled-bookshelf-runtime",feature="qa-composter-runtime")))]
+    assert_eq!(atlas_layers(), ATLAS_LAYERS + suffix);
+    assert_eq!(atlas.len(), atlas_layers() as usize * len);
     let start = EntitySheet::Creeper.layer() as usize * len;
     assert_eq!(&atlas[start..start + len], &procedural_sheet(EntitySheet::Creeper));
     let alarm = synth(Sound::CreeperFuse, 8_000, 9);

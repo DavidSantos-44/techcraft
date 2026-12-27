@@ -374,7 +374,9 @@ mod masmorra;
 #[cfg(feature="qa-tridente")]
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
+mod brasa;
 fn supported_disk_version(version:u32)->bool{
+    if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
     #[cfg(feature="qa-camaras")]
@@ -1263,7 +1265,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
-    out
+    brasa::wrap(out,world,extras,others)
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let worlds=||std::iter::once(world).chain(others.iter().map(|(w,_)|*w));
@@ -3713,6 +3715,7 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
     // entao TRI1/MSR1/CTS1/CAM1 internos seguem a cadeia G35.
@@ -6053,6 +6056,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)?;Ok(())}
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-tridente")] if save_version_of(bytes)==Some(tridente::VERSAO){validate_save_bytes(bytes)?;}

@@ -79,6 +79,11 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
 main-consolidada = [
     "visual-golem-astra",
+    "visual-creeper-astra",
+    "visual-aranha-astra",
+    "visual-cavalo-astra",
+    "visual-esqueleto-astra",
+    "visual-zumbi-astra",
     "visual-porco-astra",
     "visual-vaca-astra",
     "visual-galinha-astra",
@@ -116,6 +121,12 @@ qa-end-local-sky = ["qa-end-chorus-runtime", "render"]
 qa-end-panorama = ["qa-end-local-sky"]
 qa-end-normal-world = ["qa-end-panorama"]
 visual-golem-astra = ["render", "qa-golem-repair"]
+visual-creeper-astra = ["render"]
+visual-aranha-astra = ["render"]
+visual-cavalo-astra = ["render"]
+qa-alazao-foal-gallery = ["visual-cavalo-astra"]
+visual-esqueleto-astra = ["render"]
+visual-zumbi-astra = ["render"]
 visual-porco-astra = ["render"]
 visual-vaca-astra = ["render"]
 visual-galinha-astra = ["render"]
