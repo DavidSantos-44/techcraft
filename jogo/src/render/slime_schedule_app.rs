@@ -371,6 +371,33 @@ fn collect_creeper_obstacles(a:&App,out:&mut Vec<crate::math::Aabb>){
     out.extend(a.phantom_qa.iter().flat_map(|e|e.visible_flights(&a.world)).map(|f|f.bounds()));
 }
 impl App{
+    /// Exact ordinary local runtime and known occupation are the only
+    /// scope for this candidate; unavailable local data or signed
+    /// station must not inherit a new surface rule accidentally.
+    #[cfg(feature="qa-monster-mix-surface-distance")]
+    fn legacy_distance_eligibility(&self)->Option<pop::Eligibility>{
+        if self.world.dimension!=Dimension::Overworld||!self.slime_scheduler.as_ref().is_some_and(|r|r.creeper_enabled&&r.creeper_covered_only){return None;}
+        let clock=self.native_clock?;
+        self.world.engine_occupation.as_ref().filter(|h|h.known()&&h.sampled_ticks()==clock.simulated_ticks())?;
+        pop::engine_eligible(&self.world,&self.streamer,self.player.pos)
+    }
+    #[cfg(feature="qa-monster-mix-surface-distance")]
+    pub(super) fn tick_partitioned_legacy_spawner(&mut self,sun:f32,dt:f32,passives:bool)->Option<Mob>{
+        let policy=if self.spawner.ordinary_surface_due(dt){self.legacy_distance_eligibility()}else{None};
+        let cap=self.settings.difficulty.hostile_cap();let world=&self.world;
+        if let Some(eligible)=policy{
+            let player=self.player.pos;let spawn=self.world_spawn;
+            // Existing source check; no additional random draws. All
+            // legacy ordinary monster candidates retain their original
+            // picker (one kind, at most six positional attempts).
+            let accept=|feet:IVec3|eligible.contains(ChunkPos::from_world(feet.x,feet.z))&&world.is_resident(feet)&&
+                world.is_resident(feet+IVec3::new(0,-1,0))&&world.is_resident(feet+IVec3::new(0,1,0))&&
+                slime_spawn::scheduled_distance(feet,player,spawn);
+            self.spawner.tick_difficulty_passivos_surface(world,&self.mobs,self.player.pos,sun,dt,cap,passives,Some((true,&accept)))
+        }else{
+            self.spawner.tick_difficulty_passivos(world,&self.mobs,self.player.pos,sun,dt,cap,passives)
+        }
+    }
     #[cfg(feature="qa-creeper-scheduler-native")]
     pub(super) fn native_creeper_owns_legacy(&self,mob:&Mob)->bool{
         self.world.dimension==Dimension::Overworld&&self.slime_scheduler.as_ref().is_some_and(|r|r.owns_creeper_site(&self.world,mob.pos.block_pos()))
@@ -1047,4 +1074,84 @@ fn monster_mix_actual_producers_authored_ab(){
     assert!(roof.2>0,"roof-heavy geometry must exercise native covered admission");
     assert!(after.4>=before.4,"open fixture common neighbours did not improve: {before:?} versus {after:?}");
     println!("MONSTER_MIX_PARTITION_AB_OK ticks=600 active=81 fixture_not_vanilla=1 old_creepers={} old_native={} old_native_covered={} old_native_surface={} old_others={} old_legacy_creepers={} new_creepers={} new_native={} new_native_covered={} new_native_surface={} new_others={} new_legacy_creepers={} roof_creepers={} roof_native_covered={} roof_native_surface={} roof_others={} roof_legacy_creepers={} no_load=1 peaceful_refused=3",before.0,before.1,before.2,before.3,before.4,before.5,after.0,after.1,after.2,after.3,after.4,after.5,roof.0,roof.2,roof.3,roof.4,roof.5);
+}
+
+#[cfg(all(test,feature="qa-monster-mix-surface-distance"))]
+#[test]
+fn monster_shared_distance_actual_legacy_surface(){
+    use crate::{block::{STONE,GRASS},slime_population::EngineOccupation};
+    let seed=73;let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(seed);a.mobs.clear();
+    a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    let player=Vec3::new(8.5,231.,8.5);let far=Vec3::new(1000.5,231.,1000.5);
+    a.player=Player::new(player);a.world_spawn=far;
+    a.streamer=ChunkStreamer::new(StreamConfig::default());a.streamer.prime(&mut a.world,ChunkPos::new(0,0),4);
+    let positions:Vec<_>=a.streamer.active_positions().into_iter().collect();assert_eq!(positions.len(),81);
+    for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{a.world.set_block_quiet(IVec3::new(x+dx,230,z+dz),STONE);}}}
+    a.world.relight_positions(&positions);let n=a.world.chunk_count();
+    let version=br#"{"id":"1.21.1"}"#;
+    let rows=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+    let catalog=Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),rows.to_vec()))).unwrap();
+    let clock=Clock::from_parts(18_000,0,0,false).unwrap();a.native_clock=Some(clock);
+    a.world.engine_occupation=EngineOccupation::restore(clock,true,0,&[]);
+    a.slime_scheduler=Some(Runtime::ordinary(catalog,StructureCatalog::bake(version,[]).unwrap(),0));
+    // Explicit boundary from the prior generic source audit: player
+    // feet >24², <=128²; shared spawn block centre >=24².
+    assert!(!slime_spawn::scheduled_distance(IVec3::new(32,231,8),player,far));
+    assert!(slime_spawn::scheduled_distance(IVec3::new(33,231,8),player,far));
+    assert!(slime_spawn::scheduled_distance(IVec3::new(136,231,8),player,far));
+    assert!(!slime_spawn::scheduled_distance(IVec3::new(137,231,8),player,far));
+    let mut old_count=0;let mut new_count=0;let mut old_creepers=0;let mut new_creepers=0;
+    let mut old_near=0;let mut old_near_creepers=0;let mut same=0;let mut spawn_refused=0;
+    for rng_seed in (1..=1023u64).step_by(2){
+        a.world_spawn=far;a.spawner=Spawner::new(rng_seed);
+        let old=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,player,-1.,1.,12,false);
+        a.spawner=Spawner::new(rng_seed);
+        let new=a.tick_partitioned_legacy_spawner(-1.,1.,false);
+        if let Some(m)=old.as_ref(){
+            old_count+=1;if m.kind==MobKind::Creeper{old_creepers+=1;}
+            if slime_spawn::scheduled_distance(m.pos.block_pos(),player,far){
+                // Same valid legacy body, no random draw inserted before it.
+                let matched=new.as_ref().expect("valid prior surface candidate");
+                assert_eq!((m.id,m.kind,m.pos),(matched.id,matched.kind,matched.pos));same+=1;
+                a.world_spawn=m.pos;a.spawner=Spawner::new(rng_seed);
+                if let Some(alternate)=a.tick_partitioned_legacy_spawner(-1.,1.,false){
+                    assert_ne!(alternate.pos,m.pos);
+                    assert!(slime_spawn::scheduled_distance(alternate.pos.block_pos(),player,a.world_spawn));
+                }
+                spawn_refused+=1;
+            }else{
+                old_near+=1;if m.kind==MobKind::Creeper{old_near_creepers+=1;}
+            }
+        }
+        if let Some(m)=new.as_ref(){
+            new_count+=1;if m.kind==MobKind::Creeper{new_creepers+=1;}
+            assert!(slime_spawn::scheduled_distance(m.pos.block_pos(),player,far));
+            assert_eq!(Some(m.kind),old.as_ref().map(|x|x.kind));
+            assert!(a.streamer.is_active(ChunkPos::from_world(m.pos.block_pos().x,m.pos.block_pos().z)));
+        }
+    }
+    assert!(same>0&&old_near_creepers>0&&spawn_refused>0);
+    assert!(new_count<=old_count&&new_creepers<=old_creepers);
+    // Daytime common passive route remains byte-identical in the real
+    // producer despite its intentionally restrictive hostile policy.
+    a.world_spawn=far;
+    for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{a.world.set_block_quiet(IVec3::new(x+dx,230,z+dz),GRASS);}}}
+    a.world.relight_positions(&positions);
+    let mut passive_exact=0;
+    for rng_seed in (1..=127u64).step_by(2){
+        a.spawner=Spawner::new(rng_seed);
+        let old=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,player,1.,1.,12,true);
+        a.spawner=Spawner::new(rng_seed);
+        let new=a.tick_partitioned_legacy_spawner(1.,1.,true);
+        assert_eq!(old.as_ref().map(|m|(m.id,m.kind,m.pos)),new.as_ref().map(|m|(m.id,m.kind,m.pos)));
+        passive_exact+=usize::from(old.is_some());
+    }
+    assert!(passive_exact>0);
+    a.slime_scheduler=None;assert!(a.legacy_distance_eligibility().is_none());
+    a.spawner=Spawner::new(73);let old=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,player,-1.,1.,12,false);
+    a.spawner=Spawner::new(73);let fallback=a.tick_partitioned_legacy_spawner(-1.,1.,false);
+    assert_eq!(old.as_ref().map(|m|(m.id,m.kind,m.pos)),fallback.as_ref().map(|m|(m.id,m.kind,m.pos)));
+    assert_eq!(a.world.chunk_count(),n);
+    println!("MONSTER_SHARED_DISTANCE_OK draws=512 old_total={old_count} new_total={new_count} old_creepers={old_creepers} new_creepers={new_creepers} old_near={old_near} old_near_creepers={old_near_creepers} new_near=0 eligible_exact={same} shared_spawn_refused={spawn_refused} source_boundaries=4 passive_exact={passive_exact} fallback_exact=1 no_load=1");
 }

@@ -14469,7 +14469,11 @@ impl App {
         if !stage_slime_isolated&&!egg_stage_isolated&&!stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             let passives=self.eco.is_none();
             #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
-            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
+            #[cfg(feature="qa-monster-mix-surface-distance")]
+            let spawned=self.tick_partitioned_legacy_spawner(spawn_sun,dt,passives);
+            #[cfg(not(feature="qa-monster-mix-surface-distance"))]
+            let spawned=self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives);
+            if let Some(mob)=spawned {
                 #[cfg(feature="qa-creeper-scheduler-native")]
                 if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
                 #[cfg(not(feature="qa-creeper-scheduler-native"))]
