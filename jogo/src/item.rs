@@ -2337,8 +2337,17 @@ pub struct ItemComponents([u8;4]);
 impl ItemComponents{
     pub const EMPTY:Self=Self([0;4]);
     pub fn is_empty(self)->bool{self==Self::EMPTY}
-    #[cfg(feature="qa-feather-runtime-room")]
+    #[cfg(any(feature="qa-feather-runtime-room",feature="qa-skeleton-trap-items"))]
     pub(crate) fn bytes(self)->[u8;4]{self.0}
+    #[cfg(feature="qa-skeleton-trap-items")]
+    pub(crate) fn restore_skeleton_gear(core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
+        let(kind,_)=crate::horse::skeleton_equipment::decode_gear_component(b)?;
+        if !core.components.is_empty()||!persistable_stack(core,items)||core.item!=kind.item()||core.count!=1||core.durability.is_none()
+            ||!core.enchants.is_empty()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some(){return None}
+        Some(ItemStack{components:Self(b),..core})
+    }
+    #[cfg(feature="qa-skeleton-trap-items")]
+    pub(crate) fn skeleton_gear(self)->Option<(crate::horse::skeleton_equipment::Gear,crate::horse::skeleton_equipment::Levels)>{crate::horse::skeleton_equipment::decode_gear_component(self.0)}
     /// Only Feather is admitted by this runtime room, never Rod/Omen.
     #[cfg(feature="qa-feather-runtime-room")]
     pub(crate) fn restore_feather(core:ItemStack,b:[u8;4],items:&ItemRegistry)->Option<ItemStack>{
