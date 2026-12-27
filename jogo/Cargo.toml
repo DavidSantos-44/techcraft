@@ -179,6 +179,7 @@ qa-general76-stage = ["qa-general72-stage","qa-skeleton-trap-embedded-app","qa-g
 qa-general77-stage = ["qa-general76-stage"]
 qa-mooshroom-stew-core = []
 qa-mooshroom-stew-app = ["qa-mooshroom-stew-core"]
+qa-mooshroom-egg-stew = ["qa-mooshroom-stew-app","qa-spawn-egg-mooshroom","qa-spawn-egg-app"]
 qa-mycelium-native = ["qa-hay-native","qa-spawn-egg-spawner-profile"]
 qa-mycelium-app = ["qa-mycelium-native","qa-spawn-egg-spawner-app","qa-slime-scheduler-native"]
 qa-mycelium-small-mushroom = ["qa-mycelium-app"]

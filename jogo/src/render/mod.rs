@@ -7080,7 +7080,14 @@ impl App {
                     && self.mobs[index].kind==MobKind::MooshroomBrown
                     && self.held_stack().is_some_and(|s|crate::vela_corda::stew_from_flower(s.item).is_some()){
                     let has_space=self.mobs[index].farm_kept||self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
-                    if has_space&&crate::mooshroom_stew_native::feed_mob(&mut self.mobs[index],&mut self.survival,&self.items){
+                    #[cfg(feature="qa-mooshroom-egg-stew")]
+                    let signed_egg=self.mobs[index].egg_spawned()&&self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|spawn_egg_app::signed(&e.save_path));
+                    #[cfg(feature="qa-mooshroom-egg-stew")]
+                    let fed=has_space&&if signed_egg {crate::mooshroom_stew_native::feed_signed_egg_mob(&mut self.mobs[index],&mut self.survival,&self.items)}
+                        else {crate::mooshroom_stew_native::feed_mob(&mut self.mobs[index],&mut self.survival,&self.items)};
+                    #[cfg(not(feature="qa-mooshroom-egg-stew"))]
+                    let fed=has_space&&crate::mooshroom_stew_native::feed_mob(&mut self.mobs[index],&mut self.survival,&self.items);
+                    if fed{
                         self.farm_active=true;self.audio.play(Sound::UiClick,0.6);
                     }
                     return;

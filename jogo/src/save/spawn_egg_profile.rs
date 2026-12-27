@@ -13,6 +13,7 @@ fn err()->SaveError{SaveError::CorruptChunk}
 fn egg(s:ItemStack)->bool{crate::spawn_egg::by_item(s.item).is_some()}
 fn selected(r:&FarmRecord)->bool{
     #[cfg(feature="qa-spawn-egg-goat-native")] if matches!(r.extra,Some(FarmExtra::GoatSource{..})){return true;}
+    #[cfg(feature="qa-mooshroom-egg-stew")] if matches!(r.extra,Some(FarmExtra::MooshroomEggStew{..})){return true;}
     matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..}))
 }
 fn collect_dim(w:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,mobs:&[Mob],end:Option<&EndgameState>,out:&mut Vec<ItemStack>){
@@ -111,6 +112,39 @@ mod tests{
     fn inner(sealed:&[u8])->Vec<u8>{
         let f=sealed.len()-16;let n=u32::from_le_bytes(sealed[f..f+4].try_into().unwrap())as usize;
         let mut base=sealed[..f-n].to_vec();base[4..8].copy_from_slice(&sealed[f+4..f+8]);base.extend(crc32(&base).to_le_bytes());base
+    }
+
+    #[cfg(feature="qa-mooshroom-egg-stew")]
+    #[test]fn mooshroom_egg_stew_exact_only_native_claim(){
+        use crate::{farm_save::FarmExtra,alchemy::EffectKind};
+        let reg=ItemRegistry::new();let mut w=World::new(SEED);let pos=Vec3::new(5.5,150.,5.5);
+        let mut p=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+        p.survival.inventory.slots[0]=Some(ItemStack::new(&reg,crate::vela_corda::flower_item(6),1));
+        let id=0x0000_6800_0000_0003u64;
+        let mut m=Mob::new(MobKind::MooshroomBrown,pos,id);assert!(m.mark_egg_spawned());m.farm_kept=true;
+        assert!(!crate::mooshroom_stew_native::feed_mob(&mut m,&mut p.survival,&reg));
+        assert!(crate::mooshroom_stew_native::feed_signed_egg_mob(&mut m,&mut p.survival,&reg));
+        assert!(p.survival.inventory.held().is_none());
+        let item=m.mooshroom_stew.unwrap();assert_eq!(crate::vela_corda::stew_effect(item).unwrap().0,EffectKind::Regeneration);
+        let rows=crate::farm_save::snapshot(&[m],0);assert!(matches!(rows[0].extra,Some(FarmExtra::MooshroomEggStew{item:i}) if i==item));
+        assert!(!p.survival.inventory.slots.iter().flatten().any(|s|egg(*s)));
+        w.set_farm_records(&rows).unwrap();
+        let bytes=game_to_bytes(&w,Some(&p),&HashMap::new());assert_eq!(save_version_of(&bytes),Some(VERSION));
+        let cold=game_from_bytes(&bytes).unwrap();assert_eq!(cold.world.farm_records(),rows);
+        let mut bodies=vec![];crate::farm_save::restore(&mut bodies,&cold.world.farm_records(),0);
+        assert_eq!(bodies.len(),1);assert_eq!(bodies[0].id,id);assert!(bodies[0].egg_spawned());assert_eq!(bodies[0].mooshroom_stew,Some(item));
+        let clean=inner(&bytes);assert!(game_from_bytes(&clean).is_err());
+        let mut foreign=World::new(SEED+1);foreign.set_farm_records(&rows).unwrap();
+        assert!(game_to_bytes(&foreign,Some(&p),&HashMap::new()).is_empty());
+        if let Some(path)=std::env::var_os("TECHCRAFT_MOOSHROOM_EGG_STEW_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+        println!("MOOSHROOM_EGG_STEW_PROFILE_OK only_egg_body_claim=1 old_ordinary_egg_feed_refused=1 typed_FAR6=1 exact_SEG1=1 cold_origin=1 stripped_refused=1 foreign_refused=1");
+    }
+    #[cfg(not(feature="qa-mooshroom-egg-stew"))]
+    #[test]fn mooshroom_egg_stew_old_reader_refuses_exact_carrier(){
+        let Some(path)=std::env::var_os("TECHCRAFT_MOOSHROOM_EGG_STEW_WITNESS")else{return;};
+        let bytes=std::fs::read(path).unwrap();assert!(game_from_bytes(&bytes).is_err());
+        assert!(game_from_bytes(&inner(&bytes)).is_err());
+        println!("MOOSHROOM_EGG_STEW_OLD_READER_OK exact_outer=1 stripped_native=1");
     }
     #[test]fn spawn_egg_profile_actual_stack_and_native_rows_cold_scope(){
         let reg=ItemRegistry::new();let mut w=World::new(SEED);let pos=Vec3::new(5.5,150.,5.5);let mut p=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());

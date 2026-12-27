@@ -108,6 +108,13 @@ pub(crate) fn feed_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->bool{
     #[cfg(feature="qa-spawn-egg-farm")] if m.egg_spawned(){return false;}
     let mut q=mob_receipt(m);let ok=q.feed(m,p,r);m.mooshroom_stew=q.get(m.id);ok
 }
+/// Only the App's actual signed egg path may call this endpoint. The
+/// farm row retains egg origin independently of the pending effect.
+#[cfg(feature="qa-mooshroom-egg-stew")]
+pub(crate) fn feed_signed_egg_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->bool{
+    if !m.egg_spawned(){return false;}
+    let mut q=mob_receipt(m);let ok=q.feed(m,p,r);m.mooshroom_stew=q.get(m.id);ok
+}
 #[cfg(feature="qa-mooshroom-stew-app")]
 pub(crate) fn bowl_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->BucketUse{
     let mut q=mob_receipt(m);let result=q.bowl(m,p,r);m.mooshroom_stew=q.get(m.id);result
