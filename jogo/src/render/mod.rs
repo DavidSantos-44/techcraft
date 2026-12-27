@@ -894,6 +894,8 @@ struct Gfx {
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
+    #[cfg(feature="qa-mob-face-copy-probe")]
+    mob_face_capture:mob_face_runtime::CaptureState,
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
     frames_presented: u64,
@@ -1090,6 +1092,8 @@ impl Gfx {
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        let present_mode=if mob_face_runtime::enabled(){terrain_probe::present_mode(&caps.present_modes,true)}else{present_mode};
         #[cfg(feature="qa-end-panorama")]
         let scenic_capture=end_sky::scenic_capture_path().is_some()&&caps.usages.contains(wgpu::TextureUsages::COPY_SRC)
             &&matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -1097,6 +1101,11 @@ impl Gfx {
         let mut surface_usage=wgpu::TextureUsages::RENDER_ATTACHMENT;
         #[cfg(feature="qa-end-panorama")]
         if scenic_capture{surface_usage|=wgpu::TextureUsages::COPY_SRC;}
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        if mob_face_runtime::enabled(){
+            if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC){return Err("mob face probe surface cannot read pixels".into());}
+            surface_usage|=wgpu::TextureUsages::COPY_SRC;
+        }
         let config = wgpu::SurfaceConfiguration {
             usage: surface_usage,
             format,
@@ -1958,6 +1967,8 @@ impl Gfx {
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            mob_face_capture:Default::default(),
             frames_presented: 0,
             #[cfg(feature="qa-end-panorama")]
             scenic_reported:false,
@@ -2626,7 +2637,11 @@ impl Gfx {
                 end_sky::capture_scene(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height)
             }else{None}
         };
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        let face_capture=self.mob_face_capture.capture.then(||mob_face_runtime::capture(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height));
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        if let Some(c)=face_capture{self.mob_face_capture.pixels=c.finish(&self.device);}
         #[cfg(feature="qa-end-panorama")]
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
@@ -2727,6 +2742,8 @@ struct App {
     breaking: Breaking,
     drops: Vec<DroppedItem>,
     entity_scratch: Vec<GpuVertex>,
+    #[cfg(feature="qa-mob-face-copy-probe")]
+    mob_face_probe:mob_face_runtime::Metrics,
     #[cfg(feature="qa-hud-scratch")]
     hud_frame_scratch:Vec<HudVertex>,
     falling: crate::falling_blocks::FallingRuntime,
@@ -3184,6 +3201,8 @@ impl App {
             breaking: Breaking::default(),
             drops: Vec::new(),
             entity_scratch: Vec::new(),
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            mob_face_probe:Default::default(),
             #[cfg(feature="qa-hud-scratch")]
             hud_frame_scratch:Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
@@ -17613,6 +17632,8 @@ impl App {
         let animation_time=entity_face_array_test::clock().unwrap_or_else(||self.start.elapsed().as_secs_f32());
         #[cfg(not(all(test,feature="qa-entity-face-array")))]
         let animation_time=self.start.elapsed().as_secs_f32();
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        let animation_time=self.mob_face_probe.fixed_time.get().unwrap_or(animation_time);
         #[cfg(feature="visual-wolf-astra")]
         if mob.kind==MobKind::Wolf&&mob.wolf_variant()==crate::wolf_variant::WolfVariant::Pale
             &&self.gfx.as_ref().is_some_and(|g|g.wolf_atlas_start.is_some()){
@@ -17656,6 +17677,8 @@ impl App {
         let is_squid=mob.kind.is_squid();
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        let probe_begin=self.mob_face_probe.active.get().then(||(Instant::now(),out.len()));
         let padrao = || crate::mob_model::live_mob_parts(mob, &params);
         #[cfg(feature="qa-camaras")]
         let partes = self.world.camaras.perfil(mob.id).map_or_else(padrao, |(tipo,escuro)|
@@ -17717,6 +17740,8 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        if let Some((t,n))=probe_begin{self.mob_face_probe.record(t.elapsed().as_secs_f64()*1e6,out.len()-n);}
         // Item na boca da raposa: cubo pequeno com o tile do item
         // na frente do focinho (baixo dormindo).
         #[cfg(feature="qa-tridente")]
@@ -18308,6 +18333,8 @@ impl ApplicationHandler for App {
             qa_entry=self.worlds.iter().find(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path)).cloned();
             if qa_entry.is_none(){self.startup_error=Some("A sala End assinada ainda não foi preparada".into());event_loop.exit();return;}
         }
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        if mob_face_runtime::enabled(){self.settings=Settings::default();self.settings.preset=GraphicsPreset::Bonito;self.settings.radius=6;self.settings.fullscreen=false;self.apply_settings(false);}
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -18348,6 +18375,8 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        if mob_face_runtime::enabled(){if let Err(e)=mob_face_runtime::run(self){self.startup_error=Some(e);}event_loop.exit();return;}
         #[cfg(feature="qa-connectivity-map-retention")]
         if crate::launch_root::authenticated_connectivity_map_scope(){self.visible_cache.invalidate();}
         #[cfg(feature = "experimental-mesh-sections-app")]
@@ -29412,3 +29441,6 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
     let m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert_eq!(out.len(),396);
     println!("FEEDBACK_ATLAS_BUDGET_OK saturated=1 mandatory_unchanged=1 actual_parrot_fallback5=1 actual_ocelot_fallback=1");
 }
+
+#[cfg(feature="qa-mob-face-copy-probe")]
+mod mob_face_runtime;
