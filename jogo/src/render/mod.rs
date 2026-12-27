@@ -863,6 +863,7 @@ struct Gfx {
     #[cfg(feature="qa-parrot-visual")] parrot_atlas_start:Option<u32>,
     #[cfg(feature="qa-ocelot-app")] ocelot_atlas:Option<u32>,
     #[cfg(feature="qa-equine-visual")] equine_atlas_start:Option<u32>,
+    #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1365,6 +1366,16 @@ impl Gfx {
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_equine_sheets);
                 for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
                 (total_layers+4,Some(total_layers))
+            }else{(total_layers,None)}
+        };
+        #[cfg(feature="qa-skeleton-trap-visual")]
+        let (total_layers,skeleton_helmet_tile)={
+            if skeleton_trap_app::visual_root_authenticated()&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(1)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                let local=if std::env::var("TEXTURAS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){None}else{
+                    crate::texpack::global().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p.source_path).ok())
+                        .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p).ok()))
+                };
+                let image=local.unwrap_or_else(crate::texpack::fallback_skeleton_helmet);atlas_data.extend_from_slice(&image.rgba);(total_layers+1,Some(total_layers))
             }else{(total_layers,None)}
         };
         crate::diag::info(&format!(
@@ -1886,6 +1897,7 @@ impl Gfx {
             #[cfg(feature="qa-parrot-visual")] parrot_atlas_start,
             #[cfg(feature="qa-ocelot-app")] ocelot_atlas,
             #[cfg(feature="qa-equine-visual")] equine_atlas_start,
+            #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -17425,7 +17437,7 @@ impl App {
             &&self.gfx.as_ref().is_some_and(|g|g.wolf_atlas_start.is_some()){
             return self.draw_wolf(out,mob,light,tint,animation_time);
         }
-        let pose=mob_pose_phase(
+        #[allow(unused_mut)] let mut pose=mob_pose_phase(
             animation_time,
             mob.walk_phase,
             speed,
@@ -17433,6 +17445,7 @@ impl App {
             arm_raise,
             attack,
         );
+        #[cfg(feature="qa-skeleton-trap-visual")] if mob.trap_mount.is_some(){skeleton_trap_visual::mounted_pose(&mut pose);}
         let params = crate::mob_model::MobModelParams {
             pose,
             swing: mob.walk_phase.sin() * 0.14,
@@ -17490,6 +17503,16 @@ impl App {
                         tile,
                         light,
                     });
+                }
+            }
+            #[cfg(feature="qa-skeleton-trap-visual")]
+            if let Some(gear)=mob.trap_equipment.as_ref(){
+                if gear.helmet().is_some()&&skeleton_trap_visual::is_head(&part){
+                    skeleton_trap_visual::helmet(out,&part,base,mob.yaw,scale,self.gfx.as_ref().and_then(|g|g.skeleton_helmet_tile),light,tint);
+                }
+                if skeleton_trap_visual::is_mainhand_arm(&part){
+                    let limit=self.gfx.as_ref().map_or(u32::MAX,|g|g.drop_layer_limit);
+                    skeleton_trap_visual::bow(out,&part,base,mob.yaw,scale,limit,light,tint,self.items.get(gear.bow().0.item).map_or(crate::texture::TILE_WOOL,|d|d.tile));
                 }
             }
             if mob.pig_saddled(){
@@ -29185,3 +29208,4 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-equine-ride-app")] pub use equine_ride_app::{prepare_equine_ride_stage,equine_ride_open_proof};
 #[cfg(feature="qa-skeleton-trap-app")] mod skeleton_trap_app;
 #[cfg(feature="qa-skeleton-trap-app")] pub use skeleton_trap_app::{prepare_skeleton_trap_stage,skeleton_trap_open_proof};
+#[cfg(feature="qa-skeleton-trap-visual")] mod skeleton_trap_visual;

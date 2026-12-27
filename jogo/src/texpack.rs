@@ -6231,3 +6231,41 @@ fn equine_local_sheets_synthetic_four_paths_and_fallback(){
     std::fs::remove_file(dir.join("donkey.png")).unwrap();assert!(load_local_equine_sheets(&root.0).is_err());
     println!("EQUINE_LOCAL_SHEETS_OK four_exact_paths=1 exact_synthetic=1 original_fallback=1 wrong_geometry_refused=1 no_media_embedded=1");
 }
+
+// Iron helmet sheet is read only from the player's authorized local pack.
+// The 64x32 model sheet is padded into a 64x64 atlas layer, not stretched.
+#[cfg(feature="qa-skeleton-trap-visual")]
+fn pad_skeleton_helmet(img:Image)->Result<Image,String>{
+    if img.width<64||img.width>512||img.width%64!=0||img.height*2!=img.width||!img.rgba.chunks_exact(4).any(|p|p[3]>0){return Err("folha de capacete inválida".into())}
+    let scaled=img.scaled_nearest(64,32);let mut rgba=vec![0;64*64*4];rgba[..64*32*4].copy_from_slice(&scaled.rgba);Ok(Image{width:64,height:64,rgba})
+}
+#[cfg(feature="qa-skeleton-trap-visual")]
+pub(crate) fn load_local_skeleton_helmet(path:&Path)->Result<Image,String>{
+    let source=Source::open(path)?;
+    let raw=source.read_exact_capped("assets/minecraft/textures/models/armor/iron_layer_1.png",512*1024).ok_or("folha local de ferro ausente")?;
+    pad_skeleton_helmet(decode_png_capped(&raw,512,2*1024*1024).map_err(|e|e.to_string())?)
+}
+#[cfg(feature="qa-skeleton-trap-visual")]
+pub(crate) fn fallback_skeleton_helmet()->Image{
+    let mut rgba=vec![0;64*64*4];
+    for y in 0..16usize{for x in 0..32usize{
+        let top=(8..16).contains(&x)&&y<8;
+        let side=y>=8&&(x<8||x>=16);
+        let face=(8..16).contains(&x)&&y>=8&&(y<11||x==8||x==15);
+        if !(top||side||face){continue}
+        let n=((x*19+y*11+x*y)%19)as i32-9;let tone=if y==8||y==15{185}else{207};
+        let p=(y*64+x)*4;for c in 0..3{rgba[p+c]=(tone+n).clamp(0,255)as u8};rgba[p+3]=255;
+    }}
+    Image{width:64,height:64,rgba}
+}
+#[cfg(all(test,feature="qa-skeleton-trap-visual"))]
+#[test]
+fn skeleton_trap_visual_helmet_padding_exact_pixels(){
+    let rgba=(0..64*32).flat_map(|i|[(i%251)as u8,21,31,255]).collect::<Vec<_>>();
+    let out=pad_skeleton_helmet(Image{width:64,height:32,rgba:rgba.clone()}).unwrap();
+    assert_eq!(&out.rgba[..64*32*4],&rgba);assert!(out.rgba[64*32*4..].iter().all(|&v|v==0));
+    assert!(pad_skeleton_helmet(Image{width:64,height:64,rgba:vec![255;64*64*4]}).is_err());
+    let fallback=fallback_skeleton_helmet();assert!(fallback.rgba.chunks_exact(4).any(|v|v[3]==255));
+    assert!(fallback.rgba[64*32*4..].iter().all(|&v|v==0));assert_eq!(fallback.rgba[(13*64+12)*4+3],0);
+    println!("SKELETON_TRAP_HELMET_SHEET_OK exact_padding=1 fallback_alpha=1 wrong_geometry_refused=1");
+}
