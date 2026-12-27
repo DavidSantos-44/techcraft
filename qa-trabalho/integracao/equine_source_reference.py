@@ -904,3 +904,13 @@ for n,a,o in methods[arrow]:
     if n in ("tickDespawn","onHitBlock","startFalling","playerTouch"):
         print("TRAP_ARROW_GROUND_NUMERIC",n,json.dumps([op for op,t in rs if op in ("iadd","isub","if_icmpge","if_icmpgt","fmul","dmul","dsub","fsub","f2d")]))
 print("TRAP_ARROW_GROUND_SOURCE_OK no_media=1")
+
+# Source tipped and spectral arrow subtype ground lifecycle; report
+# selected timing, item state and effects without media.
+for klass in ("net.minecraft.world.entity.projectile.Arrow","net.minecraft.world.entity.projectile.SpectralArrow"):
+    for n,a,o in methods.get(klass,[]):
+        if n not in ("tick","doPostHurtEffects","getDefaultPickupItem","getPickupItem","addAdditionalSaveData","readAdditionalSaveData","setPickupItemStack"):continue
+        rs=exact(klass,n,a,o);f=members(rs,klass)
+        print("TRAP_ARROW_SUBTYPE_GROUND_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
+        print("TRAP_ARROW_SUBTYPE_GROUND_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+print("TRAP_ARROW_SUBTYPE_GROUND_SOURCE_OK no_media=1")
