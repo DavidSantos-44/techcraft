@@ -826,3 +826,27 @@ with zipfile.ZipFile(inner) as z:
     assert set(keys)==selected,keys
     print("TRAP_GEAR_TOOLTIP_ORDER_FACT",json.dumps(keys))
 print("TRAP_GEAR_TOOLTIP_SOURCE_OK no_media=1")
+
+# Complete the player projectile admission/ordinary Infinity ammo and
+# actual default generic arrow base. Selected facts only, no code/media.
+for klass,names in [(weapon,("useAmmo","createProjectile","getDurabilityUse")),
+    (bow,("shootProjectile",)),("net.minecraft.world.item.ArrowItem",("createArrow",)),
+    ("net.minecraft.world.item.enchantment.Enchantment",("getFullname",)),
+    ("net.minecraft.world.item.enchantment.ItemEnchantments",("addToTooltip",))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("TRAP_PLAYER_SHOT_ADMISSION_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("TRAP_PLAYER_SHOT_ADMISSION_ORDER",n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+for klass in [arrow,"net.minecraft.world.entity.projectile.Arrow"]:
+    args_list=[]
+    for line in raw.decode().splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):active=line.startswith(klass+" -> ")
+        elif active:
+            a=re.search(r"<init>\(([^)]*)\).* -> (\S+)$",line)
+            if a:args_list.append(a.group(1))
+    for args in dict.fromkeys(args_list):
+        rs=bytecode_ctor(klass,args);f=members(rs,klass)
+        print("TRAP_PLAYER_ARROW_CTOR_FACT",klass.rsplit(".",1)[-1],args,json.dumps({"constants":f["constants"],"fields":[x for x in f["fields"] if any(t in x.lower() for t in ("damage","pickup","weapon","crit"))],"calls":f["calls"]},separators=(",",":")))
+print("TRAP_PLAYER_SHOT_ADMISSION_SOURCE_OK no_media=1")
