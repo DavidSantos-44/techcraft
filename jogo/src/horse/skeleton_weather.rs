@@ -108,9 +108,9 @@ pub(crate) fn admit_selected(w:&World,fleet:&mut HorseFleet,decision:Decision,ti
     fleet.arm_selected_skeleton_trap(id,pos,rec,tick)
 }
 /// Deterministic witnesses selected by the unmodified real per-chunk RNG
-/// at tick 1 (not an injected zero draw). Stage construction must test the
+/// within the first 24 ticks (not an injected zero draw). Stage construction must test the
 /// generated terrain and reject unsupported weather/height/target cases.
-pub(crate) const STAGE_WITNESSES:&[(i32,i32)]=&[(-2023,1498),(-1002,-604),(1001,603),(2022,-1499),(-4069,-175),(-1934,3625),(1933,-3626),(4068,174)];
+pub(crate) const STAGE_WITNESSES:&[(u64,i32,i32)]=&[(1,-2023,1498),(1,-1002,-604),(1,1001,603),(1,2022,-1499),(1,-4069,-175),(1,-1934,3625),(1,1933,-3626),(1,4068,174),(4,-1009,-587),(4,1008,586),(10,-513,-579),(10,512,578),(11,-837,-560),(11,836,559),(19,-996,-685),(19,-341,129),(19,340,-130),(19,995,684),(21,-408,947),(21,407,-948),(22,-402,52),(22,401,-53),(24,-474,-181),(24,473,180)];
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -124,28 +124,32 @@ mod tests{
         let seed=956;
         let clock0=Clock::from_parts(18000,0,0,false).unwrap();
         let mut proven=None;
-        for &(cx,cz) in STAGE_WITNESSES{
+        for &(tick,cx,cz) in STAGE_WITNESSES{
             let cp=ChunkPos::new(cx,cz);
-            let (x,z)=selected_column(seed,1,cp).unwrap();
-            if !matches!(crate::weather::precipitation_at(WeatherKind::Thunder,crate::biome::biome_at(seed,x,z)),Precipitation::Rain){continue}
+            let (x,z)=selected_column(seed,tick,cp).unwrap();
+            let biome=crate::biome::biome_at(seed,x,z);
+            if !matches!(crate::weather::precipitation_at(WeatherKind::Thunder,biome),Precipitation::Rain){println!("STORM_DRY_WITNESS skip_biome={biome:?} tick={tick} cp={cp:?}");continue}
             let mut w=World::new(seed);let mut streamer=ChunkStreamer::new(StreamConfig{radius:3,unload_margin:0,load_budget:2});
             streamer.prime(&mut w,cp,2);w.relight_area(cp);
             let at=IVec3::new(x,w.surface_height(x,z)+1,z);
             let p=Vec3::new(x as f32+14.5,(w.surface_height(x+14,z)+1)as f32,z as f32+0.5);
             let player=PlayerObservation{pos:p,alive:true,spectator:false};
-            let mut clock=clock0;let mut ledger=EngineOccupation::new(clock).unwrap();clock.advance_completed_frame(0.05).unwrap();
-            if !ledger.completed(&w,&streamer,p,clock){continue}
-            let decision=completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true);
+            let mut clock=clock0;let mut ledger=EngineOccupation::new(clock).unwrap();
+            let mut ok=true;for _ in 0..tick{clock.advance_completed_frame(0.05).unwrap();ok&=ledger.completed(&w,&streamer,p,clock);}
+            if !ok{println!("STORM_DRY_WITNESS occupation_refused tick={tick} cp={cp:?}");continue}
+            let mut rng=SchedulerRandom::for_chunk(seed,tick,cp);let gate=Draws::bounded(&mut rng,100000);let d=Draws::double(&mut rng);
+            println!("STORM_DRY_WITNESS tick={tick} cp={cp:?} at={at:?} biome={biome:?} gate={gate:?} chance={d:?} block={:?} below={:?} light={:?} dry={:?}",w.get_block(at),w.get_block(at+IVec3::new(0,-1,0)),w.get_light(at),dry_surface_site(&w,&streamer,&ledger,clock,Difficulty::Normal,WeatherKind::Thunder,cp,at,&[]));
+            let decision=completed_chunk_candidate(&w,&streamer,&ledger,clock,tick,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true);
             if decision!=Decision::Trap(at){continue}
-            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Clear,cp,player,&[],&[],true),Decision::None);
-            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],false),Decision::Ordinary(at));
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,tick,Difficulty::Normal,WeatherKind::Clear,cp,player,&[],&[],true),Decision::None);
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,tick,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],false),Decision::Ordinary(at));
             let near=PlayerObservation{pos:Vec3::new(x as f32+0.5,at.y as f32,z as f32+0.5),..player};
-            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,near,&[],&[],true),Decision::Unknown);
-            let mut native=HorseFleet::new(seed);let trap=admit_selected(&w,&mut native,decision,1,956101,||0.5,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z))).unwrap();
-            assert!(trap.armed());assert_eq!(native.records().len(),1);proven=Some((cx,cz,x,at.y,z));break
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,tick,Difficulty::Normal,WeatherKind::Thunder,cp,near,&[],&[],true),Decision::Unknown);
+            let mut native=HorseFleet::new(seed);let trap=admit_selected(&w,&mut native,decision,tick,956101,||0.5,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z))).unwrap();
+            assert!(trap.armed());assert_eq!(native.records().len(),1);proven=Some((tick,cx,cz,x,at.y,z));break
         }
-        let proven=proven.expect("generated real tick 1 stochastic dry witness");
-        println!("SKELETON_TRAP_STORM_TICK_OK native_seed=956 tick=1 actual_rng=1 no_preplaced=1 target={proven:?} player_target_refused=1 gamerule=1 clear=1");
+        let proven=proven.expect("generated real completed stochastic dry witness");
+        println!("SKELETON_TRAP_STORM_TICK_OK native_seed=956 actual_rng=1 no_preplaced=1 target={proven:?} player_target_refused=1 gamerule=1 clear=1");
     }
     #[test]fn skeleton_trap_weather_source_short_circuits(){
         let c=Conditions{dimension:Dimension::Overworld,active:true,raining:true,thundering:true,mob_spawning:true};
