@@ -1,5 +1,7 @@
-TECHCRAFT - PRÉVIA GERAL 79 — PENDÊNCIAS E NOVAS ESTAÇÕES
+TECHCRAFT - PRÉVIA GERAL 79 R2 — PENDÊNCIAS E NOVAS ESTAÇÕES
 Extraia tudo em outra pasta nova. Coloque seu textures.zip pessoal ao lado do TechCraft.exe e abra Jogar-Geral.cmd. Atualizador desligado. Não copie mundos antigos para esta pasta.
+
+TESTE INICIAL RECOMENDADO: abra Ovos de geração pelo menu normal, faça os três ovos novos no chão e entre em uma sala de fauna (papagaio ou jaguatirica). Se funcionarem, teste as demais pendências quando puder. As dez entradas já foram abertas pelo menu no teste automático, não é necessário verificar a presença na lista uma por uma.
 
 PRIMEIRA PÁGINA — seis prioridades (lista ordenada; use roda/setas para os demais):
 1. Ovos de geração - animais: clique no chão com o ovo e diretamente no adulto para filhote. G muda para criativo, E abre a aba Ovos de geração. Confira consumo em sobrevivência, não consome em criativo, salve/reabra. Slot 7 coguvaca, 8 urso polar, 9 cabra; gerador de vaca/porco e ejetor nas coordenadas de OVOS-COORDENADAS.txt. Teste primeiro os ovos que falharam na 74. Dois geradores: siga ESTACOES-NOVAS.txt para cabra/urso, coguvaca e micélio. NOVO: na mesma sala, use os ovos de papagaio, jaguatirica e creeper clicando no chão. Os três geram adultos nativos; teste sobrevivência/criativo e salve/reabra. Não teste filhote, gerador ou ejetor desses três, ainda não comprovados.

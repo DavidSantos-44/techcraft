@@ -3,29 +3,33 @@
   "cap_source": "857d0e6535aabf42fe53eb27f77683bb44d6758c",
   "local_release_diagnostic": "46d8ab16aee1af6a160e2efecfac6cddbf96c01d",
   "changed_paths": [
+    ".github/workflows/gate-g79-menu-bind-fix.yml",
     ".github/workflows/package-general79.yml",
     "jogo/Cargo.toml",
     "jogo/qa/g79-focus/LEIA-TESTE.txt",
     "jogo/src/mobs.rs",
     "jogo/src/render/mod.rs",
+    "jogo/src/render/ocelot_natural_app.rs",
+    "jogo/src/render/shell_ui.rs",
     "jogo/src/render/slime_schedule_app.rs",
     "qa-trabalho/integracao/feedback_atlas_local_release_process.py",
+    "qa-trabalho/integracao/g79_menu_ui_release.ps1",
     "qa-trabalho/integracao/g79_package_provenance.json",
     "qa-trabalho/integracao/g79_package_provenance.py"
   ],
   "exact_blobs": {
     ".github/workflows/gate-general79-composite.yml": "3f92ed5d8329928e466c9c9f72d70b4c0b1c4042",
-    ".github/workflows/package-general79.yml": "b35dd30cb1eab1a7c7f8e1bbc19e39003705401d",
+    ".github/workflows/package-general79.yml": "016877f2cca66f51f66a5da324debc40363e7a5a",
     "docs/QA-CREEPER-DIRECT-EGG.md": "68124a3ba4982ea41ad7a483398d8228b8e06a29",
     "jogo/Cargo.toml": "5cf752c084d94be967ed567a75ecd0665d8d237f",
-    "jogo/qa/g79-focus/LEIA-TESTE.txt": "8945737fb6b03d66774164a692db0224067bc034",
+    "jogo/qa/g79-focus/LEIA-TESTE.txt": "a1c2f1edc045e51f17e4e385dff81a1a6a87b979",
     "jogo/src/creeper_native_archive.rs": "d447cef372d4f8d617c3b22374702234a0dc28e6",
     "jogo/src/egg_spawner_clock.rs": "732f9f63de639062a5ffedc5082d0569252353c4",
     "jogo/src/lib.rs": "4911586e6d6517861aaf12914e646b812614d19d",
     "jogo/src/mobs.rs": "4e2e41c1dfc6dd2e0993c294b471febd15a26557",
     "jogo/src/render/mod.rs": "464d779885c802f8f8dd721d3fac19099866714f",
     "jogo/src/render/ocelot_app.rs": "3d8845f08cea7068ace7693847c808996cecdfe2",
-    "jogo/src/render/ocelot_natural_app.rs": "26cfd836150c2d2b65e20f4277d69c2ea10e3395",
+    "jogo/src/render/ocelot_natural_app.rs": "d025201b6f1fa9073afd88ac29f603bd620dd15c",
     "jogo/src/render/slime_schedule_app.rs": "3106501943ac9f55149810361e9fe426d82706b5",
     "jogo/src/render/spawn_egg_app.rs": "000e6965374f9f3cb8fb7f4b1669be8430c57d4d",
     "jogo/src/save.rs": "b2327ec9e22b2a8a40f2a8e2cb05138273e5baf1",
@@ -39,6 +43,18 @@
     "jogo/src/spawn_egg.rs": "4bb63795795ef9af8dab374221e5074bbc85952a",
     "jogo/src/vanilla_data.rs": "7eb1a83a233292e3fbf2a6364b76ed8fedaa6709",
     "qa-trabalho/integracao/feedback_atlas_local_release_process.py": "9472b718742049c838ca1b9a0bd707002f99955d",
-    "qa-trabalho/integracao/g79_package_provenance.py": "12da1ba72072d4b4163621aa014db319de9c3866"
-  }
+    "qa-trabalho/integracao/g79_package_provenance.py": "9a5bba54e1985b0eee5cb305421add8246c4a018",
+    "jogo/src/render/shell_ui.rs": "f793419753f254b39b081dbd1dfccd5c30ac1ea6",
+    "qa-trabalho/integracao/g79_menu_ui_release.ps1": "0a58437f684ab49abdbd8624539b7ac1651545ac",
+    ".github/workflows/gate-g79-menu-bind-fix.yml": "ab0feb6bdc78622e707a4d0b7ee555248de437b7"
+  },
+  "menu_fix_parent": "7703fa7b2b8233c135ebbb43c1aadf5ec69799ff",
+  "r2_changed_paths": [
+    ".github/workflows/package-general79.yml",
+    "jogo/qa/g79-focus/LEIA-TESTE.txt",
+    "jogo/src/render/shell_ui.rs",
+    "qa-trabalho/integracao/g79_menu_ui_release.ps1",
+    "qa-trabalho/integracao/g79_package_provenance.json",
+    "qa-trabalho/integracao/g79_package_provenance.py"
+  ]
 }

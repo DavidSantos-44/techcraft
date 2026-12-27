@@ -914,6 +914,15 @@ impl App {
                         crate::diag::info("G50 END VISTA DIRETA: mundo externo, criativo e camera ativa");
                     }
                     self.set_grab(true);
+                    #[cfg(feature="qa-general79-composite")]
+                    if self.screen==ShellScreen::Playing
+                        && feedback77_root(Path::new(WORLDS_DIR))
+                        && self.spawn_egg_active() && self.ocelot_natural_active()
+                        && self.native_clock.is_some()
+                    {
+                        // Normal row commit only; no paths or personal data.
+                        crate::diag::info("GENERAL79_NORMAL_EGG_WORLD_OPEN_OK");
+                    }
                 }
                 Err(message) => {
                     // Save corrompido: avisa sem apagar nem sobrescrever.
