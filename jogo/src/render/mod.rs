@@ -17616,6 +17616,10 @@ impl App {
             let horizontal=(d.x*d.x+d.z*d.z).sqrt();
             (-(horizontal.atan2(d.y))).sin_cos()
         }else{(0.,1.)};
+        #[cfg(feature="qa-spawn-egg-app")]
+        if mob.egg_rabbit_variant().is_some(){if let Some(start)=self.gfx.as_ref().and_then(|g|g.rabbit_egg_atlas_start){
+            spawn_egg_app::rabbit_vertices(out,mob,&params,base,scale,light,tint,start);return;
+        }}
         let is_squid=mob.kind.is_squid();
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
@@ -17632,8 +17636,6 @@ impl App {
             for face in faces {
                 let n = orient(face.normal);
                 let tile=wolf_render_tile(mob,face.tile);
-                #[cfg(feature="qa-spawn-egg-app")]
-                let tile=if mob.egg_rabbit_variant().is_some(){crate::mob_model::rabbit_egg_face_tile(mob,face.tile,self.gfx.as_ref().and_then(|g|g.rabbit_egg_atlas_start))}else{tile};
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;

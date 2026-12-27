@@ -38,7 +38,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked --features "$FEATURES" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/egg-app-core.log"
-          for marker in SPAWN_EGG_FARM_CORE_OK SPAWN_EGG_FARM_SOURCE_INIT_OK SPAWN_EGG_RABBIT_VARIANT_OK SPAWN_EGG_RABBIT_SHEETS_OK SPAWN_EGG_RABBIT_FACE_LAYER_OK SPAWN_EGG_CROSSHAIR_OK SPAWN_EGG_PROFILE_OK SPAWN_EGG_RECORD_OK; do grep -q "$marker" "$RUNNER_TEMP/egg-app-core.log"; done
+          for marker in SPAWN_EGG_FARM_CORE_OK SPAWN_EGG_FARM_SOURCE_INIT_OK SPAWN_EGG_RABBIT_VARIANT_OK SPAWN_EGG_RABBIT_SHEETS_OK SPAWN_EGG_RABBIT_FACE_LAYER_OK SPAWN_EGG_CROSSHAIR_OK SPAWN_EGG_PROFILE_OK SPAWN_EGG_RECORD_OK SPAWN_EGG_STATION_ID_OK SPAWN_EGG_RABBIT_MESH_OK; do grep -q "$marker" "$RUNNER_TEMP/egg-app-core.log"; done
       - name: Physical arrows native core and actual tipped clock
         run: |
           set -o pipefail

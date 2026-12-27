@@ -136,3 +136,56 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     let index=crate::hud::CREATIVE_TABS.iter().position(|t|*t==crate::hud::CreativeTab::SpawnEggs).unwrap();assert!(a.creative_tab_icons()[index].color.is_none());
     println!("SPAWN_EGG_APP_OK actual_creative_tab_and_hotbar=1 survival_debit=3 creative_no_debit=2 same_parent_baby=1 real_block_slab_pool=1 rabbit_variant=1 cold_SEG1=1 foreign_refused=1 ordinary_hidden=1");Ok(())
 }
+
+pub(super) fn rabbit_vertices(out:&mut Vec<GpuVertex>,mob:&Mob,params:&crate::mob_model::MobModelParams,base:Vec3,scale:f32,light:[f32;2],tint:[f32;3],start:u32){
+    if mob.egg_rabbit_variant().is_none(){return}
+    let(sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
+    for part in crate::mob_model::live_mob_parts(mob,params){
+        let color=crate::mob_model::wool_part_tint(mob,&part);let tint=std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
+        for face in crate::mob_model::part_faces(&part){
+            let n=rot(face.normal);let tile=crate::mob_model::rabbit_egg_face_tile(mob,face.tile,Some(start));
+            for &i in &[0usize,1,2,0,2,3]{let p=base+rot(face.corners[i]*scale);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[tint[0]*face.shade,tint[1]*face.shade,tint[2]*face.shade,1.],uv:face.uvs[i],tile,light});
+            }
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn spawn_egg_rabbit_actual_mesh_variant_isolation(){
+    use crate::spawn_egg_farm::RabbitVariant;
+    let mut variants=Vec::new();for i in 0..6{let mut m=Mob::new(MobKind::Rabbit,Vec3::ZERO,77);assert!(m.mark_egg_rabbit(RabbitVariant::from_byte(i).unwrap()));
+        let mut out=Vec::new();rabbit_vertices(&mut out,&m,&crate::mob_model::MobModelParams::idle(),m.pos,m.visual_scale(),[1.,0.],[1.;3],1300);
+        assert!(!out.is_empty());assert!(out.iter().all(|v|v.tile==1300+u32::from(i)&&v.uv.iter().all(|u|u.is_finite()&&*u>=0.&&*u<=1.)));
+        variants.push(out);}
+    for v in &variants[1..]{assert_eq!(v.len(),variants[0].len());assert!(v.iter().zip(&variants[0]).all(|(a,b)|a.position==b.position&&a.uv==b.uv));}
+    println!("SPAWN_EGG_RABBIT_MESH_OK actual_app_builder=1 six_variant_layers=1 identical_geometry_uv=1");
+}
+#[cfg(test)]
+#[test]
+#[ignore="actual software GPU render, not Acer performance or user screen"]
+fn spawn_egg_rabbit_actual_gpu(){
+    use wgpu::*;use crate::{math::{mat_mul,perspective,view_matrix},spawn_egg_farm::RabbitVariant};
+    let mut u=Uniforms::zeroed();u.fog_color=[0.09,0.055,0.15,300.];u.light_color=[1.;4];u.sun_dir=[-0.5,0.77,0.39,0.];
+    u.anim_params=[0.,1.,0.,0.];u.water_sprite_layers=water_sprite_layers(0);
+    let eye=Vec3::new(1.1,0.60,-1.5);let target=Vec3::new(0.,0.25,0.);
+    u.mvp=mat_mul(perspective(0.72,1.,0.1,40.),view_matrix(eye,(target-eye).normalized()));u.light_mvp=u.mvp;u.camera_pos=[eye.x,eye.y,eye.z,160.];
+    let sheets=crate::texpack::fallback_rabbit_egg_sheets();let start=crate::texture::atlas_layers();
+    let rig_test::Scene{device,queue,format,opaque,ib,..}=rig_test::scene_with_extra(&u,&sheets);
+    let width=256u32;let height=256u32;
+    let texture=device.create_texture(&TextureDescriptor{label:None,size:Extent3d{width,height,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:TextureDimension::D2,format,usage:TextureUsages::RENDER_ATTACHMENT|TextureUsages::COPY_SRC,view_formats:&[]});
+    let view=texture.create_view(&Default::default());let depth=Gfx::make_depth(&device,width,height);
+    let vb=device.create_buffer(&BufferDescriptor{label:None,size:65536,usage:BufferUsages::VERTEX|BufferUsages::COPY_DST,mapped_at_creation:false});let mut images=Vec::new();
+    for i in 0..6{let mut m=Mob::new(MobKind::Rabbit,Vec3::ZERO,77);assert!(m.mark_egg_rabbit(RabbitVariant::from_byte(i).unwrap()));
+        let mut verts=Vec::new();rabbit_vertices(&mut verts,&m,&crate::mob_model::MobModelParams::idle(),m.pos,m.visual_scale(),[1.,0.],[1.;3],start);
+        assert!(verts.iter().all(|v|v.tile==start+u32::from(i)));
+        queue.write_buffer(&vb,0,bytemuck::cast_slice(&verts));let mut e=device.create_command_encoder(&Default::default());
+        {let mut pass=e.begin_render_pass(&RenderPassDescriptor{label:None,color_attachments:&[Some(RenderPassColorAttachment{view:&view,resolve_target:None,ops:Operations{load:LoadOp::Clear(Color::BLACK),store:StoreOp::Store}})],depth_stencil_attachment:Some(RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(Operations{load:LoadOp::Clear(1.),store:StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None});
+            pass.set_pipeline(&opaque);pass.set_bind_group(0,&ib,&[]);pass.set_vertex_buffer(0,vb.slice(..));pass.draw(0..verts.len()as u32,0..1);}
+        let b=device.create_buffer(&BufferDescriptor{label:None,size:u64::from(width*height*4),usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+        e.copy_texture_to_buffer(ImageCopyTexture{texture:&texture,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},ImageCopyBuffer{buffer:&b,layout:ImageDataLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:Some(height)}},Extent3d{width,height,depth_or_array_layers:1});
+        queue.submit([e.finish()]);let(tx,rx)=std::sync::mpsc::channel();b.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();
+        let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
+    }
+    println!("SPAWN_EGG_RABBIT_GPU_OK actual_app_mesh=1 six_distinct_rendered_layers=1 world_shader=1 original_fallback=1 no_Acer_claim=1");
+}

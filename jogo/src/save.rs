@@ -9667,7 +9667,6 @@ pub(crate) fn skeleton_trap_header(path:&std::path::Path)->bool{
     let v=save_version_of(&b);
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if v==Some(skeleton_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-items")] if v==Some(skeleton_item_profile::VERSION){return true;}
-    #[cfg(feature="qa-spawn-egg-profile")] if v==Some(spawn_egg_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if v==Some(player_gear_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if v==Some(embedded_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if v==Some(skeleton_gear_profile::VERSION){return true;}

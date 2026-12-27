@@ -77,8 +77,10 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     let _=bounded(draw,2)?;Ok(parent)
 }
 fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)}
-fn station(w:&World,id:BlockId)->bool{
-    id==block::BLAZE_SPAWNER||w.registry.get(id).name.starts_with("gerador")
+fn station(_w:&World,id:BlockId)->bool{
+    if matches!(id,block::BLAZE_SPAWNER|block::CAVE_SPIDER_SPAWNER|crate::bastiao::MAGMA_CUBE_SPAWNER){return true}
+    #[cfg(feature="qa-masmorra")] if id==crate::masmorra::GERADOR{return true}
+    false
 }
 fn plain(s:ItemStack)->bool{
     s.count>0&&s.durability.is_none()&&s.enchants.is_empty()&&s.name.is_none()&&s.trim.is_none()
@@ -184,6 +186,12 @@ mod tests{
         let rows=crate::farm_save::snapshot(&mobs,0);let raw=crate::farm_save::encode(&rows).unwrap();let(cold,n)=crate::farm_save::decode(&raw).unwrap();assert_eq!(n,raw.len());assert_eq!(cold,rows);let mut restored=Vec::new();crate::farm_save::restore(&mut restored,&cold,5);
         assert_eq!(restored[0].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].aabb(),mobs[1].aabb());assert_eq!(Salt.local_key(),"salt");
         println!("SPAWN_EGG_RABBIT_VARIANT_OK source100=200 source_gold=1 parent_random=1 actual_native_adult_baby=2 cold_variant=2");
+    }
+    #[test]fn spawn_egg_farm_station_ids_not_coal_generator(){
+        let w=World::new(3);assert!(station(&w,block::BLAZE_SPAWNER));assert!(station(&w,block::CAVE_SPIDER_SPAWNER));assert!(station(&w,crate::bastiao::MAGMA_CUBE_SPAWNER));
+        #[cfg(feature="qa-masmorra")] assert!(station(&w,crate::masmorra::GERADOR));
+        assert!(!station(&w,block::GENERATOR));assert!(!station(&w,block::STONE));
+        println!("SPAWN_EGG_STATION_ID_OK canonical_spawners=1 coal_generator_not_spawner=1");
     }
     #[test]fn spawn_egg_farm_actual_crosshair_order(){
         let mut w=World::new(31);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
