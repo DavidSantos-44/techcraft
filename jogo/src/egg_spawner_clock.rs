@@ -20,8 +20,8 @@ pub(crate) enum Attempt{Skipped,Spawned,Reset}
 pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub last_tick:u64}
 fn supported_station(id:ItemId)->bool{
     #[cfg(feature="qa-spawn-egg-mooshroom")] if id==spawn_egg::MOOSHROOM{return false} // native mycelium placement not represented yet
-    #[cfg(feature="qa-spawn-egg-polar-bear")] if id==spawn_egg::POLAR_BEAR{return false} // source habitat not yet represented
-    #[cfg(feature="qa-spawn-egg-goat-native")] if id==spawn_egg::GOAT{return false} // selected habitat not verified
+    #[cfg(all(feature="qa-spawn-egg-polar-bear",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::POLAR_BEAR{return false}
+    #[cfg(all(feature="qa-spawn-egg-goat-native",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::GOAT{return false}
     spawn_egg::by_item(id).is_some()
 }
 fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}
@@ -140,4 +140,36 @@ pub(crate) fn tick_native(c:&mut Clock,w:&World,tick:u64,player:Option<Vec3>,spe
     c.remaining=0;let mut q=std::collections::VecDeque::new();attempt(&mut q,true,false,false);q.push_back(V::I(600,0));let n=mobs.len();
     assert_eq!(tick_native(&mut c,&w,2,Some(near),false,&mut mobs,&mut sequence,256,&mut Script(q)),Step::Reset(0));assert_eq!(mobs.len(),n);assert_eq!(sequence,4);assert_eq!(c.remaining,200);
     println!("SPAWN_EGG_SPAWNER_NATIVE_OK actual_passive_bodies=4 source_placement=1 exact_class_cap6=1 unrelated_ignored=1 delay_reset=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-extended-stations"))]
+#[test]
+fn spawn_egg_extended_station_native_goat_and_bear_substrates(){
+    use crate::{block,chunk::{Chunk,ChunkPos},mobs::MobKind};
+    let seed=(0..100u64).find(|&s|!matches!(crate::biome::biome_at(s,10,8),crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean)).unwrap();
+    let mut w=World::new(seed);let cp=ChunkPos::new(0,0);w.insert_chunk(Chunk::new(cp));let p=IVec3::new(8,220,8);
+    w.set_block_quiet(p,block::EGG_CONFIGURED_SPAWNER);let mut sequence=0;
+    for (n,ground) in [block::GRASS,block::STONE,block::SNOW_LAYER,block::SNOW_BLOCK,crate::estruturas_restantes::PACKED_ICE,block::GRAVEL].into_iter().enumerate(){
+        w.set_block_quiet(IVec3::new(10,219,8),ground);w.relight_area(cp);
+        let mut mobs=Vec::new();let mut draw=SchedulerRandom::for_chunk(seed,n as u64,cp);
+        let e=spawn_egg::by_item(spawn_egg::GOAT).unwrap();
+        assert_eq!(spawn_egg_farm::configured_spawner_attempt(&w,p,&mut mobs,e,[10.5,220.,8.5],&mut sequence,256,&mut draw),Attempt::Spawned,"ground {:?}",ground);
+        assert_eq!(mobs[0].kind,MobKind::Goat);assert!(mobs[0].egg_spawned());assert!(matches!(mobs[0].goat_source_horn_mask(),Some(1|2|3)));
+        let t=mobs[0].goat_source_traits_for_age(false).unwrap();assert!((600..=1200).contains(&t.long_jump));assert!((600..=6000).contains(&t.ram));
+    }
+    assert_eq!(sequence,6);
+    w.set_block_quiet(IVec3::new(10,219,8),block::SAND);w.relight_area(cp);
+    let mut mobs=Vec::new();let mut d=SchedulerRandom::for_chunk(seed,20,cp);
+    assert_eq!(spawn_egg_farm::configured_spawner_attempt(&w,p,&mut mobs,spawn_egg::by_item(spawn_egg::GOAT).unwrap(),[10.5,220.,8.5],&mut sequence,256,&mut d),Attempt::Skipped);
+    let e=spawn_egg::by_item(spawn_egg::POLAR_BEAR).unwrap();
+    w.set_block_quiet(IVec3::new(10,219,8),block::STONE);w.relight_area(cp);
+    assert_eq!(spawn_egg_farm::configured_spawner_attempt(&w,p,&mut mobs,e,[10.5,220.,8.5],&mut sequence,256,&mut d),Attempt::Skipped);
+    w.set_block_quiet(IVec3::new(10,219,8),block::GRASS);w.relight_area(cp);
+    assert_eq!(spawn_egg_farm::configured_spawner_attempt(&w,p,&mut mobs,e,[10.5,220.,8.5],&mut sequence,256,&mut d),Attempt::Spawned);
+    assert_eq!(mobs[0].kind,MobKind::PolarBear);assert!(!mobs[0].is_juvenile());assert_eq!(mobs[0].def().height,1.4);assert_eq!(sequence,7);
+    let reg=crate::item::ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(crate::item::ItemStack::new(&reg,spawn_egg::GOAT,2));
+    let mut clock=Clock::new(&w,p,spawn_egg::POLAR_BEAR,4).unwrap();clock.remaining=7;
+    assert!(clock.configure(&w,&mut inv,GameMode::Survival));assert_eq!(clock.entity,spawn_egg::GOAT);assert_eq!(clock.remaining,7);assert_eq!(inv.held().unwrap().count,1);
+    assert_eq!(Clock::from_bytes(&w,&clock.bytes(&w).unwrap()),Some(clock));
+    println!("SPAWN_EGG_EXTENDED_STATIONS_OK goat_exact6_substrates=6 goat_finalization=6 bear_known_land_grass=1 wrong_ground_refused=2 native_config_preserves_delay=1");
 }

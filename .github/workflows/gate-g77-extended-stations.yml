@@ -1,0 +1,57 @@
+name: Selected extended station goat and polar bear native waves
+on:
+  push:
+    branches: ['dot/qa-g77-extended-stations']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-spawn-egg-extended-stations'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native egg source and mixed save scope
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/egg-app-core.log"
+          for marker in SPAWN_EGG_FARM_CORE_OK SPAWN_EGG_FARM_SOURCE_INIT_OK SPAWN_EGG_RABBIT_VARIANT_OK SPAWN_EGG_RABBIT_SHEETS_OK SPAWN_EGG_RABBIT_FACE_LAYER_OK SPAWN_EGG_CROSSHAIR_OK SPAWN_EGG_PROFILE_OK SPAWN_EGG_RECORD_OK SPAWN_EGG_STATION_ID_OK SPAWN_EGG_RABBIT_MESH_OK SPAWN_EGG_SPAWNER_CLOCK_OK SPAWN_EGG_SPAWNER_NATIVE_OK SPAWN_EGG_SPAWNER_PROFILE_OK SPAWN_EGG_SPAWNER_DISPLAY_OK SPAWN_EGG_MOOSHROOM_OK SPAWN_EGG_DISPENSER_BODY_OK SPAWN_EGG_POLAR_BEAR_OK SPAWN_EGG_POLAR_BEAR_STAND_OK SPAWN_EGG_POLAR_BEAR_NATIVE_STAND_OK SPAWN_EGG_GOAT_TRAITS_OK SPAWN_EGG_GOAT_NATIVE_OK SPAWN_EGG_GOAT_SIDE_DROP_OK SPAWN_EGG_EXTENDED_STATIONS_OK; do grep -q "$marker" "$RUNNER_TEMP/egg-app-core.log"; done
+      - name: Actual signed process on disk with normal control
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/spawn-egg-stage"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/spawn-egg-stage" | tee "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_SPAWNER_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_DISPENSER_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_MOOSHROOM_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_POLAR_BEAR_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_GOAT_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_EXTENDED_STATIONS_APP_OK "$RUNNER_TEMP/egg-app.log"
+

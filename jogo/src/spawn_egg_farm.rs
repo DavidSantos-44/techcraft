@@ -200,8 +200,9 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
-    #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
-    #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
+    #[cfg(all(feature="qa-spawn-egg-polar-bear",not(feature="qa-spawn-egg-extended-stations")))] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped}
+    #[cfg(all(feature="qa-spawn-egg-goat-native",not(feature="qa-spawn-egg-extended-stations")))] if egg.item==spawn_egg::GOAT{return Attempt::Skipped}
+    #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return Attempt::Skipped} // native mycelium separate
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
     let pos=Vec3::new(pos[0]as f32,pos[1]as f32,pos[2]as f32);let cell=pos.block_pos();let support=cell+IVec3::new(0,-1,0);
     if !inside_world(w,cell)||!inside_world(w,support){return Attempt::Skipped}
@@ -209,6 +210,18 @@ pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg
     // Source Animal.checkAnimalSpawnRules: grass and raw brightness >8.
     // Rabbit uses its distinct rabbits_spawnable_on source tag.
     let substrate=if egg.kind==MobKind::Rabbit{matches!(ground,block::GRASS|block::SAND|block::SNOW_BLOCK|block::SNOW_LAYER)}else{ground==block::GRASS};
+    #[cfg(feature="qa-spawn-egg-extended-stations")]
+    let substrate=match egg.kind{
+        // Exact Java tags and brightness audit 52047607267/52047706040.
+        MobKind::Goat=>matches!(ground,block::GRASS|block::STONE|block::SNOW_LAYER|block::SNOW_BLOCK|crate::estruturas_restantes::PACKED_ICE|block::GRAVEL),
+        MobKind::PolarBear=>{
+            // Source frozen_ocean/deep_frozen_ocean use ice instead.
+            // Native Ocean labels aggregate climates: don't infer that
+            // alternate tag from temperature/ice or admit unknown water.
+            !matches!(crate::biome::biome_at(w.seed,cell.x,cell.z),crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean)&&ground==block::GRASS
+        },
+        _=>substrate
+    };
     let (sky,light)=w.get_light(cell);if !substrate||sky.max(light)<=8{return Attempt::Skipped}
     let Some(next)=sequence.checked_add(1).filter(|&v|v<(1u64<<45))else{return Attempt::Reset};
     let id=0x0000_6900_0000_0001u64+(next<<1);
@@ -224,6 +237,12 @@ pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg
     if m.kind==MobKind::Chicken{let Ok(n)=bounded(draw,6000)else{return Attempt::Reset};m.restore_egg_remaining(f64::from(6000+n)/20.);}
     let Ok(yaw)=unit(draw)else{return Attempt::Reset};m.yaw=(yaw*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
     if m.kind==MobKind::Sheep{let Ok(color)=sheep_color(draw)else{return Attempt::Reset};m.restore_wool_color(color);}
+    #[cfg(feature="qa-spawn-egg-extended-stations")]
+    if m.kind==MobKind::Goat{
+        let Some(t)=crate::goat_egg_traits::Traits::adult(draw)else{return Attempt::Reset};
+        if !m.mark_goat_source(t){return Attempt::Skipped}
+        m.farm_kept=true;#[cfg(feature="qa-masmorra")] {m.de_gerador=true;}*sequence=next;mobs.push(m);return Attempt::Spawned;
+    }
     if m.kind==MobKind::Rabbit{let Ok(b)=rabbit_biome(w,m.pos)else{return Attempt::Skipped};let Ok(v)=rabbit_variant(b,draw)else{return Attempt::Reset};if !m.mark_egg_rabbit(v){return Attempt::Skipped}}
     else if !m.mark_egg_spawned(){return Attempt::Skipped}
     m.farm_kept=true;#[cfg(feature="qa-masmorra")] {m.de_gerador=true;}*sequence=next;mobs.push(m);Attempt::Spawned
