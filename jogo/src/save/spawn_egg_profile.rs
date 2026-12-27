@@ -131,3 +131,15 @@ mod tests{
         println!("SPAWN_EGG_PROFILE_OK actual_stacks=3 native_row=1 exact_cold=1 stripped_refused=1 tampered_refused=1 foreign_seed_refused=1 shulker_refused=1 legacy_unchanged=1");
     }
 }
+
+#[cfg(feature="qa-parrot-egg-native")]
+pub(crate) fn parrot_id(id:u64,counter:u64)->bool{
+    let Some(d)=id.checked_sub(0x0000_6800_0000_0001)else{return false};d>0&&d&1==0&&d/2<=counter&&d/2<(1u64<<45)
+}
+#[cfg(feature="qa-parrot-egg-native")]
+pub(crate) fn parrot_claims_valid(g:&SaveGame)->bool{
+    g.base_seed==SEED&&g.dimension==Dimension::Overworld&&g.world.seed==SEED
+        &&g.player.as_ref().is_some_and(|p|g.world.parrot_records().iter().all(|r|parrot_id(r.body.id,p.survival.use_counter)))
+        &&g.others.iter().all(|d|d.world.parrot_records().is_empty())
+        &&{#[cfg(feature="qa-parrot-shoulder-profile")] {g.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().all(Option::is_none))} #[cfg(not(feature="qa-parrot-shoulder-profile"))] {true}}
+}

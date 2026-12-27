@@ -22,6 +22,7 @@ fn write_new(p:&Path,b:&[u8])->Result<(),String>{
 }
 fn header(p:&Path)->bool{let mut b=[0;8];std::fs::File::open(p).and_then(|mut f|f.read_exact(&mut b)).is_ok()&&matches!(save::save_version_of(&b),Some(v) if v==u32::from_le_bytes(*b"PRA1")||v==u32::from_le_bytes(*b"PSH1"))}
 pub(super) fn signed(path:&Path)->bool{
+    #[cfg(feature="qa-parrot-egg-native")] if spawn_egg_app::signed(path){return true;}
     #[cfg(feature="qa-parrot-wander-app")] if parrot_wander_app::signed_wander(path){return true;}
     #[cfg(feature="qa-parrot-natural-app")] if parrot_natural_app::signed_natural(path){return true;}
     let Some(parent)=path.parent()else{return false;};let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
@@ -33,6 +34,8 @@ pub(super) fn signed(path:&Path)->bool{
         &&!["goat-ram-cena.cfg","goat-repeat-cena.cfg","parrot-natural-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
 }
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    // The egg room validates the separate native parrot carrier itself.
+    #[cfg(feature="qa-parrot-egg-native")] if spawn_egg_app::signed(path){return Ok(false);}
     #[cfg(feature="qa-parrot-wander-app")] if parrot_wander_app::claims_wander(path){return parrot_wander_app::prepare_wander_open(path);}
     #[cfg(feature="qa-parrot-natural-app")] if parrot_natural_app::claims_natural(path){return parrot_natural_app::prepare_natural_open(path);}
     let claimed=path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||header(path);
@@ -53,6 +56,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
 }
 impl App{
     pub(super) fn selected_parrot_scope(&self)->bool{
+        #[cfg(feature="qa-parrot-egg-native")] if self.spawn_egg_active(){return self.native_clock.is_some();}
         let seed_match=self.base_seed==SEED;
         #[cfg(feature="qa-parrot-natural-app")] let seed_match=seed_match||self.parrot_natural_active();
         #[cfg(feature="qa-parrot-wander-app")] let seed_match=seed_match||self.parrot_wander_active();
@@ -72,6 +76,7 @@ impl App{
     }
     pub(super) fn use_selected_parrot(&mut self,index:usize)->bool{
         let natural=false;
+        #[cfg(feature="qa-parrot-egg-native")] let natural=natural||self.spawn_egg_active();
         #[cfg(feature="qa-parrot-natural-app")] let natural=natural||self.parrot_natural_active();
         #[cfg(feature="qa-parrot-wander-app")] let natural=natural||self.parrot_wander_active();
         if !self.selected_parrot_scope()||self.mobs.get(index).is_none_or(|m|m.kind!=MobKind::Parrot||(!natural&&m.id!=ID)){return false;}
@@ -98,6 +103,7 @@ impl App{
         if !self.selected_parrot_scope(){return;}
         let owner=self.player.pos;let owner_valid=!self.survival.is_dead();
         let natural=false;
+        #[cfg(feature="qa-parrot-egg-native")] let natural=natural||self.spawn_egg_active();
         #[cfg(feature="qa-parrot-natural-app")] let natural=natural||self.parrot_natural_active();
         #[cfg(feature="qa-parrot-wander-app")] let natural=natural||self.parrot_wander_active();
         #[cfg(feature="qa-parrot-natural-app")] let due=self.parrot_natural_due(before,advanced);
@@ -124,7 +130,11 @@ impl App{
                     let mut dance=m.parrot_party;dance.tick(m,&self.world,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z)));m.parrot_party=dance;
                 }
             }
-            #[cfg(feature="qa-parrot-shoulder-app")] self.tick_parrot_shoulders(tick);
+            #[cfg(feature="qa-parrot-shoulder-app")] {
+                #[cfg(feature="qa-parrot-egg-native")] let egg_scope=self.spawn_egg_active();
+                #[cfg(not(feature="qa-parrot-egg-native"))] let egg_scope=false;
+                if !egg_scope{self.tick_parrot_shoulders(tick);}
+            }
         }
     }
     #[cfg(feature="qa-parrot-shoulder-app")]
@@ -164,6 +174,8 @@ impl App{
             ||self.city_profile.is_some()||self.shulker_session.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()
             ||self.inactive.iter().any(|d|!d.world.parrot_records().is_empty()||d.mobs.iter().any(|m|m.kind==MobKind::Parrot))
             ||!crate::parrot_archive::can_snapshot(self.world.dimension,&self.mobs){return false;}
+        #[cfg(feature="qa-parrot-egg-native")] if self.spawn_egg_active()&&self.mobs.iter().any(|m|m.kind==MobKind::Parrot&&!crate::save::spawn_egg_profile::parrot_id(m.id,self.survival.use_counter)){return false;}
+        #[cfg(all(feature="qa-parrot-egg-native",feature="qa-parrot-shoulder-app"))] if self.spawn_egg_active()&&self.parrot_shoulders.slots.iter().any(Option::is_some){return false;}
         self.world.set_parrot_records(&crate::parrot_archive::snapshot(&self.mobs))
     }
 }

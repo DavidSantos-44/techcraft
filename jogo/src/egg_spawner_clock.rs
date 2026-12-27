@@ -22,6 +22,7 @@ fn supported_station(id:ItemId)->bool{
     #[cfg(all(feature="qa-spawn-egg-mooshroom",not(feature="qa-mycelium-mooshroom-station")))] if id==spawn_egg::MOOSHROOM{return false}
     #[cfg(all(feature="qa-spawn-egg-polar-bear",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::POLAR_BEAR{return false}
     #[cfg(all(feature="qa-spawn-egg-goat-native",not(feature="qa-spawn-egg-extended-stations")))] if id==spawn_egg::GOAT{return false}
+    #[cfg(feature="qa-parrot-egg-native")] if id==spawn_egg::PARROT{return false}
     spawn_egg::by_item(id).is_some()
 }
 fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}

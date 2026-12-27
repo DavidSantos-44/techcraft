@@ -130,6 +130,8 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if g.base_seed!=spawn_egg_profile::SEED||!scope(&g.world)||g.dimension!=Dimension::Overworld{return Err(err())}
     if spawn_egg_profile::has_claims(&g)&&!matches!(inner,spawn_egg_profile::VERSION|egg_spawner_profile::VERSION){return Err(err())}
     if egg_spawner_profile::has_claims(&g)&&inner!=egg_spawner_profile::VERSION{return Err(err())}
+    #[cfg(feature="qa-parrot-egg-native")]
+    if (!g.world.parrot_records().is_empty()||g.others.iter().any(|d|!d.world.parrot_records().is_empty()))&&!spawn_egg_profile::parrot_claims_valid(&g){return Err(err())}
     let(i,b)=loaded(&g)?;if i.is_empty()&&b.is_empty(){return Err(err())}
     if witness(&i,&b)?.as_slice()!=&bytes[start..f]{return Err(err())}
     g.versao=VERSION;Ok(g)
@@ -153,4 +155,43 @@ fn mycelium_profile_exact_cold_state_and_items_nested_station(){
     assert!(game_to_bytes(&outside,None,&HashMap::new()).is_empty());
     if let Some(path)=std::env::var_os("TECHCRAFT_MYCELIUM_WITNESS"){std::fs::write(path,raw).unwrap();}
     println!("MYCELIUM_PROFILE_OK actual_voxels=2 snow_state=1 native_slots=2 nested_SPS2=1 exact_cold=1 stripped_tamper_refused=2 foreign_refused=1");
+}
+
+#[cfg(all(test,feature="qa-parrot-egg-native"))]
+#[test]
+fn mycelium_parrot_only_owns_exact_pra1_and_refuses_foreign(){
+    use crate::{chunk::{Chunk,ChunkPos},math::Vec3,mobs::Mob,mycelium_native as m};
+    let mut w=World::new(spawn_egg_profile::SEED);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let at=IVec3::new(5,219,5);w.set_block_quiet(at,m::DRY);
+    let pos=Vec3::new(5.5,220.,5.5);let mut st=SurvivalState::new();st.use_counter=3;
+    let mut pl=PlayerSave::new(pos,0.,0.,pos,st);
+    let id=0x0000_6800_0000_0001+6;
+    let body=Mob::new_selected_parrot(pos,id,|_|Some(4)).unwrap();
+    let rows=crate::parrot_archive::snapshot(&[body]);assert!(w.set_parrot_records(&rows));
+    let raw=game_to_bytes(&w,Some(&pl),&HashMap::new());assert_eq!(save_version_of(&raw),Some(VERSION));
+    assert!(owns_inner(&raw,parrot_profile::VERSION));
+    let game=game_from_bytes(&raw).unwrap();assert_eq!(game.world.parrot_records(),&rows);assert_eq!(voxels(&game.world).unwrap(),vec![(at,m::DRY)]);
+    assert!(!spawn_egg_profile::has_claims(&game));assert!(!egg_spawner_profile::has_claims(&game));
+    assert_eq!(game.player.unwrap().survival.use_counter,3);
+    let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
+    let mut stripped=raw[..f-n].to_vec();stripped[4..8].copy_from_slice(&raw[f+4..f+8]);stripped.extend(crc32(&stripped).to_le_bytes());assert!(game_from_bytes(&stripped).is_err());
+    pl.survival.use_counter=2;assert!(game_to_bytes(&w,Some(&pl),&HashMap::new()).is_empty());pl.survival.use_counter=3;
+    for id in [2,91701,0x0000_6800_0000_0001] {
+        let bird=Mob::new_selected_parrot(pos,id,|_|Some(4)).unwrap();assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[bird])));
+        assert!(game_to_bytes(&w,Some(&pl),&HashMap::new()).is_empty());
+    }
+    let mut foreign=World::new(spawn_egg_profile::SEED+1);foreign.insert_chunk(Chunk::new(ChunkPos::new(0,0)));foreign.set_block_quiet(at,m::DRY);assert!(foreign.set_parrot_records(&rows));
+    assert!(game_to_bytes(&foreign,Some(&pl),&HashMap::new()).is_empty());
+    if let Some(path)=std::env::var_os("TECHCRAFT_MYCELIUM_PARROT_WITNESS"){std::fs::write(path,raw).unwrap();}
+    println!("MYCELIUM_PARROT_ONLY_OK actual_myc=1 native_parrot=1 inner_PRA1=1 exact_counter=1 no_stations_or_egg_claims=1 stripped_refused=1 foreign_identity_refused=4 foreign_seed=1");
+}
+
+#[cfg(all(test,not(feature="qa-parrot-egg-native"),feature="qa-parrot-archive"))]
+#[test]
+fn mycelium_parrot_old_reader_refuses_combined_witness(){
+    let Some(path)=std::env::var_os("TECHCRAFT_MYCELIUM_PARROT_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();
+    assert_eq!(save_version_of(&raw),Some(VERSION));assert!(owns_inner(&raw,parrot_profile::VERSION));
+    assert!(game_from_bytes(&raw).is_err());
+    println!("MYCELIUM_PARROT_FEATURE_OFF_OK exact_positive_refused=1");
 }

@@ -1,0 +1,129 @@
+name: General 79 parrot direct egg with native mycelium and station focus
+on:
+  push:
+    branches: ['dot/qa-g79-parrot-myc']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general79-parrot-myc'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Compile exact combined feature graph and focus entry point
+        run: cargo check --locked --features "$FEATURES" --lib --bin jogo-voxel-david --example qa_general78_station_stage
+      - name: Full G78 mix including actual donkey CREATURE and native mounted geometry
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g77-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g77-full.log" | tail -200 || true; tail -250 "$RUNNER_TEMP/g77-full.log"; exit 1; }
+          grep -E 'GOAT_NATIVE_APP_OK|GOAT_COOLDOWN_PROFILE_OK|PARROT_LIVE_PROFILE_BINDING_OK|PARROT_NATIVE_SHOULDER_OK|PARROT_SHOULDER_PROFILE_OK|PARROT_SHOULDER_PORTRAIT_OK|GENERAL67_SCOPES_OK|GENERAL68_SCOPES_OK|GENERAL69_SCOPES_OK|GENERAL70_OCB_SCOPES_OK|GENERAL71_EQC_SCOPE_OK|EQC_PROFILE_OK|EQUINE_CONTROLS_OK|EQUINE_BIRTH_NATIVE_OK|EQUINE_LOCAL_SHEETS_OK|EQUINE_VISUAL_CORE_OK|DONKEY_GROUP_SOURCE_OK|DONKEY_GENERATED_SITE_OK|DONKEY_NATURAL_DUE_OK|EQUINE_RIDING_GEOMETRY_OK|OCELOT_APP_OPEN_OK|OCELOT_GROUND_OK|OCELOT_PROFILE_OK|OCELOT_LOCAL_SHEET_OK|OCB_PROFILE_OK|OCELOT_COURT_OK|PARROT_WANDER_CORE_OK|GOAT_RAM_MEMORY_PROFILE_OK|PARROT_NATURAL_SCHEDULER_OK|CONNECTIVITY_MAP_ACTUAL_APP_OK|SKELETON_TRAP_CLOCK_OK|SKELETON_TRAP_GROUP_OK|SKELETON_TRAP_GEAR_PROFILE_OK|SKELETON_TRAP_ARROW_PROFILE_OK|SKELETON_TRAP_ITEM_PROFILE_OK|SKELETON_TRAP_CREDIT_CORE_OK|SKELETON_TRAP_GEAR_TOOLTIP_OK|SKELETON_TRAP_STORM_TICK_OK|SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK|SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK|SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK|SKELETON_TRAP_PLAYER_HELMET_AIR_OK|test result:' "$RUNNER_TEMP/g77-full.log"
+          for marker in GOAT_NATIVE_APP_OK GOAT_COOLDOWN_PROFILE_OK PARROT_LIVE_PROFILE_BINDING_OK PARROT_NATIVE_SHOULDER_OK PARROT_SHOULDER_PROFILE_OK PARROT_SHOULDER_PORTRAIT_OK GENERAL67_SCOPES_OK GENERAL68_SCOPES_OK GENERAL69_SCOPES_OK GENERAL70_OCB_SCOPES_OK GENERAL71_EQC_SCOPE_OK EQC_PROFILE_OK EQUINE_CONTROLS_OK EQUINE_BIRTH_NATIVE_OK EQUINE_LOCAL_SHEETS_OK EQUINE_VISUAL_CORE_OK DONKEY_GROUP_SOURCE_OK DONKEY_GENERATED_SITE_OK DONKEY_NATURAL_DUE_OK EQUINE_RIDING_GEOMETRY_OK OCELOT_GROUND_OK OCELOT_PROFILE_OK OCELOT_LOCAL_SHEET_OK OCB_PROFILE_OK OCELOT_COURT_OK PARROT_WANDER_CORE_OK GOAT_RAM_MEMORY_PROFILE_OK PARROT_NATURAL_SCHEDULER_OK CONNECTIVITY_MAP_ACTUAL_APP_OK SKELETON_TRAP_CLOCK_OK SKELETON_TRAP_GROUP_OK SKELETON_TRAP_GEAR_PROFILE_OK SKELETON_TRAP_ARROW_PROFILE_OK SKELETON_TRAP_ITEM_PROFILE_OK SKELETON_TRAP_CREDIT_CORE_OK SKELETON_TRAP_GEAR_TOOLTIP_OK SKELETON_TRAP_STORM_TICK_OK SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK SKELETON_TRAP_PLAYER_HELMET_AIR_OK SKELETON_TRAP_EMBEDDED_ARROW_OK SKELETON_TRAP_EMBEDDED_PROFILE_OK SKELETON_TRAP_EMBEDDED_TIPPED_OK SKELETON_TRAP_EMBEDDED_TIPPED_COLD_OK SPAWN_EGG_FARM_CORE_OK SPAWN_EGG_FARM_SOURCE_INIT_OK SPAWN_EGG_RABBIT_VARIANT_OK SPAWN_EGG_RABBIT_SHEETS_OK SPAWN_EGG_RABBIT_FACE_LAYER_OK SPAWN_EGG_RABBIT_MESH_OK SPAWN_EGG_CROSSHAIR_OK SPAWN_EGG_PROFILE_OK SPAWN_EGG_RECORD_OK SPAWN_EGG_STATION_ID_OK SPAWN_EGG_SPAWNER_CLOCK_OK SPAWN_EGG_SPAWNER_NATIVE_OK SPAWN_EGG_SPAWNER_PROFILE_OK SPAWN_EGG_SPAWNER_DISPLAY_OK SPAWN_EGG_MOOSHROOM_OK SPAWN_EGG_DISPENSER_BODY_OK SPAWN_EGG_POLAR_BEAR_OK SPAWN_EGG_POLAR_BEAR_STAND_OK SPAWN_EGG_POLAR_BEAR_NATIVE_STAND_OK SPAWN_EGG_GOAT_TRAITS_OK SPAWN_EGG_GOAT_NATIVE_OK SPAWN_EGG_GOAT_SIDE_DROP_OK FEEDBACK_ATLAS_BUDGET_OK FEEDBACK_SLIME_SCOPE_OK FEEDBACK_WORLD_PAGE_OK FEEDBACK_WORLD_ORDER_OK; do grep -q "$marker" "$RUNNER_TEMP/g77-full.log" || { echo "MISSING_MARKER $marker"; tail -80 "$RUNNER_TEMP/g77-full.log"; exit 1; }; done
+          for marker in MYCELIUM_NATIVE_REGISTRY_OK MYCELIUM_NATIVE_SPREAD_OK MYCELIUM_PROFILE_OK MYCELIUM_APP_SECTION_MAP_OK MYCELIUM_MOOSHROOM_STATION_OK PARROT_EGG_NATIVE_OK MYCELIUM_PARROT_ONLY_OK SPAWN_EGG_EXTENDED_STATIONS_OK FEEDBACK_DROP_EXACT_ALIAS_OK FEEDBACK_DROP_EXACT_REAL_PACK_OK; do grep -q "$marker" "$RUNNER_TEMP/g77-full.log" || { echo "MISSING_MARKER $marker"; tail -80 "$RUNNER_TEMP/g77-full.log"; exit 1; }; done
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g77-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g77-atlas.log"; fi
+      - name: Real new stage input and cold on both OS, separate test copies
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_goat_repeat_stage --example qa_parrot_natural_stage --example qa_ocelot_stage --example qa_parrot_wander_stage --example qa_ocelot_breed_stage --example qa_ocelot_natural_stage --example qa_equine_cargo_stage --example qa_equine_breed_stage --example qa_donkey_natural_stage --example qa_equine_ride_stage --example qa_skeleton_trap_stage --example qa_spawn_egg_stage --example qa_general78_station_stage
+          exe=target/debug/jogo-voxel-david; goat=target/debug/examples/qa_goat_repeat_stage; bird=target/debug/examples/qa_parrot_natural_stage; oc=target/debug/examples/qa_ocelot_stage; wander=target/debug/examples/qa_parrot_wander_stage; breed=target/debug/examples/qa_ocelot_breed_stage; onat=target/debug/examples/qa_ocelot_natural_stage; eqcargo=target/debug/examples/qa_equine_cargo_stage; eqbreed=target/debug/examples/qa_equine_breed_stage; dnat=target/debug/examples/qa_donkey_natural_stage; ride=target/debug/examples/qa_equine_ride_stage; trap=target/debug/examples/qa_skeleton_trap_stage; eggs=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; goat="$goat.exe"; bird="$bird.exe"; oc="$oc.exe"; wander="$wander.exe"; breed="$breed.exe"; onat="$onat.exe"; eqcargo="$eqcargo.exe"; eqbreed="$eqbreed.exe"; dnat="$dnat.exe"; ride="$ride.exe"; trap="$trap.exe"; eggs="$eggs.exe"; fi
+          "$goat" "$RUNNER_TEMP/g77-goat"
+          "$bird" "$RUNNER_TEMP/g77-parrot"
+          python ../qa-trabalho/integracao/goat_repeat_stage_process.py "$exe" "$RUNNER_TEMP/g77-goat" | tee "$RUNNER_TEMP/g77-goat.log"
+          grep -q GOAT_REPEAT_OPEN_OK "$RUNNER_TEMP/g77-goat.log"
+          python ../qa-trabalho/integracao/parrot_natural_stage_process.py "$exe" "$RUNNER_TEMP/g77-parrot" | tee "$RUNNER_TEMP/g77-parrot.log"
+          grep -q PARROT_NATURAL_STAGE_OPEN_OK "$RUNNER_TEMP/g77-parrot.log"
+          "$oc" "$RUNNER_TEMP/g77-ocelot"
+          "$wander" "$RUNNER_TEMP/g77-wander"
+          python ../qa-trabalho/integracao/ocelot_stage_process.py "$exe" "$RUNNER_TEMP/g77-ocelot" | tee "$RUNNER_TEMP/g77-ocelot.log"
+          grep -q OCELOT_APP_OPEN_OK "$RUNNER_TEMP/g77-ocelot.log"
+          python ../qa-trabalho/integracao/parrot_wander_stage_process.py "$exe" "$RUNNER_TEMP/g77-wander" | tee "$RUNNER_TEMP/g77-wander.log"
+          grep -q PARROT_WANDER_OPEN_OK "$RUNNER_TEMP/g77-wander.log"
+          "$breed" "$RUNNER_TEMP/g77-breed"
+          "$onat" "$RUNNER_TEMP/g77-ocnatural"
+          python ../qa-trabalho/integracao/ocelot_breed_stage_process.py "$exe" "$RUNNER_TEMP/g77-breed" | tee "$RUNNER_TEMP/g77-breed.log"
+          grep -q OCELOT_BREED_APP_OK "$RUNNER_TEMP/g77-breed.log"
+          python ../qa-trabalho/integracao/ocelot_natural_stage_process.py "$exe" "$RUNNER_TEMP/g77-ocnatural" | tee "$RUNNER_TEMP/g77-ocnatural.log"
+          grep -q OCELOT_NATURAL_OPEN_OK "$RUNNER_TEMP/g77-ocnatural.log"
+          "$eqcargo" "$RUNNER_TEMP/g77-eqcargo"
+          "$eqbreed" "$RUNNER_TEMP/g77-eqbreed"
+          python ../qa-trabalho/integracao/equine_cargo_stage_process.py "$exe" "$RUNNER_TEMP/g77-eqcargo" | tee "$RUNNER_TEMP/g77-eqcargo.log"
+          grep -q EQUINE_CARGO_APP_OK "$RUNNER_TEMP/g77-eqcargo.log"
+          python ../qa-trabalho/integracao/equine_breed_stage_process.py "$exe" "$RUNNER_TEMP/g77-eqbreed" | tee "$RUNNER_TEMP/g77-eqbreed.log"
+          grep -q EQUINE_BREED_APP_OK "$RUNNER_TEMP/g77-eqbreed.log"
+          "$dnat" "$RUNNER_TEMP/g77-dnat"
+          "$ride" "$RUNNER_TEMP/g77-ride"
+          python ../qa-trabalho/integracao/donkey_natural_stage_process.py "$exe" "$RUNNER_TEMP/g77-dnat" | tee "$RUNNER_TEMP/g77-dnat.log"
+          grep -q DONKEY_NATURAL_APP_OK "$RUNNER_TEMP/g77-dnat.log"
+          python ../qa-trabalho/integracao/equine_ride_stage_process.py "$exe" "$RUNNER_TEMP/g77-ride" | tee "$RUNNER_TEMP/g77-ride.log"
+          grep -q EQUINE_RIDE_APP_OK "$RUNNER_TEMP/g77-ride.log"
+          "$trap" "$RUNNER_TEMP/g77-trap"
+          python ../qa-trabalho/integracao/skeleton_trap_stage_process.py "$exe" "$RUNNER_TEMP/g77-trap" | tee "$RUNNER_TEMP/g77-trap.log"
+          for marker in SKELETON_TRAP_ITEM_APP_OK SKELETON_TRAP_CREDIT_APP_OK SKELETON_TRAP_GEAR_TOOLTIP_APP_OK SKELETON_TRAP_PLAYER_GEAR_APP_OK SKELETON_TRAP_PLAYER_HELMET_APP_OK SKELETON_TRAP_STORM_APP_OK SKELETON_TRAP_EMBEDDED_APP_OK ARROW_WALL_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/g77-trap.log"; done
+          "$eggs" "$RUNNER_TEMP/g77-eggs"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/g77-eggs" | tee "$RUNNER_TEMP/g77-eggs.log"
+          for marker in SPAWN_EGG_APP_OK SPAWN_EGG_SPAWNER_APP_OK SPAWN_EGG_DISPENSER_APP_OK SPAWN_EGG_MOOSHROOM_APP_OK SPAWN_EGG_POLAR_BEAR_APP_OK SPAWN_EGG_GOAT_APP_OK SPAWN_EGG_EXTENDED_STATIONS_APP_OK MYCELIUM_APP_OK MYCELIUM_MOOSHROOM_APP_OK PARROT_EGG_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/g77-eggs.log"; done
+      - name: Actual intended station focus room and cold reload
+        run: |
+          set -o pipefail
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_general78_station_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/g78-focus" | tee "$RUNNER_TEMP/g78-focus-stage.log"
+          grep -q GENERAL78_STATION_FOCUS_STAGE_OK "$RUNNER_TEMP/g78-focus-stage.log"
+          python ../qa-trabalho/integracao/station_focus_stage_process.py "$exe" "$RUNNER_TEMP/g78-focus" | tee "$RUNNER_TEMP/g78-focus.log"
+          grep -q GENERAL78_STATION_FOCUS_APP_OK "$RUNNER_TEMP/g78-focus.log"
+          grep -q GENERAL79_PARROT_FOCUS_APP_OK "$RUNNER_TEMP/g78-focus.log"
+      - name: Exact old reader negative (mycelium on, direct parrot feature off)
+        run: |
+          set -o pipefail
+          export TECHCRAFT_MYCELIUM_PARROT_WITNESS="$RUNNER_TEMP/mycelium-parrot.dvxl"
+          cargo test --locked --features "$FEATURES" --lib mycelium_parrot_only_owns_exact_pra1_and_refuses_foreign -- --nocapture | tee "$RUNNER_TEMP/myc-parrot-own.log"
+          grep -q MYCELIUM_PARROT_ONLY_OK "$RUNNER_TEMP/myc-parrot-own.log"
+          oldfeatures=${FEATURES%qa-general79-parrot-myc}qa-general78-candidate
+          cargo test --locked --features "$oldfeatures" --lib mycelium_parrot_old_reader_refuses_combined_witness -- --nocapture | tee "$RUNNER_TEMP/myc-parrot-old.log"
+          grep -q MYCELIUM_PARROT_FEATURE_OFF_OK "$RUNNER_TEMP/myc-parrot-old.log"
+      - name: Actual world GPU parrot variant and wing pose
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features "$FEATURES" --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g77-gpu.log"
+          grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/g77-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib ocelot_actual_gpu_original -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g77-ocelot-gpu.log"
+          grep -q OCELOT_GPU_OK "$RUNNER_TEMP/g77-ocelot-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib equine_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g77-equine-gpu.log"
+          grep -q EQUINE_GPU_OK "$RUNNER_TEMP/g77-equine-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_rabbit_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g77-rabbit-gpu.log"
+          grep -q SPAWN_EGG_RABBIT_GPU_OK "$RUNNER_TEMP/g77-rabbit-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_goat_bear_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g77-goat-bear-gpu.log"
+          grep -q SPAWN_EGG_GOAT_BEAR_GPU_OK "$RUNNER_TEMP/g77-goat-bear-gpu.log"
