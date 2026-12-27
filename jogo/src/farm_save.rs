@@ -485,7 +485,6 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         prev = id;
         out.push(r);
     }
-    if new_mobs_format && !out.iter().any(|r|r.kind.is_new_farm_mob()){return Err(FarmCodecError::InvalidRecord);}
     if mooshroom_format && !new_mobs_format && !out.iter().any(|r|r.kind.is_mooshroom()){return Err(FarmCodecError::InvalidRecord);}
     if color_format && !mooshroom_format && !out.iter().any(|r|r.wool_color!=DyeColor::White) { return Err(FarmCodecError::InvalidRecord); }
     let mut at = len;
@@ -650,6 +649,12 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         }
         at += pos;
     }
+    // FAR5 is canonical for native new kinds or a positive selected egg
+    // record. A stripped egg-only suffix must not decode as a legacy mob.
+    let has_native=out.iter().any(|r|r.kind.is_new_farm_mob());
+    #[cfg(feature="qa-spawn-egg-farm")]
+    let has_native=has_native||out.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
+    if new_mobs_format&&!has_native{return Err(FarmCodecError::InvalidRecord);}
     if out.iter().any(|r|!valid(*r)){return Err(FarmCodecError::InvalidRecord);}
     Ok((out, at))
 }
@@ -841,7 +846,7 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
     let mut baby=Mob::new(MobKind::Sheep,Vec3::new(7.5,150.,5.5),33);baby.breeding=AnimalAge::Juvenile{until:24000};assert!(baby.mark_egg_spawned());baby.farm_kept=true;baby.restore_wool_color(DyeColor::Pink);
     let mut ordinary=Mob::new(MobKind::Pig,Vec3::new(9.5,150.,5.5),35);ordinary.farm_kept=true;
     let rows=snapshot(&[adult,baby,ordinary],0);assert_eq!(rows[0].extra,Some(FarmExtra::SpawnEgg));assert_eq!(rows[1].extra,Some(FarmExtra::SpawnEgg));assert_eq!(rows[2].extra,None);
-    let encoded=encode(&rows).unwrap();assert_eq!(decode(&encoded).unwrap(),(rows.clone(),encoded.len()));
+    let encoded=encode(&rows).unwrap();assert_eq!(decode(&encoded).unwrap(),(rows.clone(),encoded.len()));assert!(decode(&encoded[..6+rows.len()*ROW_BYTES_NEW]).is_err());
     let mut w=World::new(98765);w.set_farm_records(&rows).unwrap();
     let raw=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());assert!(!raw.is_empty());
     let cold=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(cold.world.farm_records(),rows);
