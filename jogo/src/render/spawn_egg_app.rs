@@ -129,7 +129,7 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     let bytes=save::game_to_bytes(&w,Some(&player),&HashMap::new());save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
     put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),SCENE_SIGN)?;
     #[cfg(feature="qa-general75-combined")]
-    {let(a,b)=room_origin();let guide=format!("Sala Ovos de geração - animais\nGerador de criaturas: X={} Y=220 Z={}\nEjetor: X={} Y=220 Z={} (alavanca Z={})\nColoque ovo de vaca/porco no gerador; aproxime-se 16 blocos e aguarde a onda.\nOvo de coguvaca no slot 7; clique no chão e depois no adulto.\n",a+32,b+8,a+24,b+8,b+9);put(&root.join("OVOS-COORDENADAS.txt"),guide.as_bytes())?;}
+    {let(a,b)=room_origin();let guide=format!("Sala Ovos de geração - animais\nGerador de criaturas: X={} Y=220 Z={}\nEjetor: X={} Y=220 Z={} (alavanca Z={})\nColoque ovo de vaca/porco no gerador; aproxime-se 16 blocos e aguarde a onda.\nOvo de coguvaca no slot 7; clique no chão e depois no adulto.\nOvo de urso polar em 8 e cabra em 9 quando disponíveis.\n",a+32,b+8,a+24,b+8,b+9);put(&root.join("OVOS-COORDENADAS.txt"),guide.as_bytes())?;}
     println!("SPAWN_EGG_STAGE_OK actual_world=1 actual_held5=1 pool_and_slab=1");Ok(())
 }
 fn mid(r:(f32,f32,f32,f32))->(f32,f32){((r.0+r.2)*0.5,(r.1+r.3)*0.5)}
@@ -358,4 +358,40 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
     for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
     println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-goat-native",feature="qa-spawn-egg-polar-bear"))]
+#[test]
+#[ignore="actual software GPU render, not Acer or source client art"]
+fn spawn_egg_goat_bear_actual_gpu(){
+    use wgpu::*;use crate::{math::{mat_mul,perspective,view_matrix},goat_egg_traits::Traits};
+    let mut u=Uniforms::zeroed();u.fog_color=[0.09,0.055,0.15,300.];u.light_color=[1.;4];u.sun_dir=[-0.5,0.77,0.39,0.];u.anim_params=[0.,1.,0.,0.];u.water_sprite_layers=water_sprite_layers(0);
+    let eye=Vec3::new(1.5,1.1,-2.5);let target=Vec3::new(0.,0.6,0.);
+    u.mvp=mat_mul(perspective(0.82,1.,0.1,40.),view_matrix(eye,(target-eye).normalized()));u.light_mvp=u.mvp;u.camera_pos=[eye.x,eye.y,eye.z,160.];
+    let rig_test::Scene{device,queue,format,opaque,ib,..}=rig_test::scene_with_extra(&u,&[]);
+    let width=256u32;let height=256u32;
+    let texture=device.create_texture(&TextureDescriptor{label:None,size:Extent3d{width,height,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:TextureDimension::D2,format,usage:TextureUsages::RENDER_ATTACHMENT|TextureUsages::COPY_SRC,view_formats:&[]});
+    let view=texture.create_view(&Default::default());let depth=Gfx::make_depth(&device,width,height);
+    let vb=device.create_buffer(&BufferDescriptor{label:None,size:262144,usage:BufferUsages::VERTEX|BufferUsages::COPY_DST,mapped_at_creation:false});
+    let app=Box::new(App::build(AudioEngine::silent_for_test));
+    let mut images=Vec::new();
+    for (kind,mask,baby) in [(MobKind::Goat,1u8,false),(MobKind::Goat,2,false),(MobKind::Goat,3,false),(MobKind::Goat,0,true),(MobKind::PolarBear,0,false),(MobKind::PolarBear,0,true)]{
+        let mut m=Mob::new(kind,Vec3::ZERO,79);m.yaw=0.;if baby{m.make_juvenile();}
+        if kind==MobKind::Goat{assert!(m.mark_goat_source(Traits{horns:mask,baby,screaming:false,long_jump:600,ram:600}));}else{assert!(m.mark_egg_spawned());}
+        let mut verts=Vec::new();app.mob_vertices(&mut verts,&m);assert!(!verts.is_empty());
+        if kind==MobKind::Goat{
+            let n=verts.iter().filter(|v|v.tile==crate::texture::TILE_GOAT_HORN as u32).count();
+            assert_eq!(n,mask.count_ones()as usize*72);
+        }
+        for v in &mut verts{v.light=[1.;2];}
+        assert!(bytemuck::cast_slice::<GpuVertex,u8>(&verts).len()<262144);
+        queue.write_buffer(&vb,0,bytemuck::cast_slice(&verts));let mut e=device.create_command_encoder(&Default::default());
+        {let mut pass=e.begin_render_pass(&RenderPassDescriptor{label:None,color_attachments:&[Some(RenderPassColorAttachment{view:&view,resolve_target:None,ops:Operations{load:LoadOp::Clear(Color::BLACK),store:StoreOp::Store}})],depth_stencil_attachment:Some(RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(Operations{load:LoadOp::Clear(1.),store:StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None});
+            pass.set_pipeline(&opaque);pass.set_bind_group(0,&ib,&[]);pass.set_vertex_buffer(0,vb.slice(..));pass.draw(0..verts.len()as u32,0..1);}
+        let b=device.create_buffer(&BufferDescriptor{label:None,size:u64::from(width*height*4),usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+        e.copy_texture_to_buffer(ImageCopyTexture{texture:&texture,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},ImageCopyBuffer{buffer:&b,layout:ImageDataLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:Some(height)}},Extent3d{width,height,depth_or_array_layers:1});
+        queue.submit([e.finish()]);let(tx,rx)=std::sync::mpsc::channel();b.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();
+        let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
+    }
+    println!("SPAWN_EGG_GOAT_BEAR_GPU_OK actual_app_mesh=1 four_goat_states=4 adult_cub_bear=2 original_fallback=1 no_Acer_claim=1");
 }
