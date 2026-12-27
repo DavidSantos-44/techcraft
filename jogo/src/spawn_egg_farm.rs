@@ -144,6 +144,38 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
 }
 
+/// Selected positive, default spawner animal route. Source global RNG
+/// seed parity is not claimed. Collision and raw brightness are native.
+#[cfg(feature="qa-spawn-egg-spawner-native")]
+pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
+    use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
+    let pos=Vec3::new(pos[0]as f32,pos[1]as f32,pos[2]as f32);let cell=pos.block_pos();let support=cell+IVec3::new(0,-1,0);
+    if !inside_world(w,cell)||!inside_world(w,support){return Attempt::Skipped}
+    let ground=w.get_block(support);
+    // Source Animal.checkAnimalSpawnRules: grass and raw brightness >8.
+    // Rabbit uses its distinct rabbits_spawnable_on source tag.
+    let substrate=if egg.kind==MobKind::Rabbit{matches!(ground,block::GRASS|block::SAND|block::SNOW_BLOCK|block::SNOW_LAYER)}else{ground==block::GRASS};
+    let (sky,light)=w.get_light(cell);if !substrate||sky.max(light)<=8{return Attempt::Skipped}
+    let Some(next)=sequence.checked_add(1).filter(|&v|v<(1u64<<45))else{return Attempt::Reset};
+    let id=0x0000_6900_0000_0001u64+(next<<1);
+    if mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|r|r.id==id){return Attempt::Reset}
+    let mut m=Mob::new(egg.kind,pos,id);if !m.select_source_farm_dimensions(){return Attempt::Skipped}
+    let a=m.aabb();if !resident_body(w,a)||crate::physics::aabb_collides(w,a){return Attempt::Skipped}
+    let lo=a.min.block_pos();let hi=(a.max-Vec3::new(0.0001,0.0001,0.0001)).block_pos();
+    if (lo.y..=hi.y).any(|y|(lo.x..=hi.x).any(|x|(lo.z..=hi.z).any(|z|block::is_fluid(w.get_block(IVec3::new(x,y,z)))))){return Attempt::Skipped}
+    let region=Aabb{min:Vec3::new(p.x as f32,p.y as f32,p.z as f32)-Vec3::new(SPAWN_RANGE as f32,SPAWN_RANGE as f32,SPAWN_RANGE as f32),
+        max:Vec3::new(p.x as f32+1.,p.y as f32+1.,p.z as f32+1.)+Vec3::new(SPAWN_RANGE as f32,SPAWN_RANGE as f32,SPAWN_RANGE as f32)};
+    if mobs.iter().filter(|m|m.health>0.&&m.kind==egg.kind&&m.aabb().intersects(region)).take(NEARBY).count()>=NEARBY{return Attempt::Reset}
+    if mobs.iter().any(|b|b.health>0.&&b.aabb().intersects(a)){return Attempt::Skipped}
+    if m.kind==MobKind::Chicken{let Ok(n)=bounded(draw,6000)else{return Attempt::Reset};m.restore_egg_remaining(f64::from(6000+n)/20.);}
+    let Ok(yaw)=unit(draw)else{return Attempt::Reset};m.yaw=(yaw*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
+    if m.kind==MobKind::Sheep{let Ok(color)=sheep_color(draw)else{return Attempt::Reset};m.restore_wool_color(color);}
+    if m.kind==MobKind::Rabbit{let Ok(b)=rabbit_biome(w,m.pos)else{return Attempt::Skipped};let Ok(v)=rabbit_variant(b,draw)else{return Attempt::Reset};if !m.mark_egg_rabbit(v){return Attempt::Skipped}}
+    else if !m.mark_egg_spawned(){return Attempt::Skipped}
+    m.farm_kept=true;m.de_gerador=true;*sequence=next;mobs.push(m);Attempt::Spawned
+}
+
 /// Resolve the actual crosshair route before any native transaction.
 /// Entity target must be the first visible body and inside entity reach.
 /// A solid hit wins over item-in-air fluid ray (Java client block useOn).

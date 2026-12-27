@@ -107,3 +107,30 @@ mod tests{
         println!("SPAWN_EGG_SPAWNER_CLOCK_OK actual_anchor=1 configure_preserves_delay=1 default20=1 source_range16=1 exact4_draws=1 max799=1 cap_reset200=1 cold_no_replay=1");
     }
 }
+
+#[cfg(feature="qa-spawn-egg-spawner-native")]
+pub(crate) fn tick_native(c:&mut Clock,w:&World,tick:u64,player:Option<Vec3>,spectator:bool,mobs:&mut Vec<crate::mobs::Mob>,sequence:&mut u64,cap:usize,draw:&mut impl Draws)->Step{
+    let p=c.anchor;c.complete(w,tick,player,spectator,draw,|egg,pos,d|spawn_egg_farm::configured_spawner_attempt(w,p,mobs,egg,pos,sequence,cap,d))
+}
+#[cfg(all(test,feature="qa-spawn-egg-spawner-native"))]
+#[test]fn spawn_egg_spawner_native_actual_admissions_and_exact_class_cap(){
+    use crate::{block,chunk::{Chunk,ChunkPos},mobs::{Mob,MobKind}};
+    enum V{D(f64),F(f32),I(u32,u32)}
+    struct Script(std::collections::VecDeque<V>);
+    impl NaturalDraws for Script{fn unit(&mut self)->Option<f32>{if let V::F(v)=self.0.pop_front()?{Some(v)}else{panic!("float draw")}}fn bounded(&mut self,n:u32)->Option<u32>{if let V::I(expected,v)=self.0.pop_front()?{assert_eq!(expected,n);Some(v)}else{panic!("integer draw")}}}
+    impl Draws for Script{fn double(&mut self)->Option<f64>{if let V::D(d)=self.0.pop_front()?{Some(d)}else{panic!("double draw")}}}
+    fn attempt(q:&mut std::collections::VecDeque<V>,x:bool,z:bool,yaw:bool){let(a,b)=if x{(0.75,0.25)}else{(0.25,0.75)};let(c,d)=if z{(0.75,0.25)}else{(0.25,0.75)};q.extend([V::D(a),V::D(b),V::I(3,1),V::D(c),V::D(d)]);if yaw{q.push_back(V::F(0.25));}}
+    let mut w=World::new(4);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));let p=IVec3::new(8,220,8);
+    for x in 2..15{for z in 2..15{w.set_block_quiet(IVec3::new(x,219,z),block::GRASS);}}w.set_block_quiet(p,block::BLAZE_SPAWNER);w.relight_area(ChunkPos::new(0,0));
+    let mut c=Clock::new(&w,p,spawn_egg::COW,0).unwrap();c.remaining=0;let mut mobs=Vec::new();let mut sequence=0;
+    let mut q=std::collections::VecDeque::new();for(x,z)in[(true,false),(false,false),(true,true),(false,true)]{attempt(&mut q,x,z,true)}q.push_back(V::I(600,17));
+    let near=Vec3::new(8.5,220.5,9.5);assert_eq!(tick_native(&mut c,&w,1,Some(near),false,&mut mobs,&mut sequence,256,&mut Script(q)),Step::Spawned(4));assert_eq!(sequence,4);assert_eq!(c.remaining,217);
+    assert_eq!(mobs.len(),4);assert!(mobs.iter().all(|m|m.kind==MobKind::Cow&&m.egg_spawned()&&m.farm_kept&&m.de_gerador));
+    // Six unrelated pigs in exact range must not consume the cow cap.
+    for i in 0..6{mobs.push(Mob::new(MobKind::Pig,Vec3::new(5.5+i as f32,220.,4.5),99+i*2));}
+    let mut extra=Mob::new(MobKind::Cow,Vec3::new(7.5,220.,5.5),201);extra.mark_egg_spawned();mobs.push(extra);
+    let mut extra=Mob::new(MobKind::Cow,Vec3::new(9.5,220.,5.5),203);extra.mark_egg_spawned();mobs.push(extra);
+    c.remaining=0;let mut q=std::collections::VecDeque::new();attempt(&mut q,true,false,false);q.push_back(V::I(600,0));let n=mobs.len();
+    assert_eq!(tick_native(&mut c,&w,2,Some(near),false,&mut mobs,&mut sequence,256,&mut Script(q)),Step::Reset(0));assert_eq!(mobs.len(),n);assert_eq!(sequence,4);assert_eq!(c.remaining,200);
+    println!("SPAWN_EGG_SPAWNER_NATIVE_OK actual_passive_bodies=4 source_placement=1 exact_class_cap6=1 unrelated_ignored=1 delay_reset=1");
+}
