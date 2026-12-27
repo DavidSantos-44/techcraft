@@ -2435,6 +2435,11 @@ impl Gfx {
             });
             casters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             phase!(3);
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            if self.mob_face_capture.trace_casters {
+                self.mob_face_capture.observed_casters.clear();
+                self.mob_face_capture.observed_casters.extend(casters.iter().map(|(_,p)|(p.0.global_id(),p.1.global_id(),p.2)));
+            }
             for (_, (vb, ib, count)) in casters {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);

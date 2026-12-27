@@ -4,8 +4,9 @@ use crate::horse::{HorseArmor,HorseRecord};
 use std::path::Path;
 use wgpu::{Buffer,Device,CommandEncoder,Texture};
 
+type Key=(wgpu::Id<wgpu::Buffer>,wgpu::Id<wgpu::Buffer>,u32);
 #[derive(Default)]
-pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19]}
+pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19],pub trace_casters:bool,pub observed_casters:Vec<Key>}
 pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;19]}
 impl PhaseTimer{
     pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;19]}}
@@ -160,63 +161,70 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<S
     result
 }
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
+fn changed_chunk(app:&mut App,at:IVec3,block:crate::block::BlockId){
+    app.world.set_block(at,block);let cp=ChunkPos::from_world(at.x,at.z);
+    app.world.relight_positions(&[cp]);let c=app.world.chunk(cp).unwrap();
+    let m=crate::meshing::mesh_snapshot_sections(&ChunkSnapshot::capture_world(c,&app.world,Some(app.base_seed)),&app.world.registry);
+    let con=crate::occlusion::chunk_connectivity(c,&app.world.registry);
+    let g=app.gfx.as_mut().unwrap();let version=g.chunk_version;g.upload_chunk(cp,&m,con);
+    assert_eq!(g.chunk_version,version.wrapping_add(1));
+}
+fn live(g:&Gfx)->HashSet<Key>{
+    g.chunks.values().flat_map(|c|c.sections.iter()).filter_map(|s|s.opaque.as_ref().map(|p|(p.0.global_id(),p.1.global_id(),p.2))).collect()
+}
 pub(super) fn run(app:&mut App)->Result<(),String>{
-    let ps=setup(app)?;
-    assert_eq!(ps.len(),169);
+    let ps=setup(app)?;assert_eq!(ps.len(),169);
     let active:HashSet<_>=ps.iter().copied().collect();
-    let conn=app.gfx.as_ref().unwrap().connectivity_map();
-    let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
-    crate::diag::info(&format!("SYSTEMIC_DRAW_BASELINE actual_app=1 generated_chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
-    const NAMES:[&str;19]=["enqueue_uploads","surface_acquire","encoder+frustum","shadow_list_sort","shadow_pass_drop","world_begin","world_list_sort","opaque_encode","entity_sky_encode","transparent_sort","world_pass_drop","viewmodel_hud_encode","capture_setup","encoder_finish","queue_submit","capture_finish","present","shadow_draw_loop","transparent_draw_loop"];
-    for (label,n) in [("ordinary",0usize),("sparse",1),("mixed",10),("overflow",40)]{
-        stage(app,n);
-        if n==0{app.drops.clear();app.orbs.clear();}
-        let visible=visible_sections(app.player.eye(),&conn,&active);
-        let f=scene(app,0.3);
-        let old=draw(app,&f,true,true,&visible,false);
-        let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        let again=draw(app,&f,true,true,&visible,true);
-        assert_eq!(stat_key(old),stat_key(again));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
-        assert!(old.quads_drawn>0&&old.shadow_quads>0&&old.hud_vertices>0&&!f.vm.is_empty());
-        let source_vertices=f.vertices.len();
-        if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
-        app.recycle_entity_frame(f.vertices);
-        let mut phases:[[Vec<f64>;19];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
-        let mut overhead:[[Vec<f64>;2];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
-        let mut entity=Vec::new();
-        for sample in 0..66{
-            let f=scene(app,0.3);
-            let redraw=sample%4==0;
-            for measure in [sample%2==0,sample%2!=0]{
-                let t=Instant::now();let st=draw(app,&f,false,redraw,&visible,measure);let e=Instant::now();
-                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let end=Instant::now();
-                assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
-                if sample>=6{
-                    if measure{let p=app.gfx.as_ref().unwrap().mob_face_capture.phases;
-                        for(i,x)in p.into_iter().enumerate(){assert!(x.is_finite()&&x>=0.);phases[usize::from(redraw)][i].push(x);}
-                    }
-                    let k=usize::from(measure);overhead[k][0].push(e.duration_since(t).as_secs_f64()*1e6);
-                    overhead[k][1].push(end.duration_since(t).as_secs_f64()*1e6);
-                }
-            }
-            if sample>=6{entity.push(f.entity_us);}
-            app.recycle_entity_frame(f.vertices);
+    stage(app,0);app.drops.clear();app.orbs.clear();
+    let base=app.player.pos;let at=IVec3::new(379,crate::generation::terrain_height(73,379,-231)+1,-231);
+    let original=app.world.get_block(at);let different=if original==crate::block::STONE{crate::block::AIR}else{crate::block::STONE};
+    let mut resident=HashSet::<Key>::new();let mut previous=Vec::<Key>::new();
+    let(mut total,mut hits,mut misses,mut stale,mut unchanged_order,mut max_cache,mut max_live,mut versions)=(0,0,0,0,0,0,0,0);
+    let mut last_version=app.gfx.as_ref().unwrap().chunk_version;
+    for sample in 0..66{
+        app.player.pos=base+Vec3::new((sample%7)as f32*1.3,0.,(sample%11)as f32*0.7);
+        app.player.yaw=(sample%9)as f32*0.65;
+        if sample%8==0{changed_chunk(app,at,if (sample/8)%2==0{different}else{original});}
+        // Same explicit invalidation as whole-bundle test, plus actual unload/reupload.
+        if sample==33{resident.clear();}
+        if sample==41{let cp=ChunkPos::from_world(at.x,at.z);app.gfx.as_mut().unwrap().remove_chunk(cp);}
+        if sample==42{changed_chunk(app,at,original);}
+        if sample==55{let settings=app.config.settings();app.gfx.as_mut().unwrap().apply_graphics_settings(settings);resident.clear();}
+        let gfx=app.gfx.as_ref().unwrap();let current=live(gfx);
+        max_live=max_live.max(current.len());assert!(current.len()<=4096);
+        let version=gfx.chunk_version;if version!=last_version{versions+=1;last_version=version;}
+        let before=resident.len();resident.retain(|k|current.contains(k));stale+=before-resident.len();
+        let conn=gfx.connectivity_map();let visible=visible_sections(app.player.eye(),&conn,&active);
+        let mut f=scene(app,0.3+sample as f32*0.01);
+        let angle=sample as f32*0.035;let sun=Vec3::new(angle.sin()*0.7,0.77,angle.cos()*0.7).normalized();
+        f.u.light_mvp=light_space_matrix(app.player.pos,sun,64.,128./1280.);
+        f.u.sun_dir=[sun.x,sun.y,sun.z,f.u.sun_dir[3]];
+        app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=true;
+        let stats=draw(app,&f,false,true,&visible,false);
+        let gfx=app.gfx.as_ref().unwrap();let keys=&gfx.mob_face_capture.observed_casters;
+        assert_eq!(keys.len(),stats.shadow_sections);assert_eq!(keys.iter().map(|k|(k.2/6)as usize).sum::<usize>(),stats.shadow_quads);
+        assert!(keys.iter().all(|k|current.contains(k))&&keys.iter().collect::<HashSet<_>>().len()==keys.len());
+        let h=keys.iter().filter(|k|resident.contains(*k)).count();let m=keys.len()-h;
+        if sample>=6{total+=keys.len();hits+=h;misses+=m;unchanged_order+=usize::from(keys==&previous);}
+        resident.extend(keys.iter().copied());max_cache=max_cache.max(resident.len());
+        assert!(resident.len()<=4096&&resident.is_subset(&current));previous=keys.clone();
+        crate::diag::info(&format!("SECTION_TRACE frame={sample} casters={} hit={h} miss={m} live={} resident={} version={version} exact_count=1",keys.len(),current.len(),resident.len()));
+        if [0,33,42,65].contains(&sample){
+            app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=false;
+            let a=draw(app,&f,true,true,&visible,false);
+            let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+            app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=true;
+            let b=draw(app,&f,true,true,&visible,false);
+            assert_eq!(stat_key(a),stat_key(b));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
+            crate::diag::info(&format!("SECTION_TRACE_PARITY frame={sample} rgba=1"));
         }
-        let (e50,e95)=pct(&mut entity);
-        crate::diag::info(&format!("SYSTEMIC_DRAW_SCENE label={label} sections={} quads={} shadow_quads={} source_vertices={source_vertices} entity_p50_us={e50:.3} entity_p95_us={e95:.3} exact_rgba=1",old.sections_drawn,old.quads_drawn,old.shadow_quads));
-        for redraw in [false,true]{for(i,values)in phases[usize::from(redraw)].iter_mut().enumerate(){let (p50,p95)=pct(values);crate::diag::info(&format!("SYSTEMIC_DRAW_PHASE label={label} shadow_redraw={redraw} phase={} p50_us={p50:.3} p95_us={p95:.3}",NAMES[i]));}}
-        for (i,name) in ["draw_wall","whole_draw_complete"].into_iter().enumerate(){let(a50,a95)=pct(&mut overhead[0][i]);let(b50,b95)=pct(&mut overhead[1][i]);
-            let guard=b50<=a50*1.05&&b95<=a95*1.05;crate::diag::info(&format!("SYSTEMIC_DRAW_OVERHEAD label={label} metric={name} off50={a50:.3} on50={b50:.3} off95={a95:.3} on95={b95:.3} guard={guard}"));}
+        app.recycle_entity_frame(f.vertices);
     }
-    stage(app,10);
-    for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
-        app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
-        let visible=visible_sections(app.player.eye(),&conn,&active);
-        let f=scene(app,0.3+i as f32*0.1);
-        let st=draw(app,&f,true,true,&visible,false);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true,&visible,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
-        app.recycle_entity_frame(f.vertices);crate::diag::info(&format!("SYSTEMIC_DRAW_REENTRY frame={i} exact_rgba=1"));
-    }
-    crate::diag::info("SYSTEMIC_DRAW_COMPLETE default_unchanged=1 no_optimization=1 no_fps_claim=1");
+    changed_chunk(app,at,original);
+    assert!(total>0&&hits+misses==total&&stale>0&&versions>0&&unchanged_order<60);
+    // No bundle created or executed; this estimates an upper bound on hits.
+    // The native order and all live resource identities remained original.
+    crate::diag::info(&format!("SECTION_TRACE_COMPLETE casters={total} hits={hits} misses={misses} hit_pct={:.3} stale={stale} max_cache={max_cache} max_live={max_live} version_changes={versions} whole_order_hits={unchanged_order} additional_pipeline_bind_calls={} native_bundle_calls={total} no_bundle_execution=1 no_optimization=1",
+        hits as f64*100./total as f64,2*(total-60)));
     Ok(())
 }
