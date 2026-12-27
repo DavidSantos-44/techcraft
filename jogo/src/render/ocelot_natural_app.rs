@@ -50,7 +50,16 @@ impl App{
     }
     #[cfg(feature="qa-ocelot-egg-native")]
     pub(super) fn bind_ocelot_egg(&mut self,path:&Path)->Result<(),String>{
-        if !spawn_egg_app::signed(path)||!self.spawn_egg_active()||self.mobs.iter().any(|m|m.kind==MobKind::Ocelot&&!crate::save::spawn_egg_profile::ocelot_id(m.id,self.survival.use_counter)){return Err("jaguatirica de ovo não admitida".into());}
+        // Authentication during ordinary world loading precedes publishing
+        // current_world. bind_spawn_egg_room has already installed this
+        // exact signed path; only after open_world commits the entry do
+        // later ticks/use/save rely on spawn_egg_active().
+        let seed=crate::save::spawn_egg_profile::SEED;
+        if !spawn_egg_app::signed(path)||self.spawn_egg_room.as_deref()!=Some(path)
+            ||self.base_seed!=seed||self.world.seed!=seed||self.world.dimension!=Dimension::Overworld
+            ||self.mobs.iter().any(|m|m.kind==MobKind::Ocelot&&!crate::save::spawn_egg_profile::ocelot_id(m.id,self.survival.use_counter)){
+            return Err("jaguatirica de ovo não admitida".into());
+        }
         let clock=self.native_clock.ok_or("relógio dos ovos ausente")?;let last=clock.simulated_ticks();let moves=self.mobs.iter().filter(|m|m.kind==MobKind::Ocelot).map(|m|(m.id,ocelot_ground::Session::new(m.id,last,(m.id&1)as i32+12))).collect();
         self.ocelot_natural_session=Some(Session{path:path.to_path_buf(),cadence:Cadence::cold(clock),moves,nonce:0,receipt:None});Ok(())
     }

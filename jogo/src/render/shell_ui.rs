@@ -3466,3 +3466,136 @@ fn feedback_worlds_priority_first_page_and_ordinary_kept(){
     assert_eq!(rows[10].name,"Pessoal");assert_eq!(rows.len(),11);
     println!("FEEDBACK_WORLD_ORDER_OK pending10=10 priority_first6=6 no_hidden_personal=1");
 }
+
+#[cfg(all(test,feature="qa-general79-composite"))]
+#[test]
+fn general79_exact_package_visible_worlds_and_normal_row_open(){
+    if std::env::var("G79_MENU_AUDIT_FIXTURE").as_deref()!=Ok("1"){return;}
+    // The libtest runner is copied beside the actual extracted package
+    // solely to obtain the unchanged normal launch-root identity. No
+    // proof flags, no special room opener, no synthetic WorldEntries.
+    let binding=crate::launch_root::select_process().expect("normal launch binding");
+    assert_eq!(binding.mode(),"normal");
+    assert_eq!(binding.root().canonicalize().unwrap(),std::env::current_dir().unwrap().canonicalize().unwrap());
+    assert!(binding.root().join("versao-geral79.json").is_file());
+    crate::launch_root::install_process_binding(&binding).unwrap();
+    assert!(feedback77_root(Path::new(WORLDS_DIR)));
+    let expected=[
+        "Ovos de geração - animais","Papagaio - domar e seguir","Jaguatirica - confianca e fuga",
+        "Cavalo esqueleto - tempestade natural","Cavalo esqueleto - armadilha e cavaleiros","Slimes naturais",
+        "Papagaio - geracao natural","Papagaio - poleiros e festa","Jaguatiricas - filhote e crescimento","Jaguatirica - geracao natural"
+    ];
+    let disk=crate::shell::list_worlds(Path::new(WORLDS_DIR));assert_eq!(disk.len(),10);
+    let before:Vec<_>=disk.iter().map(|e|(e.save_path.clone(),crate::updater::sha256_hex(&std::fs::read(&e.save_path).unwrap()))).collect();
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+    assert_eq!(a.screen,ShellScreen::Title);assert_eq!(a.worlds.len(),10);assert!(a.current_world.is_none());
+    assert_eq!(a.worlds.iter().map(|e|e.name.as_str()).collect::<Vec<_>>(),expected);
+    assert!(a.buttons_for(16./9.).iter().any(|b|b.id==ButtonId::Play&&b.enabled));
+    assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+    assert_eq!(a.worlds_scroll,0);assert_eq!(a.world_selected,0);
+    assert_eq!(a.worlds.iter().skip(a.worlds_scroll).take(WORLD_ROWS_VISIBLE).map(|e|e.name.as_str()).collect::<Vec<_>>(),expected[..6]);
+    assert_eq!(crate::shell::worlds_page_label(a.worlds_scroll,6,a.worlds.len()),"1-6 DE 10 - RODA/SETAS - ENTER ABRE");
+    let first=a.shell_hud(16./9.);assert!(!first.is_empty());
+    println!("G79_MENU_EXACT_FIRST_PAGE_OK total=10 visible=6 names={}",expected[..6].join(" | "));
+    for _ in 0..9{a.shell_wheel(1);}
+    assert_eq!(a.world_selected,9);assert_eq!(a.worlds_scroll,4);
+    assert_eq!(a.worlds.iter().skip(a.worlds_scroll).take(WORLD_ROWS_VISIBLE).map(|e|e.name.as_str()).collect::<Vec<_>>(),expected[4..]);
+    assert_eq!(crate::shell::worlds_page_label(a.worlds_scroll,6,a.worlds.len()),"5-10 DE 10 - RODA/SETAS - ENTER ABRE");
+    let last=a.shell_hud(16./9.);assert!(!last.is_empty());
+    println!("G79_MENU_EXACT_SCROLL_OK selected=9 last={} total=10",a.worlds[a.world_selected].name);
+    for _ in 0..9{a.shell_wheel(-1);}
+    assert_eq!(a.world_selected,0);assert_eq!(a.worlds_scroll,0);
+    a.mouse_ndc=world_row_rects(16./9.)[0].center();assert!(!a.shell_click());
+    assert_eq!(a.screen,ShellScreen::Loading);
+    let pending=&a.loading.as_ref().expect("row activation pending").pending;
+    assert!(matches!(pending,PendingAction::Open(e) if e.slug=="ovos-de-geracao-animais"&&e.name==expected[0]));
+    for _ in 0..5{a.shell_after_draw();}
+    for (p,sha) in &before{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*sha,"save changed during open {:?}",p);}
+    println!("G79_MENU_EXACT_OPEN_STATE screen={:?} error={} save_bytes_unchanged=10",a.screen,a.error_message);
+    assert_eq!(a.screen,ShellScreen::Playing,"normal egg row rejected: {}",a.error_message);
+    assert_eq!(a.current_world.as_ref().map(|e|e.slug.as_str()),Some("ovos-de-geracao-animais"));
+    assert!(a.spawn_egg_active());assert_eq!(a.world.egg_spawner_clocks.len(),2);
+    assert!(a.survival.inventory.slots[13].is_some_and(|s|s.item==crate::spawn_egg::PARROT));
+    assert!(a.survival.inventory.slots[14].is_some_and(|s|s.item==crate::spawn_egg::OCELOT));
+    assert!(a.survival.inventory.slots[15].is_some_and(|s|s.item==crate::spawn_egg::CREEPER));
+    println!("G79_MENU_EXACT_NORMAL_ROW_OPEN_OK exact_title_and_slug=1 actual_handlers=1 pending_frame=5 native_two_cages=1 three_egg_stocks=3 save_bytes_unchanged=10");
+    assert!(a.ocelot_natural_active());
+    // Return to title retaining the actual old current entry, then open
+    // a different visible row using the same button/click/pending path.
+    a.goto(ShellScreen::Title);assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+    a.mouse_ndc=world_row_rects(16./9.)[1].center();assert!(!a.shell_click());assert_eq!(a.world_selected,1);
+    assert!(!a.shell_click());for _ in 0..5{a.shell_after_draw();}
+    assert_eq!(a.screen,ShellScreen::Playing,"normal parrot row rejected: {}",a.error_message);
+    let prior=a.current_world.as_ref().unwrap().save_path.clone();let prior_seed=a.base_seed;
+    assert_eq!(a.current_world.as_ref().unwrap().name,expected[1]);assert!(!a.spawn_egg_active());
+    a.goto(ShellScreen::Title);assert!(!a.shell_key(KeyCode::Enter));a.shell_wheel(-1);
+    assert_eq!(a.world_selected,0);
+    let path=a.worlds[0].save_path.clone();let marker=path.parent().unwrap().join("spawn-egg-cena.cfg");
+    let held=marker.with_extension("audit-hold");assert!(!held.exists());
+    struct RestoreMarker(PathBuf,PathBuf);
+    impl Drop for RestoreMarker{fn drop(&mut self){std::fs::rename(&self.1,&self.0).expect("restore disposable scene marker");}}
+    std::fs::rename(&marker,&held).unwrap();let restore=RestoreMarker(marker.clone(),held);
+    a.mouse_ndc=world_row_rects(16./9.)[0].center();assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Loading);
+    for _ in 0..5{a.shell_after_draw();}
+    assert_eq!(a.screen,ShellScreen::Error);assert_eq!(a.current_world.as_ref().unwrap().save_path,prior);assert_eq!(a.base_seed,prior_seed);
+    assert!(a.spawn_egg_room.is_none());assert!(!a.spawn_egg_active());
+    for (p,sha) in &before{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*sha);}
+    drop(restore);assert!(marker.is_file());
+    assert!(!a.shell_key(KeyCode::Escape));assert_eq!(a.screen,ShellScreen::Worlds);
+    a.mouse_ndc=world_row_rects(16./9.)[0].center();assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Loading);
+    for _ in 0..5{a.shell_after_draw();}
+    assert_eq!(a.screen,ShellScreen::Playing,"ordinary retry after valid marker restoration rejected: {}",a.error_message);
+    assert_eq!(a.current_world.as_ref().unwrap().save_path,path);assert!(a.spawn_egg_active());assert!(a.ocelot_natural_active());
+    println!("G79_MENU_PENDING_RESTORE_OK prior_other_world=1 invalid_marker_refused=1 prior_entry_preserved=1 prior_seed_preserved=1 save_bytes_unchanged=10 restored_marker_retry=1");
+    // Exercise the actual direct use after ordinary opening and cold
+    // re-open it the same way in a fresh App. No proof loader sets the
+    // current entry in advance; only open_world commits it.
+    let seq=a.survival.use_counter;assert!(!a.survival.mode.is_creative());
+    a.survival.inventory.slots.swap(5,14);a.survival.inventory.set_selected(5);
+    let held_count=a.survival.inventory.held().unwrap().count;
+    assert!(matches!(crate::spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(crate::spawn_egg_farm::Site::Block{..})));
+    a.use_right(true);assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,held_count-1);
+    let rows=crate::ocelot_record::snapshot(&a.mobs);assert_eq!(rows.len(),1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    for (p,sha) in &before{if p!=&path{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*sha,"unrelated save changed");}}
+    let mut cold=Box::new(App::build(AudioEngine::silent_for_test));cold.init_shell();
+    assert!(cold.current_world.is_none());assert!(!cold.shell_key(KeyCode::Enter));assert_eq!(cold.world_selected,0);
+    cold.mouse_ndc=world_row_rects(16./9.)[0].center();assert!(!cold.shell_click());for _ in 0..5{cold.shell_after_draw();}
+    assert_eq!(cold.screen,ShellScreen::Playing,"normal cold row rejected: {}",cold.error_message);
+    assert_eq!(cold.current_world.as_ref().unwrap().save_path,path);assert!(cold.spawn_egg_active());assert!(cold.ocelot_natural_active());
+    assert_eq!(crate::ocelot_record::snapshot(&cold.mobs),rows);assert_eq!(cold.survival.use_counter,seq+1);
+    assert_eq!(cold.survival.inventory.held().unwrap().count,held_count-1);assert_eq!(cold.world.egg_spawner_clocks.len(),2);
+    println!("G79_MENU_NORMAL_COLD_DIRECT_EGG_OK ordinary_initial_open=1 ordinary_retry=1 ordinary_cold_open=1 actual_direct_debit=1 exact_native_ocelot=1 no_duplicate=1 unrelated_saves_unchanged=9");
+    drop(cold);
+    // Independently cold-open every remaining delivered room using the
+    // actual normal list and row handlers. No clocks are advanced: a
+    // natural-spawn room proves the correct session, not a forced body.
+    for n in 1..10{
+        let mut route=Box::new(App::build(AudioEngine::silent_for_test));route.init_shell();
+        assert!(route.current_world.is_none());assert!(!route.shell_key(KeyCode::Enter));assert_eq!(route.screen,ShellScreen::Worlds);
+        assert_eq!(route.worlds.iter().map(|e|e.name.as_str()).collect::<Vec<_>>(),expected);
+        for _ in 0..n{route.shell_wheel(1);}
+        assert_eq!(route.world_selected,n);let row=n-route.worlds_scroll;assert!(row<WORLD_ROWS_VISIBLE);
+        let expected_seed=route.worlds[n].seed.expect("actual room meta seed");let slug=route.worlds[n].slug.clone();
+        route.mouse_ndc=world_row_rects(16./9.)[row].center();assert!(!route.shell_click());
+        assert_eq!(route.screen,ShellScreen::Loading);
+        for _ in 0..5{route.shell_after_draw();}
+        assert_eq!(route.screen,ShellScreen::Playing,"normal row {} rejected: {}",expected[n],route.error_message);
+        assert_eq!(route.current_world.as_ref().unwrap().name,expected[n]);assert_eq!(route.current_world.as_ref().unwrap().slug,slug);assert_eq!(route.base_seed,expected_seed);
+        match n{
+            1=>{assert!(route.selected_parrot_scope());assert!(route.mobs.iter().any(|m|m.kind==MobKind::Parrot));}
+            2=>{assert!(route.ocelot_session.is_some());assert!(route.mobs.iter().any(|m|m.kind==MobKind::Ocelot));}
+            3=>{assert!(route.skeleton_trap.is_some());assert!(route.skeleton_storm_active());}
+            4=>{assert!(route.skeleton_trap.is_some());assert!(!route.skeleton_storm_active());}
+            5=>assert!(route.feedback_slime_room),
+            6=>assert!(route.parrot_natural_active()),
+            7=>{assert!(route.parrot_wander_active());assert!(route.mobs.iter().any(|m|m.kind==MobKind::Parrot));}
+            8=>{assert!(route.ocelot_breed_active());assert!(route.mobs.iter().any(|m|m.kind==MobKind::Ocelot));}
+            9=>assert!(route.ocelot_natural_active()),
+            _=>unreachable!(),
+        }
+        println!("G79_MENU_EXACT_ROOM_OPEN_OK row={} name={} slug={} seed={} native_session=1",n+1,expected[n],slug,expected_seed);
+    }
+    for (p,sha) in &before{if p!=&path{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*sha,"unrelated save changed");}}
+    println!("G79_MENU_ALL_TEN_ORDINARY_OPEN_OK worlds=10 actual_visible_rows=10 native_session_each=1 natural_no_forced_birth=1 unrelated_saves_unchanged=9");
+}
