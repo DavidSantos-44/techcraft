@@ -894,6 +894,8 @@ struct Gfx {
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
+    #[cfg(feature="qa-rig-packet-runtime")]
+    packet_probe: rig_packet_runtime::GfxProbe,
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
     frames_presented: u64,
@@ -1090,6 +1092,8 @@ impl Gfx {
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
+        #[cfg(feature="qa-rig-packet-runtime")]
+        let present_mode=if rig_packet_runtime::enabled(){terrain_probe::present_mode(&caps.present_modes,true)}else{present_mode};
         #[cfg(feature="qa-end-panorama")]
         let scenic_capture=end_sky::scenic_capture_path().is_some()&&caps.usages.contains(wgpu::TextureUsages::COPY_SRC)
             &&matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -1097,6 +1101,11 @@ impl Gfx {
         let mut surface_usage=wgpu::TextureUsages::RENDER_ATTACHMENT;
         #[cfg(feature="qa-end-panorama")]
         if scenic_capture{surface_usage|=wgpu::TextureUsages::COPY_SRC;}
+        #[cfg(feature="qa-rig-packet-runtime")]
+        if rig_packet_runtime::enabled(){
+            if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC){return Err("rig packet probe surface cannot read pixels".into());}
+            surface_usage|=wgpu::TextureUsages::COPY_SRC;
+        }
         let config = wgpu::SurfaceConfiguration {
             usage: surface_usage,
             format,
@@ -1958,6 +1967,8 @@ impl Gfx {
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
+            #[cfg(feature="qa-rig-packet-runtime")]
+            packet_probe:Default::default(),
             frames_presented: 0,
             #[cfg(feature="qa-end-panorama")]
             scenic_reported:false,
@@ -2312,10 +2323,23 @@ impl Gfx {
         {stats.entity_vertices+=self.linho.upload(&self.queue,tailored);}
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
-        #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
-        #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
-        #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
-        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
+        #[cfg(feature="qa-rig-packet-runtime")]
+        let packet_start=Instant::now();
+        #[cfg(all(feature="visual-golem-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.forja.upload_packet(&self.queue,iron_frame)}else{self.forja.upload(&self.queue,iron_frame)};}
+        #[cfg(all(feature="visual-creeper-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
+        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.brasa.upload_packet(&self.queue,moss_frame)}else{self.brasa.upload(&self.queue,moss_frame)};}
+        #[cfg(all(feature="visual-aranha-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
+        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.trama.upload_packet(&self.queue,spider_frame)}else{self.trama.upload(&self.queue,spider_frame)};}
+        #[cfg(all(feature="visual-cavalo-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
+        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.alazao.upload_packet(&self.queue,horse_frame)}else{self.alazao.upload(&self.queue,horse_frame)};}
+        #[cfg(feature="qa-rig-packet-runtime")]{
+            self.packet_probe.upload_us=packet_start.elapsed().as_secs_f64()*1e6;
+            if self.packet_probe.capture&&self.packet_probe.packed{
+                let checks=[self.forja.packet_validate(iron_frame),self.brasa.packet_validate(moss_frame),self.trama.packet_validate(spider_frame),self.alazao.packet_validate(horse_frame)];
+                self.packet_probe.checks=checks;
+            }
+        }
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2500,10 +2524,14 @@ impl Gfx {
             self.linho.draw(&mut pass,&self.bind_group);
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
+            #[cfg(all(feature="visual-golem-astra",not(feature="qa-rig-packet-runtime")))]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.forja.draw_packet(&mut pass,&self.bind_group);}else{self.forja.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="visual-creeper-astra",not(feature="qa-rig-packet-runtime")))]self.brasa.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.brasa.draw_packet(&mut pass,&self.bind_group);}else{self.brasa.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="visual-aranha-astra",not(feature="qa-rig-packet-runtime")))]self.trama.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.trama.draw_packet(&mut pass,&self.bind_group);}else{self.trama.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="visual-cavalo-astra",not(feature="qa-rig-packet-runtime")))]self.alazao.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.alazao.draw_packet(&mut pass,&self.bind_group);}else{self.alazao.draw(&mut pass,&self.bind_group);}
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2626,7 +2654,11 @@ impl Gfx {
                 end_sky::capture_scene(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height)
             }else{None}
         };
+        #[cfg(feature="qa-rig-packet-runtime")]
+        let packet_capture=self.packet_probe.capture.then(||rig_packet_runtime::capture(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height));
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-rig-packet-runtime")]
+        if let Some(c)=packet_capture{self.packet_probe.pixels=c.finish(&self.device);}
         #[cfg(feature="qa-end-panorama")]
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
@@ -18308,6 +18340,8 @@ impl ApplicationHandler for App {
             qa_entry=self.worlds.iter().find(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path)).cloned();
             if qa_entry.is_none(){self.startup_error=Some("A sala End assinada ainda não foi preparada".into());event_loop.exit();return;}
         }
+        #[cfg(feature="qa-rig-packet-runtime")]
+        if rig_packet_runtime::enabled(){self.settings=Settings::default();self.settings.preset=GraphicsPreset::Bonito;self.settings.radius=6;self.settings.fullscreen=false;self.apply_settings(false);}
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -18348,6 +18382,11 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        #[cfg(feature="qa-rig-packet-runtime")]
+        if rig_packet_runtime::enabled(){
+            if let Err(e)=rig_packet_runtime::run(self){self.startup_error=Some(e);}
+            event_loop.exit();return;
+        }
         #[cfg(feature="qa-connectivity-map-retention")]
         if crate::launch_root::authenticated_connectivity_map_scope(){self.visible_cache.invalidate();}
         #[cfg(feature = "experimental-mesh-sections-app")]
@@ -29415,3 +29454,6 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
 
 #[cfg(all(test,feature="qa-rig-packet-upload",not(feature="qa-wolf-entity-atlas")))]
 mod rig_packet_upload_test;
+
+#[cfg(feature="qa-rig-packet-runtime")]
+mod rig_packet_runtime;

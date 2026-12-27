@@ -10,9 +10,9 @@ pub(in crate::render) struct Renderer {
     geometry: [Geometry; 3],
     pipeline: RenderPipeline,
     instances: Buffer,
-    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     packet: Vec<Instance>,
-    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     packet_starts: [[u32;N];3],
     counts: [usize; 3],
     atlas: BindGroup,
@@ -108,9 +108,9 @@ impl Renderer {
             geometry,
             pipeline,
             instances,
-            #[cfg(all(test,feature="qa-rig-packet-upload"))]
+            #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
             packet: Vec::new(),
-            #[cfg(all(test,feature="qa-rig-packet-upload"))]
+            #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
             packet_starts:[[0;N];3],
             counts: [0; 3],
             atlas,
@@ -156,7 +156,7 @@ impl Renderer {
             }
         }
     }
-    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     pub(in crate::render) fn upload_packet(&mut self, q: &Queue, f: &Frame) -> usize {
         self.counts = f.counts;
         self.packet.clear();
@@ -176,7 +176,7 @@ impl Renderer {
         if !self.packet.is_empty(){q.write_buffer(&self.instances,0,bytemuck::cast_slice(&self.packet));}
         stats
     }
-    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     pub(in crate::render) fn draw_packet<'a>(&'a self, pass: &mut RenderPass<'a>, bind: &'a BindGroup) {
         for (l, &count) in self.counts.iter().enumerate() {
             if count == 0 {
@@ -198,7 +198,7 @@ impl Renderer {
             }
         }
     }
-    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     pub(in crate::render) fn packet_validate(&self,f:&Frame)->(usize,usize,usize){
         let mut total=0;let mut writes=0;
         for (l,&count) in f.counts.iter().enumerate(){
