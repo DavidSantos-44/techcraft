@@ -948,3 +948,18 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
     assert_eq!(crate::farm_save::snapshot(&live,4000),rows);
     println!("G81_GCT1_EXISTING_READER_OK existing_feature_set=1 actual_native_cold=1 exact_FARM_GCT1=1");
 }
+
+
+#[cfg(all(test,feature="qa-general80-equine-combined"))]
+#[test]fn g81_common_juveniles_existing_reader_actual(){
+    let Some(path)=std::env::var_os("TECHCRAFT_G81_COMMON_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();let game=crate::save::game_from_bytes(&raw).unwrap();
+    let rows=game.world.farm_records();
+    for kind in [MobKind::Pig,MobKind::Sheep,MobKind::Chicken,MobKind::Cow]{
+        let kids:Vec<_>=rows.iter().filter(|r|r.kind==kind&&r.juvenile_ticks==19440&&r.extra==Some(FarmExtra::SpawnEgg)).collect();
+        assert_eq!(kids.len(),1);
+    }
+    let want=crate::farm_save::encode(&rows).unwrap();assert_eq!(crate::farm_save::decode(&want).unwrap().0,rows);
+    let mut live=Vec::new();crate::farm_save::restore(&mut live,&rows,8000);assert_eq!(crate::farm_save::snapshot(&live,8000),rows);
+    println!("G81_COMMON_EXISTING_READER_OK exact_FARM_origin=4 actual_cold=4 same_schema=1");
+}

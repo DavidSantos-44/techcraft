@@ -1,0 +1,84 @@
+name: G81 signed common juvenile egg feeding
+on:
+  push:
+    branches: ['dot/qa-general81-common-egg-feed']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source catalog, native core, archive isolation and exact held prefix
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-common-egg-feed"
+          cargo test --locked --features "$features" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-prefix.log"
+          grep -q G80_EQUINE_HELD_PREFIX_OK "$RUNNER_TEMP/g80-prefix.log"
+          cargo test --locked --features "$features" --lib skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1 -- --nocapture --test-threads=1
+          cargo test --locked --features "$features" --lib mycelium_composite_egg_exact_native_chain_and_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-composite.log"
+          grep -q MYCELIUM_COMPOSITE_EGG_OK "$RUNNER_TEMP/g80-composite.log"
+          cargo test --locked --features "$features" --lib general71_equine_cargo_and_ocelot_profiles_cannot_mix -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-legacy-eqc.log"
+          grep -q GENERAL71_EQC_SCOPE_OK "$RUNNER_TEMP/g80-legacy-eqc.log"
+          cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g80-terrain.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g80-terrain.log"; fi
+      - name: Combined real staged title/menu cold adults and cross-room ownership
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-common-egg-feed"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_general78_station_stage --example qa_equine_egg_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; farm=target/debug/examples/qa_general78_station_stage; equine=target/debug/examples/qa_equine_egg_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; farm="$farm.exe"; equine="$equine.exe"; trap="$trap.exe"; fi
+          "$farm" "$RUNNER_TEMP/g80-farm"
+          "$equine" "$RUNNER_TEMP/g80-equine"
+          "$trap" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g80_merge_stage.py "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-farm" "$RUNNER_TEMP/g80-equine" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g81_common_egg_process.py "$exe" "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-witness" | tee "$RUNNER_TEMP/g80-app.log"
+          grep -q GENERAL80_COMBINED_MENU_SCOPE_OK "$RUNNER_TEMP/g80-app.log"
+      - name: Actual G81 existing G80 GCT1 reader
+        run: |
+          set -o pipefail
+          TECHCRAFT_G81_GOAT_WITNESS="$RUNNER_TEMP/g80-witness/g81-juvenile-goat.dvxl" cargo test --locked --features "$BASE,qa-general80-equine-combined,qa-mooshroom-egg-stew,qa-common-juvenile-feed" --lib g81_goat_juvenile_existing_reader_preserves_actual -- --nocapture | tee "$RUNNER_TEMP/g81-legacy.log"
+          grep -q G81_GCT1_EXISTING_READER_OK "$RUNNER_TEMP/g81-legacy.log"
+          TECHCRAFT_G81_COMMON_WITNESS="$RUNNER_TEMP/g80-witness/g81-common-juveniles.dvxl" cargo test --locked --features "$BASE,qa-general80-equine-combined,qa-mooshroom-egg-stew,qa-common-juvenile-feed" --lib g81_common_juveniles_existing_reader_actual -- --nocapture | tee "$RUNNER_TEMP/g81-common-old.log"
+          grep -q G81_COMMON_EXISTING_READER_OK "$RUNNER_TEMP/g81-common-old.log"
+      - name: Exact actual EGE1 positive and stripped EQE1 rejected by G79 feature set
+        run: |
+          set -o pipefail
+          TECHCRAFT_EGE_WITNESS="$RUNNER_TEMP/g80-witness" cargo test --locked --features "$BASE,qa-general79-composite" --lib equine_egg_feature_off_refuses_actual_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-eq-old.log"
+          grep -q EQUINE_EGG_FEATURE_OFF_OK "$RUNNER_TEMP/g80-eq-old.log"
+      - name: Actual composite MYC1 and stripped CGE1 refused by pre-composite feature set
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMPOSITE_EGG_WITNESS="$RUNNER_TEMP/g80-witness/actual-composite-myc1.dvxl"
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/g80-witness/stripped-composite-cge1.dvxl"
+          old="$BASE,qa-general79-parrot-myc"
+          cargo test --locked --features "$old" --lib mycelium_composite_old_reader_refuses_exact_native_chain -- --nocapture | tee "$RUNNER_TEMP/g80-farm-old.log"
+          grep -q MYCELIUM_COMPOSITE_FEATURE_OFF_OK "$RUNNER_TEMP/g80-farm-old.log"
+          cargo test --locked --features "$old" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture | tee "$RUNNER_TEMP/g80-cge-old.log"
+          grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/g80-cge-old.log"

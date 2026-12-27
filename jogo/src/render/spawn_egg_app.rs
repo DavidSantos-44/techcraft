@@ -687,6 +687,12 @@ pub fn prepare_station_focus_stage(root:&Path)->Result<(),String>{
     player.survival.inventory.slots[10]=Some(ItemStack::new(&reg,crate::item::ITEM_DIRT,32));
     player.survival.inventory.slots[11]=Some(ItemStack::new(&reg,crate::item::ITEM_BROWN_MUSHROOM,16));
     player.survival.inventory.slots[12]=Some(ItemStack::new(&reg,crate::item::ITEM_RED_MUSHROOM,16));
+    // G81-only signed stage supplies actual food/eggs for the next manual
+    // round rather than mutating an existing G80 stage. No ordinary loot.
+    #[cfg(feature="qa-general81-common-egg-feed")]
+    for (slot,item,count) in [(16,spawn_egg::PIG,4),(17,spawn_egg::SHEEP,4),(18,spawn_egg::CHICKEN,4),(19,spawn_egg::COW,4),(20,crate::item::ITEM_CARROT,8),(21,crate::item::ITEM_WHEAT,8),(22,crate::item::ITEM_SEEDS,8),(23,crate::item::ITEM_WHEAT,8),(24,crate::item::ITEM_WHEAT,8)]{
+        player.survival.inventory.slots[slot]=Some(ItemStack::new(&reg,item,count));
+    }
     let raw=save::game_to_bytes(&g.world,g.player.as_ref(),&HashMap::new());
     let reopened=save::game_from_bytes(&raw).map_err(|e|e.to_string())?;
     if reopened.world.egg_spawner_clocks.len()!=2{return Err("dois geradores não persistiram".into())}
@@ -697,6 +703,8 @@ pub fn prepare_station_focus_stage(root:&Path)->Result<(),String>{
     let guide=guide+"\n5. Ovo de papagaio no inventário pessoal: mova à barra de atalhos, clique no chão e confirme o papagaio adulto. Salve e reabra; a mesma variante deve persistir. Não funciona ainda no gerador.\n";
     #[cfg(feature="qa-general79-composite")]
     let guide=guide+"\n5. Ovos de papagaio, jaguatirica e creeper no inventário pessoal: mova um por vez à barra de atalhos, clique no chão e confirme o animal adulto. Salve e reabra; os três devem persistir sem duplicar. Estes ovos são de uso direto; não funcionam no gerador, ejetor ou para criar filhotes.\n";
+    #[cfg(feature="qa-general81-common-egg-feed")]
+    let guide=guide+"\n6. Filhotes dos ovos: no inventário pessoal há ovos de porco, ovelha, galinha e vaca e alimentos (cenoura, trigo, sementes); há trigo extra para cabra. Clique com um ovo no chão, depois com o mesmo tipo de ovo no adulto. Alimente o filhote com o alimento correspondente: consome um no Sobrevivência, não consome no Criativo. Salve e reabra; o filhote não deve duplicar.\n";
     put(&root.join("ESTACOES-NOVAS.txt"),guide.as_bytes())?;
     println!("GENERAL78_STATION_FOCUS_STAGE_OK actual_two_cages=1 native_mycelium=1 exact_cold=1");Ok(())
 }
@@ -817,6 +825,8 @@ pub fn station_focus_open_proof()->Result<(),String>{
             }
             #[cfg(feature="qa-general81-goat-feed")]
             {a=goat_egg_juvenile_app(a,&open,&root)?;}
+            #[cfg(feature="qa-general81-common-egg-feed")]
+            {a=common_egg_juvenile_app(a,&open,&root)?;}
         }
         let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
@@ -958,12 +968,15 @@ fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     assert_eq!(traits.horns,0);assert_eq!(child.def().damage,1.);
     let index=|a:&App|a.mobs.iter().position(|m|m.id==id).expect("actual minted goat");
     let pos=p(6.5,220.,18.5);let i=index(&a);a.mobs[i].pos=pos;
-    a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));a.survival.inventory.set_selected(3);
+    #[cfg(not(feature="qa-general81-common-egg-feed"))] a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));
+    #[cfg(feature="qa-general81-common-egg-feed")] {assert_eq!(a.survival.inventory.slots[24].unwrap().item,crate::item::ITEM_WHEAT);a.survival.inventory.slots.swap(3,24);}
+    let wheat_stock=a.survival.inventory.slots[3].unwrap().count;
+    a.survival.inventory.set_selected(3);
     aim(&mut a,p(6.5,220.,20.5),pos+Vec3::new(0.,0.35,0.));
     assert!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).is_some_and(|(i,_)|a.mobs[i].id==id));
     a.use_right(true);
     assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),21600);
-    assert_eq!(a.survival.inventory.held().unwrap().count,1);assert_eq!(a.survival.use_counter,initial+2);
+    assert_eq!(a.survival.inventory.held().unwrap().count,wheat_stock-1);assert_eq!(a.survival.use_counter,initial+2);
     assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(true),Some(traits));
     let save_entry=a.current_world.as_ref().ok_or("signed goat path missing")?.save_path.clone();
     equine_egg_app::menu_save_title(&mut a)?;drop(a);
@@ -976,13 +989,13 @@ fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(true),Some(traits));
     let row=a.world.farm_records().into_iter().find(|r|r.id==id).ok_or("cold goat row missing")?;
     assert_eq!(row.juvenile_ticks,21600);assert_eq!(row.extra,Some(FarmExtra::GoatSource{traits}));
-    assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    assert_eq!(a.survival.inventory.held().unwrap().count,wheat_stock-1);
     // In Creative the same real wheat route shortens remaining age but has
     // no inventory debit. No RNG, new body or additional egg receipt.
     a.toggle_mode();assert!(a.survival.mode.is_creative());
     aim(&mut a,p(6.5,220.,20.5),pos+Vec3::new(0.,0.35,0.));a.use_right(true);
     assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),19440);
-    assert_eq!(a.survival.inventory.held().unwrap().count,1);assert_eq!(a.survival.use_counter,initial+2);
+    assert_eq!(a.survival.inventory.held().unwrap().count,wheat_stock-1);assert_eq!(a.survival.use_counter,initial+2);
     let mut legacy=Mob::new(MobKind::Goat,pos,791);legacy.breeding=AnimalAge::Juvenile{until:a.farm_clock+24000};
     assert!(!crate::breeding::feed(&mut legacy,crate::item::ITEM_WHEAT,a.farm_clock));
     assert_eq!(remaining(&legacy,a.farm_clock),24000);
@@ -1003,5 +1016,82 @@ fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     assert_eq!(a.mobs[index(&a)].goat_source_horn_mask(),Some(3));assert_eq!(a.survival.use_counter,initial+2);
     equine_egg_app::menu_save_title(&mut a)?;drop(a);let a=open()?;
     println!("G81_GOAT_EGG_WHEAT_OK actual_title_menu=3 actual_ground_adult=1 actual_same_parent_child=1 survival_debit=1 creative_no_debit=1 age_24000_21600_19440=1 cold_GCT1=1 native_age_boundary=1 horns_0_3=1 damage_1_2=1 old_legacy_refused=1 foreign_refused=1 no_replay_tick=12");
+    Ok(a)
+}
+
+
+// Common species already use the exact shared age formula. This proof
+// augments the same staged normal-menu room, never the default worlds.
+#[cfg(feature="qa-general81-common-egg-feed")]
+fn common_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>,root:&Path)->Result<Box<App>,String>{
+    use crate::{breeding::AnimalAge,farm_save::FarmExtra,item::{ITEM_CARROT,ITEM_WHEAT,ITEM_SEEDS}};
+    let remaining=|m:&Mob,now:u64|match m.breeding{AnimalAge::Juvenile{until}=>until-now,_=>0};
+    let body=|a:&App,id:u64|a.mobs.iter().position(|m|m.id==id).expect("actual minted common juvenile");
+    let seq=a.survival.use_counter;let mut ids=Vec::new();
+    let before_birds=crate::parrot_archive::snapshot(&a.mobs);
+    let before_cats=crate::ocelot_record::snapshot(&a.mobs);
+    let before_creepers=crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap();
+    let cages=a.world.egg_spawner_clocks.clone();let voxels=crate::save::mycelium_profile::voxels(&a.world).unwrap();
+    let goat_rows:Vec<_>=crate::farm_save::snapshot(&a.mobs,a.farm_clock).into_iter().filter(|r|r.kind==MobKind::Goat).collect();
+    let species=[(16,20,spawn_egg::PIG,MobKind::Pig,ITEM_CARROT,3.5f32),(17,21,spawn_egg::SHEEP,MobKind::Sheep,ITEM_WHEAT,9.5),
+                 (18,22,spawn_egg::CHICKEN,MobKind::Chicken,ITEM_SEEDS,23.5),(19,23,spawn_egg::COW,MobKind::Cow,ITEM_WHEAT,36.5)];
+    assert!(a.spawn_egg_active()&&!a.equine_egg_active());
+    for (egg_slot,food_slot,egg,kind,food,x) in species {
+        if a.survival.mode.is_creative(){a.toggle_mode();}
+        assert_eq!(a.survival.inventory.slots[egg_slot].unwrap().item,egg);
+        a.survival.inventory.slots.swap(0,egg_slot);a.survival.inventory.set_selected(0);
+        let stock=a.survival.inventory.held().unwrap().count;let before=a.survival.use_counter;let count=a.mobs.len();
+        aim(&mut a,p(x,220.,7.5),p(x,219.99,5.5));a.use_right(true);
+        let parent=a.mobs.last().ok_or("actual common adult missing")?;
+        assert!(parent.kind==kind&&parent.egg_spawned()&&!parent.is_juvenile());assert_eq!(a.mobs.len(),count+1);
+        let (pid,pos,height)=(parent.id,parent.pos,parent.def().height);
+        aim(&mut a,p(x,220.,7.5),pos+Vec3::new(0.,height*0.5,0.));
+        assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Offspring{parent}) if parent==pid));
+        a.use_right(true);assert_eq!(a.mobs.len(),count+2);assert_eq!(a.survival.use_counter,before+2);assert_eq!(a.survival.inventory.held().unwrap().count,stock-2);
+        let child=a.mobs.last().ok_or("actual common child missing")?;
+        assert!(child.kind==kind&&child.egg_spawned()&&child.is_juvenile());assert_eq!(remaining(child,a.farm_clock),24000);
+        let id=child.id;let h=child.def().height;let dest=p(x,220.,1.5);let i=body(&a,id);a.mobs[i].pos=dest;
+        assert_eq!(a.survival.inventory.slots[food_slot].unwrap().item,food);
+        a.survival.inventory.slots.swap(3,food_slot);a.survival.inventory.set_selected(3);
+        let food_count=a.survival.inventory.held().unwrap().count;
+        aim(&mut a,p(x,220.,3.5),dest+Vec3::new(0.,h*0.5,0.));
+        assert!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).is_some_and(|(i,_)|a.mobs[i].id==id));
+        a.use_right(true);assert_eq!(remaining(&a.mobs[body(&a,id)],a.farm_clock),21600);
+        assert_eq!(a.survival.inventory.held().unwrap().count,food_count-1);assert_eq!(a.survival.use_counter,before+2);
+        a.toggle_mode();assert!(a.survival.mode.is_creative());
+        a.use_right(true);assert_eq!(remaining(&a.mobs[body(&a,id)],a.farm_clock),19440);
+        assert_eq!(a.survival.inventory.held().unwrap().count,food_count-1);assert_eq!(a.survival.use_counter,before+2);
+        ids.push((kind,pid,id));
+        a.survival.inventory.slots.swap(3,food_slot);a.survival.inventory.slots.swap(0,egg_slot);
+    }
+    let farm=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;
+    assert_eq!(a.survival.use_counter,seq+8);let path=a.current_world.as_ref().ok_or("signed common path missing")?.save_path.clone();
+    equine_egg_app::menu_save_title(&mut a)?;drop(a);let mut a=open()?;
+    assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),farm);assert_eq!(a.survival.inventory.slots,inv);
+    assert_eq!(a.survival.use_counter,seq+8);
+    for &(kind,pid,id) in &ids{
+        let adult=&a.mobs[body(&a,pid)];let child=&a.mobs[body(&a,id)];
+        assert!(adult.kind==kind&&adult.egg_spawned()&&!adult.is_juvenile());
+        assert!(child.kind==kind&&child.egg_spawned()&&child.is_juvenile());assert_eq!(remaining(child,a.farm_clock),19440);
+        assert!(a.world.farm_records().iter().any(|r|r.id==id&&r.juvenile_ticks==19440&&r.extra==Some(FarmExtra::SpawnEgg)));
+    }
+    assert_eq!(crate::parrot_archive::snapshot(&a.mobs),before_birds);
+    assert_eq!(crate::ocelot_record::snapshot(&a.mobs),before_cats);
+    assert_eq!(crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap(),before_creepers);
+    assert_eq!(a.world.egg_spawner_clocks,cages);
+    assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
+    assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock).into_iter().filter(|r|r.kind==MobKind::Goat).collect::<Vec<_>>(),goat_rows);
+    let raw=std::fs::read(&path).map_err(|e|e.to_string())?;
+    assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
+    put(&root.join("g81-common-juveniles.dvxl"),&raw)?;
+    let foreign=root.join("g81-foreign-common-juveniles.dvxl");put(&foreign,&raw)?;
+    assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    for _ in 0..12{assert!(a.update_world_if_playing(0.05));}
+    for &(_,pid,id) in &ids{assert_eq!(a.mobs.iter().filter(|m|m.id==pid).count(),1);assert_eq!(a.mobs.iter().filter(|m|m.id==id).count(),1);assert_eq!(remaining(&a.mobs[body(&a,id)],a.farm_clock),19428);}
+    assert_eq!(a.survival.use_counter,seq+8);
+    equine_egg_app::menu_save_title(&mut a)?;drop(a);let a=open()?;
+    for &(_,pid,id) in &ids{assert_eq!(a.mobs.iter().filter(|m|m.id==pid).count(),1);assert_eq!(a.mobs.iter().filter(|m|m.id==id).count(),1);assert_eq!(remaining(&a.mobs[body(&a,id)],a.farm_clock),19428);}
+    assert_eq!(a.survival.use_counter,seq+8);
+    println!("G81_COMMON_EGG_JUVENILES_OK actual_ground_adults=4 actual_parent_children=4 source_foods=4 survival_one_debit=4 creative_no_debit=4 age_24000_21600_19440=4 exact_cold_FARM_origin=4 foreign_refused=1 no_replay_tick=12 true_stage_food_stocks=1 other_native_scope_exact=1 normal_title_menu=3");
     Ok(a)
 }
