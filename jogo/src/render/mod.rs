@@ -255,6 +255,8 @@ pub use armadillo_ui::armadillo_ordinary_undead_process_proof;
 mod goat_ordinary_horn_app;
 #[cfg(feature="qa-goat-ordinary-horn-proof")]
 pub use goat_ordinary_horn_app::goat_ordinary_horn_process_proof;
+#[cfg(feature="qa-horse-ordinary-shift-proof")]
+pub use horse_equipment_ui::horse_ordinary_shift_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;

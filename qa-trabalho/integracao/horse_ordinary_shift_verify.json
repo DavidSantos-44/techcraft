@@ -1,0 +1,26 @@
+{
+  "parent": "fbeb2a087b866496a94738b246ef2ab8240031e4",
+  "source_g72": "9967db62a92f522fa25b735f4fd813f9e58f442d",
+  "source_blobs": {
+    "jogo/src/render/horse_equipment_ui.rs": "f0887069cfe28c3a68b9773c0c8afbd75fcc7772",
+    "jogo/src/equine_cargo.rs": "3877340c586a05b8a8439d3fdb259ce8d7b05edd",
+    "jogo/src/save/equine_cargo_profile.rs": "a49fc1f9d820343acadc95b3af0f021aab3eceb7",
+    "jogo/src/render/equine_ride_app.rs": "5be640e8bdaf35f9be16dd5f52151dda61fd1a5a",
+    "jogo/qa/g72-focus/LEIA-TESTE.txt": "c7d34356905c6ce1d303caa2467205b105cc3747"
+  },
+  "parent_blobs": {
+    "jogo/Cargo.toml": "ea3380f014c9aa6b3f9aca7660ef39479346a0bc",
+    "jogo/src/render/horse_equipment_ui.rs": "49dfa310ebd219f7e5a35c83035d4773b7aa6a3c",
+    "jogo/src/render/mod.rs": "f6bd9e5585abc15a0d6b1a24838edcbefd89b78d",
+    "jogo/src/main.rs": "5387f3ff3a250e195d8def4e3b4445147d8ddccf"
+  },
+  "edits": {
+    "jogo/Cargo.toml": "fdf0f120ce5932a4c7e54f9dc90bfbfe756ecce1",
+    "jogo/src/render/horse_equipment_ui.rs": "dff670b7bb5e25bc9a2d38725a0cf564958406e5",
+    "jogo/src/render/mod.rs": "d976a32025f111bfdbb0407556544bb1372adf23",
+    "jogo/src/main.rs": "e44f48d0d185ff966b621ad0993c0d4d7de699c4",
+    "qa-trabalho/integracao/horse_ordinary_shift_process.py": "2c0750fe1a452c5927fd568183f412442a289359",
+    ".github/workflows/audit-horse-ordinary-shift.yml": "2524a7042240a574ebd66b820a5187bf2510a3ec",
+    "docs/QA-APPROVED-HORSE-ORDINARY-SHIFT.md": "bfeb9125f7ab7cf840fd6540df9ae8670da650e8"
+  }
+}
