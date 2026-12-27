@@ -1,0 +1,54 @@
+name: Ordinary native player damage owner audit and read-only comparison
+on:
+  push:
+    branches: [dot/qa-ordinary-player-damage-window-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-ordinary-player-window-audit'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual App clock divergence and real legacy damage bypass
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib ordinary_player_window_inventory_actual_clock_and_legacy_bypass -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/inventory.log"
+          grep -q ORDINARY_PLAYER_DAMAGE_INVENTORY_OK "$RUNNER_TEMP/inventory.log"
+          cargo test --locked --features "$FEATURES" --lib vanilla_differential_boundaries -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib ordinary_creeper_actual_receiver_preflight_geometry_and_blockers -- --nocapture --test-threads=1
+      - name: Exact ordinary live pearl ray impact and read-only window comparison and cold
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/pearl_ordinary_process.py "$exe" | tee "$RUNNER_TEMP/pearl.log"
+          grep -q ORDINARY_PLAYER_PEARL_WINDOW_PREVIEW_OK "$RUNNER_TEMP/pearl.log"
+          grep -q ORDINARY_PLAYER_WINDOW_COLD_OK "$RUNNER_TEMP/pearl.log"
+          grep -q PEARL_ORDINARY_APP_OK "$RUNNER_TEMP/pearl.log"
+          grep -q PEARL_ORDINARY_HANGING_APP_OK "$RUNNER_TEMP/pearl.log"

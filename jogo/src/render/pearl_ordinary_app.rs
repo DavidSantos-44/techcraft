@@ -1,6 +1,9 @@
 //! Opt-in App bridge for ordinary precise pearl flight; signed QA stays
 //! independent. No native default until special contacts, cross-dimension
 //! tickets, and shared damage admission have been verified.
+#[cfg(feature="qa-ordinary-player-window-audit")]
+#[path="ordinary_player_window_audit.rs"]
+mod ordinary_player_window_audit;
 use super::*;
 use crate::{damage_window::DamageWindow,pearl_kinematics::{Flight,Impact,Cooldown,Vec3d,apply_fall_damage_qa},
     pearl_ordinary_core::{Clock,Collection,Row,Snapshot,Notice,ImpactReceipt},endermite_ordinary::{self,OwnerPose}};
@@ -369,11 +372,35 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
     assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
     assert_eq!(a.player.pos,v32(last.position));assert_eq!(a.player.vel,velocity);assert_eq!(a.fall_peak_y,a.player.pos.y);
     assert_eq!(a.survival.health,15.);
+    #[cfg(feature="qa-ordinary-player-window-audit")]
+    {
+        use crate::damage_window::Admission;
+        let observed=a.observe_ordinary_player_damage_owner();let survival=a.survival.clone();
+        let live=a.world.native_pearl_archive().cloned();let chunks=a.world.chunk_count();
+        assert!(observed.ordinary_pearl_scope&&!observed.shared_ordinary_ready);
+        assert_eq!(observed.pearl_window.remaining(),20);assert_eq!(observed.pearl_window.last_hurt(),5.);
+        let lower=a.compare_hypothetical_explosion_window(4.,false).expect("actual private window, hypothetical lower");
+        let higher=a.compare_hypothetical_explosion_window(8.,false).expect("actual private window, hypothetical higher");
+        let blocked=a.compare_hypothetical_explosion_window(8.,true).expect("actual private window, hypothetical blocked");
+        assert_eq!(lower.admission,None);assert_eq!(lower.before,lower.hypothetical_after);
+        assert_eq!(higher.admission,Some(Admission::Difference(3.)));assert_eq!(higher.hypothetical_after.remaining(),20);
+        assert_eq!(higher.hypothetical_after.last_hurt(),8.);assert_eq!(blocked.admission,None);
+        assert_eq!(a.observe_ordinary_player_damage_owner(),observed);assert_eq!(a.survival,survival);
+        assert_eq!(a.world.native_pearl_archive().cloned(),live);assert_eq!(a.world.chunk_count(),chunks);
+        println!("ORDINARY_PLAYER_PEARL_WINDOW_PREVIEW_OK actual_ray_hit_raw5=1 private_remaining20=1 lower_refused=1 higher_difference3=1 blocked_zero_refused=1 no_hp_armor_shield_inventory_clock_or_archive_mutation=1 no_shared_ready=1");
+    }
     let body=a.mobs.iter().find(|m|m.kind==MobKind::Endermite).expect("actual origin draw");
     #[cfg(feature="qa-slime-census-native")] assert_eq!(body.native_census_persistence(),crate::slime_population::Persistence::No);
     assert_eq!(body.pos,origin);let id=body.id;assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Endermite).count(),1);
     let after=a.player.pos;a.tick_projectiles(0.2,false);assert_eq!(a.player.pos,after);assert_eq!(a.survival.health,15.);
+    #[cfg(feature="qa-ordinary-player-window-audit")] assert_eq!(a.observe_ordinary_player_damage_owner().pearl_window.remaining(),16);
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    #[cfg(feature="qa-ordinary-player-window-audit")]
+    {
+        let observed=a.observe_ordinary_player_damage_owner();assert_eq!(observed.pearl_window,DamageWindow::fresh_after_nbt());
+        assert_eq!(a.survival.health,15.);assert!(!observed.shared_ordinary_ready);
+        println!("ORDINARY_PLAYER_WINDOW_COLD_OK actual_prior_pearl_damage=1 cold_window_fresh=1 health_preserved=1 shared_history_not_invented=1");
+    }
     assert_eq!(a.world.native_pearl_archive().unwrap().flights.highwater(),1);
     assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
     assert!(a.mobs.iter().any(|m|m.kind==MobKind::Endermite&&m.id==id&&m.pos==origin));
@@ -385,6 +412,7 @@ pub fn pearl_ordinary_process_proof()->Result<(),String>{
     a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_ENDER_PEARL),2);
     assert_eq!(a.world.native_pearl_archive().unwrap().flights.rows()[0].id,2);
     a.ordinary_pearl_owner_dead();assert!(a.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+    #[cfg(feature="qa-ordinary-player-window-audit")] assert_eq!(a.observe_ordinary_player_damage_owner().pearl_window,DamageWindow::fresh_after_nbt());
     assert_eq!(a.world.native_pearl_archive().unwrap().flights.highwater(),2);
     // Distinct real input/contact proof for Java 1.21.1 hanging sources.
     // Prior body already persisted in its own proof; clear fixture-only
