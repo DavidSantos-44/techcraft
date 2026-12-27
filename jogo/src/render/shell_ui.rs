@@ -16,7 +16,7 @@ use crate::hud::HudVertex;
 use std::{path::PathBuf, sync::mpsc::{self, Receiver, TryRecvError}};
 use crate::shell::{
     build_create_screen, build_death_screen, build_loading_screen, build_menu_screen,
-    build_settings_screen, build_title_screen, build_worlds_screen, confirm_delete_buttons,
+    build_settings_screen, build_title_screen, build_worlds_screen_paged, confirm_delete_buttons,
     create_buttons, create_field_rects, death_buttons, delete_world, ensure_legacy_migrated,
     error_buttons, list_worlds, parse_seed, pause_buttons, settings_buttons, settings_row_rects,
     title_buttons, title_buttons_with_update, world_row_rects, worlds_buttons, write_world_meta,
@@ -181,6 +181,8 @@ impl App {
 
     fn refresh_worlds_at(&mut self, worlds: &Path, trail_deferred: Option<&Path>, ship_deferred: Option<&Path>) {
         self.worlds = list_worlds(worlds);
+        #[cfg(feature="qa-general77-stage")]
+        if feedback77_root(worlds){feedback77_order(&mut self.worlds);}
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some(){self.worlds.retain(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path));}
 
@@ -457,16 +459,7 @@ impl App {
         } else {
             None
         };
-        build_worlds_screen(
-            aspect,
-            &rows,
-            selected_row,
-            hover_row,
-            buttons,
-            selected,
-            hover,
-            confirm_text.as_deref(),
-        )
+        build_worlds_screen_paged(aspect,&rows,selected_row,hover_row,buttons,selected,hover,confirm_text.as_deref(),self.worlds_scroll,self.worlds.len())
     }
 
     fn create_hud(
@@ -3441,4 +3434,35 @@ pub fn recovery_native_city_loot_process_proof()->Result<(),String>{
     assert_eq!(activate_structures(7,&cold.world,&mut cold.chests,&mut cold.structures,&cold.items,c.x as f32,c.z as f32),0);
     println!("RECOVERY_NATIVE_CITY_LOCAL_OK ordinary=1 actual_city=1 chests=4 echo=8 reopen=1 no_reroll=1 authored_loot=1");
     Ok(())
+}
+
+#[cfg(feature="qa-general77-stage")]
+const FEEDBACK77_NAMES:[&str;10]=[
+    "Ovos de geração - animais","Papagaio - domar e seguir","Jaguatirica - confianca e fuga",
+    "Cavalo esqueleto - tempestade natural","Cavalo esqueleto - armadilha e cavaleiros","Slimes naturais",
+    "Papagaio - geracao natural","Papagaio - poleiros e festa","Jaguatiricas - filhote e crescimento","Jaguatirica - geracao natural"
+];
+#[cfg(feature="qa-general77-stage")]
+fn feedback77_root(worlds:&Path)->bool{
+    let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
+    if !worlds.canonicalize().is_ok_and(|p|root.join(WORLDS_DIR).canonicalize().ok()==Some(p)){return false}
+    let p=root.join("feedback77-bancada.cfg");let Ok(m)=p.symlink_metadata()else{return false};
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false}}
+    m.file_type().is_file()&&std::fs::read(p).ok().as_deref()==Some(b"TECHCRAFT FEEDBACK 77 PENDING 1\n")
+}
+#[cfg(feature="qa-general77-stage")]
+fn feedback77_order(worlds:&mut [WorldEntry]){
+    // Stable order of only the intended preview rooms. Never delete,
+    // hide or reorder an ordinary personal world list.
+    worlds.sort_by_key(|e|FEEDBACK77_NAMES.iter().position(|&name|name==e.name).unwrap_or(usize::MAX));
+}
+#[cfg(all(test,feature="qa-general77-stage"))]
+#[test]
+fn feedback_worlds_priority_first_page_and_ordinary_kept(){
+    let mut rows:Vec<_>=FEEDBACK77_NAMES.iter().rev().map(|&n|WorldEntry{name:n.into(),slug:crate::shell::sanitize_world_name(n),dir:PathBuf::new(),save_path:PathBuf::new(),seed:None,mode:None,size_bytes:0,modified_unix:None}).collect();
+    rows.push(WorldEntry{name:"Pessoal".into(),slug:"pessoal".into(),dir:PathBuf::new(),save_path:PathBuf::new(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    feedback77_order(&mut rows);
+    assert_eq!(rows[..10].iter().map(|e|e.name.as_str()).collect::<Vec<_>>(),FEEDBACK77_NAMES);
+    assert_eq!(rows[10].name,"Pessoal");assert_eq!(rows.len(),11);
+    println!("FEEDBACK_WORLD_ORDER_OK pending10=10 priority_first6=6 no_hidden_personal=1");
 }

@@ -1409,6 +1409,9 @@ impl Gfx {
                 (total_layers+6,Some(total_layers))
             }else{(total_layers,None)}
         };
+        #[cfg(feature="qa-general77-stage")]
+        crate::diag::info(&format!("FEEDBACK_ATLAS_LIVE parrot={} ocelot={} eggs={} skeleton={} held_min={} drop_end={} max={}",
+            parrot_atlas_start.is_some(),ocelot_atlas.is_some(),rabbit_egg_atlas_start.is_some(),skeleton_helmet_tile.is_some(),minimum_atlas_layers,drop_layer_limit,max_layers));
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
             sprite_atlas.itens.len(),
@@ -29400,6 +29403,7 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
     assert_eq!(feedback_atlas_budget(248,13,2048,2500),(13,2035));
     assert_eq!(feedback_atlas_budget(8,13,2048,2500),(8,2040)); // mandatory core not displaced
     assert_eq!(feedback_atlas_budget(248,13,2048,1900),(13,1900)); // no unnecessary trim
+    let required=crate::viewmodel::required_atlas_layers();assert!(required+13<=2048);assert_eq!(feedback_atlas_budget(2048-required,13,2048,4096),(13,2035));
     let a=Box::new(App::build(AudioEngine::silent_for_test));assert!(a.gfx.is_none());
     for i in 0..5{let m=Mob::new_selected_parrot(Vec3::ZERO,914001,|_|Some(i)).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert!(out.len()>100);assert!(out.iter().all(|v|v.tile==crate::texture::TILE_WOOL as u32));}
     let m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert_eq!(out.len(),396);

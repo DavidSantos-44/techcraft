@@ -175,6 +175,7 @@ qa-spawn-egg-goat-native = ["qa-spawn-egg-goat-traits","qa-spawn-egg-spawner-app
 qa-spawn-egg-dispenser = ["qa-spawn-egg-app"]
 qa-general75-combined = ["qa-spawn-egg-mooshroom","qa-spawn-egg-dispenser","qa-spawn-egg-spawner-app"]
 qa-general76-stage = ["qa-general72-stage","qa-skeleton-trap-embedded-app","qa-general75-combined","qa-spawn-egg-polar-bear","qa-spawn-egg-goat-native"]
+qa-general77-stage = ["qa-general76-stage"]
 qa-spawn-egg-app = ["qa-spawn-egg-profile"]
 qa-spawn-egg-profile = ["qa-spawn-egg-rabbit-visual"]
 qa-spawn-egg-rabbit-visual = ["qa-spawn-egg-farm"]
@@ -780,3 +781,7 @@ required-features = ["qa-spawn-egg-app"]
 [[example]]
 name = "qa_general76_stage"
 required-features = ["main-consolidada","qa-general76-stage"]
+
+[[example]]
+name = "qa_general77_stage"
+required-features = ["main-consolidada","qa-general77-stage"]

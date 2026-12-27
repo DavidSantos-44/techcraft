@@ -2705,13 +2705,24 @@ pub fn build_worlds_screen(
     hover_button: Option<usize>,
     confirm_text: Option<&str>,
 ) -> Vec<HudVertex> {
+    build_worlds_screen_paged(aspect,rows,selected_row,hover_row,buttons,selected_button,hover_button,confirm_text,0,rows.len())
+}
+pub fn worlds_page_label(scroll:usize,visible:usize,total:usize)->String{
+    if total<=WORLD_ROWS_VISIBLE{return "Enter abre - setas escolhem - Del apaga - N novo mundo".to_string()}
+    format!("{}-{} DE {} - RODA/SETAS - ENTER ABRE",scroll+1,(scroll+visible).min(total),total)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn build_worlds_screen_paged(
+    aspect:f32,rows:&[WorldRowView],selected_row:Option<usize>,hover_row:Option<usize>,buttons:&[MenuButton],
+    selected_button:usize,hover_button:Option<usize>,confirm_text:Option<&str>,scroll:usize,total:usize
+)->Vec<HudVertex>{
     let aspect = sane_aspect(aspect);
     let mut verts = Vec::with_capacity(8192);
     push_list_panel(
         &mut verts,
         aspect,
         "SEUS MUNDOS",
-        "Enter abre - setas escolhem - Del apaga - N novo mundo",
+        &worlds_page_label(scroll,rows.len(),total),
     );
     let panel = menu_panel_rect(aspect);
     if rows.is_empty() {
@@ -2946,4 +2957,13 @@ pub fn build_create_screen(
         COLOR_CYAN,
     );
     verts
+}
+
+#[cfg(test)]
+#[test]
+fn feedback_worlds_page_label_counts_every_pending_world(){
+    assert!(worlds_page_label(0,6,10).contains("1-6 DE 10"));
+    assert!(worlds_page_label(4,6,10).contains("5-10 DE 10"));
+    assert!(worlds_page_label(0,4,4).contains("Enter abre"));
+    println!("FEEDBACK_WORLD_PAGE_OK visible=6 total=10 scrolling_hint=1");
 }
