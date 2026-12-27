@@ -2497,6 +2497,11 @@ impl Gfx {
                     |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && clip.intersects_aabb(bounds)));
             sort_world_opaque(&mut opaque);
             phase!(6);
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            if self.mob_face_capture.trace_casters {
+                self.mob_face_capture.observed_opaque.clear();
+                self.mob_face_capture.observed_opaque.extend(opaque.iter().map(|(_,_,p)|(p.0.global_id(),p.1.global_id(),p.2)));
+            }
             let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
             for (_, pos, (vb, ib, count)) in opaque {
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -2567,6 +2572,11 @@ impl Gfx {
             phase!(8);
             sort_world_transparent(&mut transparent);
             phase!(9);
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            if self.mob_face_capture.trace_casters {
+                self.mob_face_capture.observed_transparent.clear();
+                self.mob_face_capture.observed_transparent.extend(transparent.iter().map(|(_,p)|(p.0.global_id(),p.1.global_id(),p.2)));
+            }
             pass.set_pipeline(&self.transparent_pipeline);
             for (_, (vb, ib, count)) in transparent {
                 pass.set_vertex_buffer(0, vb.slice(..));

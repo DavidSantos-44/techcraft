@@ -1,0 +1,62 @@
+name: G78 terrain immutable page arena diagnostic
+on:
+  push:
+    branches: ['dot/qa-g78-terrain-page-arena-baseline']
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux actual window and graphics dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Build actual App runtime with only isolated feature
+        working-directory: jogo
+        run: cargo build --locked --features main-consolidada,qa-mob-face-copy-probe --bin jogo-voxel-david
+      - name: Disposable actual executable surface and scene A/B
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/g78-packet-runtime"
+          mkdir "$stage"
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          cp "$exe" "$stage/TechCraft.exe"
+          printf 'off\n' > "$stage/atualizador.txt"
+          printf 'G78_MOB_FACE_CPU_V1\n' > "$stage/mob-face-probe.txt"
+          mkdir "$stage/empty-java" "$stage/empty-appdata"
+          export TEXTURAS_MINECRAFT=off SONS_MINECRAFT=off DADOS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          export MINECRAFT_HOME="$stage/empty-java" APPDATA="$stage/empty-appdata"
+          if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_MOB_FACE_PROBE_ROOT="$(cygpath -w "$stage")"; else export TECHCRAFT_MOB_FACE_PROBE_ROOT="$stage"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/rig-xdg"; mkdir "$XDG_RUNTIME_DIR";chmod 700 "$XDG_RUNTIME_DIR"; fi
+          cd "$stage"
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a -s '-screen 0 1280x720x24' ./TechCraft.exe || { cat jogo.log; exit 1; }; else ./TechCraft.exe || { cat jogo.log; exit 1; }; fi
+          cat jogo.log
+          grep -Fq ARENA_TRACE_COMPLETE jogo.log
+          grep -Fq ARENA_INITIAL_UPLOAD jogo.log
+          test "$(grep -c 'ARENA_TRACE_PARITY frame=' jogo.log)" = 4
+          test "$(grep -Ec 'ARENA_(POLICY|REJECT) page_v=' jogo.log)" = 3
+      - name: Default production build unchanged
+        working-directory: jogo
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

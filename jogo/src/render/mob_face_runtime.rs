@@ -6,7 +6,7 @@ use wgpu::{Buffer,Device,CommandEncoder,Texture};
 
 type Key=(wgpu::Id<wgpu::Buffer>,wgpu::Id<wgpu::Buffer>,u32);
 #[derive(Default)]
-pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19],pub trace_casters:bool,pub observed_casters:Vec<Key>}
+pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19],pub trace_casters:bool,pub observed_casters:Vec<Key>,pub observed_opaque:Vec<Key>,pub observed_transparent:Vec<Key>}
 pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;19]}
 impl PhaseTimer{
     pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;19]}}
@@ -77,12 +77,16 @@ fn setup(app:&mut App)->Result<Vec<ChunkPos>,String>{
     app.world.relight_positions(&ps);
     let gfx=app.gfx.as_mut().ok_or("Gfx absent")?;
     gfx.clear_chunks();
+    let mut upload_us=0.;let mut bytes=0usize;
     for &cp in &ps{
         let c=app.world.chunk(cp).unwrap();
         let snapshot=ChunkSnapshot::capture_world(c,&app.world,Some(73));
         let m=crate::meshing::mesh_snapshot_sections(&snapshot,&app.world.registry);
-        gfx.upload_chunk(cp,&m,crate::occlusion::chunk_connectivity(c,&app.world.registry));
+        bytes+=verified_mesh_bytes(&m);
+        let t=Instant::now();gfx.upload_chunk(cp,&m,crate::occlusion::chunk_connectivity(c,&app.world.registry));upload_us+=t.elapsed().as_secs_f64()*1e6;
     }
+    assert_eq!(bytes as u64,live(gfx).iter().map(|n|n.v+n.i).sum::<u64>());
+    crate::diag::info(&format!("ARENA_INITIAL_UPLOAD actual_bytes={bytes} upload_wall_us={upload_us:.3} chunks={}",ps.len()));
     if gfx.shadow_resolution!=1280{return Err(format!("expected Bonito shadow 1280 got {}",gfx.shadow_resolution));}
     Ok(ps)
 }
@@ -161,70 +165,210 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<S
     result
 }
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
-fn changed_chunk(app:&mut App,at:IVec3,block:crate::block::BlockId){
+fn verified_mesh_bytes(mesh:&[Mesh])->usize{
+    let stride=std::mem::size_of::<GpuVertex>();
+    mesh.iter().map(|m|{
+        assert!(m.indices.iter().all(|&i|(i as usize)<m.vertices.len()));
+        assert!(m.transparent_indices.iter().all(|&i|(i as usize)<m.transparent_vertices.len()));
+        (if m.indices.is_empty(){0}else{m.vertices.len()*stride+m.indices.len()*4})+
+        (if m.transparent_indices.is_empty(){0}else{m.transparent_vertices.len()*stride+m.transparent_indices.len()*4})
+    }).sum()
+}
+fn changed_chunk(app:&mut App,at:IVec3,block:crate::block::BlockId)->(f64,usize){
     app.world.set_block(at,block);let cp=ChunkPos::from_world(at.x,at.z);
     app.world.relight_positions(&[cp]);let c=app.world.chunk(cp).unwrap();
     let m=crate::meshing::mesh_snapshot_sections(&ChunkSnapshot::capture_world(c,&app.world,Some(app.base_seed)),&app.world.registry);
-    let con=crate::occlusion::chunk_connectivity(c,&app.world.registry);
-    let g=app.gfx.as_mut().unwrap();let version=g.chunk_version;g.upload_chunk(cp,&m,con);
-    assert_eq!(g.chunk_version,version.wrapping_add(1));
+    let bytes=verified_mesh_bytes(&m);let con=crate::occlusion::chunk_connectivity(c,&app.world.registry);
+    let g=app.gfx.as_mut().unwrap();let version=g.chunk_version;let t=Instant::now();g.upload_chunk(cp,&m,con);let us=t.elapsed().as_secs_f64()*1e6;
+    assert_eq!(g.chunk_version,version.wrapping_add(1));(us,bytes)
 }
-fn live(g:&Gfx)->HashSet<Key>{
-    g.chunks.values().flat_map(|c|c.sections.iter()).filter_map(|s|s.opaque.as_ref().map(|p|(p.0.global_id(),p.1.global_id(),p.2))).collect()
+#[derive(Clone,Copy)]
+struct Need{key:Key,v:u64,i:u64}
+fn live(g:&Gfx)->Vec<Need>{
+    let mut ordered:Vec<_>=g.chunks.iter().collect();ordered.sort_by_key(|(cp,_)|(cp.x,cp.z));
+    let stride=std::mem::size_of::<GpuVertex>()as u64;
+    ordered.into_iter().flat_map(|(_,c)|c.sections.iter()).flat_map(|s|[s.opaque.as_ref(),s.transparent.as_ref()])
+        .flatten().map(|p|{
+            let v=p.0.size();let i=p.1.size();assert!(v>0&&v%stride==0&&i==u64::from(p.2)*4);
+            Need{key:(p.0.global_id(),p.1.global_id(),p.2),v,i}
+        }).collect()
+}
+#[derive(Clone,Copy)]
+struct Allocation{page:usize,v:u64,i:u64,nv:u64,ni:u64}
+struct Page{v:Vec<(u64,u64)>,i:Vec<(u64,u64)>,count:usize}
+impl Page{
+    fn new(v:u64,i:u64)->Self{Self{v:vec![(0,v)],i:vec![(0,i)],count:0}}
+    fn fit(&self,v:u64,i:u64)->bool{self.v.iter().any(|&(_,n)|n>=v)&&self.i.iter().any(|&(_,n)|n>=i)}
+    fn take(span:&mut Vec<(u64,u64)>,n:u64)->u64{
+        let idx=span.iter().position(|&(_,len)|len>=n).unwrap();let(off,len)=span[idx];
+        if len==n{span.remove(idx);}else{span[idx]=(off+n,len-n);}off
+    }
+    fn give(span:&mut Vec<(u64,u64)>,off:u64,len:u64){
+        span.push((off,len));span.sort_unstable_by_key(|x|x.0);
+        let mut j=0;
+        while j+1<span.len(){let (a,n)=span[j];let(b,m)=span[j+1];assert!(a+n<=b);
+            if a+n==b{span[j]=(a,n+m);span.remove(j+1);}else{j+=1;}}
+    }
+}
+struct Arena{
+    vc:u64,ic:u64,pages:Vec<Option<Page>>,alloc:HashMap<Key,Allocation>,retired:Vec<(usize,Allocation)>,
+    max_pages:usize,max_waste:f64,max_retired:u64,alloc_times:Vec<f64>,initial_alloc_us:f64,upload_bytes:u64,
+    changes:usize,retire_count:usize,bind_reductions:[[Vec<f64>;3];3],overhead:[Vec<f64>;3],failed:bool,
+}
+impl Arena{
+    fn new(mib:u64)->Self{
+        let stride=std::mem::size_of::<GpuVertex>()as u64;
+        let vc=(mib<<20)/stride*stride;let ic=(mib<<20)/8;
+        Self{vc,ic,pages:Vec::new(),alloc:HashMap::new(),retired:Vec::new(),max_pages:0,max_waste:0.,
+            max_retired:0,alloc_times:Vec::new(),initial_alloc_us:0.,upload_bytes:0,changes:0,retire_count:0,
+            bind_reductions:std::array::from_fn(|_|std::array::from_fn(|_|Vec::new())),overhead:std::array::from_fn(|_|Vec::new()),failed:false}
+    }
+    fn allocate(&mut self,n:Need)->Option<Allocation>{
+        if n.v>self.vc||n.i>self.ic{return None;}
+        let p=self.pages.iter().position(|p|p.as_ref().is_some_and(|p|p.fit(n.v,n.i))).or_else(||self.pages.iter().position(Option::is_none)).unwrap_or(self.pages.len());
+        if p>=128{return None;}
+        if p==self.pages.len(){self.pages.push(None);}
+        let page=self.pages[p].get_or_insert_with(||Page::new(self.vc,self.ic));
+        let v=Page::take(&mut page.v,n.v);let i=Page::take(&mut page.i,n.i);page.count+=1;
+        let a=Allocation{page:p,v,i,nv:n.v,ni:n.i};
+        let stride=std::mem::size_of::<GpuVertex>()as u64;
+        assert_eq!(v%stride,0);assert_eq!(i%4,0);
+        assert!(v+n.v<=self.vc&&i+n.i<=self.ic);
+        // Checked local-to-page translation. Actual source indices independently
+        // validated below their local vertex count before original upload.
+        let _base=i32::try_from(v/stride).unwrap();let _last_vertex=i32::try_from((v+n.v)/stride).unwrap();
+        let first=u32::try_from(i/4).unwrap();assert_eq!(u32::try_from((i+n.i)/4).unwrap()-first,n.key.2);
+        Some(a)
+    }
+    fn reconcile(&mut self,frame:usize,live:&[Need],version_changed:bool)->u64{
+        if self.failed{return 0;}
+        let start=Instant::now();let mut uploaded=0;
+        // A 3-frame deferred lifetime is only a simulated retirement policy.
+        // Actual candidate must use queue completion/fences, not time alone.
+        let mut j=0;
+        while j<self.retired.len(){
+            if self.retired[j].0<=frame{
+                let (_,a)=self.retired.swap_remove(j);let p=self.pages[a.page].as_mut().unwrap();
+                Page::give(&mut p.v,a.v,a.nv);Page::give(&mut p.i,a.i,a.ni);p.count-=1;
+                if p.count==0{self.pages[a.page]=None;} 
+            }else{j+=1;}
+        }
+        if version_changed{
+            let live_ids:HashSet<_>=live.iter().map(|n|n.key).collect();
+            let dead:Vec<_>=self.alloc.keys().filter(|k|!live_ids.contains(*k)).copied().collect();
+            for k in dead{let a=self.alloc.remove(&k).unwrap();self.retired.push((frame+3,a));self.retire_count+=1;}
+            for &n in live{if !self.alloc.contains_key(&n.key){
+                let Some(a)=self.allocate(n)else{self.failed=true;return 0;};
+                self.alloc.insert(n.key,a);uploaded+=n.v+n.i;
+            }}
+            assert_eq!(self.alloc.len(),live.len());
+            self.changes+=1;let us=start.elapsed().as_secs_f64()*1e6;if frame==0{self.initial_alloc_us=us;}else{self.alloc_times.push(us);}
+        }
+        self.upload_bytes+=uploaded;
+        let used: u64=self.alloc.values().map(|a|a.nv+a.ni).sum();
+        let retired:u64=self.retired.iter().map(|(_,a)|a.nv+a.ni).sum();
+        let count=self.pages.iter().filter(|p|p.is_some()).count();
+        self.max_pages=self.max_pages.max(count);self.max_retired=self.max_retired.max(retired);
+        if used>0{self.max_waste=self.max_waste.max(100.*((count as u64*(self.vc+self.ic)-used)as f64/used as f64));}
+        uploaded
+    }
+    fn trace(&mut self,vectors:[&[Key];3],warm:bool,group:usize){
+        if self.failed{return;}
+        let mut switches=[0usize;3];
+        let mut base_time=0.;let mut arena_time=0.;
+        for repeat in 0..10{
+            for candidate in [repeat%2==0,repeat%2!=0]{
+                let t=Instant::now();
+                for (track,keys) in vectors.iter().enumerate(){
+                    let mut previous=None;let mut count=0;
+                    for k in keys.iter(){
+                        if candidate{
+                            let a=&self.alloc[k];
+                            let base=i32::try_from(a.v/(std::mem::size_of::<GpuVertex>()as u64)).unwrap();
+                            let first=u32::try_from(a.i/4).unwrap();let last=first.checked_add(k.2).unwrap();
+                            if previous!=Some(a.page){count+=1;previous=Some(a.page);}
+                            std::hint::black_box((a.page,base,first..last));
+                        }else{std::hint::black_box(k);count+=1;}
+                    }
+                    if candidate{switches[track]=count;}else{assert_eq!(count,keys.len());}
+                }
+                let us=t.elapsed().as_secs_f64()*1e6;if candidate{arena_time+=us;}else{base_time+=us;}
+            }
+        }
+        if warm{
+            for (track,keys) in vectors.iter().enumerate(){
+                if !keys.is_empty(){self.bind_reductions[group][track].push(100.*(1.-switches[track]as f64/keys.len()as f64));}
+            }
+            self.overhead[group].push((arena_time-base_time)/10.);
+        }
+    }
+    fn report(&mut self,upload50:f64,upload95:f64){
+        if self.failed{crate::diag::info(&format!("ARENA_REJECT page_v={} page_i={} oversized_or_bound=1",self.vc,self.ic));return;}
+        let mut material=true;let mut max_extra=0f64;
+        for (group,scene) in ["ordinary","moving","mixed"].into_iter().enumerate(){
+            for (i,name) in ["shadow","opaque","transparent"].into_iter().enumerate(){
+                let v=&mut self.bind_reductions[group][i];v.sort_by(|a,b|a.total_cmp(b));
+                // Conservative bad-tail reduction is P05, not the best-tail P95.
+                let p50=v[v.len()/2];let p05=v[v.len()*5/100];material&=p50>=50.&&p05>=50.;
+                crate::diag::info(&format!("ARENA_BINDINGS label={scene} page_v={} track={name} reduction_p50={p50:.3} reduction_p05={p05:.3}",self.vc));
+            }
+            let (_,over95)=pct(&mut self.overhead[group]);max_extra=max_extra.max(over95);
+        }
+        material&=max_extra<=75.&&self.max_waste<=15.;
+        let (alloc50,alloc95)=pct(&mut self.alloc_times);
+        material&=alloc50<=upload50*0.05&&alloc95<=upload95*0.05;
+        crate::diag::info(&format!("ARENA_POLICY page_v={} page_i={} max_pages={} max_waste_pct={:.3} max_retired_bytes={} total_bytes_staged={} retire_count={} version_changes={} lookup_extra_p95_us={max_extra:.3} initial_alloc_us={:.3} alloc_p50_us={alloc50:.3} alloc_p95_us={alloc95:.3} material_opportunity={material} no_gpu_arena=1",
+            self.vc,self.ic,self.max_pages,self.max_waste,self.max_retired,self.upload_bytes,self.retire_count,self.changes,self.initial_alloc_us));
+    }
 }
 pub(super) fn run(app:&mut App)->Result<(),String>{
     let ps=setup(app)?;assert_eq!(ps.len(),169);
     let active:HashSet<_>=ps.iter().copied().collect();
-    stage(app,0);app.drops.clear();app.orbs.clear();
     let base=app.player.pos;let at=IVec3::new(379,crate::generation::terrain_height(73,379,-231)+1,-231);
     let original=app.world.get_block(at);let different=if original==crate::block::STONE{crate::block::AIR}else{crate::block::STONE};
-    let mut resident=HashSet::<Key>::new();let mut previous=Vec::<Key>::new();
-    let(mut total,mut hits,mut misses,mut stale,mut unchanged_order,mut max_cache,mut max_live,mut versions)=(0,0,0,0,0,0,0,0);
-    let mut last_version=app.gfx.as_ref().unwrap().chunk_version;
-    for sample in 0..66{
-        app.player.pos=base+Vec3::new((sample%7)as f32*1.3,0.,(sample%11)as f32*0.7);
-        app.player.yaw=(sample%9)as f32*0.65;
-        if sample%8==0{changed_chunk(app,at,if (sample/8)%2==0{different}else{original});}
-        // Same explicit invalidation as whole-bundle test, plus actual unload/reupload.
-        if sample==33{resident.clear();}
-        if sample==41{let cp=ChunkPos::from_world(at.x,at.z);app.gfx.as_mut().unwrap().remove_chunk(cp);}
-        if sample==42{changed_chunk(app,at,original);}
-        if sample==55{let settings=app.config.settings();app.gfx.as_mut().unwrap().apply_graphics_settings(settings);resident.clear();}
-        let gfx=app.gfx.as_ref().unwrap();let current=live(gfx);
-        max_live=max_live.max(current.len());assert!(current.len()<=4096);
-        let version=gfx.chunk_version;if version!=last_version{versions+=1;last_version=version;}
-        let before=resident.len();resident.retain(|k|current.contains(k));stale+=before-resident.len();
+    let mut arenas=[Arena::new(4),Arena::new(16),Arena::new(64)];
+    let mut version=None;let mut upload_us=Vec::new();
+    let mut raw_bytes=0;let mut last_bytes=0;let mut live_mid=0;
+    for sample in 0..66usize{
+        // stationary ordinary, then moving/edit, then mixed entities.
+        if sample==0{stage(app,0);app.drops.clear();app.orbs.clear();}
+        if sample==44{stage(app,10);}
+        if sample>=22{
+            app.player.pos=base+Vec3::new((sample%7)as f32*1.3,0.,(sample%11)as f32*0.7);app.player.yaw=(sample%9)as f32*0.65;
+            if sample%8==0{let(us,bytes)=changed_chunk(app,at,if (sample/8)%2==0{different}else{original});upload_us.push(us);last_bytes=bytes as u64;}
+            if sample==41{let cp=ChunkPos::from_world(at.x,at.z);app.gfx.as_mut().unwrap().remove_chunk(cp);last_bytes=0;}
+            if sample==42{let(us,bytes)=changed_chunk(app,at,original);upload_us.push(us);last_bytes=bytes as u64;}
+            if sample==55{let settings=app.config.settings();app.gfx.as_mut().unwrap().apply_graphics_settings(settings);}
+        }
+        let gfx=app.gfx.as_ref().unwrap();let needs=live(gfx);let current=gfx.chunk_version;let changed=version!=Some(current);
+        if sample==0{last_bytes=needs.iter().map(|n|n.v+n.i).sum();live_mid=needs.len();}
+        if changed{raw_bytes+=last_bytes;}
+        for a in &mut arenas{let plan_bytes=a.reconcile(sample,&needs,changed);if !a.failed{assert_eq!(plan_bytes,if changed{last_bytes}else{0});}}
+        version=Some(current);
         let conn=gfx.connectivity_map();let visible=visible_sections(app.player.eye(),&conn,&active);
         let mut f=scene(app,0.3+sample as f32*0.01);
-        let angle=sample as f32*0.035;let sun=Vec3::new(angle.sin()*0.7,0.77,angle.cos()*0.7).normalized();
+        let angle=if sample<22{0.}else{sample as f32*0.035};let sun=Vec3::new(angle.sin()*0.7,0.77,angle.cos()*0.7).normalized();
         f.u.light_mvp=light_space_matrix(app.player.pos,sun,64.,128./1280.);
         f.u.sun_dir=[sun.x,sun.y,sun.z,f.u.sun_dir[3]];
         app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=true;
         let stats=draw(app,&f,false,true,&visible,false);
-        let gfx=app.gfx.as_ref().unwrap();let keys=&gfx.mob_face_capture.observed_casters;
-        assert_eq!(keys.len(),stats.shadow_sections);assert_eq!(keys.iter().map(|k|(k.2/6)as usize).sum::<usize>(),stats.shadow_quads);
-        assert!(keys.iter().all(|k|current.contains(k))&&keys.iter().collect::<HashSet<_>>().len()==keys.len());
-        let h=keys.iter().filter(|k|resident.contains(*k)).count();let m=keys.len()-h;
-        if sample>=6{total+=keys.len();hits+=h;misses+=m;unchanged_order+=usize::from(keys==&previous);}
-        resident.extend(keys.iter().copied());max_cache=max_cache.max(resident.len());
-        assert!(resident.len()<=4096&&resident.is_subset(&current));previous=keys.clone();
-        crate::diag::info(&format!("SECTION_TRACE frame={sample} casters={} hit={h} miss={m} live={} resident={} version={version} exact_count=1",keys.len(),current.len(),resident.len()));
-        if [0,33,42,65].contains(&sample){
+        let g=app.gfx.as_ref().unwrap();let c=&g.mob_face_capture;
+        assert_eq!(c.observed_casters.len(),stats.shadow_sections);assert_eq!(c.observed_opaque.len(),stats.sections_drawn);
+        assert_eq!(c.observed_casters.iter().map(|k|(k.2/6)as usize).sum::<usize>(),stats.shadow_quads);
+        assert_eq!(c.observed_opaque.iter().chain(c.observed_transparent.iter()).map(|k|(k.2/6)as usize).sum::<usize>(),stats.quads_drawn);
+        for a in &mut arenas{a.trace([&c.observed_casters,&c.observed_opaque,&c.observed_transparent],sample>=6,if sample<22{0}else if sample<44{1}else{2});}
+        if [0,22,42,65].contains(&sample){
             app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=false;
-            let a=draw(app,&f,true,true,&visible,false);
-            let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+            let a=draw(app,&f,true,true,&visible,false);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
             app.gfx.as_mut().unwrap().mob_face_capture.trace_casters=true;
             let b=draw(app,&f,true,true,&visible,false);
             assert_eq!(stat_key(a),stat_key(b));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
-            crate::diag::info(&format!("SECTION_TRACE_PARITY frame={sample} rgba=1"));
+            crate::diag::info(&format!("ARENA_TRACE_PARITY frame={sample} rgba=1"));
         }
         app.recycle_entity_frame(f.vertices);
     }
-    changed_chunk(app,at,original);
-    assert!(total>0&&hits+misses==total&&stale>0&&versions>0&&unchanged_order<60);
-    // No bundle created or executed; this estimates an upper bound on hits.
-    // The native order and all live resource identities remained original.
-    crate::diag::info(&format!("SECTION_TRACE_COMPLETE casters={total} hits={hits} misses={misses} hit_pct={:.3} stale={stale} max_cache={max_cache} max_live={max_live} version_changes={versions} whole_order_hits={unchanged_order} additional_pipeline_bind_calls={} native_bundle_calls={total} no_bundle_execution=1 no_optimization=1",
-        hits as f64*100./total as f64,2*(total-60)));
+    let (u50,u95)=pct(&mut upload_us);
+    for a in &mut arenas{if !a.failed{assert_eq!(a.upload_bytes,raw_bytes);}a.report(u50,u95);}
+    crate::diag::info(&format!("ARENA_TRACE_COMPLETE original_staged_bytes={raw_bytes} initial_sections={live_mid} actual_edit_upload_p50_us={u50:.3} actual_edit_upload_p95_us={u95:.3} exact_source_indices=1 no_gpu_arena=1 no_optimization=1"));
     Ok(())
 }
