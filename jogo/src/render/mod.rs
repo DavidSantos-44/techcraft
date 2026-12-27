@@ -212,6 +212,7 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-abelha-astra")]mod ambar;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -872,6 +873,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-abelha-astra")]ambar:ambar::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1764,6 +1766,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-abelha-astra")]let ambar=ambar::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1835,6 +1838,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-abelha-astra")]ambar,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2132,6 +2136,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-abelha-astra")]bee_frame:&ambar::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2190,6 +2195,7 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-abelha-astra")]{stats.entity_vertices+=self.ambar.upload(&self.queue,bee_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2375,6 +2381,7 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-abelha-astra")]self.ambar.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2402,6 +2409,7 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-abelha-astra")]self.ambar.wings(&mut pass,&self.bind_group);
             // 2) Translúcidos por seção, do mais longe para o mais perto
             //    (ordenação por seção; dentro dela ainda não ordena).
             sort_world_transparent(&mut transparent);
@@ -2870,6 +2878,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-abelha-astra")]ambar:std::cell::RefCell<ambar::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3262,6 +3271,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-abelha-astra")]ambar:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -13480,6 +13490,7 @@ impl App {
             });
         }
         let speed_h = if dt > 0.0 { horizontal / dt } else { 0.0 };
+        #[cfg(feature="visual-abelha-astra")] self.ambar.get_mut().emit(&mut self.particles);
         self.viewmodel.update(dt, speed_h, self.player.on_ground);
         if self.survival.inventory.selected != self.prev_selected_slot {
             self.prev_selected_slot = self.survival.inventory.selected;
@@ -15572,6 +15583,8 @@ impl App {
         let dmg=crate::item::attack_damage(self.held_stack(),&self.items);
         let at=self.world.bees.bees[i].pos;
         let b=&mut self.world.bees.bees[i];b.health-=dmg;
+        #[cfg(feature="visual-abelha-astra")]
+        self.ambar.get_mut().hit(*b,self.start.elapsed().as_secs_f32());
         if b.health<=0. {let id=b.id;self.world.bees.bees.remove(i);self.world.bees.ages.remove(&id);/* sem loot; XP classico 1-3 nao calibrado */}
         else if b.phase!=Phase::Stung{b.phase=Phase::Angry;b.timer=0;}
         // O grupo perto revida quem feriu uma abelha (classico).
@@ -15627,6 +15640,8 @@ impl App {
             let light=self.light_at(b.pos);let(s,c)=b.yaw.sin_cos();
             let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
             let scale=if self.world.bees.juvenile(b.id){0.5}else{1.};
+            #[cfg(feature="visual-abelha-astra")]
+            if self.gfx.is_some() && self.ambar.borrow_mut().add(b,self.player.eye(),self.start.elapsed().as_secs_f32(),light,scale){continue;}
             let base=b.pos-Vec3::new(0.,0.22,0.)*scale;
             for part in crate::mob_model::bee_parts(sheet,self.start.elapsed().as_secs_f32(),b.phase==Phase::Stung){
                 for f in crate::mob_model::part_faces(&part){
@@ -15866,6 +15881,9 @@ impl App {
             let mut frame=self.forja.borrow_mut();
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
+        }
+        #[cfg(feature="visual-abelha-astra")]{
+            self.ambar.borrow_mut().begin(self.player.eye(),self.start.elapsed().as_secs_f32());
         }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
@@ -18842,6 +18860,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-abelha-astra")]&self.ambar.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
