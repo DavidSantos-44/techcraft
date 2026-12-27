@@ -466,3 +466,6 @@ pub mod slime_population;
 
 #[cfg(feature="qa-spawn-egg-catalog")]
 pub(crate) mod spawn_egg;
+
+#[cfg(feature="qa-spawn-egg-farm")]
+pub(crate) mod spawn_egg_farm;

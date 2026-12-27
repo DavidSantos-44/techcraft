@@ -1,0 +1,154 @@
+//! Selected actual native farm spawn-egg routes. Source facts 52037582437,
+//! 52037994507. First four species; Rabbit waits for its native variant
+//! carrier, rather than silently spawning a generic brown animal.
+use crate::{block::{self,BlockId},item::{Inventory,ItemStack},math::{Aabb,IVec3,Vec3},mobs::{Mob,MobKind},slime_spawn::NaturalDraws,survival::GameMode,world::World,spawn_egg::{self,Egg}};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Site{Block{clicked:IVec3,face:IVec3},LiquidSource(IVec3),Offspring{parent:u64}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Rejected{NotEgg,UnsupportedRabbit,Named,Unknown,UnsupportedStation,InvalidSite,Blocked,NoParent,Capacity,Duplicate,Random,StackChanged}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Receipt{pub id:u64,pub kind:MobKind,pub pos:Vec3,pub baby:bool,pub consumed:bool}
+fn inside_world(w:&World,p:IVec3)->bool{
+    (0..crate::chunk::WORLD_HEIGHT).contains(&p.y)&&w.is_resident(p)
+}
+fn resident_body(w:&World,bb:Aabb)->bool{
+    let a=bb.min.block_pos();let b=(bb.max-Vec3::new(0.0001,0.0001,0.0001)).block_pos();
+    (a.y..=b.y).all(|y|(a.x..=b.x).all(|x|(a.z..=b.z).all(|z|inside_world(w,IVec3::new(x,y,z)))))
+}
+fn face_valid(d:IVec3)->bool{[(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)].contains(&(d.x,d.y,d.z))}
+/// EntityType.getYOffset: initial body at target+1, negative sweep of
+/// -1 or -2 through actual block shapes, and final position y+1+offset.
+/// Source-positive simple collision geometry; unresolved chunks or
+/// obstructed final AABB fail closed without consuming the egg.
+fn aligned(w:&World,m:&mut Mob,target:IVec3,invert:bool)->Result<Vec3,Rejected>{
+    if !inside_world(w,target){return Err(Rejected::Unknown)}
+    m.pos=Vec3::new(target.x as f32+0.5,target.y as f32+1.,target.z as f32+0.5);
+    let bb=m.aabb();
+    let min_y=if invert{target.y-1}else{target.y};
+    let mut dy:f32=if invert{-2.}else{-1.};
+    for y in min_y..=target.y{
+        let p=IVec3::new(target.x,y,target.z);if !inside_world(w,p){return Err(Rejected::Unknown)}
+        for shape in w.collision_boxes(p){
+            let overlaps=bb.max.x>shape.min.x+1e-6&&bb.min.x<shape.max.x-1e-6&&bb.max.z>shape.min.z+1e-6&&bb.min.z<shape.max.z-1e-6;
+            if overlaps&&bb.min.y>=shape.max.y-1e-6{dy=dy.max(shape.max.y-bb.min.y);}
+        }
+    }
+    m.pos.y+=dy;let bb=m.aabb();
+    if !resident_body(w,bb){return Err(Rejected::Unknown)}
+    if crate::physics::aabb_collides(w,bb){return Err(Rejected::Blocked)}
+    Ok(m.pos)
+}
+fn bounded(draw:&mut impl NaturalDraws,n:u32)->Result<u32,Rejected>{let v=draw.bounded(n).ok_or(Rejected::Random)?;if v>=n{Err(Rejected::Random)}else{Ok(v)}}
+fn unit(draw:&mut impl NaturalDraws)->Result<f32,Rejected>{let v=draw.unit().ok_or(Rejected::Random)?;if !(0.0..1.0).contains(&v){Err(Rejected::Random)}else{Ok(v)}}
+pub(crate) fn sheep_color(draw:&mut impl NaturalDraws)->Result<crate::dye_palette::DyeColor,Rejected>{
+    use crate::dye_palette::DyeColor::*;
+    let n=bounded(draw,100)?;
+    Ok(match n{0..=4=>Black,5..=9=>Gray,10..=14=>LightGray,15..=17=>Brown,_=>if bounded(draw,500)?==0{Pink}else{White}})
+}
+fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep)}
+fn station(w:&World,id:BlockId)->bool{
+    id==block::BLAZE_SPAWNER||w.registry.get(id).name.starts_with("gerador")
+}
+fn plain(s:ItemStack)->bool{
+    s.count>0&&s.durability.is_none()&&s.enchants.is_empty()&&s.name.is_none()&&s.trim.is_none()
+        &&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
+}
+/// Actual body transaction. Body, source geometry and food/offspring state
+/// are prepared before the stack and vector change. Eggs never use the
+/// natural spawn cap/placement; the explicit engine capacity is a bound.
+pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:GameMode,site:Site,id:u64,now:u64,
+    cap:usize,draw:&mut impl NaturalDraws)->Result<Receipt,Rejected>{
+    let selected=inventory.selected;let stack=inventory.held().ok_or(Rejected::NotEgg)?;
+    let egg=spawn_egg::by_item(stack.item).ok_or(Rejected::NotEgg)?;
+    if !supported(egg){return Err(Rejected::UnsupportedRabbit)}
+    if !plain(stack){return Err(Rejected::Named)}
+    #[cfg(feature="qa-item-components-live")] if !stack.components.is_empty(){return Err(Rejected::Named)}
+    if mobs.len()>=cap{return Err(Rejected::Capacity)}
+    if id==0||id&1==0||id>u64::MAX>>1||mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|m|m.id==id){return Err(Rejected::Duplicate)}
+    let offspring=if let Site::Offspring{parent}=site{
+        let Some(p)=mobs.iter().find(|m|m.id==parent&&m.health>0.&&m.eco_id.is_none()&&m.kind==egg.kind)else{return Err(Rejected::NoParent)};
+        if !w.is_resident(p.pos.block_pos()){return Err(Rejected::Unknown)}Some(*p)
+    }else{None};
+    if let Site::Block{clicked,face}=site{
+        if !face_valid(face){return Err(Rejected::InvalidSite)}
+        if !inside_world(w,clicked){return Err(Rejected::Unknown)}
+        let b=w.get_block(clicked);if b==block::AIR{return Err(Rejected::InvalidSite)}
+        if station(w,b){return Err(Rejected::UnsupportedStation)}
+    }
+    if let Site::LiquidSource(at)=site{
+        if !inside_world(w,at){return Err(Rejected::Unknown)}
+        if !matches!(w.get_block(at),block::WATER|block::LAVA){return Err(Rejected::InvalidSite)}
+    }
+    let mut m=Mob::new(egg.kind,Vec3::ZERO,id);
+    if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
+    if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
+    if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
+    match site{
+        Site::Block{clicked,face}=>{
+            let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
+            aligned(w,&mut m,target,target!=clicked&&face==IVec3::new(0,1,0))?;
+            m.yaw=(unit(draw)?*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
+        },
+        Site::LiquidSource(at)=>{
+            m.pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+            if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}
+            if crate::physics::aabb_collides(w,m.aabb()){return Err(Rejected::Blocked)}
+            m.yaw=(unit(draw)?*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
+        },
+        Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
+    }
+    if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
+    // Existing native farm carrier is persisted. Single source spawn is
+    // adult; only same-type interaction creates offspring.
+    m.farm_kept=true;
+    if inventory.held()!=Some(stack){return Err(Rejected::StackChanged)}
+    let consumed=!mode.is_creative();if consumed&&!inventory.consume_from(selected,1){return Err(Rejected::StackChanged)}
+    let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
+}
+#[cfg(test)]
+mod tests{
+    use super::*;use crate::{item::ItemRegistry,mobs::MobKind,dye_palette::DyeColor};
+    struct Script{ints:std::collections::VecDeque<(u32,u32)>,floats:std::collections::VecDeque<f32>}
+    impl Script{fn new(i:&[(u32,u32)],f:&[f32])->Self{Self{ints:i.iter().copied().collect(),floats:f.iter().copied().collect()}}}
+    impl NaturalDraws for Script{
+        fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
+        fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[test]fn spawn_egg_farm_actual_block_slab_water_and_same_parent(){
+        let items=ItemRegistry::new();let mut inv=Inventory::new();let mut mobs=Vec::new();let mut w=World::new(123);
+        w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let full=IVec3::new(6,219,6);let slab=IVec3::new(9,219,6);let water=IVec3::new(12,220,6);
+        w.set_block_quiet(full,block::STONE);w.set_block_quiet(slab,block::STONE_SLAB_BOTTOM);w.set_block_quiet(water,block::WATER);
+        inv.slots[0]=Some(ItemStack::new(&items,spawn_egg::COW,3));let mut d=Script::new(&[],&[0.25]);
+        let a=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:full,face:IVec3::new(0,1,0)},101,50,256,&mut d).unwrap();
+        assert_eq!(a.pos,Vec3::new(6.5,220.,6.5));assert!(a.consumed&&!a.baby);assert_eq!(inv.held().unwrap().count,2);
+        let mut d=Script::new(&[],&[0.75]);let b=use_egg(&w,&mut mobs,&mut inv,GameMode::Creative,Site::Block{clicked:slab,face:IVec3::new(0,1,0)},103,50,256,&mut d).unwrap();
+        assert_eq!(b.pos,Vec3::new(9.5,219.5,6.5));assert!(!b.consumed);assert_eq!(inv.held().unwrap().count,2);
+        let mut d=Script::new(&[],&[0.5]);let c=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::LiquidSource(water),105,50,256,&mut d).unwrap();
+        assert_eq!(c.pos,Vec3::new(12.5,220.,6.5));assert_eq!(inv.held().unwrap().count,1);
+        let mut d=Script::new(&[],&[]);let b=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:101},107,50,256,&mut d).unwrap();
+        assert_eq!(b.pos,a.pos);assert!(b.baby);assert_eq!(mobs.last().unwrap().breeding,crate::breeding::AnimalAge::Juvenile{until:50+crate::breeding::GROW_TICKS});assert!(inv.held().is_none());
+        assert!(mobs.iter().all(|m|m.farm_kept&&m.source_farm_dimensions_selected()));
+        let f=crate::farm_save::snapshot(&mobs,50);assert_eq!(f.len(),4);
+        assert_eq!(f.iter().find(|r|r.id==107).unwrap().juvenile_ticks,24000);
+        println!("SPAWN_EGG_FARM_CORE_OK actual_full=1 slab=1 water_source=1 same_parent_baby=1 creative_no_cost=1 survival_once=1 native_farm=4");
+    }
+    #[test]fn spawn_egg_farm_source_color_chicken_and_refusal_atomic(){
+        let items=ItemRegistry::new();let mut inv=Inventory::new();let mut mobs=Vec::new();let mut w=World::new(51);
+        w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let p=IVec3::new(8,219,8);w.set_block_quiet(p,block::STONE);
+        inv.slots[0]=Some(ItemStack::new(&items,spawn_egg::CHICKEN,2));let mut d=Script::new(&[(6000,5999)],&[0.125]);
+        use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:p,face:IVec3::new(0,1,0)},201,0,256,&mut d).unwrap();
+        assert_eq!(mobs[0].egg_remaining_secs(),Some(599.95));
+        inv.slots[0]=Some(ItemStack::new(&items,spawn_egg::SHEEP,2));let mut d=Script::new(&[(100,99),(500,0)],&[0.5]);
+        use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:p,face:IVec3::new(0,1,0)},203,0,256,&mut d).unwrap();
+        assert_eq!(mobs[1].wool_color(),DyeColor::Pink);
+        let before=inv.held();let count=mobs.len();let mut d=Script::new(&[],&[]);
+        assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:201},205,0,256,&mut d),Err(Rejected::NoParent));
+        assert_eq!(inv.held(),before);assert_eq!(mobs.len(),count);
+        w.set_block_quiet(p,block::BLAZE_SPAWNER);assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:p,face:IVec3::new(0,1,0)},205,0,256,&mut d),Err(Rejected::UnsupportedStation));
+        assert_eq!(inv.held(),before);assert_eq!(mobs.len(),count);
+        for(n,color)in[(0,DyeColor::Black),(5,DyeColor::Gray),(10,DyeColor::LightGray),(15,DyeColor::Brown)]{assert_eq!(sheep_color(&mut Script::new(&[(100,n)],&[])),Ok(color));}
+        println!("SPAWN_EGG_FARM_SOURCE_INIT_OK chicken_ticks=11999 sheep_source_draws=1 refusals_atomic=1");
+    }
+}

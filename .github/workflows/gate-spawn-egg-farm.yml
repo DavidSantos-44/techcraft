@@ -1,0 +1,34 @@
+name: Source native farm spawn egg placement, offspring and atomic transactions
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-farm-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  farm:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual block full/slab alignment, liquid spawn, offspring and source init
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-farm spawn_egg_farm -- --nocapture | tee "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_FARM_CORE_OK "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_FARM_SOURCE_INIT_OK "$RUNNER_TEMP/farm-egg.log"
