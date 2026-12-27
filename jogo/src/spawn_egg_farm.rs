@@ -1,6 +1,6 @@
 //! Selected actual native farm spawn-egg routes. Source facts 52037582437,
-//! 52037994507. First four species; Rabbit waits for its native variant
-//! carrier, rather than silently spawning a generic brown animal.
+//! 52037994507, 52038620627. Selected rabbit body retains its native
+//! source-biome variant; rendering is a separate local-sheet stage.
 use crate::{block::{self,BlockId},item::{Inventory,ItemStack},math::{Aabb,IVec3,Vec3},mobs::{Mob,MobKind},slime_spawn::NaturalDraws,survival::GameMode,world::World,spawn_egg::{self,Egg}};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Site{Block{clicked:IVec3,face:IVec3},LiquidSource(IVec3),Offspring{parent:u64}}
@@ -45,7 +45,38 @@ pub(crate) fn sheep_color(draw:&mut impl NaturalDraws)->Result<crate::dye_palett
     let n=bounded(draw,100)?;
     Ok(match n{0..=4=>Black,5..=9=>Gray,10..=14=>LightGray,15..=17=>Brown,_=>if bounded(draw,500)?==0{Pink}else{White}})
 }
-fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep)}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[repr(u8)]
+pub(crate) enum RabbitVariant{Brown,White,Black,WhiteSplotched,Gold,Salt}
+impl RabbitVariant{
+    pub(crate) fn from_byte(v:u8)->Option<Self>{[Self::Brown,Self::White,Self::Black,Self::WhiteSplotched,Self::Gold,Self::Salt].get(v as usize).copied()}
+    pub(crate) fn local_key(self)->&'static str{match self{
+        Self::Brown=>"brown",Self::White=>"white",Self::Black=>"black",Self::WhiteSplotched=>"white_splotched",Self::Gold=>"gold",Self::Salt=>"salt"}}
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum RabbitBiome{White,Gold,Other}
+fn rabbit_biome(w:&World,p:Vec3)->Result<RabbitBiome,Rejected>{
+    if w.dimension!=crate::dimension::Dimension::Overworld{return Ok(RabbitBiome::Other)}
+    use crate::biome::Biome;let c=p.block_pos();
+    Ok(match crate::biome::biome_at(w.seed,c.x,c.z){
+        Biome::Desert=>RabbitBiome::Gold,Biome::SnowyTaiga=>RabbitBiome::White,
+        // Native Mountains is aggregated and does not identify the source
+        // white-rabbit biome tag. Do not silently assign snow or other.
+        Biome::Mountains=>return Err(Rejected::Unknown),_=>RabbitBiome::Other})
+}
+fn rabbit_variant(b:RabbitBiome,draw:&mut impl NaturalDraws)->Result<RabbitVariant,Rejected>{
+    use RabbitVariant::*;let n=bounded(draw,100)?;
+    Ok(match b{RabbitBiome::White=>if n<80{White}else{WhiteSplotched},RabbitBiome::Gold=>Gold,
+        RabbitBiome::Other=>if n<50{Brown}else if n<90{Salt}else{Black}})
+}
+fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDraws)->Result<RabbitVariant,Rejected>{
+    let fresh=rabbit_variant(b,draw)?;
+    if bounded(draw,20)?==0{return Ok(fresh)}
+    // Source chooses either parent with nextBoolean even for the same
+    // parent in the spawn-egg interaction; preserve that consumed draw.
+    let _=bounded(draw,2)?;Ok(parent)
+}
+fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)}
 fn station(w:&World,id:BlockId)->bool{
     id==block::BLAZE_SPAWNER||w.registry.get(id).name.starts_with("gerador")
 }
@@ -82,7 +113,7 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let mut m=Mob::new(egg.kind,Vec3::ZERO,id);
     if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
-    if !m.mark_egg_spawned(){return Err(Rejected::InvalidSite)}
+    if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
     match site{
         Site::Block{clicked,face}=>{
             let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
@@ -98,6 +129,11 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
+    if m.kind==MobKind::Rabbit{
+        let b=rabbit_biome(w,m.pos)?;
+        let v=if let Some(parent)=offspring{rabbit_offspring(b,parent.egg_rabbit_variant().ok_or(Rejected::UnsupportedRabbit)?,draw)?}else{rabbit_variant(b,draw)?};
+        if !m.mark_egg_rabbit(v){return Err(Rejected::InvalidSite)}
+    }else if !m.mark_egg_spawned(){return Err(Rejected::InvalidSite)}
     // Existing native farm carrier is persisted. Single source spawn is
     // adult; only same-type interaction creates offspring.
     m.farm_kept=true;
@@ -129,6 +165,25 @@ mod tests{
     impl NaturalDraws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
         fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[test]fn spawn_egg_farm_rabbit_source_variant_and_cold_body(){
+        use RabbitVariant::*;let mut counts=[0;6];
+        for n in 0..100{let v=rabbit_variant(RabbitBiome::Other,&mut Script::new(&[(100,n)],&[])).unwrap();counts[v as usize]+=1;}
+        assert_eq!(counts,[50,0,10,0,0,40]);
+        let mut counts=[0;6];for n in 0..100{let v=rabbit_variant(RabbitBiome::White,&mut Script::new(&[(100,n)],&[])).unwrap();counts[v as usize]+=1;}
+        assert_eq!(counts,[0,80,0,20,0,0]);assert_eq!(rabbit_variant(RabbitBiome::Gold,&mut Script::new(&[(100,99)],&[])),Ok(Gold));
+        assert_eq!(rabbit_offspring(RabbitBiome::White,Salt,&mut Script::new(&[(100,99),(20,0)],&[])),Ok(WhiteSplotched));
+        assert_eq!(rabbit_offspring(RabbitBiome::White,Salt,&mut Script::new(&[(100,99),(20,1),(2,1)],&[])),Ok(Salt));
+        let mut w=World::new_dimension(42,crate::dimension::Dimension::Nether);
+        w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));let p=IVec3::new(5,100,5);w.set_block_quiet(p,block::STONE);
+        let items=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&items,spawn_egg::RABBIT,2));let mut mobs=Vec::new();
+        let receipt=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:p,face:IVec3::new(0,1,0)},901,0,256,&mut Script::new(&[(100,57)],&[0.25])).unwrap();
+        assert_eq!(receipt.kind,MobKind::Rabbit);assert_eq!(mobs[0].egg_rabbit_variant(),Some(Salt));
+        let child=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:901},903,0,256,&mut Script::new(&[(100,93),(20,1),(2,0)],&[])).unwrap();
+        assert!(child.baby);assert_eq!(mobs[1].egg_rabbit_variant(),Some(Salt));assert!(inv.held().is_none());
+        let rows=crate::farm_save::snapshot(&mobs,0);let raw=crate::farm_save::encode(&rows).unwrap();let(cold,n)=crate::farm_save::decode(&raw).unwrap();assert_eq!(n,raw.len());assert_eq!(cold,rows);let mut restored=Vec::new();crate::farm_save::restore(&mut restored,&cold,5);
+        assert_eq!(restored[0].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].egg_rabbit_variant(),Some(Salt));assert_eq!(restored[1].aabb(),mobs[1].aabb());assert_eq!(Salt.local_key(),"salt");
+        println!("SPAWN_EGG_RABBIT_VARIANT_OK source100=200 source_gold=1 parent_random=1 actual_native_adult_baby=2 cold_variant=2");
     }
     #[test]fn spawn_egg_farm_actual_crosshair_order(){
         let mut w=World::new(31);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));

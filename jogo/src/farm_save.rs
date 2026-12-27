@@ -61,6 +61,8 @@ pub enum FarmExtra {
     /// Explicit native source geometry retained through cold saves, not inferred from kind.
     #[cfg(feature="qa-spawn-egg-farm")]
     SpawnEgg,
+    #[cfg(feature="qa-spawn-egg-farm")]
+    SpawnEggRabbit{variant:u8},
     Goat { horns: u8, screaming: bool },
     Axolotl { variant: u8 },
     Allay {
@@ -191,6 +193,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             (_, None) => true,
             #[cfg(feature="qa-spawn-egg-farm")]
             (MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
+            #[cfg(feature="qa-spawn-egg-farm")]
+            (MobKind::Rabbit,Some(FarmExtra::SpawnEggRabbit{variant})) => variant<6 && r.id&1!=0 && r.id<=u64::MAX>>1,
             (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
             (MobKind::Axolotl, Some(FarmExtra::Axolotl { variant })) => {
                 variant < crate::mobs_restantes::AXOLOTL_VARIANTS
@@ -245,7 +249,7 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
     }
     let new_mobs=ordered.iter().any(|r|r.kind.is_new_farm_mob());
     #[cfg(feature="qa-spawn-egg-farm")]
-    let new_mobs=new_mobs||ordered.iter().any(|r|r.extra==Some(FarmExtra::SpawnEgg));
+    let new_mobs=new_mobs||ordered.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
     let mut out = Vec::with_capacity(6 + ordered.len() * if new_mobs{ROW_BYTES_NEW}else{ROW_BYTES});
     let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
     let mooshroom=ordered.iter().any(|r|r.kind.is_mooshroom());
@@ -295,6 +299,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
             match extra {
                 #[cfg(feature="qa-spawn-egg-farm")]
                 FarmExtra::SpawnEgg=>out.push(8),
+                #[cfg(feature="qa-spawn-egg-farm")]
+                FarmExtra::SpawnEggRabbit{variant}=>{out.push(9);out.push(variant);},
                 FarmExtra::Goat { horns, screaming } => {
                     out.push(1);
                     out.push(horns);
@@ -540,6 +546,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
             let extra = match tag {
                 #[cfg(feature="qa-spawn-egg-farm")]
                 8=>FarmExtra::SpawnEgg,
+                #[cfg(feature="qa-spawn-egg-farm")]
+                9=>FarmExtra::SpawnEggRabbit{variant:take(suffix,&mut pos,1)?[0]},
                 1 => {
                     let b = take(suffix, &mut pos, 2)?;
                     FarmExtra::Goat { horns: b[0], screaming: b[1] != 0 }
@@ -674,6 +682,8 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 extra: match mob.kind {
                     #[cfg(feature="qa-spawn-egg-farm")]
                     MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
+                    #[cfg(feature="qa-spawn-egg-farm")]
+                    MobKind::Rabbit=>mob.egg_rabbit_variant().map(|v|FarmExtra::SpawnEggRabbit{variant:v as u8}),
                     MobKind::Goat => Some(FarmExtra::Goat {
                         horns: mob.goat_horns(),
                         screaming: mob.goat_screaming(),
@@ -729,7 +739,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
         match r.extra {
             #[cfg(feature="qa-spawn-egg-farm")]
-            Some(FarmExtra::SpawnEgg)=>{}, // applied after actual age restoration below
+            Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})=>{}, // applied after actual age restoration below
             Some(FarmExtra::Goat { horns, screaming }) => {
                 mob.restore_goat(horns, screaming)
             }
@@ -761,7 +771,11 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
             AnimalAge::Adult
         };
         #[cfg(feature="qa-spawn-egg-farm")]
-        if r.extra==Some(FarmExtra::SpawnEgg){assert!(mob.mark_egg_spawned());}
+        match r.extra{
+            Some(FarmExtra::SpawnEgg)=>assert!(mob.mark_egg_spawned()),
+            Some(FarmExtra::SpawnEggRabbit{variant})=>assert!(mob.mark_egg_rabbit(crate::spawn_egg_farm::RabbitVariant::from_byte(variant).unwrap())),
+            _=>{}
+        }
         mobs.push(mob);
     }
 }

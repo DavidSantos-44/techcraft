@@ -869,6 +869,7 @@ pub struct Mob {
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
     #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:bool,
+    #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:Option<crate::spawn_egg_farm::RabbitVariant>,
     #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:bool,
     #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
     // Positive admission witness only. A generic constructor or cold
@@ -1105,6 +1106,7 @@ impl Mob {
             #[cfg(feature="qa-skeleton-trap-credit")] trap_player_credit:0,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:false,
+            #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:None,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
             #[cfg(feature="qa-slime-census-native")] ordinary_spawn_kind:None,
@@ -1347,6 +1349,10 @@ impl Mob {
         if !matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep)||!self.select_source_farm_dimensions(){return false;}
         self.egg_spawned=true;true
     }
+    #[cfg(feature="qa-spawn-egg-farm")]
+    pub(crate) fn mark_egg_rabbit(&mut self,v:crate::spawn_egg_farm::RabbitVariant)->bool{if self.kind!=MobKind::Rabbit||!self.select_source_farm_dimensions(){return false;}self.egg_rabbit_variant=Some(v);self.egg_spawned=true;true}
+    #[cfg(feature="qa-spawn-egg-farm")]
+    pub(crate) fn egg_rabbit_variant(&self)->Option<crate::spawn_egg_farm::RabbitVariant>{self.egg_rabbit_variant}
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn egg_spawned(&self)->bool{self.egg_spawned}
     #[cfg(feature="qa-farm-source-dimensions")]
