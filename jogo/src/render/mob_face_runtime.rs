@@ -5,7 +5,12 @@ use std::path::Path;
 use wgpu::{Buffer,Device,CommandEncoder,Texture};
 
 #[derive(Default)]
-pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>}
+pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;17]}
+pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;17]}
+impl PhaseTimer{
+    pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;17]}}
+    pub fn mark(&mut self,i:usize){if let Some(p)=self.previous{let t=Instant::now();self.samples[i]=t.duration_since(p).as_secs_f64()*1e6;self.previous=Some(t);}}
+}
 #[derive(Default)]
 pub(super) struct Metrics{
     pub active:std::cell::Cell<bool>,pub fixed_time:std::cell::Cell<Option<f32>>,
@@ -59,23 +64,22 @@ fn setup(app:&mut App)->Result<Vec<ChunkPos>,String>{
     app.survival.mode=GameMode::Survival;
     app.survival.inventory.selected=0;
     app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_WHEAT,7));
+    use crate::generation::{generate_chunk,terrain_height};
+    let center=ChunkPos::from_world(379,-231);
+    let x=379;let z=-231;let y=terrain_height(73,x,z) as f32+4.;
+    app.player.pos=Vec3::new(x as f32+0.5,y,z as f32+0.5);
+    app.player.pitch=-0.18;
     let mut ps=Vec::new();
-    for cz in -4..=1{for cx in -2..=2{
-        let cp=ChunkPos::new(cx,cz);let mut c=crate::chunk::Chunk::new(cp);
-        for z in 0..16{for x in 0..16{
-            use crate::block::*;
-            c.set(x,140,z,if (x+z)%5==0{STONE}else{GRASS});
-            if (x==0||x==15)&&(z%7==0){for y in 141..144{c.set(x,y,z,STONE);}}
-            if (cx==-2||cx==2)&&x%5==2&&z%6==2{for y in 141..143{c.set(x,y,z,GLASS);}}
-        }}
-        app.world.insert_chunk(c);ps.push(cp);
+    for dz in -6..=6{for dx in -6..=6{
+        let cp=center.offset(dx,dz);app.world.insert_chunk(generate_chunk(73,cp));ps.push(cp);
     }}
     app.world.relight_positions(&ps);
     let gfx=app.gfx.as_mut().ok_or("Gfx absent")?;
     gfx.clear_chunks();
     for &cp in &ps{
         let c=app.world.chunk(cp).unwrap();
-        let m=crate::meshing::mesh_chunk_sections(c,&app.world.registry,|q|app.world.get_block(q),|q|app.world.get_light(q));
+        let snapshot=ChunkSnapshot::capture_world(c,&app.world,Some(73));
+        let m=crate::meshing::mesh_snapshot_sections(&snapshot,&app.world.registry);
         gfx.upload_chunk(cp,&m,crate::occlusion::chunk_connectivity(c,&app.world.registry));
     }
     if gfx.shadow_resolution!=1280{return Err(format!("expected Bonito shadow 1280 got {}",gfx.shadow_resolution));}
@@ -140,11 +144,12 @@ fn scene(app:&mut App,time:f32)->Frame{
     let(vm,vm_u)=app.viewmodel_vertices(aspect,time);
     Frame{hud,split,vertices,vm,vm_u,u,sky,aspect,entity_us,generic_us,generic_calls,generic_vertices}
 }
-fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool)->DrawStats{
+fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<SectionPos>,measure:bool)->DrawStats{
     let gfx=app.gfx.as_mut().unwrap();
     gfx.mob_face_capture.capture=capture;
+    gfx.mob_face_capture.measure=measure;
     let presented=gfx.frames_presented;
-    let result=gfx.draw(&f.u,true,shadow_redraw,None,[0.52,0.72,0.84],app.player.eye(),&f.hud,
+    let result=gfx.draw(&f.u,true,shadow_redraw,Some(visible),[0.52,0.72,0.84],app.player.eye(),&f.hud,
         f.split.then_some((f.aspect,app.survival.inventory.selected)),false,&f.vertices,
         &app.prisma.borrow(),&app.linen.borrow(),&app.ocaso.borrow(),
         #[cfg(feature="qa-cidade-ancestral")]&app.resonance.borrow(),
@@ -157,48 +162,61 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool)->DrawStats{
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
 pub(super) fn run(app:&mut App)->Result<(),String>{
     let ps=setup(app)?;
+    assert_eq!(ps.len(),169);
+    let active:HashSet<_>=ps.iter().copied().collect();
+    let conn=app.gfx.as_ref().unwrap().connectivity_map();
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
-    crate::diag::info(&format!("MOB_FACE_BASELINE_SCENE actual_app=1 chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
-    let mut material=true;
-    for (label,n) in [("empty",0usize),("sparse",1),("mixed",10),("overflow",40)]{
+    crate::diag::info(&format!("SYSTEMIC_DRAW_BASELINE actual_app=1 generated_chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
+    const NAMES:[&str;17]=["enqueue_uploads","surface_acquire","encoder+frustum","shadow_list_sort","shadow_encode","world_begin","world_list_sort","opaque_encode","entity_sky_encode","transparent_sort","transparent_encode","viewmodel_hud_encode","capture_setup","encoder_finish","queue_submit","capture_finish","present"];
+    for (label,n) in [("ordinary",0usize),("sparse",1),("mixed",10),("overflow",40)]{
         stage(app,n);
+        if n==0{app.drops.clear();app.orbs.clear();}
+        let visible=visible_sections(app.player.eye(),&conn,&active);
         let f=scene(app,0.3);
-        let old=draw(app,&f,true,true);
+        let old=draw(app,&f,true,true,&visible,false);
         let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        let again=draw(app,&f,true,true);
+        let again=draw(app,&f,true,true,&visible,true);
         assert_eq!(stat_key(old),stat_key(again));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
         assert!(old.quads_drawn>0&&old.shadow_quads>0&&old.hud_vertices>0&&!f.vm.is_empty());
-        if n!=0{assert!(f.generic_calls>=n*10&&f.generic_vertices>0);}
-        if n==40{assert!(f.vertices.len()>ENTITY_CAPACITY);}
-        let source_vertices=f.vertices.len();let generic_calls=f.generic_calls;let generic_vertices=f.generic_vertices;
+        let source_vertices=f.vertices.len();
+        if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
         app.recycle_entity_frame(f.vertices);
-        let mut timings:[Vec<f64>;5]=std::array::from_fn(|_|Vec::new());
-        for sample in 0..42{
-            let start=Instant::now();let f=scene(app,0.3);let scene_end=Instant::now();
-            let st=draw(app,&f,false,sample%4==0);let d=Instant::now();
-            app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let end=Instant::now();
-            assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(f.generic_calls,generic_calls);
-            if sample>=6{
-                for(v,x)in timings.iter_mut().zip([f.entity_us,f.generic_us,(scene_end-start).as_secs_f64()*1e6,(d-start).as_secs_f64()*1e6,(end-start).as_secs_f64()*1e6]){v.push(x);}
+        let mut phases:[[Vec<f64>;17];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
+        let mut overhead:[[Vec<f64>;2];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
+        let mut entity=Vec::new();
+        for sample in 0..66{
+            let f=scene(app,0.3);
+            let redraw=sample%4==0;
+            for measure in [sample%2==0,sample%2!=0]{
+                let t=Instant::now();let st=draw(app,&f,false,redraw,&visible,measure);let e=Instant::now();
+                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let end=Instant::now();
+                assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
+                if sample>=6{
+                    if measure{let p=app.gfx.as_ref().unwrap().mob_face_capture.phases;
+                        for(i,x)in p.into_iter().enumerate(){assert!(x.is_finite()&&x>=0.);phases[usize::from(redraw)][i].push(x);}
+                    }
+                    let k=usize::from(measure);overhead[k][0].push(e.duration_since(t).as_secs_f64()*1e6);
+                    overhead[k][1].push(end.duration_since(t).as_secs_f64()*1e6);
+                }
             }
+            if sample>=6{entity.push(f.entity_us);}
             app.recycle_entity_frame(f.vertices);
         }
-        let (e50,e95)=pct(&mut timings[0]);let(g50,g95)=pct(&mut timings[1]);let(s50,s95)=pct(&mut timings[2]);let(c50,c95)=pct(&mut timings[3]);let(f50,f95)=pct(&mut timings[4]);
-        let fraction=100.*g50/e50.max(1.);
-        if n==10{material&=g50>=250.&&fraction>=20.;}
-        crate::diag::info(&format!("MOB_FACE_BASELINE scenario={label} ordinary_calls={generic_calls} ordinary_vertices={generic_vertices} source_vertices={source_vertices} entity_p50_us={e50:.3} entity_p95_us={e95:.3} generic_p50_us={g50:.3} generic_p95_us={g95:.3} generic_fraction={fraction:.3} scene_p50_us={s50:.3} scene_p95_us={s95:.3} scene_draw_p50_us={c50:.3} scene_draw_p95_us={c95:.3} complete_p50_us={f50:.3} complete_p95_us={f95:.3} exact_rgba=1"));
+        let (e50,e95)=pct(&mut entity);
+        crate::diag::info(&format!("SYSTEMIC_DRAW_SCENE label={label} sections={} quads={} shadow_quads={} source_vertices={source_vertices} entity_p50_us={e50:.3} entity_p95_us={e95:.3} exact_rgba=1",old.sections_drawn,old.quads_drawn,old.shadow_quads));
+        for redraw in [false,true]{for(i,values)in phases[usize::from(redraw)].iter_mut().enumerate(){let (p50,p95)=pct(values);crate::diag::info(&format!("SYSTEMIC_DRAW_PHASE label={label} shadow_redraw={redraw} phase={} p50_us={p50:.3} p95_us={p95:.3}",NAMES[i]));}}
+        for (i,name) in ["draw_wall","whole_draw_complete"].into_iter().enumerate(){let(a50,a95)=pct(&mut overhead[0][i]);let(b50,b95)=pct(&mut overhead[1][i]);
+            let guard=b50<=a50*1.05&&b95<=a95*1.05;crate::diag::info(&format!("SYSTEMIC_DRAW_OVERHEAD label={label} metric={name} off50={a50:.3} on50={b50:.3} off95={a95:.3} on95={b95:.3} guard={guard}"));}
     }
-    // Actual re-entry and changed animation state still use same draw
-    // route. This baseline records the target workload before any
-    // geometry code is changed.
     stage(app,10);
     for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
         app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
+        let visible=visible_sections(app.player.eye(),&conn,&active);
         let f=scene(app,0.3+i as f32*0.1);
-        let st=draw(app,&f,true,true);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
-        app.recycle_entity_frame(f.vertices);crate::diag::info(&format!("MOB_FACE_BASELINE_REENTRY frame={i} exact_rgba=1"));
+        let st=draw(app,&f,true,true,&visible,false);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+        assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true,&visible,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
+        app.recycle_entity_frame(f.vertices);crate::diag::info(&format!("SYSTEMIC_DRAW_REENTRY frame={i} exact_rgba=1"));
     }
-    crate::diag::info(&format!("MOB_FACE_BASELINE_COMPLETE material={material} target_geometry_unchanged=1"));
+    crate::diag::info("SYSTEMIC_DRAW_COMPLETE default_unchanged=1 no_optimization=1 no_fps_claim=1");
     Ok(())
 }

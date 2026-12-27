@@ -2273,6 +2273,12 @@ impl Gfx {
         viewmodel_uniforms: &Uniforms,
         #[cfg(feature="qa-end-panorama")] scenic_targets:&[ChunkPos],
     ) -> DrawStats {
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        let mut phase = mob_face_runtime::PhaseTimer::new(self.mob_face_capture.measure);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        macro_rules! phase { ($i:expr) => { phase.mark($i); }; }
+        #[cfg(not(feature="qa-mob-face-copy-probe"))]
+        macro_rules! phase { ($i:expr) => {}; }
         let mut stats = DrawStats {
             sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
             ..Default::default()
@@ -2358,6 +2364,7 @@ impl Gfx {
                 bytemuck::bytes_of(viewmodel_uniforms),
             );
         }
+        phase!(0);
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -2369,6 +2376,7 @@ impl Gfx {
                 return stats;
             }
         };
+        phase!(1);
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self
             .device
@@ -2383,6 +2391,7 @@ impl Gfx {
         // redesenha quando o ShadowCache pede — nos outros frames o
         // mapa anterior continua válido e é amostrado com a mesma
         // matriz (uniforms.light_mvp já vem do cache).
+        phase!(2);
         if shadow_enabled && shadow_redraw && self.shadow_resolution > 0 {
             let light_frustum = Frustum::from_view_proj(uniforms.light_mvp);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2425,6 +2434,7 @@ impl Gfx {
                 casters
             });
             casters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            phase!(3);
             for (_, (vb, ib, count)) in casters {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -2434,6 +2444,7 @@ impl Gfx {
             }
         }
 
+        if shadow_enabled && shadow_redraw && self.shadow_resolution > 0 { phase!(4); }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -2469,6 +2480,7 @@ impl Gfx {
             // overdraw cheio de fragmento com PCF/textura. Perto
             // primeiro, o depth test descarta o escondido cedo.
             pass.set_pipeline(&self.pipeline);
+            phase!(5);
             let sections = self.chunks.iter().flat_map(|(&pos, buffers)| {
                 buffers.sections.iter().enumerate().map(move |(section, sec)| {
                     (pos, section, sec.quads, sec.opaque.as_ref(), sec.transparent.as_ref())
@@ -2478,6 +2490,7 @@ impl Gfx {
                 collect_world_draw_lists(sections, camera,
                     |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && clip.intersects_aabb(bounds)));
             sort_world_opaque(&mut opaque);
+            phase!(6);
             let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
             for (_, pos, (vb, ib, count)) in opaque {
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -2491,6 +2504,7 @@ impl Gfx {
             #[cfg(feature="qa-end-panorama")]
             if !self.scenic_reported{scenic_drawn=scenic_targets.iter().filter(|p|drawn_chunks.contains(p)).count();}
 
+            phase!(7);
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
                 #[cfg(feature="qa-wolf-entity-atlas")]
@@ -2544,7 +2558,9 @@ impl Gfx {
 
             // 2) Translúcidos por seção, do mais longe para o mais perto
             //    (ordenação por seção; dentro dela ainda não ordena).
+            phase!(8);
             sort_world_transparent(&mut transparent);
+            phase!(9);
             pass.set_pipeline(&self.transparent_pipeline);
             for (_, (vb, ib, count)) in transparent {
                 pass.set_vertex_buffer(0, vb.slice(..));
@@ -2554,6 +2570,7 @@ impl Gfx {
             }
 
         }
+        phase!(10);
         // 3) Mão/item em primeira pessoa: passe próprio com depth
         // limpo (não entra na parede) e uniforms próprios (câmera na
         // origem), no buffer/bind group dela — nunca no do mundo.
@@ -2624,6 +2641,7 @@ impl Gfx {
                 pass.draw(0..hud_count as u32, 0..1);
             }
         }
+        phase!(11);
         #[cfg(feature="qa-end-panorama")]
         let capture={
             let ready=!self.scenic_reported&&!scenic_targets.is_empty()&&scenic_drawn>0&&stats.quads_drawn>0
@@ -2639,6 +2657,15 @@ impl Gfx {
         };
         #[cfg(feature="qa-mob-face-copy-probe")]
         let face_capture=self.mob_face_capture.capture.then(||mob_face_runtime::capture(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height));
+        phase!(12);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        {
+            let command_buffer = encoder.finish();
+            phase!(13);
+            self.queue.submit([command_buffer]);
+            phase!(14);
+        }
+        #[cfg(not(feature="qa-mob-face-copy-probe"))]
         self.queue.submit([encoder.finish()]);
         #[cfg(feature="qa-mob-face-copy-probe")]
         if let Some(c)=face_capture{self.mob_face_capture.pixels=c.finish(&self.device);}
@@ -2646,7 +2673,11 @@ impl Gfx {
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
         }
+        phase!(15);
         frame.present();
+        phase!(16);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        {self.mob_face_capture.phases=phase.samples;}
         self.frames_presented += 1;
         if self.frames_presented == 1 {
             crate::diag::info(
