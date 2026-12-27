@@ -181,7 +181,7 @@ impl App{
         if self.pearl_test.is_some(){r.unknown_scopes.push(UnresolvedScope::SignedProjectile);}
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){r.unknown_scopes.push(UnresolvedScope::SignedProjectile);}
-        r
+        Some(r)
     }
 }
 
