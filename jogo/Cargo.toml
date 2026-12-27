@@ -100,6 +100,7 @@ path = "examples/qa_shelf_multi_app_stage.rs"
 required-features = ["qa-chiseled-bookshelf-multi-app"]
 
 [features]
+qa-mob-part-trig-candidate = ["qa-mob-face-copy-probe"]
 qa-mob-face-copy-probe = ["render","visual-creeper-astra","visual-aranha-astra","visual-golem-astra","visual-cavalo-astra"]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.

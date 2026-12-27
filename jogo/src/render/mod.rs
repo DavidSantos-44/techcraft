@@ -17688,7 +17688,10 @@ impl App {
         for part in partes {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
+            #[cfg(not(feature="qa-mob-part-trig-candidate"))]
             let faces=crate::mob_model::part_faces(&part);
+            #[cfg(feature="qa-mob-part-trig-candidate")]
+            let faces=if self.mob_face_probe.candidate.get(){crate::mob_model::part_faces_cached_rotation(&part)}else{crate::mob_model::part_faces(&part)};
             for face in faces {
                 let n = orient(face.normal);
                 let tile=wolf_render_tile(mob,face.tile);

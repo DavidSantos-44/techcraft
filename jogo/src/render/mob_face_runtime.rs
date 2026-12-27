@@ -9,6 +9,8 @@ pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>}
 #[derive(Default)]
 pub(super) struct Metrics{
     pub active:std::cell::Cell<bool>,pub fixed_time:std::cell::Cell<Option<f32>>,
+    #[cfg(feature="qa-mob-part-trig-candidate")]
+    pub candidate:std::cell::Cell<bool>,
     us:std::cell::Cell<f64>,calls:std::cell::Cell<usize>,vertices:std::cell::Cell<usize>,
 }
 impl Metrics{
@@ -156,6 +158,12 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool)->DrawStats{
 }
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
 pub(super) fn run(app:&mut App)->Result<(),String>{
+    #[cfg(feature="qa-mob-part-trig-candidate")]
+    {return run_candidate(app);}
+    #[cfg(not(feature="qa-mob-part-trig-candidate"))]
+    {run_baseline(app)}
+}
+fn run_baseline(app:&mut App)->Result<(),String>{
     let ps=setup(app)?;
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
     crate::diag::info(&format!("MOB_FACE_BASELINE_SCENE actual_app=1 chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
@@ -201,4 +209,101 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
     }
     crate::diag::info(&format!("MOB_FACE_BASELINE_COMPLETE material={material} target_geometry_unchanged=1"));
     Ok(())
+}
+
+#[cfg(feature="qa-mob-part-trig-candidate")]
+fn prove_scene(app:&mut App,time:f32)->(DrawStats,usize,usize,usize){
+    // Advance all existing renderer-local tracks once at this fixed
+    // game pose/time, then compare two complete actual scene builds.
+    app.mob_face_probe.candidate.set(false);
+    let warm=scene(app,time);app.recycle_entity_frame(warm.vertices);
+    let a=scene(app,time);
+    let old=draw(app,&a,true,true);
+    let pixels=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+    app.mob_face_probe.candidate.set(true);
+    let b=scene(app,time);
+    let new=draw(app,&b,true,true);
+    assert_eq!(stat_key(old),stat_key(new));
+    assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a.vertices),bytemuck::cast_slice::<GpuVertex,u8>(&b.vertices),"complete ordinary vertices differed");
+    assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a.vm),bytemuck::cast_slice::<GpuVertex,u8>(&b.vm));
+    assert_eq!(pixels,app.gfx.as_ref().unwrap().mob_face_capture.pixels,"actual surface differs");
+    assert_eq!((a.generic_calls,a.generic_vertices),(b.generic_calls,b.generic_vertices));
+    assert!(old.quads_drawn>0&&old.shadow_quads>0&&old.hud_vertices>0&&!a.vm.is_empty());
+    let result=(old,a.vertices.len(),a.generic_calls,a.generic_vertices);
+    app.recycle_entity_frame(b.vertices);
+    result
+}
+#[cfg(feature="qa-mob-part-trig-candidate")]
+fn run_candidate(app:&mut App)->Result<(),String>{
+    let ps=setup(app)?;
+    let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
+    crate::diag::info(&format!("MOB_PART_TRIG_ACTUAL_SCENE chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
+    let gain=|a:f64,b:f64|100.*(a-b)/a.max(1e-6);
+    let no_regression=|pair:(f64,f64)|pair.0>=-5.&&pair.1>=-5.;
+    let mut dense_gate=true;let mut guard=true;
+    for (label,n) in [("empty",0usize),("sparse",1),("mixed",10),("overflow",40)]{
+        stage(app,n);
+        let (old,source_vertices,generic_calls,generic_vertices)=prove_scene(app,0.3);
+        if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
+        if n!=0{assert!(generic_calls>=n*10&&generic_vertices>0);}
+        let mut a:[Vec<f64>;5]=std::array::from_fn(|_|Vec::new());
+        let mut b:[Vec<f64>;5]=std::array::from_fn(|_|Vec::new());
+        for sample in 0..70{
+            for candidate in if sample%2==0{[false,true]}else{[true,false]}{
+                app.mob_face_probe.candidate.set(candidate);
+                let start=Instant::now();let f=scene(app,0.3);let scene_end=Instant::now();
+                let st=draw(app,&f,false,sample%4==0);let submitted=Instant::now();
+                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let done=Instant::now();
+                assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
+                assert_eq!(f.generic_calls,generic_calls);assert_eq!(f.vertices.len(),source_vertices);
+                if sample>=10{
+                    let into=if candidate{&mut b}else{&mut a};
+                    for(v,x)in into.iter_mut().zip([f.generic_us,f.entity_us,(scene_end-start).as_secs_f64()*1e6,(submitted-start).as_secs_f64()*1e6,(done-start).as_secs_f64()*1e6]){v.push(x);}
+                }
+                app.recycle_entity_frame(f.vertices);
+            }
+        }
+        let mut gs=[(0.,0.);5];
+        for(i,name)in ["generic","entity","scene","scene_plus_draw_cpu","render_frame_complete"].into_iter().enumerate(){
+            let (a50,a95)=pct(&mut a[i]);let (b50,b95)=pct(&mut b[i]);
+            gs[i]=(gain(a50,b50),gain(a95,b95));
+            crate::diag::info(&format!("MOB_PART_TRIG_AB scenario={label} metric={name} old_p50_us={a50:.3} new_p50_us={b50:.3} old_p95_us={a95:.3} new_p95_us={b95:.3} gain50={:.3} gain95={:.3}",gs[i].0,gs[i].1));
+        }
+        if n>=10{dense_gate&=gs[0].0>=15.&&gs[0].1>=15.&&gs[1].0>=15.&&gs[1].1>=15.;}
+        else{
+            if n!=0{guard&=no_regression(gs[0]);}
+            guard&=no_regression(gs[1])&&no_regression(gs[2]);
+        }
+        guard&=no_regression(gs[3])&&no_regression(gs[4]);
+        crate::diag::info(&format!("MOB_PART_TRIG_EXACT scenario={label} rgba_bytes={} source_vertices={source_vertices} generic_calls={generic_calls} generic_vertices={generic_vertices} world_quads={} shadow_quads={} hud={}",w*h*4,old.quads_drawn,old.shadow_quads,old.hud_vertices));
+    }
+    stage(app,10);
+    for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
+        app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
+        let (_,vertices,calls,_) = prove_scene(app,0.3+i as f32*0.1);
+        crate::diag::info(&format!("MOB_PART_TRIG_REENTRY frame={i} vertices={vertices} calls={calls} exact_rgba=1"));
+    }
+    crate::diag::info(&format!("MOB_PART_TRIG_COMPLETE exact_rgba=1 exact_vertices=1 dense_gate={dense_gate} sparse_guard={guard} default_unchanged=1"));
+    Ok(())
+}
+#[cfg(all(test,feature="qa-mob-part-trig-candidate"))]
+#[test]
+fn exact_ordinary_part_trig_vertices_all_selected_poses(){
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(73);
+    app.mob_face_probe.reset(0.3);
+    let kinds=[MobKind::Cow,MobKind::Sheep,MobKind::Pig,MobKind::Chicken,MobKind::Zombie,MobKind::Skeleton,
+        MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Squid,MobKind::GlowSquid,MobKind::Fox,MobKind::Husk,
+        MobKind::Drowned,MobKind::PigZombie,MobKind::Rabbit,MobKind::Ghast,MobKind::Slime,MobKind::MagmaCube];
+    let mut vertices=0;
+    for kind in kinds{for step in 0..12{
+        let mut m=Mob::new(kind,Vec3::new(8.5,141.,8.5),1001+2*step as u64);
+        m.age=0.1*step as f32;m.walk_phase=step as f32*0.5;m.yaw=step as f32*0.43;m.vel.x=if step%2==0{1.5}else{0.};m.hurt_timer=if step%3==0{0.12}else{0.};m.attack_cooldown=0.7;
+        app.mob_face_probe.candidate.set(false);let mut a=Vec::new();app.mob_vertices(&mut a,&m);
+        app.mob_face_probe.candidate.set(true);let mut b=Vec::new();app.mob_vertices(&mut b,&m);
+        assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a),bytemuck::cast_slice::<GpuVertex,u8>(&b),"kind {kind:?} pose {step}");
+        vertices+=a.len();
+    }}
+    assert!(vertices>50_000);
+    println!("MOB_PART_TRIG_UNIT_EXACT poses=216 vertices={vertices}");
 }
