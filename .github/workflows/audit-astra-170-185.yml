@@ -1,0 +1,14 @@
+name: Metadata for additional approved Astra 170-174 revisions
+on:
+  push:
+    branches: ['dot/qa-visual-170-185-candidate']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact metadata only
+        run: python qa-trabalho/integracao/astra_visual_170_185.py

@@ -1,0 +1,68 @@
+[
+  {
+    "head": "01a8184610b9634df7ce1a152d07429baa2389a0",
+    "paths": [
+      "jogo/TESTE-ARANHA-TRAMA.md",
+      "jogo/TESTE-CAVALO-ALAZAO.md",
+      "jogo/TESTE-CREEPER-BRASA.md",
+      "jogo/docs/alazao.jpg",
+      "jogo/docs/brasa-poses.jpg",
+      "jogo/docs/trama-poses.jpg",
+      "jogo/examples/astra_brasa.rs",
+      "jogo/examples/astra_cavalo.rs",
+      "jogo/examples/astra_trama.rs",
+      "jogo/src/mobs.rs",
+      "jogo/src/render/alazao/atlas.png",
+      "jogo/src/render/alazao/benchmark.rs",
+      "jogo/src/render/alazao/gpu.rs",
+      "jogo/src/render/alazao/mod.rs",
+      "jogo/src/render/alazao/sculpt.rs",
+      "jogo/src/render/alazao/skin.wgsl",
+      "jogo/src/render/brasa/benchmark.rs",
+      "jogo/src/render/brasa/gpu.rs",
+      "jogo/src/render/brasa/mod.rs",
+      "jogo/src/render/brasa/sculpt.rs",
+      "jogo/src/render/brasa/skin.wgsl",
+      "jogo/src/render/horses_ui.rs",
+      "jogo/src/render/trama/benchmark.rs",
+      "jogo/src/render/trama/gpu.rs",
+      "jogo/src/render/trama/mod.rs",
+      "jogo/src/render/trama/sculpt.rs",
+      "jogo/src/render/trama/skin.wgsl",
+      "jogo/src/save.rs",
+      "jogo/src/save/brasa.rs",
+      "jogo/tests/dot_creeper.rs"
+    ]
+  },
+  {
+    "head": "ed108f50609b2075b9b56890954fc16c695ebad6",
+    "paths": [
+      "jogo/TESTE-ESQUELETO-MARFIM.md",
+      "jogo/docs/marfim-poses.jpg",
+      "jogo/docs/marfim-variantes.jpg",
+      "jogo/examples/astra_esqueleto.rs",
+      "jogo/src/render/marfim/atlas.png",
+      "jogo/src/render/marfim/benchmark.rs",
+      "jogo/src/render/marfim/gpu.rs",
+      "jogo/src/render/marfim/mod.rs",
+      "jogo/src/render/marfim/sculpt.rs",
+      "jogo/src/render/marfim/skin.wgsl",
+      "jogo/tests/astra_esqueleto.rs"
+    ]
+  },
+  {
+    "head": "f2ce0108e91aa4f80cb9d7bc89f929ceae445a08",
+    "paths": [
+      "jogo/TESTE-ZUMBI-LIMO.md",
+      "jogo/docs/limo-poses.jpg",
+      "jogo/docs/limo-variantes.jpg",
+      "jogo/examples/astra_zumbi.rs",
+      "jogo/src/render/limo/atlas.png",
+      "jogo/src/render/limo/benchmark.rs",
+      "jogo/src/render/limo/gpu.rs",
+      "jogo/src/render/limo/mod.rs",
+      "jogo/src/render/limo/sculpt.rs",
+      "jogo/src/render/limo/skin.wgsl"
+    ]
+  }
+]
