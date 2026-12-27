@@ -2227,7 +2227,7 @@ fn game_to_bytes_body(
     // o wrapper marca a versão para build antiga recusar o save
     // em vez de ler o curral errado. Fica fora do dispenser.
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|w.farm_archive().starts_with(crate::farm_save::MAGIC_NEW_MOBS)){
+        .any(|w|crate::farm_save::new_mobs_format(w.farm_archive())){
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);out.extend_from_slice(NEW_MOBS_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_NEW_MOBS.to_le_bytes());

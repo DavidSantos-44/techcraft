@@ -30,9 +30,11 @@ pub fn shear(mob:&mut Mob,player:&mut SurvivalState,registry:&ItemRegistry)->Opt
     Some(ItemStack::new(registry,mushroom,5))
 }
 
+/// Java 1.21.1 Yarn constant-values.html#net.minecraft.entity.passive.MooshroomEntity.MUTATION_CHANCE
+/// confirms 1024. This does not certify RNG order or inheritance calls.
+pub(crate) const MUTATION_CHANCE:u32=1024;
 /// Candidato de herança em QA: duas variantes podem procriar entre si,
-/// jamais com vaca normal. Mutação rara usa 1/1024 como hipótese ainda
-/// não auditada no JAR Java 1.21.1. A sequência de RNG não é certificada.
+/// jamais com vaca normal. A sequência de RNG não é certificada.
 pub(crate) fn child_kind(a:MobKind,b:MobKind,seed:u64)->MobKind{
     debug_assert!(a.is_mooshroom()&&b.is_mooshroom());
     // SplitMix64 evita que bits constantes/paridade dos IDs prejudiquem o sorteio.
@@ -40,6 +42,6 @@ pub(crate) fn child_kind(a:MobKind,b:MobKind,seed:u64)->MobKind{
     n=(n^(n>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
     n=(n^(n>>27)).wrapping_mul(0x94d049bb133111eb);
     n^=n>>31;
-    if a==b && n&1023==0 {if a==MobKind::MooshroomRed{MobKind::MooshroomBrown}else{MobKind::MooshroomRed}}
+    if a==b && n&(u64::from(MUTATION_CHANCE)-1)==0 {if a==MobKind::MooshroomRed{MobKind::MooshroomBrown}else{MobKind::MooshroomRed}}
     else if n>>10&1==0 {a}else{b}
 }

@@ -1,0 +1,69 @@
+name: G80 isolated native bovine lifecycle in G79 exact composite
+on:
+  push:
+    branches: ['dot/qa-g80-bovine-composite']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general79-composite,qa-common-juvenile-feed,qa-mooshroom-egg-stew'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general79-composite,qa-mooshroom-stew-app'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Ordinary livestock native common and bovine growth and actual stew
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib common_juvenile_feed_normal_menu_all_foods_and_cold -- --nocapture | tee "$RUNNER_TEMP/g80-common.log"
+          grep -q COMMON_JUVENILE_APP_OK "$RUNNER_TEMP/g80-common.log"
+          cargo test --locked --features "$FEATURES" --lib bovine_juvenile_feed_actual_normal_ray_and_cold -- --nocapture | tee "$RUNNER_TEMP/g80-bovine.log"
+          grep -q BOVINE_JUVENILE_FEED_APP_OK "$RUNNER_TEMP/g80-bovine.log"
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture | tee "$RUNNER_TEMP/g80-stew.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/g80-stew.log"
+      - name: Actual normal shell into existing two cage mycelium room, all native egg bodies and bovine stew cold
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general78_station_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_general78_station_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/g80-bovine-stage"
+          python ../qa-trabalho/integracao/g80_bovine_composite_process.py "$exe" "$RUNNER_TEMP/g80-bovine-stage" "$RUNNER_TEMP/g80-bovine-witness" | tee "$RUNNER_TEMP/g80-bovine-composite.log"
+          for marker in GENERAL79_COMPOSITE_FOCUS_APP_OK MOOSHROOM_EGG_JUVENILE_WHEAT_OK MOOSHROOM_EGG_STEW_APP_OK G80_BOVINE_COMPOSITE_APP_OK G80_BOVINE_COMPOSITE_WITNESS_OK; do grep -q "$marker" "$RUNNER_TEMP/g80-bovine-composite.log"; done
+      - name: Exact previous G79 composite with ordinary FAR6 refuses actual pending egg stew, accepts pre-stew
+        run: |
+          set -o pipefail
+          export TECHCRAFT_G80_BOVINE_WITNESS="$RUNNER_TEMP/g80-bovine-witness"
+          cargo test --locked --features "$OLD" --lib g80_bovine_composite_older_reader_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g80-bovine-old.log"
+          grep -q G80_BOVINE_COMPOSITE_OLD_READER_OK "$RUNNER_TEMP/g80-bovine-old.log"
+      - name: Exact three-native-body composite and feature-off guards still hold
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMPOSITE_EGG_WITNESS="$RUNNER_TEMP/g80-mixed.dvxl"
+          cargo test --locked --features "$FEATURES" --lib mycelium_composite_egg_exact_native_chain_and_refusals -- --nocapture | tee "$RUNNER_TEMP/g80-chain.log"
+          grep -q MYCELIUM_COMPOSITE_EGG_OK "$RUNNER_TEMP/g80-chain.log"
+          cargo test --locked --features main-consolidada,qa-general79-parrot-myc --lib mycelium_composite_old_reader_refuses_exact_native_chain -- --nocapture | tee "$RUNNER_TEMP/g80-chain-old.log"
+          grep -q MYCELIUM_COMPOSITE_FEATURE_OFF_OK "$RUNNER_TEMP/g80-chain-old.log"
