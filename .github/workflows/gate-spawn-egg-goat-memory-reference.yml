@@ -1,0 +1,31 @@
+name: Exact source goat and bear body geometry and goat memory ranges
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-goat-memory-facts']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exact server factual metadata without media
+        shell: bash
+        run: |
+          set -o pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/equine-facts.XXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar -o "$root/server.jar"
+          curl -fsSL --max-time 120 https://piston-data.mojang.com/v1/objects/03f8985492bda0afc0898465341eb0acef35f570/server.txt -o "$root/server.txt"
+          python qa-trabalho/integracao/armadillo_spawn_scute_reference.py "$root/server.jar" "$root/server.txt" "$root/inner.jar" > "$root/verified.log"
+          grep -q ARMADILLO_SOURCE_FACTS_OK "$root/verified.log"
+          python qa-trabalho/integracao/spawn_egg_goat_memory_reference.py "$root/inner.jar" "$root/server.txt" | tee "$RUNNER_TEMP/equine-facts.log"
+          grep -q GOAT_BEAR_MEMORY_SOURCE_OK "$RUNNER_TEMP/equine-facts.log"
