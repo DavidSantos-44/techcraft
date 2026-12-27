@@ -212,6 +212,7 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-tartaruga-astra")]mod coral;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -872,6 +873,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-tartaruga-astra")]coral:coral::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1764,6 +1766,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-tartaruga-astra")]let coral=coral::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1835,6 +1838,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-tartaruga-astra")]coral,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2132,6 +2136,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-tartaruga-astra")]turtle_frame:&coral::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2190,6 +2195,7 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-tartaruga-astra")]{stats.entity_vertices+=self.coral.upload(&self.queue,turtle_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2375,6 +2381,7 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-tartaruga-astra")]self.coral.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2870,6 +2877,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-tartaruga-astra")]coral:std::cell::RefCell<coral::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3262,6 +3270,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-tartaruga-astra")]coral:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -3992,6 +4001,7 @@ impl App {
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
         _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
+        #[cfg(feature="visual-tartaruga-astra")] if kind==MobKind::Turtle{self.coral.get_mut().die(pos,mob.as_ref(),self.start.elapsed().as_secs_f32());}
         #[cfg(feature="visual-golem-astra")]
         if kind==MobKind::Golem {
             self.forja.get_mut().die(pos,mob.as_ref().map_or(0.,|m|m.yaw),self.start.elapsed().as_secs_f32());
@@ -13480,6 +13490,7 @@ impl App {
             });
         }
         let speed_h = if dt > 0.0 { horizontal / dt } else { 0.0 };
+        #[cfg(feature="visual-tartaruga-astra")] self.coral.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());
         self.viewmodel.update(dt, speed_h, self.player.on_ground);
         if self.survival.inventory.selected != self.prev_selected_slot {
             self.prev_selected_slot = self.survival.inventory.selected;
@@ -14216,6 +14227,7 @@ impl App {
                 && self.world.get_block(cell).is_air()
                 && crate::tartaruga::egg_supported(&self.world, cell)
             {
+                #[cfg(feature="visual-tartaruga-astra")] self.particles.spawn_burst_tinted(Vec3::new(cell.x as f32+0.5,cell.y as f32,cell.z as f32+0.5),crate::texture::TILE_SAND,[1.,0.95,0.8],12,0.05,1.,0.3);
                 self.world.set_block(cell, crate::tartaruga::egg_block(count, 0));
                 self.queue_affected(cell);
                 self.redstone.notify(cell);
@@ -15867,6 +15879,11 @@ impl App {
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
         }
+        #[cfg(feature="visual-tartaruga-astra")]{
+            let mut frame=self.coral.borrow_mut();
+            frame.clear();
+            frame.fallen(self.player.eye(),time);
+        }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
         let mut skipped_max = 0usize;
@@ -15986,6 +16003,11 @@ impl App {
             if mob.kind==MobKind::Golem && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
                 if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
+            #[cfg(feature="visual-tartaruga-astra")]
+            if self.gfx.is_some() && mob.kind==MobKind::Turtle{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),1.3)){continue;}
+                if self.coral.borrow_mut().add(mob,&self.world,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.1,0.))){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -18842,6 +18864,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-tartaruga-astra")]&self.coral.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),

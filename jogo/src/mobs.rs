@@ -1339,6 +1339,7 @@ impl Mob {
     pub fn turtle_home(&self)->Option<IVec3>{
         (self.kind==MobKind::Turtle).then_some(self.turtle_home).flatten()
     }
+    #[cfg(feature="visual-tartaruga-astra")] pub(crate) fn turtle_digging(&self)->bool{self.turtle_pregnant()&&self.turtle_lay_left>0.}
     pub fn turtle_pregnant(&self)->bool{
         self.kind==MobKind::Turtle&&self.turtle_pregnant
     }
