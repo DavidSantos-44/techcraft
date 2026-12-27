@@ -968,7 +968,7 @@ fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     assert_eq!(traits.horns,0);assert_eq!(child.def().damage,1.);
     let index=|a:&App|a.mobs.iter().position(|m|m.id==id).expect("actual minted goat");
     let pos=p(6.5,220.,18.5);let i=index(&a);a.mobs[i].pos=pos;
-    #[cfg(not(feature="qa-general81-common-egg-feed"))] a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));
+    #[cfg(not(feature="qa-general81-common-egg-feed"))] {a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));}
     #[cfg(feature="qa-general81-common-egg-feed")] {assert_eq!(a.survival.inventory.slots[24].unwrap().item,crate::item::ITEM_WHEAT);a.survival.inventory.slots.swap(3,24);}
     let wheat_stock=a.survival.inventory.slots[3].unwrap().count;
     a.survival.inventory.set_selected(3);
