@@ -209,6 +209,8 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     {a.survival.inventory.set_selected(6);aim(&mut a,p(22.5,220.,10.5),p(22.5,219.99,8.5));a.use_right(true);let pos=a.mobs.last().ok_or("coguvaca ausente")?.pos;assert_eq!(a.mobs.last().unwrap().kind,MobKind::MooshroomRed);
         aim(&mut a,p(22.5,220.,10.5),pos+Vec3::new(0.,0.7,0.));a.use_right(true);assert!(a.mobs.last().is_some_and(|m|m.kind.is_mooshroom()&&m.is_juvenile()));assert_eq!(a.survival.inventory.held().unwrap().count,3);println!("SPAWN_EGG_MOOSHROOM_APP_OK actual_red_adult=1 same_type_child=1");}
+    #[cfg(feature="qa-mooshroom-egg-stew")]
+    {a=mooshroom_egg_stew_app(a,&open,None,None)?;}
     #[cfg(feature="qa-spawn-egg-polar-bear")]
     {
         a.survival.inventory.set_selected(7);aim(&mut a,p(28.5,220.,22.5),p(28.5,219.99,20.5));a.use_right(true);
@@ -305,6 +307,81 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     println!("SPAWN_EGG_APP_OK actual_creative_tab_and_hotbar=1 survival_debit=3 creative_no_debit=2 same_parent_baby=1 real_block_slab_pool=1 rabbit_variant=1 cold_SEG1=1 foreign_refused=1 ordinary_hidden=1");Ok(())
 }
 
+#[cfg(feature="qa-mooshroom-egg-stew")]
+fn mooshroom_egg_stew_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>,parent_override:Option<u64>,witness:Option<&Path>)->Result<Box<App>,String>{
+    use crate::{slime_spawn::{SchedulerRandom,NaturalDraws},breeding::AnimalAge,farm_save::FarmExtra};
+    assert!(a.spawn_egg_active()&&!a.survival.mode.is_creative());
+    let red=a.mobs.iter().find(|m|m.kind==MobKind::MooshroomRed&&!m.is_juvenile()&&parent_override.is_none_or(|id|m.id==id)).ok_or("actual red parent missing")?;
+    let pid=red.id;let parent=red.pos;let old=a.survival.use_counter;
+    let at=parent.block_pos();let cp=ChunkPos::from_world(at.x,at.z);
+    // Deterministic fixture selects a real source draw with rare mutation.
+    // No branch result or body injected into the actual egg route.
+    let num=(old+1..old+65536).find(|&n|{
+        let id=0x0000_6800_0000_0001u64+(n<<1);
+        let mut rng=SchedulerRandom::for_chunk(a.base_seed^id,a.farm_clock,cp);
+        rng.bounded(crate::mooshroom::MUTATION_CHANCE)==Some(0)
+    }).ok_or("fixture did not find source mutation")?;
+    a.survival.use_counter=num-1;let id=0x0000_6800_0000_0001u64+(num<<1);
+    a.survival.inventory.set_selected(6);let stock=a.survival.inventory.held().ok_or("egg missing")?.count;
+    aim(&mut a,p(22.5,220.,10.5),parent+Vec3::new(0.,0.9,0.));
+    let ray=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()).map_err(|e|format!("mutation ray {e:?}"))?;
+    assert!(matches!(ray,Site::Offspring{parent} if parent==pid));
+    a.use_right(true);assert_eq!(a.survival.use_counter,num);assert_eq!(a.survival.inventory.held().unwrap().count,stock-1);
+    let i=|a:&App|a.mobs.iter().position(|m|m.id==id).expect("actual brown body");
+    let child=a.mobs[i(&a)];assert_eq!(child.kind,MobKind::MooshroomBrown);assert!(child.egg_spawned()&&child.is_juvenile());
+    let until=match child.breeding{AnimalAge::Juvenile{until}=>until,_=>return Err("child age missing".into())};
+    // Test fixture positions the actual born animal in a clear pen, then
+    // drives the real farm age transition at its before/at boundary.
+    let pos=p(25.5,220.,16.5);let idx=i(&a);a.mobs[idx].pos=pos;
+    let flower=crate::vela_corda::flower_item(6);
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,flower,2));a.survival.inventory.set_selected(1);
+    aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.4,0.));a.use_right(true);
+    assert_eq!(a.survival.inventory.held().unwrap().count,2);assert_eq!(a.mobs[i(&a)].mooshroom_stew,None);
+    #[cfg(feature="qa-bovine-juvenile-feed")]
+    let until={
+        let initial=until-a.farm_clock;assert_eq!(initial,24000);
+        a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));
+        a.survival.inventory.set_selected(3);
+        aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.4,0.));
+        a.use_right(true);
+        let grown=match a.mobs[i(&a)].breeding{AnimalAge::Juvenile{until}=>until,_=>return Err("wheat prematurely matured calf".into())};
+        assert_eq!(grown-a.farm_clock,21600);
+        assert_eq!(a.survival.inventory.held().unwrap().count,1);
+        assert!(a.mobs[i(&a)].egg_spawned()&&a.mobs[i(&a)].mooshroom_stew.is_none());
+        a.survival.inventory.set_selected(1);
+        assert_eq!(a.survival.inventory.held().unwrap().count,2);
+        println!("MOOSHROOM_EGG_JUVENILE_WHEAT_OK actual_native_egg_body=1 one_debit=1 age_24000_21600=1 origin_preserved=1 juvenile_flower_refused=1");
+        grown
+    };
+    a.farm_clock=until-1;a.tick_livestock_births();assert!(a.mobs[i(&a)].is_juvenile());
+    a.farm_clock=until;a.tick_livestock_births();assert!(!a.mobs[i(&a)].is_juvenile());
+    aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.8,0.));a.use_right(true);
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    let item=a.mobs[i(&a)].mooshroom_stew.ok_or("native pending stew missing")?;
+    assert_eq!(crate::vela_corda::stew_effect(item).unwrap().0,crate::alchemy::EffectKind::Regeneration);
+    assert!(a.save_game(),"{}",a.error_message);
+    #[cfg(not(feature="qa-general79-composite"))] let _=witness;
+    #[cfg(feature="qa-general79-composite")]
+    if let Some(path)=witness{
+        let e=a.current_world.as_ref().ok_or("actual current egg world missing")?;
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+        assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
+        put(path,&raw)?;
+    }
+    drop(a);
+    let mut a=open()?;assert!(a.mobs[i(&a)].egg_spawned());assert_eq!(a.mobs[i(&a)].mooshroom_stew,Some(item));
+    assert!(a.world.farm_records().iter().any(|r|r.id==id&&r.extra==Some(FarmExtra::MooshroomEggStew{item})));
+    a.survival.inventory.slots[2]=Some(ItemStack::new(&a.items,crate::item::ITEM_BOWL,2));a.survival.inventory.set_selected(2);
+    aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.8,0.));a.use_right(true);
+    assert_eq!(a.survival.inventory.count_item(item),1);assert_eq!(a.mobs[i(&a)].mooshroom_stew,None);assert!(a.mobs[i(&a)].egg_spawned());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open()?;assert!(a.mobs[i(&a)].egg_spawned());assert_eq!(a.mobs[i(&a)].mooshroom_stew,None);
+    assert!(a.world.farm_records().iter().any(|r|r.id==id&&r.extra==Some(FarmExtra::SpawnEgg)));
+    a.survival.inventory.set_selected(2);aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.8,0.));a.use_right(true);
+    assert_eq!(a.survival.inventory.count_item(item),1);assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_MUSHROOM_STEW),1);
+    println!("MOOSHROOM_EGG_STEW_APP_OK actual_red_parent_click=1 scripted_source_counter=1 brown_native_child=1 age_boundary=1 flower_juvenile_refused=1 adult_debit=1 FAR6_SEG1_cold=1 egg_origin_preserved=1 no_replay=1");
+    Ok(a)
+}
 pub(super) fn rabbit_vertices(out:&mut Vec<GpuVertex>,mob:&Mob,params:&crate::mob_model::MobModelParams,base:Vec3,scale:f32,light:[f32;2],tint:[f32;3],start:u32){
     if mob.egg_rabbit_variant().is_none(){return}
     let(sin,cos)=mob.yaw.sin_cos();let rot=|v:Vec3|Vec3::new(v.x*cos+v.z*sin,v.y,-v.x*sin+v.z*cos);
@@ -633,7 +710,11 @@ pub fn station_focus_open_proof()->Result<(),String>{
         #[cfg(feature="qa-general80-equine-combined")]
         {equine_egg_app::menu_open(&mut a,NAME,&e.save_path)?;assert!(a.spawn_egg_active());return Ok(a);}
         #[cfg(not(feature="qa-general80-equine-combined"))]
-        {a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)}
+        {
+            a.open_world(e.clone());
+            if a.screen!=ShellScreen::Playing||!a.spawn_egg_active(){return Err(format!("normal station row: {}",a.error_message));}
+            a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)
+        }
     };
     let mut a=open()?;assert!(a.spawn_egg_active());assert!(a.mobs.is_empty());assert_eq!(a.world.egg_spawner_clocks.len(),2);
     #[cfg(feature="qa-general80-equine-combined")] {assert!(!a.equine_egg_active()&&!a.qa_room_item_visible(spawn_egg::SKELETON_HORSE));}
@@ -715,6 +796,25 @@ pub fn station_focus_open_proof()->Result<(),String>{
             assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
             assert_eq!(a.survival.inventory.slots,inventory);assert_eq!(a.survival.use_counter,prior+2);
             println!("GENERAL79_COMPOSITE_FOCUS_APP_OK direct_parrot=1 direct_ocelot=1 direct_creeper=1 native_mesh=3 exact_cold=3 old_farm=1 two_cages=1 mycelium=1 direct_cage_refused=3");
+            #[cfg(all(feature="qa-mooshroom-egg-stew",feature="qa-common-juvenile-feed"))]
+            {
+                let prior_raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+                put(&root.join("g80-before-native-stew.dvxl"),&prior_raw)?;
+                a.survival.inventory.set_selected(6);
+                let n=a.mobs.len();let count=a.survival.inventory.held().ok_or("mooshroom egg missing")?.count;
+                assert_eq!(a.survival.inventory.held().unwrap().item,spawn_egg::MOOSHROOM);
+                aim(&mut a,p(22.5,220.,10.5),p(22.5,219.99,8.5));a.use_right(true);
+                assert_eq!(a.mobs.len(),n+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+                let parent=a.mobs.last().unwrap();assert_eq!(parent.kind,MobKind::MooshroomRed);assert!(parent.egg_spawned()&&!parent.is_juvenile());let parent_id=parent.id;
+                let witness=root.join("g80-pending-native-stew.dvxl");
+                a=mooshroom_egg_stew_app(a,&open,Some(parent_id),Some(&witness))?;
+                assert_eq!(crate::parrot_archive::snapshot(&a.mobs),birds);
+                assert_eq!(crate::ocelot_record::snapshot(&a.mobs),cats);
+                assert_eq!(crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap(),creepers);
+                assert_eq!(a.world.egg_spawner_clocks,clocks);
+                assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
+                println!("G80_BOVINE_COMPOSITE_APP_OK direct_adult_parent=1 actual_juvenile_wheat=1 pending_FAR6_cold=1 old_native_adults_exact=3 two_cages_exact=1 mycelium_exact=1 normal_menu=1");
+            }
         }
         let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
