@@ -1,5 +1,5 @@
-//! Authored disposable manual QA: only new juvenile growth and brown stew.
-//! Never selects/loads user worlds.
+// Authored disposable manual QA: only new juvenile growth and brown stew.
+// Never selects/loads user worlds.
 use jogo_voxel::{block::{AIR,GRASS,OAK_FENCE},chunk::{ChunkPos,WORLD_HEIGHT},dye_palette::DyeColor,
     farm_save::FarmRecord,generation::generate_chunk,item::{ItemId,ItemRegistry,ItemStack,ITEM_WHEAT,ITEM_CARROT,ITEM_SEEDS,ITEM_BOWL,ITEM_POTATO,ITEM_BEETROOT,ITEM_MELON_SEEDS,ITEM_PUMPKIN_SEEDS},
     math::{IVec3,Vec3},mobs::MobKind,physics::Player,save::{load_game,save_game,PlayerSave},
