@@ -1,0 +1,48 @@
+name: Native Creature local catalogue and mooshroom actual site
+on:
+  push:
+    branches: ['dot/qa-native-creature-catalog-mooshroom-site']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-mooshroom-natural-site'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Strict category and selected local metadata, no downloads
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib native_creature_catalog -- --nocapture | tee "$RUNNER_TEMP/native-creature.log"
+          grep -q NATIVE_CREATURE_CATALOG_OK "$RUNNER_TEMP/native-creature.log"
+          cargo test --locked --features "$FEATURES" --lib slime_biome_catalog_local_zip_strict_names_crc_scope -- --nocapture | tee "$RUNNER_TEMP/creature-archive.log"
+          grep -q NATIVE_CREATURE_LOCAL_JAR_OK "$RUNNER_TEMP/creature-archive.log"
+          grep -q SLIME_BIOME_LOCAL_JAR_OK "$RUNNER_TEMP/creature-archive.log"
+      - name: Actual resident mycelium site and weighted group, no unproved insertion
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mooshroom_natural_site -- --nocapture | tee "$RUNNER_TEMP/mooshroom-site.log"
+          grep -q MOOSHROOM_CREATURE_GROUP_OK "$RUNNER_TEMP/mooshroom-site.log"
+          grep -q MOOSHROOM_NATURAL_SITE_OK "$RUNNER_TEMP/mooshroom-site.log"
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_factual_all_weights -- --nocapture

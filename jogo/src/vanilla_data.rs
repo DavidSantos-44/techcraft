@@ -4458,6 +4458,14 @@ pub fn slime_spawn_catalogs_from_local_jar(path:&Path)->Result<(crate::slime_bio
     Ok((crate::slime_biome_catalog::Catalog::bake(&version,biomes)?,
         crate::slime_biome_catalog::structure::StructureCatalog::bake(&version,structures)?))
 }
+/// Actual metadata from a player-supplied explicit local Java archive.
+/// Selected CREATURE category only; strict version/name/CRC reader is
+/// shared with the existing Monster catalogue. No external fetch.
+#[cfg(feature="qa-native-creature-catalog")]
+pub(crate) fn creature_spawn_catalog_from_local_jar(path:&Path)->Result<crate::slime_biome_catalog::CreatureCatalog,String>{
+    let (version,biomes,_)=read_local_monster_metadata(path,false)?;
+    crate::slime_biome_catalog::CreatureCatalog::bake(&version,biomes)
+}
 #[cfg(feature="qa-slime-biome-catalog")]
 fn read_local_monster_metadata(path:&Path,_structures:bool)->Result<(Vec<u8>,Vec<(String,Vec<u8>)>,Vec<(String,Vec<u8>)>),String>{
     use crate::slime_biome_catalog as c;
@@ -4546,6 +4554,22 @@ fn slime_biome_catalog_local_zip_strict_names_crc_scope(){
         // structure entry; the opt-in dual reader must reject it.
         assert!(slime_biome_catalog_from_local_jar(&path).is_ok());
         println!("SLIME_STRUCTURE_LOCAL_JAR_OK piece_empty=1 missing_distinct=1 crc_refused=1 biome_scope_intact=1 source_unchanged=1");
+    }
+    #[cfg(feature="qa-native-creature-catalog")]
+    {
+        let name="data/minecraft/worldgen/biome/mushroom_fields.json";
+        let row=br#"{"spawners":{"monster":[{"type":"minecraft:slime","weight":9,"minCount":1,"maxCount":4}],"creature":[{"type":"minecraft:mooshroom","weight":3,"minCount":2,"maxCount":3}]},"spawn_costs":{}}"#;
+        let untouched=zip(&[("version.json",v),(name,row),("fixture-not-data.bin",b"not JSON")]);
+        std::fs::write(&path,&untouched).unwrap();
+        let c=creature_spawn_catalog_from_local_jar(&path).unwrap();assert_eq!(c.count(),1);
+        let b=c.biome("mushroom_fields").unwrap();assert_eq!(b.choose(2).unwrap().1.id,"mooshroom");assert_eq!(b.total_weight(),3);
+        assert_eq!(slime_biome_catalog_from_local_jar(&path).unwrap().biome("mushroom_fields").unwrap().total_weight(),9);
+        assert_eq!(std::fs::read(&path).unwrap(),untouched);
+        let mut bad=untouched.clone();let offset=30+"version.json".len()+v.len()+30+name.len();bad[offset]^=1;
+        std::fs::write(&path,&bad).unwrap();assert!(creature_spawn_catalog_from_local_jar(&path).is_err());
+        std::fs::write(&path,zip(&[("version.json",br#"{"id":"1.21.8"}"#),(name,row)])).unwrap();
+        assert!(creature_spawn_catalog_from_local_jar(&path).is_err());
+        println!("NATIVE_CREATURE_LOCAL_JAR_OK category_distinct=1 source_unchanged=1 crc_refused=1 version_refused=1 no_external_source=1");
     }
     println!("SLIME_BIOME_LOCAL_JAR_OK weighted=1 version=1 duplicate_refused=1 crc_refused=1 local_name_refused=1 source_unchanged=1");
 }

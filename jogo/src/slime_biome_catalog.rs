@@ -38,11 +38,11 @@ fn parse_rows(list:&[Json])->Result<(Vec<Entry>,u32),String>{
     Ok((rows,total))
 }
 impl Biome{
-    fn parse(bytes:&[u8])->Result<Self,String>{
+    fn parse_for(bytes:&[u8],category:&'static str)->Result<Self,String>{
         if bytes.len()>MAX_BYTES{return Err("oversize biome".into());}
         let root=parse_json(bytes)?;
         let spawners=unique(&root,"spawners").ok_or("spawners missing/duplicate")?;
-        let list=unique(spawners,"monster").and_then(Json::as_arr).ok_or("monster list absent")?;
+        let list=unique(spawners,category).and_then(Json::as_arr).ok_or("selected category list absent")?;
         let (rows,total)=parse_rows(list)?;
         // Java mob spawn costs are separate from weights; mark costed
         // types to prevent a later scheduler from silently ignoring them.
@@ -71,7 +71,8 @@ impl Biome{
     }
 }
 impl Catalog{
-    pub fn bake(version:&[u8],entries:impl IntoIterator<Item=(String,Vec<u8>)>)->Result<Self,String>{
+    pub fn bake(version:&[u8],entries:impl IntoIterator<Item=(String,Vec<u8>)>)->Result<Self,String>{Self::bake_for(version,entries,"monster")}
+    fn bake_for(version:&[u8],entries:impl IntoIterator<Item=(String,Vec<u8>)>,category:&'static str)->Result<Self,String>{
         if version.len()>MAX_BYTES{return Err("oversize version".into());}
         let version=parse_json(version)?;
         if unique(&version,"id").and_then(Json::as_str)!=Some("1.21.1"){return Err("Java 1.21.1 required".into());}
@@ -79,7 +80,7 @@ impl Catalog{
         for(path,bytes)in entries{
             let name=path.strip_prefix(PREFIX).and_then(|p|p.strip_suffix(".json")).filter(|s|bare(s)).ok_or("invalid biome metadata path")?;
             if biomes.len()>=MAX_BIOMES||biomes.contains_key(name){return Err("duplicate/oversize biome catalog".into());}
-            biomes.insert(name.to_owned(),Biome::parse(&bytes)?);
+            biomes.insert(name.to_owned(),Biome::parse_for(&bytes,category)?);
         }
         if biomes.is_empty(){return Err("empty local biome catalog".into());}
         Ok(Self{biomes})
@@ -90,6 +91,38 @@ impl Catalog{
     pub(crate) fn has_uncosted_creeper(&self)->bool{
         self.biomes.values().any(|b|!b.has_cost("creeper")&&b.rows().iter().any(|r|r.id=="creeper"))
     }
+}
+/// Creature rows are a distinct type: a monster catalogue cannot be
+/// accidentally supplied to the native creature group selector.
+#[cfg(feature="qa-native-creature-catalog")]
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct CreatureCatalog(Catalog);
+#[cfg(feature="qa-native-creature-catalog")]
+impl CreatureCatalog{
+    pub(crate) fn bake(version:&[u8],entries:impl IntoIterator<Item=(String,Vec<u8>)>)->Result<Self,String>{
+        Catalog::bake_for(version,entries,"creature").map(Self)
+    }
+    pub(crate) fn biome(&self,key:&str)->Option<&Biome>{self.0.biome(key)}
+    pub(crate) fn count(&self)->usize{self.0.count()}
+}
+#[cfg(all(test,feature="qa-native-creature-catalog"))]
+#[test]
+fn native_creature_catalog_separates_categories_and_preserves_duplicate_rows(){
+    const V:&[u8]=br#"{"id":"1.21.1"}"#;
+    // Authored fixture weights, not an embedded Java biome definition.
+    let bytes=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":9,"minCount":4,"maxCount":4}],"creature":[{"type":"minecraft:mooshroom","weight":2,"minCount":4,"maxCount":8},{"type":"minecraft:qa_unknown","weight":3,"minCount":1,"maxCount":1},{"type":"minecraft:mooshroom","weight":1,"minCount":1,"maxCount":1}]},"spawn_costs":{"minecraft:qa_unknown":{"charge":1,"energy_budget":2}}}"#;
+    let path=format!("{PREFIX}mushroom_fields.json");
+    let a=Catalog::bake(V,[(path.clone(),bytes.to_vec())]).unwrap();
+    let b=CreatureCatalog::bake(V,[(path.clone(),bytes.to_vec())]).unwrap();
+    assert_eq!(a.biome("mushroom_fields").unwrap().total_weight(),9);
+    let b=b.biome("mushroom_fields").unwrap();assert_eq!(b.total_weight(),6);assert_eq!(b.rows().len(),3);
+    assert_eq!(b.choose(0).unwrap().0,0);assert_eq!(b.choose(1).unwrap().1.min,4);assert_eq!(b.choose(2).unwrap().0,1);assert_eq!(b.choose(5).unwrap().0,2);assert!(b.choose(6).is_none());
+    assert!(b.has_cost("qa_unknown"));assert!(!b.has_cost("mooshroom"));
+    let bad=br#"{"spawners":{"creature":[],"creature":[]},"spawn_costs":{}}"#;
+    assert!(CreatureCatalog::bake(V,[(path.clone(),bad.to_vec())]).is_err());
+    assert!(CreatureCatalog::bake(br#"{"id":"1.21.8"}"#,[(path.clone(),bytes.to_vec())]).is_err());
+    assert!(CreatureCatalog::bake(V,[(path.clone(),br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.to_vec())]).is_err());
+    println!("NATIVE_CREATURE_CATALOG_OK separate_categories=1 source_version=1 duplicate_rows=1 cost=1 no_monster_fallback=1");
 }
 #[test]
 fn slime_biome_catalog_preserves_duplicate_ids_exact_boundaries_and_unknowns(){
