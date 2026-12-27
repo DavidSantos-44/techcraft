@@ -1,0 +1,122 @@
+name: G79 exact artifact normal menu audit (no package rebuild)
+on:
+  push:
+    branches: ['dot/qa-g79-menu-audit']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general79-composite'
+jobs:
+  exact-artifact:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Compile only the menu-handler libtest witness, never rebuild the release
+        id: witness
+        run: |
+          $runner=$null
+          Push-Location jogo
+          try {
+            cargo test --locked --features $env:FEATURES --lib --no-run --message-format=json | ForEach-Object {
+              try{$j=$_|ConvertFrom-Json -ErrorAction Stop}catch{return}
+              if($j.reason -eq 'compiler-artifact' -and $j.executable -and $j.profile.test){$script:runner=$j.executable}
+            }
+            if($LASTEXITCODE -or !$runner -or !(Test-Path -LiteralPath $runner)){throw 'libtest witness build failed'}
+          }finally{Pop-Location}
+          "exe=$runner" >> $env:GITHUB_OUTPUT
+      - name: Wait for the existing exact package run, never restart it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ok=$false
+          for($i=0;$i -lt 100;$i++){
+            $state=gh api repos/DavidSantos-44/techcraft/actions/runs/52167288424|ConvertFrom-Json
+            if($LASTEXITCODE){throw 'source package status unavailable'}
+            if($state.head_sha -ne '5a32dd7e31d03df0845a0882abbb6f7a6d455010'){throw 'source package SHA mismatch'}
+            if($state.status -eq 'completed'){
+              if($state.conclusion -ne 'success'){throw "source package not final success: $($state.conclusion)"}
+              $ok=$true;break
+            }
+            Start-Sleep -Seconds 30
+          }
+          if(!$ok){throw 'source package not final within wait window'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: TechCraft-Geral-79
+          path: ${{ runner.temp }}/g79-exact-download
+          run-id: 52167288424
+          github-token: ${{ github.token }}
+      - name: Verify exact downloaded archive and create two fresh disposable copies
+        id: fixture
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP 'g79-exact-download/TechCraft-Geral-79.zip'
+          if(!(Test-Path -LiteralPath $zip)){throw 'Exact inner ZIP missing'}
+          $out=Join-Path $env:RUNNER_TEMP 'g79-menu-exact-extracted'
+          Expand-Archive -LiteralPath $zip -DestinationPath $out
+          $manifestFiles=@(Get-ChildItem -LiteralPath $out -Recurse -Filter versao-geral79.json -File)
+          if($manifestFiles.Count -ne 1){throw 'Exact archive manifest missing or duplicate'}
+          $stage=$manifestFiles[0].Directory.FullName
+          $m=Get-Content -LiteralPath $manifestFiles[0].FullName -Raw|ConvertFrom-Json
+          $hash=(Get-FileHash -LiteralPath (Join-Path $stage 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($m.fonte -ne '5a32dd7e31d03df0845a0882abbb6f7a6d455010' -or $m.sha256 -ne $hash -or $m.mundos -ne 10 -or $m.executaveis -ne 1 -or $m.atualizador -ne 'off'){throw 'Exact package manifest/executable mismatch'}
+          $dirs=@(Get-ChildItem -LiteralPath (Join-Path $stage 'mundos') -Directory)
+          if($dirs.Count -ne 10 -or @(Get-ChildItem -LiteralPath $stage -Recurse -Filter mundo.dvxl -File).Count -ne 10 -or @(Get-ChildItem -LiteralPath $stage -Recurse -Filter *.exe -File).Count -ne 1){throw 'Exact package world/executable count'}
+          if(@(Get-ChildItem -LiteralPath $stage -Recurse -File|Where-Object Name -match '^qa-.*-proof\.txt$|^jogo\.log$').Count){throw 'Proof files or logs leaked into artifact'}
+          foreach($d in $dirs){Write-Output "G79_EXACT_DISK_WORLD $($d.Name)"}
+          $zipHash=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+          Write-Output "G79_MENU_EXACT_DOWNLOAD_OK artifact_run=52167288424 source=$($m.fonte) zip_sha=$zipHash exe_sha=$hash worlds=10"
+          $ui=Join-Path $env:RUNNER_TEMP 'Geral 79 verificação UI'
+          $model=Join-Path $env:RUNNER_TEMP 'Geral 79 verificação modelo'
+          Copy-Item -LiteralPath $stage -Destination $ui -Recurse
+          Copy-Item -LiteralPath $stage -Destination $model -Recurse
+          "ui=$ui" >> $env:GITHUB_OUTPUT
+          "model=$model" >> $env:GITHUB_OUTPUT
+      - name: Actual downloadable Windows release, normal launcher and input
+        env:
+          FIXTURE: ${{ steps.fixture.outputs.ui }}
+        run: |
+          $evidence=Join-Path $env:RUNNER_TEMP 'g79-menu-evidence'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File qa-trabalho/integracao/g79_menu_ui_audit.ps1 -Root $env:FIXTURE -Evidence $evidence
+          if($LASTEXITCODE){throw 'UI audit setup/save-integrity failure'}
+      - name: Actual extracted package model via normal title, wheel, row and loading handlers
+        env:
+          FIXTURE: ${{ steps.fixture.outputs.model }}
+          WITNESS: ${{ steps.witness.outputs.exe }}
+        run: |
+          $root=$env:FIXTURE
+          Copy-Item -LiteralPath $env:WITNESS -Destination (Join-Path $root 'MenuAuditRunner.exe')
+          Get-ChildItem Env:|Where-Object Name -like 'TECHCRAFT_*'|ForEach-Object{Remove-Item "Env:$($_.Name)"}
+          $env:TECHCRAFT_UPDATE_URL='off';$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $env:G79_MENU_AUDIT_FIXTURE='1'
+          $evidence=Join-Path $env:RUNNER_TEMP 'g79-menu-evidence'
+          New-Item -ItemType Directory $evidence -Force|Out-Null
+          Push-Location $root
+          try{
+            & .\MenuAuditRunner.exe --exact render::shell_ui::general79_exact_package_visible_worlds_and_normal_row_open --nocapture --test-threads=1 | Tee-Object -FilePath (Join-Path $evidence 'exact-model.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $evidence 'exact-model.log') -Pattern 'G79_MENU_EXACT_NORMAL_ROW_OPEN_OK' -Quiet)){throw 'Normal extracted package row open failed'}
+          }finally{Pop-Location}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: G79-menu-audit-evidence
+          path: ${{ runner.temp }}/g79-menu-evidence
+          if-no-files-found: warn
+          retention-days: 14
