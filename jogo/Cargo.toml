@@ -100,6 +100,7 @@ path = "examples/qa_shelf_multi_app_stage.rs"
 required-features = ["qa-chiseled-bookshelf-multi-app"]
 
 [features]
+qa-parttex-cache-candidate = ["qa-parttex-metadata-baseline"]
 qa-parttex-metadata-baseline = ["qa-mob-face-copy-probe"]
 qa-mob-face-copy-probe = ["render","visual-creeper-astra","visual-aranha-astra","visual-golem-astra","visual-cavalo-astra"]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,

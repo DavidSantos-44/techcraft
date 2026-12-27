@@ -17688,7 +17688,10 @@ impl App {
         for part in partes {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
+            #[cfg(not(feature="qa-parttex-cache-candidate"))]
             let faces=crate::mob_model::part_faces(&part);
+            #[cfg(feature="qa-parttex-cache-candidate")]
+            let faces=if self.mob_face_probe.candidate.get(){self.mob_face_probe.cached_faces(&part)}else{crate::mob_model::part_faces(&part)};
             #[cfg(feature="qa-parttex-metadata-baseline")]
             self.mob_face_probe.trace_part(part.tex,&faces);
             for face in faces {

@@ -9,6 +9,10 @@ pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>}
 #[derive(Default)]
 pub(super) struct Metrics{
     pub active:std::cell::Cell<bool>,pub fixed_time:std::cell::Cell<Option<f32>>,
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    pub candidate:std::cell::Cell<bool>,
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    cache:std::cell::RefCell<Option<parttex_replay_impl::Cache>>,
     us:std::cell::Cell<f64>,calls:std::cell::Cell<usize>,vertices:std::cell::Cell<usize>,
     #[cfg(feature="qa-parttex-metadata-baseline")]
     trace_active:std::cell::Cell<bool>,
@@ -18,6 +22,27 @@ pub(super) struct Metrics{
 impl Metrics{
     pub(super) fn record(&self,us:f64,vertices:usize){self.us.set(self.us.get()+us);self.calls.set(self.calls.get()+1);self.vertices.set(self.vertices.get()+vertices);}
     fn reset(&self,time:f32){self.active.set(true);self.fixed_time.set(Some(time));self.us.set(0.);self.calls.set(0);self.vertices.set(0);}
+
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    pub(super) fn cached_faces(&self,part:&crate::mob_model::MobPart)->[crate::mob_model::MobFace;6]{
+        // Non-cacheable trivial variants and nonfinite parameters keep
+        // the exact original code and do not allocate a table.
+        let Some(key)=parttex_replay_impl::key(part.tex)else{return crate::mob_model::part_faces(part);};
+        let mut cache=self.cache.borrow_mut();
+        let cache=cache.get_or_insert_with(parttex_replay_impl::Cache::new);
+        cache.visit_key(key,part.tex,|meta|crate::mob_model::part_faces_with_metadata(part,meta))
+    }
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    fn clear_cache(&self){*self.cache.borrow_mut()=None;}
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    fn cache_stats(&self)->(usize,usize,usize,usize,usize){
+        self.cache.borrow().as_ref().map_or((0,0,0,0,0),parttex_replay_impl::Cache::stats)
+    }
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    fn churn_cache(&self){
+        let mut cache=self.cache.borrow_mut();
+        cache.get_or_insert_with(parttex_replay_impl::Cache::new).churn_actual();
+    }
     #[cfg(feature="qa-parttex-metadata-baseline")]
     pub(super) fn trace_part(&self,tex:crate::mob_model::PartTex,faces:&[crate::mob_model::MobFace;6]){
         if !self.trace_active.get(){return;}
@@ -172,6 +197,12 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool)->DrawStats{
 }
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
 pub(super) fn run(app:&mut App)->Result<(),String>{
+    #[cfg(feature="qa-parttex-cache-candidate")]
+    {return run_cache_candidate(app);}
+    #[cfg(not(feature="qa-parttex-cache-candidate"))]
+    {run_baseline(app)}
+}
+fn run_baseline(app:&mut App)->Result<(),String>{
     let ps=setup(app)?;
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
     crate::diag::info(&format!("MOB_FACE_BASELINE_SCENE actual_app=1 chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
@@ -244,8 +275,8 @@ mod parttex_replay_impl{
     use crate::mob_model::{PartTex,EntitySheet,PartTexMeta,qa_parttex_metadata,qa_parttex_meta_bits_equal};
     const CAPACITY:usize=512;
     #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
-    enum Key{Sheet(EntitySheet,[u32;2],[u32;3],bool),Flat(EntitySheet,[u32;4],bool)}
-    fn key(tex:PartTex)->Option<Key>{match tex{
+    pub(super) enum Key{Sheet(EntitySheet,[u32;2],[u32;3],bool),Flat(EntitySheet,[u32;4],bool)}
+    pub(super) fn key(tex:PartTex)->Option<Key>{match tex{
         PartTex::Sheet{sheet,uv,size,mirror} if uv.into_iter().chain(size).all(f32::is_finite)=>Some(Key::Sheet(sheet,uv.map(f32::to_bits),size.map(f32::to_bits),mirror)),
         PartTex::Flat{sheet,rect,mirror} if rect.into_iter().all(f32::is_finite)=>Some(Key::Flat(sheet,rect.map(f32::to_bits),mirror)),
         // Tile and CrossPlant are already trivial. Unknown/non-finite
@@ -262,21 +293,34 @@ mod parttex_replay_impl{
     }
     #[derive(Clone,Copy)]
     struct Entry{key:Key,meta:[PartTexMeta;6]}
-    struct Cache{slot:Vec<Option<Entry>>,hits:usize,misses:usize,direct:usize,collisions:usize}
+    pub(super) struct Cache{slot:Vec<Option<Entry>>,hits:usize,misses:usize,direct:usize,collisions:usize}
     impl Cache{
-        fn new()->Self{Self{slot:vec![None;CAPACITY],hits:0,misses:0,direct:0,collisions:0}}
+        pub(super) fn new()->Self{Self{slot:vec![None;CAPACITY],hits:0,misses:0,direct:0,collisions:0}}
         fn clear(&mut self){self.slot.fill(None);self.hits=0;self.misses=0;self.direct=0;self.collisions=0;}
         // A direct-mapped table, exact full key comparison. Collision
         // evicts only the metadata entry; it can never return wrong UV.
         // Borrow metadata directly as eventual face construction would.
         fn visit<R>(&mut self,tex:PartTex,consume:impl FnOnce(&[PartTexMeta;6])->R)->R{
             let Some(k)=key(tex)else{self.direct+=1;return consume(&qa_parttex_metadata(tex));};
+            self.visit_key(k,tex,consume)
+        }
+        pub(super) fn visit_key<R>(&mut self,k:Key,tex:PartTex,consume:impl FnOnce(&[PartTexMeta;6])->R)->R{
             let idx=bucket(k);
             let entry=&mut self.slot[idx];
             if entry.as_ref().is_some_and(|e|e.key==k){self.hits+=1;}
             else{self.misses+=1;self.collisions+=usize::from(entry.is_some());*entry=Some(Entry{key:k,meta:qa_parttex_metadata(tex)});}
             consume(&entry.as_ref().unwrap().meta)
         }
+        #[cfg(feature="qa-parttex-cache-candidate")]
+        pub(super) fn stats(&self)->(usize,usize,usize,usize,usize){
+            (self.slot.len(),self.slot.iter().filter(|x|x.is_some()).count(),self.hits,self.misses,self.collisions)
+        }
+        #[cfg(feature="qa-parttex-cache-candidate")]
+        pub(super) fn churn_actual(&mut self){
+            let varied:Vec<_>=(0..2048).map(|n|PartTex::Sheet{sheet:EntitySheet::Chest,uv:[n as f32*0.015625,7.],size:[5.,9.,11.],mirror:n%2!=0}).collect();
+            verify(self,&varied);assert!(self.collisions>0);
+        }
+
     }
     fn equal(a:&[PartTexMeta;6],b:&[PartTexMeta;6])->bool{a.iter().zip(b).all(|(a,b)|qa_parttex_meta_bits_equal(a,b))}
     fn verify(cache:&mut Cache,trace:&[PartTex]){
@@ -345,3 +389,108 @@ mod parttex_replay_impl{
 fn parttex_replay(label:&str,trace:&[crate::mob_model::PartTex],generic:f64)->bool{parttex_replay_impl::replay(label,trace,generic)}
 #[cfg(feature="qa-parttex-metadata-baseline")]
 fn parttex_churn(traces:&[Vec<crate::mob_model::PartTex>]){parttex_replay_impl::churn(traces)}
+#[cfg(feature="qa-parttex-cache-candidate")]
+fn prove_scene(app:&mut App,time:f32)->(DrawStats,usize,usize,usize){
+    // Advance all existing renderer-local tracks once at this fixed
+    // game pose/time, then compare two complete actual scene builds.
+    app.mob_face_probe.candidate.set(false);
+    let warm=scene(app,time);app.recycle_entity_frame(warm.vertices);
+    let a=scene(app,time);
+    let old=draw(app,&a,true,true);
+    let pixels=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+    app.mob_face_probe.candidate.set(true);
+    let b=scene(app,time);
+    let new=draw(app,&b,true,true);
+    assert_eq!(stat_key(old),stat_key(new));
+    assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a.vertices),bytemuck::cast_slice::<GpuVertex,u8>(&b.vertices),"complete ordinary vertices differed");
+    assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a.vm),bytemuck::cast_slice::<GpuVertex,u8>(&b.vm));
+    assert_eq!(pixels,app.gfx.as_ref().unwrap().mob_face_capture.pixels,"actual surface differs");
+    assert_eq!((a.generic_calls,a.generic_vertices),(b.generic_calls,b.generic_vertices));
+    assert!(old.quads_drawn>0&&old.shadow_quads>0&&old.hud_vertices>0&&!a.vm.is_empty());
+    let result=(old,a.vertices.len(),a.generic_calls,a.generic_vertices);
+    app.recycle_entity_frame(b.vertices);
+    result
+}
+#[cfg(feature="qa-parttex-cache-candidate")]
+fn run_cache_candidate(app:&mut App)->Result<(),String>{
+    let ps=setup(app)?;
+    let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
+    crate::diag::info(&format!("PARTTEX_CACHE_ACTUAL_SCENE chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
+    let gain=|a:f64,b:f64|100.*(a-b)/a.max(1e-6);
+    let no_regression=|pair:(f64,f64)|pair.0>=-5.&&pair.1>=-5.;
+    let mut dense_gate=true;let mut guard=true;
+    for (label,n) in [("empty",0usize),("sparse",1),("mixed",10),("overflow",40)]{
+        stage(app,n);
+        app.mob_face_probe.clear_cache();assert_eq!(app.mob_face_probe.cache_stats(),(0,0,0,0,0));
+        let (old,source_vertices,generic_calls,generic_vertices)=prove_scene(app,0.3);
+        let cold=app.mob_face_probe.cache_stats();
+        if n==0{assert_eq!(cold,(0,0,0,0,0));}else{assert_eq!(cold.0,512);assert!(cold.1>0&&cold.1<=512);}
+        if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
+        if n!=0{assert!(generic_calls>=n*10&&generic_vertices>0);}
+        let mut a:[Vec<f64>;5]=std::array::from_fn(|_|Vec::new());
+        let mut b:[Vec<f64>;5]=std::array::from_fn(|_|Vec::new());
+        for sample in 0..70{
+            for candidate in if sample%2==0{[false,true]}else{[true,false]}{
+                app.mob_face_probe.candidate.set(candidate);
+                let start=Instant::now();let f=scene(app,0.3);let scene_end=Instant::now();
+                let st=draw(app,&f,false,sample%4==0);let submitted=Instant::now();
+                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let done=Instant::now();
+                assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
+                assert_eq!(f.generic_calls,generic_calls);assert_eq!(f.vertices.len(),source_vertices);
+                if sample>=10{
+                    let into=if candidate{&mut b}else{&mut a};
+                    for(v,x)in into.iter_mut().zip([f.generic_us,f.entity_us,(scene_end-start).as_secs_f64()*1e6,(submitted-start).as_secs_f64()*1e6,(done-start).as_secs_f64()*1e6]){v.push(x);}
+                }
+                app.recycle_entity_frame(f.vertices);
+            }
+        }
+        let mut gs=[(0.,0.);5];
+        for(i,name)in ["generic","entity","scene","scene_plus_draw_cpu","render_frame_complete"].into_iter().enumerate(){
+            let (a50,a95)=pct(&mut a[i]);let (b50,b95)=pct(&mut b[i]);
+            gs[i]=(gain(a50,b50),gain(a95,b95));
+            crate::diag::info(&format!("PARTTEX_CACHE_AB scenario={label} metric={name} old_p50_us={a50:.3} new_p50_us={b50:.3} old_p95_us={a95:.3} new_p95_us={b95:.3} gain50={:.3} gain95={:.3}",gs[i].0,gs[i].1));
+        }
+        if n>=10{dense_gate&=gs[0].0>=15.&&gs[0].1>=15.&&gs[1].0>=15.&&gs[1].1>=15.;}
+        else{
+            if n!=0{guard&=no_regression(gs[0]);}
+            guard&=no_regression(gs[1])&&no_regression(gs[2]);
+        }
+        guard&=no_regression(gs[3])&&no_regression(gs[4]);
+        let stats=app.mob_face_probe.cache_stats();
+        if n==0{assert_eq!(stats,(0,0,0,0,0));}else{assert_eq!(stats.0,512);assert!(stats.1>0&&stats.1<=512&&stats.2>0);}
+        crate::diag::info(&format!("PARTTEX_CACHE_EXACT scenario={label} rgba_bytes={} source_vertices={source_vertices} generic_calls={generic_calls} generic_vertices={generic_vertices} world_quads={} shadow_quads={} hud={} cache_slots={} occupied={} hits={} misses={} collisions={}",w*h*4,old.quads_drawn,old.shadow_quads,old.hud_vertices,stats.0,stats.1,stats.2,stats.3,stats.4));
+    }
+    stage(app,10);
+    app.mob_face_probe.churn_cache();
+    let pre=app.mob_face_probe.cache_stats();assert_eq!(pre.0,512);assert!(pre.4>0);
+    crate::diag::info(&format!("PARTTEX_CACHE_ACTUAL_CHURN capacity={} occupied={} collisions={}",pre.0,pre.1,pre.4));
+    for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
+        app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
+        let (_,vertices,calls,_) = prove_scene(app,0.3+i as f32*0.1);
+        crate::diag::info(&format!("PARTTEX_CACHE_REENTRY frame={i} vertices={vertices} calls={calls} exact_rgba=1"));
+    }
+    crate::diag::info(&format!("PARTTEX_CACHE_COMPLETE exact_rgba=1 exact_vertices=1 dense_gate={dense_gate} sparse_guard={guard} default_unchanged=1"));
+    Ok(())
+}
+#[cfg(all(test,feature="qa-parttex-cache-candidate"))]
+#[test]
+fn exact_ordinary_cached_metadata_vertices_all_selected_poses(){
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(73);
+    app.mob_face_probe.reset(0.3);
+    let kinds=[MobKind::Cow,MobKind::Sheep,MobKind::Pig,MobKind::Chicken,MobKind::Zombie,MobKind::Skeleton,
+        MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::Squid,MobKind::GlowSquid,MobKind::Fox,MobKind::Husk,
+        MobKind::Drowned,MobKind::PigZombie,MobKind::Rabbit,MobKind::Ghast,MobKind::Slime,MobKind::MagmaCube];
+    let mut vertices=0;
+    for kind in kinds{for step in 0..12{
+        let mut m=Mob::new(kind,Vec3::new(8.5,141.,8.5),1001+2*step as u64);
+        m.age=0.1*step as f32;m.walk_phase=step as f32*0.5;m.yaw=step as f32*0.43;m.vel.x=if step%2==0{1.5}else{0.};m.hurt_timer=if step%3==0{0.12}else{0.};m.attack_cooldown=0.7;
+        app.mob_face_probe.candidate.set(false);let mut a=Vec::new();app.mob_vertices(&mut a,&m);
+        app.mob_face_probe.candidate.set(true);let mut b=Vec::new();app.mob_vertices(&mut b,&m);
+        assert_eq!(bytemuck::cast_slice::<GpuVertex,u8>(&a),bytemuck::cast_slice::<GpuVertex,u8>(&b),"kind {kind:?} pose {step}");
+        vertices+=a.len();
+    }}
+    assert!(vertices>50_000);
+    let cache=app.mob_face_probe.cache_stats();assert_eq!(cache.0,512);assert!(cache.1>0&&cache.1<=512&&cache.2>0);
+    println!("PARTTEX_CACHE_UNIT_EXACT poses=216 vertices={vertices}");
+}

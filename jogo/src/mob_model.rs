@@ -687,6 +687,72 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
     }
 }
 
+#[cfg(feature="qa-parttex-cache-candidate")]
+pub(crate) fn part_faces_with_metadata(part: &MobPart, metadata:&[PartTexMeta;6]) -> [MobFace; 6] {
+    let c = part.corners();
+    if let PartTex::CrossPlant{tile}=part.tex{
+        // Mesma textura e dois planos cruzados do meshing de plantas,
+        // aqui acompanhando pose/rotação da entidade.
+        let faces=[[0,2,7,5],[5,7,2,0],[4,6,3,1],[1,3,6,4],[0;4],[0;4]];
+        let uvs=[[0.,1.],[0.,0.],[1.,0.],[1.,1.]];
+        return std::array::from_fn(|i|{
+            let corners=faces[i].map(|idx|c[idx]);
+            let normal=if i<4{(corners[1]-corners[0]).cross(corners[2]-corners[0]).normalized()}else{Vec3::new(0.,1.,0.)};
+            MobFace{normal,corners,tile,uvs,shade:if i<2{1.}else{0.86}}
+        });
+    }
+    // Ordem: topo, fundo, frente (-Z), trás (+Z), oeste (-X), leste (+X).
+    // Winding CCW visto de fora em TODAS as faces (pipeline do mundo
+    // é FrontFace::Ccw + cull de costas): a normal geométrica dos
+    // cantos tem que alinhar com a normal declarada. O fundo era
+    // [4, 5, 1, 0] (cross +Y, invertido) e sumia na GPU — no corpo
+    // deitado do quadrúpede (pitch 90°) ele vira a frente do corpo,
+    // por isso porco/ovelha/coelho tinham face invisível na foto do
+    // David (2026-12-12). Travado por teste de winding em
+    // tests/modelos_mobs.rs e tests/telas_chefes.rs.
+    let defs: [(Vec3, [usize; 4], f32); 6] = [
+        // Contraste direcional estilo vanilla (topo cheio, laterais
+        // ~0,62-0,68): o sombreamento anterior (0,74-0,88) lavava
+        // as faces e achatava o volume — golem pálido na foto do
+        // David (2026-12-12). Frente/trás 0,80, oeste 0,68, leste
+        // 0,62, fundo 0,50.
+        (Vec3::new(0.0, 1.0, 0.0), [2, 6, 7, 3], 1.0),
+        (Vec3::new(0.0, -1.0, 0.0), [0, 1, 5, 4], 0.50),
+        (Vec3::new(0.0, 0.0, -1.0), [0, 2, 3, 1], 0.80),
+        (Vec3::new(0.0, 0.0, 1.0), [5, 7, 6, 4], 0.80),
+        (Vec3::new(-1.0, 0.0, 0.0), [4, 6, 2, 0], 0.68),
+        (Vec3::new(1.0, 0.0, 0.0), [1, 3, 7, 5], 0.62),
+    ];
+    let make_face = |face_idx:usize, (normal,idx,shade):(Vec3,[usize;4],f32)| {
+        // UV base por canto; o fundo tem eixo trocado no desdobramento.
+        // Cantos do fundo [4, 5, 1, 0] com o mesmo UV por canto de
+        // antes da correção de winding (só a ordem mudou).
+        // The exact raw metadata was computed from the complete immutable
+        // PartTex key. Keep the original corner/normal rotation and order.
+        let PartTexMeta{tile,uvs,shade:cached_shade}=metadata[face_idx];
+        let _=shade;
+        let corners = if matches!(part.tex, PartTex::Flat { .. }) && face_idx > 1 {
+            [c[0]; 4]
+        } else {
+            [c[idx[0]], c[idx[1]], c[idx[2]], c[idx[3]]]
+        };
+        MobFace {
+            normal: rotate(normal, part.pitch, part.yaw, part.roll),
+            corners,
+            tile,
+            uvs,
+            shade:cached_shade,
+        }
+    };
+    if part_faces_direct_array() {
+        std::array::from_fn(|i|make_face(i,defs[i]))
+    } else {
+        let mut faces=Vec::with_capacity(6);
+        for (i,def) in defs.into_iter().enumerate(){faces.push(make_face(i,def));}
+        faces.try_into().unwrap_or_else(|_|unreachable!())
+    }
+}
+
 pub fn model_bounds(parts: &[MobPart]) -> (Vec3, Vec3) {
     let mut min = Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
     let mut max = Vec3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
@@ -3754,4 +3820,45 @@ pub(crate) fn qa_parttex_metadata(tex:PartTex)->[PartTexMeta;6]{
 pub(crate) fn qa_parttex_meta_bits_equal(a:&PartTexMeta,b:&PartTexMeta)->bool{
     a.tile==b.tile&&a.shade.to_bits()==b.shade.to_bits()&&
         a.uvs.map(|x|x.map(f32::to_bits))==b.uvs.map(|x|x.map(f32::to_bits))
+}
+
+#[cfg(all(test,feature="qa-parttex-cache-candidate"))]
+mod parttex_cached_face_exact_tests{
+    use super::*;
+    fn bits(v:Vec3)->[u32;3]{[v.x.to_bits(),v.y.to_bits(),v.z.to_bits()]}
+    #[test]
+    fn parttex_meta_face_exact_all_variants(){
+        let texs=[PartTex::Tile{side:7,front:19},PartTex::CrossPlant{tile:31},
+            PartTex::Sheet{sheet:EntitySheet::Chest,uv:[3.,7.],size:[5.,9.,11.],mirror:false},
+            PartTex::Sheet{sheet:EntitySheet::Chest,uv:[3.,7.],size:[5.,9.,11.],mirror:true},
+            PartTex::Sheet{sheet:EntitySheet::Pufferfish,uv:[3.,7.],size:[5.,9.,0.],mirror:false},
+            PartTex::Sheet{sheet:EntitySheet::TropicalA,uv:[3.,7.],size:[0.,9.,11.],mirror:false},
+            PartTex::Sheet{sheet:EntitySheet::TropicalB,uv:[3.,7.],size:[5.,9.,0.],mirror:true},
+            PartTex::Flat{sheet:EntitySheet::Chest,rect:[1.,2.,9.,11.],mirror:false},
+            PartTex::Flat{sheet:EntitySheet::Chest,rect:[1.,2.,9.,11.],mirror:true}];
+        let angles=[-0.,0.,0.00001,-0.00001,0.31,-0.97,1.57,-std::f32::consts::PI,std::f32::consts::TAU,1000.];
+        let mut count=0;
+        for direct in [false,true]{
+            #[cfg(feature="qa-entity-face-array")]
+            let prior=qa_face_array_replace(direct);
+            for tex in texs{for (i,&a) in angles.iter().enumerate(){for (j,&b) in angles.iter().enumerate(){
+                let mut p=MobPart::new(Vec3::new(-0.48,-0.29,0.11),Vec3::new(0.7,0.95,0.83),7,19);
+                p.tex=tex;p.pitch=a;p.yaw=b;p.roll=angles[(i+j)%angles.len()];
+                p.pivot=Vec3::new(0.12,-0.,-0.04);
+                let meta=qa_parttex_metadata(tex);
+                let old=part_faces(&p);let new=part_faces_with_metadata(&p,&meta);
+                for (a,b) in old.into_iter().zip(new){
+                    assert_eq!(bits(a.normal),bits(b.normal));
+                    assert_eq!(a.corners.map(bits),b.corners.map(bits));
+                    assert_eq!(a.tile,b.tile);assert_eq!(a.shade.to_bits(),b.shade.to_bits());
+                    assert_eq!(a.uvs.map(|x|x.map(f32::to_bits)),b.uvs.map(|x|x.map(f32::to_bits)));
+                    count+=1;
+                }
+            }}}
+            #[cfg(feature="qa-entity-face-array")]
+            qa_face_array_replace(prior);
+        }
+        assert_eq!(count,10_800);
+        println!("PARTTEX_CACHE_EXACT_FACES faces={count} direct_and_legacy=1");
+    }
 }
