@@ -245,6 +245,8 @@ mod entity_atlas;
 mod armadillo_ui;
 #[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
 pub use armadillo_ui::armadillo_ordinary_interaction_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
+pub use armadillo_ui::armadillo_ordinary_shell_melee_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -4869,6 +4871,18 @@ impl App {
                 + self.survival.effects.attack_bonus())
                 .max(0.0)
         };
+        // G63 exact rolled-shell raw scalar on standard ordinary Survival melee.
+        // The existing mace branch computes separate damage; Creative's
+        // synthetic 100 HP and all other sources keep their old route.
+        #[cfg(all(feature="qa-armadillo-ordinary-shell-melee",feature="qa-camaras"))]
+        let standard_arm_melee=!self.held_stack().is_some_and(|s|s.item==crate::camara_desafio::MACA);
+        #[cfg(all(feature="qa-armadillo-ordinary-shell-melee",not(feature="qa-camaras")))]
+        let standard_arm_melee=true;
+        #[cfg(feature="qa-armadillo-ordinary-shell-melee")]
+        let damage=if standard_arm_melee&&self.survival.mode==GameMode::Survival
+            &&self.mobs[index].armadillo_rolled()&&self.ordinary_armadillo_world()&&self.ordinary_armadillo_active(index){
+            crate::armadillo::ordinary_shell_raw_melee(&self.mobs[index],damage)
+        }else{damage};
         // Only the signed wolf room and ordinary Survival melee admit
         // the verified non-bypassing body-armor branch. Other sources
         // (including Creative's synthetic 100 HP) remain unchanged.

@@ -100,3 +100,23 @@ pub(crate) fn brush_ordinary_atomic(mob:&Mob,state:&mut SurvivalState,registry:&
     crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
     drops.push(drop);Some(())
 }
+
+// G63 source-verified raw scalar for an already rolled body.
+// Ordinary App explicitly admits only standard Survival melee here;
+// no change to threat timing, projectiles, mace or other damage routes.
+#[cfg(feature="qa-armadillo-ordinary-shell-melee")]
+pub(crate) fn ordinary_shell_raw_melee(mob:&Mob,raw:f32)->f32{
+    if mob.kind==MobKind::Armadillo&&mob.armadillo_rolled(){((raw-1.)/2.).max(0.)}else{raw}
+}
+
+#[cfg(all(test,feature="qa-armadillo-ordinary-shell-melee"))]
+#[test]
+fn ordinary_armadillo_shell_raw_melee_exact(){
+    let mut m=Mob::new(MobKind::Armadillo,Vec3::new(1.,150.,1.),901);
+    assert_eq!(ordinary_shell_raw_melee(&m,5.),5.);
+    m.armadillo_threat_tick(true,true,0.05);assert!(m.armadillo_rolled());
+    for (raw,want) in [(0.,0.),(0.5,0.),(1.,0.),(1.5,0.25),(2.,0.5),(5.,2.),(10.,4.5)]{
+        assert_eq!(ordinary_shell_raw_melee(&m,raw),want);
+    }
+    println!("ARMADILLO_ORDINARY_SHELL_RAW_OK subtract_1_divide_2=1 clamp=1 unrolled=1");
+}

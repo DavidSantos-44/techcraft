@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-shell-melee-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_shell_melee_process_proof(){eprintln!("ARMADILLO_ORDINARY_SHELL_MELEE_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
     if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-interaction-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_ordinary_interaction_process_proof(){eprintln!("ARMADILLO_ORDINARY_INTERACTION_REFUSED {e}");std::process::exit(1);}return;

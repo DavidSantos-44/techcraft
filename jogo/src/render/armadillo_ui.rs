@@ -3,7 +3,7 @@ impl App{
     // No signed-room selector, no filesystem work on the frame loop.
     // Ordinary root/path is checked only on an actual targeted click.
     #[cfg(feature="qa-armadillo-ordinary-interactions")]
-    fn ordinary_armadillo_world(&self)->bool{
+    pub(super) fn ordinary_armadillo_world(&self)->bool{
         self.eco.is_none()&&self.world.dimension==Dimension::Overworld
             &&self.current_world.as_ref().is_some_and(|entry|java_end_runtime::ordinary_path(&entry.save_path)
                 &&["armadillo-scute-cena.cfg","armadillo-growth-cena.cfg","geral58-cena.cfg","geral59-cena.cfg",
@@ -11,7 +11,7 @@ impl App{
                         matches!(entry.dir.join(n).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)))
     }
     #[cfg(feature="qa-armadillo-ordinary-interactions")]
-    fn ordinary_armadillo_active(&self,index:usize)->bool{
+    pub(super) fn ordinary_armadillo_active(&self,index:usize)->bool{
         let m=&self.mobs[index];let p=m.pos.block_pos();
         m.kind==MobKind::Armadillo&&m.eco_id.is_none()&&m.id!=0&&m.health.is_finite()&&m.health>0.
             &&self.world.is_resident(p)&&self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
@@ -315,4 +315,104 @@ fn armadillo_ordinary_previous_reader_keeps_ard2_witness(){
     assert_eq!(inv.slots[0].unwrap().item,ITEM_BRUSH);assert_eq!(inv.slots[0].unwrap().durability,Some(32));
     assert_eq!(inv.slots[1].unwrap().item,ITEM_SPIDER_EYE);assert_eq!(inv.slots[1].unwrap().count,2);
     println!("ARMADILLO_ORDINARY_G57_READER_COMPAT_OK existing_ARD2=1 ground_count=2 durability=32 juvenile_ticks=19440 no_new_version=1");
+}
+
+#[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
+pub fn armadillo_ordinary_shell_melee_process_proof()->Result<(),String>{
+    use crate::item::ITEM_STONE_SWORD;
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    let marker=root.join("qa-armadillo-shell-melee-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT ARMADILLO ORDINARY SHELL MELEE DISPOSABLE 1\n"){return Err("disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("empty disposable worlds required".into());}
+    let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arm-shell-melee-proof-audio.cfg"))));
+    let mut a=build();
+    if !a.create_world_with_proof(&worlds,"Ordinary armadillo shell melee",207,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("world absent")?;
+    let cp=ChunkPos::new(0,0);a.world.generate_area(cp,2);
+    for x in 0..16{for z in 0..16{for y in 245..256{
+        a.world.set_block_quiet(IVec3::new(x,y,z),if y==249{crate::block::GRASS}else{crate::block::AIR});
+    }}}
+    a.world.relight_area(cp);
+    let p=Vec3::new(5.5,250.,5.5);let q=Vec3::new(14.5,250.,5.5);
+    let aim=|a:&mut App,pos:Vec3|{
+        a.player=Player::new(pos+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+        let d=pos+Vec3::new(0.,0.35,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    let setup=|a:&mut App|{
+        a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,2);
+    };
+    aim(&mut a,p);setup(&mut a);
+    a.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Armadillo,q,903)];
+    a.drops.clear();a.orbs.clear();
+    a.survival.mode=GameMode::Survival;
+    let index=|a:&App,id:u64|a.mobs.iter().position(|m|m.id==id).unwrap();
+    assert!(a.ordinary_armadillo_world()&&a.ordinary_armadillo_active(index(&a,901)));
+    // Existing threat simulation produces the rolled state. No source
+    // timings/tag or signed selection are changed in this proof.
+    a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);
+    assert!(a.mobs[index(&a,901)].armadillo_rolled());assert!(!a.mobs[index(&a,903)].armadillo_rolled());
+    a.player.sprinting=false;
+    let hp=a.mobs[index(&a,901)].health;
+    a.survival.inventory.selected=8;a.survival.inventory.slots[8]=None;
+    assert_eq!(crate::item::attack_damage(a.held_stack(),&a.items),1.);
+    assert!(a.attack_tick());assert_eq!(a.mobs[index(&a,901)].health,hp);
+    assert!(a.drops.is_empty()&&a.mobs.len()==2);
+    let sword=ItemStack::new(&a.items,ITEM_STONE_SWORD,1);
+    let dur=sword.durability.unwrap();a.survival.inventory.slots[0]=Some(sword);a.survival.inventory.selected=0;
+    a.attack_cooldown=0.;assert_eq!(crate::item::attack_damage(a.held_stack(),&a.items),5.);
+    assert!(a.attack_tick());assert_eq!(a.mobs[index(&a,901)].health,hp-2.);
+    assert_eq!(a.held_stack().unwrap().durability,Some(dur-1));
+    let control_hp=a.mobs[index(&a,903)].health;
+    aim(&mut a,q);a.attack_cooldown=0.;a.survival.inventory.selected=8;
+    assert!(a.attack_tick());assert_eq!(a.mobs[index(&a,903)].health,control_hp-1.);
+    assert!(a.drops.is_empty()&&a.mobs.len()==2);
+    a.survival.inventory.selected=0;
+    assert!(a.save_game(),"{}",a.error_message);
+    let g=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    let rolled=g.world.armadillo_records().iter().find(|r|r.id==901).unwrap();
+    assert_eq!(rolled.health,hp-2.);assert!(rolled.roll_left>0.);
+    let unrolled=g.world.armadillo_records().iter().find(|r|r.id==903).unwrap();
+    assert_eq!(unrolled.health,control_hp-1.);assert_eq!(unrolled.roll_left,0.);
+    assert_eq!(g.player.as_ref().unwrap().survival.inventory.slots[0].unwrap().durability,Some(dur-1));
+    assert!(g.world.drop_records().is_empty());assert_ne!(g.versao,u32::from_le_bytes(*b"ASC1"));
+    if let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_SHELL_MELEE_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(g);drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
+    assert!(a.ordinary_armadillo_world());assert!(a.mobs[index(&a,901)].armadillo_rolled());
+    let pos=a.mobs[index(&a,901)].pos;aim(&mut a,pos);
+    a.survival.inventory.selected=0;a.attack_cooldown=0.;
+    assert!(a.attack_tick());assert_eq!(a.mobs[index(&a,901)].health,hp-4.);
+    assert_eq!(a.held_stack().unwrap().durability,Some(dur-2));
+    // No marker can broaden this ordinary behavior onto a signed scene.
+    let foreign=entry.dir.join("armadillo-growth-cena.cfg");
+    std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+    assert!(!a.ordinary_armadillo_world());a.survival.inventory.selected=8;a.attack_cooldown=0.;
+    assert!(a.attack_tick());assert_eq!(a.mobs[index(&a,901)].health,hp-5.);
+    std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    assert!(a.ordinary_armadillo_world());assert!(a.drops.is_empty()&&a.mobs.len()==2);
+    // Creative's existing synthetic 100-HP attack is not modified.
+    a.survival.mode=GameMode::Creative;a.attack_cooldown=0.;
+    assert!(a.attack_tick());assert!(!a.mobs.iter().any(|m|m.id==901));
+    println!("ARMADILLO_ORDINARY_SHELL_MELEE_OK actual_ray=1 hand_raw1_zero=1 stone_raw5_two=1 wear_once=1 unrolled_control=1 cold_rolled_two=1 foreign_scope_legacy=1 creative_unchanged=1 no_new_archive=1 other_sources_unmodified=1");
+    Ok(())
+}
+
+#[cfg(all(test,not(feature="qa-armadillo-ordinary-shell-melee")))]
+#[test]
+fn armadillo_ordinary_shell_melee_previous_reader_accepts(){
+    use crate::item::{ITEM_STONE_SWORD,ItemRegistry,ItemStack};
+    let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_SHELL_MELEE_WITNESS")else{return;};
+    let g=save::load_game(Path::new(&path)).unwrap();
+    let rolled=g.world.armadillo_records().iter().find(|r|r.id==901).unwrap();
+    let unrolled=g.world.armadillo_records().iter().find(|r|r.id==903).unwrap();
+    assert_eq!(rolled.health,crate::armadillo::HEALTH-2.);assert!(rolled.roll_left>0.);
+    assert_eq!(unrolled.health,crate::armadillo::HEALTH-1.);assert_eq!(unrolled.roll_left,0.);
+    let sword=ItemStack::new(&ItemRegistry::new(),ITEM_STONE_SWORD,1);
+    assert_eq!(g.player.unwrap().survival.inventory.slots[0].unwrap().durability,Some(sword.durability.unwrap()-1));
+    assert!(g.world.drop_records().is_empty());
+    println!("ARMADILLO_ORDINARY_SHELL_MELEE_PREVIOUS_READER_OK health10_11=1 rolled_exact=1 wear1=1 no_new_format=1");
 }
