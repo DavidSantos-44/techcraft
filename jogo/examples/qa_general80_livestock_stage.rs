@@ -30,7 +30,7 @@ pub fn build_scene()->(World,PlayerSave){
     let feet=Vec3::new(4.5,(y+1)as f32,8.);
     let camera=Player::new(feet);let d=rows[0].pos+Vec3::new(0.,0.35,0.)-camera.eye();
     let items=ItemRegistry::new();let mut state=SurvivalState::new();state.mode=GameMode::Survival;
-    let stocks:[(ItemId,u16);9]=[(ITEM_WHEAT,64),(ITEM_CARROT,32),(ITEM_SEEDS,32),(jogo_voxel::vela_corda::flower_item(6),4),(ITEM_BOWL,4),(ITEM_POTATO,16),(ITEM_BEETROOT,16),(ITEM_MELON_SEEDS,16),(ITEM_PUMPKIN_SEEDS,16)];
+    let stocks:[(ItemId,u8);9]=[(ITEM_WHEAT,64),(ITEM_CARROT,32),(ITEM_SEEDS,32),(jogo_voxel::vela_corda::flower_item(6),4),(ITEM_BOWL,4),(ITEM_POTATO,16),(ITEM_BEETROOT,16),(ITEM_MELON_SEEDS,16),(ITEM_PUMPKIN_SEEDS,16)];
     for (i,(item,count)) in stocks.into_iter().enumerate(){state.inventory.slots[i]=Some(ItemStack::new(&items,item,count));}
     (world,PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,state))
 }

@@ -12,7 +12,7 @@ env:
   CARGO_PROFILE_TEST_OPT_LEVEL: '1'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_DEV_OPT_LEVEL: '1'
-  FEATURES: 'main-consolidada,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew'
 jobs:
   actual:
     strategy:
