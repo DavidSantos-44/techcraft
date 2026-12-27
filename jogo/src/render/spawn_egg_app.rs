@@ -815,6 +815,8 @@ pub fn station_focus_open_proof()->Result<(),String>{
                 assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
                 println!("G80_BOVINE_COMPOSITE_APP_OK direct_adult_parent=1 actual_juvenile_wheat=1 pending_FAR6_cold=1 old_native_adults_exact=3 two_cages_exact=1 mycelium_exact=1 normal_menu=1");
             }
+            #[cfg(feature="qa-general81-goat-feed")]
+            {a=goat_egg_juvenile_app(a,&open,&root)?;}
         }
         let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
@@ -928,3 +930,78 @@ fn creeper_egg_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     Ok(a)
 }
 
+
+
+// Actual staged normal-menu proof: no fake goat or pre-seeded body. Test
+// fixture separates the just-born overlapping child from its live parent.
+#[cfg(feature="qa-general81-goat-feed")]
+fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>,root:&Path)->Result<Box<App>,String>{
+    use crate::{breeding::AnimalAge,farm_save::FarmExtra};
+    let remaining=|m:&Mob,now:u64|match m.breeding{AnimalAge::Juvenile{until}=>until-now,_=>0};
+    assert!(a.spawn_egg_active());
+    if a.survival.mode.is_creative(){a.toggle_mode();}
+    a.survival.inventory.set_selected(8);
+    assert_eq!(a.survival.inventory.held().unwrap().item,spawn_egg::GOAT);
+    let stock=a.survival.inventory.held().unwrap().count;let initial=a.survival.use_counter;
+    let body_count=a.mobs.len();
+    aim(&mut a,p(6.5,220.,26.5),p(6.5,219.99,24.5));a.use_right(true);
+    let parent=a.mobs.last().ok_or("actual goat parent missing")?;
+    assert_eq!(a.mobs.len(),body_count+1);assert!(parent.egg_spawned()&&!parent.is_juvenile()&&parent.kind==MobKind::Goat);
+    let parent_id=parent.id;let parent_pos=parent.pos;
+    aim(&mut a,p(6.5,220.,26.5),parent_pos+Vec3::new(0.,0.65,0.));
+    assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Offspring{parent}) if parent==parent_id));
+    a.use_right(true);assert_eq!(a.survival.use_counter,initial+2);assert_eq!(a.survival.inventory.held().unwrap().count,stock-2);
+    let child=a.mobs.last().ok_or("actual goat child missing")?;
+    let id=child.id;assert_eq!(a.mobs.len(),body_count+2);assert!(child.kind==MobKind::Goat&&child.egg_spawned()&&child.is_juvenile());
+    assert_eq!(remaining(child,a.farm_clock),24000);
+    let traits=child.goat_source_traits_for_age(true).ok_or("typed goat traits missing")?;
+    assert_eq!(traits.horns,0);assert_eq!(child.def().damage,1.);
+    let index=|a:&App|a.mobs.iter().position(|m|m.id==id).expect("actual minted goat");
+    let pos=p(6.5,220.,18.5);let i=index(&a);a.mobs[i].pos=pos;
+    a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));a.survival.inventory.set_selected(3);
+    aim(&mut a,p(6.5,220.,20.5),pos+Vec3::new(0.,0.35,0.));
+    assert!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).is_some_and(|(i,_)|a.mobs[i].id==id));
+    a.use_right(true);
+    assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),21600);
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);assert_eq!(a.survival.use_counter,initial+2);
+    assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(true),Some(traits));
+    let save_entry=a.current_world.as_ref().ok_or("signed goat path missing")?.save_path.clone();
+    equine_egg_app::menu_save_title(&mut a)?;drop(a);
+    let raw=std::fs::read(&save_entry).map_err(|e|e.to_string())?;
+    assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
+    put(&root.join("g81-juvenile-goat.dvxl"),&raw)?;
+    let foreign=root.join("g81-foreign-juvenile-goat.dvxl");put(&foreign,&raw)?;
+    let mut a=open()?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),21600);
+    assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(true),Some(traits));
+    let row=a.world.farm_records().iter().find(|r|r.id==id).ok_or("cold goat row missing")?;
+    assert_eq!(row.juvenile_ticks,21600);assert_eq!(row.extra,Some(FarmExtra::GoatSource{traits}));
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    // In Creative the same real wheat route shortens remaining age but has
+    // no inventory debit. No RNG, new body or additional egg receipt.
+    a.toggle_mode();assert!(a.survival.mode.is_creative());
+    aim(&mut a,p(6.5,220.,20.5),pos+Vec3::new(0.,0.35,0.));a.use_right(true);
+    assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),19440);
+    assert_eq!(a.survival.inventory.held().unwrap().count,1);assert_eq!(a.survival.use_counter,initial+2);
+    let mut legacy=Mob::new(MobKind::Goat,pos,791);legacy.breeding=AnimalAge::Juvenile{until:a.farm_clock+24000};
+    assert!(!crate::breeding::feed(&mut legacy,crate::item::ITEM_WHEAT,a.farm_clock));
+    assert_eq!(remaining(&legacy,a.farm_clock),24000);
+    let until=match a.mobs[index(&a)].breeding{AnimalAge::Juvenile{until}=>until,_=>unreachable!()};
+    // Accelerate test clock only, then run the normal native age scheduler.
+    a.farm_clock=until-1;a.tick_livestock_births();
+    assert!(a.mobs[index(&a)].is_juvenile());assert_eq!(a.mobs[index(&a)].goat_source_horn_mask(),Some(0));
+    assert!(a.update_world_if_playing(0.05));assert!(!a.mobs[index(&a)].is_juvenile());
+    let adult=a.mobs[index(&a)].goat_source_traits_for_age(false).unwrap();
+    assert_eq!(adult.horns,3);assert!(!adult.baby);assert_eq!(adult.screaming,traits.screaming);
+    assert_eq!(a.mobs[index(&a)].def().damage,2.);
+    let count=a.mobs.iter().filter(|m|m.id==id).count();assert_eq!(count,1);
+    equine_egg_app::menu_save_title(&mut a)?;drop(a);let mut a=open()?;
+    assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(false),Some(adult));
+    assert_eq!(a.mobs[index(&a)].def().damage,2.);assert_eq!(a.survival.use_counter,initial+2);
+    for _ in 0..12{assert!(a.update_world_if_playing(0.05));}
+    assert_eq!(a.mobs.iter().filter(|m|m.id==id).count(),1);
+    assert_eq!(a.mobs[index(&a)].goat_source_horn_mask(),Some(3));assert_eq!(a.survival.use_counter,initial+2);
+    equine_egg_app::menu_save_title(&mut a)?;drop(a);let a=open()?;
+    println!("G81_GOAT_EGG_WHEAT_OK actual_title_menu=3 actual_ground_adult=1 actual_same_parent_child=1 survival_debit=1 creative_no_debit=1 age_24000_21600_19440=1 cold_GCT1=1 native_age_boundary=1 horns_0_3=1 damage_1_2=1 old_legacy_refused=1 foreign_refused=1 no_replay_tick=12");
+    Ok(a)
+}

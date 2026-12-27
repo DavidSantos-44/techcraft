@@ -7259,6 +7259,8 @@ impl App {
                     if let Some(stack) = self.held_stack() {
                         let mob = &self.mobs[index];
                         if crate::breeding::accepts_food(mob.kind, stack.item) {
+                            #[cfg(feature="qa-goat-egg-juvenile-feed")]
+                            if mob.kind==MobKind::Goat&&mob.is_juvenile()&&mob.egg_spawned()&&!self.spawn_egg_active(){return;}
                             let has_space = mob.farm_kept
                                 || self.mobs.iter().filter(|m| m.farm_kept).count()
                                     < crate::farm_save::CAP;

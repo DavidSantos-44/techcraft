@@ -930,3 +930,21 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
 #[test]fn spawn_egg_farm_record_old_reader_refuses(){
     let Some(p)=std::env::var_os("TECHCRAFT_EGG_RECORD_WITNESS")else{return};let raw=std::fs::read(p).unwrap();assert!(crate::save::game_from_bytes(&raw).is_err());println!("SPAWN_EGG_RECORD_OLD_REFUSED");
 }
+
+
+// Existing G80 decoder consumes the actual G81 witness with the feature
+// disabled; the operation changed age, not the FARM/GCT1 format.
+#[cfg(all(test,feature="qa-general80-equine-combined"))]
+#[test]fn g81_goat_juvenile_existing_reader_preserves_actual(){
+    let Some(path)=std::env::var_os("TECHCRAFT_G81_GOAT_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();let game=crate::save::game_from_bytes(&raw).unwrap();
+    let rows=game.world.farm_records();
+    let kids:Vec<_>=rows.iter().filter(|r|r.kind==MobKind::Goat&&r.juvenile_ticks==21600).collect();
+    assert_eq!(kids.len(),1);
+    let Some(FarmExtra::GoatSource{traits})=kids[0].extra else{panic!("missing exact juvenile GCT1")};
+    assert!(traits.baby);assert_eq!(traits.horns,0);assert_eq!(traits.attack_damage(),1.);
+    let want=crate::farm_save::encode(rows).unwrap();assert_eq!(crate::farm_save::decode(&want).unwrap().0,rows);
+    let mut live=Vec::new();crate::farm_save::restore(&mut live,rows,4000);
+    assert_eq!(crate::farm_save::snapshot(&live,4000),rows);
+    println!("G81_GCT1_EXISTING_READER_OK existing_feature_set=1 actual_native_cold=1 exact_FARM_GCT1=1");
+}

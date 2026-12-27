@@ -117,6 +117,8 @@ fn juvenile_feed_enabled(mob:&Mob)->bool{
     if matches!(mob.kind,MobKind::Pig|MobKind::Sheep|MobKind::Chicken){return true;}
     #[cfg(feature="qa-bovine-juvenile-feed")]
     if matches!(mob.kind,MobKind::Cow|MobKind::MooshroomRed|MobKind::MooshroomBrown){return true;}
+    #[cfg(feature="qa-goat-egg-juvenile-feed")]
+    if mob.kind==MobKind::Goat&&mob.egg_spawned()&&mob.goat_source_traits_for_age(true).is_some_and(|t|t.baby&&t.horns==0){return true;}
     #[cfg(feature="qa-armadillo-juvenile-feed")]
     if mob.armadillo_source_threat_selected()&&mob.kind==MobKind::Armadillo{return true;}
     matches!(mob.kind,MobKind::Rabbit|MobKind::Turtle|MobKind::Panda)
