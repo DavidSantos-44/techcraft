@@ -1,0 +1,42 @@
+TECHCRAFT - PRÉVIA GERAL 75
+Extraia o ZIP inteiro em uma pasta nova. Coloque seu textures.zip pessoal ao lado do TechCraft.exe. Abra Jogar-Geral.cmd. Atualizador desligado. Use apenas os mundos descartáveis; nunca substitua mundos pessoais.
+
+NOVOS - mesma sala "Ovos de geração - animais", veja OVOS-COORDENADAS.txt:
+1. Gerador de criaturas: o bloco de gaiola tem porco inicial. Selecione ovo de vaca ou porco e clique direito na gaiola, deve consumir uma unidade em sobrevivência e trocar a espécie exibida. Aproxime-se até 16 blocos; aguarde alguns segundos para a primeira onda e depois a próxima recarga. Afaste-se e reaproxime-se; salve e reabra durante a recarga. Não deve reiniciar o tempo nem duplicar animais. É o primeiro gerador configurável, com regras padrão e cinco espécies; a miniatura é provisória.
+2. Ejetor: encontre alavanca e ejetor com 2 ovos de porco. Ligue uma vez, deve nascer um porco e remover um ovo. Não repete mantendo ligado; desligue, ligue novamente. Salve/reabra após acionar ou com um ovo restante. O ejetor não deve duplicar.
+3. Coguvaca: ovo no slot 7, clique direito no chão para adulto vermelho e novamente diretamente no adulto para filhote. G para criativo e E para procurar o sexto ovo na aba Ovos de geração. Salve e reabra. Variante marrom é rara (1/1024 de pais da mesma variante); não é necessário procurar mutação na tela. Não use coguvaca no gerador ainda, pois falta o micélio nativo.
+
+PENDENTES G74 (somente se ainda não testou):
+A. Ovos de geração - animais: começa em sobrevivência com cinco ovos na barra (vaca, ovelha, galinha, coelho, porco). Clique direito nos blocos para gerar adultos; use ovo da mesma espécie diretamente no adulto para gerar filhote. Teste a laje e a fonte da água na pequena piscina (mire na água, não no fundo), confira a altura do animal. Aperte G para criativo, E para abrir o inventário, aba Ovos de geração: deve ter os cinco ícones; selecione um e coloque na barra. Em criativo não consome; em sobrevivência consome uma unidade por nascimento. Salve/reabra e confira animais, variantes, filhotes e quantidade. É a primeira tranche de cinco espécies, não inclui ainda geradores configuráveis ou todos os mobs. As folhas de coelho usam seu pacote local quando disponível.
+B. Flechas - parede e recuperação: arco fornecido na primeira posição, segure direito e solte mirando na parede. A flecha deve ficar cravada e depois poder ser recolhida ao chegar perto. Salve/reabra com flecha cravada; não pode duplicar nem sumir. Para testar flecha de lentidão, selecione-a e troque para mão secundária (F), selecione o arco e atire novamente. Espere 30 segundos de jogo ativo ANTES de recolher: vira uma flecha comum. O alcance deste teste é o arco nativo fornecido; não é ainda toda a revisão dos arcos comuns.
+
+PENDENTES G73 (somente se ainda não testou):
+1. Cavalo esqueleto - tempestade natural: deixe a dificuldade Normal (não Pacífico), entre e fique parado por alguns segundos. Não existe cavalo pré-colocado; o raio do tick da tempestade deve gerar um cavalo esqueleto à sua frente. Aproxime-se (aproximadamente 10 blocos): raio visual, quatro cavaleiros equipados. Salve e reabra antes ou depois de se aproximar; não deve gerar grupo duplicado. É uma bancada com tempestade preparada para exercitar seleção real; não é a versão final do clima comum.
+2. Cavalo esqueleto - armadilha e cavaleiros: aproxime-se e observe os quatro cavaleiros montados, arco, capacete, flechas e comportamento. Elimine os esqueletos em sobrevivência; arco/capacete são raros, portanto nem toda morte dá equipamento. Se cair equipamento, recolha, confira os encantamentos no inventário, equipe e use. Há flechas comuns e espectrais fornecidas, com Infinidade só a flecha comum fica intacta. Salve/reabra com item no chão, equipado ou flecha em voo. Nenhuma duplicação ou perda. Use a sela nos cavalos sobreviventes domados.
+
+PENDENTES G72 (somente se ainda não testou):
+3. Burro - geracao natural: comece parado e aguarde o nascimento de um burro na planície. Use F3 e as coordenadas de BURRO-NATURAL.txt. Não há animal colocado antes da abertura. Salve e reabra para conferir identidade sem duplicação.
+4. Burro e mula - montaria e passagem baixa: selecione a sela e clique no burro, depois mão vazia para montar. Avance com W pelo corredor baixo, desmonte com Ctrl. Sele a mula na área aberta, monte e segure/solte Espaço para pular. Desmonte, salve e reabra para conferir posição e selas.
+
+PENDENTES G71 (somente se ainda não testou):
+5. Burro e mula - bau e inventario: selecione o baú e clique em cada animal domesticado. Deve gastar um baú em cada, sem duplicar. Agache com Ctrl e clique direito para abrir a sela e os 15 espaços, sem armadura. Mova diamantes e a picareta pelo inventário, use Shift e salve/reabra. Confira o baú montado nas costas, orelhas e aparência do burro e da mula. Ao matar um animal em sobrevivência, baú e conteúdo devem cair; reabra para conferir.
+6. Equinos - burro mula e cruzamento: alimente com cenoura dourada os dois burros na primeira área e o par burro/cavalo na segunda. Aguarde os corações, filhote burro, filhote mula e XP. Na terceira área, alimente as duas mulas: não devem procriar. Salve/reabra e confira os mesmos animais sem duplicar.
+
+PENDENTES G70 (somente se ainda não testou):
+7. Jaguatiricas - filhote e crescimento: selecione o bacalhau e alimente os dois adultos. Aguarde a aproximação, corações, filhote menor e XP. Alimente o filhote novamente: deve acelerar o crescimento sem virar gato. Salve e reabra, confira os três animais.
+8. Jaguatirica - geracao natural: comece parado e aguarde o nascimento na selva. Veja JAGUATIRICA-NATURAL.txt para coordenadas e F3. Nenhum animal foi pré-colocado. Salve e reabra e confirme que não duplica.
+
+PENDENTES G69 (somente se ainda não testou):
+9. Jaguatirica - confianca e fuga: selecione o bacalhau e fique parado, olhando para o animal, para ele se aproximar. Evite súbitas mudanças de direção. Clique com o peixe quando estiver perto, até ganhar confiança. Tire o peixe da mão e confira que a jaguatirica confiante não foge, sem virar gato doméstico. Salve e reabra. Modelo/fidelidade da folha local também estão para teste.
+10. Papagaio - poleiros e festa: observe o papagaio selvagem escolher um poleiro e subir sem atravessar troncos. Aguarde alguns segundos; as escolhas são aleatórias. Escolha o disco da barra e coloque no toca-discos. Se o pássaro estiver próximo (3,46 blocos), deve reagir; retire o disco e confira que para. O toca-discos usa apenas sua instalação Minecraft local, se disponível. Não é distribuída música no ZIP.
+
+PENDENTES G66/G67/G68, somente se ainda não testou:
+11. Slimes naturais: aguarde na plataforma; confira nascimento e reabertura. Não desligue DADOS_MINECRAFT.
+12. Cabra - chifre na pedra: chifre cai sem duplicar.
+13. Cabra - parede de terra: não cai chifre.
+14. Cabra - investida no jogador: dano/empurrão; salve após investida.
+15. Cabra - escudo: direito segurado contra cabra, sem dano, empurrão menor.
+16. Papagaio - domar e seguir: sementes, sentar/levantar, seguir, ombro e retrato. Reabra e entre na água para descer.
+17. Cabra - novo ciclo da investida: confira nova investida após recarga, salve/reabra.
+18. Papagaio - geracao natural: comece parado, confira nascimento real na selva. Veja PAPAGAIO-NATURAL.txt e jogo.log; F3 aproximado X=-352 Y=69 Z=-900.
+Tudo já testado e aprovado deve ser pulado; os demais mundos estão no mesmo ZIP para evitar várias extrações.
