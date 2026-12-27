@@ -350,6 +350,7 @@ pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
     let mut st=SurvivalState::new();st.mode=GameMode::Survival;
     st.inventory.slots[0]=Some(ItemStack::new(&reg,crate::item::ITEM_DIAMOND_SWORD,1));
     st.inventory.slots[1]=Some(ItemStack::new(&reg,crate::item::ITEM_SADDLE,3));
+    #[cfg(feature="qa-skeleton-trap-player-bow")] {st.inventory.slots[2]=Some(ItemStack::new(&reg,crate::item::ITEM_ARROW,16));st.inventory.slots[3]=Some(ItemStack::new(&reg,crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL,8));}
     let feet=P+Vec3::new(0.,0.,14.);let d=P+Vec3::new(0.,0.75,0.)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
