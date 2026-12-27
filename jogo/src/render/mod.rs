@@ -2945,6 +2945,7 @@ struct App {
     #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-spawn-egg-spawner-app")] egg_spawner_spin:HashMap<(i32,i32,i32),f64>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
+    #[cfg(feature="qa-general66-stage")] feedback_slime_room:bool,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
     keys: HashSet<KeyCode>,
@@ -3376,6 +3377,7 @@ impl App {
             #[cfg(feature="qa-donkey-natural-app")] donkey_natural:None,
             #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
+            #[cfg(feature="qa-general66-stage")] feedback_slime_room:false,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
             keys: HashSet::new(),
@@ -14458,7 +14460,9 @@ impl App {
         #[cfg(feature="qa-spawn-egg-app")] let egg_stage_isolated=self.spawn_egg_active();
         let equine_stage_isolated=false;
         #[cfg(feature="qa-equine-cargo-app")] let equine_stage_isolated=self.horses.equine_stage_active();
-        if !egg_stage_isolated&&!stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+        #[cfg(feature="qa-general66-stage")] let stage_slime_isolated=self.feedback_slime_room&&self.world.dimension==Dimension::Overworld;
+        #[cfg(not(feature="qa-general66-stage"))] let stage_slime_isolated=false;
+        if !stage_slime_isolated&&!egg_stage_isolated&&!stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             let passives=self.eco.is_none();
             #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
@@ -14471,7 +14475,7 @@ impl App {
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
         self.village_timer -= dt;
-        if self.village_timer <= 0.0 && !egg_stage_isolated && !stage_ocelot_isolated && !equine_stage_isolated {
+        if self.village_timer <= 0.0 && !stage_slime_isolated && !egg_stage_isolated && !stage_ocelot_isolated && !equine_stage_isolated {
             self.village_timer = 1.0;
             // Ovo de farejador racha e eclode perto do jogador.
             if self.world.dimension == Dimension::Overworld {

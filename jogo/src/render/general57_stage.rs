@@ -14,6 +14,18 @@ const SOURCE_STAND:Vec3=Vec3{x:3.8,y:249.,z:5.5};
 const END_START:Vec3=Vec3{x:50.5,y:161.,z:0.5};
 const PEARL_NAME:&str="Perola do End";
 const SLIME_NAME:&str="Slimes naturais";
+#[cfg(feature="qa-general66-stage")]
+const SLIME_MARKER:&[u8]=b"TECHCRAFT SLIME NATURAL DISPOSABLE 2\n";
+#[cfg(feature="qa-general66-stage")]
+pub(super) fn feedback_slime_room(path:&Path,seed:u64)->bool{
+    if seed!=SEED||!java_end_runtime::ordinary_path(path){return false;}
+    let Some(parent)=path.parent()else{return false};
+    if parent.file_name().and_then(|n|n.to_str())!=Some(crate::shell::sanitize_world_name(SLIME_NAME).as_str()){return false}
+    let marker=parent.join("slime-natural-cena.cfg");
+    let Ok(meta)=marker.symlink_metadata()else{return false};
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return false}}
+    meta.file_type().is_file()&&meta.len()==SLIME_MARKER.len() as u64&&std::fs::read(marker).ok().as_deref()==Some(SLIME_MARKER)
+}
 
 fn write_new(path:&Path,bytes:&[u8])->Result<(),String>{
     if bytes.is_empty(){return Err("serializacao do mundo vazia".into());}
@@ -108,6 +120,7 @@ fn prepare_slime(root:&Path)->Result<ChunkPos,String>{
     let(f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
     let extra=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
     let bytes=save::game_to_bytes_extras(&w,Some(&player),&extra);write_new(&entry.save_path,&bytes)?;
+    #[cfg(feature="qa-general66-stage")] write_new(&entry.dir.join("slime-natural-cena.cfg"),SLIME_MARKER)?;
     let loaded=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
     assert_eq!(loaded.world.engine_occupation.as_ref().unwrap().records(),vec![]);assert!(loaded.world.engine_occupation.as_ref().unwrap().known());
     assert!(loaded.world.slime_records().is_empty());assert_eq!(loaded.world.get_block(IVec3::new(x+8,95,z+8)),STONE);
@@ -210,6 +223,7 @@ pub fn general66_open_proof()->Result<(),String>{
         a.reset_streaming_around_player();Ok(a)
     };
     let mut a=open()?;
+    assert!(a.feedback_slime_room,"new disposable slime room scope missing");
     if std::env::var("DADOS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){
         assert!(a.slime_scheduler.is_none());assert!(a.world.slime_records().is_empty());
         println!("GENERAL66_EXPLICIT_OFF_OK");return Ok(());
@@ -217,6 +231,7 @@ pub fn general66_open_proof()->Result<(),String>{
     assert!(a.world.engine_occupation.as_ref().unwrap().known());
     assert!(a.world.slime_records().is_empty());
     let ticks=a.general66_factual_room_proof()?;
+    assert!(a.mobs.iter().all(|m|m.kind==MobKind::Slime),"unrelated mobs polluted slime room");
     let mut positive:Vec<_>=a.mobs.iter().filter(|m|m.kind==MobKind::Slime&&m.slime_origin_known()).map(|m|m.id).collect();positive.sort_unstable();
     assert!(!positive.is_empty());assert!(a.save_game(),"{}",a.error_message);drop(a);
     let a=open()?;let mut reopened:Vec<_>=a.mobs.iter().filter(|m|m.kind==MobKind::Slime&&m.slime_origin_known()).map(|m|m.id).collect();reopened.sort_unstable();

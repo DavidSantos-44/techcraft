@@ -331,6 +331,8 @@ impl App{
     }
     fn prepare_slime_scheduler_at(&mut self,path:Option<&Path>){
         self.slime_scheduler=None;
+        #[cfg(feature="qa-general66-stage")]
+        {self.feedback_slime_room=path.is_some_and(|p|super::general57_stage::feedback_slime_room(p,self.base_seed));if self.feedback_slime_room{self.eco=None;self.eco_texto=None;}}
         let Some(clock)=self.native_clock else{return;};
         let Some(path)=path else{return;};
         if !java_end_runtime::ordinary_path(path){return;}
@@ -343,7 +345,10 @@ impl App{
         if std::env::var("DADOS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){return;}
         let candidates=local_catalog_candidates(crate::texpack::java_data_reference(),&crate::texpack::java_roots());
         match Runtime::load_first(candidates,clock.simulated_ticks()){
-            Ok(runtime)=>{self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
+            Ok(mut runtime)=>{
+                #[cfg(all(feature="qa-general66-stage",feature="qa-creeper-scheduler-native"))]
+                if self.feedback_slime_room{runtime.creeper_enabled=false;crate::diag::info("Bancada descartavel de slimes: apenas a selecao natural de slimes; creepers e outros hostis isolados.");}
+                self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
             Err(e)=>{
                 #[cfg(feature="qa-slime-factual-fallback")]
                 {
@@ -819,4 +824,20 @@ impl App{
         let diag=self.slime_scheduler.as_ref().map(|r|(r.completed,r.sampled,r.admitted,r.crossed,r.projection_bakes,r.projection_hits));
         Err(format!("sem slime natural na sala apos 2400 ticks; scheduler={diag:?} census={:?} player={:?} spawn={:?} active_pair={}/{} clock={:?}",self.ordinary_monster_counts(),self.player.pos,self.world_spawn,self.streamer.is_active(cp),self.streamer.is_active(cp.offset(1,0)),self.native_clock))
     }
+}
+
+#[cfg(all(test,feature="qa-general66-stage",feature="qa-creeper-scheduler-native"))]
+#[test]
+fn feedback_slime_room_catalog_does_not_turn_creeper_rolls_into_slimes(){
+    use crate::slime_biome_projection::Kind;
+    let version=br#"{"id":"1.21.1"}"#;
+    let data=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let catalog=Catalog::bake(version,[("data/minecraft/worldgen/biome/plains.json".into(),data.to_vec())]).unwrap();
+    let mut r=Runtime::new(catalog,StructureCatalog::bake(version,[]).unwrap(),0);
+    assert!(r.creeper_enabled);
+    struct Draw(usize);
+    impl NaturalDraws for Draw{fn unit(&mut self)->Option<f32>{None}fn bounded(&mut self,n:u32)->Option<u32>{assert_eq!(n,1);self.0+=1;Some(0)}}
+    let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),Some((4,MobKind::Creeper)));assert_eq!(draw.0,2);
+    r.creeper_enabled=false;let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),None);assert_eq!(draw.0,2);
+    println!("FEEDBACK_SLIME_SCOPE_OK source_creeper_group=4 isolated_rejection=1 draws_unchanged=2 no_reroll=1");
 }

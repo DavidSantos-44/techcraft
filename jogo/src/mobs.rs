@@ -8057,8 +8057,18 @@ impl Spawner {
             // de mangue; água em margem ou rio não é substituto. Esses
             // biomas ainda não existem no gerador; não converta Skeleton
             // em outro mob nem gaste um roll extra no spawner comum.
+            // The old surface-only path can still be used without a
+            // source catalogue. Do not admit a Creeper onto glass, air,
+            // unsupported shape, nonresident cells or a lit block.
+            if kind==MobKind::Creeper {
+                let support=world.get_block(below);
+                if !world.is_resident(below)||!world.is_resident(feet)||!world.is_resident(head)
+                    ||!matches!(support,crate::block::STONE|crate::block::DIRT|crate::block::GRASS|crate::block::SAND|crate::block::COBBLESTONE|crate::block::DEEPSLATE|crate::block::GRAVEL)
+                    ||!crate::block::is_full_cube(support)||!world.registry.get(support).solid||world.get_light(feet).1!=0{continue;}
+            }
             let seed = self.next_rand();
             let mob=Mob::new(kind,Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5),seed);
+            if kind==MobKind::Creeper&&(crate::physics::aabb_collides(world,mob.aabb())||mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(mob.aabb()))){continue;}
             #[cfg(feature="qa-slime-census-native")]
             let mob={let mut mob=mob;if want_hostile{mob.positive_ordinary_spawn();}mob};
             return Some(mob);
