@@ -1,0 +1,5 @@
+{
+  "jogo/Cargo.toml": "0b2cb03390ad497ca4e6e3694f4775f547295ac0",
+  "jogo/src/render/mod.rs": "edd811e52f1da1c9562075aafc420fb6fde944f0",
+  "jogo/src/save.rs": "6860afa30c1eca206868ec6171b28069561e1a44"
+}

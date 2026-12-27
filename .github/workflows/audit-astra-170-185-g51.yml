@@ -1,14 +1,150 @@
-name: Exact metadata of approved G51 source
+name: Validate combined user-approved Astra visuals 170-185-g51
 on:
   push:
     branches: ['dot/qa-visual-170-185-g51-candidate']
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
 jobs:
-  metadata:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - name: Exact metadata only
-        run: python qa-trabalho/integracao/astra_visual_170_185_g51.py
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Exact integrated identities from both approved cohorts and G51 native source
+        run: python qa-trabalho/integracao/astra_visual_170_185_g51_verify.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux ordinary rendering dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Full combined source tests, exact G51 atlas and old reader guards
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/g51-hpc.dvxl"
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/g51-ejn.dvxl"
+          export TECHCRAFT_COMMON_COMPOSTER_OUT="$RUNNER_TEMP/g51-cmp.dvxl"
+          export TECHCRAFT_COMMON_HOPPER_OUT="$RUNNER_TEMP/g51-hopper.dvxl"
+          export TECHCRAFT_G51_BRASA_MIXED_WITNESS="$RUNNER_TEMP/g51-bhc.dvxl"
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g51-mixed.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g51-mixed.log"; exit 1; }
+          grep -E 'GENERAL51_EJN1_HPC1_MIXED_OK|COMMON_HOPPER_DROPS_APP_OK|COMMON_HOPPER_DROPS_INDEX_DENSE_OK|GENERAL51_ORIGINAL_MAIN_ATLAS|G51_BRASA_HPC1_CMP1_MIXED_OK|test result:' "$RUNNER_TEMP/g51-mixed.log"
+          for marker in GENERAL51_EJN1_HPC1_MIXED_OK COMMON_HOPPER_DROPS_APP_OK COMMON_HOPPER_DROPS_INDEX_DENSE_OK G51_BRASA_HPC1_CMP1_MIXED_OK; do grep -q "$marker" "$RUNNER_TEMP/g51-mixed.log"; done
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g51-mixed.log"; fi
+          cargo test --locked --features main-consolidada-g50-reference --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g51-original-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-original-atlas.log")
+          for test in common_hopper_side_raw_dvxl_rejected_without_native_envelope composter_common_old_reader_refuses common_hopper_old_reader_refuses approved_g51_brasa_native_inner_old_reader_refuses; do
+            cargo test --locked --features main-consolidada-g50-reference --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g51-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-$test.log"
+          done
+          grep -q COMPOSTER_COMMON_OLD_READER_REFUSED "$RUNNER_TEMP/g51-composter_common_old_reader_refuses.log"
+          grep -q COMMON_HOPPER_OLD_READER_REFUSES_HPC1 "$RUNNER_TEMP/g51-common_hopper_old_reader_refuses.log"
+          grep -q G51_BRASA_MIXED_OLD_READER_REFUSED "$RUNNER_TEMP/g51-approved_g51_brasa_native_inner_old_reader_refuses.log"
+          cargo test --locked --features main-consolidada-g50-reference,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture | tee "$RUNNER_TEMP/g51-oriented-old.log"
+          grep -q COMMON_HOPPER_ORIENTED_OLD_HPC_REFUSED "$RUNNER_TEMP/g51-oriented-old.log"
+      - name: Existing approval regression integration suite
+        working-directory: jogo
+        run: cargo test --locked --features main-consolidada --test casca --test dot_creeper --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos --test wither_farol_voo --test cidade_ancestral --test dot_olho_aranha --test dot_cavalo --test dot_cavalo_equipamento --test astra_esqueleto -- --test-threads=1
+      - name: Linux isolated GPU draws (legacy benchmark atlas ABI)
+        if: runner.os == 'Linux'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Existing benchmark modules intentionally exclude wolf-entity-atlas.
+          # Full combined code (including that atlas) already passed above;
+          # these render tests independently witness each exact approved rig.
+          rig_features="$(python -c 'import tomllib; f=tomllib.load(open("Cargo.toml","rb"))["features"]; print(",".join(x for y in f["main-consolidada"] for x in (f[y] if y=="main-consolidada-g50-reference" else [y]) if x!="qa-wolf-entity-atlas"))')"
+          export WGPU_BACKEND=vulkan ASTRA_PORTRAIT=1 TEXTURAS_MINECRAFT=off SONS_MINECRAFT=off DADOS_MINECRAFT=off
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          for species in brasa trama cavalo esqueleto zumbi porco vaca galinha; do
+            cargo run --locked --no-default-features --features "$rig_features" --example "astra_$species" -- "$RUNNER_TEMP/astra-$species"
+          done
+          cargo test --locked --no-default-features --features "$rig_features" --lib -- --list > "$RUNNER_TEMP/astra-rigs-list.txt"
+          for rig in brasa trama alazao marfim limo marcha malha pluma velo faisca lamento gel fenda basalto argento aurum; do
+            case "$rig" in
+              brasa) export ASTRA_STAGE="$RUNNER_TEMP/astra-brasa";;
+              trama) export ASTRA_STAGE="$RUNNER_TEMP/astra-trama";;
+              alazao) export ASTRA_STAGE="$RUNNER_TEMP/astra-cavalo";;
+              marfim) export ASTRA_STAGE="$RUNNER_TEMP/astra-esqueleto";;
+              limo) export ASTRA_STAGE="$RUNNER_TEMP/astra-zumbi";;
+              marcha) export ASTRA_STAGE="$RUNNER_TEMP/astra-porco";;
+              malha) export ASTRA_STAGE="$RUNNER_TEMP/astra-vaca";;
+              pluma) export ASTRA_STAGE="$RUNNER_TEMP/astra-galinha";;
+            esac
+            export ASTRA_RGBA="$RUNNER_TEMP/astra-${rig}-front.rgba"
+            name="render::${rig}::benchmark::${rig}_offscreen"
+            grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+            cargo test --locked --no-default-features --features "$rig_features" --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            grep -Fq "1 passed; 0 failed" "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            test -s "$ASTRA_RGBA"
+          done
+          echo 'ASTRA_16_GPU_OFFSCREEN_OK actual_software_GPU_only=1 isolated_legacy_benchmark_atlas=1'
+      - name: Actual End GPU native pipeline in full combined profile
+        if: runner.os == 'Linux'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WGPU_BACKEND=vulkan
+          cargo test --locked --features main-consolidada --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g51-end-gpu.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-end-gpu.log"
+      - name: Actual binary, normal End process and G51 ordinary world
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david --example qa_general51_native_hoppers_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_general51_native_hoppers_stage
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+          "$stage" "$RUNNER_TEMP/g51-stage-proof"
+      - name: Windows actual first frame with all rigs and no installed external assets
+        if: runner.os == 'Windows'
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'astra-all-rigs-smoke'
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'g51-stage-proof') -Destination $root -Recurse
+          Copy-Item qa/g51-focus/Jogar-Geral.cmd $root
+          Copy-Item 'target/debug/jogo-voxel-david.exe' (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),'off',[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try {
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Combined first frame failed'}
+            Write-Output 'ASTRA_16_WINDOWS_FIRST_FRAME_OK'
+          } finally { $proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null} }
