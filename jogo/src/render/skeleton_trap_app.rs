@@ -581,3 +581,6 @@ fn arrow_room_proof(root:&Path)->Result<(),String>{
     assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;assert!(a.endgame.projectiles.is_empty());assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_ARROW),before+1);
     println!("ARROW_WALL_APP_OK actual_user_route=1 spectral_cold_pickup=1 active600_tipped_to_plain=1 cold_plain_pickup=1 no_replay=1");Ok(())
 }
+
+#[cfg(all(test,feature="qa-ordinary-skeleton-bow-preflight"))]
+#[path="ordinary_skeleton_bow_preflight.rs"] mod ordinary_skeleton_bow_preflight;

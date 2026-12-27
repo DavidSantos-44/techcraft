@@ -1,0 +1,26 @@
+name: QA ordinary Skeleton bow preflight
+on:
+  push:
+    branches: [dot/qa-ordinary-skeleton-bow-preflight]
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - run: |
+          set -o pipefail
+          cargo test --features 'main-consolidada,qa-general78-candidate,qa-ordinary-skeleton-bow-preflight' ordinary_skeleton_mainhand_actual_producer_and_scratch_sweep -- --nocapture | tee "$RUNNER_TEMP/ordinary-bow.log"
+          grep -q ORDINARY_SKELETON_BOW_PREFLIGHT_OK "$RUNNER_TEMP/ordinary-bow.log"
+          cargo test --features 'main-consolidada,qa-general78-candidate,qa-ordinary-skeleton-bow-preflight' skeleton_trap_arrow_ -- --nocapture
