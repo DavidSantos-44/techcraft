@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-armadillo-ordinary-undead-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-undead-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_undead_process_proof(){eprintln!("ARMADILLO_ORDINARY_UNDEAD_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-armadillo-ordinary-leash-proof")]
     if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-leash-proof"{
         if let Err(e)=jogo_voxel::render::armadillo_ordinary_leash_process_proof(){eprintln!("ARMADILLO_ORDINARY_LEASH_REFUSED {e}");std::process::exit(1);}return;

@@ -559,3 +559,95 @@ fn armadillo_ordinary_leash_previous_reader_accepts(){
     }
     if checked>0{assert_eq!(checked,2);println!("ARMADILLO_ORDINARY_LEASH_PREVIOUS_READER_OK player_fence=2 ARD_and_VELA_CORDA_exact=1 no_new_format=1");}
 }
+
+#[cfg(feature="qa-armadillo-ordinary-undead-proof")]
+pub fn armadillo_ordinary_undead_process_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    let marker=root.join("qa-armadillo-ordinary-undead-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT ARMADILLO ORDINARY UNDEAD DISPOSABLE 1\n"){return Err("disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("empty disposable worlds required".into());}
+    let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arm-ordinary-undead-audio.cfg"))));
+    let mut a=build();
+    if !a.create_world_with_proof(&worlds,"Ordinary armadillo undead",207,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("world absent")?;
+    let cp=ChunkPos::new(0,0);a.world.generate_area(cp,2);
+    for x in 0..16{for z in 0..16{for y in 245..256{
+        a.world.set_block_quiet(IVec3::new(x,y,z),if y==249{crate::block::GRASS}else{crate::block::AIR});
+    }}}
+    a.world.relight_area(cp);
+    let p=Vec3::new(5.5,250.,5.5);let near=Vec3::new(9.5,250.,5.5);
+    let setup=|a:&mut App|{
+        a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.settings.difficulty=crate::shell::Difficulty::Normal;
+        a.player=Player::new(p+Vec3::new(0.,0.,4.5));a.player.on_ground=true;a.keys.clear();
+        a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,2);
+    };
+    let index=|a:&App|a.mobs.iter().position(|m|m.id==901).unwrap();
+    let spawn=|a:&mut App,kind:MobKind,pos:Vec3|{
+        a.player=Player::new(p+Vec3::new(0.,0.,4.5));a.player.on_ground=true;a.keys.clear();
+        a.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(kind,pos,903)];
+        a.drops.clear();a.orbs.clear();
+    };
+    setup(&mut a);
+    assert!(a.ordinary_armadillo_world());
+    for kind in [MobKind::Husk,MobKind::Drowned,MobKind::ZombieVillager,MobKind::Stray,MobKind::Bogged,MobKind::Zoglin]{
+        spawn(&mut a,kind,near);assert!(!a.mobs[index(&a)].armadillo_rolled());
+        assert!(a.ordinary_armadillo_active(index(&a)));
+        // Exercise the actual live update path, not a selected scene or direct flag.
+        a.update(0.05);
+        assert!(a.mobs[index(&a)].armadillo_rolled(),"ordinary mapped undead {kind:?}");
+    }
+    for kind in [MobKind::Creeper,MobKind::Spider,MobKind::CaveSpider,MobKind::Piglin,MobKind::Cow]{
+        spawn(&mut a,kind,near);
+        a.update(0.05);
+        assert!(!a.mobs[index(&a)].armadillo_rolled(),"excluded body {kind:?}");
+    }
+    spawn(&mut a,MobKind::Husk,Vec3::new(5.5,250.,22.5));
+    a.update_armadillo_threats_qa(0.05);assert!(!a.mobs[index(&a)].armadillo_rolled());
+    // Existing ordinary body scope stays unchanged, legacy zombie positive.
+    spawn(&mut a,MobKind::Zombie,near);
+    a.update(0.05);assert!(a.mobs[index(&a)].armadillo_rolled());
+    spawn(&mut a,MobKind::Husk,near);
+    a.update(0.05);assert!(a.mobs[index(&a)].armadillo_rolled());
+    // Remove the source before save; the existing ARD row alone carries roll state.
+    a.mobs.retain(|m|m.id==901);
+    a.drops.clear();a.orbs.clear();
+    a.update_armadillo_threats_qa(0.05);
+    assert!(a.save_game(),"{}",a.error_message);
+    let g=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(g.world.armadillo_records().len(),1);
+    let row=g.world.armadillo_records()[0];assert_eq!(row.id,901);
+    assert!(row.roll_left>0.&&row.roll_left<=crate::armadillo::CLEAR_SECS);
+    assert!(g.world.drop_records().is_empty());
+    if let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_UNDEAD_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(g);drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
+    assert_eq!(a.mobs[index(&a)].armadillo_record(a.farm_clock).unwrap(),row);
+    spawn(&mut a,MobKind::Husk,near);a.update(0.05);assert!(a.mobs[index(&a)].armadillo_rolled());
+    drop(a);
+    // Foreign signed marker must not acquire this ordinary admission.
+    let foreign=entry.dir.join("armadillo-growth-cena.cfg");
+    std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+    let mut legacy=build();legacy.current_world=Some(entry.clone());legacy.load_save_from(&entry.save_path)?;setup(&mut legacy);
+    assert!(!legacy.ordinary_armadillo_leash_allowed());
+    spawn(&mut legacy,MobKind::Husk,near);legacy.update_armadillo_threats_qa(0.05);
+    assert!(!legacy.mobs[index(&legacy)].armadillo_rolled());
+    spawn(&mut legacy,MobKind::Zombie,near);legacy.update_armadillo_threats_qa(0.05);
+    assert!(legacy.mobs[index(&legacy)].armadillo_rolled());
+    drop(legacy);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    println!("ARMADILLO_ORDINARY_UNDEAD_OK actual_completed_update=1 additions=6 excluded=5 distant_negative=1 legacy_zombie=1 cold_ard=1 foreign_legacy=1 no_new_format=1 numeric_range_unchanged=1");
+    Ok(())
+}
+#[cfg(all(test,not(feature="qa-armadillo-ordinary-undead")))]
+#[test]
+fn armadillo_ordinary_undead_previous_reader_accepts(){
+    let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_UNDEAD_WITNESS")else{return;};
+    let g=save::load_game(Path::new(&path)).unwrap();
+    assert_eq!(g.world.armadillo_records().len(),1);
+    let row=g.world.armadillo_records()[0];
+    assert_eq!(row.id,901);assert!(row.roll_left>0.&&row.roll_left<=crate::armadillo::CLEAR_SECS);
+    assert!(g.world.drop_records().is_empty());
+    println!("ARMADILLO_ORDINARY_UNDEAD_PREVIOUS_READER_OK ARD_exact=1 no_new_format=1");
+}

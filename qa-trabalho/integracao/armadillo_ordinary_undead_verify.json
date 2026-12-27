@@ -1,0 +1,28 @@
+{
+  "parent": "581f2ee097a914151ac601728f7c044d9b0c62fa",
+  "source_g62": "ee87b094384648df0bcbabeaa6d1476151c772c5",
+  "source_blobs": {
+    "jogo/src/armadillo.rs": "7af99c5c4d4e90156b16ff7d4c8b5637e694a707",
+    "jogo/src/mobs.rs": "7cb44b07364a199768a4134b23783df41e6fd8e6",
+    "jogo/src/render/armadillo_ui.rs": "d9decea9ce016b0983f604bb3b3cebf3d90ba9be",
+    "docs/qa-armadillo-threat-contract.md": "836504a81260d34ad272e55d4ccb956ae3cbe000",
+    "qa-trabalho/integracao/armadillo_threat_reference.py": "1062e5aa2984341b028e0d338c6ef6367d5de8b1"
+  },
+  "parent_blobs": {
+    "jogo/Cargo.toml": "26b5b3978fb7eaa4ede65643dc97d9e9673118bb",
+    "jogo/src/armadillo.rs": "d575cd74e956dd77f72b7852eedcb676f0fe1ff3",
+    "jogo/src/render/mod.rs": "1da8fcb650ebaead353872eebb7673793d784e03",
+    "jogo/src/main.rs": "b2632b672558951e98a24efef71351f7a18ca2f0",
+    "jogo/src/render/armadillo_ui.rs": "65010a8562c73f16759f849e7af6629f7dbce835"
+  },
+  "edits": {
+    "jogo/Cargo.toml": "8d99e20d9db66590b6803f5d54198ad7a78fdbdd",
+    "jogo/src/armadillo.rs": "b181b624ca7c4c4b6db56658060695dafb448b95",
+    "jogo/src/render/mod.rs": "839b5eac9ac2840ae202a5c361b648baf177086c",
+    "jogo/src/main.rs": "9b80eddfd9edf2cdb6cf2c313813b745ead58ebc",
+    "jogo/src/render/armadillo_ui.rs": "48c8b83e25bf3e4c1b73d0ee2d414ade2acd237b",
+    "qa-trabalho/integracao/armadillo_ordinary_undead_process.py": "b469774bd237555095be07b43e5a337ed161b0df",
+    ".github/workflows/audit-armadillo-ordinary-undead.yml": "a24b9cc581c65483efcc5f9cf5cf16379277be62",
+    "docs/QA-APPROVED-ARMADILLO-ORDINARY-UNDEAD.md": "63b7746c3d5b9a3cd77e03b9e6f5c661ec6b27d7"
+  }
+}
