@@ -77,6 +77,7 @@ pub(crate) use native_spawn::qa_generated_spawn_candidate;
 mod native_motion;
 #[cfg(feature="qa-horse-approach-native")]
 mod native_approach;
+#[cfg(feature="qa-skeleton-egg-core")] mod skeleton_egg;
 #[cfg(feature="qa-skeleton-trap-core")] mod skeleton_trap;
 #[cfg(feature="qa-skeleton-trap-core")] pub(crate) use skeleton_trap::{TrapClock,TrapTick,PlayerObservation,TrapReceipt,RiderLink};
 #[cfg(feature="qa-skeleton-trap-profile")] pub(crate) use skeleton_trap::{TrapArchive,ArmedRecord,TrapRiderRecord,TrapMotionRecord};
