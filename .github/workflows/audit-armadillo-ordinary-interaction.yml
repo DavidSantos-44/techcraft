@@ -1,0 +1,75 @@
+name: Narrow ordinary Armadillo atomic brush and juvenile ARD2 continuity
+on:
+  push:
+    branches: ['dot/qa-approved-armadillo-ordinary-interactions']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+jobs:
+  ordinary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact inherited source and normal feature exclusion
+        working-directory: .
+        run: python qa-trabalho/integracao/armadillo_ordinary_interaction_verify.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: armadillo-ordinary-interactions
+      - name: Prior Armadillo, actual normal source, and original texture invariants
+        run: |
+          set -euo pipefail
+          cargo test --locked --features main-consolidada --lib tatu_app -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/arm-old-app.log"
+          grep -q ARMADILLO_APP_OK "$RUNNER_TEMP/arm-old-app.log"
+          for test in approved_g51_brasa_hopper_composter_combined_archive approved_g55_brasa_clock_cat_hopper_composter_combined_archive approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive horse_hay_mixed_archive slime_scheduler_factual_all_weights_and_rng_bounds; do
+            cargo test --locked --features main-consolidada --lib "$test" -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/arm-prior-$test.log"
+            grep -q 'test result: ok. 1 passed;' "$RUNNER_TEMP/arm-prior-$test.log"
+          done
+          grep -q G51_BRASA_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-prior-approved_g51_brasa_hopper_composter_combined_archive.log"
+          grep -q G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-prior-approved_g55_brasa_clock_cat_hopper_composter_combined_archive.log"
+          grep -q G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-prior-approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive.log"
+          grep -q HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK "$RUNNER_TEMP/arm-prior-horse_hay_mixed_archive.log"
+          grep -q 'SLIME_FACTUAL_WEIGHTS_OK mapped=15 exact_integer_cases=7842' "$RUNNER_TEMP/arm-prior-slime_scheduler_factual_all_weights_and_rng_bounds.log"
+          cargo test --locked --features main-consolidada --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/arm-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/arm-atlas.log"; fi
+          cargo test --locked --features main-consolidada --test dot_armadillo --test casca --test dot_cavalo --test dot_creeper --test dot_lobo --test pacote_texturas -- --test-threads=1
+          cargo check --locked --features main-consolidada --bin jogo-voxel-david
+      - name: Actual ordinary ray transaction and old reader acceptance
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_ARMADILLO_ORDINARY_WITNESS="$RUNNER_TEMP/arm-ordinary-cold.dvxl"
+          cargo build --locked --features main-consolidada,qa-armadillo-ordinary-interaction-proof --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david; if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/armadillo_ordinary_interaction_process.py "$exe" | tee "$RUNNER_TEMP/arm-ordinary.log"
+          grep -q ARMADILLO_ORDINARY_INTERACTION_OK "$RUNNER_TEMP/arm-ordinary.log"
+          test -s "$TECHCRAFT_ARMADILLO_ORDINARY_WITNESS"
+          cargo test --locked --features main-consolidada-g57-reference --lib armadillo_ordinary_previous_reader_keeps_ard2_witness -- --nocapture | tee "$RUNNER_TEMP/arm-ordinary-old.log"
+          grep -q ARMADILLO_ORDINARY_G57_READER_COMPAT_OK "$RUNNER_TEMP/arm-ordinary-old.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/arm-ordinary-old.log"

@@ -243,6 +243,8 @@ mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
+#[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
+pub use armadillo_ui::armadillo_ordinary_interaction_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;

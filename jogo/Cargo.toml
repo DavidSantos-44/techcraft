@@ -102,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-g56-reference", "qa-pearl-end-ticket-hot", "qa-slime-height-summary", "qa-slime-factual-fallback"]
+main-consolidada = ["main-consolidada-g57-reference", "qa-armadillo-ordinary-interactions"]
+main-consolidada-g57-reference = ["main-consolidada-g56-reference", "qa-pearl-end-ticket-hot", "qa-slime-height-summary", "qa-slime-factual-fallback"]
 main-consolidada-g56-reference = ["main-consolidada-g55-reference", "qa-horse-approach-native", "qa-hay-interactions"]
 main-consolidada-g55-reference = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]
 # Exact prior accepted profiles are kept for strict old-reader and atlas gates.
@@ -210,6 +211,9 @@ qa-slime-scheduler-native = ["qa-slime-origin-native"]
 qa-slime-height-summary = ["qa-slime-scheduler-native"]
 qa-slime-factual-fallback = ["qa-slime-scheduler-native"]
 qa-general66-stage = ["qa-general57-stage", "qa-slime-factual-fallback"]
+# Ordinary armadillo interaction slice only: no ASC1 or stage scope.
+qa-armadillo-ordinary-interactions = ["qa-end-normal-world"]
+qa-armadillo-ordinary-interaction-proof = ["qa-armadillo-ordinary-interactions"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

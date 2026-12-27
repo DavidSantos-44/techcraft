@@ -1,15 +1,54 @@
 use super::*;
 impl App{
+    // No signed-room selector, no filesystem work on the frame loop.
+    // Ordinary root/path is checked only on an actual targeted click.
+    #[cfg(feature="qa-armadillo-ordinary-interactions")]
+    fn ordinary_armadillo_world(&self)->bool{
+        self.eco.is_none()&&self.world.dimension==Dimension::Overworld
+            &&self.current_world.as_ref().is_some_and(|entry|java_end_runtime::ordinary_path(&entry.save_path)
+                &&["armadillo-scute-cena.cfg","armadillo-growth-cena.cfg","geral58-cena.cfg","geral59-cena.cfg",
+                    "geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg"].into_iter().all(|n|
+                        matches!(entry.dir.join(n).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)))
+    }
+    #[cfg(feature="qa-armadillo-ordinary-interactions")]
+    fn ordinary_armadillo_active(&self,index:usize)->bool{
+        let m=&self.mobs[index];let p=m.pos.block_pos();
+        m.kind==MobKind::Armadillo&&m.eco_id.is_none()&&m.id!=0&&m.health.is_finite()&&m.health>0.
+            &&self.world.is_resident(p)&&self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
+    }
     pub(super) fn use_armadillo_qa(&mut self,index:usize)->bool{
         if self.mobs[index].kind!=MobKind::Armadillo{return false;}
         // While curled or at the archival cap do not eat. Otherwise let the
         // existing livestock ray/courtship transaction handle adult feeding.
         // Juvenile acceleration needs an exact Java amount before enabling.
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SPIDER_EYE){
+            #[cfg(feature="qa-armadillo-ordinary-interactions")]
+            if self.ordinary_armadillo_world()&&matches!(crate::breeding::age(&self.mobs[index],self.farm_clock),crate::breeding::AnimalAge::Juvenile{..}){
+                // Stage/foreign, dead/inactive, curled and capacity refusals
+                // leave both item and body unchanged. Commit only after debit.
+                if !self.ordinary_armadillo_active(index)||self.mobs[index].armadillo_rolled()
+                    ||self.mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()>=crate::armadillo::CAP
+                    ||(!self.mobs[index].farm_kept&&self.mobs.iter().filter(|m|m.farm_kept).count()>=crate::farm_save::CAP){return true;}
+                let held=self.held_stack().unwrap();
+                if !crate::item::persistable_stack(held,&self.items){return true;}
+                let mut staged=self.mobs[index];
+                if crate::breeding::feed_armadillo_juvenile_ordinary(&mut staged,held.item,self.farm_clock)
+                    &&(self.survival.mode.is_creative()||self.survival.inventory.consume_from(self.survival.inventory.selected,1)){
+                    self.mobs[index]=staged;self.farm_active=true;
+                }
+                return true;
+            }
             return self.mobs[index].armadillo_rolled()||
                 self.mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()>=crate::armadillo::CAP;
         }
         if !self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_BRUSH){return false;}
+        #[cfg(feature="qa-armadillo-ordinary-interactions")]
+        if self.ordinary_armadillo_world(){
+            if self.ordinary_armadillo_active(index){
+                let _=crate::armadillo::brush_ordinary_atomic(&self.mobs[index],&mut self.survival,&self.items,&mut self.drops);
+            }
+            return true;
+        }
         if let Some(scute)=crate::armadillo::brush_held(&self.mobs[index],&mut self.survival,&self.items){
             let p=self.mobs[index].pos+Vec3::new(0.,0.45,0.);
             self.drops.push(DroppedItem::new(scute,p,Vec3::new(0.,1.8,0.)));
@@ -153,4 +192,127 @@ fn tatu_breed_prepared_app_and_reload(){
     let mut after=crate::armadillo::snapshot(&app.mobs,app.farm_clock);after.sort_by_key(|r|r.id);
     assert_eq!(after,before);assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),6);
     println!("GENERAL_ARMADILLO_BREED_APP_OK adults=2 baby=1 eyes=2 cooldown=2 reopened=1 source_before_save_unchanged=1 far_duplicates=0");
+}
+
+#[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
+pub fn armadillo_ordinary_interaction_process_proof()->Result<(),String>{
+    use crate::{breeding::{age,AnimalAge},drops::DROP_ARCHIVE_LIMIT,
+        item::{ITEM_BRUSH,ITEM_ARMADILLO_SCUTE,ITEM_SPIDER_EYE}};
+    // Marker authorizes the disposable binary proof, not ordinary gameplay.
+    // No marker is placed inside the ordinary save's directory.
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    let marker=root.join("qa-armadillo-ordinary-interaction-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT ARMADILLO ORDINARY INTERACTION DISPOSABLE 1\n"){return Err("disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("empty disposable worlds required".into());}
+    let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arm-ordinary-proof-audio.cfg"))));
+    let mut a=build();let seed=207;
+    if !a.create_world_with_proof(&worlds,"Ordinary armadillo interactions",seed,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("world absent")?;
+    assert!(java_end_runtime::ordinary_path(&entry.save_path));
+    assert!(std::fs::read_dir(&entry.dir).unwrap().all(|e|!e.unwrap().file_name().to_string_lossy().contains("cena.cfg")));
+    let cp=ChunkPos::new(0,0);a.world.generate_area(cp,2);
+    for x in 0..16{for z in 0..16{for y in 245..256{
+        a.world.set_block_quiet(IVec3::new(x,y,z),if y==249{crate::block::GRASS}else{crate::block::AIR});
+    }}}
+    a.world.relight_area(cp);
+    let adult=Vec3::new(5.5,250.,5.5);let child=Vec3::new(11.5,250.,5.5);let control=Vec3::new(11.5,250.,12.5);
+    let aim=|a:&mut App,target:Vec3,h:f32|{
+        a.player=Player::new(target+Vec3::new(0.,0.,2.5));a.player.on_ground=true;
+        let d=target+Vec3::new(0.,h,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    let setup=|a:&mut App|{
+        a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,2);
+    };
+    aim(&mut a,adult,0.35);setup(&mut a);
+    a.mobs=vec![Mob::new(MobKind::Armadillo,adult,901),Mob::new(MobKind::Armadillo,child,903),Mob::new(MobKind::Armadillo,control,905)];
+    let now=a.farm_clock;
+    a.mobs[1].breeding=AnimalAge::Juvenile{until:now+24000};
+    a.mobs[2].breeding=AnimalAge::Juvenile{until:now+24000};
+    let index=|a:&App,id:u64|a.mobs.iter().position(|m|m.id==id).unwrap();
+    let count=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_ARMADILLO_SCUTE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    let remaining=|a:&App,id:u64|match age(&a.mobs[index(a,id)],a.farm_clock){AnimalAge::Juvenile{until}=>until-a.farm_clock,_=>0};
+    a.drops.clear();a.orbs.clear();
+    a.survival.mode=GameMode::Survival;
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_BRUSH,1));
+    a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_SPIDER_EYE,4));
+    a.survival.inventory.selected=0;
+    assert!(a.ordinary_armadillo_world()&&a.ordinary_armadillo_active(index(&a,901)));
+    let initial=a.held_stack().unwrap();let counter=a.survival.use_counter;
+    let fixture_drop=DroppedItem::new(ItemStack::new(&a.items,ITEM_ARMADILLO_SCUTE,1),adult,Vec3::ZERO);
+    a.drops=vec![fixture_drop;DROP_ARCHIVE_LIMIT];let full=a.drops.clone();
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(a.drops,full);assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();a.drops.push(DroppedItem{age:f32::NAN,..fixture_drop});
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert!(a.drops[0].age.is_nan());assert_eq!(a.survival.use_counter,counter);
+    a.drops.clear();
+    // Rolled adult remains brushable; no change to legacy threat radius.
+    a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);assert!(a.mobs[index(&a,901)].armadillo_rolled());
+    a.use_right(true);a.use_right(true);
+    assert_eq!(a.held_stack().unwrap().durability,Some(32));assert_eq!(count(&a),2);
+    a.player.sprinting=false;for _ in 0..80{a.update_armadillo_threats_qa(0.05);}
+    assert!(!a.mobs[index(&a,901)].armadillo_rolled());
+    aim(&mut a,child,0.2);a.survival.inventory.selected=1;
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,3);assert_eq!(remaining(&a,903),21600);
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(remaining(&a,903),19440);
+    assert_eq!(remaining(&a,905),24000);
+    a.player.sprinting=true;a.update_armadillo_threats_qa(0.05);assert!(a.mobs[index(&a,903)].armadillo_rolled());
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(remaining(&a,903),19440);
+    a.player.sprinting=false;for _ in 0..80{a.update_armadillo_threats_qa(0.05);}
+    a.survival.inventory.selected=0;
+    assert!(a.save_game(),"{}",a.error_message);
+    let g=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(g.world.armadillo_records().len(),3);
+    assert_eq!(g.world.armadillo_records().iter().find(|r|r.id==903).unwrap().juvenile_ticks,19440);
+    assert_eq!(g.world.armadillo_records().iter().find(|r|r.id==905).unwrap().juvenile_ticks,24000);
+    assert_eq!(g.world.drop_records().iter().filter(|d|d.stack.item==ITEM_ARMADILLO_SCUTE).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);
+    assert_eq!(g.player.as_ref().unwrap().survival.inventory.slots[0].unwrap().durability,Some(32));
+    assert_ne!(g.versao,u32::from_le_bytes(*b"ASC1"));
+    if let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_ORDINARY_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(g);drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;
+    setup(&mut a);
+    assert!(a.ordinary_armadillo_world());assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Armadillo).count(),3);
+    assert_eq!(count(&a),2);assert_eq!(remaining(&a,903),19440);assert_eq!(remaining(&a,905),24000);
+    assert_eq!(a.survival.inventory.slots[1].unwrap().count,2);
+    assert_eq!(a.survival.inventory.slots[0].unwrap().durability,Some(32));
+    // Existing ARD2 cold body is admitted without transient room selection.
+    let pos=a.mobs[index(&a,903)].pos;aim(&mut a,pos,0.2);a.survival.inventory.selected=1;
+    let stage=entry.dir.join("armadillo-growth-cena.cfg");
+    std::fs::write(&stage,b"disposable scope refusal witness").map_err(|e|e.to_string())?;
+    assert!(!a.ordinary_armadillo_world());a.use_right(true);
+    assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(remaining(&a,903),19440);
+    std::fs::remove_file(&stage).map_err(|e|e.to_string())?;
+    assert!(a.ordinary_armadillo_world());
+    let ix=index(&a,903);a.mobs[ix].breeding=AnimalAge::Juvenile{until:a.farm_clock+199};
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().count,1);assert_eq!(remaining(&a,903),199);
+    a.mobs[ix].breeding=AnimalAge::Juvenile{until:a.farm_clock+200};
+    a.use_right(true);assert!(a.held_stack().is_none());assert_eq!(remaining(&a,903),180);
+    let pos=a.mobs[index(&a,901)].pos;aim(&mut a,pos,0.35);a.survival.inventory.selected=0;
+    a.use_right(true);assert_eq!(a.held_stack().unwrap().durability,Some(16));
+    a.use_right(true);assert!(a.held_stack().is_none());assert_eq!(count(&a),4);
+    a.use_right(true);assert_eq!(count(&a),4);
+    a.survival.mode=GameMode::Creative;a.survival.inventory.slots[0]=Some(initial);
+    a.use_right(true);assert_eq!(a.held_stack(),Some(initial));assert_eq!(count(&a),5);
+    println!("ARMADILLO_ORDINARY_INTERACTION_OK real_ray=1 archive_full_refused=1 malformed_refused=1 rollback_exact=1 rolled_brush=1 juvenile_24000_21600_19440=1 rolled_feed_refused=1 control_24000=1 cold_exact=1 stage_refused=1 round199_200=1 brush_break_once=1 creative_no_wear=1 normal_scheduler_off=1");
+    Ok(())
+}
+
+#[cfg(all(test,not(feature="qa-armadillo-ordinary-interactions")))]
+#[test]
+fn armadillo_ordinary_previous_reader_keeps_ard2_witness(){
+    use crate::item::{ITEM_ARMADILLO_SCUTE,ITEM_BRUSH,ITEM_SPIDER_EYE};
+    let Some(path)=std::env::var_os("TECHCRAFT_ARMADILLO_ORDINARY_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();let g=save::game_from_bytes(&bytes).unwrap();
+    assert_eq!(g.world.armadillo_records().len(),3);
+    for (id,remaining) in [(901,0),(903,19440),(905,24000)]{
+        assert_eq!(g.world.armadillo_records().iter().find(|r|r.id==id).unwrap().juvenile_ticks,remaining);
+    }
+    assert_eq!(g.world.drop_records().iter().filter(|d|d.stack.item==ITEM_ARMADILLO_SCUTE).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);
+    let inv=g.player.unwrap().survival.inventory;
+    assert_eq!(inv.slots[0].unwrap().item,ITEM_BRUSH);assert_eq!(inv.slots[0].unwrap().durability,Some(32));
+    assert_eq!(inv.slots[1].unwrap().item,ITEM_SPIDER_EYE);assert_eq!(inv.slots[1].unwrap().count,2);
+    println!("ARMADILLO_ORDINARY_G57_READER_COMPAT_OK existing_ARD2=1 ground_count=2 durability=32 juvenile_ticks=19440 no_new_version=1");
 }

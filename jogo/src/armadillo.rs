@@ -81,3 +81,22 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
         mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
     }
 }
+
+// G64 source-supported 16-wear ground-drop transaction, independent of the
+// signed scute clock. Caller proves actual ordinary active-body ray input.
+#[cfg(feature="qa-armadillo-ordinary-interactions")]
+pub(crate) fn brush_ordinary_atomic(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry,
+    drops:&mut Vec<crate::drops::DroppedItem>)->Option<()>{
+    use crate::drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive};
+    let held=state.inventory.held()?;
+    if mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()||mob.id==0
+        ||!mob.health.is_finite()||mob.health<=0.||mob.is_juvenile()
+        ||held.item!=ITEM_BRUSH||held.count!=1||held.durability.unwrap_or(0)==0
+        ||!crate::item::persistable_stack(held,registry)
+        ||drops.len()>=DROP_ARCHIVE_LIMIT||validate_archive(drops,registry).is_err(){return None;}
+    let scute=ItemStack::new(registry,ITEM_ARMADILLO_SCUTE,1);
+    let drop=DroppedItem::new(scute,mob.pos+Vec3::new(0.,0.45,0.),Vec3::new(0.,1.8,0.));
+    validate_archive(std::slice::from_ref(&drop),registry).ok()?;
+    crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
+    drops.push(drop);Some(())
+}
