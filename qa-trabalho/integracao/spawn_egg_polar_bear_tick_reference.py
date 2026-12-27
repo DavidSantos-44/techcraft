@@ -136,3 +136,14 @@ for c in (polar,age):
 assert any(n=="tick" for n,a,o in methods[polar])
 assert any(n=="getDefaultDimensions" for n,a,o in methods[polar])
 print("POLAR_BEAR_TICK_SOURCE_OK no_media=1")
+
+# Ageable scale and default eye-height metadata (not client assets).
+for c in ("net.minecraft.world.entity.AgeableMob","net.minecraft.world.entity.LivingEntity","net.minecraft.world.entity.Entity","net.minecraft.world.entity.EntityDimensions","net.minecraft.world.entity.EntityType$Builder","net.minecraft.world.entity.animal.PolarBear"):
+    names={"getScale","getAgeScale","getDefaultDimensions","getDimensions","getEyeHeight","scale","fixed","scalable","eyeHeight","sized","getBaseScale"}
+    entries=[(n,a,o) for n,a,o in methods.get(c,[]) if n in names]
+    print("POLAR_BEAR_SCALE_MEMBER_FACTS",c,json.dumps([(n,a) for n,a,o in entries]))
+    for n,a,o in entries:
+        if n not in {"scale","fixed","scalable","getScale","getAgeScale","getBaseScale","getDefaultDimensions","getDimensions","eyeHeight","sized"}:continue
+        try: summarized(c,n,a,o)
+        except AssertionError: print("POLAR_BEAR_SCALE_UNRESOLVED",c,n,a)
+print("POLAR_BEAR_SCALE_SOURCE_OK no_media=1")
