@@ -1254,6 +1254,7 @@ impl Gfx {
         #[cfg(feature="qa-skeleton-trap-visual")] {if skeleton_trap_app::visual_root_authenticated(){wanted+=1;}}
         #[cfg(feature="qa-spawn-egg-app")] {if spawn_egg_app::visual_root_authenticated(){wanted+=6;}}
         let (reserved,drop_budget)=feedback_atlas_budget(available,wanted,max_layers,sprite_atlas.total_camadas());
+        crate::diag::info(&format!("FEEDBACK_ATLAS_BUDGET wanted={wanted} reserved={reserved} desired={} drop_end={drop_budget} max={max_layers}",sprite_atlas.total_camadas()));
         crate::diag::info(&format!("atlas: folhas de entidades reservadas {reserved}/{wanted}, sprites obrigatorios intactos; somente cache de drop opcional usa o restante"));
         if reserved<wanted{crate::diag::warn("atlas: limite fisico do adaptador, usando geometria de contingencia para entidades sem folha");}
         #[cfg(feature="qa-recovery-compass-runtime")]
@@ -1356,6 +1357,7 @@ impl Gfx {
                     crate::texpack::global().and_then(|pack|crate::texpack::load_local_parrot_sheets(&pack.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_parrot_sheets(&p).ok()))
                 };
+                crate::diag::info(&format!("FEEDBACK_ATLAS_PARROT_LOCAL {}",local.is_some()));
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_parrot_sheets);
                 for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
                 (total_layers+5,Some(total_layers))
@@ -1370,6 +1372,7 @@ impl Gfx {
                     crate::texpack::global().and_then(|pack|crate::texpack::load_local_ocelot_sheet(&pack.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_ocelot_sheet(&p).ok()))
                 };
+                crate::diag::info(&format!("FEEDBACK_ATLAS_OCELOT_LOCAL {}",local.is_some()));
                 let image=local.unwrap_or_else(crate::texpack::fallback_ocelot_sheet);
                 atlas_data.extend_from_slice(&image.rgba);
                 (total_layers+1,Some(total_layers))
@@ -1394,6 +1397,7 @@ impl Gfx {
                     crate::texpack::global().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p).ok()))
                 };
+                crate::diag::info(&format!("FEEDBACK_ATLAS_SKELETON_LOCAL {}",local.is_some()));
                 let image=local.unwrap_or_else(crate::texpack::fallback_skeleton_helmet);atlas_data.extend_from_slice(&image.rgba);(total_layers+1,Some(total_layers))
             }else{(total_layers,None)}
         };
@@ -1404,6 +1408,7 @@ impl Gfx {
                     crate::texpack::global().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p).ok()))
                 };
+                crate::diag::info(&format!("FEEDBACK_ATLAS_EGGS_LOCAL {}",local.is_some()));
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_rabbit_egg_sheets);
                 for image in &sheets{atlas_data.extend_from_slice(&image.rgba);}
                 (total_layers+6,Some(total_layers))
@@ -14469,7 +14474,11 @@ impl App {
         if !stage_slime_isolated&&!egg_stage_isolated&&!stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             let passives=self.eco.is_none();
             #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
-            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
+            #[cfg(feature="qa-monster-mix-shared-cap")]
+            let spawned=self.tick_partitioned_legacy_spawner(spawn_sun,dt,passives);
+            #[cfg(not(feature="qa-monster-mix-shared-cap"))]
+            let spawned=self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives);
+            if let Some(mob)=spawned {
                 #[cfg(feature="qa-creeper-scheduler-native")]
                 if !self.native_creeper_owns_legacy(&mob){self.mobs.push(mob);}
                 #[cfg(not(feature="qa-creeper-scheduler-native"))]

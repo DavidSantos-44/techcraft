@@ -7833,6 +7833,19 @@ impl Spawner {
         hostile_cap: usize,
         passivos: bool,
     ) -> Option<Mob> {
+        self.tick_difficulty_passivos_surface(world,mobs,player_pos,sun_elevation,dt,hostile_cap,passivos,None)
+    }
+
+    // Legacy special producers and timers retain their behavior. Only
+    // the final common Overworld hostile surface roll receives the
+    // additional shared census ceiling and active-site predicate.
+    #[cfg(feature="qa-monster-mix-shared-cap")]
+    pub(crate) fn ordinary_surface_due(&self,dt:f32)->bool{self.timer-dt<=0.0}
+    pub(crate) fn tick_difficulty_passivos_surface(
+        &mut self,world:&World,mobs:&[Mob],player_pos:Vec3,sun_elevation:f32,
+        dt:f32,hostile_cap:usize,passivos:bool,
+        surface_policy:Option<(bool,&dyn Fn(IVec3)->bool)>
+    )->Option<Mob>{
         // Gerador da mina abandonada: jogador a até 16 blocos do
         // bloco gerador (raio do clássico), teto de 6 aranhas das
         // cavernas por perto, nasce em célula livre ao redor dele
@@ -7991,6 +8004,7 @@ impl Spawner {
         } else {
             hostile < hostile_cap
         };
+        let want_hostile=want_hostile&&surface_policy.as_ref().is_none_or(|(allow,_)|*allow);
         let kind = if want_hostile {
             // Noite no principal: zumbi, aranha, esqueleto e enderman.
             // Preserve a chance existente de pérola e de aranha.
@@ -8031,6 +8045,7 @@ impl Spawner {
             let below = IVec3::new(x, ground, z);
             let feet = IVec3::new(x, ground + 1, z);
             let head = IVec3::new(x, ground + 2, z);
+            if want_hostile&&surface_policy.as_ref().is_some_and(|(_,accept)|!accept(feet)){continue;}
             if world.is_solid(feet) || world.is_solid(head) {
                 continue;
             }
@@ -8484,4 +8499,26 @@ fn spawn_egg_goat_selected_side_commits_only_native_drop(){
     assert_eq!(mobs[0].goat_source_horn_mask(),Some(0));assert_eq!(mobs[0].goat_horns(),0);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);assert!(out.horn_drops.is_empty());
     assert!((100..=300).contains(&mobs[0].goat_source_traits_for_age(false).unwrap().ram));
     println!("SPAWN_EGG_GOAT_SIDE_DROP_OK actual_source_tag=1 full_archive_refusal=1 selected_right_once=1 source_scream_delay=1");
+}
+
+#[cfg(all(test,feature="qa-monster-mix-shared-cap"))]
+#[test]
+fn monster_shared_cap_special_spawner_unmodified(){
+    use crate::chunk::{Chunk,ChunkPos};
+    let seed=73;
+    let p=(-16..=16).flat_map(|z|(-16..=16).map(move|x|(x*128,z*128)))
+        .find_map(|(x,z)|crate::mineshaft::spawners_near(seed,x,z).into_iter().next()).expect("actual mineshaft plan");
+    let mut world=World::new(seed);
+    let cp=ChunkPos::from_world(p.x,p.z);
+    for dz in -1..=1{for dx in -1..=1{let c=cp.offset(dx,dz);world.insert_chunk(Chunk::new(c));}}
+    for dy in -1..=1{for dz in -2..=2{for dx in -2..=2{world.set_block_quiet(p+IVec3::new(dx,dy,dz),crate::block::AIR);}}}
+    world.set_block_quiet(p,crate::block::CAVE_SPIDER_SPAWNER);
+    let player=Vec3::new(p.x as f32+0.5,p.y as f32+1.,p.z as f32+0.5);
+    let mut old=Spawner::new(seed);let mut gated=Spawner::new(seed);
+    let a=old.tick_difficulty_passivos(&world,&[],player,-1.,3.,12,false).expect("actual cave spawn");
+    let deny=|_:IVec3|false;
+    let b=gated.tick_difficulty_passivos_surface(&world,&[],player,-1.,3.,12,false,Some((false,&deny))).expect("actual cave spawn unchanged");
+    assert_eq!(a.kind,MobKind::CaveSpider);assert_eq!(a.kind,b.kind);assert_eq!(a.id,b.id);assert_eq!(a.pos,b.pos);
+    assert_eq!(old.cave_spider_timer.to_bits(),gated.cave_spider_timer.to_bits());assert_eq!(old.rng,gated.rng);
+    println!("MONSTER_SHARED_SPECIAL_OK exact_cave_spider_body=1 timer=1 rng=1 natural_denied=1");
 }

@@ -1,0 +1,20 @@
+TECHCRAFT - PRÉVIA GERAL 79 — PENDÊNCIAS E NOVAS ESTAÇÕES
+Extraia tudo em outra pasta nova. Coloque seu textures.zip pessoal ao lado do TechCraft.exe e abra Jogar-Geral.cmd. Atualizador desligado. Não copie mundos antigos para esta pasta.
+
+PRIMEIRA PÁGINA — seis prioridades (lista ordenada; use roda/setas para os demais):
+1. Ovos de geração - animais: clique no chão com o ovo e diretamente no adulto para filhote. G muda para criativo, E abre a aba Ovos de geração. Confira consumo em sobrevivência, não consome em criativo, salve/reabra. Slot 7 coguvaca, 8 urso polar, 9 cabra; gerador de vaca/porco e ejetor nas coordenadas de OVOS-COORDENADAS.txt. Teste primeiro os ovos que falharam na 74. Dois geradores: siga ESTACOES-NOVAS.txt para cabra/urso, coguvaca e micélio. NOVO: na mesma sala, use os ovos de papagaio, jaguatirica e creeper clicando no chão. Os três geram adultos nativos; teste sobrevivência/criativo e salve/reabra. Não teste filhote, gerador ou ejetor desses três, ainda não comprovados.
+2. Papagaio - domar e seguir: o papagaio deve estar visível logo ao entrar. Domar com sementes, sentar/levantar, seguir, ombro; salve/reabra.
+3. Jaguatirica - confianca e fuga: deve estar visível ao entrar; use bacalhau, fique parado, conquiste confiança sem virar gato; salve/reabra.
+4. Cavalo esqueleto - tempestade natural: dificuldade Normal e aguarde o raio; aproxime-se do cavalo para quatro cavaleiros.
+5. Cavalo esqueleto - armadilha e cavaleiros: confira 4 cavaleiros equipados, combate e quedas raras de equipamentos.
+6. Slimes naturais: aguarde na plataforma. A bancada é isolada dos creepers e hostis não relacionados ao teste; não desative DADOS_MINECRAFT.
+
+DEMAIS PENDÊNCIAS (role a lista):
+7. Papagaio - geracao natural: fique parado no ponto indicado no PAPAGAIO-NATURAL.txt; confira nascimento visível.
+8. Papagaio - poleiros e festa: observe voo/poleiros; toca-discos usa só seu áudio local.
+9. Jaguatiricas - filhote e crescimento: alimente adultos com bacalhau, confira filhote visível e salve/reabra.
+10. Jaguatirica - geracao natural: fique parado na coordenada JAGUATIRICA-NATURAL.txt; confira nascimento e salvamento.
+
+Se você já aprovou algum dos mundos da Geral 77 ou 78, não precisa repetir. Os mundos previamente aprovados não foram incluídos. Não precisa repetir flechas, burros, mulas, cabras de investida ou demais testes aprovados.
+
+MUNDO COMUM (ajuste provisório): quando o catálogo local estiver ativo, creepers nativos ficaram nas cavernas cobertas e a geração de superfície volta a compartilhar o produtor com os demais hostis. Grupos e pesos de origem mantidos. Um teto compartilhado adicional limita as admissões de superfície sem aumentar o limite anterior. A distribuição em cavernas ainda precisa da implementação nativa completa das outras espécies. Esta é uma mitigação de excesso, não paridade final.
