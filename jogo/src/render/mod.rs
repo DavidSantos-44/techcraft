@@ -251,6 +251,10 @@ pub use armadillo_ui::armadillo_ordinary_shell_melee_process_proof;
 pub use armadillo_ui::armadillo_ordinary_leash_process_proof;
 #[cfg(feature="qa-armadillo-ordinary-undead-proof")]
 pub use armadillo_ui::armadillo_ordinary_undead_process_proof;
+#[cfg(any(test,feature="qa-goat-ordinary-horn-proof"))]
+mod goat_ordinary_horn_app;
+#[cfg(feature="qa-goat-ordinary-horn-proof")]
+pub use goat_ordinary_horn_app::goat_ordinary_horn_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -14555,6 +14559,8 @@ impl App {
         self.publish_bear_fish();
         #[cfg(feature="qa-golem-created-live")]
         let golem_live_tick=self.begin_golem_live_tick();
+        #[cfg(feature="qa-goat-ordinary-horn")]
+        let ordinary_goat_scope=self.ordinary_armadillo_leash_allowed();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         // Toca-discos tocando mais perto (allay dança/duplica);
         // sem a bancada de jukebox não há registro tocando.
@@ -14567,7 +14573,7 @@ impl App {
         #[cfg(not(feature="experimental-jukebox"))]
         let jukebox_pos: Option<Vec3> = None;
         // Peixe mirado de cada raposa/urso publicado acima.
-        let mut outcome = crate::mobs::update_mobs_full(
+        let mut outcome = crate::mobs::update_mobs_app(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -14597,6 +14603,8 @@ impl App {
             },
             // Qualquer peça de ouro acalma o piglin comum.
             crate::fauna_infernal::veste_ouro(&self.survival.armor),
+            #[cfg(feature="qa-goat-ordinary-horn")]
+            ordinary_goat_scope.then_some(crate::mobs::OrdinaryGoatHornScope{items:&self.items,active:&active}),
             |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
                 crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
                     if active(cell) { plate_contacts.insert(cell); }

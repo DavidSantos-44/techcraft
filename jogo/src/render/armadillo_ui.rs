@@ -7,7 +7,7 @@ impl App{
         self.eco.is_none()&&self.world.dimension==Dimension::Overworld
             &&self.current_world.as_ref().is_some_and(|entry|java_end_runtime::ordinary_path(&entry.save_path)
                 &&["armadillo-scute-cena.cfg","armadillo-growth-cena.cfg","geral58-cena.cfg","geral59-cena.cfg",
-                    "geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg"].into_iter().all(|n|
+                    "geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","goat-horn-cena.cfg","goat-ram-cena.cfg","parrot-cena.cfg"].into_iter().all(|n|
                         matches!(entry.dir.join(n).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)))
     }
     #[cfg(feature="qa-armadillo-ordinary-interactions")]

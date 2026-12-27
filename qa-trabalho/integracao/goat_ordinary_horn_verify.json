@@ -1,0 +1,31 @@
+{
+  "parent": "0f26a81fcfcb515a3245f79d2a6f29ff10e7e906",
+  "source_g66": "0dd7951761048e8b0521b2571ed6b76296a0e127",
+  "source_blobs": {
+    "jogo/src/mobs.rs": "1f816f37477bcd6f92ba747b887f8971381058cb",
+    "jogo/src/mobs_restantes.rs": "55723e8d12db14ba5d1eacda8b083fb88f03b8f9",
+    "jogo/src/render/general65_stage.rs": "10325e8ebe96ced30edb6621f7e5c5aebb1157cd",
+    "jogo/src/farm_save.rs": "5845c220ab3ebba1083878ec6f5e1ec7e83c99f9",
+    "jogo/qa/g66-focus/LEIA-TESTE.txt": "18849e395374044947f108b92154b1fe05c8d535"
+  },
+  "parent_blobs": {
+    "jogo/Cargo.toml": "8d99e20d9db66590b6803f5d54198ad7a78fdbdd",
+    "jogo/src/mobs_restantes.rs": "c8fce3f11c3ce5a8316173e8b647428dfceb796e",
+    "jogo/src/mobs.rs": "d90687832dccaa61c42605c629f35bf097af7e7e",
+    "jogo/src/render/mod.rs": "839b5eac9ac2840ae202a5c361b648baf177086c",
+    "jogo/src/render/armadillo_ui.rs": "48c8b83e25bf3e4c1b73d0ee2d414ade2acd237b",
+    "jogo/src/main.rs": "9b80eddfd9edf2cdb6cf2c313813b745ead58ebc"
+  },
+  "edits": {
+    "jogo/Cargo.toml": "ea3380f014c9aa6b3f9aca7660ef39479346a0bc",
+    "jogo/src/mobs_restantes.rs": "cf4c8b69e52f2a47339c918965284f9117f888af",
+    "jogo/src/mobs.rs": "0df8aa76a3bf70b4f207f0937408264787b7f800",
+    "jogo/src/render/mod.rs": "f6bd9e5585abc15a0d6b1a24838edcbefd89b78d",
+    "jogo/src/render/armadillo_ui.rs": "04dfda3b3b45061ee4222ea33eb3d7fc9a0c8688",
+    "jogo/src/main.rs": "5387f3ff3a250e195d8def4e3b4445147d8ddccf",
+    "jogo/src/render/goat_ordinary_horn_app.rs": "ccf3789d8d0fb56cbd65bab3748f38a0d35c519a",
+    "qa-trabalho/integracao/goat_ordinary_horn_process.py": "c8869d981a7d07569160036cde1d1dc4789d7d8e",
+    ".github/workflows/audit-goat-ordinary-horn.yml": "9fe64042e23cbe70133801a423237e8b7a1cf86f",
+    "docs/QA-APPROVED-GOAT-ORDINARY-HORN.md": "631f2f30332a90494000f084ec59ee2a18068fb7"
+  }
+}

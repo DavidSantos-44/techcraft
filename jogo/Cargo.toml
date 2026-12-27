@@ -102,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-armadillo-leash-reference", "qa-armadillo-ordinary-undead"]
+main-consolidada = ["main-consolidada-armadillo-undead-reference", "qa-goat-ordinary-horn"]
+main-consolidada-armadillo-undead-reference = ["main-consolidada-armadillo-leash-reference", "qa-armadillo-ordinary-undead"]
 main-consolidada-armadillo-leash-reference = ["main-consolidada-armadillo-shell-reference", "qa-armadillo-ordinary-leash"]
 main-consolidada-armadillo-shell-reference = ["main-consolidada-armadillo-interactions-reference", "qa-armadillo-ordinary-shell-melee"]
 main-consolidada-armadillo-interactions-reference = ["main-consolidada-g57-reference", "qa-armadillo-ordinary-interactions"]
@@ -223,6 +224,8 @@ qa-armadillo-ordinary-leash = ["qa-armadillo-ordinary-interactions"]
 qa-armadillo-ordinary-leash-proof = ["qa-armadillo-ordinary-leash"]
 qa-armadillo-ordinary-undead = ["qa-armadillo-ordinary-leash"]
 qa-armadillo-ordinary-undead-proof = ["qa-armadillo-ordinary-undead"]
+qa-goat-ordinary-horn = ["qa-armadillo-ordinary-leash"]
+qa-goat-ordinary-horn-proof = ["qa-goat-ordinary-horn"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
