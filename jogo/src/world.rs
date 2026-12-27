@@ -101,6 +101,7 @@ pub struct World {
     /// Ativado só pela bancada que grava VRC2; mundo legado fica None.
     pub restock_clock: Option<crate::village_restock::DayStamp>,
     #[cfg(feature="qa-native-world-clock")] pub(crate) native_clock:Option<crate::native_world_clock::Clock>,
+    #[cfg(feature="qa-slime-occupation-native")] pub(crate) engine_occupation:Option<crate::slime_population::EngineOccupation>,
     /// Inventário privado e lavoura somente no mundo QA marcado.
     pub villager_farm:Option<crate::villager_farm::FarmState>,
     /// Reprodução de aldeão QA exclusivamente em mundo V84 marcado.
@@ -128,6 +129,8 @@ pub struct World {
     armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
     witch_archive:Vec<crate::witch::Record>,
     #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
+    #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec<crate::endermite_ordinary::Record>,
+    #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:Option<crate::pearl_ordinary_core::Snapshot>,
     slime_archive:Vec<crate::slime::Record>,
     husk_archive:Vec<crate::husk::Record>,
     cave_spider_archive:Vec<crate::cave_spider::Record>,
@@ -212,6 +215,7 @@ impl World {
             registry: BlockRegistry::new(),
             restock_clock: None,
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
+            #[cfg(feature="qa-slime-occupation-native")] engine_occupation:None,
             villager_farm:None,
             villager_breed:None,
             chunks: HashMap::new(),
@@ -237,6 +241,8 @@ impl World {
             cidade: Default::default(),
             witch_archive:Vec::new(),
             #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec::new(),
+            #[cfg(feature="qa-endermite-ordinary")] ordinary_endermite_archive:Vec::new(),
+            #[cfg(feature="qa-pearl-ordinary-archive")] native_pearl_archive:None,
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -950,6 +956,24 @@ impl World {
     #[cfg(feature="qa-hut-cat-native")]
     pub(crate) fn take_hut_cat_records(&mut self)->Vec<crate::hut_cat_native::Record>{std::mem::take(&mut self.hut_cat_archive)}
 
+    #[cfg(feature="qa-endermite-ordinary")]
+    pub(crate) fn ordinary_endermite_records(&self)->&[crate::endermite_ordinary::Record]{&self.ordinary_endermite_archive}
+    #[cfg(feature="qa-endermite-ordinary")]
+    pub(crate) fn set_ordinary_endermite_records(&mut self,rows:&[crate::endermite_ordinary::Record])->bool{
+        if !crate::endermite_ordinary::valid(self.dimension,rows){return false;}
+        self.ordinary_endermite_archive=rows.to_vec();self.ordinary_endermite_archive.sort_unstable_by_key(|r|r.body.id);true
+    }
+    #[cfg(feature="qa-endermite-ordinary")]
+    pub(crate) fn take_ordinary_endermite_records(&mut self)->Vec<crate::endermite_ordinary::Record>{std::mem::take(&mut self.ordinary_endermite_archive)}
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn native_pearl_archive(&self)->Option<&crate::pearl_ordinary_core::Snapshot>{self.native_pearl_archive.as_ref()}
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn set_native_pearl_archive(&mut self,value:Option<crate::pearl_ordinary_core::Snapshot>)->bool{
+        if value.as_ref().is_some_and(|s|!s.valid(self.dimension)){return false;}
+        self.native_pearl_archive=value;true
+    }
+    #[cfg(feature="qa-pearl-ordinary-archive")]
+    pub(crate) fn take_native_pearl_archive(&mut self)->Option<crate::pearl_ordinary_core::Snapshot>{self.native_pearl_archive.take()}
     pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
         if !crate::wolf::valid(records){return false;}
         self.wolf_archive=records.to_vec();true

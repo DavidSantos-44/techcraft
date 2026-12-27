@@ -25,7 +25,7 @@ impl Life{
         }
         false
     }
-    fn valid(self)->bool{self.ticks<LIFETIME&&self.phase.is_finite()&&(0.0..0.05).contains(&self.phase)&&self.name.is_none_or(|n|!n.is_empty())}
+    pub(crate) fn valid(self)->bool{self.ticks<LIFETIME&&self.phase.is_finite()&&(0.0..0.05).contains(&self.phase)&&self.name.is_none_or(|n|!n.is_empty())}
 }
 pub fn prepared(pos:Vec3,near_expiry:bool)->Mob{let mut m=Mob::new(MobKind::Endermite,pos,ID);if near_expiry{m.endermite_lifetime.ticks=LIFETIME-2;}m}
 fn valid(m:&Mob)->bool{

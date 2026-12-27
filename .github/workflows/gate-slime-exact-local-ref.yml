@@ -1,0 +1,40 @@
+name: Exact local 1.21.1 catalogue despite a different texture pin
+on:
+  push:
+    branches: ['dot/qa-g57-slime-exact-local-ref']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general57-stage'
+jobs:
+  catalogue:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Real strict local ZIP parser and exact sibling selection
+        run: |
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_local_exact_reference -- --nocapture | tee "$RUNNER_TEMP/exact-local.log"
+          grep -q SLIME_EXACT_LOCAL_REF_OK "$RUNNER_TEMP/exact-local.log"
+          cargo test --locked --features "$FEATURES" --lib slime_biome_catalog_local_zip_strict_names_crc_scope -- --nocapture | tee "$RUNNER_TEMP/exact-crc.log"
+          grep -q SLIME_BIOME_LOCAL_JAR_OK "$RUNNER_TEMP/exact-crc.log"
+          grep -q SLIME_STRUCTURE_LOCAL_JAR_OK "$RUNNER_TEMP/exact-crc.log"

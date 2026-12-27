@@ -119,6 +119,8 @@ mod end_small_islands_java_qa;
 mod end_chorus_java_qa;
 #[cfg(feature="qa-pearl-kinematics")]
 pub mod pearl_kinematics;
+#[cfg(feature="qa-pearl-ordinary-core")]
+pub mod pearl_ordinary_core;
 mod projectile_archive;
 pub mod end_city;
 pub mod end_city_scene;
@@ -157,6 +159,7 @@ pub mod mob_model;
 pub mod mobs;
 #[cfg(feature="qa-bat-native")] pub mod bat_native;
 #[cfg(feature="qa-endermite-native")] pub mod endermite_native;
+#[cfg(feature="qa-endermite-ordinary")] pub(crate) mod endermite_ordinary;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;
@@ -398,3 +401,10 @@ pub mod vine_native;
 pub(crate) mod vine_worldgen;
 #[cfg(feature="qa-native-world-clock")]
 pub mod native_world_clock;
+
+#[cfg(feature="qa-slime-spawn-core")]
+pub mod slime_spawn;
+#[cfg(feature="qa-slime-population")]
+pub mod slime_population;
+#[cfg(feature="qa-slime-biome-catalog")] pub mod slime_biome_catalog;
+#[cfg(feature="qa-slime-biome-projection")] pub mod slime_biome_projection;

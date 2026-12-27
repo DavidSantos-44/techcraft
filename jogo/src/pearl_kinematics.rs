@@ -157,6 +157,23 @@ pub fn resident_contact(world:&crate::world::World, flight:Flight,
     }
 }
 
+/// EndPortalBlock shape in Java 1.21.1 is y 6/16..12/16, and
+/// the pearl has a 0.25 x 0.25 body. Check current body before its
+/// movement, after a non-terminal ray; this is NOT a swept impact.
+#[cfg(feature="qa-pearl-end-transit-native")]
+pub(crate) fn end_portal_contact(w:&crate::world::World,f:Flight)->bool{
+    use crate::math::IVec3;
+    let p=f.position;
+    if !p.iter().all(|v|v.is_finite()){return false;}
+    let min=[p[0]-0.125,p[1],p[2]-0.125];let max=[p[0]+0.125,p[1]+0.25,p[2]+0.125];
+    for z in min[2].floor()as i32..=max[2].floor()as i32{for y in min[1].floor()as i32..=max[1].floor()as i32{for x in min[0].floor()as i32..=max[0].floor()as i32{
+        let b=IVec3::new(x,y,z);
+        if w.is_resident(b)&&w.get_block(b)==crate::block::FINAL_PORTAL&&
+            min[0]<f64::from(x)+1.&&max[0]>f64::from(x)&&min[2]<f64::from(z)+1.&&max[2]>f64::from(z)&&
+            min[1]<f64::from(y)+0.75&&max[1]>f64::from(y)+0.375{return true;}
+    }}}
+    false
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Impact {
     Discard,

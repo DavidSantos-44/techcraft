@@ -198,6 +198,8 @@ impl App{
             let t=Instant::now();
             let p=match result{Ok(p)=>p,Err(e)=>{self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}};
             if let Err(e)=session.install(&mut self.world,&mut self.endgame,p){self.world.fail_java_sync(pos,format!("{e:?}"));self.java_end_error(e);break;}
+            #[cfg(feature="qa-pearl-stream-tickets")]
+            if !self.streamer.is_active(pos){self.queue_arrival_light_repairs();budget.spend(StreamQueue::Insert,t.elapsed().as_secs_f32()*1000.);inserted+=1;continue;}
             self.check_block_support_on_arrival(pos);
             self.falling.loaded(&self.world,pos);
             if !self.snowball_scope_active(){self.horses.spawn_chunk(&self.world,pos);}
@@ -747,12 +749,40 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
         #[cfg(feature="qa-native-clock-new-world")]
         {
             use crate::native_world_clock::Clock;
-            if app.native_clock!=Some(Clock::fresh())||crate::save::save_version_of(&b)!=Some(u32::from_le_bytes(*b"NWC1")){return Err("Criação fallback não iniciou o relógio nativo".into());}
+            // New ordinary carriers wrap NWC1 (OCC1 and possibly HLF1
+            // for actual naturally generated horses). The old process
+            // probe demanded NWC1 as the outermost version even when the
+            // new known-history envelope was correctly present.
+            let initial=crate::save::game_from_bytes(&b).map_err(|e|e.to_string())?;
+            if app.native_clock!=Some(Clock::fresh())||initial.world.native_clock!=Some(Clock::fresh()){
+                return Err("Criação fallback não iniciou o relógio nativo".into());
+            }
+            #[allow(unused_mut)] let mut expected=u32::from_le_bytes(*b"NWC1");
+            #[cfg(feature="qa-slime-occupation-native")] {
+                let fresh=crate::slime_population::EngineOccupation::new(Clock::fresh()).ok_or("Ocupação inicial inválida")?;
+                if initial.world.engine_occupation.as_ref()!=Some(&fresh)||app.world.engine_occupation.as_ref()!=Some(&fresh){
+                    return Err("Criação fallback perdeu ocupação nativa conhecida".into());
+                }
+                expected=u32::from_le_bytes(*b"OCC1");
+            }
+            #[cfg(feature="qa-horse-life-native")] if initial.world.horse_life_archive().is_some()
+                ||initial.others.iter().any(|d|d.world.horse_life_archive().is_some()){
+                expected=u32::from_le_bytes(*b"HLF1");
+            }
+            if crate::save::save_version_of(&b)!=Some(expected){return Err(format!("Envelope fallback inesperado: {:?}",crate::save::save_version_of(&b)));}
+            #[cfg(feature="qa-slime-scheduler-native")] if app.slime_scheduler.is_some(){return Err("Fallback ativou catálogo sem dados locais".into());}
             let saved=entry.clone();app.screen=ShellScreen::Playing;app.update(0.05);
             let elapsed=app.native_clock.ok_or("Relógio ausente")?;
             if elapsed.simulated_ticks()!=1||elapsed.day_ticks()!=1||!app.save_game(){return Err("Primeiro tick fallback não persistiu".into());}
             let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));cold.current_world=Some(saved.clone());cold.load_save_from(&saved.save_path)?;
             if cold.native_clock!=Some(elapsed){return Err("Relógio fallback não reabriu".into());}
+            #[cfg(feature="qa-slime-occupation-native")] {
+                let active=app.world.engine_occupation.as_ref().ok_or("Ocupação após primeiro tick ausente")?;
+                if !active.known()||active.sampled_ticks()!=1||cold.world.engine_occupation.as_ref()!=Some(active){
+                    return Err("Ocupação fallback não reabriu o primeiro tick conhecido".into());
+                }
+                println!("NATIVE_CLOCK_FALLBACK_OCC1_OK fresh=1 sampled_tick=1 cold=1 outer={expected:#x}");
+            }
             let interrupted=crate::shell::create_world_entry(&worlds,"Incomplete ordinary control",base,GameMode::Creative.name()).map_err(|e|e.to_string())?;
             cold.open_world(interrupted.clone());
             if cold.native_clock!=Some(Clock::fresh())||!interrupted.save_path.is_file(){return Err("Pasta comum sem save não iniciou o relógio".into());}
@@ -789,7 +819,51 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
     app.on_dragon_death(app.player.pos);
     let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).ok_or("Portal interior")?+IVec3::new(0,96,0);
     if app.world.get_block(inner)!=END_GATEWAY{return Err("Gateway de vitória ausente".into());}
-    app.try_end_gateway(inner);let session=app.java_session().ok_or("Sessão normal ausente")?;
+    #[cfg(not(feature="qa-pearl-ejn1-proof"))]
+    app.try_end_gateway(inner);
+    #[cfg(feature="qa-pearl-ejn1-proof")]
+    {
+        let stand=Vec3::new(inner.x as f32-3.5,inner.y as f32+0.5-(app.player.eye().y-app.player.pos.y),inner.z as f32+0.5);
+        app.player=Player::new(stand);app.player.yaw=-std::f32::consts::FRAC_PI_2;app.player.on_ground=true;
+        app.reset_streaming_around_player();app.mobs.clear();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ENDER_PEARL,2));app.survival.inventory.selected=0;
+        let owner=app.player.pos;let health=app.survival.health;
+        app.use_right(true);assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+        let mut moved=None;
+        for _ in 0..8{
+            app.tick_projectiles(0.05,false);
+            assert_eq!(app.player.pos,owner,"End gateway transfers pearl, not player");
+            let row=app.world.native_pearl_archive().unwrap().flights.rows()[0];
+            if row.flight.motion==[0.,-1.,0.]{moved=Some(row);break;}
+        }
+        let moved=moved.expect("actual EJN1 pearl gateway transfer");
+        assert_eq!(app.endgame.gateway_cooldown,2.);assert_eq!(app.survival.health,health);
+        let destination=Vec3::new(moved.flight.position[0]as f32,moved.flight.position[1]as f32,moved.flight.position[2]as f32);
+        assert!(destination.x*destination.x+destination.z*destination.z>700.*700.);
+        let original_state=app.world.native_pearl_archive().unwrap().clone();
+        let links=app.java_session().unwrap().gateway_links();assert_eq!(links.len(),1);
+        if !app.save_game(){return Err(app.error_message.clone());}
+        drop(app);
+        let mut reopened=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));
+        reopened.eco=None;reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path)?;reopened.screen=ShellScreen::Playing;
+        assert!(reopened.java_end_active());assert_eq!(reopened.player.pos,owner);
+        assert_eq!(reopened.world.native_pearl_archive(),Some(&original_state));
+        assert_eq!(reopened.java_session().unwrap().gateway_links(),links);
+        let p=destination.block_pos();let chunk=ChunkPos::from_world(p.x,p.z);
+        let deadline=Instant::now()+std::time::Duration::from_secs(30);
+        while !reopened.world.contains_chunk(chunk){
+            reopened.plan_streaming();reopened.insert_ready(&mut FrameBudget::new([true,false,false],crate::streaming::STREAM_EST_FLOOR_MS));
+            assert!(Instant::now()<deadline);std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        reopened.tick_projectiles(0.05,false);
+        assert!(reopened.world.native_pearl_archive().unwrap().flights.rows().is_empty());
+        assert_eq!(reopened.player.pos,destination);assert_eq!(reopened.survival.health,health-5.);
+        reopened.tick_projectiles(0.2,false);assert_eq!(reopened.survival.health,health-5.);assert_eq!(reopened.player.pos,destination);
+        assert_eq!(reopened.survival.inventory.count_item(ITEM_ENDER_PEARL),1);
+        app=reopened;
+        println!("PEARL_EJN1_GATEWAY_APP_OK ordinary_local_fixture=1 native_archive=1 transferred_flight=1 owner_stayed=1 actual_route=1 cold_reopen=1 terminal_once=1 raw_fall5=1");
+    }
+    let session=app.java_session().ok_or("Sessão normal ausente")?;
     let pair=session.gateway_links().into_iter().find(|p|p.0==inner).ok_or("Gateway exterior ausente")?;
     let center=ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
     let(_,plan)=session.resolver().locate_city(center,true).map_err(|e|format!("{e:?}"))?;

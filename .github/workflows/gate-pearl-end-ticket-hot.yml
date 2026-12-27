@@ -1,0 +1,69 @@
+name: Actual End portal ticket and hot owner transit
+on:
+  push:
+    branches: ['dot/qa-pearl-end-ticket-hot-r2']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-endermite-ordinary,qa-native-clock-new-world,qa-hut-cat-native,qa-vine-worldgen,qa-common-hopper-brewing'
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: pearl-ejn1-gateway
+      - name: Exact body collection and native mixed archive
+        run: |
+          export TECHCRAFT_NATIVE_PEARL_WITNESS="$RUNNER_TEMP/native-pearl.dvxl"
+          cargo test --locked --features "$PRIOR,qa-pearl-end-ticket-hot" --lib pearl_ordinary -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-pearl.log"
+          for witness in PEARL_REMOTE_TICKET_BOUNDS_OK PEARL_ORDINARY_COLLECTION_OK PEARL_ORDINARY_CLOCK_OK PEARL_ORDINARY_HANGING_RECEIPT_OK PEARL_ORDINARY_ARCHIVE_OK PEARL_ORDINARY_ARCHIVE_LEGACY_GUARD_OK; do grep -q "$witness" "$RUNNER_TEMP/native-pearl.log"; done
+          test -s "$TECHCRAFT_NATIVE_PEARL_WITNESS"
+          cargo test --locked --features "$PRIOR" --lib pearl_ordinary_archive_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/native-pearl-old.log"
+          grep -q PEARL_ORDINARY_ARCHIVE_OLD_READER_REFUSED "$RUNNER_TEMP/native-pearl-old.log"
+          export TECHCRAFT_PEARL_TRANSIT_WITNESS="$RUNNER_TEMP/pearl-transit.dvxl"
+          cargo test --locked --features "$PRIOR,qa-pearl-end-ticket-hot" --lib pearl_transit_global_archive -- --nocapture | tee "$RUNNER_TEMP/transit.log"
+          grep -q PEARL_TRANSIT_ARCHIVE_OK "$RUNNER_TEMP/transit.log"
+          cargo test --locked --features "$PRIOR,qa-pearl-ejn1-proof" --lib pearl_transit_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/transit-old.log"
+          grep -q PEARL_TRANSIT_OLD_READER_REFUSED "$RUNNER_TEMP/transit-old.log"
+      - name: Actual asynchronous scheduler bounds and release
+        run: |
+          cargo test --locked --features "$PRIOR,qa-pearl-end-ticket-hot" --lib pearl_collision_tickets_async -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/pearl-tickets.log"
+          grep -q PEARL_COLLISION_TICKETS_OK "$RUNNER_TEMP/pearl-tickets.log"
+      - name: Real ordinary App with item input, render and cold reopens
+        run: |
+          export TECHCRAFT_PEARL_TRANSIT_WITNESS="$RUNNER_TEMP/pearl-transit-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-pearl-end-ticket-hot" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          export TECHCRAFT_EXPECT_PEARL_TICKETS=1
+          export TECHCRAFT_EXPECT_PEARL_TRANSIT=1
+          export TECHCRAFT_EXPECT_PEARL_REMOTE=1
+          python ../qa-trabalho/integracao/pearl_ordinary_process.py "$exe"
+          test -s "$TECHCRAFT_PEARL_TRANSIT_WITNESS"
+          cargo test --locked --features "$PRIOR,qa-pearl-ejn1-proof" --lib pearl_transit_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/native-pearl-app-old.log"
+          grep -q PEARL_TRANSIT_OLD_READER_REFUSED "$RUNNER_TEMP/native-pearl-app-old.log"
+      - name: Actual authored local catalog EJN1 ordinary proof with native pearl
+        run: |
+          export TECHCRAFT_EXPECT_PEARL_EJN1=1
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"

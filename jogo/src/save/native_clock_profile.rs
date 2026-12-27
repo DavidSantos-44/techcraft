@@ -33,6 +33,8 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
     let inner=u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap());
     if n!=LEN||inner==VERSION||!supported_disk_version(inner){return Err(err());}
+    #[cfg(feature="qa-endermite-ordinary")]
+    if inner==endermite_ordinary_profile::VERSION{return Err(err());}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(err)?;
     let mut r=Reader{data:&bytes[start..f],at:0};let day=r.u64()?;let ticks=r.u64()?;let rem=r.u32()?;
     let enabled=match r.u8()?{0=>false,1=>true,_=>return Err(err())};

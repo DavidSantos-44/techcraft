@@ -102,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-g55-reference", "qa-horse-approach-native", "qa-hay-interactions"]
+main-consolidada = ["main-consolidada-g56-reference", "qa-pearl-end-ticket-hot", "qa-slime-height-summary", "qa-slime-factual-fallback"]
+main-consolidada-g56-reference = ["main-consolidada-g55-reference", "qa-horse-approach-native", "qa-hay-interactions"]
 main-consolidada-g55-reference = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]
 # Exact prior accepted profiles are kept for strict old-reader and atlas gates.
 main-consolidada-g55-recovery-off-reference = ["main-consolidada-g51-reference", "qa-common-hopper-brewing", "qa-common-hopper-dispenser", "qa-hut-cat-native", "qa-vine-worldgen", "qa-native-clock-new-world", "qa-grindstone-native", "qa-stonecutter-native", "qa-recovery-death-native"]
@@ -194,6 +195,21 @@ qa-common-hopper-drops = ["qa-common-hopper-chest"]
 qa-common-hopper-dispenser = ["qa-common-hopper-drops"]
 qa-lily-pad = []
 qa-swamp-native = ["qa-lily-pad"]
+qa-slime-spawn-core = []
+qa-slime-spawn-site = ["qa-slime-spawn-core", "qa-swamp-native"]
+qa-slime-population = ["qa-slime-spawn-site","qa-native-world-clock"]
+qa-slime-occupation-native = ["qa-slime-population","qa-native-clock-new-world"]
+qa-slime-census-native = ["qa-slime-occupation-native"]
+qa-slime-census-carriers = ["qa-slime-census-native"]
+qa-slime-biome-catalog = ["qa-slime-population"]
+qa-slime-biome-projection = ["qa-slime-biome-catalog","qa-cidade-ancestral"]
+qa-slime-structure-catalog = ["qa-slime-biome-projection","qa-camaras"]
+qa-slime-weighted-admission = ["qa-slime-census-carriers","qa-slime-structure-catalog"]
+qa-slime-origin-native = ["qa-slime-weighted-admission"]
+qa-slime-scheduler-native = ["qa-slime-origin-native"]
+qa-slime-height-summary = ["qa-slime-scheduler-native"]
+qa-slime-factual-fallback = ["qa-slime-scheduler-native"]
+qa-general66-stage = ["qa-general57-stage", "qa-slime-factual-fallback"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 
@@ -228,6 +244,7 @@ qa-recovery-native-items = ["qa-recovery-death-native","qa-stonecutter-native","
 qa-hay-native = ["qa-recovery-native-items"]
 qa-hay-interactions = ["qa-hay-native","qa-composter-common-native"]
 qa-general56-horse-stage = ["qa-horse-approach-native","qa-hay-interactions","qa-native-clock-new-world","qa-composter-common-app"]
+qa-general57-stage = ["qa-general56-horse-stage","qa-slime-height-summary","qa-pearl-end-ticket-hot"]
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
@@ -242,6 +259,7 @@ qa-chiseled-bookshelf-multi-mining = ["qa-chiseled-bookshelf-multi-app"]
 # Verified ordinary Grindstone subset. Actual App proof in disposable tests.
 qa-bat-native = ["render"]
 qa-endermite-native = ["render","qa-masmorra"]
+qa-endermite-ordinary = ["qa-endermite-native", "qa-end-normal-world"]
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
 qa-grindstone-runtime = ["qa-grindstone-app"]
@@ -318,6 +336,13 @@ qa-light-hybrid-stack = []
 qa-light-hybrid-runtime = ["qa-light-hybrid-stack","experimental-mesh-sections-app"]
 # Isolated Java pearl kinematics/cooldown planner; never enables App.
 qa-pearl-kinematics = []
+qa-pearl-ordinary-core = ["qa-pearl-kinematics"]
+qa-pearl-ordinary-archive = ["qa-pearl-ordinary-core"]
+qa-pearl-ordinary-runtime = ["qa-pearl-ordinary-archive","qa-endermite-ordinary","render"]
+qa-pearl-stream-tickets = ["qa-pearl-ordinary-runtime"]
+qa-pearl-ejn1-proof = ["qa-pearl-stream-tickets"]
+qa-pearl-end-transit-native = ["qa-pearl-ejn1-proof"]
+qa-pearl-end-ticket-hot = ["qa-pearl-end-transit-native"]
 # Test-only independent envelope, no DVXL version allocated.
 qa-pearl-flight-envelope = ["qa-pearl-kinematics"]
 # Signed, disposable T scene only. Never enabled by the ordinary build.
@@ -477,3 +502,12 @@ required-features = ["qa-end-city-region-catalog"]
 [[example]]
 name = "astra_eco"
 required-features = ["qa-cidade-ancestral"]
+
+[[example]]
+name = "qa_general57_stage"
+path = "examples/qa_general57_stage.rs"
+required-features = ["main-consolidada","qa-general57-stage"]
+
+[[example]]
+name = "qa_general66_stage"
+required-features = ["main-consolidada", "qa-general66-stage"]

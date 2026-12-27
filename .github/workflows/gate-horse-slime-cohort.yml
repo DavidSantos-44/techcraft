@@ -1,0 +1,67 @@
+name: Compatible horse hay and natural slime cohort
+on:
+  push:
+    branches: ['dot/qa-horse-slime-cohort']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  OLD: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general56-horse-stage'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: horse-slime-cohort
+      - name: Mixed native archive and earlier exact inner bytes
+        run: |
+          export TECHCRAFT_G57_MIXED_WITNESS="$RUNNER_TEMP/g57-mixed.dvxl"
+          cargo test --locked --features "$OLD,qa-slime-scheduler-native" --lib horse_hay_mixed_archive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g57-mixed.log"
+          grep -q HORSE_HAY_ARCHIVE_OK "$RUNNER_TEMP/g57-mixed.log"
+          grep -q HORSE_SLIME_COHORT_ARCHIVE_OK "$RUNNER_TEMP/g57-mixed.log"
+          test -s "$TECHCRAFT_G57_MIXED_WITNESS"
+          cargo test --locked --features "$OLD" --lib horse_slime_cohort_old_g56_refuses_nested_slime_archive -- --nocapture | tee "$RUNNER_TEMP/g57-old.log"
+          grep -q HORSE_SLIME_COHORT_G56_OLD_READER_REFUSED "$RUNNER_TEMP/g57-old.log"
+      - name: Actual ordinary mixed horse and occupation lifecycle
+        run: |
+          cargo build --locked --features "$OLD,qa-slime-scheduler-native" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/g57-horse.log"
+          for witness in HORSE_LIFE_APP_OK HORSE_NATIVE_BIRTH_APP_OK HORSE_NATIVE_APPROACH_APP_OK HORSE_HAY_APP_OK HORSE_SLIME_COHORT_APP_OK; do grep -q "$witness" "$RUNNER_TEMP/g57-horse.log"; done
+      - name: Real native scheduled slime, cross-chunk, census and save regressions
+        run: |
+          cargo test --locked --features "$OLD,qa-slime-scheduler-native" --lib slime_scheduler_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g57-slime.log"
+          for witness in SLIME_SCHEDULE_REAL_TICK_OK SLIME_SCHEDULE_CROSS_CHUNK_OK SLIME_SCHEDULE_RADIUS6_CPU_OK; do grep -q "$witness" "$RUNNER_TEMP/g57-slime.log"; done
+          cargo test --locked --features "$OLD,qa-slime-scheduler-native" --lib slime_weighted_admission_real_app_group_no_bias -- --nocapture | tee "$RUNNER_TEMP/g57-census.log"
+          grep -q SLIME_WEIGHTED_REAL_APP_OK "$RUNNER_TEMP/g57-census.log"
+          grep -q SLIME_ORIGIN_REAL_APP_OK "$RUNNER_TEMP/g57-census.log"
+      - name: Full combined regressions, main atlas unchanged
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          cargo test --locked --features "$OLD,qa-slime-scheduler-native" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g57-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g57-full.log" | tail -200; tail -250 "$RUNNER_TEMP/g57-full.log"; exit 1; }
+          grep -E 'HORSE_SLIME_COHORT|SLIME_SCHEDULE_|CONNECTIVITY_MAP_ACTUAL_APP_OK|test result:' "$RUNNER_TEMP/g57-full.log"
+          grep -q CONNECTIVITY_MAP_ACTUAL_APP_OK "$RUNNER_TEMP/g57-full.log"
+          cargo test --locked --features "$OLD,qa-slime-scheduler-native" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g57-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g57-atlas.log"; fi

@@ -101,7 +101,16 @@ pub fn horse_life_process_proof()->Result<(),String>{
     assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_GOLDEN_CARROT),2);
     a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert_eq!(a.horses.native_record(53).unwrap().life.love,600);
     a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
+    #[cfg(feature="qa-slime-occupation-native")]
+    let occupation=a.world.engine_occupation.clone().expect("known actual ordinary occupation");
+    #[cfg(feature="qa-slime-occupation-native")]
+    assert!(occupation.known()&&!occupation.records().is_empty()&&occupation.sampled_ticks()==a.native_clock.unwrap().simulated_ticks());
     let expected=a.horses.native_archive().unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;
+    #[cfg(feature="qa-slime-occupation-native")]
+    {
+        assert_eq!(a.world.engine_occupation,Some(occupation));
+        println!("HORSE_SLIME_COHORT_APP_OK ordinary=1 actual_ticks=1 horse_and_occupation_reopen=1");
+    }
     assert_eq!(a.horses.native_archive(),Some(expected));assert_eq!(a.horses.native_record(53).unwrap().life.love,599);
     #[cfg(feature="qa-horse-birth-native")]
     {

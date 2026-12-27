@@ -15,6 +15,8 @@ def run(exe, root, env, flag, marker):
                        errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
     print(p.stdout, flush=True)
     assert p.returncode == 0 and marker in p.stdout, (p.returncode, marker)
+    if flag=="--techcraft-end-normal-process-proof" and os.environ.get("TECHCRAFT_EXPECT_PEARL_EJN1")=="1":
+        assert "PEARL_EJN1_GATEWAY_APP_OK" in p.stdout
 
 def main(exe):
     with tempfile.TemporaryDirectory(prefix="end-common-process-") as temp:

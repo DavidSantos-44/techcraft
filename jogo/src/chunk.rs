@@ -422,6 +422,24 @@ impl Chunk {
         }
     }
 
+    /// WORLD_SURFACE: highest non-air, including fluids and foliage.
+    /// Existing exact section counts allow skipping all-air sections;
+    /// no new per-chunk storage or mutation/invalidation cost.
+    #[cfg(feature="qa-slime-height-summary")]
+    pub(crate) fn world_surface_non_air(&self,x:i32,z:i32)->i32{
+        debug_assert!((0..CHUNK_SIZE).contains(&x)&&(0..CHUNK_SIZE).contains(&z));
+        let column=(x+z*CHUNK_SIZE)as usize;
+        let stride=(CHUNK_SIZE*CHUNK_SIZE)as usize;
+        for (section,summary) in self.sections.iter().enumerate().rev(){
+            if summary.non_air==0{continue;}
+            let bottom=section*SECTION_HEIGHT as usize;
+            for y in (bottom..bottom+SECTION_HEIGHT as usize).rev(){
+                if !self.blocks[column+y*stride].is_air(){return y as i32;}
+            }
+        }
+        -1
+    }
+
     /// Mesmo resultado da busca descendente anterior e exato após edição.
     pub(crate) fn surface_height(&self,x:i32,z:i32,registry:&BlockRegistry)->i32{
         debug_assert!((0..CHUNK_SIZE).contains(&x)&&(0..CHUNK_SIZE).contains(&z));
