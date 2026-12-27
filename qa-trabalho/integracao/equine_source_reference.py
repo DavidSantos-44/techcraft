@@ -1009,3 +1009,55 @@ with zipfile.ZipFile(inner) as z:
         p="data/minecraft/tags/worldgen/biome/"+name+".json"
         print("SPAWN_EGG_RABBIT_BIOME_FACT",name,json.dumps(json.loads(z.read(p))["values"]))
 print("SPAWN_EGG_VARIANT_SOURCE_OK no_media=1")
+
+# Native selected spawner and dispenser routes. Report factual metadata,
+# constants and call order, never code or media.
+spawner="net.minecraft.world.level.BaseSpawner"
+spawner_be="net.minecraft.world.level.block.entity.SpawnerBlockEntity"
+spawn_data="net.minecraft.world.level.SpawnData"
+for klass,names in [
+    (spawner,("setEntityId","isNearPlayer","serverTick","clientTick","delay","load","save","getOrCreateNextSpawnData","setNextSpawnData","getOrCreateDisplayEntity")),
+    (spawner_be,("setEntityId","serverTick","loadAdditional","saveAdditional")),
+    (spawn_data,("getEntityToSpawn","getCustomSpawnRules","getEquipment"))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("SPAWN_EGG_STATION_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_STATION_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):active=line.startswith(spawner+" -> ")
+    elif active:
+        m=re.search(r"<init>\(([^)]*)\).* -> (\S+)$",line)
+        if m:
+            rs=bytecode_ctor(spawner,m.group(1))
+            print("SPAWN_EGG_STATION_DEFAULTS",m.group(1),json.dumps(members(rs,spawner),sort_keys=True,separators=(",",":")))
+            for i,(op,t) in enumerate(rs):
+                if op=="putfield":
+                    a=re.search(r"// Field (\w+):",t)
+                    if a:
+                        names=[n for _,n,o in fields.get(spawner,[]) if o==a.group(1)]
+                        if names:print("SPAWN_EGG_STATION_FIELD_INIT",names,rs[max(0,i-1)][0],rs[max(0,i-1)][1].strip().split("//")[0].strip())
+dispenser_matches=0
+for klass in sorted(classes):
+    if not klass.startswith("net.minecraft.core.dispenser.DispenseItemBehavior$"):continue
+    for n,a,o in methods.get(klass,[]):
+        if n!="execute":continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        order=calls_exact(rs,klass)
+        if not any(owner==egg for owner,name,args in order):continue
+        dispenser_matches+=1
+        print("SPAWN_EGG_DISPENSER_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_DISPENSER_ORDER",json.dumps(order,separators=(",",":")))
+assert dispenser_matches>=1,dispenser_matches
+for klass in ("net.minecraft.world.entity.animal.MushroomCow","net.minecraft.world.entity.animal.goat.Goat","net.minecraft.world.entity.animal.PolarBear",
+    "net.minecraft.world.entity.animal.sniffer.Sniffer","net.minecraft.world.entity.animal.camel.Camel"):
+    if klass not in classes:continue
+    for n,a,o in methods.get(klass,[]):
+        if n not in ("finalizeSpawn","getBreedOffspring","getVariant","setVariant","createAttributes","getDimensions","setScreamingGoat","setLeftHorn","setRightHorn","isBaby","canMate","requiresCustomPersistence"):continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("SPAWN_EGG_NEXT_FARM_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_NEXT_FARM_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+print("SPAWN_EGG_STATION_SOURCE_OK no_media=1")
