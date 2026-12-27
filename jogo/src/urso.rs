@@ -367,3 +367,55 @@ mod tests {
         println!("URSO_SPAWN_OK taiga_nevada=1 oceano_congelado=1 filhote_as_vezes=1");
     }
 }
+
+/// Source client interpolation is separate from the server body. Source
+/// server metadata audit 52046234046: client animation steps +/-1, clamps
+/// to [0,6], uses lerp(previous,current,partial)/6. No saved client state.
+#[cfg(feature="qa-spawn-egg-polar-bear")]
+#[derive(Clone,Copy,Debug,Default)]
+pub(crate) struct SourceStandPose{previous:u8,current:u8,fraction:f32}
+#[cfg(feature="qa-spawn-egg-polar-bear")]
+impl SourceStandPose{
+    pub(crate) fn advance(&mut self,standing:bool,ticks:u64,partial:f32){
+        if !partial.is_finite()||!(0.0..=1.0).contains(&partial){return;}
+        // Same flag sampled for completed client ticks in this frame.
+        // Seven steps saturate both endpoints, so larger constant-state
+        // batches are equivalent without unbounded work.
+        for _ in 0..ticks.min(7){self.previous=self.current;self.current=if standing{(self.current+1).min(6)}else{self.current.saturating_sub(1)};}
+        self.fraction=partial;
+    }
+    pub(crate) fn progress(self)->f32{
+        (f32::from(self.previous)+(f32::from(self.current)-f32::from(self.previous))*self.fraction)/6.
+    }
+}
+#[cfg(all(test,feature="qa-spawn-egg-polar-bear"))]
+#[test]
+fn spawn_egg_polar_bear_client_stand_source_interpolation(){
+    let mut p=SourceStandPose::default();assert_eq!(p.progress(),0.);
+    p.advance(true,1,0.);assert_eq!(p.progress(),0.);
+    p.advance(true,0,0.5);assert_eq!(p.progress(),0.5/6.);
+    p.advance(true,5,1.);assert_eq!(p.progress(),1.);
+    p.advance(false,1,0.5);assert_eq!(p.progress(),5.5/6.);
+    p.advance(false,6,1.);assert_eq!(p.progress(),0.);
+    p.advance(true,100,0.2);assert_eq!(p.progress(),1.);
+    p.advance(false,100,0.7);assert_eq!(p.progress(),0.);
+    println!("SPAWN_EGG_POLAR_BEAR_STAND_OK client_tick6=1 interpolated=1 bounded=1 server_body_independent=1");
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-polar-bear"))]
+#[test]
+fn spawn_egg_polar_bear_native_standing_does_not_change_server_body(){
+    use crate::{block::GRASS,math::{IVec3,Vec3},world::World,mobs::{Mob,MobKind,update_mobs_full}};
+    let mut w=World::new(7);w.generate_area(crate::chunk::ChunkPos::new(0,0),1);
+    for x in -5..=16{for z in -5..=16{for y in 219..=224{w.set_block_quiet(IVec3::new(x,y,z),if y==219{GRASS}else{crate::block::AIR});}}}
+    let mut bear=Mob::new(MobKind::PolarBear,Vec3::new(8.5,220.,8.5),71);assert!(bear.mark_egg_spawned());
+    bear.hurt(1.,Vec3::ZERO);let mut mobs=vec![bear];let mut drops=Vec::new();let mut seen=false;
+    for _ in 0..80{
+        update_mobs_full(&mut mobs,&w,Vec3::new(10.0,220.,8.5),true,0.5,0.05,false,None,None,None,None,&mut drops,crate::golfinho::PlayerWater::Dry,false,|_|{});
+        let m=&mut mobs[0];m.complete_selected_bear_visual(1,1.);
+        assert_eq!(m.def().half_width,0.7);assert_eq!(m.def().height,1.4);
+        if m.bear_standing()&&m.bear_stand_progress()>=0.5{seen=true;break}
+    }
+    assert!(seen,"native bear trigger must advance actual pose");
+    println!("SPAWN_EGG_POLAR_BEAR_NATIVE_STAND_OK actual_ai_flag=1 client_animation=1 authoritative_geometry_constant=1");
+}

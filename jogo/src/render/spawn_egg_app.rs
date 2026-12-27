@@ -121,6 +121,7 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     let reg=crate::item::ItemRegistry::new();let mut st=SurvivalState::new();st.mode=GameMode::Survival;
     for(i,id)in [spawn_egg::COW,spawn_egg::SHEEP,spawn_egg::CHICKEN,spawn_egg::RABBIT,spawn_egg::PIG].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&reg,id,5));}
     #[cfg(feature="qa-spawn-egg-mooshroom")] {st.inventory.slots[6]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,5));}
+    #[cfg(feature="qa-spawn-egg-polar-bear")] {st.inventory.slots[7]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -158,6 +159,15 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     {a.survival.inventory.set_selected(6);aim(&mut a,p(22.5,220.,10.5),p(22.5,219.99,8.5));a.use_right(true);let pos=a.mobs.last().ok_or("coguvaca ausente")?.pos;assert_eq!(a.mobs.last().unwrap().kind,MobKind::MooshroomRed);
         aim(&mut a,p(22.5,220.,10.5),pos+Vec3::new(0.,0.7,0.));a.use_right(true);assert!(a.mobs.last().is_some_and(|m|m.kind.is_mooshroom()&&m.is_juvenile()));assert_eq!(a.survival.inventory.held().unwrap().count,3);println!("SPAWN_EGG_MOOSHROOM_APP_OK actual_red_adult=1 same_type_child=1");}
+    #[cfg(feature="qa-spawn-egg-polar-bear")]
+    {
+        a.survival.inventory.set_selected(7);aim(&mut a,p(28.5,220.,22.5),p(28.5,219.99,20.5));a.use_right(true);
+        let bear=a.mobs.last().ok_or("urso polar ausente")?;let pos=bear.pos;assert_eq!(bear.kind,MobKind::PolarBear);assert_eq!(bear.def().half_width,0.7);assert_eq!(bear.def().height,1.4);
+        aim(&mut a,p(28.5,220.,22.5),pos+Vec3::new(0.,0.7,0.));a.use_right(true);
+        let child=a.mobs.last().ok_or("filhote de urso polar ausente")?;assert!(child.kind==MobKind::PolarBear&&child.is_juvenile());assert_eq!(child.def().half_width,0.35);assert_eq!(child.def().height,0.7);
+        assert_eq!(a.survival.inventory.held().unwrap().count,3);
+        println!("SPAWN_EGG_POLAR_BEAR_APP_OK actual_adult=1 actual_child=1 survival_debit=2 authoritative_body=1");
+    }
     let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;let count=a.survival.use_counter;
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),before);assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.survival.use_counter,count);assert_eq!(a.mobs.iter().find(|m|m.kind==MobKind::Rabbit).unwrap().egg_rabbit_variant(),Some(rabbit));
@@ -245,7 +255,13 @@ fn spawn_egg_rabbit_actual_gpu(){
 #[cfg(feature="qa-spawn-egg-spawner-app")]
 impl App{
     pub(super) fn complete_egg_spawner_ticks(&mut self,before:u64,clock:crate::native_world_clock::Clock){
-        if !self.spawn_egg_active()||self.world.egg_spawner_clocks.is_empty(){return}
+        if !self.spawn_egg_active(){return}
+        #[cfg(feature="qa-spawn-egg-polar-bear")]
+        {
+            let partial=clock.remainder()as f32/1_000_000_000.;let ticks=clock.simulated_ticks().saturating_sub(before);
+            for mob in &mut self.mobs{mob.complete_selected_bear_visual(ticks,partial);}
+        }
+        if self.world.egg_spawner_clocks.is_empty(){return}
         let mut rows=std::mem::take(&mut self.world.egg_spawner_clocks);let mut sequence=self.survival.use_counter;
         for tick in before.saturating_add(1)..=clock.simulated_ticks(){
             for (&key,c) in &mut rows{

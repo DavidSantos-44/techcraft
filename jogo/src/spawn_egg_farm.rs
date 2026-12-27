@@ -78,6 +78,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
 }
 fn supported(egg:Egg)->bool{
     #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
+    #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return true}
     matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)
 }
 fn matches_source_type(egg:Egg,kind:MobKind)->bool{
@@ -192,6 +193,7 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
     let pos=Vec3::new(pos[0]as f32,pos[1]as f32,pos[2]as f32);let cell=pos.block_pos();let support=cell+IVec3::new(0,-1,0);
     if !inside_world(w,cell)||!inside_world(w,support){return Attempt::Skipped}
@@ -262,6 +264,26 @@ mod tests{
         w.set_farm_records(&rows).unwrap();let bytes=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());let game=crate::save::game_from_bytes(&bytes).unwrap();assert_eq!(game.world.farm_records(),rows);
         let mut loaded=Vec::new();crate::farm_save::restore(&mut loaded,&rows,0);assert_eq!(loaded.iter().map(|m|m.kind).collect::<Vec<_>>(),vec![MobKind::MooshroomRed,MobKind::MooshroomBrown,MobKind::MooshroomBrown]);assert_eq!(loaded[1].aabb(),mobs[1].aabb());
         println!("SPAWN_EGG_MOOSHROOM_OK native_red_default=1 mutation_1_1024=1 brown_same_entity=1 actual_baby=2 cold_variant_age_geometry=1");
+    }
+    #[cfg(feature="qa-spawn-egg-polar-bear")]
+    #[test]fn spawn_egg_polar_bear_native_body_age_and_cold(){
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let at=IVec3::new(8,220,8);w.set_block_quiet(at,block::GRASS);
+        let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,3));let mut mobs=Vec::new();
+        let adult=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:at,face:IVec3::new(0,1,0)},61,0,256,&mut Script::new(&[],&[0.25])).unwrap();
+        assert_eq!(adult.kind,MobKind::PolarBear);assert!(!adult.baby);assert_eq!(mobs[0].def().half_width,0.7);assert_eq!(mobs[0].def().height,1.4);assert_eq!(mobs[0].health,30.);
+        let baby=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:61},63,0,256,&mut Script::new(&[],&[])).unwrap();
+        assert!(baby.baby);assert_eq!(mobs[1].def().half_width,0.35);assert_eq!(mobs[1].def().height,0.7);assert_eq!(mobs[1].visual_scale(),0.5);assert_eq!(inv.held().unwrap().count,1);
+        assert!(!crate::breeding::accepts_food(MobKind::PolarBear,crate::item::ITEM_SALMON));
+        let rows=crate::farm_save::snapshot(&mobs,0);assert!(rows.iter().all(|v|v.extra==Some(crate::farm_save::FarmExtra::SpawnEgg)));
+        w.set_farm_records(&rows).unwrap();let raw=crate::save::game_to_bytes(&w,None,&std::collections::HashMap::new());let game=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(game.world.farm_records(),rows);
+        let mut restored=Vec::new();crate::farm_save::restore(&mut restored,&rows,0);
+        assert_eq!(restored[0].aabb(),mobs[0].aabb());assert_eq!(restored[1].aabb(),mobs[1].aabb());
+        assert!(crate::breeding::advance_with_birth_events(&mut restored,&w,23999,false,|_,_|panic!("not a food breed")));
+        assert!(!crate::breeding::advance_with_birth_events(&mut restored,&w,24000,false,|_,_|panic!("not a food breed")));
+        assert_eq!(restored[1].def().half_width,0.7);assert_eq!(restored[1].def().height,1.4);
+        assert!(!restored[1].is_juvenile()&&restored[1].egg_spawned());
+        println!("SPAWN_EGG_POLAR_BEAR_OK actual_native_adult=1 same_type_child=1 authoritative_age_dimensions=1 cold_origin=1 maturity24000=1");
     }
     #[test]fn spawn_egg_farm_rabbit_source_variant_and_cold_body(){
         use RabbitVariant::*;let mut counts=[0;6];

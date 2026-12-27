@@ -105,6 +105,10 @@ fn instrument_table()->&'static [Option<Instrument>]{
             (512,514,"purpur_pillar"),(515,517,"purpur_slab"),(518,557,"purpur_stairs"),
             (558,563,"end_rod"),(566,569,"ender_chest"),(614,621,"bee_nest"),(622,629,"beehive"),
         ]{for n in start..=end{set(BlockId(n),name);}}
+        // Selected configured cage has the same source block identity as
+        // a normal spawner, whose audited property is BaseDrum.
+        #[cfg(feature="qa-spawn-egg-spawner-profile")]
+        set(EGG_CONFIGURED_SPAWNER,"spawner");
         for n in WATER_FLOWING.0..=WATER_FALLING.0{set(BlockId(n),"water");}
         for n in LAVA_FLOWING.0..=LAVA_FALLING.0{set(BlockId(n),"lava");}
         for n in [WATER,LAVA]{set(n,if n==WATER{"water"}else{"lava"});}
@@ -292,6 +296,11 @@ mod tests{
             (crate::panda::CAULE,Harp),(crate::panda::CAULE_FOLHOSO,Harp),(crate::panda::ANDAIME_FIRST,Harp),
             (crate::panda::BLOCO_BAMBU,Bass),(crate::panda::TABUAS,Bass),(crate::panda::MOSAICO,Bass)];
         for (id,want) in examples{assert_eq!(below(id),Some(want),"{id:?}");}
+        #[cfg(feature="qa-spawn-egg-spawner-profile")]
+        {
+            assert_eq!(below(EGG_CONFIGURED_SPAWNER),Some(BaseDrum));
+            assert_eq!(below(EGG_CONFIGURED_SPAWNER),below(BLAZE_SPAWNER));
+        }
         for n in crate::arqueologia::SUSPICIOUS_FIRST.0..crate::arqueologia::DECORATED_POT.0{
             assert_eq!(below(BlockId(n)),Some(Snare),"suspeito auditado");
         }

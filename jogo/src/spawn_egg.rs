@@ -13,14 +13,17 @@ pub(crate) const PIG:ItemId=ItemId(FIRST+2);
 pub(crate) const RABBIT:ItemId=ItemId(FIRST+3);
 pub(crate) const SHEEP:ItemId=ItemId(FIRST+4);
 #[cfg(feature="qa-spawn-egg-mooshroom")] pub(crate) const MOOSHROOM:ItemId=ItemId(FIRST+5);
+#[cfg(feature="qa-spawn-egg-polar-bear")] pub(crate) const POLAR_BEAR:ItemId=ItemId(FIRST+6);
 // Subsequence of the exact Java 1.21.1 SPAWN_EGGS creative display order.
 // Only these actual native farm carriers are in this selected slice.
-pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize]=[
+pub(crate) const EGGS:[Egg;5+cfg!(feature="qa-spawn-egg-mooshroom") as usize+cfg!(feature="qa-spawn-egg-polar-bear") as usize]=[
     Egg{item:CHICKEN,kind:MobKind::Chicken,name:"ovo gerador de galinha",key:"item.minecraft.chicken_spawn_egg",rgb:[10592673,16711680]},
     Egg{item:COW,kind:MobKind::Cow,name:"ovo gerador de vaca",key:"item.minecraft.cow_spawn_egg",rgb:[4470310,10592673]},
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     Egg{item:MOOSHROOM,kind:MobKind::MooshroomRed,name:"ovo gerador de coguvaca",key:"item.minecraft.mooshroom_spawn_egg",rgb:[10489616,12040119]},
     Egg{item:PIG,kind:MobKind::Pig,name:"ovo gerador de porco",key:"item.minecraft.pig_spawn_egg",rgb:[15771042,14377823]},
+    #[cfg(feature="qa-spawn-egg-polar-bear")]
+    Egg{item:POLAR_BEAR,kind:MobKind::PolarBear,name:"ovo gerador de urso polar",key:"item.minecraft.polar_bear_spawn_egg",rgb:[15658718,14014157]},
     Egg{item:RABBIT,kind:MobKind::Rabbit,name:"ovo gerador de coelho",key:"item.minecraft.rabbit_spawn_egg",rgb:[10051392,7555121]},
     Egg{item:SHEEP,kind:MobKind::Sheep,name:"ovo gerador de ovelha",key:"item.minecraft.sheep_spawn_egg",rgb:[15198183,16758197]},
 ];
@@ -44,6 +47,7 @@ fn spawn_egg_catalog_exact_source_subset_and_native_registry(){
     let reg=ItemRegistry::new();
     let mut kinds=vec![MobKind::Chicken,MobKind::Cow,MobKind::Pig,MobKind::Rabbit,MobKind::Sheep];
     #[cfg(feature="qa-spawn-egg-mooshroom")] kinds.insert(2,MobKind::MooshroomRed);
+    #[cfg(feature="qa-spawn-egg-polar-bear")] {let i=kinds.iter().position(|k|*k==MobKind::Rabbit).unwrap();kinds.insert(i,MobKind::PolarBear);}
     assert_eq!(EGGS.map(|e|e.kind).as_slice(),kinds.as_slice());
     let pig=by_item(PIG).unwrap();assert_eq!(pig.color(0),[240,165,162]);assert_eq!(pig.color(1),[219,99,95]);
     for e in EGGS{let d=reg.get(e.item).unwrap();assert_eq!(d.max_stack,64);assert!(d.places.is_none()&&d.food.is_none());

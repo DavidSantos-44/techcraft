@@ -1044,6 +1044,7 @@ pub struct Mob {
     /// (transitório, publicado pela casca a cada passo).
     bear_anger_mob:Option<u64>,
     bear_stand_left:f32,
+    #[cfg(feature="qa-spawn-egg-polar-bear")] bear_client_pose:crate::urso::SourceStandPose,
     pub(crate) bear_fish:Option<(u32,Vec3)>,
     /// Panda: genes (principal, oculto), comida na boca com
     /// tempo de comer sentado, tempo sentado/rolando, espirro
@@ -1197,6 +1198,7 @@ impl Mob {
             fox_trusting:false,fox_sleep_left:0.,fox_pounce_cooldown:0.,
             fox_eat_left:crate::raposa::EAT_SECS,fox_fish:None,
             bear_anger_mob:None,bear_stand_left:0.,bear_fish:None,
+            #[cfg(feature="qa-spawn-egg-polar-bear")] bear_client_pose:crate::urso::SourceStandPose::default(),
             panda_genes:(crate::panda::gene_do_sorteio(seed),
                 crate::panda::gene_do_sorteio(seed>>17^0x9e37)),
             panda_held:None,panda_eat_left:0.,panda_sit_left:0.,
@@ -1267,6 +1269,8 @@ impl Mob {
             // Filhote de tartaruga é bem menor (0,36 x 0,12).
             #[cfg(feature="qa-farm-source-dimensions")]
             if self.source_farm_dimensions_selected&&crate::creeper_game_damage::source_farm_dimensions(self.kind,true).is_some(){return 0.5;}
+            #[cfg(feature="qa-spawn-egg-polar-bear")]
+            if self.source_farm_dimensions_selected&&self.kind==MobKind::PolarBear{return 0.5;}
             if self.kind==MobKind::Turtle{crate::tartaruga::BABY_SCALE}else{0.55}
         } else { 1.0 }
     }
@@ -1342,12 +1346,16 @@ impl Mob {
     #[cfg(feature="qa-farm-source-dimensions")]
     pub(crate) fn select_source_farm_dimensions(&mut self)->bool{
         let selected=crate::creeper_game_damage::source_farm_dimensions(self.kind,self.is_juvenile()).is_some();
+        // The bear has its own verified age scale, without enlarging the
+        // creeper farm damage classification to unverified body types.
+        #[cfg(feature="qa-spawn-egg-polar-bear")] let selected=selected||self.kind==MobKind::PolarBear;
         self.source_farm_dimensions_selected=selected;selected
     }
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn mark_egg_spawned(&mut self)->bool{
         let supported=matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep);
         #[cfg(feature="qa-spawn-egg-mooshroom")] let supported=supported||self.kind.is_mooshroom();
+        #[cfg(feature="qa-spawn-egg-polar-bear")] let supported=supported||self.kind==MobKind::PolarBear;
         if !supported||!self.select_source_farm_dimensions(){return false;}
         self.egg_spawned=true;true
     }
@@ -1933,7 +1941,14 @@ impl Mob {
     /// 0..=1 do gesto de ficar em pé, p/ o modelo.
     pub fn bear_stand_progress(&self)->f32{
         if self.kind!=MobKind::PolarBear{return 0.;}
+        #[cfg(feature="qa-spawn-egg-polar-bear")]
+        if self.egg_spawned{return self.bear_client_pose.progress();}
         (self.bear_stand_left/crate::urso::STAND_SECS).clamp(0.,1.)
+    }
+    #[cfg(feature="qa-spawn-egg-polar-bear")]
+    pub(crate) fn complete_selected_bear_visual(&mut self,ticks:u64,partial:f32){
+        if self.kind!=MobKind::PolarBear||!self.egg_spawned{return}
+        let standing=self.bear_standing();self.bear_client_pose.advance(standing,ticks,partial);
     }
     // ---- Panda (panda.rs) ----
     pub fn panda_genes(&self)->(crate::panda::Personalidade,crate::panda::Personalidade){

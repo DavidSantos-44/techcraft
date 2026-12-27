@@ -286,10 +286,11 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
         let mut added:Vec<_>=items.ids().filter(|id|id.0>=5000).map(|id|id.0).collect();added.sort_unstable();
         let mut expected=vec![5000,5001,5002,5003,5004];
         #[cfg(feature="qa-spawn-egg-mooshroom")] expected.push(5005);
+        #[cfg(feature="qa-spawn-egg-polar-bear")] expected.push(5006);
         assert_eq!(added,expected);
         for raw in added{let e=crate::spawn_egg::by_item(ItemId(raw)).expect("only selected registry extension");assert_eq!(e.item,ItemId(raw));assert_eq!(items.max_stack(e.item),64);}
     }
-    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)||cfg!(feature="qa-spawn-egg-mooshroom")&&id.0==5005));
+    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)||cfg!(feature="qa-spawn-egg-mooshroom")&&id.0==5005||cfg!(feature="qa-spawn-egg-polar-bear")&&id.0==5006));
     assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
@@ -359,10 +360,12 @@ fn chiseled_bookshelf_normal_raw_refused(){
         math::{IVec3,Vec3},survival::SurvivalState,save};
     let reg=ItemRegistry::new();let blocks=BlockRegistry::new();
     assert!(reg.ids().all(|id|id.0!=3800));
-    #[cfg(not(feature="qa-common-hopper-oriented-block"))]
+    #[cfg(not(any(feature="qa-common-hopper-oriented-block",feature="qa-spawn-egg-spawner-profile")))]
     assert!(blocks.len()<3800);
-    #[cfg(feature="qa-common-hopper-oriented-block")]
+    #[cfg(all(feature="qa-common-hopper-oriented-block",not(feature="qa-spawn-egg-spawner-profile")))]
     assert_eq!(blocks.len(),if cfg!(feature="qa-hay-native"){4203}else if cfg!(feature="qa-stonecutter-native"){4198}else{4194}); // four new states above the unused shelf range
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    {assert_eq!(blocks.len(),4204);assert_eq!(crate::block::EGG_CONFIGURED_SPAWNER.0,4203);}
     for raw in 3800..=4055 {assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     let mut w=World::new(380021);let p=IVec3::new(2,150,2);
     for raw in [3800,3863,3864,4055]{
