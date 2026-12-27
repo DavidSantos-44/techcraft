@@ -344,7 +344,9 @@ fn resident_creeper_roof(world:&World,at:IVec3)->bool{
     if world.dimension!=Dimension::Overworld||at.y<1||at.y>=crate::chunk::WORLD_HEIGHT-2||!world.is_resident(at){return false;}
     let surface=world.surface_height(at.x,at.z);
     if surface<at.y+2{return false;}
-    for y in at.y+2..=surface{
+    // Inspect from the cached top down: an ordinary opaque surface
+    // proves coverage immediately, without scanning a tall air cavity.
+    for y in (at.y+2..=surface).rev(){
         let p=IVec3::new(at.x,y,at.z);
         if !world.is_resident(p){return false;}
         let id=world.get_block(p);let d=world.registry.get(id);
@@ -403,7 +405,7 @@ impl App{
                 #[cfg(all(feature="qa-general66-stage",feature="qa-creeper-scheduler-native"))]
                 if self.feedback_slime_room{runtime.creeper_enabled=false;crate::diag::info("Bancada descartavel de slimes: apenas a selecao natural de slimes; creepers e outros hostis isolados.");}
                 #[cfg(feature="qa-monster-mix-covered-caves")]
-                if runtime.catalog.as_ref().is_some_and(Catalog::has_uncosted_creeper){
+                if runtime.creeper_enabled&&runtime.creeper_covered_only{
                     crate::diag::info("MONSTER candidato: Creeper nativo apenas em coluna residente coberta; produtor comum misto continua dono da superficie. Isso nao equivale ao conjunto Java completo.");
                 }
                 self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
@@ -950,7 +952,27 @@ fn monster_mix_resident_roof_witness(){
     assert!(!resident_creeper_roof(&w,IVec3::new(16,150,8)));
     w.set_block_quiet(roof,AIR);assert!(!resident_creeper_roof(&w,feet));
     assert_eq!(w.chunk_count(),1);
-    println!("MONSTER_MIX_ROOF_WITNESS_OK opaque_full=1 glass_partial_refused=2 surface_refused=1 edit_invalidation=1 unloaded_refused=1 no_load=1");
+    // Exact selected Creeper row/group in both policies. Ownership is a
+    // geometry decision after both original bounded draws, never a new
+    // choice or a reduced source group. No replacement RNG is involved.
+    let version=br#"{"id":"1.21.1"}"#;
+    let row=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let catalog=||Catalog::bake(version,[("data/minecraft/worldgen/biome/plains.json".into(),row.to_vec())]).unwrap();
+    let unrestricted=Runtime::new(catalog(),StructureCatalog::bake(version,[]).unwrap(),0);
+    let split=Runtime::ordinary(catalog(),StructureCatalog::bake(version,[]).unwrap(),0);
+    struct Draw(usize);
+    impl NaturalDraws for Draw{
+        fn unit(&mut self)->Option<f32>{panic!("weighted group uses bounded draws only")}
+        fn bounded(&mut self,n:u32)->Option<u32>{assert_eq!(n,1);self.0+=1;Some(0)}
+    }
+    let mut original=Draw(0);let mut partition=Draw(0);
+    let kind=crate::slime_biome_projection::Kind::Plains;
+    assert_eq!(unrestricted.choose_group(kind,&mut original),Some((4,MobKind::Creeper)));
+    assert_eq!(split.choose_group(kind,&mut partition),Some((4,MobKind::Creeper)));
+    assert!(unrestricted.owns_creeper_site(&w,feet));assert!(!split.owns_creeper_site(&w,feet));
+    w.set_block_quiet(roof,STONE);assert!(split.owns_creeper_site(&w,feet));
+    assert_eq!((original.0,partition.0),(2,2));
+    println!("MONSTER_MIX_ROOF_WITNESS_OK opaque_full=1 glass_partial_refused=2 surface_refused=1 edit_invalidation=1 unloaded_refused=1 no_load=1 same_group4=1 draws_unchanged=2");
 }
 #[cfg(all(test,feature="qa-monster-mix-covered-caves"))]
 #[test]
