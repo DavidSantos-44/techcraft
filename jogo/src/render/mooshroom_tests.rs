@@ -206,3 +206,95 @@ fn bovine_juvenile_feed_old_reader_positive_legacy_format(){
     assert!(saved.world.farm_records().iter().any(|r|r.id==fixture::COW&&r.juvenile_ticks==180));
     println!("BOVINE_JUVENILE_FEED_OLD_READER_OK unchanged_format=1 same_remaining=1");
 }
+ 
+#[cfg(feature="qa-common-juvenile-feed")]
+#[test]
+fn common_juvenile_feed_normal_menu_all_foods_and_cold(){
+    use crate::{breeding::{age,AnimalAge},item::{ItemId,ITEM_CARROT,ITEM_POTATO,ITEM_BEETROOT,ITEM_SEEDS,ITEM_MELON_SEEDS,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,ITEM_STICK}};
+    // Official food references: minecraft.net articles Wheat, Potato,
+    // Beetroot, Carrot, Chicken and Seeds; 1.21.1 Yarn AnimalEntity and
+    // species interaction contracts. Reuse existing food membership and
+    // quantized age growth; forced-age particles are not claimed.
+    let (mut world,mut player)=fixture::scene();
+    let mut rows=world.farm_records();assert_eq!(rows.len(),3);
+    for (row,kind) in rows.iter_mut().zip([MobKind::Sheep,MobKind::Pig,MobKind::Chicken]){
+        row.kind=kind;row.health=4.;row.juvenile_ticks=24000;row.egg_seconds_left=None;
+    }
+    world.set_farm_records(&rows).unwrap();
+    let items=ItemRegistry::new();
+    let foods=[ITEM_WHEAT,ITEM_CARROT,ITEM_POTATO,ITEM_BEETROOT,ITEM_SEEDS,ITEM_MELON_SEEDS,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,ITEM_STICK];
+    for (i,item) in foods.into_iter().enumerate(){player.survival.inventory.slots[i]=Some(ItemStack::new(&items,item,3));}
+    let dir=std::env::temp_dir().join(format!("techcraft-common-juvenile-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let entry=crate::shell::create_world_entry(&dir.join("mundos"),"Curral comum juvenil",fixture::SEED,GameMode::Survival.name()).unwrap();
+    save::save_game(&world,&player,&HashMap::new(),&entry.save_path).unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let open=||{
+        let mut a=App::build(AudioEngine::silent_for_test);assert!(a.current_world.is_none());
+        a.open_world(entry.clone());
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);assert_eq!(a.current_world.as_ref().unwrap().save_path,entry.save_path);
+        a.eco=None;a.grabbed=true;a.ui_open=false;
+        a
+    };
+    let mut app=open();
+    let ix=|a:&App,id|a.mobs.iter().position(|m|m.id==id).unwrap();
+    let remain=|a:&App,id|match age(&a.mobs[ix(a,id)],a.farm_clock){AnimalAge::Juvenile{until}=>until-a.farm_clock,_=>panic!("expected juvenile")};
+    let aim=|a:&mut App,id|{
+        let m=a.mobs[ix(a,id)];let p=m.pos;
+        a.player=Player::new(Vec3::new(p.x,p.y,10.));
+        let aim_y=(m.aabb().max.y-m.aabb().min.y)*0.5;
+        let d=p+Vec3::new(0.,aim_y,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let (i,dist)=nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).unwrap();assert_eq!(a.mobs[i].id,id);
+        assert!(raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_none_or(|h|h.distance>=dist));
+    };
+    let feed=|a:&mut App,id,slot:usize,item:ItemId,after:u64|{
+        aim(a,id);a.survival.inventory.set_selected(slot);let s=a.held_stack().unwrap();assert_eq!((s.item,s.count),(item,3));
+        a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(remain(a,id),after);
+    };
+    for (id,kind) in [(fixture::RED,MobKind::Sheep),(fixture::BROWN,MobKind::Pig),(fixture::COW,MobKind::Chicken)]{
+        assert_eq!(app.mobs[ix(&app,id)].kind,kind);assert_eq!(remain(&app,id),24000);
+        aim(&mut app,id);app.survival.inventory.set_selected(8);app.use_right(true);
+        assert_eq!(remain(&app,id),24000);assert_eq!(app.held_stack().unwrap().count,3);
+    }
+    feed(&mut app,fixture::RED,0,ITEM_WHEAT,21600);
+    feed(&mut app,fixture::BROWN,1,ITEM_CARROT,21600);
+    feed(&mut app,fixture::BROWN,2,ITEM_POTATO,19440);
+    feed(&mut app,fixture::BROWN,3,ITEM_BEETROOT,17500);
+    feed(&mut app,fixture::COW,4,ITEM_SEEDS,21600);
+    feed(&mut app,fixture::COW,5,ITEM_MELON_SEEDS,19440);
+    feed(&mut app,fixture::COW,6,ITEM_PUMPKIN_SEEDS,17500);
+    feed(&mut app,fixture::COW,7,ITEM_BEETROOT_SEEDS,15760);
+    app.toggle_mode();assert!(app.survival.mode.is_creative());aim(&mut app,fixture::RED);
+    app.survival.inventory.set_selected(0);app.use_right(true);assert_eq!(remain(&app,fixture::RED),19440);assert_eq!(app.held_stack().unwrap().count,2);
+    app.toggle_mode();assert!(!app.survival.mode.is_creative());
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game(),"{}",app.error_message);
+    if let Some(path)=std::env::var_os("TECHCRAFT_COMMON_JUVENILE_WITNESS"){std::fs::copy(&entry.save_path,path).unwrap();}
+    let expected=[(fixture::RED,19440),(fixture::BROWN,17500),(fixture::COW,15760)];
+    let saved=save::load_game(&entry.save_path).unwrap();
+    for (id,left) in expected{assert!(saved.world.farm_records().iter().any(|r|r.id==id&&u64::from(r.juvenile_ticks)==left));}
+    drop(app);let mut cold=open();
+    for (id,left) in expected{assert_eq!(remain(&cold,id),left);}
+    for i in 0..8{assert_eq!(cold.survival.inventory.slots[i].unwrap().count,2);}
+    assert_eq!(cold.survival.inventory.slots[8].unwrap().count,3);
+    // Boundaries use the actual interaction, not only the helper.
+    let i=ix(&cold,fixture::RED);cold.mobs[i].breeding=AnimalAge::Juvenile{until:cold.farm_clock+199};
+    let i=ix(&cold,fixture::BROWN);cold.mobs[i].breeding=AnimalAge::Juvenile{until:cold.farm_clock+200};
+    aim(&mut cold,fixture::RED);cold.survival.inventory.set_selected(0);cold.use_right(true);assert_eq!(remain(&cold,fixture::RED),199);
+    aim(&mut cold,fixture::BROWN);cold.survival.inventory.set_selected(1);cold.use_right(true);assert_eq!(remain(&cold,fixture::BROWN),180);
+    assert_eq!(cold.survival.inventory.slots[0].unwrap().count,1);assert_eq!(cold.survival.inventory.slots[1].unwrap().count,1);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("COMMON_JUVENILE_APP_OK normal_menu_cold=2 species=3 foods=8 survival_debit=8 creative_no_debit=1 wrong_item_refused=3 whole_second_boundary=1 no_replay=1");
+}
+
+#[cfg(not(feature="qa-common-juvenile-feed"))]
+#[test]
+fn common_juvenile_feature_off_reads_actual_save(){
+    let Some(path)=std::env::var_os("TECHCRAFT_COMMON_JUVENILE_WITNESS")else{return;};
+    let saved=save::load_game(std::path::Path::new(&path)).unwrap();
+    for (id,kind,left) in [(fixture::RED,MobKind::Sheep,19440),(fixture::BROWN,MobKind::Pig,17500),(fixture::COW,MobKind::Chicken,15760)]{
+        assert!(saved.world.farm_records().iter().any(|r|r.id==id&&r.kind==kind&&r.juvenile_ticks==left));
+    }
+    println!("COMMON_JUVENILE_OLD_READER_OK actual_save=1 three_legacy_bodies=1 no_new_codec=1");
+}

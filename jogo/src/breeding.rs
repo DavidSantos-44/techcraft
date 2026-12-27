@@ -111,6 +111,10 @@ fn juvenile_feed_enabled(mob:&Mob)->bool{
     // Existing source-backed whole-second growth reduction is reused for
     // the narrow cow/mooshroom wheat route. Java forced-age accumulation
     // and happy-villager particles are separate, not claimed here.
+    // Common animal subclasses use the existing shared age-up contract;
+    // do not add other species with overridden interaction paths here.
+    #[cfg(feature="qa-common-juvenile-feed")]
+    if matches!(mob.kind,MobKind::Pig|MobKind::Sheep|MobKind::Chicken){return true;}
     #[cfg(feature="qa-bovine-juvenile-feed")]
     if matches!(mob.kind,MobKind::Cow|MobKind::MooshroomRed|MobKind::MooshroomBrown){return true;}
     #[cfg(feature="qa-armadillo-juvenile-feed")]

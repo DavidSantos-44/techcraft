@@ -1,0 +1,60 @@
+name: Common farm juvenile food and normal menu cold
+on:
+  push:
+    branches: ['dot/qa-common-juvenile-feed']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-mooshroom-egg-stew,qa-common-juvenile-feed'
+  OLD: 'main-consolidada,qa-mooshroom-egg-stew,qa-bovine-juvenile-feed'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Normal menu and ray, eight foods across three common juvenile species
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMMON_JUVENILE_WITNESS="$RUNNER_TEMP/common-juvenile.dvxl"
+          cargo test --locked --features "$FEATURES" --lib common_juvenile_feed_normal_menu_all_foods_and_cold -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/common-juvenile.log"
+          grep -q COMMON_JUVENILE_APP_OK "$RUNNER_TEMP/common-juvenile.log"
+          test -s "$TECHCRAFT_COMMON_JUVENILE_WITNESS"
+      - name: Exact feature-off accepts actual normal body save
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMMON_JUVENILE_WITNESS="$RUNNER_TEMP/common-juvenile.dvxl"
+          cargo test --locked --features "$OLD" --lib common_juvenile_feature_off_reads_actual_save -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/common-old.log"
+          grep -q COMMON_JUVENILE_OLD_READER_OK "$RUNNER_TEMP/common-old.log"
+      - name: Existing bovine juvenile and brown stew/eating remain compatible
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib bovine_juvenile_feed_actual_normal_ray_and_cold -- --nocapture | tee "$RUNNER_TEMP/bovine.log"
+          grep -q BOVINE_JUVENILE_FEED_APP_OK "$RUNNER_TEMP/bovine.log"
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture | tee "$RUNNER_TEMP/stew.log"
+          grep -q MOOSHROOM_STEW_NATIVE_APP_OK "$RUNNER_TEMP/stew.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/stew.log"
+      - name: Original breeding and farm save invariants
+        run: |
+          cargo test --locked --features "$FEATURES" --lib breeding:: -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib farm_save:: -- --nocapture
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
