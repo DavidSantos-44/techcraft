@@ -1,0 +1,14 @@
+name: Exact metadata of approved G51 source
+on:
+  push:
+    branches: ['dot/qa-visual-170-185-g51-candidate']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact metadata only
+        run: python qa-trabalho/integracao/astra_visual_170_185_g51.py
