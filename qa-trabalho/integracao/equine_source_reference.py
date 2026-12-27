@@ -850,3 +850,18 @@ for klass in [arrow,"net.minecraft.world.entity.projectile.Arrow"]:
         rs=bytecode_ctor(klass,args);f=members(rs,klass)
         print("TRAP_PLAYER_ARROW_CTOR_FACT",klass.rsplit(".",1)[-1],args,json.dumps({"constants":f["constants"],"fields":[x for x in f["fields"] if any(t in x.lower() for t in ("damage","pickup","weapon","crit"))],"calls":f["calls"]},separators=(",",":")))
 print("TRAP_PLAYER_SHOT_ADMISSION_SOURCE_OK no_media=1")
+
+# Selected numeric effect parameters, not complete data records.
+with zipfile.ZipFile(inner) as z:
+    for name in ("unbreaking","respiration","aqua_affinity","fire_protection","blast_protection"):
+        effects=json.loads(z.read("data/minecraft/enchantment/"+name+".json"))["effects"]
+        for key in ("minecraft:item_damage","minecraft:attributes"):
+            for row in effects.get(key,[]):
+                e=row.get("effect",row)
+                print("TRAP_HELD_NUMERIC_EFFECT_FACT",name,key,json.dumps({k:e.get(k) for k in ("type","chance","attribute","amount","operation") if k in e},separators=(",",":")))
+# Preserve selected critical hit arithmetic before bounded random draw.
+rs=exact(arrow,"onHitEntity",next(a for n,a,o in methods[arrow] if n=="onHitEntity"))
+for i,(op,t) in enumerate(rs):
+    if op.startswith("invoke") and "nextInt:" in t:
+        print("TRAP_PLAYER_CRIT_DRAW_ARITHMETIC",json.dumps([o for o,v in rs[max(0,i-9):i] if o in ("iconst_1","iconst_2","idiv","iadd","iload","iload_1","iload_2","iload_3")]))
+print("TRAP_HELD_NUMERIC_SOURCE_OK no_media=1")
