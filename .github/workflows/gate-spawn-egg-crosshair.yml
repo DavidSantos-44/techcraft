@@ -1,0 +1,40 @@
+name: Actual spawn egg crosshair interaction and persistence
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-ray-interaction']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  farm:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual block full/slab alignment, liquid spawn, offspring and source init
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_EGG_RECORD_WITNESS="$RUNNER_TEMP/egg-record.dvxl"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-farm spawn_egg_farm -- --nocapture | tee "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_FARM_CORE_OK "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_FARM_SOURCE_INIT_OK "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_CROSSHAIR_OK "$RUNNER_TEMP/farm-egg.log"
+          grep -q SPAWN_EGG_RECORD_OK "$RUNNER_TEMP/farm-egg.log"
+          test -s "$TECHCRAFT_EGG_RECORD_WITNESS"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-spawn-egg-catalog spawn_egg_farm_record_old_reader_refuses -- --nocapture | tee "$RUNNER_TEMP/old-egg-record.log"
+          grep -q SPAWN_EGG_RECORD_OLD_REFUSED "$RUNNER_TEMP/old-egg-record.log"

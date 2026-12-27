@@ -381,3 +381,11 @@ fn trace(
         }
     }
 }
+
+/// Selected player interaction: deny unknown cells before the first known
+/// collision. Unlike ordinary visual targeting, never spawn beyond a hole
+/// in residency.
+#[cfg(feature="qa-spawn-egg-farm")]
+pub(crate) fn spawn_egg_unknown_distance(w:&World,origin:Vec3,dir:Vec3,max:f32)->Option<f32>{
+    trace(w,origin,dir,max,|p,_,_,enter,_|(!w.is_resident(p)).then_some(enter)).map(|h|h.distance)
+}

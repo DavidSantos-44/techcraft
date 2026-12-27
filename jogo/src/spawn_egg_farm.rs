@@ -105,6 +105,22 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let consumed=!mode.is_creative();if consumed&&!inventory.consume_from(selected,1){return Err(Rejected::StackChanged)}
     let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
 }
+
+/// Resolve the actual crosshair route before any native transaction.
+/// Entity target must be the first visible body and inside entity reach.
+/// A solid hit wins over item-in-air fluid ray (Java client block useOn).
+pub(crate) fn ray_site(w:&World,mobs:&[Mob],mode:GameMode,eye:Vec3,dir:Vec3)->Result<Site,Rejected>{
+    if ![eye.x,eye.y,eye.z,dir.x,dir.y,dir.z].into_iter().all(f32::is_finite)||dir.length()<1e-6{return Err(Rejected::InvalidSite)}
+    let dir=dir.normalized();let block_reach=if mode.is_creative(){5.}else{4.5};let entity_reach=if mode.is_creative(){5.}else{3.};
+    let block=crate::raycast::raycast_selection(w,eye,dir,block_reach);
+    let unknown=crate::raycast::spawn_egg_unknown_distance(w,eye,dir,block_reach).unwrap_or(f32::INFINITY);
+    let limit=block.map_or(entity_reach,|h|h.distance.min(entity_reach)).min(unknown);
+    if let Some((_,id))=mobs.iter().filter(|m|m.health>0.).filter_map(|m|crate::endgame::ray_hit_aabb(m.aabb(),eye,dir,limit).map(|d|(d,m.id))).min_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))){return Ok(Site::Offspring{parent:id});}
+    if let Some(h)=block{if h.distance>=unknown{return Err(Rejected::Unknown)}return Ok(Site::Block{clicked:h.block,face:h.normal});}
+    if let Some(h)=crate::raycast::raycast_fluid_source(w,eye,dir,block_reach){if h.distance>=unknown{return Err(Rejected::Unknown)}return Ok(Site::LiquidSource(h.block));}
+    Err(if unknown.is_finite(){Rejected::Unknown}else{Rejected::InvalidSite})
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;use crate::{item::ItemRegistry,mobs::MobKind,dye_palette::DyeColor};
@@ -113,6 +129,24 @@ mod tests{
     impl NaturalDraws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
         fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[test]fn spawn_egg_farm_actual_crosshair_order(){
+        let mut w=World::new(31);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let eye=Vec3::new(3.5,222.5,6.5);let dir=Vec3::new(1.,0.,0.);let wall=IVec3::new(6,222,6);
+        let mut cow=Mob::new(MobKind::Cow,Vec3::new(6.5,222.,6.5),51);assert!(cow.mark_egg_spawned());
+        w.set_block_quiet(wall,block::STONE);
+        assert_eq!(ray_site(&w,&[cow],GameMode::Survival,eye,dir),Ok(Site::Block{clicked:wall,face:IVec3::new(-1,0,0)}));
+        w.set_block_quiet(wall,block::AIR);
+        assert_eq!(ray_site(&w,&[cow],GameMode::Survival,eye,dir),Ok(Site::Offspring{parent:51}));
+        cow.pos.x=7.5;
+        assert_eq!(ray_site(&w,&[cow],GameMode::Survival,eye,dir),Err(Rejected::InvalidSite));
+        assert_eq!(ray_site(&w,&[cow],GameMode::Creative,eye,dir),Ok(Site::Offspring{parent:51}));
+        w.set_block_quiet(wall,block::WATER);
+        assert_eq!(ray_site(&w,&[],GameMode::Survival,eye,dir),Ok(Site::LiquidSource(wall)));
+        w.set_block_quiet(IVec3::new(7,222,6),block::STONE);
+        assert_eq!(ray_site(&w,&[],GameMode::Survival,eye,dir),Ok(Site::Block{clicked:IVec3::new(7,222,6),face:IVec3::new(-1,0,0)}));
+        assert_eq!(ray_site(&w,&[],GameMode::Creative,Vec3::new(14.5,222.5,6.5),dir),Err(Rejected::Unknown));
+        println!("SPAWN_EGG_CROSSHAIR_OK wall_precedes_body=1 entity_reach=3/5 source_fluid=1 clicked_block_precedes_fluid=1 unknown_refused=1");
     }
     #[test]fn spawn_egg_farm_actual_block_slab_water_and_same_parent(){
         let items=ItemRegistry::new();let mut inv=Inventory::new();let mut mobs=Vec::new();let mut w=World::new(123);
