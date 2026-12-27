@@ -29395,6 +29395,7 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
 #[cfg(feature="qa-mycelium-app")] mod mycelium_app;
 #[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};
+#[cfg(feature="qa-general78-candidate")] pub use spawn_egg_app::{prepare_station_focus_stage,station_focus_open_proof};
 
 fn feedback_atlas_budget(available:u32,wanted:u32,max:u32,desired:u32)->(u32,u32){
     let reserved=available.min(wanted);(reserved,desired.min(max-reserved))

@@ -39,7 +39,14 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     Ok(true)
 }
 fn room_origin()->(i32,i32){
-    for n in 0..64{let x=n*64;let z=0;if crate::biome::biome_at(SEED,x+20,z+8)!=crate::biome::Biome::Mountains{return(x,z)}}
+    for n in 0..64{
+        let x=n*64;let z=0;let biome=crate::biome::biome_at(SEED,x+20,z+8);
+        if biome==crate::biome::Biome::Mountains{continue;}
+        #[cfg(feature="qa-spawn-egg-extended-stations")]
+        if matches!(biome,crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean)
+            ||matches!(crate::biome::biome_at(SEED,x+32,z+8),crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean){continue;}
+        return(x,z)
+    }
     (0,0)
 }
 fn p(x:f32,y:f32,z:f32)->Vec3{let(a,b)=room_origin();Vec3::new(x+a as f32,y,z+b as f32)}
@@ -205,6 +212,8 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
     }
     #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
+    #[cfg(feature="qa-spawn-egg-extended-stations")]
+    {a=extended_station_app_proof(a,&open)?;}
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
@@ -479,4 +488,117 @@ fn mycelium_mooshroom_station_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App
     assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
     assert_eq!(a.world.egg_spawner_clocks[&k],c);assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),rows);
     println!("MYCELIUM_MOOSHROOM_APP_OK native_config_debit=1 preserved_delay=1 actual_wave={} cold_exact=1",n-initial);Ok(a)
+}
+
+#[cfg(feature="qa-spawn-egg-extended-stations")]
+fn extended_station_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);
+    for (slot,egg,kind) in [(8,spawn_egg::GOAT,MobKind::Goat),(7,spawn_egg::POLAR_BEAR,MobKind::PolarBear)]{
+        if a.survival.mode.is_creative(){a.toggle_mode();}
+        a.survival.inventory.set_selected(slot);let count=a.survival.inventory.held().ok_or("ovo estendido ausente")?.count;
+        let before=a.world.egg_spawner_clocks[&k];let target=p(32.5,220.99,8.5);
+        aim(&mut a,p(32.5,222.,8.5),target);let site=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()).map_err(|e|format!("mira no gerador estendido {e:?}"))?;
+        assert!(matches!(site,Site::Block{clicked,..} if clicked==anchor));
+        a.use_right(true);
+        let changed=a.world.egg_spawner_clocks[&k];assert_eq!(changed.entity,egg);assert_eq!(changed.remaining,before.remaining);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+        a.toggle_mode();a.player.pos=p(32.5,220.,15.5);a.player.vel=Vec3::ZERO;
+        let initial=a.mobs.iter().filter(|m|m.kind==kind).count();
+        let max=u32::from(changed.remaining.max(0) as u16)+180;
+        for _ in 0..max{assert!(a.update_world_if_playing(0.05));if a.mobs.iter().filter(|m|m.kind==kind).count()>initial{break;}}
+        let now=a.mobs.iter().filter(|m|m.kind==kind).count();assert!(now>initial,"source native wave missing {:?}",kind);
+        assert!((200..800).contains(&a.world.egg_spawner_clocks[&k].remaining));
+        let rows=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let c=a.world.egg_spawner_clocks[&k];assert!(a.save_game(),"{}",a.error_message);
+        drop(a);a=open()?;assert_eq!(a.world.egg_spawner_clocks[&k],c);assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),rows);
+    }
+    println!("SPAWN_EGG_EXTENDED_STATIONS_APP_OK real_goat_config=1 real_bear_config=1 preserved_delay=2 native_waves=2 cold=2");
+    Ok(a)
+}
+
+#[cfg(all(test,feature="qa-spawn-egg-goat-native",feature="qa-spawn-egg-polar-bear"))]
+#[test]
+#[ignore="actual software GPU render, not Acer or source client art"]
+fn spawn_egg_goat_bear_actual_gpu(){
+    use wgpu::*;use crate::{math::{mat_mul,perspective,view_matrix},goat_egg_traits::Traits};
+    let mut u=Uniforms::zeroed();u.fog_color=[0.09,0.055,0.15,300.];u.light_color=[1.;4];u.sun_dir=[-0.5,0.77,0.39,0.];u.anim_params=[0.,1.,0.,0.];u.water_sprite_layers=water_sprite_layers(0);
+    let eye=Vec3::new(1.5,1.1,-2.5);let target=Vec3::new(0.,0.6,0.);
+    u.mvp=mat_mul(perspective(0.82,1.,0.1,40.),view_matrix(eye,(target-eye).normalized()));u.light_mvp=u.mvp;u.camera_pos=[eye.x,eye.y,eye.z,160.];
+    let rig_test::Scene{device,queue,format,opaque,ib,..}=rig_test::scene_with_extra(&u,&[]);
+    let width=256u32;let height=256u32;
+    let texture=device.create_texture(&TextureDescriptor{label:None,size:Extent3d{width,height,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:TextureDimension::D2,format,usage:TextureUsages::RENDER_ATTACHMENT|TextureUsages::COPY_SRC,view_formats:&[]});
+    let view=texture.create_view(&Default::default());let depth=Gfx::make_depth(&device,width,height);
+    let vb=device.create_buffer(&BufferDescriptor{label:None,size:262144,usage:BufferUsages::VERTEX|BufferUsages::COPY_DST,mapped_at_creation:false});
+    let app=Box::new(App::build(AudioEngine::silent_for_test));
+    let mut images=Vec::new();
+    for (kind,mask,baby) in [(MobKind::Goat,1u8,false),(MobKind::Goat,2,false),(MobKind::Goat,3,false),(MobKind::Goat,0,true),(MobKind::PolarBear,0,false),(MobKind::PolarBear,0,true)]{
+        let mut m=Mob::new(kind,Vec3::ZERO,79);m.yaw=0.;if baby{m.make_juvenile();}
+        if kind==MobKind::Goat{assert!(m.mark_goat_source(Traits{horns:mask,baby,screaming:false,long_jump:600,ram:600}));}else{assert!(m.mark_egg_spawned());}
+        let mut verts=Vec::new();app.mob_vertices(&mut verts,&m);assert!(!verts.is_empty());
+        if kind==MobKind::Goat{
+            let n=verts.iter().filter(|v|v.tile==crate::texture::TILE_GOAT_HORN as u32).count();
+            assert_eq!(n,mask.count_ones()as usize*72);
+        }
+        for v in &mut verts{v.light=[1.;2];}
+        assert!(bytemuck::cast_slice::<GpuVertex,u8>(&verts).len()<262144);
+        queue.write_buffer(&vb,0,bytemuck::cast_slice(&verts));let mut e=device.create_command_encoder(&Default::default());
+        {let mut pass=e.begin_render_pass(&RenderPassDescriptor{label:None,color_attachments:&[Some(RenderPassColorAttachment{view:&view,resolve_target:None,ops:Operations{load:LoadOp::Clear(Color::BLACK),store:StoreOp::Store}})],depth_stencil_attachment:Some(RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(Operations{load:LoadOp::Clear(1.),store:StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None});
+            pass.set_pipeline(&opaque);pass.set_bind_group(0,&ib,&[]);pass.set_vertex_buffer(0,vb.slice(..));pass.draw(0..verts.len()as u32,0..1);}
+        let b=device.create_buffer(&BufferDescriptor{label:None,size:u64::from(width*height*4),usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+        e.copy_texture_to_buffer(ImageCopyTexture{texture:&texture,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},ImageCopyBuffer{buffer:&b,layout:ImageDataLayout{offset:0,bytes_per_row:Some(width*4),rows_per_image:Some(height)}},Extent3d{width,height,depth_or_array_layers:1});
+        queue.submit([e.finish()]);let(tx,rx)=std::sync::mpsc::channel();b.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();
+        let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
+    }
+    println!("SPAWN_EGG_GOAT_BEAR_GPU_OK actual_app_mesh=1 four_goat_states=4 adult_cub_bear=2 original_fallback=1 no_Acer_claim=1");
+}
+
+#[cfg(feature="qa-general78-candidate")]
+pub fn prepare_station_focus_stage(root:&Path)->Result<(),String>{
+    prepare_spawn_egg_stage(root)?;
+    let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("sala assinada ausente")?;
+    let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+    let mut g=save::game_from_bytes(&raw).map_err(|e|e.to_string())?;
+    let m=crate::mycelium_native::DRY;
+    let tick=g.world.native_clock.ok_or("relógio ausente")?.simulated_ticks();
+    for x in 27..39{for z in 27..39{g.world.set_block_quiet(cell(x,219,z),m);}}
+    let snow=cell(28,220,28);g.world.set_block_quiet(snow,crate::block::SNOW_LAYER);
+    let anchor=cell(32,220,32);
+    if !g.world.place_egg_spawner_qa(anchor,tick){return Err("segundo gerador inválido".into())}
+    let lo=cell(27,219,27);let hi=cell(38,219,38);let lo=ChunkPos::from_world(lo.x,lo.z);let hi=ChunkPos::from_world(hi.x,hi.z);
+    for z in lo.z..=hi.z{for x in lo.x..=hi.x{g.world.relight_area(ChunkPos::new(x,z));}}
+    let reg=ItemRegistry::new();let player=g.player.as_mut().ok_or("jogador ausente")?;
+    player.survival.inventory.slots[9]=Some(ItemStack::new(&reg,crate::mycelium_native::ITEM,32));
+    player.survival.inventory.slots[10]=Some(ItemStack::new(&reg,crate::item::ITEM_DIRT,32));
+    let raw=save::game_to_bytes(&g.world,g.player.as_ref(),&HashMap::new());
+    let reopened=save::game_from_bytes(&raw).map_err(|e|e.to_string())?;
+    if reopened.world.egg_spawner_clocks.len()!=2{return Err("dois geradores não persistiram".into())}
+    std::fs::write(&e.save_path,&raw).map_err(|e|e.to_string())?;
+    let(a,b)=room_origin();
+    let guide=format!("NOVOS TESTES — uma sala só\n1. Gerador em X={} Y=220 Z={} sobre grama: use o ovo de cabra (atalho 9) ou urso polar (8); chegue perto e aguarde a onda.\n2. Segundo gerador em X={} Y=220 Z={} sobre micélio: use o ovo de coguvaca (7), aproxime-se e aguarde.\n3. Micélio e terra estão no inventário pessoal. Coloque blocos de micélio ao lado da terra; de dia aguarde alguns minutos. A neve acima muda a lateral.\n4. Salve e reabra: os dois geradores, seus tipos, os blocos e os animais devem permanecer.\nUtilize somente este mundo descartável. As coordenadas são da sala preparada.\n",a+32,b+8,a+32,b+32);
+    put(&root.join("ESTACOES-NOVAS.txt"),guide.as_bytes())?;
+    println!("GENERAL78_STATION_FOCUS_STAGE_OK actual_two_cages=1 native_mycelium=1 exact_cold=1");Ok(())
+}
+#[cfg(feature="qa-general78-candidate")]
+pub fn station_focus_open_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary root")?;
+    if !marker(&root.join("qa-station-focus-proof.txt"),b"TECHCRAFT STATION FOCUS DISPOSABLE PROCESS 1\n"){return Err("disposable marker required".into())}
+    let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
+    let open=||->Result<Box<App>,String>{
+        let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("station-focus-audio.cfg"))));
+        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)
+    };
+    let mut a=open()?;assert!(a.spawn_egg_active());assert!(a.mobs.is_empty());assert_eq!(a.world.egg_spawner_clocks.len(),2);
+    assert_eq!(a.world.get_block(cell(28,219,28)),crate::mycelium_native::SNOWY);
+    assert_eq!(a.survival.inventory.slots[9].unwrap().item,crate::mycelium_native::ITEM);
+    let anchor=cell(32,220,32);let key=World::egg_spawner_key(anchor);let first=World::egg_spawner_key(cell(32,220,8));
+    a.survival.inventory.set_selected(6);let count=a.survival.inventory.held().unwrap().count;let before=a.world.egg_spawner_clocks[&key];
+    aim(&mut a,p(32.5,222.,32.5),p(32.5,220.99,32.5));a.use_right(true);
+    let c=a.world.egg_spawner_clocks[&key];assert_eq!(c.entity,spawn_egg::MOOSHROOM);assert_eq!(c.remaining,before.remaining);
+    assert_eq!(a.survival.inventory.held().unwrap().count,count-1);assert_eq!(a.world.egg_spawner_clocks[&first].entity,spawn_egg::PIG);
+    a.toggle_mode();a.player.pos=p(32.5,220.,38.5);a.player.vel=Vec3::ZERO;
+    for _ in 0..(u32::from(c.remaining.max(0)as u16)+180){assert!(a.update_world_if_playing(0.05));if a.mobs.iter().any(|m|m.kind==MobKind::MooshroomRed){break;}}
+    assert!(a.mobs.iter().any(|m|m.kind==MobKind::MooshroomRed&&m.egg_spawned()));
+    let clocks=a.world.egg_spawner_clocks.clone();let voxels=crate::save::mycelium_profile::voxels(&a.world).unwrap();
+    let mobs=crate::farm_save::snapshot(&a.mobs,a.farm_clock);assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.world.egg_spawner_clocks,clocks);assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),voxels);
+    assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),mobs);
+    println!("GENERAL78_STATION_FOCUS_APP_OK actual_signed_open=1 two_cages=1 second_config=1 native_wave=1 cold_exact=1");Ok(())
 }

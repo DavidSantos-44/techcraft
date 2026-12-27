@@ -223,6 +223,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-donkey-natural-proof"{
         if let Err(e)=jogo_voxel::render::donkey_natural_open_proof(){eprintln!("DONKEY_NATURAL_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general78-candidate")]
+    if args.len()==1&&args[0]=="--techcraft-station-focus-proof"{
+        if let Err(e)=jogo_voxel::render::station_focus_open_proof(){eprintln!("STATION_FOCUS_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-spawn-egg-app")]
     if args.len()==1&&args[0]=="--techcraft-spawn-egg-proof"{
         if let Err(e)=jogo_voxel::render::spawn_egg_open_proof(){eprintln!("SPAWN_EGG_REFUSED {e}");std::process::exit(1);}return;

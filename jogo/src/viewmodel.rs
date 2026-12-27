@@ -431,11 +431,12 @@ impl SpriteAtlas {
         malhas_geradas += 1;
         let mut drop_layers = HashMap::new();
         if let Some(pack) = pack {
-            for (id, img) in &pack.drop_icons {
-                let layer = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
-                let Ok(layer) = u16::try_from(layer) else { break; };
-                camadas.extend_from_slice(&img.scaled_nearest(64, 64).rgba);
-                drop_layers.insert(*id, layer);
+            let mut unique=HashMap::new();
+            for (id,img) in &pack.drop_icons{
+                let pixels=img.scaled_nearest(64,64).rgba;
+                let held=itens.get(id).map(|sprite|sprite.camada);
+                let Some(layer)=append_exact_drop_layer(&mut camadas,primeira_camada,held,&pixels,&mut unique)else{break};
+                drop_layers.insert(*id,layer);
             }
         }
         Self { camadas, primeira_camada, itens, drop_layers, uv_debug_camada, uv_debug_malha, malhas_geradas }
@@ -588,4 +589,34 @@ mod adapter_atlas_limit_tests{
         println!("ATLAS_REQUIRED_EXACT_OK base={base} sprites={} debug=1 required={need} legacy={} max1024_base_exact={simulated_base} identical_bake=1",
             sprite.itens.len(),base+256);
     }
+}
+
+/// Reuse a held or earlier drop page ONLY when all RGBA bytes match.
+/// All mip levels then remain exactly identical; no image is resampled
+/// differently and no lossy deduplication or extra per-frame work.
+fn append_exact_drop_layer(bytes:&mut Vec<u8>,base:u32,held:Option<u32>,pixels:&[u8],index:&mut HashMap<u64,Vec<u16>>)->Option<u16>{
+    use std::hash::{Hash,Hasher};
+    const STRIDE:usize=64*64*4;
+    if pixels.len()!=STRIDE||bytes.len()%STRIDE!=0{return None}
+    let same=|layer:u32,bytes:&[u8]|layer.checked_sub(base).and_then(|n|(n as usize).checked_mul(STRIDE)).and_then(|off|bytes.get(off..off+STRIDE)).is_some_and(|v|v==pixels);
+    if let Some(layer)=held.filter(|&n|same(n,bytes)){return u16::try_from(layer).ok();}
+    let mut h=std::collections::hash_map::DefaultHasher::new();pixels.hash(&mut h);let hash=h.finish();
+    if let Some(layer)=index.get(&hash).and_then(|ls|ls.iter().copied().find(|&n|same(u32::from(n),bytes))){return Some(layer);}
+    let layer=u16::try_from(base.checked_add((bytes.len()/STRIDE)as u32)?).ok()?;
+    bytes.extend_from_slice(pixels);index.entry(hash).or_default().push(layer);Some(layer)
+}
+#[cfg(test)]
+#[test]
+fn feedback_drop_exact_pixels_alias_held_and_prior_without_quality_change(){
+    const STRIDE:usize=64*64*4;let base=1317;
+    let held=camada_64(&[[10,20,30,255];256]);let mut pages=held.clone();let mut index=HashMap::new();
+    assert_eq!(append_exact_drop_layer(&mut pages,base,Some(base),&held,&mut index),Some(base as u16));assert_eq!(pages.len(),STRIDE);
+    let mut different=held.clone();different[33]=122;
+    let first=append_exact_drop_layer(&mut pages,base,Some(base),&different,&mut index).unwrap();assert_eq!(first,base as u16+1);assert_eq!(pages.len(),2*STRIDE);
+    // A single differing byte is never aliased to the held art.
+    assert_eq!(append_exact_drop_layer(&mut pages,base,None,&different,&mut index),Some(first));
+    assert_eq!(&pages[STRIDE..],different.as_slice());assert_eq!(&pages[..STRIDE],held.as_slice());
+    let mut other=different.clone();other[STRIDE-1]=0;
+    assert_eq!(append_exact_drop_layer(&mut pages,base,None,&other,&mut index),Some(base as u16+2));assert_eq!(&pages[2*STRIDE..],other.as_slice());
+    println!("FEEDBACK_DROP_EXACT_ALIAS_OK held_alias=1 duplicate_alias=1 one_pixel_preserved=1 alpha_preserved=1 bytes_exact=1");
 }
