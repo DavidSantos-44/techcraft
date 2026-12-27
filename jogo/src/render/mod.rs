@@ -7075,9 +7075,23 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(feature="qa-mooshroom-stew-app")]
+                if !block_closer && self.eco.is_none() && self.world.dimension==Dimension::Overworld
+                    && self.mobs[index].kind==MobKind::MooshroomBrown
+                    && self.held_stack().is_some_and(|s|crate::vela_corda::stew_from_flower(s.item).is_some()){
+                    let has_space=self.mobs[index].farm_kept||self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
+                    if has_space&&crate::mooshroom_stew_native::feed_mob(&mut self.mobs[index],&mut self.survival,&self.items){
+                        self.farm_active=true;self.audio.play(Sound::UiClick,0.6);
+                    }
+                    return;
+                }
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind.is_mooshroom()
                     && self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_BOWL){
-                    match crate::mooshroom::stew(&self.mobs[index],&mut self.survival,&self.items){
+                    #[cfg(feature="qa-mooshroom-stew-app")]
+                    let result=crate::mooshroom_stew_native::bowl_mob(&mut self.mobs[index],&mut self.survival,&self.items);
+                    #[cfg(not(feature="qa-mooshroom-stew-app"))]
+                    let result=crate::mooshroom::stew(&self.mobs[index],&mut self.survival,&self.items);
+                    match result{
                         crate::milk::BucketUse::Drop(item)=>self.drop_stack(item,0.),
                         crate::milk::BucketUse::Applied=>self.audio.play(Sound::UiClick,0.6),
                         crate::milk::BucketUse::Rejected=>{},
@@ -7089,7 +7103,11 @@ impl App {
                     let has_space=self.mobs[index].farm_kept||self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
                     if has_space{
                         let mob=&mut self.mobs[index];
-                        if let Some(stack)=crate::mooshroom::shear(mob,&mut self.survival,&self.items){
+                        #[cfg(feature="qa-mooshroom-stew-app")]
+                        let stack=crate::mooshroom_stew_native::shear_mob(mob,&mut self.survival,&self.items);
+                        #[cfg(not(feature="qa-mooshroom-stew-app"))]
+                        let stack=crate::mooshroom::shear(mob,&mut self.survival,&self.items);
+                        if let Some(stack)=stack{
                             self.drops.push(DroppedItem::new(stack,mob.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
                         }
                     }

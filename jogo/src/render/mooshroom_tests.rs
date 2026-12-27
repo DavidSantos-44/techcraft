@@ -69,3 +69,60 @@ fn coguvaca_app_duas_variantes_tigela_leite_tesoura_e_save(){
     std::fs::remove_dir_all(&dir).unwrap();
     println!("MOOSHROOM_APP_OK variants=2 stews=2 milks=2 shears_uses=2 mushrooms_red=5 mushrooms_brown=5 cows=3 wheat=1 reopens=2 version_conditional=1");
 }
+
+#[cfg(feature="qa-mooshroom-stew-app")]
+#[test]
+fn mooshroom_stew_native_actual_ray_save_cold(){
+    use crate::{alchemy::EffectKind,farm_save::FarmExtra};
+    let (world,player)=fixture::scene();
+    let dir=std::env::temp_dir().join(format!("techcraft-mooshroom-stew-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let entry=crate::shell::create_world_entry(&dir.join("mundos"),fixture::NAME,fixture::SEED,GameMode::Survival.name()).unwrap();
+    save::save_game(&world,&player,&HashMap::new(),&entry.save_path).unwrap();
+    let legacy_bytes=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let i=|a:&App|a.mobs.iter().position(|m|m.id==fixture::BROWN).unwrap();
+    let aim=|a:&mut App|{
+        let p=a.mobs[i(a)].pos;a.player=Player::new(Vec3::new(p.x,p.y,10.));
+        let d=p+Vec3::new(0.,0.8,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let (index,_)=nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).unwrap();
+        assert_eq!(a.mobs[index].id,fixture::BROWN);
+    };
+    let flower=crate::vela_corda::flower_item(6);let item=crate::vela_corda::stew_from_flower(flower).unwrap();
+    assert_eq!(crate::vela_corda::stew_effect(item).unwrap().0,EffectKind::Regeneration);
+    aim(&mut app);app.survival.inventory.selected=5;app.survival.inventory.slots[5]=Some(ItemStack::new(&app.items,flower,2));
+    app.use_right(true);app.use_right(true);assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.mobs[i(&app)].mooshroom_stew,Some(item));
+    assert!(app.save_game());let raw=std::fs::read(&entry.save_path).unwrap();
+    let saved=save::load_game(&entry.save_path).unwrap();let rows=saved.world.farm_records();
+    assert!(rows.iter().any(|r|r.id==fixture::BROWN&&r.extra==Some(FarmExtra::MooshroomStew{item,origin_conflict:false})));
+    let archive=crate::farm_save::encode(&rows).unwrap();assert!(archive.starts_with(b"FAR6"));
+    if let Some(path)=std::env::var_os("TECHCRAFT_MOOSHROOM_STEW_WITNESS"){let path=std::path::PathBuf::from(path);std::fs::write(&path,&raw).unwrap();std::fs::write(path.with_extension("legacy"),&legacy_bytes).unwrap();}
+    let mut stripped=archive.clone();stripped[..4].copy_from_slice(b"FAR5");assert!(crate::farm_save::decode(&stripped).is_err());
+    let mut conflict=rows.clone();let index=conflict.iter().position(|r|r.id==fixture::BROWN).unwrap();
+    conflict[index].extra=Some(FarmExtra::MooshroomStew{item,origin_conflict:true});assert!(crate::farm_save::encode(&conflict).is_err());
+    conflict[index].extra=Some(FarmExtra::MooshroomStew{item:crate::item::ITEM_MUSHROOM_STEW,origin_conflict:false});assert!(crate::farm_save::encode(&conflict).is_err());
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    assert_eq!(app.mobs[i(&app)].mooshroom_stew,Some(item));assert_eq!(app.survival.inventory.count_item(flower),1);
+    aim(&mut app);app.survival.inventory.selected=0;app.use_right(true);assert_eq!(app.survival.inventory.count_item(item),1);
+    assert_eq!(app.mobs[i(&app)].mooshroom_stew,None);app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(item),1);assert_eq!(app.survival.inventory.count_item(ITEM_MUSHROOM_STEW),1);
+    assert!(app.save_game());let after=save::load_game(&entry.save_path).unwrap();assert!(!crate::farm_save::encode(&after.world.farm_records()).unwrap().starts_with(b"FAR6"));
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    aim(&mut app);app.survival.inventory.selected=5;app.use_right(true);assert!(app.held_stack().is_none());
+    assert_eq!(app.mobs[i(&app)].mooshroom_stew,Some(item));app.survival.inventory.selected=2;app.use_right(true);
+    assert_eq!(app.mobs[i(&app)].kind,MobKind::Cow);assert_eq!(app.mobs[i(&app)].mooshroom_stew,None);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_BROWN_MUSHROOM).map(|d|d.stack.count as u32).sum::<u32>(),5);
+    assert!(app.save_game());app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(app.mobs[i(&app)].kind,MobKind::Cow);assert_eq!(app.mobs[i(&app)].mooshroom_stew,None);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("MOOSHROOM_STEW_NATIVE_APP_OK actual_ray=1 one_flower_debit=1 FAR6_cold=1 exact_regeneration_item=1 normal_second_bowl=1 old_format_after_claim=1 shear_clears=1 stripped_refused=1");
+}
+#[cfg(not(feature="qa-mooshroom-stew-app"))]
+#[test]
+fn mooshroom_stew_native_old_reader_refuses_real_app_save(){
+    let Some(path)=std::env::var_os("TECHCRAFT_MOOSHROOM_STEW_WITNESS")else{return;};
+    let path=std::path::PathBuf::from(path);assert!(save::load_game(&path.with_extension("legacy")).is_ok());assert!(save::load_game(&path).is_err());
+    println!("MOOSHROOM_STEW_NATIVE_OLD_READER_OK real_app_FAR6=1");
+}

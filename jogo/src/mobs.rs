@@ -860,6 +860,7 @@ pub enum MobState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
+    #[cfg(feature="qa-mooshroom-stew-app")] pub(crate) mooshroom_stew:Option<crate::item::ItemId>,
     #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_rider:bool,
     #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_mount:Option<crate::horse::HorseId>,
     #[cfg(feature="qa-skeleton-trap-gear-native")] pub(crate) trap_equipment:Option<crate::horse::skeleton_equipment::NativeGear>,
@@ -1101,6 +1102,7 @@ impl Mob {
     }
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
+            #[cfg(feature="qa-mooshroom-stew-app")] mooshroom_stew:None,
             #[cfg(feature="qa-skeleton-trap-links")] trap_rider:false,
             #[cfg(feature="qa-skeleton-trap-links")] trap_mount:None,
             #[cfg(feature="qa-skeleton-trap-gear-native")] trap_equipment:None,

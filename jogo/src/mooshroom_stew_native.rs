@@ -6,7 +6,8 @@
 //! (MC-260020 flower state must survive reload).
 //! Reuses TechCraft's existing supported flower/item effect table. Exact Java
 //! durations, interaction branches, particle/sound timing and App save
-//! envelope are NOT certified here. No default feature or App hook.
+//! envelope are NOT certified by the core alone. The separate App feature
+//! binds the receipt to Mob/FAR6; neither is enabled by default.
 use crate::{
     dimension::Dimension, item::{ItemId,ItemRegistry,ItemStack,ITEM_BOWL},
     milk::{collect_container,BucketUse}, mobs::{Mob,MobKind},
@@ -23,7 +24,7 @@ fn adult_brown(m:&Mob)->bool{
     m.id!=0&&m.kind==MobKind::MooshroomBrown&&m.eco_id.is_none()
         &&!m.is_juvenile()&&m.health.is_finite()&&m.health>0.
 }
-fn valid_stew(item:ItemId)->bool{vela_corda::stew_effect(item).is_some()}
+pub(crate) fn valid_stew(item:ItemId)->bool{vela_corda::stew_effect(item).is_some()}
 impl Pending{
     pub(crate) fn get(&self,id:u64)->Option<ItemId>{self.0.get(&id).copied()}
     /// Positive result means exactly one flower was accepted. A second
@@ -91,6 +92,29 @@ impl Pending{
         }
         let p=Self(map);p.validate(w,mobs)?;Ok(p)
     }
+}
+// Actual App carrier uses Mob + FAR6. Keep the earlier transaction and
+// test-only standalone witness independent of the ordinary save parser.
+#[cfg(feature="qa-mooshroom-stew-app")]
+fn mob_receipt(m:&Mob)->Pending{
+    let mut q=Pending::default();
+    if let Some(v)=m.mooshroom_stew{q.0.insert(m.id,v);}
+    q
+}
+#[cfg(feature="qa-mooshroom-stew-app")]
+pub(crate) fn feed_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->bool{
+    // Spawn-egg ownership is a different archive scope. Until its composite
+    // marker is implemented, do not silently lose that origin to FAR6.
+    #[cfg(feature="qa-spawn-egg-farm")] if m.egg_spawned(){return false;}
+    let mut q=mob_receipt(m);let ok=q.feed(m,p,r);m.mooshroom_stew=q.get(m.id);ok
+}
+#[cfg(feature="qa-mooshroom-stew-app")]
+pub(crate) fn bowl_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->BucketUse{
+    let mut q=mob_receipt(m);let result=q.bowl(m,p,r);m.mooshroom_stew=q.get(m.id);result
+}
+#[cfg(feature="qa-mooshroom-stew-app")]
+pub(crate) fn shear_mob(m:&mut Mob,p:&mut SurvivalState,r:&ItemRegistry)->Option<ItemStack>{
+    let mut q=mob_receipt(m);let result=q.shear(m,p,r);m.mooshroom_stew=q.get(m.id);result
 }
 fn crc(bytes:&[u8])->u32{
     let mut c=!0u32;for b in bytes{c^=u32::from(*b);for _ in 0..8{c=(c>>1)^if c&1!=0{0xedb88320}else{0};}}!c

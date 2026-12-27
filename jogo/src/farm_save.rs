@@ -14,6 +14,11 @@ pub(crate) const MAGIC_MOOSHROOM: &[u8;4]=b"FAR4";
 /// flags em bytes próprios (a tag de 3 bits do FAR3/FAR4 não
 /// comporta espécies novas); só é usado se houver um deles.
 pub(crate) const MAGIC_NEW_MOBS: &[u8;4]=b"FAR5";
+#[cfg(feature="qa-mooshroom-stew-app")] const MAGIC_MOOSHROOM_STEW:&[u8;4]=b"FAR6";
+pub(crate) fn new_mobs_format(data:&[u8])->bool{
+    #[cfg(feature="qa-mooshroom-stew-app")] if data.starts_with(MAGIC_MOOSHROOM_STEW){return true;}
+    data.starts_with(MAGIC_NEW_MOBS)
+}
 const ROW_BYTES_NEW: usize = 34;
 
 /// Consulta no payload já validado: FAR4 pode conter lã colorida junto
@@ -21,7 +26,7 @@ const ROW_BYTES_NEW: usize = 34;
 pub(crate) fn has_sheep_color(data:&[u8])->bool{
     if data.starts_with(MAGIC_COLOR){return true;}
     let Some(count)=data.get(4..6).map(|v|u16::from_le_bytes(v.try_into().unwrap())as usize)else{return false;};
-    if data.starts_with(MAGIC_NEW_MOBS){
+    if new_mobs_format(data){
         return data.get(6..6+count*ROW_BYTES_NEW).is_some_and(|rows|
             rows.chunks_exact(ROW_BYTES_NEW).any(|row|row[0]==1&&row[1]&15!=0));
     }
@@ -58,6 +63,8 @@ pub struct FarmRecord {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarmExtra {
+    #[cfg(feature="qa-mooshroom-stew-app")]
+    MooshroomStew{item:crate::item::ItemId,origin_conflict:bool},
     /// Explicit native source geometry retained through cold saves, not inferred from kind.
     #[cfg(feature="qa-spawn-egg-farm")]
     SpawnEgg,
@@ -193,6 +200,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             // extra: aceitar None perderia identidade/estado essencial.
             (MobKind::Fox | MobKind::Turtle, None) => !require_extra,
             (_, None) => true,
+            #[cfg(feature="qa-mooshroom-stew-app")]
+            (MobKind::MooshroomBrown,Some(FarmExtra::MooshroomStew{item,origin_conflict}))=>!origin_conflict&&r.juvenile_ticks==0&&crate::mooshroom_stew_native::valid_stew(item),
             #[cfg(feature="qa-spawn-egg-farm")]
             (MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep,Some(FarmExtra::SpawnEgg)) => r.id&1!=0 && r.id<=u64::MAX>>1,
             #[cfg(feature="qa-spawn-egg-mooshroom")]
@@ -258,10 +267,15 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
     let new_mobs=ordered.iter().any(|r|r.kind.is_new_farm_mob());
     #[cfg(feature="qa-spawn-egg-farm")]
     let new_mobs=new_mobs||ordered.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
+    #[cfg(feature="qa-mooshroom-stew-app")]
+    let has_stew=ordered.iter().any(|r|matches!(r.extra,Some(FarmExtra::MooshroomStew{..})));
+    #[cfg(feature="qa-mooshroom-stew-app")] let new_mobs=new_mobs||has_stew;
     let mut out = Vec::with_capacity(6 + ordered.len() * if new_mobs{ROW_BYTES_NEW}else{ROW_BYTES});
     let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
     let mooshroom=ordered.iter().any(|r|r.kind.is_mooshroom());
-    out.extend_from_slice(if new_mobs{MAGIC_NEW_MOBS}else if mooshroom{MAGIC_MOOSHROOM}else if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
+    let magic=if new_mobs{MAGIC_NEW_MOBS}else if mooshroom{MAGIC_MOOSHROOM}else if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC };
+    #[cfg(feature="qa-mooshroom-stew-app")] let magic=if has_stew{MAGIC_MOOSHROOM_STEW}else{magic};
+    out.extend_from_slice(magic);
     out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
     for &r in &ordered {
         if !valid(r) {
@@ -305,6 +319,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         for (index, extra) in extras {
             out.extend_from_slice(&(index as u16).to_le_bytes());
             match extra {
+                #[cfg(feature="qa-mooshroom-stew-app")]
+                FarmExtra::MooshroomStew{item,..}=>{out.push(11);out.extend(item.0.to_le_bytes());},
                 #[cfg(feature="qa-spawn-egg-farm")]
                 FarmExtra::SpawnEgg=>out.push(8),
                 #[cfg(feature="qa-spawn-egg-farm")]
@@ -394,7 +410,7 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
 /// O payload FAR5 contém cabra/axolote/allay (kinds 10..=12)?
 /// O save usa isto p/ marcar a versão 113.
 pub(crate) fn has_restantes(data: &[u8]) -> bool {
-    if !data.starts_with(MAGIC_NEW_MOBS) {
+    if !new_mobs_format(data) {
         return false;
     }
     let Some(count) = data
@@ -411,7 +427,7 @@ pub(crate) fn has_restantes(data: &[u8]) -> bool {
 /// O payload FAR5 contém tartaruga (kind 13)? O save usa isto
 /// p/ marcar o envelope condicional v116.
 pub(crate) fn has_tartaruga(data: &[u8]) -> bool {
-    if !data.starts_with(MAGIC_NEW_MOBS) {
+    if !new_mobs_format(data) {
         return false;
     }
     let Some(count) = data
@@ -434,9 +450,12 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         Some(magic) if magic == MAGIC_COLOR => (true,true,false),
         Some(magic) if magic == MAGIC_MOOSHROOM => (true,true,true),
         Some(magic) if magic == MAGIC_NEW_MOBS => (true,true,true),
+        #[cfg(feature="qa-mooshroom-stew-app")]
+        Some(magic) if magic == MAGIC_MOOSHROOM_STEW => (true,true,true),
         _ => return Err(FarmCodecError::BadMagic),
     };
-    let new_mobs_format = data.starts_with(MAGIC_NEW_MOBS);
+    let new_mobs_format = new_mobs_format(data);
+    #[cfg(feature="qa-mooshroom-stew-app")] let stew_format=data.starts_with(MAGIC_MOOSHROOM_STEW);
     let count = u16::from_le_bytes(
         data.get(4..6)
             .ok_or(FarmCodecError::Truncated)?
@@ -553,6 +572,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
                 Ok(bytes)
             }
             let extra = match tag {
+                #[cfg(feature="qa-mooshroom-stew-app")]
+                11 if stew_format=>FarmExtra::MooshroomStew{item:crate::item::ItemId(u16::from_le_bytes(take(suffix,&mut pos,2)?.try_into().unwrap())),origin_conflict:false},
                 #[cfg(feature="qa-spawn-egg-farm")]
                 8=>FarmExtra::SpawnEgg,
                 #[cfg(feature="qa-spawn-egg-farm")]
@@ -666,6 +687,10 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     let has_native=out.iter().any(|r|r.kind.is_new_farm_mob());
     #[cfg(feature="qa-spawn-egg-farm")]
     let has_native=has_native||out.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
+    #[cfg(feature="qa-mooshroom-stew-app")]
+    let has_stew=out.iter().any(|r|matches!(r.extra,Some(FarmExtra::MooshroomStew{..})));
+    #[cfg(feature="qa-mooshroom-stew-app")] if stew_format!=has_stew{return Err(FarmCodecError::InvalidRecord);}
+    #[cfg(feature="qa-mooshroom-stew-app")] let has_native=has_native||has_stew;
     if new_mobs_format&&!has_native{return Err(FarmCodecError::InvalidRecord);}
     if out.iter().any(|r|!valid(*r)){return Err(FarmCodecError::InvalidRecord);}
     Ok((out, at))
@@ -697,6 +722,12 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 wool_color: mob.wool_color(),
                 egg_seconds_left: mob.egg_remaining_secs(),
                 extra: match mob.kind {
+                    #[cfg(feature="qa-mooshroom-stew-app")]
+                    _ if mob.mooshroom_stew.is_some()=>{
+                        #[cfg(feature="qa-spawn-egg-farm")] let origin_conflict=mob.egg_spawned();
+                        #[cfg(not(feature="qa-spawn-egg-farm"))] let origin_conflict=false;
+                        Some(FarmExtra::MooshroomStew{item:mob.mooshroom_stew.unwrap(),origin_conflict})
+                    },
                     #[cfg(feature="qa-spawn-egg-farm")]
                     MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep if mob.egg_spawned()=>Some(FarmExtra::SpawnEgg),
                     #[cfg(feature="qa-spawn-egg-mooshroom")]
@@ -761,6 +792,8 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         mob.health = r.health;
         if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
         match r.extra {
+            #[cfg(feature="qa-mooshroom-stew-app")]
+            Some(FarmExtra::MooshroomStew{item,..})=>mob.mooshroom_stew=Some(item),
             #[cfg(feature="qa-spawn-egg-farm")]
             Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})=>{}, // applied after actual age restoration below
             #[cfg(feature="qa-spawn-egg-goat-native")]
