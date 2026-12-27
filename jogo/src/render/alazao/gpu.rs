@@ -5,6 +5,8 @@ struct Geometry {
     vertices: Buffer,
     indices: Buffer,
     spans: Vec<std::ops::Range<u32>>,
+    #[cfg(feature="qa-rig-part-clip")]
+    clip_bounds:Vec<Option<super::super::rig_part_clip::Bounds>>,
 }
 pub(in crate::render) struct Renderer {
     geometry: [Geometry; 3],
@@ -14,6 +16,10 @@ pub(in crate::render) struct Renderer {
     packet: Vec<Instance>,
     #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
     packet_starts: [[u32;N];3],
+    #[cfg(feature="qa-rig-part-clip")]
+    clip_counts:[[usize;N];3],
+    #[cfg(feature="qa-rig-part-clip")]
+    clip_report:super::super::rig_part_clip::Report,
     counts: [[usize; N]; 3],
 
     atlas: BindGroup,
@@ -94,6 +100,8 @@ impl Renderer {
         });
         let geometry = std::array::from_fn(|i| {
             let mesh = sculpt::build(i);
+            #[cfg(feature="qa-rig-part-clip")]
+            {let mut at=0u32;for span in &mesh.spans{assert_eq!(span.start,at);at=span.end;}assert_eq!(at as usize,mesh.indices.len());assert_eq!(mesh.spans.len(),N);}
             let create = |contents: &[u8], usage| {
                 device.create_buffer_init(&util::BufferInitDescriptor {
                     label: Some("Alazao mesh"),
@@ -104,6 +112,8 @@ impl Renderer {
             Geometry {
                 vertices: create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
                 indices: create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                #[cfg(feature="qa-rig-part-clip")]
+                clip_bounds:super::super::rig_part_clip::Bounds::from_mesh(&mesh,super::super::rig_part_clip::Rig::Alazao),
                 spans: mesh.spans,
             }
         });
@@ -135,6 +145,10 @@ impl Renderer {
             packet: Vec::new(),
             #[cfg(any(all(test,feature="qa-rig-packet-upload"),feature="qa-rig-packet-runtime"))]
             packet_starts:[[0;N];3],
+            #[cfg(feature="qa-rig-part-clip")]
+            clip_counts:[[0;N];3],
+            #[cfg(feature="qa-rig-part-clip")]
+            clip_report:Default::default(),
             counts: [[0; N]; 3],
 
             atlas,
@@ -229,6 +243,106 @@ impl Renderer {
             pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
             for (k, r) in g.spans.iter().enumerate() {
                 let count = count[k];
+                if count == 0 {
+                    continue;
+                }
+                if r.is_empty() {
+                    continue;
+                }
+                let first = self.packet_starts[l][k];
+                pass.draw_indexed(r.clone(), 0, first..first + count as u32);
+            }
+        }
+    }
+    #[cfg(feature="qa-rig-part-clip")]
+    pub(in crate::render) fn upload_clip(&mut self,q:&Queue,f:&Frame,m:&crate::math::Mat4,proof:bool)->usize{
+        use super::super::rig_part_clip::{Instance as ClipInstance,Report};
+        self.clip_report=Report::default();
+        // Original cap and all optional part counts already finalized.
+        // Sample from active GPU groups, not from mobs/tracks.
+        let mut groups=[(0usize,0usize,0usize,0usize);N*3];let mut ng=0usize;let mut all=0usize;
+        let mut original_indices=0usize;
+        for(l,&count)in f.counts.iter().enumerate(){
+            if count[0]==0{continue;}
+            for k in 0..N{
+                let count=count[k];
+                if count==0{continue;}
+                let start=(l*N+k)*CAP;groups[ng]=(l,k,start,count);ng+=1;
+                all+=count;original_indices+=count*self.geometry[l].spans[k].len();
+            }
+        }
+        let instance=|v:&Instance|ClipInstance{basis:v.basis,origin:v.origin,style:v.style};
+        // Clipping is only an optimization, no penalty for missing a
+        // useful scene. Keep sparse workloads on exact packed path.
+        let mut sample_out=0;
+        if all>=24{
+            for i in 0..12{
+                let mut at=all*(2*i+1)/24;
+                for &(l,k,start,count) in &groups[..ng]{
+                    if at<count{
+                        if self.geometry[l].clip_bounds[k].as_ref().and_then(|b|b.reject(instance(&f.items[start+at]),m)).is_some(){sample_out+=1;}
+                        break;
+                    }
+                    at-=count;
+                }
+            }
+        }
+        self.clip_report.source_instances=all;
+        self.clip_report.source_indices=original_indices;
+        if sample_out<3{
+            let n=self.upload_packet(q,f);
+            assert_eq!(n,original_indices,"original draw stats changed");
+            if proof{let _=self.packet_validate(f);}
+            self.clip_report.kept_instances=all;self.clip_report.kept_indices=n;return n;
+        }
+        self.clip_report.used_clip=true;
+        self.counts=f.counts;
+        self.packet.clear();self.packet_starts=[[0;N];3];self.clip_counts=[[0;N];3];
+        for &(l,k,start,count)in &groups[..ng]{
+            let first=self.packet.len();self.packet_starts[l][k]=first as u32;
+            let bound=self.geometry[l].clip_bounds[k].as_ref();
+            let mut expected=Vec::new(); // proof only; no allocations unless proof
+            for idx in start..start+count{
+                let v=&f.items[idx];let x=instance(v);
+                let rejected=bound.and_then(|b|b.reject(x,m));
+                if let Some(side)=rejected{
+                    if proof{
+                        assert!(bound.unwrap().prove_rejected(x,m,side),"outside-part independent oracle failed");
+                        self.clip_report.checked_rejections+=1;
+                    }
+                    self.clip_report.rejected_instances+=1;continue;
+                }
+                if proof{expected.extend_from_slice(bytemuck::bytes_of(v));}
+                self.packet.push(*v);
+            }
+            let kept=self.packet.len()-first;
+            if proof{assert_eq!(expected,bytemuck::cast_slice::<Instance,u8>(&self.packet[first..first+kept]));}
+            self.clip_counts[l][k]=kept;
+            self.clip_report.kept_instances+=kept;
+            self.clip_report.kept_indices+=kept*self.geometry[l].spans[k].len();
+        }
+        assert_eq!(self.clip_report.kept_instances+self.clip_report.rejected_instances,all);
+        if !self.packet.is_empty(){q.write_buffer(&self.instances,0,bytemuck::cast_slice(&self.packet));}
+        self.clip_report.kept_indices
+    }
+    #[cfg(feature="qa-rig-part-clip")]
+    pub(in crate::render) fn clip_report(&self)->super::super::rig_part_clip::Report{self.clip_report}
+    #[cfg(feature="qa-rig-part-clip")]
+    pub(in crate::render) fn draw_clip<'a>(&'a self, pass: &mut RenderPass<'a>, bind: &'a BindGroup) {
+        if !self.clip_report.used_clip{self.draw_packet(pass,bind);return;}
+        for (l, &count) in self.counts.iter().enumerate() {
+            if count[0] == 0 {
+                continue;
+            }
+            let g = &self.geometry[l];
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bind, &[]);
+            pass.set_bind_group(1, &self.atlas, &[]);
+            pass.set_vertex_buffer(0, g.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+            for (k, r) in g.spans.iter().enumerate() {
+                let count=self.clip_counts[l][k];
                 if count == 0 {
                     continue;
                 }

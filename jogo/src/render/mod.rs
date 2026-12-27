@@ -2326,16 +2326,23 @@ impl Gfx {
         #[cfg(feature="qa-rig-packet-runtime")]
         let packet_start=Instant::now();
         #[cfg(all(feature="visual-golem-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
-        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.forja.upload_packet(&self.queue,iron_frame)}else{self.forja.upload(&self.queue,iron_frame)};}
+        #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]{stats.entity_vertices+=if self.packet_probe.packed{self.forja.upload_packet(&self.queue,iron_frame)}else{self.forja.upload(&self.queue,iron_frame)};}
+        #[cfg(feature="qa-rig-part-clip")]{stats.entity_vertices+=if self.packet_probe.clip{self.forja.upload_clip(&self.queue,iron_frame,&uniforms.mvp,self.packet_probe.capture)}else if self.packet_probe.packed{self.forja.upload_packet(&self.queue,iron_frame)}else{self.forja.upload(&self.queue,iron_frame)};}
         #[cfg(all(feature="visual-creeper-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
-        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.brasa.upload_packet(&self.queue,moss_frame)}else{self.brasa.upload(&self.queue,moss_frame)};}
+        #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]{stats.entity_vertices+=if self.packet_probe.packed{self.brasa.upload_packet(&self.queue,moss_frame)}else{self.brasa.upload(&self.queue,moss_frame)};}
+        #[cfg(feature="qa-rig-part-clip")]{stats.entity_vertices+=if self.packet_probe.clip{self.brasa.upload_clip(&self.queue,moss_frame,&uniforms.mvp,self.packet_probe.capture)}else if self.packet_probe.packed{self.brasa.upload_packet(&self.queue,moss_frame)}else{self.brasa.upload(&self.queue,moss_frame)};}
         #[cfg(all(feature="visual-aranha-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
-        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.trama.upload_packet(&self.queue,spider_frame)}else{self.trama.upload(&self.queue,spider_frame)};}
+        #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]{stats.entity_vertices+=if self.packet_probe.packed{self.trama.upload_packet(&self.queue,spider_frame)}else{self.trama.upload(&self.queue,spider_frame)};}
+        #[cfg(feature="qa-rig-part-clip")]{stats.entity_vertices+=if self.packet_probe.clip{self.trama.upload_clip(&self.queue,spider_frame,&uniforms.mvp,self.packet_probe.capture)}else if self.packet_probe.packed{self.trama.upload_packet(&self.queue,spider_frame)}else{self.trama.upload(&self.queue,spider_frame)};}
         #[cfg(all(feature="visual-cavalo-astra",not(feature="qa-rig-packet-runtime")))]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
-        #[cfg(feature="qa-rig-packet-runtime")]{stats.entity_vertices+=if self.packet_probe.packed{self.alazao.upload_packet(&self.queue,horse_frame)}else{self.alazao.upload(&self.queue,horse_frame)};}
+        #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]{stats.entity_vertices+=if self.packet_probe.packed{self.alazao.upload_packet(&self.queue,horse_frame)}else{self.alazao.upload(&self.queue,horse_frame)};}
+        #[cfg(feature="qa-rig-part-clip")]{stats.entity_vertices+=if self.packet_probe.clip{self.alazao.upload_clip(&self.queue,horse_frame,&uniforms.mvp,self.packet_probe.capture)}else if self.packet_probe.packed{self.alazao.upload_packet(&self.queue,horse_frame)}else{self.alazao.upload(&self.queue,horse_frame)};}
         #[cfg(feature="qa-rig-packet-runtime")]{
             self.packet_probe.upload_us=packet_start.elapsed().as_secs_f64()*1e6;
-            if self.packet_probe.capture&&self.packet_probe.packed{
+            let validate_packed=self.packet_probe.capture&&self.packet_probe.packed;
+            #[cfg(feature="qa-rig-part-clip")]
+            let validate_packed=validate_packed&&!self.packet_probe.clip;
+            if validate_packed{
                 let checks=[self.forja.packet_validate(iron_frame),self.brasa.packet_validate(moss_frame),self.trama.packet_validate(spider_frame),self.alazao.packet_validate(horse_frame)];
                 self.packet_probe.checks=checks;
             }
@@ -2525,13 +2532,17 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(all(feature="visual-golem-astra",not(feature="qa-rig-packet-runtime")))]self.forja.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.forja.draw_packet(&mut pass,&self.bind_group);}else{self.forja.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]if self.packet_probe.packed{self.forja.draw_packet(&mut pass,&self.bind_group);}else{self.forja.draw(&mut pass,&self.bind_group);}
+            #[cfg(feature="qa-rig-part-clip")]if self.packet_probe.clip{self.forja.draw_clip(&mut pass,&self.bind_group);}else if self.packet_probe.packed{self.forja.draw_packet(&mut pass,&self.bind_group);}else{self.forja.draw(&mut pass,&self.bind_group);}
             #[cfg(all(feature="visual-creeper-astra",not(feature="qa-rig-packet-runtime")))]self.brasa.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.brasa.draw_packet(&mut pass,&self.bind_group);}else{self.brasa.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]if self.packet_probe.packed{self.brasa.draw_packet(&mut pass,&self.bind_group);}else{self.brasa.draw(&mut pass,&self.bind_group);}
+            #[cfg(feature="qa-rig-part-clip")]if self.packet_probe.clip{self.brasa.draw_clip(&mut pass,&self.bind_group);}else if self.packet_probe.packed{self.brasa.draw_packet(&mut pass,&self.bind_group);}else{self.brasa.draw(&mut pass,&self.bind_group);}
             #[cfg(all(feature="visual-aranha-astra",not(feature="qa-rig-packet-runtime")))]self.trama.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.trama.draw_packet(&mut pass,&self.bind_group);}else{self.trama.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]if self.packet_probe.packed{self.trama.draw_packet(&mut pass,&self.bind_group);}else{self.trama.draw(&mut pass,&self.bind_group);}
+            #[cfg(feature="qa-rig-part-clip")]if self.packet_probe.clip{self.trama.draw_clip(&mut pass,&self.bind_group);}else if self.packet_probe.packed{self.trama.draw_packet(&mut pass,&self.bind_group);}else{self.trama.draw(&mut pass,&self.bind_group);}
             #[cfg(all(feature="visual-cavalo-astra",not(feature="qa-rig-packet-runtime")))]self.alazao.draw(&mut pass,&self.bind_group);
-            #[cfg(feature="qa-rig-packet-runtime")]if self.packet_probe.packed{self.alazao.draw_packet(&mut pass,&self.bind_group);}else{self.alazao.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="qa-rig-packet-runtime",not(feature="qa-rig-part-clip")))]if self.packet_probe.packed{self.alazao.draw_packet(&mut pass,&self.bind_group);}else{self.alazao.draw(&mut pass,&self.bind_group);}
+            #[cfg(feature="qa-rig-part-clip")]if self.packet_probe.clip{self.alazao.draw_clip(&mut pass,&self.bind_group);}else if self.packet_probe.packed{self.alazao.draw_packet(&mut pass,&self.bind_group);}else{self.alazao.draw(&mut pass,&self.bind_group);}
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -29457,3 +29468,6 @@ mod rig_packet_upload_test;
 
 #[cfg(feature="qa-rig-packet-runtime")]
 mod rig_packet_runtime;
+
+#[cfg(feature="qa-rig-part-clip")]
+mod rig_part_clip;

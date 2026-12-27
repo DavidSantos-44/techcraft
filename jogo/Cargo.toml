@@ -100,6 +100,7 @@ path = "examples/qa_shelf_multi_app_stage.rs"
 required-features = ["qa-chiseled-bookshelf-multi-app"]
 
 [features]
+qa-rig-part-clip = ["qa-rig-packet-runtime"]
 qa-rig-packet-runtime = ["qa-rig-packet-upload"]
 qa-rig-packet-upload = ["render","visual-creeper-astra","visual-aranha-astra","visual-golem-astra","visual-cavalo-astra"]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,

@@ -7,6 +7,8 @@ use wgpu::{Buffer,Device,CommandEncoder,Texture};
 #[derive(Default)]
 pub(super) struct GfxProbe {
     pub packed:bool,pub capture:bool,pub pixels:Vec<u8>,
+    #[cfg(feature="qa-rig-part-clip")]
+    pub clip:bool,
     pub checks:[(usize,usize,usize);4],pub upload_us:f64,
 }
 pub(super) fn enabled()->bool{
@@ -54,7 +56,9 @@ fn setup(app:&mut App)->Result<Vec<ChunkPos>,String>{
     app.survival.inventory.selected=0;
     app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_WHEAT,7));
     let mut ps=Vec::new();
-    for cz in -4..=1{for cx in -2..=2{
+    let zmax=if cfg!(feature="qa-rig-part-clip"){4}else{1};
+    let xmax=if cfg!(feature="qa-rig-part-clip"){3}else{2};
+    for cz in -4..=zmax{for cx in -xmax..=xmax{
         let cp=ChunkPos::new(cx,cz);let mut c=crate::chunk::Chunk::new(cp);
         for z in 0..16{for x in 0..16{
             use crate::block::*;
@@ -125,9 +129,12 @@ fn scene(app:&mut App,time:f32)->Frame{
     let(vm,vm_u)=app.viewmodel_vertices(aspect,time);
     Frame{hud,split,vertices,vm,vm_u,u,sky,aspect}
 }
-fn draw(app:&mut App,f:&Frame,packed:bool,capture:bool,shadow_redraw:bool)->DrawStats{
+fn draw(app:&mut App,f:&Frame,packed:bool,capture:bool,shadow_redraw:bool)->DrawStats{draw_mode(app,f,if packed{1}else{0},capture,shadow_redraw)}
+fn draw_mode(app:&mut App,f:&Frame,mode:u8,capture:bool,shadow_redraw:bool)->DrawStats{
     let gfx=app.gfx.as_mut().unwrap();
-    gfx.packet_probe.packed=packed;gfx.packet_probe.capture=capture;
+    gfx.packet_probe.packed=mode!=0;gfx.packet_probe.capture=capture;
+    #[cfg(feature="qa-rig-part-clip")]
+    {gfx.packet_probe.clip=mode==2;}
     let presented=gfx.frames_presented;
     let result=gfx.draw(&f.u,true,shadow_redraw,None,[0.52,0.72,0.84],app.player.eye(),&f.hud,
         f.split.then_some((f.aspect,app.survival.inventory.selected)),false,&f.vertices,
@@ -142,6 +149,12 @@ fn draw(app:&mut App,f:&Frame,packed:bool,capture:bool,shadow_redraw:bool)->Draw
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
 fn gain(a:f64,b:f64)->f64{100.*(a-b)/a}
 pub(super) fn run(app:&mut App)->Result<(),String>{
+    #[cfg(feature="qa-rig-part-clip")]
+    {return run_clip(app);}
+    #[cfg(not(feature="qa-rig-part-clip"))]
+    {run_packet(app)}
+}
+fn run_packet(app:&mut App)->Result<(),String>{
     let ps=setup(app)?;
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
     crate::diag::info(&format!("RIG_PACKET_RUNTIME_SCENE actual_app=1 chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
@@ -196,5 +209,134 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
         crate::diag::info(&format!("RIG_PACKET_RUNTIME_EXACT n={n} rgba_bytes={} entity_indices={} world_quads={} shadow_quads={} hud={} vm=1 old_writes={calls_before} packed_writes={calls_after} active_bytes={bytes}",w*h*4,old.entity_vertices,old.quads_drawn,old.shadow_quads,old.hud_vertices));
     }
     crate::diag::info(&format!("RIG_PACKET_RUNTIME_COMPLETE actual_app=1 exact_pixels=1 dense_gate={dense_gate} sparse_gate={sparse_gate} default_unchanged=1"));
+    Ok(())
+}
+
+#[cfg(feature="qa-rig-part-clip")]
+#[derive(Clone,Copy,Debug)]
+enum Layout {Front,Behind,Mixed,Edge,Overflow}
+#[cfg(feature="qa-rig-part-clip")]
+fn clip_stage(app:&mut App,n:usize,layout:Layout){
+    // Existing setup resets all Frame tracks. No new culling occurs
+    // until AFTER the normal App scene has populated every rig.
+    stage(app,0);
+    let mut horses=Vec::new();
+    for i in 0..n{
+        let d=if n==1||matches!(layout,Layout::Overflow){13.}else if matches!(layout,Layout::Edge)||matches!(layout,Layout::Mixed)&&i%4==2{[13.,20.,30.][i%3]}else{[13.,36.,56.][i%3]};
+        let x=((i/3)%7) as f32*1.05-3.;
+        let behind=matches!(layout,Layout::Behind|Layout::Overflow)&&i%4!=3||matches!(layout,Layout::Mixed)&&i%4<2;
+        let side=if i%2==0{-1.}else{1.};
+        let edge=matches!(layout,Layout::Edge)||matches!(layout,Layout::Mixed)&&i%4==2;
+        let edge_x=side*d*(app.settings.fov_deg.to_radians()*0.5).tan()*(1280./720.);
+        let x=if edge{edge_x+((i%3) as f32-1.)*0.12}else{x};
+        let p=|offset|app.player.pos+Vec3::new(x+offset,0.,if behind{d}else{-d});
+        let mut b=Mob::new(MobKind::Creeper,p(-4.5),1001+2*i as u64);b.creeper_charged=i%3==0;b.age=0.37;b.hurt_timer=if i%5==0{0.15}else{0.};app.mobs.push(b);
+        let mut t=Mob::new(if i%2==0{MobKind::Spider}else{MobKind::CaveSpider},p(-1.5),2001+2*i as u64);t.age=0.37;app.mobs.push(t);
+        let mut g=Mob::new(MobKind::Golem,p(1.5),3001+2*i as u64);g.age=0.37;g.health=if i%3==0{20.}else{g.health};g.walk_phase=0.5;g.vel.x=0.8;app.mobs.push(g);
+        horses.push(HorseRecord{id:4001+i as u32,pos:p(4.5),yaw:0.,temper:0,tamed:true,saddled:i%3==0,health:20.,
+            armor:if i%2==0{HorseArmor::from_code(2)}else{None}});
+    }
+    assert!(app.horses.restore(&horses));
+}
+#[cfg(feature="qa-rig-part-clip")]
+fn proof_clip_frame(app:&mut App,frame:&Frame)->(DrawStats,usize,usize){
+    // Same App-packed Frame in all three routes. Rust immutable
+    // &Frame ownership ensures candidate cannot modify tracks, etc.
+    let base=draw_mode(app,frame,0,true,true);
+    let ref_img=std::mem::take(&mut app.gfx.as_mut().unwrap().packet_probe.pixels);
+    let packet=draw_mode(app,frame,1,true,true);
+    let packed_img=std::mem::take(&mut app.gfx.as_mut().unwrap().packet_probe.pixels);
+    assert_eq!(stat_key(base),stat_key(packet));
+    assert_eq!(ref_img,packed_img);
+    let clip=draw_mode(app,frame,2,true,true);
+    let g=app.gfx.as_ref().unwrap();
+    let img=&g.packet_probe.pixels;
+    assert_eq!(&ref_img,img,"exact full surface RGBA differs");
+    let reports=[g.forja.clip_report(),g.brasa.clip_report(),g.trama.clip_report(),g.alazao.clip_report()];
+    let mut omitted=0;let mut omitted_indices=0;
+    for r in reports{
+        assert_eq!(r.source_instances,r.kept_instances+r.rejected_instances);
+        assert_eq!(r.checked_rejections,r.rejected_instances,"per-index oracle must check every rejection");
+        omitted+=r.rejected_instances;omitted_indices+=r.source_indices-r.kept_indices;
+    }
+    assert_eq!(&stat_key(base)[..7],&stat_key(clip)[..7]);
+    assert_eq!(base.entity_vertices,clip.entity_vertices+omitted_indices);
+    assert!(base.quads_drawn>0&&base.shadow_quads>0&&base.hud_vertices>0&&frame.vm.len()>0);
+    (base,omitted,omitted_indices)
+}
+#[cfg(feature="qa-rig-part-clip")]
+fn run_clip(app:&mut App)->Result<(),String>{
+    let ps=setup(app)?;
+    let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
+    crate::diag::info(&format!("RIG_PART_CLIP_ACTUAL_SCENE chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
+    // Re-entry at later animation times, with live damage/movement
+    // and exact same Frame in all three routes on every actual frame.
+    clip_stage(app,40,Layout::Behind);
+    for (j,yaw) in [0.,std::f32::consts::PI,0.,0.22,0.].into_iter().enumerate(){
+        app.player.yaw=yaw;
+        for m in &mut app.mobs{m.walk_phase+=2.0;m.hurt_timer=(j%2) as f32*0.1;if m.kind==MobKind::Golem&&j==2{m.health=(m.health-8.).max(1.);}}
+        let f=scene(app,0.3+j as f32*0.1);
+        let (_,omitted,indices)=proof_clip_frame(app,&f);
+        crate::diag::info(&format!("RIG_PART_CLIP_REENTRY frame={j} omitted_parts={omitted} omitted_indices={indices} exact_rgba=1"));
+        app.recycle_entity_frame(f.vertices);
+    }
+    app.player.yaw=0.;
+    // Saturate original tracks and a single LOD; test fallback/ordinary
+    // upload cap order without changing Frame construction.
+    clip_stage(app,270,Layout::Overflow);
+    // Force actual ordinary vertex truncation too, but all XP is in
+    // view so the existing drop/orb preflight does not activate.
+    for i in 0..1901{app.orbs.push(XpOrb::new(3,app.player.pos+Vec3::new((i%19) as f32*0.001,0.4,-4.)));}
+    let f=scene(app,0.3);
+    assert!(f.vertices.len()>ENTITY_CAPACITY,"ordinary upload cap was not actually exercised");
+    let (old,omitted,indices)=proof_clip_frame(app,&f);
+    crate::diag::info(&format!("RIG_PART_CLIP_OVERFLOW mob_count={} ordinary_vertices={} indices={} omitted_parts={omitted} omitted_indices={indices}",app.mobs.len(),f.vertices.len(),old.entity_vertices));
+    app.recycle_entity_frame(f.vertices);
+    let mut offscreen_gate=true;let mut guard=true;
+    for (label,n,layout) in [("empty",0,Layout::Front),("sparse",1,Layout::Front),("front",40,Layout::Front),("behind",40,Layout::Behind),("mixed",40,Layout::Mixed),("edge",40,Layout::Edge)]{
+        clip_stage(app,n,layout);let f=scene(app,0.3);
+        let (old,omitted,indices)=proof_clip_frame(app,&f);
+        let g=app.gfx.as_ref().unwrap();
+        let rgba=g.packet_probe.pixels.len();
+        assert_eq!(rgba,(w*h*4) as usize);
+        app.recycle_entity_frame(f.vertices);
+        let mut timings:[[Vec<f64>;3];3]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
+        for sample in 0..42{
+            for mode in [sample%3,(sample+1)%3,(sample+2)%3]{
+                let start=Instant::now();let frame=scene(app,0.3);let prep=Instant::now();
+                let st=draw_mode(app,&frame,mode as u8,false,sample%4==0);let submitted=Instant::now();
+                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let done=Instant::now();
+                assert_eq!(st.quads_drawn,old.quads_drawn);
+                if mode==2{
+                    let g=app.gfx.as_ref().unwrap();let r=[g.forja.clip_report(),g.brasa.clip_report(),g.trama.clip_report(),g.alazao.clip_report()];
+                    let skipped:usize=r.into_iter().map(|x|x.source_indices-x.kept_indices).sum();
+                    assert_eq!(st.entity_vertices+skipped,old.entity_vertices);
+                }else{assert_eq!(st.entity_vertices,old.entity_vertices);}
+                app.recycle_entity_frame(frame.vertices);
+                if sample>=6{
+                    for(v,x)in timings[mode].iter_mut().zip([(submitted-prep).as_secs_f64()*1e6,(submitted-start).as_secs_f64()*1e6,(done-start).as_secs_f64()*1e6]){v.push(x);}
+                }
+            }
+        }
+        let mut packet_gain=[(0.,0.);3];let mut orig_gain=[(0.,0.);3];
+        for (i,name) in ["draw_cpu","scene_plus_draw_cpu","render_frame_complete"].into_iter().enumerate(){
+            let (a50,a95)=pct(&mut timings[0][i]);let (b50,b95)=pct(&mut timings[1][i]);let (c50,c95)=pct(&mut timings[2][i]);
+            packet_gain[i]=(gain(b50,c50),gain(b95,c95));orig_gain[i]=(gain(a50,c50),gain(a95,c95));
+            crate::diag::info(&format!("RIG_PART_CLIP_AB scenario={label} metric={name} original_p50={a50:.3} packed_p50={b50:.3} clip_p50={c50:.3} original_p95={a95:.3} packed_p95={b95:.3} clip_p95={c95:.3} packet_gain50={:.3} packet_gain95={:.3} original_gain50={:.3} original_gain95={:.3}",packet_gain[i].0,packet_gain[i].1,orig_gain[i].0,orig_gain[i].1));
+        }
+        let no_regress=|x:(f64,f64)|x.0>=-5.&&x.1>=-5.;
+        guard&=orig_gain.into_iter().all(no_regress);
+        if matches!(layout,Layout::Behind|Layout::Mixed){
+            // Material gain specifically from culling, against the
+            // exact packed-all control, not inherited upload savings.
+            offscreen_gate&=omitted>0&&indices>0
+                &&packet_gain[1].0>=8.&&packet_gain[1].1>=8.
+                &&packet_gain[2].0>=15.&&packet_gain[2].1>=15.;
+        } else {
+            guard&=packet_gain.into_iter().all(no_regress);
+        }
+        crate::diag::info(&format!("RIG_PART_CLIP_EXACT scenario={label} rgba_bytes={rgba} source_entity_indices={} omitted_parts={omitted} omitted_indices={indices} terrain_quads={} shadow_quads={} hud={}",old.entity_vertices,old.quads_drawn,old.shadow_quads,old.hud_vertices));
+    }
+    crate::diag::info(&format!("RIG_PART_CLIP_COMPLETE exact_rgba=1 state_immutable=1 offscreen_gate={offscreen_gate} sparse_guard={guard} default_unchanged=1"));
     Ok(())
 }
