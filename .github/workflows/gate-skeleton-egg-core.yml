@@ -1,0 +1,39 @@
+name: Skeleton horse egg isolated core
+on:
+  push:
+    branches: ['dot/qa-skeleton-egg-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-skeleton-egg-core'
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native core with no equine egg registration
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1 -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/equine-egg-core.log"
+          grep -q SKELETON_EGG_CORE_OK "$RUNNER_TEMP/equine-egg-core.log"
