@@ -36,6 +36,12 @@ pub struct Sentry {
     pub peek: f32,
     aimed: bool,
     cooldown: u16,
+    pub(crate) tint:u8,
+    flash:u8,
+    lost_support:bool,
+    owner:Option<(i8,u8)>,
+    pub(crate) burst:Option<Vec3>,
+    pub(crate) death:f32,
     sequence: u32,
 }
 
@@ -56,7 +62,7 @@ impl Sentry {
             peek: 0.,
             aimed: false,
             cooldown: 20,
-            sequence: 0,
+            owner:None,tint:10,flash:0,lost_support:false,burst:None,death:0.,sequence: 0,
         })
     }
     #[cfg(feature = "render")]
@@ -97,16 +103,24 @@ impl Sentry {
         self.health = (self.health - amount * (1. - reduction / 25.)).max(0.);
         true
     }
+    pub(crate) fn display(&self)->(f32,f32){
+        let k=self.flash as f32;
+        let close=if k>5.{(k-5.)/5.}else{1.-k/5.};
+        (self.peek*close,if k>0.{close.min(1.)*(k/5.).min(1.)}else{(1.-self.cooldown as f32/9.).max(0.)})
+    }
     fn step(&mut self, world: &World, player: Option<Aabb>) -> Option<Bolt> {
         if self.health <= 0. || !world.is_resident(self.pos) {
             return None;
         }
+        self.flash=self.flash.saturating_sub(1);
+        self.lost_support=false;
         let support = self.pos + self.attached;
         let id = world.get_block(support);
         if !world.is_resident(support) || !world.get_block(self.pos).is_air()
             || !world.registry.get(id).solid || !is_full_cube(id) {
             self.aimed = false;
             self.peek = 0.;
+            self.lost_support=true;
             return None;
         }
         let center = self.center();
@@ -130,6 +144,7 @@ impl Sentry {
         if self.cooldown != 0 {
             return None;
         }
+        self.flash=10;
         self.sequence = self.sequence.wrapping_add(1);
         let n = (world.seed
             ^ (self.pos.x as u64).rotate_left(13)
@@ -275,21 +290,58 @@ pub(crate) struct SentryRecord {
     pub sequence: u32,
 }
 
+// Keep the generation marker stable. Only lateral moves use extension codes.
+const NEIGHBORS:[(i32,i32);8]=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)];
+fn offset(code:i8)->Option<IVec3>{
+    if FALLBACK_Y.contains(&(code as i32)){return Some(IVec3::new(0,code as i32,0))}
+    if !(64..112).contains(&code){return None}
+    let n=code as usize-64;
+    let (x,z)=NEIGHBORS[n/6];
+    Some(IVec3::new(x,FALLBACK_Y[n%6],z))
+}
+fn encode_offset(g:&Sentry)->i8{
+    let p=IVec3::new(g.pos.x-g.marker.x,g.pos.y-g.marker.y,g.pos.z-g.marker.z);
+    if p.x==0&&p.z==0{return p.y as i8}
+    (64..112).find(|&n|offset(n)==Some(p)).expect("destino local")
+}
+// Legacy side values 0..5 remain purple. Tagged values encode dye and face.
 impl SentryRecord {
+    fn face(self)->u8{if (128..224).contains(&self.side){(self.side-128)%6}else{self.side}}
+
+    // For relocated guards, the high byte preserves the initial placement
+    // for procedural city ownership checks. Cooldowns use just 1..110 ticks.
+    pub(crate) fn owner(self)->(i8,u8){
+        let tag=(self.cooldown>>8) as usize;
+        if (128..164).contains(&tag){
+            (FALLBACK_Y[(tag-128)/6] as i8,((tag-128)%6) as u8)
+        }else{(self.dy,self.face())}
+    }
+    pub(crate) fn cells(self)->Option<(IVec3,IVec3)>{
+        let g=self.restore()?;
+        Some((g.pos,g.pos+g.attached))
+    }
     fn restore(self) -> Option<Sentry> {
-        if !valid_pos(self.marker) || !FALLBACK_Y.contains(&i32::from(self.dy))
-            || !(0. ..=HP).contains(&self.health) || !(1..=110).contains(&self.cooldown)
+        let tag=self.cooldown>>8;
+        let cooldown=self.cooldown&255;
+        if tag!=0 && !(128..164).contains(&tag){return None}
+        if tag==0 && self.dy>=64{return None}
+        let owner=(tag!=0).then(||self.owner());
+        if let Some((dy,side))=owner{
+            (SentryPlacement{marker:self.marker,dy,side}).cells()?;
+        }
+        if !valid_pos(self.marker)
+            || !(0. ..=HP).contains(&self.health) || !(1..=110).contains(&cooldown)
         {
             return None;
         }
-        let pos = self.marker + IVec3::new(0, i32::from(self.dy), 0);
-        let attached = *SIDES.get(self.side as usize)?;
+        let pos = self.marker + offset(self.dy)?;
+        let attached = *SIDES.get(self.face() as usize)?;
         if !valid_pos(pos) || !valid_pos(pos + attached) {
             return None;
         }
         Some(Sentry {
-            marker: self.marker, pos, attached, health: self.health, cooldown: self.cooldown,
-            sequence: self.sequence, peek: 0., aimed: false,
+            marker: self.marker, pos, attached, health: self.health, cooldown,owner,
+            tint:if self.side>=128{(self.side-128)/6}else{10},flash:0,lost_support:false,burst:None,death:0.,sequence: self.sequence, peek: 0., aimed: false,
         })
     }
 }
@@ -301,6 +353,24 @@ pub struct Sentries {
     time: f32,
 }
 impl Sentries {
+    pub(crate) fn relocate(&mut self,i:usize,world:&World)->bool{
+        let marker=self.guards[i].marker;
+        for code in FALLBACK_Y.map(|y|y as i8).into_iter().chain(64..112){
+            let p=marker+offset(code).unwrap();
+            if self.guards.iter().any(|g|g.pos==p){continue}
+            if let Some(g)=Sentry::grounded(world,marker,p){
+                let old=&mut self.guards[i];
+                if old.owner.is_none(){
+                    old.owner=Some(((old.pos.y-marker.y) as i8,SIDES.iter().position(|s|*s==old.attached).unwrap() as u8));
+                }
+                old.burst=Some(old.center());
+                old.pos=p;old.attached=g.attached;old.peek=0.;old.aimed=false;old.cooldown=20;old.flash=0;
+                old.lost_support=false;
+                return true
+            }
+        }
+        false
+    }
     pub(crate) fn projectile_clock(&self)->f32{self.time}
     pub(crate) fn restore_projectiles(&mut self,time:f32,bolts:Vec<Bolt>)->bool{
         if !time.is_finite()||!(0.0..STEP).contains(&time)||bolts.len()>CAP
@@ -310,9 +380,12 @@ impl Sentries {
     pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = SentryRecord> + '_ {
         self.guards.iter().map(|g| SentryRecord {
             marker: g.marker,
-            dy: (g.pos.y - g.marker.y) as i8,
-            side: SIDES.iter().position(|&side| side == g.attached).expect("âncora cardinal") as u8,
-            health: g.health, cooldown: g.cooldown, sequence: g.sequence,
+            dy: encode_offset(g),
+            side: SIDES.iter().position(|&side| side == g.attached).expect("âncora cardinal") as u8 + if g.tint==10{0}else{128+6*g.tint},
+            health: g.health, cooldown:g.cooldown | g.owner.map_or(0,|(dy,side)|{
+                let height=FALLBACK_Y.iter().position(|&y|y==dy as i32).unwrap();
+                (128+height as u16*6+side as u16)<<8
+            }), sequence: g.sequence,
         })
     }
 
@@ -354,7 +427,7 @@ impl Sentries {
     pub(crate) fn qa_register_region_record(&mut self,world:&World,row:SentryRecord,limit:usize)->bool{
         if world.dimension!=crate::dimension::Dimension::Final||self.guards.len()>=limit||row.health<=0.0{return false;}
         let Some(guard)=row.restore()else{return false;};
-        let Some((pos,support))=(SentryPlacement{marker:row.marker,dy:row.dy,side:row.side}).cells()else{return false;};
+        let (pos,support)=(guard.pos,guard.pos+guard.attached);
         if self.guards.iter().any(|g|g.marker==row.marker||g.pos==pos)
             ||!world.is_resident(pos)||!world.is_resident(support)||!world.get_block(pos).is_air(){return false;}
         let id=world.get_block(support);
@@ -418,6 +491,10 @@ impl Sentries {
                     }
                 }
             }
+            #[cfg(feature="visual-shulker-astra")]
+            for i in 0..self.guards.len(){
+                if self.guards[i].health>0.&&self.guards[i].lost_support{self.relocate(i,world);}
+            }
             if let Some(target) = target {
                 self.bolts
                     .retain_mut(|bolt| match bolt.step(world, target) {
@@ -456,6 +533,20 @@ mod tests {
         (w, s, t)
     }
 
+    #[test]
+    fn shulker_geodo(){
+        let (mut w,mut r,_)=arena();
+        w.set_block_quiet(IVec3::new(8,161,7),PURPUR_BLOCK);
+        assert!(r.relocate(0,&w));
+        assert_eq!(r.guards[0].attached,IVec3::new(1,0,0));
+        for tint in 0..16{
+            r.guards[0].tint=tint;
+            assert_eq!(r.records().next().unwrap().owner(),(0,0));
+            let copy=Sentries::restore(r.records()).unwrap();
+            assert_eq!(copy.guards[0].tint,tint);
+            assert_eq!(copy.guards[0].pos,r.guards[0].pos);
+        }
+    }
     #[test]
     fn shulker_so_dispara_aos_vinte_ticks_e_acerta_uma_vez() {
         let (w, mut r, body) = arena();
