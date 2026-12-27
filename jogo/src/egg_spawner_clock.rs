@@ -19,7 +19,7 @@ pub(crate) enum Attempt{Skipped,Spawned,Reset}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub last_tick:u64}
 fn supported_station(id:ItemId)->bool{
-    #[cfg(feature="qa-spawn-egg-mooshroom")] if id==spawn_egg::MOOSHROOM{return false} // native mycelium placement not represented yet
+    #[cfg(all(feature="qa-spawn-egg-mooshroom",not(feature="qa-mycelium-mooshroom-station")))] if id==spawn_egg::MOOSHROOM{return false}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if id==spawn_egg::POLAR_BEAR{return false} // source habitat not yet represented
     #[cfg(feature="qa-spawn-egg-goat-native")] if id==spawn_egg::GOAT{return false} // selected habitat not verified
     spawn_egg::by_item(id).is_some()
@@ -117,6 +117,10 @@ mod tests{
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn tick_native(c:&mut Clock,w:&World,tick:u64,player:Option<Vec3>,spectator:bool,mobs:&mut Vec<crate::mobs::Mob>,sequence:&mut u64,cap:usize,draw:&mut impl Draws)->Step{
     let p=c.anchor;c.complete(w,tick,player,spectator,draw,|egg,pos,d|spawn_egg_farm::configured_spawner_attempt(w,p,mobs,egg,pos,sequence,cap,d))
+}
+#[cfg(feature="qa-mycelium-mooshroom-station")]
+pub(crate) fn tick_native_with_sky(c:&mut Clock,w:&World,tick:u64,player:Option<Vec3>,spectator:bool,mobs:&mut Vec<crate::mobs::Mob>,sequence:&mut u64,cap:usize,sky_darken:u8,draw:&mut impl Draws)->Step{
+    let p=c.anchor;c.complete(w,tick,player,spectator,draw,|egg,pos,d|spawn_egg_farm::configured_spawner_attempt_sky(w,p,mobs,egg,pos,sequence,cap,sky_darken,d))
 }
 #[cfg(all(test,feature="qa-spawn-egg-spawner-native"))]
 #[test]fn spawn_egg_spawner_native_actual_admissions_and_exact_class_cap(){

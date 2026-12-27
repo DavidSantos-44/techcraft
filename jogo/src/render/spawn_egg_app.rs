@@ -210,7 +210,9 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-mycelium-app")]
-    {a=mycelium_app_proof(a,&open)?;let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+    {a=mycelium_app_proof(a,&open)?;
+        #[cfg(feature="qa-mycelium-mooshroom-station")] {a=mycelium_mooshroom_station_app(a,&open)?;}
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
         let foreign=root.join("foreign-mycelium-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     }
@@ -301,7 +303,16 @@ impl App{
                 let player=active.then_some(self.player.pos);
                 let seed=self.base_seed^(c.anchor.x as i64 as u64).rotate_left(13)^(c.anchor.z as i64 as u64).rotate_left(29)^(c.anchor.y as i64 as u64).rotate_left(37);
                 let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(seed,tick,cp);
+                #[cfg(not(feature="qa-mycelium-mooshroom-station"))]
                 crate::egg_spawner_clock::tick_native(c,&self.world,tick,player,false,&mut self.mobs,&mut sequence,256,&mut draw);
+                #[cfg(feature="qa-mycelium-mooshroom-station")]
+                {
+                    let day=if clock.daylight(){clock.day_ticks().saturating_sub(clock.simulated_ticks()-tick)}else{clock.day_ticks()};
+                    let rain=if matches!(self.weather.kind,WeatherKind::Rain|WeatherKind::Thunder){self.weather.intensity}else{0.};
+                    let thunder=if self.weather.kind==WeatherKind::Thunder{rain}else{0.};
+                    let sky=crate::phantom_attempt::java_overworld_sky_darken(day,rain,thunder).unwrap_or(15);
+                    crate::egg_spawner_clock::tick_native_with_sky(c,&self.world,tick,player,false,&mut self.mobs,&mut sequence,256,sky,&mut draw);
+                }
                 if active&&(self.player.pos-center).length()<16.{
                     let spin=self.egg_spawner_spin.entry(key).or_insert(0.0);
                     *spin=(*spin+1000.0/f64::from(i16::max(c.remaining,0)+200)).rem_euclid(360.0);
@@ -446,4 +457,26 @@ fn mycelium_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->
     assert_eq!(a.world.get_block(placed),m::SNOWY);
     println!("MYCELIUM_APP_OK real_survival_place=1 debit=1 snow_neighbor=1 paused=1 native_section_spread_tick={positive} cold_exact=1 no_load=1");
     Ok(a)
+}
+
+#[cfg(feature="qa-mycelium-mooshroom-station")]
+fn mycelium_mooshroom_station_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);
+    if a.survival.mode.is_creative(){a.toggle_mode();}
+    a.survival.inventory.set_selected(6);let count=a.survival.inventory.held().ok_or("ovo coguvaca ausente")?.count;
+    let before=a.world.egg_spawner_clocks[&k];
+    aim(&mut a,p(32.5,222.,8.5),p(32.5,220.99,8.5));a.use_right(true);
+    let changed=a.world.egg_spawner_clocks[&k];assert_eq!(changed.entity,spawn_egg::MOOSHROOM);assert_eq!(changed.remaining,before.remaining);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+    for x in 27..38{for z in 3..14{a.world.set_block_quiet(cell(x,219,z),crate::mycelium_native::DRY);}}
+    let lo=cell(27,219,3);let hi=cell(37,219,13);let lo=ChunkPos::from_world(lo.x,lo.z);let hi=ChunkPos::from_world(hi.x,hi.z);
+    for z in lo.z..=hi.z{for x in lo.x..=hi.x{a.world.relight_area(ChunkPos::new(x,z));}}
+    a.toggle_mode();a.player.pos=p(32.5,220.,15.5);a.player.vel=Vec3::ZERO;
+    let initial=a.mobs.iter().filter(|m|m.kind.is_mooshroom()).count();
+    let max=u32::from(changed.remaining.max(0)as u16)+180;
+    for _ in 0..max{assert!(a.update_world_if_playing(0.05));if a.mobs.iter().filter(|m|m.kind.is_mooshroom()).count()>initial{break;}}
+    let n=a.mobs.iter().filter(|m|m.kind.is_mooshroom()).count();assert!(n>initial);
+    let rows=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let c=a.world.egg_spawner_clocks[&k];
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.world.egg_spawner_clocks[&k],c);assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),rows);
+    println!("MYCELIUM_MOOSHROOM_APP_OK native_config_debit=1 preserved_delay=1 actual_wave={} cold_exact=1",n-initial);Ok(a)
 }

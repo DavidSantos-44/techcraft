@@ -199,17 +199,24 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 /// seed parity is not claimed. Collision and raw brightness are native.
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
+    configured_spawner_attempt_sky(w,p,mobs,egg,pos,sequence,cap,0,draw)
+}
+#[cfg(feature="qa-spawn-egg-spawner-native")]
+pub(crate) fn configured_spawner_attempt_sky(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,sky_darken:u8,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
-    if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
+    #[cfg(all(feature="qa-spawn-egg-mooshroom",not(feature="qa-mycelium-mooshroom-station")))] if egg.item==spawn_egg::MOOSHROOM{return Attempt::Skipped}
+    if sky_darken>15||!pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
     let pos=Vec3::new(pos[0]as f32,pos[1]as f32,pos[2]as f32);let cell=pos.block_pos();let support=cell+IVec3::new(0,-1,0);
     if !inside_world(w,cell)||!inside_world(w,support){return Attempt::Skipped}
     let ground=w.get_block(support);
     // Source Animal.checkAnimalSpawnRules: grass and raw brightness >8.
     // Rabbit uses its distinct rabbits_spawnable_on source tag.
     let substrate=if egg.kind==MobKind::Rabbit{matches!(ground,block::GRASS|block::SAND|block::SNOW_BLOCK|block::SNOW_LAYER)}else{ground==block::GRASS};
-    let (sky,light)=w.get_light(cell);if !substrate||sky.max(light)<=8{return Attempt::Skipped}
+    #[cfg(feature="qa-mycelium-mooshroom-station")]
+    let substrate=if egg.kind.is_mooshroom(){crate::mycelium_native::snowy(ground).is_some()}else{substrate};
+    let (sky,light)=w.get_light(cell);if !substrate||sky.saturating_sub(sky_darken).max(light)<=8{return Attempt::Skipped}
     let Some(next)=sequence.checked_add(1).filter(|&v|v<(1u64<<45))else{return Attempt::Reset};
     let id=0x0000_6900_0000_0001u64+(next<<1);
     if mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|r|r.id==id){return Attempt::Reset}
@@ -219,7 +226,7 @@ pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg
     if (lo.y..=hi.y).any(|y|(lo.x..=hi.x).any(|x|(lo.z..=hi.z).any(|z|block::is_fluid(w.get_block(IVec3::new(x,y,z)))))){return Attempt::Skipped}
     let region=Aabb{min:Vec3::new(p.x as f32,p.y as f32,p.z as f32)-Vec3::new(SPAWN_RANGE as f32,SPAWN_RANGE as f32,SPAWN_RANGE as f32),
         max:Vec3::new(p.x as f32+1.,p.y as f32+1.,p.z as f32+1.)+Vec3::new(SPAWN_RANGE as f32,SPAWN_RANGE as f32,SPAWN_RANGE as f32)};
-    if mobs.iter().filter(|m|m.health>0.&&m.kind==egg.kind&&m.aabb().intersects(region)).take(NEARBY).count()>=NEARBY{return Attempt::Reset}
+    if mobs.iter().filter(|m|m.health>0.&&(m.kind==egg.kind||(m.kind.is_mooshroom()&&egg.kind.is_mooshroom()))&&m.aabb().intersects(region)).take(NEARBY).count()>=NEARBY{return Attempt::Reset}
     if mobs.iter().any(|b|b.health>0.&&b.aabb().intersects(a)){return Attempt::Skipped}
     if m.kind==MobKind::Chicken{let Ok(n)=bounded(draw,6000)else{return Attempt::Reset};m.restore_egg_remaining(f64::from(6000+n)/20.);}
     let Ok(yaw)=unit(draw)else{return Attempt::Reset};m.yaw=(yaw*std::f32::consts::TAU+std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)-std::f32::consts::PI;
@@ -426,4 +433,25 @@ mod tests{
         for(n,color)in[(0,DyeColor::Black),(5,DyeColor::Gray),(10,DyeColor::LightGray),(15,DyeColor::Brown)]{assert_eq!(sheep_color(&mut Script::new(&[(100,n)],&[])),Ok(color));}
         println!("SPAWN_EGG_FARM_SOURCE_INIT_OK chicken_ticks=11999 sheep_source_draws=1 refusals_atomic=1");
     }
+}
+
+#[cfg(all(test,feature="qa-mycelium-mooshroom-station"))]
+#[test]
+fn spawn_egg_mycelium_station_source_tag_light_and_same_class(){
+    use crate::{chunk::{Chunk,ChunkPos},mycelium_native as m,egg_spawner_clock::Attempt};
+    let cp=ChunkPos::new(0,0);let mut w=World::new(73);w.insert_chunk(Chunk::new(cp));let anchor=IVec3::new(8,220,8);let p=IVec3::new(10,219,8);
+    w.set_block_quiet(anchor,block::EGG_CONFIGURED_SPAWNER);
+    let egg=spawn_egg::by_item(spawn_egg::MOOSHROOM).unwrap();let mut mobs=Vec::new();let mut seq=0;
+    let mut d=crate::slime_spawn::SchedulerRandom::for_chunk(73,3,cp);
+    let pos=[10.5,220.,8.5];
+    w.set_block_quiet(p,block::GRASS);w.relight_area(cp);
+    assert_eq!(configured_spawner_attempt_sky(&w,anchor,&mut mobs,egg,pos,&mut seq,256,0,&mut d),Attempt::Skipped);
+    w.set_block_quiet(p,m::DRY);w.relight_area(cp);
+    assert_eq!(configured_spawner_attempt_sky(&w,anchor,&mut mobs,egg,pos,&mut seq,256,15,&mut d),Attempt::Skipped);
+    assert_eq!(configured_spawner_attempt_sky(&w,anchor,&mut mobs,egg,pos,&mut seq,256,0,&mut d),Attempt::Spawned);
+    assert_eq!(mobs[0].kind,MobKind::MooshroomRed);assert!(mobs[0].egg_spawned());assert_eq!(seq,1);
+    mobs.clear();
+    for n in 0..6{mobs.push(Mob::new(if n%2==0{MobKind::MooshroomBrown}else{MobKind::MooshroomRed},Vec3::new(5.5+n as f32,220.,6.5),301+n*2));}
+    assert_eq!(configured_spawner_attempt_sky(&w,anchor,&mut mobs,egg,pos,&mut seq,256,0,&mut d),Attempt::Reset);assert_eq!(seq,1);
+    println!("MYCELIUM_MOOSHROOM_STATION_OK grass_refused=1 dark_refused=1 red_native=1 shared_red_brown_cap6=1");
 }
