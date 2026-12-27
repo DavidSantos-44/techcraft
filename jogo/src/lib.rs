@@ -359,10 +359,12 @@ fn chiseled_bookshelf_normal_raw_refused(){
         math::{IVec3,Vec3},survival::SurvivalState,save};
     let reg=ItemRegistry::new();let blocks=BlockRegistry::new();
     assert!(reg.ids().all(|id|id.0!=3800));
-    #[cfg(not(feature="qa-common-hopper-oriented-block"))]
+    #[cfg(not(any(feature="qa-common-hopper-oriented-block",feature="qa-spawn-egg-spawner-profile")))]
     assert!(blocks.len()<3800);
-    #[cfg(feature="qa-common-hopper-oriented-block")]
+    #[cfg(all(feature="qa-common-hopper-oriented-block",not(feature="qa-spawn-egg-spawner-profile")))]
     assert_eq!(blocks.len(),if cfg!(feature="qa-hay-native"){4203}else if cfg!(feature="qa-stonecutter-native"){4198}else{4194}); // four new states above the unused shelf range
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    {assert_eq!(blocks.len(),4204);assert_eq!(crate::block::EGG_CONFIGURED_SPAWNER.0,4203);}
     for raw in 3800..=4055 {assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     let mut w=World::new(380021);let p=IVec3::new(2,150,2);
     for raw in [3800,3863,3864,4055]{
