@@ -892,3 +892,15 @@ for klass in (living, player, mob):
         print("TRAP_LIVING_IGNITION_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
         print("TRAP_LIVING_IGNITION_NUMERIC",n,json.dumps([op for op,t in rs if op in ("dmul","fmul","d2i","f2i","i2d","i2f","if_icmple","if_icmpge")]))
 print("TRAP_LIVING_IGNITION_SOURCE_OK no_media=1")
+
+# Arrows embedded in blocks are actual source entities, not immediately
+# dropped item stacks. Observe block hit, detach, pickup and despawn
+# factual method and persistent tag metadata only.
+for n,a,o in methods[arrow]:
+    if n not in ("onHitBlock","tick","tickDespawn","shouldFall","startFalling","playerTouch","tryPickup","addAdditionalSaveData","readAdditionalSaveData","getPickupItem","isInGround"):continue
+    rs=exact(arrow,n,a,o);f=members(rs,arrow)
+    print("TRAP_ARROW_GROUND_FACT",n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
+    print("TRAP_ARROW_GROUND_ORDER",n,json.dumps(calls_exact(rs,arrow),separators=(",",":")))
+    if n in ("tickDespawn","onHitBlock","startFalling","playerTouch"):
+        print("TRAP_ARROW_GROUND_NUMERIC",n,json.dumps([op for op,t in rs if op in ("iadd","isub","if_icmpge","if_icmpgt","fmul","dmul","dsub","fsub","f2d")]))
+print("TRAP_ARROW_GROUND_SOURCE_OK no_media=1")
