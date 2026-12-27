@@ -943,8 +943,8 @@ fn compact_carrier_codec_rejects_lossy_components_exact_roundtrip(){
     assert_eq!(kids.len(),1);
     let Some(FarmExtra::GoatSource{traits})=kids[0].extra else{panic!("missing exact juvenile GCT1")};
     assert!(traits.baby);assert_eq!(traits.horns,0);assert_eq!(traits.attack_damage(),1.);
-    let want=crate::farm_save::encode(rows).unwrap();assert_eq!(crate::farm_save::decode(&want).unwrap().0,rows);
-    let mut live=Vec::new();crate::farm_save::restore(&mut live,rows,4000);
+    let want=crate::farm_save::encode(&rows).unwrap();assert_eq!(crate::farm_save::decode(&want).unwrap().0,rows);
+    let mut live=Vec::new();crate::farm_save::restore(&mut live,&rows,4000);
     assert_eq!(crate::farm_save::snapshot(&live,4000),rows);
     println!("G81_GCT1_EXISTING_READER_OK existing_feature_set=1 actual_native_cold=1 exact_FARM_GCT1=1");
 }

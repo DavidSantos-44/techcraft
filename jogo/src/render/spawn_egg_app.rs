@@ -974,7 +974,7 @@ fn goat_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>
     let mut a=open()?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
     assert_eq!(remaining(&a.mobs[index(&a)],a.farm_clock),21600);
     assert_eq!(a.mobs[index(&a)].goat_source_traits_for_age(true),Some(traits));
-    let row=a.world.farm_records().iter().find(|r|r.id==id).ok_or("cold goat row missing")?;
+    let row=a.world.farm_records().into_iter().find(|r|r.id==id).ok_or("cold goat row missing")?;
     assert_eq!(row.juvenile_ticks,21600);assert_eq!(row.extra,Some(FarmExtra::GoatSource{traits}));
     assert_eq!(a.survival.inventory.held().unwrap().count,1);
     // In Creative the same real wheat route shortens remaining age but has
