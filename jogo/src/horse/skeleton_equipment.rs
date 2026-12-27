@@ -237,6 +237,64 @@ pub(crate) fn decode_gear_records(bytes:&[u8])->Option<Vec<GearRecord>>{
     }
     (encode_gear_records(&out)?.as_slice()==bytes).then_some(out)
 }
+
+#[cfg(feature="qa-skeleton-trap-combat")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum DamageClass{Melee,Projectile,Explosion,Fire,Other}
+#[cfg(feature="qa-skeleton-trap-combat")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct DamageSource{
+    pub class:DamageClass,pub bypass_armor:bool,pub bypass_cooldown:bool,pub bypass_enchantments:bool,
+    pub bypass_invulnerability:bool,pub bypass_resistance:bool,
+}
+#[cfg(feature="qa-skeleton-trap-combat")]
+impl DamageSource{
+    pub(crate) const MELEE:Self=Self{class:DamageClass::Melee,bypass_armor:false,bypass_cooldown:false,bypass_enchantments:false,bypass_invulnerability:false,bypass_resistance:false};
+    pub(crate) const ARROW:Self=Self{class:DamageClass::Projectile,..Self::MELEE};
+    pub(crate) const EXPLOSION:Self=Self{class:DamageClass::Explosion,..Self::MELEE};
+}
+#[cfg(feature="qa-skeleton-trap-combat")]
+impl NativeGear{
+    /// Java 1.21.1 numeric CombatRules and protection effect facts.
+    /// For this actual native skeleton the only armor point source is
+    /// its iron helmet (2 points, zero toughness). LivingEntity/Mob
+    /// does not implement ordinary armor wear; sunlight direct wear is
+    /// handled separately. Existing player/ordinary mob damage is unchanged.
+    pub(crate) fn mitigate(&self,amount:f32,source:DamageSource,resistance:f32)->f32{
+        let points=if self.helmet.is_some(){2.0_f32}else{0.};
+        let armor=if source.bypass_armor||points==0.{amount}else{
+            let used=(points-amount/2.).clamp(points*0.2,20.);amount*(1.-used/25.)
+        };
+        let resistant=if source.bypass_resistance{armor}else{armor*resistance.clamp(0.,1.)};
+        if self.helmet.is_none()||source.bypass_enchantments||source.bypass_invulnerability{return resistant}
+        let l=self.helmet_levels;let mut epf=u32::from(l.level(Kind::Protection));
+        epf+=2*u32::from(match source.class{DamageClass::Projectile=>l.level(Kind::ProjectileProtection),DamageClass::Fire=>l.level(Kind::FireProtection),
+            DamageClass::Explosion=>l.level(Kind::BlastProtection),_=>0});
+        resistant*(1.-epf.min(20)as f32/25.)
+    }
+}
+#[cfg(feature="qa-skeleton-trap-combat")]
+impl crate::mobs::Mob{
+    /// The typed entry is available only on a real selected equipped
+    /// body. Cooldown uses raw damage; armor/EPF then affect the accepted
+    /// amount. Rejected or partial hits do not replay the full impulse.
+    pub(crate) fn hurt_selected_trap(&mut self,raw:f32,dir:crate::math::Vec3,source:DamageSource)->Option<bool>{
+        if !self.trap_rider||self.kind!=crate::mobs::MobKind::Skeleton||self.trap_equipment.is_none(){return None}
+        if self.health<=0.{return Some(false)}
+        let Some(window)=self.trap_damage.as_mut()else{return Some(false)};
+        let Some(hit)=window.hit(raw,source.bypass_cooldown)else{return Some(false)};
+        let applied=self.trap_equipment.as_ref().unwrap().mitigate(hit.amount,source,self.effects.resistance_factor());
+        self.health-=applied;
+        if hit.full{
+            self.hurt_timer=0.35;
+            // Existing native mob knockback adapter; source exact
+            // displacement/anti-knockback attributes are separate.
+            let kb=crate::math::Vec3::new(dir.x,0.,dir.z).normalized();
+            self.vel.x+=kb.x*6.;self.vel.z+=kb.z*6.;self.vel.y=self.vel.y.max(3.5);
+        }
+        Some(self.health<=0.)
+    }
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -327,6 +385,28 @@ mod tests{
         }
         assert!(decode_gear_records(&bytes[..bytes.len()-1]).is_none());
         println!("SKELETON_TRAP_GEAR_OWNER_CODEC_OK four_native_owners=1 exact_typed_levels=1 worn_helmet=1 cold_attach=1 no_duplicate=1 malformed=6");
+    }
+
+    #[cfg(feature="qa-skeleton-trap-combat")]
+    #[test]fn skeleton_trap_equipment_actual_typed_selected_damage(){
+        use crate::{horse::HorseFleet,world::World,math::{Vec3,IVec3},horse_breeding::{Record,Life,Phenotype,Attributes},slime_spawn::SchedulerRandom};
+        let p=Vec3::new(8.5,230.,8.5);let mut w=World::new(11);
+        for x in 5..14{for z in 5..14{for y in 229..235{w.set_block_quiet(IVec3::new(x,y,z),if y==229{crate::block::STONE}else{crate::block::AIR});}}}
+        let reg=ItemRegistry::new();let mut f=HorseFleet::new(11);let r=Record{id:81,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.6,movement_speed:0.20000000298023224}};
+        f.arm_selected_skeleton_trap(81,p,r,0).unwrap();let mut mobs=Vec::new();let receipt=f.commit_selected_skeleton_trap(81,&w,&mut mobs,4,||0.5).unwrap();
+        let mut rng=SchedulerRandom::direct_reference_seed(73);assert!(equip_native_trap_riders(&receipt,&mut mobs,&reg,4.,[Gear::Bow,Gear::IronHelmet],&mut rng));
+        let g=mobs[0].trap_equipment.as_mut().unwrap();g.helmet_levels=Levels::default();g.helmet_levels.0[Kind::ProjectileProtection as usize]=4;
+        let expected_melee=4.*(1.-0.4/25.);assert!(!mobs[0].hurt_physical(4.,Vec3::new(1.,0.,0.)));
+        assert!((mobs[0].health-(20.-expected_melee)).abs()<1e-5);assert!(!mobs[0].hurt_arrow_physical(4.,Vec3::new(1.,0.,0.)));
+        assert!((mobs[0].health-(20.-expected_melee)).abs()<1e-5);
+        let expected_arrow=2.*(1.-1./25.)*(1.-8./25.);
+        assert!(!mobs[0].hurt_arrow_physical(6.,Vec3::new(1.,0.,0.)));
+        assert!((mobs[0].health-(20.-expected_melee-expected_arrow)).abs()<1e-5);
+        assert_eq!(mobs[0].vel,Vec3::ZERO);assert_eq!(mobs[0].trap_equipment.as_ref().unwrap().helmet().unwrap().0.durability,Some(165));
+        let g=mobs[0].trap_equipment.as_ref().unwrap();
+        assert!((g.mitigate(2.,DamageSource{bypass_enchantments:true,..DamageSource::ARROW},1.)-1.92).abs()<1e-5);
+        assert!((g.mitigate(2.,DamageSource{bypass_armor:true,bypass_invulnerability:true,..DamageSource::ARROW},1.)-2.).abs()<1e-5);
+        println!("SKELETON_TRAP_TYPED_COMBAT_OK raw_delta=1 actual_helmet2=1 projectile_epf8=1 melee_no_projectile_prot=1 no_mob_armor_wear=1 bypass=1");
     }
 
 }
