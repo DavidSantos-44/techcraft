@@ -11942,6 +11942,10 @@ impl App {
         #[cfg(feature="qa-live-stream-telemetry")]
         let _live_amb=crate::live_stream_telemetry::nested(15);
         #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_ambient_wall=crate::live_stream_telemetry::ambient_wall();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_player_exposure=crate::live_stream_telemetry::nested(27);
+        #[cfg(feature="qa-live-stream-telemetry")]
         crate::live_stream_telemetry::count(6,1);
         let eye = self.player.eye();
         let (px, pz) = (eye.x.floor() as i32, eye.z.floor() as i32);
@@ -11957,6 +11961,10 @@ impl App {
             redor[i] = aberto(px + dx, ey + 1, pz + dz);
         }
         self.amb_mistura = crate::ambience::mistura_abrigo(crate::ambience::SondasAbrigo { acima, redor: &redor });
+        #[cfg(feature="qa-live-stream-telemetry")]
+        {drop(live_player_exposure);crate::live_stream_telemetry::count(16,9);}
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_canopy=crate::live_stream_telemetry::nested(20);
         // Âncoras de copa conforme o contrato do PR #8: voxel
         // inteiro de folhas com AR imediatamente abaixo, só de
         // chunk carregado, varrido a 4 Hz e substituído por
@@ -11983,10 +11991,28 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_canopy);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_player_field=crate::live_stream_telemetry::nested(21);
         let exposicao = crate::ambience::Exposicao { ceu: acima, chuva: acima, vento: self.amb_mistura.vento };
         let campo = crate::ambience::Campo::novo(self.base_seed);
         let preparado = campo.preparar(eye.x, eye.z, self.amb_ms);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let alvo = {
+            let terreno={
+                let _static=crate::live_stream_telemetry::nested(22);
+                self.amb_terreno(px,pz,exposicao)
+            };
+            crate::live_stream_telemetry::count(13,1);
+            preparado.amostrar(eye.x,eye.z,terreno)
+        };
+        #[cfg(not(feature="qa-live-stream-telemetry"))]
         let alvo = preparado.amostrar(eye.x, eye.z, self.amb_terreno(px, pz, exposicao));
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_player_field);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_weather=crate::live_stream_telemetry::nested(26);
         if let Some(env) = self.amb_suavizado.atualizar(self.amb_ms, alvo) {
             self.amb_env = env;
         }
@@ -12014,6 +12040,10 @@ impl App {
             self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
             self.weather.remaining = 60.0;
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_weather);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_surface_total=crate::live_stream_telemetry::nested(28);
         // Superfícies: 3x3 chunks ao redor, passo de 1 s ativo.
         let (cx, cz) = (px.div_euclid(16), pz.div_euclid(16));
         for dz in -1..=1 {
@@ -12022,15 +12052,27 @@ impl App {
                 let mut terrenos = [crate::ambience::Terreno::default(); crate::ambience::CELULAS];
                 for (i, t) in terrenos.iter_mut().enumerate() {
                     if let Some([x, z]) = chave.centro_celula(i) {
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        let live_exposure=crate::live_stream_telemetry::nested(24);
                         let exp = crate::ambience::Exposicao {
                             ceu: aberto(x, self.world.surface_height(x, z) + 1, z),
                             chuva: aberto(x, self.world.surface_height(x, z) + 1, z),
                             vento: 1.0,
                         };
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        {drop(live_exposure);crate::live_stream_telemetry::count(16,2);}
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        let live_static=crate::live_stream_telemetry::nested(23);
                         *t = self.amb_terreno(x, z, exp);
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        {drop(live_static);crate::live_stream_telemetry::count(14,1);}
                     }
                 }
+                #[cfg(feature="qa-live-stream-telemetry")]
+                let live_surface=crate::live_stream_telemetry::nested(25);
                 self.amb_superficies.atualizar(&preparado, chave, &terrenos, 1000);
+                #[cfg(feature="qa-live-stream-telemetry")]
+                {drop(live_surface);crate::live_stream_telemetry::count(15,1);}
             }
         }
     }

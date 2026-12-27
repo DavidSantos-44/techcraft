@@ -1,10 +1,10 @@
 //! QA-only read-only main-thread and worker timers. No scheduler changes.
 use std::{cell::{Cell,RefCell},collections::{HashMap,HashSet},sync::{atomic::{AtomicBool,Ordering},Mutex},time::Instant};
 pub const N:usize=12;
-pub const U:usize=20;
-pub const UL:[&str;U]=["pre_input","player_physics","weather_spawn","village_scan","native_farm_pre_ai","mob_ai","mob_outcome","boss_projectiles","environment_survival","interaction_stations","tech_redstone","falling_fluid","random_tick_group","native_clock_eco","audio_portal","ambient_scan","eco_poll","random_tick_kernel","eyeblossom_scan","turtle_egg_scan"];
-pub const C:usize=13;
-pub const CL:[&str;C]=["completed_update","farm20_ticks","native_clock_ticks","pressure_plate_ticks","random_tick_batches","village_batches","ambient_batches","eco_poll_batches","light_calls","light_requested","light_unique_set","arrival_light_unique","arrival_repeated_members"];
+pub const U:usize=29;
+pub const UL:[&str;U]=["pre_input","player_physics","weather_spawn","village_scan","native_farm_pre_ai","mob_ai","mob_outcome","boss_projectiles","environment_survival","interaction_stations","tech_redstone","falling_fluid","random_tick_group","native_clock_eco","audio_portal","ambient_scan","eco_poll","random_tick_kernel","eyeblossom_scan","turtle_egg_scan","amb_canopy_voxel","amb_player_field","amb_player_static","amb_cell_static","amb_cell_exposure","amb_surface_update","amb_weather_projection","amb_player_exposure","amb_surface_total"];
+pub const C:usize=17;
+pub const CL:[&str;C]=["completed_update","farm20_ticks","native_clock_ticks","pressure_plate_ticks","random_tick_batches","village_batches","ambient_batches","eco_poll_batches","light_calls","light_requested","light_unique_set","arrival_light_unique","arrival_repeated_members","amb_player_static_calls","amb_cell_static_calls","amb_surface_calls","amb_exposure_voxel_queries"];
 pub const LABELS:[&str;N]=["stream_plan","mesh_collect","insert_main","upload_main","snapshot_submit","fluid_relight","light_positions","arrival_light","surface_acquire","queue_submit_finish","present","script_edit"];
 pub const PLAN:usize=0;pub const COLLECT:usize=1;pub const INSERT:usize=2;pub const UPLOAD:usize=3;pub const SNAPSHOT:usize=4;pub const FLUID:usize=5;pub const LIGHT:usize=6;pub const ARRIVAL:usize=7;pub const ACQUIRE:usize=8;pub const SUBMIT:usize=9;pub const PRESENT:usize=10;pub const EDIT:usize=11;
 static ENABLED:AtomicBool=AtomicBool::new(false);
@@ -14,6 +14,7 @@ thread_local!{
     static UPDATES:Cell<[f64;U]> = Cell::new([0.;U]);
     static COUNTS:Cell<[u64;C]> = Cell::new([0;C]);
     static ARRIVAL_SCOPE:Cell<bool> = Cell::new(false);
+    static AMBIENT_WALL:Cell<f64> = Cell::new(0.);
     static ARRIVAL_SET:RefCell<HashSet<crate::chunk::ChunkPos>> = RefCell::new(HashSet::new());
     static LEDGER:RefCell<Ledger> = RefCell::new(Ledger::default());
 }
@@ -21,7 +22,7 @@ static GEN:Mutex<Vec<f64>> = Mutex::new(Vec::new());
 static MESH:Mutex<Vec<f64>> = Mutex::new(Vec::new());
 pub fn enabled()->bool{ENABLED.load(Ordering::Relaxed)}
 pub fn set_enabled(on:bool){ENABLED.store(on,Ordering::Relaxed);}
-pub fn begin(on:bool){ACTIVE.store(true,Ordering::Relaxed);FRAME.with(|f|f.set([0.;N]));UPDATES.with(|f|f.set([0.;U]));COUNTS.with(|f|f.set([0;C]));ARRIVAL_SET.with(|s|s.borrow_mut().clear());set_enabled(on);}
+pub fn begin(on:bool){ACTIVE.store(true,Ordering::Relaxed);FRAME.with(|f|f.set([0.;N]));UPDATES.with(|f|f.set([0.;U]));COUNTS.with(|f|f.set([0;C]));AMBIENT_WALL.with(|f|f.set(0.));ARRIVAL_SET.with(|s|s.borrow_mut().clear());set_enabled(on);}
 pub fn take()->[f64;N]{FRAME.with(|f|f.get())}
 pub struct Mark{kind:usize,start:Option<Instant>}
 pub fn mark(kind:usize)->Mark{Mark{kind,start:enabled().then(Instant::now)}}
@@ -109,3 +110,8 @@ pub fn report_ledger(){
         }
     });ACTIVE.store(false,Ordering::Relaxed);
 }
+
+pub struct AmbientWall(Option<Instant>);
+pub fn ambient_wall()->AmbientWall{AmbientWall(active().then(Instant::now))}
+pub fn ambient_wall_sample()->f64{AMBIENT_WALL.with(|v|v.get())}
+impl Drop for AmbientWall{fn drop(&mut self){if let Some(t)=self.0{AMBIENT_WALL.with(|v|v.set(v.get()+t.elapsed().as_secs_f64()*1e6));}}}

@@ -215,6 +215,8 @@ pub struct Ambiente {
     pub exposicao: Exposicao,
 }
 impl Ambiente {
+    #[cfg(feature="qa-live-stream-telemetry")]
+    pub(crate) fn live_exact_bits(self)->[u32;15]{self.floats().map(f32::to_bits)}
     /// Módulo do vento que de fato alcança a sonda, em blocos/s.
     pub fn vento_local(self) -> f32 {
         self.vento[0].hypot(self.vento[1]) * self.exposicao.vento
@@ -738,6 +740,13 @@ pub struct Superficies {
     mapa: BTreeMap<ChaveChunk, Superficie>,
 }
 impl Superficies {
+    #[cfg(feature="qa-live-stream-telemetry")]
+    pub(crate) fn live_hash<H:std::hash::Hasher>(&self,h:&mut H){
+        use std::hash::Hash;
+        self.mapa.len().hash(h);
+        for (key,surface) in &self.mapa{key.x.hash(h);key.z.hash(h);surface.ultimo_ms.hash(h);
+            for c in &surface.celulas{c.molhado.to_bits().hash(h);c.neve.to_bits().hash(h);}}
+    }
     pub fn novo() -> Self {
         Self::default()
     }

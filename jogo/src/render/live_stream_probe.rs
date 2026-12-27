@@ -48,7 +48,12 @@ pub(super) fn state_stamp(app:&App)->u64{
     let mut chunks:Vec<_>=app.world.chunks().collect();chunks.sort_by_key(|c|(c.pos.x,c.pos.z));
     for c in chunks{c.pos.hash(&mut h);c.blocks().hash(&mut h);c.sky_light().hash(&mut h);c.block_light().hash(&mut h);}
     for f in [app.player.pos.x,app.player.pos.y,app.player.pos.z,app.player.vel.x,app.player.vel.y,app.player.vel.z,app.player.yaw,app.player.pitch,app.day.time_of_day]{f.to_bits().hash(&mut h);}
-    app.base_seed.hash(&mut h);app.mobs.len().hash(&mut h);app.drops.len().hash(&mut h);app.orbs.len().hash(&mut h);
+    app.base_seed.hash(&mut h);
+    app.amb_ms.hash(&mut h);app.amb_timer.to_bits().hash(&mut h);app.amb_env.live_exact_bits().hash(&mut h);
+    if let Some((ms,env))=app.amb_suavizado.atual(){ms.hash(&mut h);env.live_exact_bits().hash(&mut h);}
+    for f in [app.amb_mistura.chuva_direta,app.amb_mistura.chuva_teto,app.amb_mistura.exterior_abafado,app.amb_mistura.vento,app.weather.intensity,app.weather.remaining,app.weather.flash]{f.to_bits().hash(&mut h);}
+    std::mem::discriminant(&app.weather.kind).hash(&mut h);app.amb_copas.hash(&mut h);app.amb_superficies.live_hash(&mut h);
+    app.mobs.len().hash(&mut h);app.drops.len().hash(&mut h);app.orbs.len().hash(&mut h);
     for m in &app.mobs{m.id.hash(&mut h);m.pos.x.to_bits().hash(&mut h);m.pos.y.to_bits().hash(&mut h);m.pos.z.to_bits().hash(&mut h);}
     app.mesh_queue.len().hash(&mut h);app.mesh_ready.len().hash(&mut h);
     if let Some(g)=&app.gfx{
@@ -63,7 +68,7 @@ fn idle(app:&App)->bool{
         &&app.last_draw.quads_drawn>0
 }
 #[derive(Clone,Copy)]
-struct Sample{cpu:CpuStages,extra:[f64;met::N],updates:[f64;met::U],counts:[u64;met::C],wall:f64,interval:Option<f64>,q:[usize;5]}
+struct Sample{cpu:CpuStages,extra:[f64;met::N],updates:[f64;met::U],counts:[u64;met::C],ambient_wall:f64,wall:f64,interval:Option<f64>,q:[usize;5]}
 pub(super) struct Probe{
     phase:usize,frames:usize,stable:usize,started:bool,pub capture_this_frame:bool,
     start:Option<Instant>,on:bool,skip_next_interval:bool,
@@ -116,14 +121,15 @@ impl Probe{
     pub fn after_frame(&mut self,app:&mut App,cpu:CpuStages)->Option<Result<(),String>>{
         if app.screen==ShellScreen::Error{return Some(Err("ordinary world create/open failed".into()));}
         let Some(start)=self.start.take()else{return None;};
-        let wall=start.elapsed().as_secs_f64()*1e6;let extra=met::take();let updates=met::updates();let counts=met::counts();
+        let wall=start.elapsed().as_secs_f64()*1e6;let extra=met::take();let updates=met::updates();let counts=met::counts();let ambient_wall=met::ambient_wall_sample();
+        if counts[6]>0{assert_eq!(counts[13],counts[6]);assert_eq!(counts[14],counts[6]*144);assert_eq!(counts[15],counts[6]*9);assert_eq!(counts[16],counts[6]*297);}
         met::set_enabled(false);
         if self.capture_this_frame{
             self.skip_next_interval=true;self.prior=None;
         }else{
             let q=[app.streamer.pending_count(),app.generation.in_flight(),app.mesh_queue.len(),app.meshing.in_flight(),app.mesh_ready.len()];
             let k=usize::from(self.on);let index=self.samples[self.phase][k].len();
-            self.samples[self.phase][k].push(Sample{cpu,extra,updates,counts,wall,interval:None,q});
+            self.samples[self.phase][k].push(Sample{cpu,extra,updates,counts,ambient_wall,wall,interval:None,q});
             self.prior=Some((self.phase,k,index));
         }
         self.frames+=1;
@@ -143,7 +149,7 @@ impl Probe{
         const NAMES:[&str;6]=["cold","warm","move","light_place","light_remove","warm_after"];
         const BASE_NAMES:[&str;8]=["update","stream","hud","entities","scene","draw_wall","frame_wall","frame_interval"];
         let pct=|mut a:Vec<f64>| -> (f64,f64){if a.is_empty(){return(0.,0.);}a.sort_by(|a,b|a.total_cmp(b));(a[a.len()/2],a[a.len()*95/100])};
-        let mut guard=true;
+        let mut guard=true;let mut static_material=true;let mut amb_guard=true;
         for p in 0..6{
             let collect=|k:usize,i:usize|self.samples[p][k].iter().filter_map(|s|match i{
                 0=>Some(f64::from(s.cpu.update_ms)*1000.),1=>Some(f64::from(s.cpu.stream_ms)*1000.),2=>Some(f64::from(s.cpu.hud_ms)*1000.),
@@ -169,6 +175,19 @@ impl Probe{
                 let frames:Vec<_>=(0..2).map(|k|self.samples[p][k].iter().filter(|s|s.counts[i]>0).count()).collect();
                 crate::diag::info(&format!("LIVE_TICKS phase={} metric={name} off_units={} on_units={} off_frames={} on_frames={}",NAMES[p],sums[0],sums[1],frames[0],frames[1]));
             }
+            let active_amb=|k:usize|self.samples[p][k].iter().filter(|s|s.counts[6]>0).collect::<Vec<_>>();
+            let off=active_amb(0);let on=active_amb(1);
+            let n0=off.len();let n1=on.len();
+            if n0>0&&n1>0{
+                let(a50,a95)=pct(off.iter().map(|s|s.ambient_wall).collect());
+                let(b50,b95)=pct(on.iter().map(|s|s.ambient_wall).collect());
+                let(s50,s95)=pct(on.iter().map(|s|s.updates[22]+s.updates[23]).collect());
+                let(f50,f95)=pct(on.iter().map(|s|100.*(s.updates[22]+s.updates[23])/s.updates[15].max(1.)).collect());
+                let stage_ok=s50>=1000.&&s95>=1000.&&f50>=50.&&n1>=10;
+                let stage_guard=b50<=a50*1.05&&b95<=a95*1.05;
+                if matches!(p,1|2|5){static_material&=stage_ok;amb_guard&=stage_guard;}
+                crate::diag::info(&format!("LIVE_AMB_SPLIT phase={} off_n={n0} on_n={n1} batch_off50_us={a50:.3} batch_off95_us={a95:.3} batch_on50_us={b50:.3} batch_on95_us={b95:.3} static50_us={s50:.3} static95_us={s95:.3} static_fraction50={f50:.3} static_fraction95={f95:.3} active_material={stage_ok} instrumentation_guard={stage_guard}",NAMES[p]));
+            }else if matches!(p,1|2|5){static_material=false;amb_guard=false;}
             // Compare aggregate update only within actual completed periodic-batch strata.
             if matches!(p,1|5){
                 for mask in 0..8{
@@ -187,6 +206,7 @@ impl Probe{
             let n=rows.len();let(p50,p95)=pct(rows);crate::diag::info(&format!("LIVE_STREAM_WORKER kind={kind} samples={n} p50_us={p50:.3} p95_us={p95:.3} overlaps_main=1"));
             assert!(n>0);
         }
+        crate::diag::info(&format!("LIVE_AMB_OPPORTUNITY immutable_terrain_material={static_material} active_batch_overhead_guard={amb_guard} dynamic_fields_included=1 no_cache=1"));
         crate::diag::info(&format!("LIVE_STREAM_COMPLETE warm_overhead_guard={guard} same_native_updates=1 parity=4 normal_quality=1 default_off=1 no_fps_claim=1"));
     }
 }
