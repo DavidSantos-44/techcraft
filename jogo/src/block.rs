@@ -317,6 +317,10 @@ pub const CHORUS_FLOWER: BlockId = BlockId(192);
 pub const INFERNAL_BRICKS: BlockId = BlockId(193);
 pub const DRAGON_EGG: BlockId = BlockId(194);
 pub const BLAZE_SPAWNER: BlockId = BlockId(195);
+/// Selected source-default configured spawner. Internal marker, never an
+/// ordinary ItemId or a legacy blaze/dungeon scheduler alias.
+#[cfg(feature="qa-spawn-egg-spawner-profile")]
+pub const EGG_CONFIGURED_SPAWNER:BlockId=BlockId(4203);
 
 // Biomas/clima/estruturas (IDs 196..216): neve/gelo, plantas e
 // madeiras de bioma, arenito do templo, TNT/placa da armadilha,
@@ -4297,6 +4301,11 @@ impl BlockRegistry {
         {assert_eq!(r.defs.len(),4194);r.defs.extend([crate::stonecutter_native::block_def();4]);}
         #[cfg(feature="qa-hay-native")]
         {assert_eq!(r.defs.len(),4198);r.defs.resize(4200,reserved);r.defs.extend([crate::hay_native::block_def();3]);}
+        #[cfg(feature="qa-spawn-egg-spawner-profile")]
+        {
+            assert!(r.defs.len()<=4203,"reserved configured spawner ID already occupied");r.defs.resize(4203,reserved);
+            let cage=r.defs[BLAZE_SPAWNER.0 as usize];r.defs.push(BlockDef{name:"gerador de criaturas",solid:true,opaque:false,emission:0,drop:None,xp_drop:(15,43),..cage});
+        }
         r
     }
 

@@ -385,6 +385,7 @@ mod brasa;
 #[cfg(feature="qa-skeleton-trap-embedded-arrow")] mod embedded_arrow_profile;
 #[cfg(feature="qa-skeleton-trap-items")] pub(crate) mod skeleton_item_profile;
 #[cfg(feature="qa-spawn-egg-profile")] pub(crate) mod spawn_egg_profile;
+#[cfg(feature="qa-spawn-egg-spawner-profile")] pub(crate) mod egg_spawner_profile;
 #[cfg(feature="qa-skeleton-trap-player-bow")] mod player_gear_arrow_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
@@ -396,6 +397,7 @@ mod brasa;
 #[cfg(feature="qa-goat-ram-memory-profile")] mod goat_ram_memory_profile;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-spawn-egg-profile")] if version==spawn_egg_profile::VERSION{return true;}
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if version==egg_spawner_profile::VERSION{return true;}
     #[cfg(feature="qa-goat-ram-memory-profile")] if version==goat_ram_memory_profile::VERSION{return true;}
     #[cfg(feature="qa-ocelot-profile")] if version==ocelot_profile::VERSION{return true;}
     #[cfg(feature="qa-ocelot-breed-profile")] if version==ocelot_breed_profile::VERSION{return true;}
@@ -1382,6 +1384,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-skeleton-trap-player-bow")] let out=player_gear_arrow_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] let out=embedded_arrow_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-spawn-egg-profile")] let out=spawn_egg_profile::wrap(out,world,player,extras,others,packed);
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] let out=egg_spawner_profile::wrap(out,world,others,packed);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3857,7 +3860,13 @@ mod endermite_ordinary_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-spawn-egg-profile")]
-    if save_version_of(data)!=Some(spawn_egg_profile::VERSION)&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    let egg_outer=save_version_of(data)==Some(spawn_egg_profile::VERSION);
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    let egg_outer=egg_outer||save_version_of(data)==Some(egg_spawner_profile::VERSION);
+    #[cfg(feature="qa-spawn-egg-profile")]
+    if !egg_outer&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    if save_version_of(data)!=Some(egg_spawner_profile::VERSION)&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")] let ocelot_outer=save_version_of(data)==Some(ocelot_profile::VERSION);
     #[cfg(feature="qa-ocelot-breed-profile")] let ocelot_outer=ocelot_outer||save_version_of(data)==Some(ocelot_breed_profile::VERSION);
     #[cfg(feature="qa-equine-cargo-profile")] {
@@ -3977,6 +3986,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if save_version_of(data)==Some(egg_spawner_profile::VERSION){return egg_spawner_profile::open(data);}
     #[cfg(feature="qa-spawn-egg-profile")] if save_version_of(data)==Some(spawn_egg_profile::VERSION){return spawn_egg_profile::open(data);}
     #[cfg(feature="qa-goat-ram-memory-profile")] if save_version_of(data)==Some(goat_ram_memory_profile::VERSION){return goat_ram_memory_profile::open(data);}
     #[cfg(feature="qa-ocelot-breed-profile")] if save_version_of(data)==Some(ocelot_breed_profile::VERSION){return ocelot_breed_profile::open(data);}
@@ -5757,6 +5767,11 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
             }
             if (4194..=4197).contains(&id.0)&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
             if (4200..=4202).contains(&id.0)&&!cfg!(feature="qa-hay-native"){return Err(SaveError::CorruptChunk);}
+            if id.0==4203{
+                #[cfg(feature="qa-spawn-egg-spawner-profile")] let allowed=egg_spawner_profile::decoding_inner()&&world.dimension==Dimension::Overworld&&world.seed==spawn_egg_profile::SEED;
+                #[cfg(not(feature="qa-spawn-egg-spawner-profile"))] let allowed=false;
+                if !allowed{return Err(SaveError::CorruptChunk);}
+            }
             if (4190..=4193).contains(&id.0){
                 #[cfg(feature="qa-common-hopper-oriented-block")]
                 let allowed=common_hopper_profile::decoding_inner();
@@ -6385,6 +6400,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(bytes)==Some(skeleton_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(bytes)==Some(skeleton_item_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-spawn-egg-profile")] if save_version_of(bytes)==Some(spawn_egg_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if save_version_of(bytes)==Some(egg_spawner_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(bytes)==Some(player_gear_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(bytes)==Some(embedded_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
@@ -9688,7 +9704,9 @@ fn skeleton_trap_player_gear_arrow_old_reader_refuses_positive(){
 
 #[cfg(feature="qa-spawn-egg-profile")]
 pub(crate) fn spawn_egg_header(path:&std::path::Path)->bool{
-    let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(spawn_egg_profile::VERSION)
+    let mut b=[0;8];if std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_err(){return false}
+    let v=save_version_of(&b);#[cfg(feature="qa-spawn-egg-spawner-profile")] if v==Some(egg_spawner_profile::VERSION){return true}
+    v==Some(spawn_egg_profile::VERSION)
 }
 
 #[cfg(all(test,feature="qa-skeleton-trap-player-bow",not(feature="qa-skeleton-trap-embedded-arrow")))]
@@ -9698,3 +9716,6 @@ fn skeleton_trap_embedded_arrow_old_reader_refuses_positive(){
     let b=std::fs::read(path).unwrap();assert_eq!(save_version_of(&b),Some(u32::from_le_bytes(*b"PGE1")));
     assert!(game_from_bytes(&b).is_err());println!("SKELETON_TRAP_EMBEDDED_ARROW_FEATURE_OFF_OK");
 }
+
+#[cfg(all(test,not(feature="qa-spawn-egg-spawner-profile")))]
+#[test]fn spawn_egg_spawner_profile_old_reader_refuses_marker(){let Some(path)=std::env::var_os("TECHCRAFT_SPS2_WITNESS")else{return};let raw=std::fs::read(path).unwrap();assert!(game_from_bytes(&raw).is_err());let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;let mut inner=raw[..f-n].to_vec();inner[4..8].copy_from_slice(&raw[f+4..f+8]);inner.extend(crc32(&inner).to_le_bytes());assert!(game_from_bytes(&inner).is_err());println!("SPAWN_EGG_SPAWNER_PROFILE_OLD_REFUSED");}

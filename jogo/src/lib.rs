@@ -262,7 +262,7 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
         world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
     let blocks=BlockRegistry::new();let items=ItemRegistry::new();
-    assert_eq!(blocks.len(),if cfg!(feature="qa-hay-native"){4203}else if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
+    assert_eq!(blocks.len(),if cfg!(feature="qa-spawn-egg-spawner-profile"){4204}else if cfg!(feature="qa-hay-native"){4203}else if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
     for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     #[cfg(feature="qa-hay-native")]
     {
@@ -273,7 +273,21 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
         for raw in 4200..=4202{assert_eq!(blocks.get(BlockId(raw)).drop,Some((crate::hay_native::ITEM,1,1)));}
         assert_eq!(items.ids().filter(|id|id.0==4200).count(),1);
     }
-    assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200));
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] {
+        assert_eq!(blocks.get(crate::block::EGG_CONFIGURED_SPAWNER).tiles,blocks.get(crate::block::BLAZE_SPAWNER).tiles);
+        assert_eq!(blocks.get(crate::block::EGG_CONFIGURED_SPAWNER).xp_drop,(15,43));
+        assert_eq!(blocks.get(crate::block::EGG_CONFIGURED_SPAWNER).drop,None);
+    }
+    #[cfg(not(feature="qa-spawn-egg-spawner-profile"))] assert_eq!(blocks.get(BlockId(4203)),blocks.get(AIR));
+    assert!(items.get(ItemId(3700)).is_none());
+    // Exact intentional five-item extension, independent of all reserved
+    // stonecutter/recovery/hay IDs. Any other new ID remains a failure.
+    #[cfg(feature="qa-spawn-egg-catalog")] {
+        let mut added:Vec<_>=items.ids().filter(|id|id.0>=5000).map(|id|id.0).collect();added.sort_unstable();
+        assert_eq!(added,[5000,5001,5002,5003,5004]);
+        for raw in added{let e=crate::spawn_egg::by_item(ItemId(raw)).expect("only selected registry extension");assert_eq!(e.item,ItemId(raw));assert_eq!(items.max_stack(e.item),64);}
+    }
+    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)));
     assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);

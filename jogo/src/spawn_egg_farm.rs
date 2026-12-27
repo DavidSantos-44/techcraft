@@ -78,6 +78,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
 }
 fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)}
 pub(crate) fn station(_w:&World,id:BlockId)->bool{
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if id==block::EGG_CONFIGURED_SPAWNER{return true}
     if matches!(id,block::BLAZE_SPAWNER|block::CAVE_SPIDER_SPAWNER|crate::bastiao::MAGMA_CUBE_SPAWNER){return true}
     #[cfg(feature="qa-masmorra")] if id==crate::masmorra::GERADOR{return true}
     false

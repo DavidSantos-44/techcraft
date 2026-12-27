@@ -176,6 +176,8 @@ pub struct World {
     pub(crate) observers:crate::observer::ObserverQueue,
     armor_stands:Vec<crate::armor_stand::Stand>,
     pub(crate) dispensers:crate::dispenser::Machines,
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    pub(crate) egg_spawner_clocks:std::collections::BTreeMap<(i32,i32,i32),crate::egg_spawner_clock::Clock>,
     #[cfg(feature="experimental-jukebox")]
     pub(crate) jukeboxes:crate::jukebox::Jukeboxes,
     #[cfg(feature="experimental-jukebox")]
@@ -287,6 +289,7 @@ impl World {
             observers:Default::default(),
             armor_stands:Vec::new(),
             dispensers:Default::default(),
+            #[cfg(feature="qa-spawn-egg-spawner-profile")] egg_spawner_clocks:Default::default(),
             #[cfg(feature="experimental-jukebox")]
             jukeboxes:Default::default(),
             #[cfg(feature="experimental-jukebox")]
@@ -1936,6 +1939,8 @@ impl World {
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);
+        #[cfg(feature="qa-spawn-egg-spawner-profile")]
+        if old==crate::block::EGG_CONFIGURED_SPAWNER&&id!=old{self.egg_spawner_clocks.remove(&(p.x,p.y,p.z));}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
@@ -1999,6 +2004,8 @@ impl World {
         #[cfg(feature="qa-masmorra")] self.masmorra.editar(p,old,id);
         chunk.edited = true;
         self.dispensers.edit(p,old,id);
+        #[cfg(feature="qa-spawn-egg-spawner-profile")]
+        if old==crate::block::EGG_CONFIGURED_SPAWNER&&id!=old{self.egg_spawner_clocks.remove(&(p.x,p.y,p.z));}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
@@ -2199,5 +2206,47 @@ impl World {
         let mut rows:Vec<_>=self.jukeboxes.occupied.keys().filter_map(|a|{
             (self.is_resident(a.pos)&&self.get_block(a.pos)!=crate::jukebox::JUKEBOX_BLOCK).then_some(a.pos)
         }).collect();rows.sort_unstable_by_key(|p|(p.x,p.y,p.z));rows
+    }
+}
+
+#[cfg(feature="qa-spawn-egg-spawner-profile")]
+impl World{
+    pub(crate) const EGG_SPAWNER_CAP:usize=256;
+    pub(crate) fn egg_spawner_key(p:IVec3)->(i32,i32,i32){(p.x,p.y,p.z)}
+    /// Only signed fixture or explicitly selected owned block placement.
+    /// A new cage has the source pig id and Delay=20, not legacy blaze AI.
+    pub(crate) fn place_egg_spawner_qa(&mut self,p:IVec3,tick:u64)->bool{
+        if self.seed!=crate::save::spawn_egg_profile::SEED||self.dimension!=Dimension::Overworld||!self.is_resident(p)||self.get_block(p)!=AIR
+            ||self.egg_spawner_clocks.len()>=Self::EGG_SPAWNER_CAP||self.egg_spawner_clocks.contains_key(&Self::egg_spawner_key(p)){return false}
+        self.set_block_quiet(p,crate::block::EGG_CONFIGURED_SPAWNER);
+        let Some(clock)=crate::egg_spawner_clock::Clock::new(self,p,crate::spawn_egg::PIG,tick)else{self.set_block_quiet(p,AIR);return false};
+        self.egg_spawner_clocks.insert(Self::egg_spawner_key(p),clock);true
+    }
+    /// Section summaries are only a coarse negative filter. Exact voxel
+    /// identity, including unknown/duplicate markers, checked on save/load.
+    pub(crate) fn egg_spawner_voxels(&self)->Option<Vec<IVec3>>{
+        let mut rows=Vec::new();
+        for chunk in self.chunks(){
+            let (cx,cz)=chunk.pos.origin();
+            for (n,summary) in chunk.section_summaries().iter().enumerate(){
+                if !summary.any_id(|id|id==crate::block::EGG_CONFIGURED_SPAWNER){continue}
+                let start=n*crate::chunk::SECTION_VOLUME;let blocks=&chunk.blocks()[start..start+crate::chunk::SECTION_VOLUME];
+                for (i,&id) in blocks.iter().enumerate(){if id==crate::block::EGG_CONFIGURED_SPAWNER{
+                    if !chunk.edited||rows.len()>=Self::EGG_SPAWNER_CAP{return None}
+                    let j=start+i;rows.push(IVec3::new(cx+(j%16)as i32,(j/256)as i32,cz+((j/16)%16)as i32));
+                }}
+            }
+        }
+        rows.sort_unstable_by_key(|p|Self::egg_spawner_key(*p));Some(rows)
+    }
+    pub(crate) fn egg_spawner_valid(&self)->bool{
+        let Some(voxels)=self.egg_spawner_voxels()else{return false};
+        if voxels.len()!=self.egg_spawner_clocks.len(){return false}
+        self.egg_spawner_clocks.iter().zip(voxels).all(|((&k,c),p)|k==Self::egg_spawner_key(p)&&c.anchor==p&&c.valid(self))
+    }
+    pub(crate) fn set_egg_spawner_clocks(&mut self,rows:&[crate::egg_spawner_clock::Clock])->bool{
+        let Some(voxels)=self.egg_spawner_voxels()else{return false};
+        if rows.len()!=voxels.len()||rows.iter().zip(&voxels).any(|(c,p)|c.anchor!=*p||!c.valid(self)){return false}
+        let map=rows.iter().map(|&r|(Self::egg_spawner_key(r.anchor),r)).collect();self.egg_spawner_clocks=map;true
     }
 }
