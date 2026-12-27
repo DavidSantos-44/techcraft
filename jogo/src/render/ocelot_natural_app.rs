@@ -45,7 +45,14 @@ pub(super) fn prepare_natural_open(path:&Path)->Result<bool,String>{
 }
 impl App{
     pub(super) fn ocelot_natural_active(&self)->bool{
+        #[cfg(feature="qa-ocelot-egg-native")] if self.spawn_egg_active()&&self.ocelot_natural_session.as_ref().is_some_and(|s|self.current_world.as_ref().is_some_and(|e|e.save_path==s.path)){return true;}
         self.world.dimension==Dimension::Overworld&&self.base_seed==SEED&&self.ocelot_natural_session.as_ref().is_some_and(|s|self.current_world.as_ref().is_some_and(|e|e.save_path==s.path))
+    }
+    #[cfg(feature="qa-ocelot-egg-native")]
+    pub(super) fn bind_ocelot_egg(&mut self,path:&Path)->Result<(),String>{
+        if !spawn_egg_app::signed(path)||!self.spawn_egg_active()||self.mobs.iter().any(|m|m.kind==MobKind::Ocelot&&!crate::save::spawn_egg_profile::ocelot_id(m.id,self.survival.use_counter)){return Err("jaguatirica de ovo não admitida".into());}
+        let clock=self.native_clock.ok_or("relógio dos ovos ausente")?;let last=clock.simulated_ticks();let moves=self.mobs.iter().filter(|m|m.kind==MobKind::Ocelot).map(|m|(m.id,ocelot_ground::Session::new(m.id,last,(m.id&1)as i32+12))).collect();
+        self.ocelot_natural_session=Some(Session{path:path.to_path_buf(),cadence:Cadence::cold(clock),moves,nonce:0,receipt:None});Ok(())
     }
     pub(super) fn bind_ocelot_natural(&mut self,path:&Path)->Result<(),String>{
         if !signed_natural(path)||self.world.dimension!=Dimension::Overworld||self.base_seed!=SEED||self.mobs.iter().any(|m|m.kind!=MobKind::Ocelot){return Err("bancada natural de jaguatirica inválida".into());}
@@ -77,6 +84,7 @@ impl App{
         Some((monster,creature))
     }
     fn run_ocelot_natural_due(&mut self,tick:u64){
+        #[cfg(feature="qa-ocelot-egg-native")] if self.spawn_egg_active(){return;}
         if !self.ocelot_natural_active()||self.survival.is_dead()||self.mobs.len()>=240{return;}
         let Some((monster,creature))=self.selected_ocelot_census()else{return;};
         let mut extra=vec![self.player.aabb()];
@@ -119,6 +127,10 @@ impl App{
         true
     }
     pub(super) fn archive_ocelot_natural(&mut self,mixed:bool)->bool{
+        #[cfg(feature="qa-ocelot-egg-native")] if self.spawn_egg_active(){
+            if mixed||!self.current_world.as_ref().is_some_and(|e|spawn_egg_app::signed(&e.save_path))||self.city_profile.is_some()||self.shulker_session.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()||self.inactive.iter().any(|d|!d.world.ocelot_records().is_empty()||d.mobs.iter().any(|m|m.kind==MobKind::Ocelot))||self.mobs.iter().any(|m|m.kind==MobKind::Ocelot&&!crate::save::spawn_egg_profile::ocelot_id(m.id,self.survival.use_counter))||!crate::ocelot_record::can_snapshot(self.world.dimension,&self.mobs){return false;}
+            return self.world.set_ocelot_records(&crate::ocelot_record::snapshot(&self.mobs));
+        }
         if mixed||!self.ocelot_natural_active()||!self.current_world.as_ref().is_some_and(|e|signed_natural(&e.save_path))
             ||self.city_profile.is_some()||self.shulker_session.is_some()||self.phantom_timing.is_some()||self.advancement_session.is_some()
             ||self.inactive.iter().any(|d|!d.world.ocelot_records().is_empty()||d.mobs.iter().any(|m|m.kind==MobKind::Ocelot))

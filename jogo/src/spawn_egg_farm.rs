@@ -77,6 +77,7 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     let _=bounded(draw,2)?;Ok(parent)
 }
 fn supported(egg:Egg)->bool{
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{return true}
     #[cfg(feature="qa-spawn-egg-mooshroom")] if egg.item==spawn_egg::MOOSHROOM{return true}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return true}
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return true}
@@ -109,6 +110,11 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     cap:usize,draw:&mut impl NaturalDraws)->Result<Mob,Rejected>{
     let egg=spawn_egg::by_item(stack.item).ok_or(Rejected::NotEgg)?;
     if !supported(egg){return Err(Rejected::UnsupportedRabbit)}
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{
+        if matches!(site,Site::Offspring{..}){return Err(Rejected::NoParent)}
+        #[cfg(feature="qa-spawn-egg-dispenser")] if matches!(site,Site::Dispenser{..}){return Err(Rejected::InvalidSite)}
+        if w.ocelot_records().iter().any(|r|r.body.id==id){return Err(Rejected::Duplicate)}
+    }
     if !plain(stack){return Err(Rejected::Named)}
     #[cfg(feature="qa-item-components-live")] if !stack.components.is_empty(){return Err(Rejected::Named)}
     if mobs.len()>=cap{return Err(Rejected::Capacity)}
@@ -133,7 +139,9 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
     let mut m=Mob::new(kind,Vec3::ZERO,id);
     if m.kind==MobKind::Chicken{m.restore_egg_remaining(f64::from(6000+bounded(draw,6000)?)/20.);}
     if offspring.is_some(){m.breeding=crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(crate::breeding::GROW_TICKS)};}
-    if !m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
+    #[cfg(feature="qa-ocelot-egg-native")] let selected=m.kind==MobKind::Ocelot;
+    #[cfg(not(feature="qa-ocelot-egg-native"))] let selected=false;
+    if !selected&&!m.select_source_farm_dimensions(){return Err(Rejected::InvalidSite)}
     match site{
         Site::Block{clicked,face}=>{
             let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
@@ -157,6 +165,7 @@ fn prepare_body(w:&World,mobs:&[Mob],stack:ItemStack,site:Site,id:u64,now:u64,
         },
         Site::Offspring{..}=>{m.pos=offspring.unwrap().pos;m.yaw=0.;if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}}
     }
+    #[cfg(feature="qa-ocelot-egg-native")] if selected{let mut body=Mob::new_selected_ocelot(m.pos,id).ok_or(Rejected::InvalidSite)?;body.yaw=m.yaw;return Ok(body)}
     if m.kind==MobKind::Sheep{m.restore_wool_color(match offspring{Some(p)=>p.wool_color(),None=>sheep_color(draw)?});}
     #[cfg(feature="qa-spawn-egg-goat-native")]
     if m.kind==MobKind::Goat{
@@ -200,6 +209,7 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    #[cfg(feature="qa-ocelot-egg-native")] if egg.item==spawn_egg::OCELOT{return Attempt::Skipped}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
@@ -252,6 +262,22 @@ mod tests{
     impl NaturalDraws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{let(b,v)=self.ints.pop_front()?;assert_eq!(b,n);Some(v)}
         fn unit(&mut self)->Option<f32>{self.floats.pop_front()}
+    }
+    #[cfg(feature="qa-ocelot-egg-native")]
+    #[test]fn ocelot_egg_adult_exact_native_body_and_atomic_refusals(){
+        let mut w=World::new(98765);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        let at=IVec3::new(8,220,8);w.set_block_quiet(at,block::GRASS);let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::OCELOT,3));let mut mobs=Vec::new();
+        let site=Site::Block{clicked:at,face:IVec3::new(0,1,0)};let id=0x0000_6800_0000_0003;
+        let r=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut Script::new(&[],&[0.25])).unwrap();
+        assert_eq!(r.kind,MobKind::Ocelot);assert_eq!(r.pos,Vec3::new(8.5,221.,8.5));assert!(!r.baby&&r.consumed);assert!(!mobs[0].ocelot_trusting&&!mobs[0].farm_kept);assert_eq!(mobs[0].health,10.);
+        let before=inv.held();assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Offspring{parent:id},id+2,0,256,&mut Script::new(&[],&[])),Err(Rejected::NoParent));
+        assert_eq!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,0,256,&mut Script::new(&[],&[])),Err(Rejected::Duplicate));assert_eq!(inv.held(),before);assert_eq!(mobs.len(),1);
+        let r=use_egg(&w,&mut mobs,&mut inv,GameMode::Creative,site,id+2,0,256,&mut Script::new(&[],&[0.75])).unwrap();assert!(!r.consumed);assert_eq!(inv.held(),before);
+        assert!(crate::ocelot_record::can_snapshot(w.dimension,&mobs));let rows=crate::ocelot_record::snapshot(&mobs);assert!(w.set_ocelot_records(&rows));
+        let pos=Vec3::new(8.5,224.,8.5);let mut st=crate::survival::SurvivalState::new();st.inventory=inv;st.use_counter=2;
+        let player=crate::save::PlayerSave::new(pos,0.,0.,pos,st);
+        let raw=crate::save::game_to_bytes(&w,Some(&player),&std::collections::HashMap::new());let g=crate::save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.ocelot_records(),rows);assert_eq!(g.player.unwrap().survival.inventory.held(),before);
+        println!("OCELOT_EGG_NATIVE_OK adult=1 creative_no_debit=1 no_farm_duplicate=1 refused_atomic=1 cold_SEG1=1");
     }
     #[cfg(feature="qa-spawn-egg-mooshroom")]
     #[test]fn spawn_egg_mooshroom_default_and_same_type_mutation_native_cold(){

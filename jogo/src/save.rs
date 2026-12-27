@@ -3872,6 +3872,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)!=Some(egg_spawner_profile::VERSION)&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")] let ocelot_outer=save_version_of(data)==Some(ocelot_profile::VERSION);
     #[cfg(feature="qa-ocelot-breed-profile")] let ocelot_outer=ocelot_outer||save_version_of(data)==Some(ocelot_breed_profile::VERSION);
+    #[cfg(feature="qa-ocelot-egg-native")] let ocelot_outer=ocelot_outer||(egg_outer&&spawn_egg_profile::ocelot_claims_valid(&game));
     #[cfg(feature="qa-equine-cargo-profile")] {
         let mut equine_outer=save_version_of(data)==Some(equine_cargo_profile::VERSION);
         #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)==Some(skeleton_trap_profile::VERSION){equine_outer=true;}

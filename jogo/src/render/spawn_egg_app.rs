@@ -36,6 +36,7 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     if g.base_seed!=SEED||g.world.seed!=SEED||g.dimension!=Dimension::Overworld||g.player.is_none(){
         return Err("Estado incompatível com a bancada dos ovos".into());
     }
+    #[cfg(feature="qa-ocelot-egg-native")] if !crate::save::spawn_egg_profile::ocelot_claims_valid(&g){return Err("Jaguatirica de ovo fora do contador assinado".into());}
     Ok(true)
 }
 fn room_origin()->(i32,i32){
@@ -62,6 +63,7 @@ impl App{
         }
         self.spawn_egg_room=Some(path.to_path_buf());self.eco=None;self.eco_texto=None;
         #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
+        #[cfg(feature="qa-ocelot-egg-native")] self.bind_ocelot_egg(path)?;
         Ok(())
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
@@ -125,6 +127,7 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-mooshroom")] {st.inventory.slots[6]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,5));}
     #[cfg(feature="qa-spawn-egg-polar-bear")] {st.inventory.slots[7]=Some(ItemStack::new(&reg,spawn_egg::POLAR_BEAR,5));}
     #[cfg(feature="qa-spawn-egg-goat-native")] {st.inventory.slots[8]=Some(ItemStack::new(&reg,spawn_egg::GOAT,5));}
+    #[cfg(feature="qa-ocelot-egg-native")] {st.inventory.slots[10]=Some(ItemStack::new(&reg,spawn_egg::OCELOT,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -197,6 +200,19 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
     }
     #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
+    #[cfg(feature="qa-ocelot-egg-native")] {
+        a.survival.inventory.slots.swap(5,10);a.survival.inventory.set_selected(5);
+        aim(&mut a,p(10.5,220.,32.5),p(10.5,219.99,30.5));let seq=a.survival.use_counter;
+        a.use_right(true);let cat=a.mobs.last().ok_or("jaguatirica ausente")?;assert_eq!(cat.kind,MobKind::Ocelot);assert!(!cat.ocelot_trusting&&!cat.farm_kept&&!cat.is_juvenile());
+        assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);let id=cat.id;let pos=cat.pos;
+        let mut mesh=Vec::new();a.mob_vertices(&mut mesh,cat);assert!(!mesh.is_empty());
+        aim(&mut a,p(10.5,220.,32.5),pos+Vec3::new(0.,0.35,0.));a.use_right(true);assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
+        a.toggle_mode();assert!(a.survival.mode.is_creative());a.open_ui(2,2);let layout=creative_layout(a.aspect());a.mouse_ndc=mid(crate::hud::CreativeTab::SpawnEggs.rect(layout.panel));a.creative_click(false);
+        let index=a.creative_filtered().iter().position(|o|*o==CreativeOffer::Item(spawn_egg::OCELOT)).ok_or("jaguatirica na aba")?;a.mouse_ndc=mid(layout.catalog[index]);a.creative_click(false);assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::OCELOT);a.mouse_ndc=mid(layout.inventory[5]);a.creative_click(false);a.close_ui();a.survival.inventory.set_selected(5);
+        let held=a.survival.inventory.held();aim(&mut a,p(14.5,220.,32.5),p(14.5,219.99,30.5));a.use_right(true);assert_eq!(a.mobs.last().unwrap().kind,MobKind::Ocelot);assert_eq!(a.survival.use_counter,seq+2);assert_eq!(a.survival.inventory.held(),held);
+        a.toggle_mode();let cats=crate::ocelot_record::snapshot(&a.mobs);assert_eq!(cats.len(),2);assert!(cats.iter().any(|c|c.body.id==id));assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;assert_eq!(crate::ocelot_record::snapshot(&a.mobs),cats);assert_eq!(a.survival.use_counter,seq+2);
+        println!("OCELOT_EGG_APP_OK actual_adult=1 actual_creative=1 exact_debit=1 native_mesh=1 offspring_refused=1 cold_native_identity=2");
+    }
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
@@ -320,7 +336,9 @@ impl App{
 fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]{
     static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]>=std::sync::OnceLock::new();
     MESHES.get_or_init(||std::array::from_fn(|i|{
-        let e=spawn_egg::EGGS[i];let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
+        let e=spawn_egg::EGGS[i];
+        #[cfg(feature="qa-ocelot-egg-native")] if e.item==spawn_egg::OCELOT{return (Vec::new(),0.);}
+        let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
         for part in crate::mob_model::live_mob_parts(&m,&crate::mob_model::MobModelParams::idle()){
             let color=crate::mob_model::wool_part_tint(&m,&part);
             for face in crate::mob_model::part_faces(&part){for &j in &[0usize,1,2,0,2,3]{let p=face.corners[j];let n=face.normal;
@@ -358,7 +376,9 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
 #[cfg(all(test,feature="qa-spawn-egg-spawner-app"))]
 #[test]fn spawn_egg_spawner_display_cached_five_native_models(){
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
-    for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
+    for (i,(mesh,scale)) in a.iter().enumerate(){
+        #[cfg(feature="qa-ocelot-egg-native")] if spawn_egg::EGGS[i].item==spawn_egg::OCELOT{assert!(mesh.is_empty());assert_eq!(*scale,0.);continue;}
+        let _=i;assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
     println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
 }
 
