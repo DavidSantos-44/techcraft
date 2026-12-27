@@ -183,6 +183,8 @@ impl App {
         self.worlds = list_worlds(worlds);
         #[cfg(feature="qa-general77-stage")]
         if feedback77_root(worlds){feedback77_order(&mut self.worlds);}
+        #[cfg(feature="qa-general80-equine-combined")]
+        if general80_package_root(worlds){general80_package_order(&mut self.worlds);}
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some(){self.worlds.retain(|e|crate::end_city_scene::session_java_qa::scope::matches(&e.save_path));}
 
@@ -922,6 +924,12 @@ impl App {
                     {
                         // Normal row commit only; no paths or personal data.
                         crate::diag::info("GENERAL79_NORMAL_EGG_WORLD_OPEN_OK");
+                    }
+                    #[cfg(feature="qa-general80-equine-combined")]
+                    if self.screen==ShellScreen::Playing && general80_package_root(Path::new(WORLDS_DIR))
+                        && self.equine_egg_active() && self.native_clock.is_some()
+                    {
+                        crate::diag::info("GENERAL80_NORMAL_EQUINE_WORLD_OPEN_OK");
                     }
                 }
                 Err(message) => {
@@ -3607,4 +3615,102 @@ fn general79_exact_package_visible_worlds_and_normal_row_open(){
     }
     for (p,sha) in &before{if p!=&path{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*sha,"unrelated save changed");}}
     println!("G79_MENU_ALL_TEN_ORDINARY_OPEN_OK worlds=10 actual_visible_rows=10 native_session_each=1 natural_no_forced_birth=1 unrelated_saves_unchanged=9");
+}
+
+#[cfg(feature="qa-general80-equine-combined")]
+const GENERAL80_NEW_NAMES:[&str;2]=["Ovos de geração - cavalo-esqueleto","Curral - crescimento dos filhotes"];
+#[cfg(feature="qa-general80-equine-combined")]
+fn general80_package_root(worlds:&Path)->bool{
+    if !feedback77_root(worlds){return false}
+    let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
+    let path=root.join("general80-pacote.cfg");
+    let Ok(m)=path.symlink_metadata()else{return false};
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false}}
+    m.file_type().is_file()&&std::fs::read(path).ok().as_deref()==Some(b"TECHCRAFT GENERAL80 FOCUS PACKAGE 1\n")
+}
+#[cfg(feature="qa-general80-equine-combined")]
+fn general80_package_order(worlds:&mut [WorldEntry]){
+    // Stable sort only: never hide, delete, or change personal world data.
+    // R2 marker alone continues to select only its previous order.
+    worlds.sort_by_key(|e|GENERAL80_NEW_NAMES.iter().position(|&n|n==e.name).unwrap_or(usize::MAX));
+}
+#[cfg(all(test,feature="qa-general80-equine-combined",feature="qa-common-juvenile-feed",feature="qa-mooshroom-egg-stew"))]
+#[test]
+fn general80_exact_package_ordinary_rows_and_native_cold(){
+    if std::env::var("G80_MENU_AUDIT_FIXTURE").as_deref()!=Ok("1"){return;}
+    mod livestock {use crate as jogo_voxel;include!("../../examples/qa_general80_livestock_stage.rs");}
+    let binding=crate::launch_root::select_process().expect("normal launch binding");
+    assert_eq!(binding.mode(),"normal");assert_eq!(binding.root().canonicalize().unwrap(),std::env::current_dir().unwrap().canonicalize().unwrap());
+    assert!(binding.root().join("versao-geral80.json").is_file());
+    crate::launch_root::install_process_binding(&binding).unwrap();
+    assert!(general80_package_root(Path::new(WORLDS_DIR)));
+    let expected:Vec<_>=GENERAL80_NEW_NAMES.into_iter().chain(FEEDBACK77_NAMES).collect();
+    let disk=crate::shell::list_worlds(Path::new(WORLDS_DIR));assert_eq!(disk.len(),12);
+    let before:Vec<_>=disk.iter().map(|e|(e.save_path.clone(),crate::updater::sha256_hex(&std::fs::read(&e.save_path).unwrap()))).collect();
+    let check_untouched=|except:&[PathBuf]|for(p,h)in &before{if !except.contains(p){assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*h,"unrelated save changed");}};
+    let open=|n:usize|{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+        assert_eq!(a.screen,ShellScreen::Title);assert!(a.current_world.is_none());
+        assert_eq!(a.worlds.iter().map(|e|e.name.as_str()).collect::<Vec<_>>(),expected);
+        assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+        assert_eq!(a.worlds_scroll,0);assert_eq!(a.world_selected,0);
+        for _ in 0..n{a.shell_wheel(1);}
+        assert_eq!(a.world_selected,n);let row=n-a.worlds_scroll;assert!(row<WORLD_ROWS_VISIBLE);
+        let entry=a.worlds[n].clone();
+        a.mouse_ndc=world_row_rects(16./9.)[row].center();assert!(!a.shell_click());
+        assert_eq!(a.screen,ShellScreen::Loading);assert!(a.current_world.is_none());assert!(a.loading.is_some());
+        for _ in 0..5{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"normal row {} rejected: {}",expected[n],a.error_message);
+        let committed=a.current_world.as_ref().unwrap();assert_eq!(committed.name,entry.name);assert_eq!(committed.slug,entry.slug);assert_eq!(a.base_seed,entry.seed.unwrap());
+        a
+    };
+    let mut menu=Box::new(App::build(AudioEngine::silent_for_test));menu.init_shell();assert!(!menu.shell_key(KeyCode::Enter));
+    assert_eq!(menu.worlds.iter().take(6).map(|e|e.name.as_str()).collect::<Vec<_>>(),expected[..6]);
+    assert_eq!(crate::shell::worlds_page_label(0,6,menu.worlds.len()),"1-6 DE 12 - RODA/SETAS - ENTER ABRE");assert!(!menu.shell_hud(16./9.).is_empty());
+    for _ in 0..11{menu.shell_wheel(1);}
+    assert_eq!((menu.world_selected,menu.worlds_scroll),(11,6));assert_eq!(menu.worlds[11].name,"Jaguatirica - geracao natural");
+    assert_eq!(crate::shell::worlds_page_label(6,6,12),"7-12 DE 12 - RODA/SETAS - ENTER ABRE");assert!(!menu.shell_hud(16./9.).is_empty());drop(menu);
+    println!("G80_MENU_EXACT_PAGE_OK total=12 first6=6 last_jaguatirica=1");
+    for n in 0..12{
+        let a=open(n);
+        match n{
+            0=>{assert!(a.equine_egg_active()&&!a.spawn_egg_active());assert!(a.horses.records().is_empty());assert_eq!(a.survival.inventory.held().unwrap().item,crate::spawn_egg::SKELETON_HORSE);}
+            1=>{assert!(!a.equine_egg_active()&&!a.spawn_egg_active());assert_eq!(a.base_seed,livestock::SEED);assert_eq!(a.mobs.iter().filter(|m|m.farm_kept).count(),6);assert_eq!(a.mobs.iter().filter(|m|m.farm_kept&&m.is_juvenile()).count(),5);}
+            2=>{assert!(a.spawn_egg_active()&&a.ocelot_natural_active());assert_eq!(a.world.egg_spawner_clocks.len(),2);assert!(!a.equine_egg_active());}
+            3=>{assert!(a.selected_parrot_scope());assert!(a.mobs.iter().any(|m|m.kind==MobKind::Parrot));}
+            4=>{assert!(a.ocelot_session.is_some());assert!(a.mobs.iter().any(|m|m.kind==MobKind::Ocelot));}
+            5=>{assert!(a.skeleton_trap.is_some());assert!(a.skeleton_storm_active());}
+            6=>{assert!(a.skeleton_trap.is_some());assert!(!a.skeleton_storm_active());}
+            7=>assert!(a.feedback_slime_room),
+            8=>assert!(a.parrot_natural_active()),
+            9=>{assert!(a.parrot_wander_active());assert!(a.mobs.iter().any(|m|m.kind==MobKind::Parrot));}
+            10=>{assert!(a.ocelot_breed_active());assert!(a.mobs.iter().any(|m|m.kind==MobKind::Ocelot));}
+            11=>assert!(a.ocelot_natural_active()),_=>unreachable!(),
+        }
+        println!("G80_MENU_ROOM_OPEN_OK row={} name={} correct_seed_scope=1",n+1,expected[n]);
+    }
+    check_untouched(&[]);
+    let mut horse=open(0);let horse_path=horse.current_world.as_ref().unwrap().save_path.clone();let seq=horse.survival.use_counter;
+    assert!(!horse.survival.mode.is_creative());let count=horse.survival.inventory.held().unwrap().count;
+    horse.use_right(true);assert_eq!(horse.survival.use_counter,seq+1);assert_eq!(horse.survival.inventory.held().unwrap().count,count-1);
+    let bodies=horse.horses.records().to_vec();assert_eq!(bodies.len(),1);assert_eq!(horse.horses.equine(bodies[0].id).unwrap().species(),crate::equine_cargo::Species::Skeleton);
+    assert!(horse.save_game(),"{}",horse.error_message);drop(horse);let horse=open(0);assert_eq!(horse.horses.records(),bodies);assert_eq!(horse.survival.use_counter,seq+1);assert_eq!(horse.survival.inventory.held().unwrap().count,count-1);drop(horse);
+    check_untouched(&[horse_path.clone()]);
+    println!("G80_MENU_EQUINE_COLD_OK actual_ground_click=1 survival_debit=1 cold_body=1 no_replay=1");
+    let mut a=open(1);let livestock_path=a.current_world.as_ref().unwrap().save_path.clone();a.eco=None;
+    let ix=|a:&App,id|a.mobs.iter().position(|m|m.id==id).unwrap();
+    let aim=|a:&mut App,id|{let b=a.mobs[ix(a,id)];let p=b.pos;a.player=Player::new(Vec3::new(p.x,p.y,8.));let d=p+Vec3::new(0.,(b.aabb().max.y-b.aabb().min.y)*0.5,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let remaining=|a:&App,id|match crate::breeding::age(&a.mobs[ix(a,id)],a.farm_clock){crate::breeding::AnimalAge::Juvenile{until}=>until-a.farm_clock,_=>panic!("juvenile expected")};
+    for (id,slot) in [(livestock::SHEEP,0),(livestock::PIG,1),(livestock::CHICKEN,2),(livestock::COW,0),(livestock::RED,0)]{
+        assert_eq!(remaining(&a,id),1200);aim(&mut a,id);a.survival.inventory.set_selected(slot);let count=a.held_stack().unwrap().count;a.use_right(true);assert_eq!(remaining(&a,id),1080);assert_eq!(a.held_stack().unwrap().count,count-1);
+    }
+    aim(&mut a,livestock::BROWN);a.survival.inventory.set_selected(3);a.use_right(true);
+    let stew=a.mobs[ix(&a,livestock::BROWN)].mooshroom_stew.unwrap();assert_eq!(crate::vela_corda::stew_effect(stew).unwrap().0,crate::alchemy::EffectKind::Regeneration);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open(1);
+    for id in [livestock::SHEEP,livestock::PIG,livestock::CHICKEN,livestock::COW,livestock::RED]{assert_eq!(remaining(&a,id),1080);}
+    assert_eq!(a.mobs[ix(&a,livestock::BROWN)].mooshroom_stew,Some(stew));aim(&mut a,livestock::BROWN);a.survival.inventory.set_selected(4);a.use_right(true);assert_eq!(a.survival.inventory.count_item(stew),1);
+    a.use_right(true);assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_MUSHROOM_STEW),1);drop(a);
+    check_untouched(&[horse_path,livestock_path]);
+    println!("G80_MENU_LIVESTOCK_COLD_OK juvenile_actual_rays=5 cold_identity=5 stew_cold=1 actual_bowls=2");
+    println!("G80_MENU_ALL_TWELVE_ORDINARY_OPEN_OK worlds=12 actual_rows=12 native_session_each=1 unrelated_saves_unchanged=10");
 }

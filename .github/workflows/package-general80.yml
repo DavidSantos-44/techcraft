@@ -1,0 +1,300 @@
+name: General 80 unified focused package and actual ordinary menu
+on:
+  push:
+    branches: ['dot/qa-general80-package']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - name: Exact G80 stage parent and package-only delta
+        run: |
+          git merge-base --is-ancestor 0bea91c6b4cd92df9727666de07938ad3889c7d5 HEAD
+          python ../qa-trabalho/integracao/g80_package_provenance.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source catalog, native core, archive isolation and exact held prefix
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew"
+          cargo test --locked --features "$features" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-prefix.log"
+          grep -q G80_EQUINE_HELD_PREFIX_OK "$RUNNER_TEMP/g80-prefix.log"
+          cargo test --locked --features "$features" --lib skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1 -- --nocapture --test-threads=1
+          cargo test --locked --features "$features" --lib mycelium_composite_egg_exact_native_chain_and_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-composite.log"
+          grep -q MYCELIUM_COMPOSITE_EGG_OK "$RUNNER_TEMP/g80-composite.log"
+          cargo test --locked --features "$features" --lib general71_equine_cargo_and_ocelot_profiles_cannot_mix -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-legacy-eqc.log"
+          grep -q GENERAL71_EQC_SCOPE_OK "$RUNNER_TEMP/g80-legacy-eqc.log"
+          cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g80-terrain.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g80-terrain.log"; fi
+      - name: Ordinary common and bovine juvenile and actual stew
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew"
+          cargo test --locked --features "$features" --lib common_juvenile_feed_normal_menu_all_foods_and_cold -- --nocapture | tee "$RUNNER_TEMP/g80-common.log"
+          grep -q COMMON_JUVENILE_APP_OK "$RUNNER_TEMP/g80-common.log"
+          cargo test --locked --features "$features" --lib bovine_juvenile_feed_actual_normal_ray_and_cold -- --nocapture | tee "$RUNNER_TEMP/g80-bovine.log"
+          grep -q BOVINE_JUVENILE_FEED_APP_OK "$RUNNER_TEMP/g80-bovine.log"
+          cargo test --locked --features "$features" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture | tee "$RUNNER_TEMP/g80-stew.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/g80-stew.log"
+      - name: Combined real staged title/menu cold adults and cross-room ownership
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_general78_station_stage --example qa_equine_egg_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; farm=target/debug/examples/qa_general78_station_stage; equine=target/debug/examples/qa_equine_egg_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; farm="$farm.exe"; equine="$equine.exe"; trap="$trap.exe"; fi
+          "$farm" "$RUNNER_TEMP/g80-farm"
+          "$equine" "$RUNNER_TEMP/g80-equine"
+          "$trap" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g80_merge_stage.py "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-farm" "$RUNNER_TEMP/g80-equine" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g80_combined_equine_process.py "$exe" "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-witness" | tee "$RUNNER_TEMP/g80-app.log"
+          grep -q GENERAL80_COMBINED_MENU_SCOPE_OK "$RUNNER_TEMP/g80-app.log"
+          grep -q G80_BOVINE_COMPOSITE_APP_OK "$RUNNER_TEMP/g80-app.log"
+      - name: Real Windows Gfx authored local pack, unchanged original mandatory prefix and 28 reservations
+        if: runner.os == 'Windows'
+        run: |
+          set -o pipefail
+          python ../qa-trabalho/integracao/feedback_atlas_local_release_process.py target/debug/jogo-voxel-david.exe "$RUNNER_TEMP/g80-combined" | tee "$RUNNER_TEMP/g80-local-gfx.log"
+          python ../qa-trabalho/integracao/g80_atlas_budget_check.py "$RUNNER_TEMP/g80-prefix.log" "$RUNNER_TEMP/g80-local-gfx.log"
+      - name: Previous feature set exact animal pending-stew refusal and pre-stew acceptance
+        run: |
+          set -o pipefail
+          export TECHCRAFT_G80_BOVINE_WITNESS="$RUNNER_TEMP/g80-witness"
+          cargo test --locked --features "$BASE,qa-general80-equine-combined,qa-mooshroom-stew-app" --lib g80_bovine_composite_older_reader_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g80-bovine-old.log"
+          grep -q G80_BOVINE_COMPOSITE_OLD_READER_OK "$RUNNER_TEMP/g80-bovine-old.log"
+      - name: Exact actual EGE1 positive and stripped EQE1 rejected by G79 feature set
+        run: |
+          set -o pipefail
+          TECHCRAFT_EGE_WITNESS="$RUNNER_TEMP/g80-witness" cargo test --locked --features "$BASE,qa-general79-composite" --lib equine_egg_feature_off_refuses_actual_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-eq-old.log"
+          grep -q EQUINE_EGG_FEATURE_OFF_OK "$RUNNER_TEMP/g80-eq-old.log"
+      - name: Actual composite MYC1 and stripped CGE1 refused by pre-composite feature set
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMPOSITE_EGG_WITNESS="$RUNNER_TEMP/g80-witness/actual-composite-myc1.dvxl"
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/g80-witness/stripped-composite-cge1.dvxl"
+          old="$BASE,qa-general79-parrot-myc"
+          cargo test --locked --features "$old" --lib mycelium_composite_old_reader_refuses_exact_native_chain -- --nocapture | tee "$RUNNER_TEMP/g80-farm-old.log"
+          grep -q MYCELIUM_COMPOSITE_FEATURE_OFF_OK "$RUNNER_TEMP/g80-farm-old.log"
+          cargo test --locked --features "$old" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture | tee "$RUNNER_TEMP/g80-cge-old.log"
+          grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/g80-cge-old.log"
+      - name: Full native regression graph and exact original atlas
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g80-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g80-full.log" | tail -200 || true; tail -250 "$RUNNER_TEMP/g80-full.log"; exit 1; }
+          grep 'test result:' "$RUNNER_TEMP/g80-full.log"
+          for marker in FEEDBACK_WORLD_ORDER_OK FEEDBACK_ATLAS_BUDGET_OK MYCELIUM_COMPOSITE_EGG_OK G80_EQUINE_HELD_PREFIX_OK COMMON_JUVENILE_APP_OK BOVINE_JUVENILE_FEED_APP_OK MOOSHROOM_STEW_ACTUAL_EAT_OK; do grep -q "$marker" "$RUNNER_TEMP/g80-full.log"; done
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Verify exact G80 stage parent and package-only delta
+        run: python qa-trabalho/integracao/g80_package_provenance.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general61-creeper-package
+      - name: Two new and ten pending rooms, one executable
+        id: package
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-80'
+          $pending=Join-Path $env:RUNNER_TEMP 'g80-pending'
+          $equine=Join-Path $env:RUNNER_TEMP 'g80-equine-stage'
+          $livestock=Join-Path $env:RUNNER_TEMP 'g80-livestock-stage'
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE){throw 'Windows release build'}
+            cargo build --locked --features $env:FEATURES --example qa_general78_stage --example qa_equine_egg_stage --example qa_general80_livestock_stage --example qa_skeleton_trap_stage
+            if($LASTEXITCODE){throw 'Stage build'}
+            & target/debug/examples/qa_general78_stage.exe $pending
+            if($LASTEXITCODE){throw 'Pending focus stage'}
+            & target/debug/examples/qa_equine_egg_stage.exe $equine
+            if($LASTEXITCODE){throw 'Typed equine stage'}
+            & target/debug/examples/qa_general80_livestock_stage.exe $livestock
+            if($LASTEXITCODE){throw 'Livestock stage'}
+            python ../qa-trabalho/integracao/g80_merge_stage.py $root $pending $equine $livestock
+            if($LASTEXITCODE){throw 'Combined stage'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            Copy-Item qa/g65-focus/Jogar-Geral.cmd,qa/g80-focus/LEIA-TESTE.txt $root -Force
+          }finally{Pop-Location}
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'general80-pacote.cfg'),"TECHCRAFT GENERAL80 FOCUS PACKAGE 1`n",[Text.UTF8Encoding]::new($false))
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-80';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=12;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral80.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Actual release combined typed egg and livestock authorities, separate disposable copy
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $log=Join-Path $env:RUNNER_TEMP 'g80-combined-release.log'
+          python qa-trabalho/integracao/g80_combined_equine_process.py (Join-Path $env:PACKAGE 'TechCraft.exe') $env:PACKAGE (Join-Path $env:RUNNER_TEMP 'g80-release-witness') | Tee-Object -FilePath $log
+          if($LASTEXITCODE -or !(Select-String -Path $log -Pattern 'GENERAL80_COMBINED_MENU_SCOPE_OK' -Quiet) -or !(Select-String -Path $log -Pattern 'G80_BOVINE_COMPOSITE_APP_OK' -Quiet)){throw 'Actual release combined scope failed'}
+      - name: Verify corrected slime room in separate disposable copy
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g80-g66-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          # Only fixture directories in this fresh CI test copy; retain exactly G66.
+          $keep=@('slimes-naturais')
+          Get-ChildItem (Join-Path $root 'mundos') -Directory | Where-Object { $_.Name -notin $keep } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+          if(@(Get-ChildItem (Join-Path $root 'mundos') -Directory).Count -ne 1){throw 'G66 isolated room count'}
+          [IO.File]::WriteAllText((Join-Path $root 'qa-general66-open-proof.txt'),"TECHCRAFT GENERAL66 DISPOSABLE 1`n",[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          Push-Location $root
+          try {
+            & .\TechCraft.exe --techcraft-general66-open-proof | Tee-Object -FilePath (Join-Path $root 'slime-off.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'slime-off.log') -Pattern 'GENERAL66_EXPLICIT_OFF_OK' -Quiet)){throw 'Carryover explicit-off refused'}
+            Remove-Item Env:DADOS_MINECRAFT
+            & .\TechCraft.exe --techcraft-general66-open-proof | Tee-Object -FilePath (Join-Path $root 'slime.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'slime.log') -Pattern 'GENERAL66_OPEN_OK' -Quiet)){throw 'Carryover real slime failed'}
+          }finally{Pop-Location}
+      - name: Actual Windows launcher first frame without installed assets
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g80-smoke-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'G80 first frame failed'}
+            if($s -notmatch 'FEEDBACK_ATLAS_LIVE parrot=true ocelot=true eggs=true skeleton=true'){throw 'Actual graphical entity atlas reservation failed'}
+            Write-Output 'GENERAL80_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+      - name: Actual release with authored local texture pack in disposable copy
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $log=Join-Path $env:RUNNER_TEMP 'g80-local-atlas.log'
+          python qa-trabalho/integracao/feedback_atlas_local_release_process.py (Join-Path $env:PACKAGE 'TechCraft.exe') $env:PACKAGE | Tee-Object -FilePath $log
+          if($LASTEXITCODE -or !(Select-String -Path $log -Pattern 'FEEDBACK_ATLAS_LOCAL_RELEASE_OK' -Quiet)){throw 'Local pack release smoke failed'}
+      - name: Zip only unapproved new and pending worlds with verified launcher
+        id: zip
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $files=Get-ChildItem $root -Recurse -File
+          $manifest=Get-Content (Join-Path $root 'versao-geral80.json') -Raw|ConvertFrom-Json
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($manifest.tipo -ne 'previa-geral-80' -or $manifest.fonte -ne $env:GITHUB_SHA -or $manifest.sha256 -ne $exeSha -or $manifest.atualizador -ne 'off' -or $manifest.mundos -ne 12 -or $manifest.executaveis -ne 1){throw 'G80 manifest mismatch'}
+          $wanted=@('slime-natural-cena.cfg','parrot-cena.cfg','parrot-natural-cena.cfg','parrot-wander-cena.cfg','ocelot-cena.cfg','ocelot-breed-cena.cfg','ocelot-natural-cena.cfg','spawn-egg-cena.cfg','feedback77-bancada.cfg','OVOS-COORDENADAS.txt','ESTACOES-NOVAS.txt','equine-egg-bancada.cfg','equine-egg-cena.cfg','g80-livestock-fixture.cfg','CURRAL-NOVO-TESTE.txt','general80-pacote.cfg')
+          foreach($marker in $wanted){if(@($files|Where-Object Name -eq $marker).Count -ne 1){throw "Missing or duplicate $marker"}}
+          if(@($files|Where-Object Name -eq 'skeleton-trap-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 12 -or @(Get-ChildItem (Join-Path $root 'mundos') -Directory).Count -ne 12 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'goat-ram-cena|goat-horn-cena|goat-repeat-cena|equine-cargo-cena|equine-breed-cena|donkey-natural-cena|equine-ride-cena|jogo.log|\.jar$|textures\.zip$|java-local\.json$|\.ogg$|\.mp3$'}).Count){throw 'Unexpected old or external package file'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-80.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "GENERAL80_PACKAGE_OK worlds=12 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - name: Freshly extracted release ordinary menu and actual visible equine egg row
+        env:
+          ZIP: ${{ steps.zip.outputs.file }}
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP 'g80-exact-zip'
+          Expand-Archive -LiteralPath $env:ZIP -DestinationPath $out
+          $mf=@(Get-ChildItem -LiteralPath $out -Recurse -Filter versao-geral80.json -File)
+          if($mf.Count -ne 1){throw 'Exact extracted G80 manifest missing or duplicate'}
+          $stage=$mf[0].Directory.FullName
+          $m=Get-Content -LiteralPath $mf[0].FullName -Raw|ConvertFrom-Json
+          $hash=(Get-FileHash -LiteralPath (Join-Path $stage 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($m.fonte -ne $env:GITHUB_SHA -or $m.sha256 -ne $hash -or $m.mundos -ne 12 -or $m.executaveis -ne 1 -or $m.atualizador -ne 'off'){throw 'G80 extraction manifest mismatch'}
+          $ui=Join-Path $env:RUNNER_TEMP 'Geral 80 UI'
+          $model=Join-Path $env:RUNNER_TEMP 'Geral 80 model'
+          Copy-Item -LiteralPath $stage -Destination $ui -Recurse
+          Copy-Item -LiteralPath $stage -Destination $model -Recurse
+          "G80_EXACT_ZIP_OK source=$($m.fonte) inner_sha=$((Get-FileHash -LiteralPath $env:ZIP).Hash.ToLowerInvariant()) exe_sha=$hash"
+          & ./qa-trabalho/integracao/g80_menu_ui_release.ps1 -Root $ui -Evidence (Join-Path $env:RUNNER_TEMP 'g80-ui-evidence')
+          "G80_MENU_MODEL=$model" >> $env:GITHUB_ENV
+      - name: Actual extracted twelve rows and cold egg test using ordinary menu handlers
+        run: |
+          $runner=$null
+          Push-Location jogo
+          try {
+            cargo test --locked --features $env:FEATURES --lib --no-run --message-format=json | ForEach-Object {
+              try{$j=$_|ConvertFrom-Json -ErrorAction Stop}catch{return}
+              if($j.reason -eq 'compiler-artifact' -and $j.executable -and $j.profile.test){$script:runner=$j.executable}
+            }
+            if($LASTEXITCODE -or !$runner -or !(Test-Path -LiteralPath $runner)){throw 'G80 exact libtest runner failed'}
+          }finally{Pop-Location}
+          $root=$env:G80_MENU_MODEL
+          $testExe=Join-Path $root 'MenuAuditRunner.exe'
+          Copy-Item -LiteralPath $runner -Destination $testExe
+          Get-ChildItem Env:|Where-Object Name -like 'TECHCRAFT_*'|ForEach-Object{Remove-Item "Env:$($_.Name)"}
+          $env:TECHCRAFT_UPDATE_URL='off';$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $env:G80_MENU_AUDIT_FIXTURE='1'
+          $evidence=Join-Path $env:RUNNER_TEMP 'g80-model.log'
+          Push-Location $root
+          try{
+            & $testExe --exact render::shell_ui::general80_exact_package_ordinary_rows_and_native_cold --nocapture --test-threads=1 | Tee-Object -FilePath $evidence
+            if($LASTEXITCODE){throw 'G80 exact extracted ordinary menu/cold failed'}
+            foreach($marker in @('G80_MENU_EXACT_PAGE_OK','G80_MENU_EQUINE_COLD_OK','G80_MENU_LIVESTOCK_COLD_OK','G80_MENU_ALL_TWELVE_ORDINARY_OPEN_OK')){if(!(Select-String -Path $evidence -Pattern $marker -Quiet)){throw "Missing $marker"}}
+          }finally{Pop-Location}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: G80-menu-evidence
+          path: |
+            ${{ runner.temp }}/g80-ui-evidence
+            ${{ runner.temp }}/g80-model.log
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-80
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14

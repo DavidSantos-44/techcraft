@@ -1,0 +1,13 @@
+TECHCRAFT - PRÉVIA GERAL 80
+Uma só prévia; os mundos novos são os dois primeiros.
+Extraia a pasta inteira. Se tiver seu textures.zip original, coloque-o ao lado de TechCraft.exe. O atualizador fica desligado.
+Abra Jogar-Geral.cmd; no menu Jogar, a roda do mouse/setas mostra as demais linhas.
+NOVO:
+1. Ovos de geração - cavalo-esqueleto. Use o ovo no chão plano (clique direito), observe o cavalo nativo e o consumo em sobrevivência. Tente clicar no próprio cavalo ou na laje: não deve gerar. Salve e reabra. Neste teste não há suporte a dispensador, gerador nem filhotes de cavalo-esqueleto.
+2. Curral - crescimento dos filhotes. Leia CURRAL-NOVO-TESTE.txt. Alimente os cinco filhotes para antecipar o crescimento; use flor branca na coguvaca marrom, salve e reabra e recolha com tigela. A segunda tigela dá ensopado normal.
+PENDÊNCIAS DA R2 (somente se ainda não testadas):
+3. Ovos de geração - animais. Leia ESTACOES-NOVAS.txt e OVOS-COORDENADAS.txt; ovos diretos de papagaio, jaguatirica e creeper no chão; geradores de cabra/urso polar e coguvaca; não use esses três ovos diretos nos geradores ou ejetores.
+4. Papagaio - domar e seguir; Jaguatirica - confianca e fuga.
+5. Cavalo esqueleto - tempestade natural; Cavalo esqueleto - armadilha e cavaleiros.
+6. Slimes naturais; Papagaio - geracao natural; Papagaio - poleiros e festa; Jaguatiricas - filhote e crescimento; Jaguatirica - geracao natural.
+Não reteste o que já aprovou. O pacote contém apenas os testes novos e pendentes, sem arquivos de mídia do Minecraft, e não usa seus mundos pessoais.
