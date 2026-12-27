@@ -1,0 +1,261 @@
+name: General 73 selected skeleton horse storm and actual rider equipment, consolidated pending scenes
+on:
+  push:
+    branches: ['dot/qa-general73-package']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general73-stage'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Full G73 mix including actual donkey CREATURE and native mounted geometry
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g73-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g73-full.log" | tail -200; tail -250 "$RUNNER_TEMP/g73-full.log"; exit 1; }
+          grep -E 'GOAT_NATIVE_APP_OK|GOAT_COOLDOWN_PROFILE_OK|PARROT_LIVE_PROFILE_BINDING_OK|PARROT_NATIVE_SHOULDER_OK|PARROT_SHOULDER_PROFILE_OK|PARROT_SHOULDER_PORTRAIT_OK|GENERAL67_SCOPES_OK|GENERAL68_SCOPES_OK|GENERAL69_SCOPES_OK|GENERAL70_OCB_SCOPES_OK|GENERAL71_EQC_SCOPE_OK|EQC_PROFILE_OK|EQUINE_CONTROLS_OK|EQUINE_BIRTH_NATIVE_OK|EQUINE_LOCAL_SHEETS_OK|EQUINE_VISUAL_CORE_OK|DONKEY_GROUP_SOURCE_OK|DONKEY_GENERATED_SITE_OK|DONKEY_NATURAL_DUE_OK|EQUINE_RIDING_GEOMETRY_OK|OCELOT_APP_OPEN_OK|OCELOT_GROUND_OK|OCELOT_PROFILE_OK|OCELOT_LOCAL_SHEET_OK|OCB_PROFILE_OK|OCELOT_COURT_OK|PARROT_WANDER_CORE_OK|GOAT_RAM_MEMORY_PROFILE_OK|PARROT_NATURAL_SCHEDULER_OK|CONNECTIVITY_MAP_ACTUAL_APP_OK|SKELETON_TRAP_CLOCK_OK|SKELETON_TRAP_GROUP_OK|SKELETON_TRAP_GEAR_PROFILE_OK|SKELETON_TRAP_ARROW_PROFILE_OK|SKELETON_TRAP_ITEM_PROFILE_OK|SKELETON_TRAP_CREDIT_CORE_OK|SKELETON_TRAP_GEAR_TOOLTIP_OK|SKELETON_TRAP_STORM_TICK_OK|SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK|SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK|SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK|SKELETON_TRAP_PLAYER_HELMET_AIR_OK|test result:' "$RUNNER_TEMP/g73-full.log"
+          for marker in GOAT_NATIVE_APP_OK GOAT_COOLDOWN_PROFILE_OK PARROT_LIVE_PROFILE_BINDING_OK PARROT_NATIVE_SHOULDER_OK PARROT_SHOULDER_PROFILE_OK PARROT_SHOULDER_PORTRAIT_OK GENERAL67_SCOPES_OK GENERAL68_SCOPES_OK GENERAL69_SCOPES_OK GENERAL70_OCB_SCOPES_OK GENERAL71_EQC_SCOPE_OK EQC_PROFILE_OK EQUINE_CONTROLS_OK EQUINE_BIRTH_NATIVE_OK EQUINE_LOCAL_SHEETS_OK EQUINE_VISUAL_CORE_OK DONKEY_GROUP_SOURCE_OK DONKEY_GENERATED_SITE_OK DONKEY_NATURAL_DUE_OK EQUINE_RIDING_GEOMETRY_OK OCELOT_GROUND_OK OCELOT_PROFILE_OK OCELOT_LOCAL_SHEET_OK OCB_PROFILE_OK OCELOT_COURT_OK PARROT_WANDER_CORE_OK GOAT_RAM_MEMORY_PROFILE_OK PARROT_NATURAL_SCHEDULER_OK CONNECTIVITY_MAP_ACTUAL_APP_OK SKELETON_TRAP_CLOCK_OK SKELETON_TRAP_GROUP_OK SKELETON_TRAP_GEAR_PROFILE_OK SKELETON_TRAP_ARROW_PROFILE_OK SKELETON_TRAP_ITEM_PROFILE_OK SKELETON_TRAP_CREDIT_CORE_OK SKELETON_TRAP_GEAR_TOOLTIP_OK SKELETON_TRAP_STORM_TICK_OK SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK SKELETON_TRAP_PLAYER_HELMET_AIR_OK; do grep -q "$marker" "$RUNNER_TEMP/g73-full.log" || exit 1; done
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g73-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g73-atlas.log"; fi
+      - name: Real new stage input and cold on both OS, separate test copies
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_goat_repeat_stage --example qa_parrot_natural_stage --example qa_ocelot_stage --example qa_parrot_wander_stage --example qa_ocelot_breed_stage --example qa_ocelot_natural_stage --example qa_equine_cargo_stage --example qa_equine_breed_stage --example qa_donkey_natural_stage --example qa_equine_ride_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; goat=target/debug/examples/qa_goat_repeat_stage; bird=target/debug/examples/qa_parrot_natural_stage; oc=target/debug/examples/qa_ocelot_stage; wander=target/debug/examples/qa_parrot_wander_stage; breed=target/debug/examples/qa_ocelot_breed_stage; onat=target/debug/examples/qa_ocelot_natural_stage; eqcargo=target/debug/examples/qa_equine_cargo_stage; eqbreed=target/debug/examples/qa_equine_breed_stage; dnat=target/debug/examples/qa_donkey_natural_stage; ride=target/debug/examples/qa_equine_ride_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; goat="$goat.exe"; bird="$bird.exe"; oc="$oc.exe"; wander="$wander.exe"; breed="$breed.exe"; onat="$onat.exe"; eqcargo="$eqcargo.exe"; eqbreed="$eqbreed.exe"; dnat="$dnat.exe"; ride="$ride.exe"; trap="$trap.exe"; fi
+          "$goat" "$RUNNER_TEMP/g73-goat"
+          "$bird" "$RUNNER_TEMP/g73-parrot"
+          python ../qa-trabalho/integracao/goat_repeat_stage_process.py "$exe" "$RUNNER_TEMP/g73-goat" | tee "$RUNNER_TEMP/g73-goat.log"
+          grep -q GOAT_REPEAT_OPEN_OK "$RUNNER_TEMP/g73-goat.log"
+          python ../qa-trabalho/integracao/parrot_natural_stage_process.py "$exe" "$RUNNER_TEMP/g73-parrot" | tee "$RUNNER_TEMP/g73-parrot.log"
+          grep -q PARROT_NATURAL_STAGE_OPEN_OK "$RUNNER_TEMP/g73-parrot.log"
+          "$oc" "$RUNNER_TEMP/g73-ocelot"
+          "$wander" "$RUNNER_TEMP/g73-wander"
+          python ../qa-trabalho/integracao/ocelot_stage_process.py "$exe" "$RUNNER_TEMP/g73-ocelot" | tee "$RUNNER_TEMP/g73-ocelot.log"
+          grep -q OCELOT_APP_OPEN_OK "$RUNNER_TEMP/g73-ocelot.log"
+          python ../qa-trabalho/integracao/parrot_wander_stage_process.py "$exe" "$RUNNER_TEMP/g73-wander" | tee "$RUNNER_TEMP/g73-wander.log"
+          grep -q PARROT_WANDER_OPEN_OK "$RUNNER_TEMP/g73-wander.log"
+          "$breed" "$RUNNER_TEMP/g73-breed"
+          "$onat" "$RUNNER_TEMP/g73-ocnatural"
+          python ../qa-trabalho/integracao/ocelot_breed_stage_process.py "$exe" "$RUNNER_TEMP/g73-breed" | tee "$RUNNER_TEMP/g73-breed.log"
+          grep -q OCELOT_BREED_APP_OK "$RUNNER_TEMP/g73-breed.log"
+          python ../qa-trabalho/integracao/ocelot_natural_stage_process.py "$exe" "$RUNNER_TEMP/g73-ocnatural" | tee "$RUNNER_TEMP/g73-ocnatural.log"
+          grep -q OCELOT_NATURAL_OPEN_OK "$RUNNER_TEMP/g73-ocnatural.log"
+          "$eqcargo" "$RUNNER_TEMP/g73-eqcargo"
+          "$eqbreed" "$RUNNER_TEMP/g73-eqbreed"
+          python ../qa-trabalho/integracao/equine_cargo_stage_process.py "$exe" "$RUNNER_TEMP/g73-eqcargo" | tee "$RUNNER_TEMP/g73-eqcargo.log"
+          grep -q EQUINE_CARGO_APP_OK "$RUNNER_TEMP/g73-eqcargo.log"
+          python ../qa-trabalho/integracao/equine_breed_stage_process.py "$exe" "$RUNNER_TEMP/g73-eqbreed" | tee "$RUNNER_TEMP/g73-eqbreed.log"
+          grep -q EQUINE_BREED_APP_OK "$RUNNER_TEMP/g73-eqbreed.log"
+          "$dnat" "$RUNNER_TEMP/g73-dnat"
+          "$ride" "$RUNNER_TEMP/g73-ride"
+          python ../qa-trabalho/integracao/donkey_natural_stage_process.py "$exe" "$RUNNER_TEMP/g73-dnat" | tee "$RUNNER_TEMP/g73-dnat.log"
+          grep -q DONKEY_NATURAL_APP_OK "$RUNNER_TEMP/g73-dnat.log"
+          python ../qa-trabalho/integracao/equine_ride_stage_process.py "$exe" "$RUNNER_TEMP/g73-ride" | tee "$RUNNER_TEMP/g73-ride.log"
+          grep -q EQUINE_RIDE_APP_OK "$RUNNER_TEMP/g73-ride.log"
+          "$trap" "$RUNNER_TEMP/g73-trap"
+          python ../qa-trabalho/integracao/skeleton_trap_stage_process.py "$exe" "$RUNNER_TEMP/g73-trap" | tee "$RUNNER_TEMP/g73-trap.log"
+          for marker in SKELETON_TRAP_ITEM_APP_OK SKELETON_TRAP_CREDIT_APP_OK SKELETON_TRAP_GEAR_TOOLTIP_APP_OK SKELETON_TRAP_PLAYER_GEAR_APP_OK SKELETON_TRAP_PLAYER_HELMET_APP_OK SKELETON_TRAP_STORM_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/g73-trap.log"; done
+      - name: Actual world GPU parrot variant and wing pose
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --locked --features "$FEATURES" --lib parrot_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g73-gpu.log"
+          grep -q PARROT_ACTUAL_GPU_OK "$RUNNER_TEMP/g73-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib ocelot_actual_gpu_original -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g73-ocelot-gpu.log"
+          grep -q OCELOT_GPU_OK "$RUNNER_TEMP/g73-ocelot-gpu.log"
+          cargo test --locked --features "$FEATURES" --lib equine_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g73-equine-gpu.log"
+          grep -q EQUINE_GPU_OK "$RUNNER_TEMP/g73-equine-gpu.log"
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 61
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general61-creeper-package
+      - name: Two new rooms plus sixteen unapproved pending rooms, one executable
+        id: package
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-73'
+          Push-Location jogo
+          try{
+            cargo build --locked --release --features $env:FEATURES --bin jogo-voxel-david
+            if($LASTEXITCODE){throw 'Windows release build'}
+            cargo build --locked --features $env:FEATURES --example qa_general73_stage
+            if($LASTEXITCODE){throw 'Stage build'}
+            & target/debug/examples/qa_general73_stage.exe $root
+            if($LASTEXITCODE){throw 'Disposable stage'}
+            Copy-Item target/release/jogo-voxel-david.exe (Join-Path $root 'TechCraft.exe')
+            Copy-Item qa/g65-focus/Jogar-Geral.cmd,qa/g73-focus/LEIA-TESTE.txt $root
+          }finally{Pop-Location}
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),"off",[Text.UTF8Encoding]::new($false))
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          [ordered]@{tipo='previa-geral-73';fonte=$env:GITHUB_SHA;sha256=$exeSha;atualizador='off';mundos=18;executaveis=1}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $root 'versao-geral73.json')
+          "root=$root" >> $env:GITHUB_OUTPUT
+      - name: Actual release process on the combined package copy
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g73-open-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          [IO.File]::WriteAllText((Join-Path $root 'qa-goat-ram-open-proof.txt'),"TECHCRAFT GOAT RAM DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-parrot-open-proof.txt'),"TECHCRAFT PARROT DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-goat-repeat-open-proof.txt'),"TECHCRAFT GOAT REPEAT DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-parrot-natural-stage-proof.txt'),"TECHCRAFT PARROT NATURAL STAGE DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-ocelot-open-proof.txt'),"TECHCRAFT OCELOT DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-parrot-wander-proof.txt'),"TECHCRAFT PARROT WANDER DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-ocelot-breed-proof.txt'),"TECHCRAFT OCELOT BREED DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-ocelot-natural-proof.txt'),"TECHCRAFT OCELOT NATURAL DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-equine-cargo-proof.txt'),"TECHCRAFT EQUINE CARGO DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-equine-breed-proof.txt'),"TECHCRAFT EQUINE BREED DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-donkey-natural-proof.txt'),"TECHCRAFT DONKEY NATURAL DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-equine-ride-proof.txt'),"TECHCRAFT EQUINE RIDE DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-skeleton-trap-proof.txt'),"TECHCRAFT SKELETON TRAP DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          Push-Location $root
+          try{
+            & .\TechCraft.exe --techcraft-goat-ram-open-proof | Tee-Object -FilePath (Join-Path $root 'goat.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'goat.log') -Pattern 'GOAT_RAM_OPEN_OK' -Quiet)){throw 'Goat real open failed'}
+            & .\TechCraft.exe --techcraft-parrot-open-proof | Tee-Object -FilePath (Join-Path $root 'parrot.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'parrot.log') -Pattern 'PARROT_APP_OPEN_OK' -Quiet) -or !(Select-String -Path (Join-Path $root 'parrot.log') -Pattern 'PARROT_SHOULDER_APP_OK' -Quiet)){throw 'Parrot real open failed'}
+            & .\TechCraft.exe --techcraft-goat-repeat-open-proof | Tee-Object -FilePath (Join-Path $root 'repeat.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'repeat.log') -Pattern 'GOAT_REPEAT_OPEN_OK' -Quiet)){throw 'Repeat goat real open failed'}
+            & .\TechCraft.exe --techcraft-parrot-natural-stage-proof | Tee-Object -FilePath (Join-Path $root 'natural.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'natural.log') -Pattern 'PARROT_NATURAL_STAGE_OPEN_OK' -Quiet)){throw 'Natural parrot real open failed'}
+            & .\TechCraft.exe --techcraft-ocelot-open-proof | Tee-Object -FilePath (Join-Path $root 'ocelot.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'ocelot.log') -Pattern 'OCELOT_APP_OPEN_OK' -Quiet)){throw 'Ocelot real open failed'}
+            & .\TechCraft.exe --techcraft-parrot-wander-proof | Tee-Object -FilePath (Join-Path $root 'wander.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'wander.log') -Pattern 'PARROT_WANDER_OPEN_OK' -Quiet)){throw 'Parrot wander real open failed'}
+            & .\TechCraft.exe --techcraft-ocelot-breed-proof | Tee-Object -FilePath (Join-Path $root 'breed.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'breed.log') -Pattern 'OCELOT_BREED_APP_OK' -Quiet)){throw 'Ocelot breed real open failed'}
+            & .\TechCraft.exe --techcraft-ocelot-natural-proof | Tee-Object -FilePath (Join-Path $root 'ocnatural.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'ocnatural.log') -Pattern 'OCELOT_NATURAL_OPEN_OK' -Quiet)){throw 'Ocelot natural real open failed'}
+            & .\TechCraft.exe --techcraft-equine-cargo-proof | Tee-Object -FilePath (Join-Path $root 'eqcargo.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'eqcargo.log') -Pattern 'EQUINE_CARGO_APP_OK' -Quiet)){throw 'Equine cargo real open failed'}
+            & .\TechCraft.exe --techcraft-equine-breed-proof | Tee-Object -FilePath (Join-Path $root 'eqbreed.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'eqbreed.log') -Pattern 'EQUINE_BREED_APP_OK' -Quiet)){throw 'Equine breed real open failed'}
+            & .\TechCraft.exe --techcraft-donkey-natural-proof | Tee-Object -FilePath (Join-Path $root 'dnat.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'dnat.log') -Pattern 'DONKEY_NATURAL_APP_OK' -Quiet)){throw 'Donkey natural real open failed'}
+            & .\TechCraft.exe --techcraft-equine-ride-proof | Tee-Object -FilePath (Join-Path $root 'ride.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'ride.log') -Pattern 'EQUINE_RIDE_APP_OK' -Quiet)){throw 'Equine ride real open failed'}
+            & .\TechCraft.exe --techcraft-skeleton-trap-proof | Tee-Object -FilePath (Join-Path $root 'trap.log')
+            if($LASTEXITCODE){throw 'Skeleton trap actual release failed'}
+            foreach($marker in @('SKELETON_TRAP_ITEM_APP_OK','SKELETON_TRAP_CREDIT_APP_OK','SKELETON_TRAP_GEAR_TOOLTIP_APP_OK','SKELETON_TRAP_PLAYER_GEAR_APP_OK','SKELETON_TRAP_PLAYER_HELMET_APP_OK','SKELETON_TRAP_STORM_APP_OK')){
+              if(!(Select-String -Path (Join-Path $root 'trap.log') -Pattern $marker -Quiet)){throw "Missing proof: $marker"}
+            }
+          }finally{Pop-Location}
+      - name: Verify carried G66 slime and horn rooms in a disposable copy of release package
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g73-g66-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          # Only fixture directories in this fresh CI test copy; retain exactly G66.
+          $keep=@('slimes-naturais','cabra-chifre-na-pedra','cabra-parede-de-terra')
+          Get-ChildItem (Join-Path $root 'mundos') -Directory | Where-Object { $_.Name -notin $keep } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+          if(@(Get-ChildItem (Join-Path $root 'mundos') -Directory).Count -ne 3){throw 'G66 carryover room count'}
+          [IO.File]::WriteAllText((Join-Path $root 'qa-general65-open-proof.txt'),"TECHCRAFT GENERAL65 DISPOSABLE PROCESS 1`n",[Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $root 'qa-general66-open-proof.txt'),"TECHCRAFT GENERAL66 DISPOSABLE 1`n",[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          Push-Location $root
+          try {
+            & .\TechCraft.exe --techcraft-general65-open-proof | Tee-Object -FilePath (Join-Path $root 'horn.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'horn.log') -Pattern 'GENERAL65_OPEN_OK' -Quiet)){throw 'Carryover horn real open failed'}
+            & .\TechCraft.exe --techcraft-general66-open-proof | Tee-Object -FilePath (Join-Path $root 'slime-off.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'slime-off.log') -Pattern 'GENERAL66_EXPLICIT_OFF_OK' -Quiet)){throw 'Carryover explicit-off refused'}
+            Remove-Item Env:DADOS_MINECRAFT
+            & .\TechCraft.exe --techcraft-general66-open-proof | Tee-Object -FilePath (Join-Path $root 'slime.log')
+            if($LASTEXITCODE -or !(Select-String -Path (Join-Path $root 'slime.log') -Pattern 'GENERAL66_OPEN_OK' -Quiet)){throw 'Carryover real slime failed'}
+          }finally{Pop-Location}
+      - name: Actual Windows launcher first frame without installed assets
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'g73-smoke-copy'
+          Copy-Item -LiteralPath $env:PACKAGE -Destination $root -Recurse
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try{
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'G67 first frame failed'}
+            Write-Output 'GENERAL73_WINDOWS_FIRST_FRAME_OK'
+          }finally{$proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null}}
+      - name: Zip only unapproved new and pending worlds with verified launcher
+        id: zip
+        env:
+          PACKAGE: ${{ steps.package.outputs.root }}
+        run: |
+          $root=$env:PACKAGE
+          $files=Get-ChildItem $root -Recurse -File
+          $manifest=Get-Content (Join-Path $root 'versao-geral73.json') -Raw|ConvertFrom-Json
+          $exeSha=(Get-FileHash (Join-Path $root 'TechCraft.exe')).Hash.ToLowerInvariant()
+          if($manifest.tipo -ne 'previa-geral-73' -or $manifest.fonte -ne $env:GITHUB_SHA -or $manifest.sha256 -ne $exeSha -or $manifest.atualizador -ne 'off' -or $manifest.mundos -ne 18 -or $manifest.executaveis -ne 1){throw 'G67 manifest mismatch'}
+          if(@($files|Where-Object Name -eq 'goat-ram-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'goat-horn-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'parrot-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'parrot-natural-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'goat-repeat-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'ocelot-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'parrot-wander-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'ocelot-breed-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'ocelot-natural-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'equine-cargo-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'equine-breed-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'donkey-natural-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'equine-ride-cena.cfg').Count -ne 1 -or @($files|Where-Object Name -eq 'skeleton-trap-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 18 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'jogo.log|\.jar$|textures\.zip$|java-local\.json$|\.ogg$|\.mp3$'}).Count){throw 'Unexpected or external package file'}
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-73.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+          $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
+          Write-Output "GENERAL73_PACKAGE_OK worlds=18 executables=1 bytes=$((Get-Item $zip).Length) sha256=$sha"
+          "file=$zip" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-73
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14
