@@ -1275,7 +1275,7 @@ fn monster_shared_distance_actual_legacy_surface(){
         passive_exact+=usize::from(old.is_some());
     }
     assert!(passive_exact>0);
-    a.slime_scheduler=None;assert!(a.legacy_distance_eligibility().is_none());
+    a.slime_scheduler=None;assert!(a.legacy_partition_eligibility().is_none());
     a.spawner=Spawner::new(73);let old=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,player,-1.,1.,12,false);
     a.spawner=Spawner::new(73);let fallback=a.tick_partitioned_legacy_spawner(-1.,1.,false);
     assert_eq!(old.as_ref().map(|m|(m.id,m.kind,m.pos)),fallback.as_ref().map(|m|(m.id,m.kind,m.pos)));
