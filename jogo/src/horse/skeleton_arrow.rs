@@ -43,11 +43,13 @@ mod tests{
     }
     #[test]fn skeleton_trap_arrow_actual_native_ticks_and_legacy_deflect(){
         let mut w=crate::world::World::new(11);let from=Vec3::new(8.5,230.,8.5);
-        for x in 4..15{for z in 4..15{for y in 226..235{w.set_block_quiet(crate::math::IVec3::new(x,y,z),crate::block::AIR);}}}
+        w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        for x in 4..15{for z in 4..15{for y in 225..235{w.set_block_quiet(crate::math::IVec3::new(x,y,z),if y==225{crate::block::STONE}else{crate::block::AIR});}}}
+        assert!(w.is_resident(from.block_pos()));
         let l=Levels::default();let p=native_shot(81,from,from+Vec3::new(5.,0.,0.),1.8,1.,2,l,||0.5).unwrap();
         let mut a=p;let mut b=p;let ev=crate::endgame::step_projectile(&mut a,&w,Vec3::ZERO,false,0.02);assert_eq!(ev,crate::endgame::ProjectileEvent::Flying);assert_eq!(a.pos,from);
-        crate::endgame::step_projectile(&mut a,&w,Vec3::ZERO,false,0.03);crate::endgame::step_projectile(&mut b,&w,Vec3::ZERO,false,0.05);assert_eq!(a,b);
-        assert!((a.vel.y-(p.vel.y*0.99-1.)).abs()<1e-5);assert!(a.pos.x>from.x+1.);
+        assert_eq!(crate::endgame::step_projectile(&mut a,&w,Vec3::ZERO,false,0.03),crate::endgame::ProjectileEvent::Flying);assert_eq!(crate::endgame::step_projectile(&mut b,&w,Vec3::ZERO,false,0.05),crate::endgame::ProjectileEvent::Flying);assert_eq!(a,b);
+        assert!((a.vel.y-(p.vel.y*0.99-1.)).abs()<1e-5,"actual y={} expected={} pos={:?} fluid={}",a.vel.y,p.vel.y*0.99-1.,a.pos,crate::fluid::water_contains_point(&w,a.pos));assert!(a.pos.x>from.x+1.);
         assert!(a.deflect_skeleton_arrow());assert!(a.trap_arrow.is_none());assert_eq!(a.kind,ProjectileKind::PlayerArrow);
         println!("SKELETON_TRAP_ARROW_TICK_OK actual_sweep=1 split_exact=1 source_drag_gravity=1 legacy_deflect_clear=1");
     }
