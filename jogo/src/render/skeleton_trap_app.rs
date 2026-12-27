@@ -9,6 +9,8 @@ use std::io::Write;
 const ROOT:&str="skeleton-trap-bancada.cfg";const SCENE:&str="skeleton-trap-cena.cfg";
 const ROOT_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP DISPOSABLE ROOT 1\n";const SCENE_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP ROOM 1\n";
 const NAME:&str="Cavalo esqueleto - armadilha e cavaleiros";const SEED:u64=956;
+#[cfg(feature="qa-skeleton-trap-embedded-app")] const ARROW_NAME:&str="Flechas - parede e recuperação";
+#[cfg(feature="qa-skeleton-trap-embedded-app")] const ARROW_SIGN:&[u8]=b"TECHCRAFT EMBEDDED ARROW ROOM 1\n";
 #[cfg(feature="qa-skeleton-trap-storm-app")] const STORM_NAME:&str="Cavalo esqueleto - tempestade natural";
 #[cfg(feature="qa-skeleton-trap-storm-app")] const STORM_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP STORM ROOM 1\n";
 const HORSE:u32=956101;
@@ -32,12 +34,15 @@ pub(super) fn claims(path:&Path)->bool{path.parent().is_some_and(|p|p.join(SCENE
 fn storm_path(path:&Path)->bool{
     path.parent().is_some_and(|p|p.file_name().and_then(|v|v.to_str())==Some(crate::shell::sanitize_world_name(STORM_NAME).as_str())&&marker(&p.join(SCENE),STORM_SIGN))
 }
+#[cfg(feature="qa-skeleton-trap-embedded-app")]
+fn arrow_path(path:&Path)->bool{path.parent().is_some_and(|p|p.file_name().and_then(|v|v.to_str())==Some(crate::shell::sanitize_world_name(ARROW_NAME).as_str())&&marker(&p.join(SCENE),ARROW_SIGN))}
 pub(super) fn signed(path:&Path)->bool{
     let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
     #[cfg(feature="qa-skeleton-trap-storm-app")] let storm=storm_path(path);
     #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let storm=false;
     #[cfg(feature="qa-skeleton-trap-storm-app")] let (name,sign)=if storm{(STORM_NAME,STORM_SIGN)}else{(NAME,SCENE_SIGN)};
     #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let (name,sign)=(NAME,SCENE_SIGN);
+    #[cfg(feature="qa-skeleton-trap-embedded-app")] let(name,sign)=if arrow_path(path){(ARROW_NAME,ARROW_SIGN)}else{(name,sign)};
     let _=storm;let slug=crate::shell::sanitize_world_name(name);
     marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),sign)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
         &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
@@ -53,10 +58,13 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     if !a.riders.is_empty()&&w.skeleton_gear_archive().len()!=a.riders.len(){return Err("Cavaleiros sem equipamento nativo".into());}
     #[cfg(feature="qa-skeleton-trap-storm-app")] let storm=storm_path(path);
     #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let storm=false;
+    #[cfg(feature="qa-skeleton-trap-embedded-app")] let arrow=arrow_path(path);
+    #[cfg(not(feature="qa-skeleton-trap-embedded-app"))] let arrow=false;
+    if arrow&&(!w.horse_records().is_empty()||!w.equine_archive().is_empty()||!a.armed.is_empty()||!a.riders.is_empty()||!a.motion.is_empty()){return Err("Parede não aceita armadilha ou cavalos".into());}
     if g.base_seed!=SEED||w.seed!=SEED||g.dimension!=Dimension::Overworld
         ||g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival)
         ||!g.village_mobs.is_empty()||!w.farm_records().is_empty()
-        ||!(matches!(w.horse_records().len(),1|4)||storm&&w.horse_records().is_empty())
+        ||!(matches!(w.horse_records().len(),1|4)||(storm||arrow)&&w.horse_records().is_empty())
         ||w.horse_records().iter().any(|b|!(HORSE..=HORSE+3).contains(&b.id))
         ||w.horse_records().iter().filter(|b|b.health>0.).any(|b|!w.equine_archive().iter().any(|v|v.id==b.id&&v.species==Species::Skeleton))
         ||w.equine_archive().iter().any(|v|v.species!=Species::Skeleton)
@@ -357,6 +365,7 @@ pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
     let bytes=save::game_to_bytes(&w,Some(&player),&HashMap::new());save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
     put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),SCENE_SIGN)?;
     #[cfg(feature="qa-skeleton-trap-storm-app")] prepare_storm_room(root)?;
+    #[cfg(feature="qa-skeleton-trap-embedded-app")] prepare_arrow_room(root)?;
     println!("SKELETON_TRAP_STAGE_OK worlds=1 armed=1 no_preplaced_riders=1");Ok(())
 }
 pub fn skeleton_trap_open_proof()->Result<(),String>{
@@ -460,6 +469,31 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
             assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
             assert!(a.endgame.projectiles.iter().any(|p|*p==shot),"cold player SPB1 metadata exact");
             println!("SKELETON_TRAP_PLAYER_GEAR_APP_OK real_drop_bow=1 actual_draw_release=1 offhand_spectral=1 cold_SPB1=1");
+            #[cfg(feature="qa-skeleton-trap-embedded-app")]{
+                let wall=IVec3::new(11,221,8);a.world.set_block_quiet(wall,crate::block::STONE);
+                a.player.pos=Vec3::new(8.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+                a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;a.survival.inventory.set_selected(0);
+                {let ar=&mut *a;assert!(ar.bow_draw.begin_with_offhand(&ar.survival.inventory,ar.survival.mode,ar.survival.offhand()));
+                    ar.bow_draw.advance(1.,&ar.survival.inventory,ar.survival.mode);}
+                let fired=a.release_player_bow().ok_or("second physical bow release")?;
+                assert!(fired.player_gear_arrow.is_some_and(|m|m.ammo.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL));
+                a.endgame.projectiles.push(fired);
+                for _ in 0..3{assert!(a.update_world_if_playing(0.05));if a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)){break}}
+                let embedded=*a.endgame.projectiles.iter().find(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)).ok_or("real wall embed absent")?;
+                assert_eq!(embedded.player_gear_ground.unwrap().shake,7);assert!(embedded.recoverable);
+                let before=a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL);
+                assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+                assert!(a.endgame.projectiles.iter().any(|p|*p==embedded),"PGE1 cold state altered");
+                a.player.pos=Vec3::new(10.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+                for _ in 0..10{assert!(a.update_world_if_playing(0.05));if !a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)){break}}
+                assert!(!a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)),"actual player pickup absent");
+                assert_eq!(a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL),before+1);
+                assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+                assert!(!a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)));
+                assert_eq!(a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL),before+1);
+                println!("SKELETON_TRAP_EMBEDDED_APP_OK actual_held_arrow=1 real_wall=1 cold_PGE1=1 actual_player_pickup=1 no_replay=1");
+            }
+
         }
         #[cfg(feature="qa-skeleton-trap-player-helmet")]{
             use crate::horse::skeleton_equipment::Gear;
@@ -484,5 +518,66 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
     let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
     assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-skeleton-trap-storm-app")] {drop(a);storm_open_proof(root)?;}
+    #[cfg(feature="qa-skeleton-trap-embedded-app")] arrow_room_proof(root)?;
     println!("SKELETON_TRAP_ARROW_APP_OK actual_clock=1 native_group=4 cold_STG1_STA1=1 equipped4=1 actual_native_volley=1 cold_flight_exact=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())
+}
+
+#[cfg(feature="qa-skeleton-trap-embedded-app")]
+fn prepare_arrow_room(root:&Path)->Result<(),String>{
+    use crate::horse::skeleton_equipment::{Gear,Kind,Levels,typed_gear_stack};
+    let mut w=World::new(SEED);w.generate_area(ChunkPos::new(0,0),3);
+    for x in 0..28{for z in 0..28{for y in 219..226{w.set_block_quiet(IVec3::new(x,y,z),if y==219{crate::block::GRASS}else{crate::block::AIR});}}}
+    for z in 5..12{for y in 220..225{w.set_block_quiet(IVec3::new(11,y,z),crate::block::STONE);}}
+    w.relight_area(ChunkPos::new(0,0));
+    let clock=crate::native_world_clock::Clock::from_parts(6000,0,0,false).map_err(|_|"relógio")?;
+    if !crate::native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio da parede inválido".into())}
+    #[cfg(feature="qa-slime-occupation-native")] {w.engine_occupation=crate::slime_population::EngineOccupation::new(clock);}
+    let reg=ItemRegistry::new();let mut raw=[0;11];raw[Kind::Power as usize]=2;let levels=Levels::from_bytes(Gear::Bow,raw).ok_or("níveis")?;
+    let bow=typed_gear_stack(ItemStack::new(&reg,crate::item::ITEM_BOW,1),Gear::Bow,levels,&reg).ok_or("arco")?;
+    let mut st=SurvivalState::new();st.mode=GameMode::Survival;
+    st.inventory.slots[0]=Some(save::skeleton_item_profile::core(bow));
+    st.inventory.slots[1]=Some(ItemStack::new(&reg,crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL,8));
+    st.inventory.slots[2]=Some(ItemStack::new(&reg,crate::tipped_arrow::item_for_key("slowness").ok_or("flecha lentidão")?,8));
+    st.inventory.slots[3]=Some(ItemStack::new(&reg,crate::item::ITEM_ARROW,8));
+    let pos=Vec3::new(8.5,220.,8.5);let player=PlayerSave::new(pos,-std::f32::consts::FRAC_PI_2,0.,pos,st);
+    let e=create_world_entry(&root.join("mundos"),ARROW_NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
+    let base=save::game_to_bytes(&w,Some(&player),&HashMap::new());
+    let rows=save::skeleton_item_profile::Rows::from([(save::skeleton_item_profile::Key::Inventory(0),bow)]);
+    let bytes=save::skeleton_item_profile::wrap(base,&rows,&reg).map_err(|e|e.to_string())?;
+    put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),ARROW_SIGN)?;
+    println!("ARROW_WALL_STAGE_OK actual_typed_bow=1 spectral_tipped_ordinary=3 real_wall=1");Ok(())
+}
+#[cfg(feature="qa-skeleton-trap-embedded-app")]
+fn arrow_room_proof(root:&Path)->Result<(),String>{
+    let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==ARROW_NAME).ok_or("parede ausente")?;
+    let open=||->Result<Box<App>,String>{let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("arrow-room-audio.cfg"))));
+        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)};
+    let mut a=open()?;assert!(a.skeleton_trap_active());assert!(a.horses.records().is_empty());assert!(a.mobs.is_empty());
+    let shoot=|a:&mut App|->Result<(),String>{
+        a.player.pos=Vec3::new(8.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;a.survival.inventory.set_selected(0);
+        a.use_right(true);assert!(a.bow_draw.is_drawing());a.bow_draw.advance(1.,&a.survival.inventory,a.survival.mode);
+        let shot=a.release_player_bow().ok_or("release native bow")?;a.endgame.projectiles.push(shot);Ok(())
+    };
+    let wall=IVec3::new(11,221,8);let spectral=crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL;
+    shoot(&mut a)?;for _ in 0..3{assert!(a.update_world_if_playing(0.05));if a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)){break}}
+    let ground=*a.endgame.projectiles.iter().find(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)).ok_or("wall embed")?;
+    assert_eq!(ground.player_gear_arrow.unwrap().ammo.item,spectral);assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert!(a.endgame.projectiles.contains(&ground));let before=a.survival.inventory.count_item(spectral);a.player.pos=Vec3::new(10.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+    for _ in 0..10{assert!(a.update_world_if_playing(0.05));if a.endgame.projectiles.is_empty(){break}}
+    assert!(a.endgame.projectiles.is_empty());assert_eq!(a.survival.inventory.count_item(spectral),before+1);
+    a.survival.inventory.set_selected(2);{let ar=&mut *a;assert!(ar.survival.swap_offhand(&ar.items));}
+    let tipped=a.survival.offhand().unwrap().item;assert_eq!(tipped,crate::tipped_arrow::item_for_key("slowness").unwrap());
+    shoot(&mut a)?;for _ in 0..3{assert!(a.update_world_if_playing(0.05));if a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some()){break}}
+    let found=|a:&App|a.endgame.projectiles.iter().find(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)).copied();
+    assert_eq!(found(&a).ok_or("tipped embed")?.player_gear_arrow.unwrap().ammo.item,tipped);
+    for _ in 0..599{assert!(a.update_world_if_playing(0.05));}
+    let pre=found(&a).ok_or("tipped 599")?;assert_eq!(pre.player_gear_ground.unwrap().potion_ticks,599);assert!(pre.arrow_effect.is_some());
+    assert!(a.update_world_if_playing(0.05));let post=found(&a).ok_or("tipped 600")?;assert!(post.arrow_effect.is_none());assert_eq!(post.player_gear_arrow.unwrap().ammo.item,crate::item::ITEM_ARROW);
+    let before=a.survival.inventory.count_item(crate::item::ITEM_ARROW);assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(found(&a).ok_or("cold plain")?.player_gear_arrow.unwrap().ammo.item,crate::item::ITEM_ARROW);
+    a.player.pos=Vec3::new(10.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+    for _ in 0..3{assert!(a.update_world_if_playing(0.05));if found(&a).is_none(){break}}
+    assert!(found(&a).is_none());assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_ARROW),before+1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let a=open()?;assert!(a.endgame.projectiles.is_empty());assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_ARROW),before+1);
+    println!("ARROW_WALL_APP_OK actual_user_route=1 spectral_cold_pickup=1 active600_tipped_to_plain=1 cold_plain_pickup=1 no_replay=1");Ok(())
 }

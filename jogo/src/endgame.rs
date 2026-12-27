@@ -849,6 +849,7 @@ pub enum ProjectileOrigin {
 pub struct Projectile {
     #[cfg(feature="qa-skeleton-trap-arrows")] pub(crate) trap_arrow:Option<crate::horse::skeleton_arrow::TrapArrow>,
     #[cfg(feature="qa-skeleton-trap-player-bow")] pub(crate) player_gear_arrow:Option<crate::horse::player_gear_arrow::PlayerGearArrow>,
+    #[cfg(feature="qa-skeleton-trap-embedded-arrow")] pub(crate) player_gear_ground:Option<crate::horse::embedded_arrow::EmbeddedArrow>,
     pub kind: ProjectileKind,
     pub origin: ProjectileOrigin,
     pub pos: Vec3,
@@ -876,7 +877,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { #[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { #[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,#[cfg(feature="qa-skeleton-trap-embedded-arrow")] player_gear_ground:None,kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}

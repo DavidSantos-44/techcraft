@@ -13523,7 +13523,13 @@ impl App {
                         ArrowEvent::HitShulkerBolt {index} => {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
                         }
-                        ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
+                        ArrowEvent::Flying => {
+                            #[cfg(feature="qa-skeleton-trap-embedded-arrow")]
+                            if crate::horse::embedded_arrow::try_pickup(&mut projectile,&self.world,self.player.aabb(),self.survival.mode,&mut self.survival.inventory,&self.items){
+                                continue
+                            }
+                            self.endgame.projectiles.push(projectile)
+                        },
                         ArrowEvent::HitItemFrame{frame}=>{
                             self.strike_item_frame(frame,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
                         }
@@ -14427,9 +14433,11 @@ impl App {
         let stage_ocelot_isolated=false;
         #[cfg(feature="qa-ocelot-breed-app")] let stage_ocelot_isolated=stage_ocelot_isolated||self.ocelot_breed_active();
         #[cfg(feature="qa-ocelot-natural-app")] let stage_ocelot_isolated=stage_ocelot_isolated||self.ocelot_natural_active();
+        let egg_stage_isolated=false;
+        #[cfg(feature="qa-spawn-egg-app")] let egg_stage_isolated=self.spawn_egg_active();
         let equine_stage_isolated=false;
         #[cfg(feature="qa-equine-cargo-app")] let equine_stage_isolated=self.horses.equine_stage_active();
-        if !stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
+        if !egg_stage_isolated&&!stage_ocelot_isolated&&!equine_stage_isolated&&!stage_creeper_room&&stonecutter_spawn_allowed&&snow_spawn&&(self.world.dimension != Dimension::Infernal || !self.survival.is_dead()) {
             let passives=self.eco.is_none();
             #[cfg(feature="qa-parrot-natural-app")] let passives=passives&&!self.parrot_natural_active();
             if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), passives) {
@@ -14442,7 +14450,7 @@ impl App {
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
         self.village_timer -= dt;
-        if self.village_timer <= 0.0 && !stage_ocelot_isolated && !equine_stage_isolated {
+        if self.village_timer <= 0.0 && !egg_stage_isolated && !stage_ocelot_isolated && !equine_stage_isolated {
             self.village_timer = 1.0;
             // Ovo de farejador racha e eclode perto do jogador.
             if self.world.dimension == Dimension::Overworld {

@@ -84,6 +84,7 @@ mod native_approach;
 #[cfg(feature="qa-skeleton-trap-damage")] pub(crate) mod skeleton_damage;
 #[cfg(feature="qa-skeleton-trap-arrows")] pub(crate) mod skeleton_arrow;
 #[cfg(feature="qa-skeleton-trap-player-bow")] pub(crate) mod player_gear_arrow;
+#[cfg(feature="qa-skeleton-trap-embedded-arrow")] pub(crate) mod embedded_arrow;
 #[cfg(feature="qa-skeleton-trap-weather")] pub(crate) mod skeleton_weather;
 
 
