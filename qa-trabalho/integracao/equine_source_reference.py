@@ -798,3 +798,22 @@ with zipfile.ZipFile(inner) as z:
         e=json.loads(z.read("data/minecraft/enchantment/"+n+".json"))["effects"]
         print("TRAP_PLAYER_GEAR_EFFECT_TYPES_FACT",n,json.dumps(sorted(e.keys())))
 print("TRAP_PLAYER_HELD_GEAR_SOURCE_OK no_media=1")
+
+# Recent player-death credit is a transient source living-entity timer.
+# Observe actual writes, decrement and loot boolean without emitting code.
+credit_alias=next(o for _,n,o in fields[living] if n=="lastHurtByPlayerTime")
+credit_obj_alias=next(o for _,n,o in fields[living] if n=="lastHurtByPlayer")
+for n,args,alias in methods[living]:
+    if n not in ("hurt","baseTick","tick","aiStep","dropAllDeathLoot","dropExperience","addAdditionalSaveData","readAdditionalSaveData","setLastHurtByPlayer","setLastHurtByMob"):continue
+    rs=exact(living,n,args,alias)
+    ops=[]
+    for i,(op,t) in enumerate(rs):
+        if op not in ("getfield","putfield"):continue
+        a=re.search(r"// Field (?:[\w/$]+\.)?(\w+):",t)
+        if not a or a.group(1) not in (credit_alias,credit_obj_alias):continue
+        ops.append({"field":"timer" if a.group(1)==credit_alias else "player","access":op,
+                    "preceding":[o for o,v in rs[max(0,i-5):i] if o.startswith("if") or o in ("bipush","iconst_0","iconst_1","isub","aconst_null")],
+                    "following":[o for o,v in rs[i+1:i+6] if o.startswith("if") or o in ("isub","iconst_0","iconst_1","aconst_null")]})
+    f=members(rs,living)
+    print("TRAP_RECENT_CREDIT_FACT",n,args,json.dumps({"ops":ops,"constants":f["constants"],"calls":[v for v in f["calls"] if any(s in v for s in ("Player","Wolf","Loot","Experience","DamageSource"))]},separators=(",",":")))
+print("TRAP_RECENT_CREDIT_SOURCE_OK no_media=1")
