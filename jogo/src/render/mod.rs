@@ -244,6 +244,8 @@ pub use jukebox_ui::local_discovery_probe;
 mod beacon_session_ui;
 mod snapshot_probe;
 mod terrain_probe;
+#[cfg(feature="qa-live-stream-telemetry")]
+mod live_stream_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -869,6 +871,8 @@ struct Gfx {
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
     shadow_resolution: u32,
+    #[cfg(feature="qa-live-stream-telemetry")]
+    live_stream_capture:live_stream_probe::CaptureState,
     depth_view: wgpu::TextureView,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     #[cfg(feature = "experimental-mesh-sections-app")]
@@ -1097,6 +1101,11 @@ impl Gfx {
         let mut surface_usage=wgpu::TextureUsages::RENDER_ATTACHMENT;
         #[cfg(feature="qa-end-panorama")]
         if scenic_capture{surface_usage|=wgpu::TextureUsages::COPY_SRC;}
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if live_stream_probe::enabled(){
+            if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC){return Err("live stream probe surface cannot read pixels".into());}
+            surface_usage|=wgpu::TextureUsages::COPY_SRC;
+        }
         let config = wgpu::SurfaceConfiguration {
             usage: surface_usage,
             format,
@@ -1937,6 +1946,8 @@ impl Gfx {
             cat_atlas,
             shadow_view,
             shadow_resolution,
+            #[cfg(feature="qa-live-stream-telemetry")]
+            live_stream_capture:Default::default(),
             depth_view,
             chunks: HashMap::new(),
             #[cfg(feature = "experimental-mesh-sections-app")]
@@ -2347,6 +2358,8 @@ impl Gfx {
                 bytemuck::bytes_of(viewmodel_uniforms),
             );
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_surface=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::ACQUIRE);
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -2358,6 +2371,8 @@ impl Gfx {
                 return stats;
             }
         };
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_surface);
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self
             .device
@@ -2626,12 +2641,24 @@ impl Gfx {
                 end_sky::capture_scene(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height)
             }else{None}
         };
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_capture=self.live_stream_capture.capture.then(||live_stream_probe::capture(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height));
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_submit=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::SUBMIT);
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_submit);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if let Some(c)=live_capture{self.live_stream_capture.pixels=c.finish(&self.device);}
         #[cfg(feature="qa-end-panorama")]
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_present=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::PRESENT);
         frame.present();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(live_present);
         self.frames_presented += 1;
         if self.frames_presented == 1 {
             crate::diag::info(
@@ -2741,6 +2768,8 @@ struct App {
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     terrain_probe: Option<Box<terrain_probe::Probe>>,
+    #[cfg(feature="qa-live-stream-telemetry")]
+    live_stream_probe:Option<Box<live_stream_probe::Probe>>,
     orbs: Vec<XpOrb>,
     stone_plates: crate::pressure_plate::StonePlates,
     stone_plate_acc: f32,
@@ -3197,6 +3226,8 @@ impl App {
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
             terrain_probe: terrain_probe::Mode::from_env().map(|mode| Box::new(terrain_probe::Probe::new(mode))),
+            #[cfg(feature="qa-live-stream-telemetry")]
+            live_stream_probe:None,
             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
@@ -3533,6 +3564,8 @@ impl App {
     }
 
     fn plan_streaming(&mut self) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::PLAN);
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
@@ -3617,6 +3650,8 @@ impl App {
     /// reserva de upload/snapshot. Custo real de cada inserção
     /// (relight indivisível) é medido e reportado ao orçamento.
     fn insert_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::INSERT);
         #[cfg(feature="qa-end-java-runtime")]
         if self.java_end_active(){return self.java_insert_ready(budget);}
         let mut inserted = 0;
@@ -3690,6 +3725,8 @@ impl App {
     /// 3. envia trabalhos novos às threads até o teto em voo do preset,
     ///    copiando o snapshot (com borda) na thread principal.
     fn collect_mesh_results(&mut self) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::COLLECT);
         while let Some(result) = self.meshing.try_recv() {
             let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
             if result.epoch == self.stream_epoch
@@ -3714,6 +3751,8 @@ impl App {
         #[cfg(feature = "experimental-mesh-sections-app")]
         mut partial_upload:impl FnMut(&mut Self,crate::jobs::PartialResult)->crate::mesh_publication_probe::Outcome,
     )->usize {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::UPLOAD);
         let mut uploaded = 0;
         let mut upload_budget = self.config.settings().upload_budget;
         while upload_budget > 0 && budget.allow(StreamQueue::Upload) {
@@ -3791,6 +3830,8 @@ impl App {
         #[cfg(feature = "experimental-mesh-sections-app")]
         mut gpu_ticket:impl FnMut(&Self,ChunkPos)->Option<crate::mesh_publication_probe::Ticket>,
     )->usize {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::SNAPSHOT);
         let mut submitted = 0;
         let in_flight_cap = self.config.settings().mesh_in_flight;
         // Snapshot é copiado na thread principal (~1 ms cada): orçamento
@@ -13979,6 +14020,8 @@ impl App {
     // Shared native App stage, also exercised headlessly by the isolated
     // test; same frame budget, notifications and queue order as update().
     fn process_fluid_relight_frame(&mut self) -> Vec<ChunkPos> {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::FLUID);
         #[cfg(feature="qa-light-hybrid-runtime")]
         let h_timing=self.light_hybrid_probe.as_ref().filter(|p|p.timing_active())
             .map(|_|(Instant::now(),self.fluids.light_backlog()));
@@ -18232,6 +18275,13 @@ impl ApplicationHandler for App {
         }
         let qa = terrain_probe::Mode::from_env();
         let mut qa_entry = None;
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if live_stream_probe::enabled(){
+            self.refresh_worlds();
+            if qa.is_some()||!self.worlds.is_empty(){self.startup_error=Some("live telemetry needs empty isolated root".into());event_loop.exit();return;}
+            self.settings=Settings::default();self.settings.preset=GraphicsPreset::Bonito;self.settings.radius=6;self.settings.fullscreen=false;
+            self.apply_settings(false);self.live_stream_probe=Some(Box::new(live_stream_probe::Probe::new()));
+        }
         if qa.is_some() {
             self.refresh_worlds();
             let entry = self.worlds.iter().find(|w| w.name == terrain_probe::WORLD
@@ -18362,6 +18412,11 @@ impl ApplicationHandler for App {
                 if let Some(gfx)=&self.gfx {gfx.window.set_title("Malha A/B: preparando e aquecendo");}
             }
             self.start_loading("Preparando a mesma cena de terreno", shell_ui::PendingAction::Open(entry));
+        }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if self.live_stream_probe.is_some(){
+            self.start_loading("Live ordinary telemetry",shell_ui::PendingAction::Create{
+                name:live_stream_probe::WORLD.into(),seed:live_stream_probe::SEED,mode:GameMode::Creative});
         }
         if let Some(gfx) = &self.gfx {
             gfx.window.request_redraw();
@@ -18757,6 +18812,11 @@ impl ApplicationHandler for App {
                 let dt = (now - self.last_frame).as_secs_f32();
                 self.last_frame = now;
                 self.fps_meter.update(dt);
+                #[cfg(feature="qa-live-stream-telemetry")]
+                if let Some(mut probe)=self.live_stream_probe.take(){
+                    probe.before_frame(self,now,dt);
+                    self.live_stream_probe=Some(probe);
+                }
                 if self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open {
                     if let Some(probe) = &mut self.snapshot_probe {
                         probe.frame(dt * 1000.0,self.snapshot_legacy);
@@ -19794,7 +19854,13 @@ impl ApplicationHandler for App {
                         + t_scene_end.duration_since(t_scene_after)
                     ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
+                    #[cfg(feature="qa-live-stream-telemetry")]
+                    let live_parity=self.live_stream_probe.as_ref().is_some_and(|p|p.capture_this_frame);
+                    #[cfg(feature="qa-live-stream-telemetry")]
+                    let live_stamp=live_parity.then(||live_stream_probe::state_stamp(self));
                     if let Some(gfx) = &mut self.gfx {
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        {gfx.live_stream_capture.capture=live_parity;}
                         self.last_draw = gfx.draw(
                             &uniforms,
                             shadow_enabled,
@@ -19822,7 +19888,49 @@ impl ApplicationHandler for App {
                             #[cfg(feature="qa-end-panorama")]
                             if self.screen==ShellScreen::Playing&&self.world.dimension==Dimension::Final{&self.scenic_targets}else{&[]},
                         );
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        if live_parity{
+                            let pixels=std::mem::take(&mut gfx.live_stream_capture.pixels);
+                            let was=crate::live_stream_telemetry::enabled();
+                            crate::live_stream_telemetry::set_enabled(!was);
+                            let repeated=gfx.draw(
+                            &uniforms,
+                            shadow_enabled,
+                            shadow_redraw,
+                            visible.as_ref().map(|rc| &**rc),
+                            sky,
+                            eye,
+                            &hud,
+                            split_hotbar.then_some((aspect, self.survival.inventory.selected)),
+                            self.screen==ShellScreen::Playing && self.ui_open,
+                            &entities,
+                            &self.prisma.borrow(),
+                            &self.linen.borrow(),
+                            &self.ocaso.borrow(),
+                            #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
+                            #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
+                            #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
+                            #[cfg(feature="visual-enderman-astra")]
+                            &self.umbra.borrow(),
+                            sky_uniforms.as_ref(),
+                            &viewmodel_verts,
+                            &viewmodel_uniforms,
+                            #[cfg(feature="qa-end-panorama")]
+                            if self.screen==ShellScreen::Playing&&self.world.dimension==Dimension::Final{&self.scenic_targets}else{&[]},
+                        );
+                            assert_eq!(live_stream_probe::stat_key(self.last_draw),live_stream_probe::stat_key(repeated));
+                            assert_eq!(pixels,gfx.live_stream_capture.pixels);
+                            crate::live_stream_telemetry::set_enabled(was);
+                            gfx.live_stream_capture.capture=false;
+                        }
                         gfx.window.request_redraw();
+                    }
+                    #[cfg(feature="qa-live-stream-telemetry")]
+                    if let Some(stamp)=live_stamp{
+                        assert_eq!(stamp,live_stream_probe::state_stamp(self));
+                        crate::diag::info("LIVE_STREAM_PARITY rgba=1 world_blocks_light=1 gpu_geometry_ids=1 exact_counts=1");
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
                     #[cfg(feature="qa-hud-scratch")]
@@ -19847,6 +19955,15 @@ impl ApplicationHandler for App {
                         draw_ms: cpu_draw_ms,
                     };
                     self.cpu_stages.record(cpu_sample);
+                    #[cfg(feature="qa-live-stream-telemetry")]
+                    if let Some(mut probe)=self.live_stream_probe.take(){
+                        let result=probe.after_frame(self,cpu_sample);
+                        self.live_stream_probe=Some(probe);
+                        if let Some(result)=result{
+                            if let Err(e)=result{self.startup_error=Some(e);}
+                            event_loop.exit();return;
+                        }
+                    }
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
                             let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height),gfx.config.present_mode);

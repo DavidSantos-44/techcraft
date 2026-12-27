@@ -1272,6 +1272,8 @@ impl World {
     /// only shared block-light boundaries; don't re-run sky or all nearby
     /// meshes. A zero-light pair is a constant-time rejection per cell.
     fn reconcile_arrival_block_light(&mut self,positions:&[ChunkPos]){
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_arrival=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::ARRIVAL);
         use std::collections::BTreeSet;
         let mut pairs=BTreeSet::new();
         for &p in positions {if !self.chunks.contains_key(&p){continue;}
@@ -1612,6 +1614,8 @@ impl World {
     /// Fase 2: recalcula de novo já semeando dos vizinhos atualizados,
     /// para a luz legítima atravessar a borda dentro do conjunto.
     pub fn relight_positions(&mut self, positions: &[ChunkPos]) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_light=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::LIGHT);
         let mut set: Vec<ChunkPos> = Vec::new();
         for &pos in positions {
             if self.chunks.contains_key(&pos) && !set.contains(&pos) {

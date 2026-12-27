@@ -68,7 +68,11 @@ impl GenerationPool {
                         };
                         match job {
                             Ok((dimension, seed, pos)) => {
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                let live_start=crate::live_stream_telemetry::worker_start();
                                 let chunk = EndCityWorkerPlan::generate_for(city_plan.as_deref(), dimension, seed, pos);
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                crate::live_stream_telemetry::worker_finish(false,live_start);
                                 if res_tx.send((dimension, seed, chunk)).is_err() {
                                     break; // jogo fechando
                                 }
@@ -222,6 +226,8 @@ impl MeshPool {
                         };
                         match job {
                             Ok(MeshRequest::Full(job)) => {
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                let live_start=crate::live_stream_telemetry::worker_start();
                                 #[cfg(feature = "qa-mesh-sections")]
                                 let began=std::time::Instant::now();
                                 #[cfg(all(test,not(feature="qa-mesh-ordered-bitset")))]
@@ -252,6 +258,8 @@ impl MeshPool {
                                     #[cfg(feature = "qa-mesh-sections")]
                                     worker_elapsed: began.elapsed(),
                                 };
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                crate::live_stream_telemetry::worker_finish(true,live_start);
                                 if res_tx.send(result).is_err() {
                                     break;
                                 }
