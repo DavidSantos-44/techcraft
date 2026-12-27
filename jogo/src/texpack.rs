@@ -1931,6 +1931,9 @@ pub const TILE_SPECS: &[TileSpec] = &[
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     #[cfg(feature="qa-end-chorus-runtime")]
     (tex::TILE_CHORUS_MATURE,"block/chorus_flower_dead"),
+
+    #[cfg(feature="qa-composter-common-mesh")]
+    (tex::TILE_COMPOSTER_READY,"block/composter_ready"),
     #[cfg(feature="qa-local-log-ends")]
     (tex::TILE_JUNGLE_LOG_TOP,"block/jungle_log_top"),
     #[cfg(feature="qa-local-log-ends")]
@@ -5685,7 +5688,7 @@ fn allay_axolotl_goat_local_sheets_items_and_fallback() {
     assert_eq!(tex::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_PALE_STRIPPED_SIDE, (1172+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(tex::TILE_JARDIM_PALIDO_LAST, (1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(tex::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
 
     let root = std::env::temp_dir()
         .join(format!("techcraft-restantes2-art-{}", std::process::id()));
@@ -5789,7 +5792,7 @@ fn local_log_end_grain_scope_and_prefix() {
     let n=(tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
     let prefix=(tex::TILE_CONDUTOR_LAST as usize+1)*n;
     let before=tex::generate_atlas();
-    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize)*n; // +2 porta de ferro
+    let base_end=prefix+(tex::SPECIES_LOG_END_LAYERS as usize+2+tex::END_CHORUS_EXTRA as usize+tex::COMMON_COMPOSTER_EXTRA as usize)*n; // +2 porta de ferro
     assert_eq!(base_end,tex::ATLAS_LAYERS as usize*n);
     assert_eq!(before.len(),tex::atlas_layers() as usize*n);
     assert_eq!(before.len()-base_end,tex::qa_atlas_extra() as usize*n);

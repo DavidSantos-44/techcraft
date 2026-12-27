@@ -1,0 +1,38 @@
+name: Native vertical hopper furnace sided slots and App smelting
+on:
+  push:
+    branches: ['dot/qa-common-hopper-furnace']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  furnace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: common-hopper-furnace
+      - name: Native endpoints, furnace App, old chain and composter regression
+        run: |
+          cargo test --locked --features main-consolidada,qa-common-hopper-furnace --lib common_hopper -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-furnace --lib furnace -- --test-threads=1
+          cargo test --locked --features main-consolidada,qa-common-hopper-chain --lib common_hopper -- --nocapture --test-threads=1
+          cargo test --locked --features main-consolidada --lib furnace -- --test-threads=1

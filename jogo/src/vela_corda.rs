@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn vela_corda_registros_e_tiles() {
         let blocks = crate::block::BlockRegistry::new();
-        assert_eq!(blocks.len(), if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // ate 3600 (cerco; fauna 3500; vela/corda até 2220)
+        assert_eq!(blocks.len(), if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // ate 3600 (cerco; fauna 3500; vela/corda até 2220)
         for count in 1..=4u8 {
             for lit in [false, true] {
                 let def = blocks.get(candle_block(count, lit));
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(crate::texture::TILE_FLOWER_FIRST, (1160+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_CAKE_CANDLE, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
         assert_eq!(crate::texture::TILE_VELA_CORDA_LAST, (1171+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
+        assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258) // +16 jardim pálido (1172..=1187) +5 fortalezas (1188..=1192) +11 tartaruga (1193..=1203)
     }
 
     #[test]

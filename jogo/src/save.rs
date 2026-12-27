@@ -376,6 +376,8 @@ mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
 fn supported_disk_version(version:u32)->bool{
+    #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
+    #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
@@ -1265,6 +1267,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     // Aldeia zumbi QA (ALZ1) por fora de tudo (porte PR #159):
     // a leitura desembrulha primeiro e recorre na cadeia G35.
     #[cfg(feature="qa-aldeia")] let out=aldeia::gravar(out,world,extras,others);
+    #[cfg(feature="qa-composter-common-native")] let out=composter_common_profile::wrap(out,world,others);
+    #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     brasa::wrap(out,world,extras,others)
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3714,7 +3718,21 @@ fn read_villager_inventory_envelope(data:&[u8],allow_breed_food:bool)->Result<Sa
     apply_villager_inventory(&mut loaded,payload,allow_breed_food)?;
     loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;Ok(loaded)
 }
+#[cfg(feature="qa-composter-common-native")]
+mod composter_common_profile;
+#[cfg(feature="qa-common-hopper-native")]
+mod common_hopper_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if !common_hopper_profile::decoding_inner()&&!common_hopper_profile::oriented_claims_valid(&game){return Err(SaveError::CorruptChunk);}
+    Ok(game)
+}
+fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-common-hopper-native")]
+    if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
+    #[cfg(feature="qa-composter-common-native")]
+    if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
@@ -5451,6 +5469,13 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
                 #[cfg(feature="qa-end-chorus-runtime")]
                 let allowed=crate::end_chorus_java_qa::state_id::private_read()&&world.dimension==Dimension::Final;
                 #[cfg(not(feature="qa-end-chorus-runtime"))]
+                let allowed=false;
+                if !allowed{return Err(SaveError::CorruptChunk);}
+            }
+            if (4190..=4193).contains(&id.0){
+                #[cfg(feature="qa-common-hopper-oriented-block")]
+                let allowed=common_hopper_profile::decoding_inner();
+                #[cfg(not(feature="qa-common-hopper-oriented-block"))]
                 let allowed=false;
                 if !allowed{return Err(SaveError::CorruptChunk);}
             }
@@ -7282,7 +7307,7 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_JARDIM_PALIDO_LAST,(1187+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_CHAINMAIL_HELMET,(1188+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_FORTALEZAS_LAST,(1192+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_BETULA_LAST as u32+1+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // + faixa Cidade Ancestral QA +6 raposa +3 urso +13 panda/bambu +12 fauna infernal +3 cerco
     assert_eq!(crate::texture::TILE_RESTANTES_LAST,(1023+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_PALE_OAK_LOG_SIDE,crate::texture::TILE_RESTANTES_LAST+1);
     assert_eq!(crate::texture::TILE_NEW_MOBS_LAST,(1043+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
@@ -7290,9 +7315,9 @@ fn cumulative_forty_save_footers_fixture(){
     assert_eq!(crate::texture::TILE_ARQUEOLOGIA_LAST,(1089+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_ALLAY_BODY,(1090+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
     assert_eq!(crate::texture::TILE_RESTANTES2_LAST,(1098+crate::texture::ATLAS_PROFILE_OFFSET) as u16);
-    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
+    assert_eq!(crate::texture::atlas_layers(), (1300+crate::texture::ATLAS_PROFILE_OFFSET) as u32+crate::texture::SPECIES_LOG_END_LAYERS as u32+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +8 faixa Cidade Ancestral QA (1251..=1258)
     assert_eq!(crate::texture::TILE_PRISMARINE,crate::texture::TILE_BASTION_LAST+1);
-    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
+    assert_eq!(crate::texture::atlas_layers(),crate::texture::TILE_LINGERING_PARTICLE_FIRST as u32+8+2+92+40+11+10+12+6+15+20+46+9+45+28+16+5+11+4+38+5+8+6+3+13+12+3+2+2+u32::from(crate::texture::SPECIES_LOG_END_LAYERS)+crate::texture::qa_atlas_extra()+crate::texture::END_CHORUS_EXTRA+crate::texture::COMMON_COMPOSTER_EXTRA); // +3 cerco +3 urso +6 raposa + menores + mansao + restantes + mobs novos + arqueologia + mobs restantes + ferraria + vela/corda + jardim palido + fortalezas
     // O envelope QA de avanços é identificado pelo tipo e pode
     // envolver uma versão nativa maior, sem quebrar nenhum rodapé.
     let a=crate::advancement::Advancement::from_local("story/qa_deco_animals",
@@ -8935,5 +8960,99 @@ fn end_normal_feature_off_archive_refused(){
     if let Some(path)=std::env::var_os("TECHCRAFT_EJN1_WITNESS"){
         let bytes=std::fs::read(path).unwrap();assert_eq!(&bytes[..4],b"EJN1");assert!(game_from_bytes(&bytes).is_err());
         println!("END_NORMAL_FEATURE_OFF_REFUSED=1");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-composter-common-native")))]
+#[test]
+fn composter_common_old_reader_refuses(){
+    let mut b=world_to_bytes(&World::new(73));
+    b[4..8].copy_from_slice(b"CMP1");
+    let n=b.len();let crc=crc32(&b[..n-4]);b[n-4..].copy_from_slice(&crc.to_le_bytes());
+    assert!(game_from_bytes(&b).is_err());
+    if let Some(path)=std::env::var_os("TECHCRAFT_COMMON_COMPOSTER_OUT"){
+        let real=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&real),Some(u32::from_le_bytes(*b"CMP1")));
+        assert!(game_from_bytes(&real).is_err());
+        println!("COMPOSTER_COMMON_OLD_READER_REFUSED real_archive=1 fallback_untouched=1");
+    }
+}
+
+#[cfg(all(test,not(feature="qa-common-hopper-native")))]
+#[test]
+fn common_hopper_old_reader_refuses(){
+    let Some(path)=std::env::var_os("TECHCRAFT_COMMON_HOPPER_OUT")else{
+        println!("COMMON_HOPPER_OLD_READER_NO_WITNESS");return;
+    };
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HPC1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("COMMON_HOPPER_OLD_READER_REFUSES_HPC1 actual_native_witness=1");
+}
+
+#[test]
+fn common_hopper_side_raw_dvxl_rejected_without_native_envelope(){
+    let mut w=World::new(73);let p=IVec3::new(5,150,8);
+    for raw in 4190..=4193{
+        w.set_block_quiet(p,BlockId(raw));
+        assert!(world_from_bytes(&world_to_bytes(&w)).is_err());
+    }
+    println!("COMMON_HOPPER_RAW_SIDE_REFUSED all=4");
+}
+
+#[cfg(all(test,feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g51_brasa_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"HPC1");
+    let n=u64::from_le_bytes(bytes[ftr..ftr+8].try_into().unwrap()) as usize;
+    let hpc=&bytes[..n];assert_eq!(&hpc[hpc.len()-8..hpc.len()-4],b"HPCF");
+    assert_eq!(&hpc[hpc.len()-12..hpc.len()-8],b"CMP1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,brasa::VERSION);
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G51_BRASA_MIXED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G51_BRASA_HPC1_CMP1_MIXED_OK versions=3 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
+
+#[cfg(all(test,not(feature="qa-common-hopper-native"),feature="visual-creeper-astra"))]
+#[test]
+fn approved_g51_brasa_native_inner_old_reader_refuses(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_G51_BRASA_MIXED_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+        assert!(game_from_bytes(&bytes).is_err());
+        println!("G51_BRASA_MIXED_OLD_READER_REFUSED");
     }
 }

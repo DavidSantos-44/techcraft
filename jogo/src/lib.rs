@@ -252,7 +252,7 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemId,ItemRegistry,ItemStack,ITEM_PURPUR_BLOCK},
         world::World,math::{IVec3,Vec3},save::{self,PlayerSave},survival::SurvivalState};
     let blocks=BlockRegistry::new();let items=ItemRegistry::new();
-    assert_eq!(blocks.len(),if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
+    assert_eq!(blocks.len(),if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{3634}); // +porta de ferro 3630..=3633
     for raw in 3700..=3703{assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     assert!(items.get(ItemId(3700)).is_none());assert!(items.ids().all(|id|id.0<3700));
     assert!(!crate::vanilla_model::needed_blockstates().contains(&"stonecutter"));
@@ -322,7 +322,11 @@ fn chiseled_bookshelf_normal_raw_refused(){
     use crate::{block::{BlockId,BlockRegistry,AIR,STONE},item::{ItemRegistry,ItemId,ItemStack},world::World,
         math::{IVec3,Vec3},survival::SurvivalState,save};
     let reg=ItemRegistry::new();let blocks=BlockRegistry::new();
-    assert!(reg.ids().all(|id|id.0!=3800));assert!(blocks.len()<3800);
+    assert!(reg.ids().all(|id|id.0!=3800));
+    #[cfg(not(feature="qa-common-hopper-oriented-block"))]
+    assert!(blocks.len()<3800);
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    assert_eq!(blocks.len(),4194); // four new states above the unused shelf range
     for raw in 3800..=4055 {assert_eq!(blocks.get(BlockId(raw)),blocks.get(AIR));}
     let mut w=World::new(380021);let p=IVec3::new(2,150,2);
     for raw in [3800,3863,3864,4055]{
@@ -339,6 +343,10 @@ fn chiseled_bookshelf_normal_raw_refused(){
 
 #[cfg(feature="qa-composter-core")]
 pub mod composter;
+#[cfg(feature="qa-composter-common-native")]
+pub mod composter_common;
+#[cfg(feature="qa-common-hopper-native")]
+pub mod common_hopper;
 
 #[cfg(feature="qa-composter-local-catalog")]
 pub mod composter_local_catalog;
@@ -346,7 +354,7 @@ pub mod composter_local_catalog;
 #[cfg(feature="qa-composter-rack")]
 pub mod composter_rack;
 
-#[cfg(feature="qa-composter-shape")]
+#[cfg(any(feature="qa-composter-shape",feature="qa-composter-common-shape"))]
 pub mod composter_shape;
 
 #[cfg(feature="qa-composter-clock")]

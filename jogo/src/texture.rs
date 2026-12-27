@@ -998,8 +998,11 @@ pub const TILE_PORTA_FERRO_TOPO:u16=TILE_PORTA_FERRO+1;
 pub const END_CHORUS_EXTRA:u32=if cfg!(feature="qa-end-chorus-runtime"){1}else{0};
 #[cfg(feature="qa-end-chorus-runtime")]
 pub const TILE_CHORUS_MATURE:u16=TILE_PORTA_FERRO_TOPO+1;
-pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA;
-const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA);
+pub const COMMON_COMPOSTER_EXTRA:u32=if cfg!(feature="qa-composter-common-mesh"){1}else{0};
+#[cfg(feature="qa-composter-common-mesh")]
+pub const TILE_COMPOSTER_READY:u16=TILE_PORTA_FERRO_TOPO+1+END_CHORUS_EXTRA as u16;
+pub const ATLAS_LAYERS:u32=atlas_anchor(1300) as u32+SPECIES_LOG_END_LAYERS as u32+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA;
+const _:()=assert!(ATLAS_LAYERS==TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA+COMMON_COMPOSTER_EXTRA);
 /// Camadas extras QA no fim do atlas: masmorra +4..=+7 e
 /// tridente +8 (reserva fixa, tile nao muda conforme as outras).
 pub fn qa_atlas_extra()->u32{
@@ -7491,6 +7494,15 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&if edge{[56+k,37+k,70+k,255]}else{[92+k,67+k,104+k,255]});
         }}
     }
+    #[cfg(feature="qa-composter-common-mesh")]
+    {
+        let n=(TILE_SIZE*TILE_SIZE*4)as usize;
+        assert_eq!(out.len(),usize::from(TILE_COMPOSTER_READY)*n);
+        for y in 0..TILE_SIZE{for x in 0..TILE_SIZE{
+            let k=((x/4).wrapping_mul(67)^(y/4).wrapping_mul(79))as u8%31;
+            out.extend_from_slice(&[129+k,105+k,72+k,255]);
+        }}
+    }
     #[cfg(feature="qa-masmorra")]
     {
         out.resize(((ATLAS_LAYERS+4)*TILE_SIZE*TILE_SIZE*4) as usize,0);
@@ -7779,6 +7791,12 @@ mod mip_chain_tests {
 fn approved_end_legacy_atlas_content_witness(){
     let bytes=generate_atlas();
     let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-composter-common-mesh")]
+    let bytes={
+        let off=TILE_COMPOSTER_READY as usize*stride;
+        let mut prior=Vec::with_capacity(bytes.len()-stride);
+        prior.extend_from_slice(&bytes[..off]);prior.extend_from_slice(&bytes[off+stride..]);prior
+    };
     #[cfg(feature="qa-end-chorus-runtime")]
     let old={
         let off=TILE_CHORUS_MATURE as usize*stride;assert!(off+stride<=bytes.len());
@@ -7787,6 +7805,24 @@ fn approved_end_legacy_atlas_content_witness(){
     };
     #[cfg(not(feature="qa-end-chorus-runtime"))]
     let old=bytes;
-    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA)as usize*stride);
+    assert_eq!(old.len(),(atlas_layers()-END_CHORUS_EXTRA-COMMON_COMPOSTER_EXTRA)as usize*stride);
     println!("APPROVED_END_LEGACY_ATLAS_WITNESS layers={} sha={}",old.len()/stride,crate::updater::sha256_hex(&old));
+}
+
+#[cfg(test)]
+#[test]
+fn general51_original_main_atlas_exact_witness(){
+    let bytes=generate_atlas();let stride=(TILE_SIZE*TILE_SIZE*4)as usize;
+    #[cfg(feature="qa-composter-common-mesh")]
+    let bytes={
+        let offset=TILE_COMPOSTER_READY as usize*stride;
+        assert_eq!(TILE_COMPOSTER_READY as u32,TILE_PORTA_FERRO_TOPO as u32+1+END_CHORUS_EXTRA);
+        assert!(bytes.len()>=offset+stride);
+        #[cfg(feature="qa-end-chorus-runtime")]
+        assert_eq!(TILE_CHORUS_MATURE+1,TILE_COMPOSTER_READY);
+        let mut old=Vec::with_capacity(bytes.len()-stride);
+        old.extend_from_slice(&bytes[..offset]);old.extend_from_slice(&bytes[offset+stride..]);old
+    };
+    assert_eq!(bytes.len(),(atlas_layers()-COMMON_COMPOSTER_EXTRA)as usize*stride);
+    println!("GENERAL51_ORIGINAL_MAIN_ATLAS layers={} sha={}",bytes.len()/stride,crate::updater::sha256_hex(&bytes));
 }

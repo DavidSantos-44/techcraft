@@ -127,8 +127,10 @@ impl RailShapes {
 pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
-    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh"))]
     composter_levels:Option<Vec<Vec<BakedQuad>>>,
+    #[cfg(feature="qa-composter-common-mesh")]
+    common_composter_levels:Option<Vec<Vec<BakedQuad>>>,
     barrel_open: [Option<Vec<BakedQuad>>;6],
     // Geometria sem vizinhos dos itens, independente do blockstate.
     connector_drops: [Vec<BakedQuad>; 2],
@@ -156,16 +158,20 @@ pub struct ModelBake {
 }
 
 impl ModelBake {
-    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh"))]
     pub(crate) fn install_composter_catalog(&mut self,catalog:&crate::composter_local_catalog::Catalog)->bool{
         if self.composter_levels.is_some(){return false;}
         let rows:Option<Vec<_>>=(0..=8).map(|i|catalog.quads(i).filter(|q|!q.is_empty()).map(<[_]>::to_vec)).collect();
         let Some(rows)=rows else{return false;};
         self.composter_levels=Some(rows);true
     }
-    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime"))]
+    #[cfg(any(all(test,feature="qa-composter-mesh"),feature="qa-composter-runtime",feature="qa-composter-common-mesh"))]
     pub(crate) fn composter_level(&self,level:u8)->Option<&[BakedQuad]>{
-        self.composter_levels.as_ref()?.get(level as usize).map(Vec::as_slice)
+        if let Some(q)=self.composter_levels.as_ref().and_then(|v|v.get(level as usize)){return Some(q);}
+        #[cfg(feature="qa-composter-common-mesh")]
+        {self.common_composter_levels.as_ref()?.get(level as usize).map(Vec::as_slice)}
+        #[cfg(not(feature="qa-composter-common-mesh"))]
+        {None}
     }
     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
     pub(crate) fn install_shelf_catalog(&mut self,catalog:&crate::chiseled_bookshelf_catalog_qa::Catalog)->bool{
@@ -456,6 +462,11 @@ pub fn block_mappings() -> Vec<BlockMapping> {
         vec![("has_bottle_0", "false"), ("has_bottle_1", "false"), ("has_bottle_2", "false")],
     );
     push(HOPPER, "hopper", vec![("facing", "down"), ("enabled", "true")]);
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    for (i,name) in ["north","south","east","west"].into_iter().enumerate(){
+        push(BlockId(4190+i as u16),"hopper",vec![("facing",name),("enabled","true")]);
+    }
+
     push(CAULDRON, "cauldron", vec![]);
     push(CAULDRON_WATER, "water_cauldron", vec![("level", "3")]);
     push(CAULDRON_WATER_1, "water_cauldron", vec![("level", "1")]);
@@ -1456,6 +1467,22 @@ pub fn bake_models(
             }
         }
     }
+    #[cfg(feature="qa-composter-common-mesh")]
+    if let Some(state)=blockstates.get("composter"){
+        let rows:Option<Vec<_>>=(0..=8).map(|i|{
+            let level=i.to_string();
+            let q=inventory_block_geometry(state,&[("level",level.as_str())],models,|raw|{
+                let path=raw.strip_prefix("minecraft:").unwrap_or(raw);
+                tile_for_texture_path(path)
+            })?;
+            if q.iter().any(|r|r.tinted||r.corners.iter().flatten().chain(r.uv.iter().flatten()).any(|n|!n.is_finite()||!(-0.001..=1.001).contains(n))){return None;}
+            Some(q)
+        }).collect();
+        if let Some(rows)=rows.filter(|r|r[8].iter().any(|q|q.tile==crate::texture::TILE_COMPOSTER_READY)
+            &&(0..9).all(|i|(0..i).all(|j|r[i]!=r[j]))){
+            bake.common_composter_levels=Some(rows);
+        }else{bake.fallback_reasons.push("composteira: nove modelos locais incompletos; fallback por nível".into());}
+    }
     // OPEN é uma variante visual, não um novo BlockId serializável.
     // Só aceitamos se o estado fechado também converteu; mantém os
     // critérios de culling/skip do cubo e fallback fechado.
@@ -1716,4 +1743,29 @@ mod glow_model_tests{
         assert!(b.iter().any(|q|q.tile==crate::texture::TILE_GLOW_FRAME_BACK));
         println!("GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1");
     }
+}
+
+#[cfg(all(test,feature="qa-composter-common-mesh"))]
+#[test]
+fn common_composter_local_models_bake_all_or_fallback_without_new_ids(){
+    use crate::texture::*;
+    let fixture=crate::composter_local_catalog::tests::fixture();
+    let mut models=HashMap::new();let mut states=HashMap::new();
+    for (k,v) in fixture{
+        if let Some(name)=k.strip_prefix("assets/minecraft/models/").and_then(|s|s.strip_suffix(".json")){
+            let mapped=String::from_utf8(v).unwrap().replace("qa_side","composter_side").replace("qa_fill","composter_compost").replace("qa_ready","composter_ready");
+            models.insert(name.to_string(),crate::vanilla_data::parse_json(mapped.as_bytes()).unwrap());
+        }else if k=="assets/minecraft/blockstates/composter.json"{states.insert("composter".into(),crate::vanilla_data::parse_json(&v).unwrap());}
+    }
+    let baked=bake_models(&states,&models,200);
+    assert_eq!(baked.composter_level(0).unwrap().len(),5);
+    for level in 1..=8{
+        let q=baked.composter_level(level).unwrap();assert_eq!(q.len(),6);
+        assert_eq!(q.last().unwrap().tile,if level==8{TILE_COMPOSTER_READY}else{TILE_COMPOSTER_COMPOST});
+    }
+    assert_eq!(crate::texpack::tile_for_texture_path("block/composter_ready"),Some(TILE_COMPOSTER_READY));
+    models.remove("block/qa_level_8");let missing=bake_models(&states,&models,200);
+    assert!((0..=8).all(|l|missing.composter_level(l).is_none()));
+    let atlas=crate::texture::generate_atlas();assert_eq!(atlas.len(),(crate::texture::atlas_layers()*TILE_SIZE*TILE_SIZE*4)as usize);
+    println!("COMPOSTER_COMMON_MAPPED_MODEL_OK levels=9 distinct_ready=1 missing_level_fallback=1 append_only=1 startup_optional=1");
 }
