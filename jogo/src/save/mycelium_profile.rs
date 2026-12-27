@@ -176,7 +176,7 @@ fn mycelium_parrot_only_owns_exact_pra1_and_refuses_foreign(){
     let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
     let mut stripped=raw[..f-n].to_vec();stripped[4..8].copy_from_slice(&raw[f+4..f+8]);stripped.extend(crc32(&stripped).to_le_bytes());assert!(game_from_bytes(&stripped).is_err());
     pl.survival.use_counter=2;assert!(game_to_bytes(&w,Some(&pl),&HashMap::new()).is_empty());pl.survival.use_counter=3;
-    for id in [2,91701,0x0000_6800_0000_0001] {
+    for id in [3,91701,0x0000_6800_0000_0001] {
         let bird=Mob::new_selected_parrot(pos,id,|_|Some(4)).unwrap();assert!(w.set_parrot_records(&crate::parrot_archive::snapshot(&[bird])));
         assert!(game_to_bytes(&w,Some(&pl),&HashMap::new()).is_empty());
     }
