@@ -66,6 +66,22 @@ pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3
 /// to the skeletons/zombies tags. Those two live in separate App systems.
 /// Keep the existing QA scan radius and cadence; no new numeric claims.
 pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
+    update_threats_inner(mobs,world,player_pos,player_threat,dt,extra,|_|false);
+}
+// G62 binary leash eligibility only; ordinary App supplies the exact
+// world and active body qualifier. No changes to threat radius, cadence
+// or undead list.
+#[cfg(feature="qa-armadillo-ordinary-leash")]
+pub(crate) fn update_threats_with_ordinary_leash(
+    mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
+    extra:impl IntoIterator<Item=Vec3>,guard:impl Fn(&Mob)->bool
+){
+    update_threats_inner(mobs,world,player_pos,player_threat,dt,extra,guard);
+}
+fn update_threats_inner(
+    mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
+    extra:impl IntoIterator<Item=Vec3>,ordinary_leash_guard:impl Fn(&Mob)->bool
+){
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
     let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
         MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).chain(extra).collect();
@@ -78,7 +94,7 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
             &&!crate::fluid::water_contact(world,bb,false).0;
         let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
         let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
-        mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
+        mob.armadillo_threat_tick(threat,grounded&&!ordinary_leash_guard(mob),dt.min(0.05));
     }
 }
 

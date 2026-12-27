@@ -247,6 +247,8 @@ mod armadillo_ui;
 pub use armadillo_ui::armadillo_ordinary_interaction_process_proof;
 #[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
 pub use armadillo_ui::armadillo_ordinary_shell_melee_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-leash-proof")]
+pub use armadillo_ui::armadillo_ordinary_leash_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -2937,6 +2939,7 @@ struct App {
     day: DayCycle,
     #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
+    #[cfg(feature="qa-armadillo-ordinary-leash")] armadillo_ordinary_leash_scope:Option<(std::path::PathBuf,bool)>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3061,11 +3064,23 @@ struct App {
 
 impl App{
     fn update_armadillo_threats_qa(&mut self,dt:f32){
+        #[cfg(feature="qa-armadillo-ordinary-leash")]
+        let ordinary_leash=self.ordinary_armadillo_leash_allowed();
         let world=&self.world;
         let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
             .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
-        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,
-            self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt,extra);
+        let player_threat=self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some();
+        #[cfg(feature="qa-armadillo-ordinary-leash")]
+        {
+            let streamer=&self.streamer;
+            crate::armadillo::update_threats_with_ordinary_leash(&mut self.mobs,world,self.player.pos,player_threat,dt,extra,|m|{
+                if !ordinary_leash||m.leash.is_none()||m.eco_id.is_some(){return false;}
+                let p=m.pos.block_pos();
+                streamer.is_active(ChunkPos::from_world(p.x,p.z))
+            });
+        }
+        #[cfg(not(feature="qa-armadillo-ordinary-leash"))]
+        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,player_threat,dt,extra);
     }
 }
 impl App {
@@ -3365,6 +3380,7 @@ impl App {
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             #[cfg(feature="qa-native-world-clock")] native_clock:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
+            #[cfg(feature="qa-armadillo-ordinary-leash")] armadillo_ordinary_leash_scope:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -10952,6 +10968,7 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}
         self.entity_scratch = Vec::new();
         #[cfg(feature="qa-hud-scratch")]
         {self.hud_frame_scratch=Vec::new();}
@@ -12537,6 +12554,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
         let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
