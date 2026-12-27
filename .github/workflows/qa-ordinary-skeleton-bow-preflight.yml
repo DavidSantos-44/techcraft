@@ -2,6 +2,14 @@ name: QA ordinary Skeleton bow preflight
 on:
   push:
     branches: [dot/qa-ordinary-skeleton-bow-preflight]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-ordinary-skeleton-bow-preflight'
 jobs:
   proof:
     strategy:
@@ -9,18 +17,22 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
     defaults:
       run:
         shell: bash
         working-directory: jogo
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: jogo
+          workspaces: jogo -> target
+          shared-key: general57-mixed
       - run: |
           set -o pipefail
-          cargo test --features 'main-consolidada,qa-general78-candidate,qa-ordinary-skeleton-bow-preflight' ordinary_skeleton_mainhand_actual_producer_and_scratch_sweep -- --nocapture | tee "$RUNNER_TEMP/ordinary-bow.log"
+          cargo test --locked --features "$FEATURES" --lib ordinary_skeleton_mainhand_actual_producer_and_scratch_sweep -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/ordinary-bow.log"
           grep -q ORDINARY_SKELETON_BOW_PREFLIGHT_OK "$RUNNER_TEMP/ordinary-bow.log"
-          cargo test --features 'main-consolidada,qa-general78-candidate,qa-ordinary-skeleton-bow-preflight' skeleton_trap_arrow_ -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib skeleton_trap_arrow_ -- --nocapture --test-threads=1
