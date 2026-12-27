@@ -1,0 +1,58 @@
+name: Ordinary mixed monster producer safety candidate
+on:
+  push:
+    branches: [dot/qa-monster-mix-legacy-fallback]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-monster-mix-legacy-fallback'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual native and legacy producer receipts (same fixture and seed)
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib monster_mix_actual_producers_authored_ab -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-mix-ab.log"
+          grep -q 'MONSTER_MIX_ACTUAL_AB_OK' "$RUNNER_TEMP/monster-mix-ab.log"
+      - name: Native high-Y cave tradeoff, existing bodies and source mechanics
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native_actual_high_y_weighted_shared_cap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-mix-cave.log"
+          grep -q 'MONSTER_MIX_CAVE_TRADEOFF_OK' "$RUNNER_TEMP/monster-mix-cave.log"
+          grep -q 'CREEPER_SCHEDULER_NATIVE_OK' "$RUNNER_TEMP/monster-mix-cave.log"
+      - name: Authored local metadata loader; exact sibling and no native ownership
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_local_exact_reference_with_wrong_version_pin -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-mix-load.log"
+          grep -q 'MONSTER_MIX_LOCAL_LOADER_OK' "$RUNNER_TEMP/monster-mix-load.log"
+          grep -q 'SLIME_EXACT_LOCAL_REF_OK' "$RUNNER_TEMP/monster-mix-load.log"
+      - name: Exact slime scheduler, no reroll and independent Creeper source
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_actual_completed_tick_and_cold_cap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-mix-slime.log"
+          cargo test --locked --features "$FEATURES" --lib feedback_slime_room_catalog_does_not_turn_creeper_rolls_into_slimes -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-mix-scope.log"
+          grep -q FEEDBACK_SLIME_SCOPE_OK "$RUNNER_TEMP/monster-mix-scope.log"
+          cargo test --locked --features "$FEATURES" --lib creeper_ground_native_actual_resident_and_ordered_refusal -- --nocapture --test-threads=1

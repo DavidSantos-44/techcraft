@@ -3,7 +3,9 @@
 //! ceil(unit*4) initial attempts, +/- difference of two bounded(6) draws,
 //! weighted entry once then min..max attempts, max 4 successful per chunk.
 //! Slime and opt-in Creeper slices: unsupported species/structure/costed
-//! tables remain excluded, legacy other spawns unchanged. Per-chunk stream
+//! tables remain excluded, legacy other spawns unchanged. The separate
+//! ordinary mixed-producer safety candidate keeps native Creeper confined
+//! to explicit proof construction while the shared MONSTER producer is incomplete. Per-chunk stream
 //! independent of global Java RNG; destination must be actively simulated
 //! and the selected local biome row retains its identity.
 use super::*;
@@ -51,6 +53,9 @@ impl Runtime{
     fn load(path:&Path,tick:u64)->Result<Self,String>{
         let(catalog,structures)=crate::vanilla_data::slime_spawn_catalogs_from_local_jar(path)?;
         if catalog.count()!=64||structures.count()!=6{return Err("catalogo 1.21.1 local incompleto".into());}
+        #[cfg(feature="qa-monster-mix-legacy-fallback")]
+        {return Ok(Self::ordinary(catalog,structures,tick));}
+        #[cfg(not(feature="qa-monster-mix-legacy-fallback"))]
         Ok(Self::new(catalog,structures,tick))
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
@@ -59,6 +64,19 @@ impl Runtime{
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
+    }
+    /// Temporary ordinary-world producer boundary, not a change to the
+    /// source catalogue, category limit, weight or pack size. Local data
+    /// proves selectable rows but not all of their native body carriers.
+    /// Until those exist at the same completed-tick cadence, do not let
+    /// Creeper alone occupy that fast producer while the other common
+    /// hostiles wait on the older surface-only producer. Direct source
+    /// proof construction (new) retains the existing native Creeper path.
+    #[cfg(feature="qa-monster-mix-legacy-fallback")]
+    fn ordinary(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
+        let mut r=Self::new(catalog,structures,last_tick);
+        r.creeper_enabled=false;
+        r
     }
     #[cfg(feature="qa-slime-factual-fallback")]
     fn factual(last_tick:u64)->Self{
@@ -348,6 +366,10 @@ impl App{
             Ok(mut runtime)=>{
                 #[cfg(all(feature="qa-general66-stage",feature="qa-creeper-scheduler-native"))]
                 if self.feedback_slime_room{runtime.creeper_enabled=false;crate::diag::info("Bancada descartavel de slimes: apenas a selecao natural de slimes; creepers e outros hostis isolados.");}
+                #[cfg(feature="qa-monster-mix-legacy-fallback")]
+                if runtime.catalog.as_ref().is_some_and(Catalog::has_uncosted_creeper){
+                    crate::diag::info("MONSTER: produtor comum misto mantido; Creeper nativo isolado de producao comum ate a cobertura nativa das demais especies. Spawn subterraneo nativo de Creeper permanece em prova.");
+                }
                 self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
             Err(e)=>{
                 #[cfg(feature="qa-slime-factual-fallback")]
@@ -714,6 +736,25 @@ fn creeper_scheduler_native_actual_high_y_weighted_shared_cap(){
     let mut legacy=Mob::new(MobKind::Creeper,target,919);legacy.positive_ordinary_spawn();
     let mut zombie=Mob::new(MobKind::Zombie,target,921);zombie.positive_ordinary_spawn();
     assert!(a.native_creeper_owns_legacy(&legacy));assert!(!a.native_creeper_owns_legacy(&zombie));assert!(!a.native_creeper_owns_legacy(&a.mobs[0]));
+    #[cfg(feature="qa-monster-mix-legacy-fallback")]
+    {
+        // Existing native bodies remain valid/censused; the ordinary
+        // policy changes only future proposals. No migration or deletion.
+        let ids=a.mobs.iter().map(|m|m.id).collect::<Vec<_>>();
+        a.slime_scheduler=Some(Runtime::ordinary(catalog(data),StructureCatalog::bake(version,[]).unwrap(),a.native_clock.unwrap().simulated_ticks()));
+        assert!(a.slime_scheduler.as_ref().unwrap().catalog.as_ref().unwrap().has_uncosted_creeper());
+        assert!(!a.native_creeper_owns_legacy(&legacy));
+        assert_eq!(a.mobs.iter().map(|m|m.id).collect::<Vec<_>>(),ids);
+        // The same previously successful high-Y cave proposal no longer
+        // admits a native Creeper in ordinary worlds. The source trial
+        // above is retained and reports the explicit temporary tradeoff.
+        reset(&mut a,data);
+        a.slime_scheduler=Some(Runtime::ordinary(catalog(data),StructureCatalog::bake(version,[]).unwrap(),tick-1));
+        a.advance_native_world_clock(0.05);
+        assert!(a.mobs.is_empty());
+        assert_eq!(a.slime_scheduler.as_ref().unwrap().completed,1);
+        println!("MONSTER_MIX_CAVE_TRADEOFF_OK prior_native_high_y=1 ordinary_native_high_y=0 existing_bodies_preserved=1");
+    }
     a.slime_scheduler=None;assert!(!a.native_creeper_owns_legacy(&legacy));
     println!("CREEPER_SCHEDULER_NATIVE_OK actual_y={} weighted_no_reroll=1 horse_collision=1 shared_cap=1 split_tick=1 finalized=1 selective_legacy=1 fallback=1",site.y);
 }
@@ -771,7 +812,13 @@ fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
     }
     fn jar(version:&str)->Vec<u8>{
         let mut rows=vec![("version.json".into(),format!(r#"{{"id":"{version}"}}"#).into_bytes())];
-        for i in 0..64{rows.push((format!("data/minecraft/worldgen/biome/qa_{i}.json"),br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.to_vec()));}
+        for i in 0..64{
+            // Authored row only, not copied from the game. It proves that
+            // a real local catalog with a Creeper row cannot itself enable
+            // the disproportionate ordinary spawn producer.
+            let data=if i==0{br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":11,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#.as_slice()}else{br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.as_slice()};
+            rows.push((format!("data/minecraft/worldgen/biome/qa_{i}.json"),data.to_vec()));
+        }
         for key in crate::slime_biome_catalog::structure::KEYS{
             rows.push((format!("data/minecraft/worldgen/structure/{key}.json"),br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#.to_vec()));
         }
@@ -786,6 +833,12 @@ fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
     let candidates=local_catalog_candidates(Some(wrong.clone()),&[install.clone(),install.clone()]);
     assert_eq!(candidates,vec![wrong.clone(),right.clone()]);assert!(Runtime::load(&wrong,0).is_err());
     let r=Runtime::load_first(candidates,721).unwrap();assert_eq!(r.catalog.as_ref().unwrap().count(),64);assert_eq!(r._structures.as_ref().unwrap().count(),6);assert_eq!(r.last_tick,721);
+    #[cfg(feature="qa-monster-mix-legacy-fallback")]
+    {
+        assert!(r.catalog.as_ref().unwrap().has_uncosted_creeper());
+        assert!(!r.creeper_enabled);
+        println!("MONSTER_MIX_LOCAL_LOADER_OK authored_row_preserved=1 ordinary_native_creeper_off=1 source_no_download=1");
+    }
     assert_eq!(std::fs::read(&wrong).unwrap(),bad);assert_eq!(std::fs::read(&right).unwrap(),exact);
     assert_eq!(local_catalog_candidates(None,&[install.clone()]),vec![right.clone()]);
     std::fs::remove_file(&right).unwrap();assert!(Runtime::load_first(local_catalog_candidates(Some(wrong.clone()),&[install]),0).is_err());
@@ -840,4 +893,76 @@ fn feedback_slime_room_catalog_does_not_turn_creeper_rolls_into_slimes(){
     let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),Some((4,MobKind::Creeper)));assert_eq!(draw.0,2);
     r.creeper_enabled=false;let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),None);assert_eq!(draw.0,2);
     println!("FEEDBACK_SLIME_SCOPE_OK source_creeper_group=4 isolated_rejection=1 draws_unchanged=2 no_reroll=1");
+}
+
+#[cfg(all(test,feature="qa-monster-mix-legacy-fallback"))]
+#[test]
+fn monster_mix_actual_producers_authored_ab(){
+    use crate::{block::STONE,slime_population::EngineOccupation};
+    let seed=73;
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+    a.world=World::new(seed);a.mobs.clear();a.screen=ShellScreen::Playing;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    a.player=Player::new(Vec3::new(8.5,231.,8.5));a.world_spawn=Vec3::new(1000.5,231.,1000.5);
+    a.streamer=ChunkStreamer::new(StreamConfig::default());
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),4);
+    let positions:Vec<_>=a.streamer.active_positions().into_iter().collect();
+    assert_eq!(positions.len(),81);
+    // A known dark platform above the existing terrain, not preset mobs
+    // or a producer stub. Both routes use identical geometry, clocks,
+    // player, RNG seed, difficulty and local fixture rows.
+    for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{
+        a.world.set_block_quiet(IVec3::new(x+dx,230,z+dz),STONE);
+    }}}
+    a.world.relight_positions(&positions);
+    let chunks=a.world.chunk_count();
+    let version=br#"{"id":"1.21.1"}"#;
+    // Deliberately authored equal-weight fixture, not a declaration of
+    // Mojang weights; leave real tables and pack draws untouched.
+    let rows=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:zombie","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:skeleton","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:spider","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:enderman","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+    let catalog=||Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),rows.to_vec()))).unwrap();
+    let mut results=Vec::new();
+    for mitigation in [false,true]{
+        a.mobs.clear();a.spawner=Spawner::new(seed);
+        let clock=Clock::from_parts(18_000,0,0,false).unwrap();
+        a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::restore(clock,true,0,&[]);
+        let structures=StructureCatalog::bake(version,[]).unwrap();
+        a.slime_scheduler=Some(if mitigation{Runtime::ordinary(catalog(),structures,0)}else{Runtime::new(catalog(),structures,0)});
+        // Actual completed-tick producer and its existing legacy sibling
+        // (same admission guard App::update uses). Bodies stay resident;
+        // this is a producer census, not an AI/despawn simulation.
+        let mut legacy_admitted=0;
+        let mut legacy_suppressed=0;
+        for _ in 0..600{
+            a.advance_native_world_clock(0.05);
+            if let Some(m)=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,a.player.pos,-1.,0.05,a.settings.difficulty.hostile_cap(),false){
+                if !a.native_creeper_owns_legacy(&m){a.mobs.push(m);legacy_admitted+=1;}else{legacy_suppressed+=1;}
+            }
+        }
+        let r=a.slime_scheduler.as_ref().unwrap();
+        assert_eq!(r.completed,600);assert_eq!(a.world.chunk_count(),chunks);
+        let creepers=a.mobs.iter().filter(|m|m.kind==MobKind::Creeper).count();
+        let native=a.mobs.iter().filter(|m|m.native_creeper_traits().is_some()).count();
+        let other=a.mobs.iter().filter(|m|matches!(m.kind,MobKind::Zombie|MobKind::Spider|MobKind::Skeleton|MobKind::Enderman)).count();
+        let cave_native=a.mobs.iter().filter(|m|m.native_creeper_traits().is_some()&&m.pos.y<230.).count();
+        assert_eq!(native as u64,r.admitted);
+        assert_eq!(a.mobs.len(),native+legacy_admitted);
+        assert_eq!(a.ordinary_monster_counts().unwrap().global,a.mobs.len()as u32);
+        results.push((creepers,native,other,cave_native,legacy_admitted,legacy_suppressed));
+        // Actual shared census remains valid, and Peaceful refuses both
+        // producers on a subsequent actual clock and legacy call.
+        a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        let n=a.mobs.len();
+        a.advance_native_world_clock(0.05);
+        assert!(a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,a.player.pos,-1.,2.,0,false).is_none());
+        assert_eq!(a.mobs.len(),n);
+        a.settings.difficulty=crate::shell::Difficulty::Normal;
+    }
+    let (before,after)=(results[0],results[1]);
+    assert!(before.1>0,"fixture did not exercise the actual native Creeper route");
+    assert_eq!(after.1,0);assert_eq!(after.5,0);
+    assert!(after.0>0&&after.2>0,"legacy mixed producer must retain both Creeper and neighbours");
+    assert!(after.2>=before.2,"no improvement in common neighbour admission: {before:?} vs {after:?}");
+    println!("MONSTER_MIX_ACTUAL_AB_OK ticks=600 active=81 fixture_weights_not_vanilla=1 old_creepers={} old_native={} old_others={} old_cave_native={} old_legacy={} old_suppressed={} new_creepers={} new_native={} new_others={} new_cave_native={} new_legacy={} new_suppressed={} peaceful_refused=2 no_load=1",before.0,before.1,before.2,before.3,before.4,before.5,after.0,after.1,after.2,after.3,after.4,after.5);
 }
