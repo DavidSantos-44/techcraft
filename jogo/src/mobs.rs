@@ -2219,11 +2219,17 @@ impl Mob {
     /// Armor applies only to physical attacks; no change to magic, fire or
     /// environmental damage sources. Other species retain their prior path.
     pub fn hurt_physical(&mut self,damage:f32,dir:Vec3)->bool{
+        #[cfg(feature="qa-skeleton-trap-combat")] if let Some(died)=self.hurt_selected_trap(damage,dir,crate::horse::skeleton_equipment::DamageSource::MELEE){return died;}
         let a=crate::slime::armor(self.kind,self.slime.size);
         let effective=if a>0.{damage*(1.-(a/5.).max(a-damage/2.).min(20.)/25.)}else{damage};
         self.hurt(effective,dir)
     }
 
+    #[cfg(feature="qa-skeleton-trap-combat")]
+    pub(crate) fn hurt_arrow_physical(&mut self,damage:f32,dir:Vec3)->bool{
+        if let Some(died)=self.hurt_selected_trap(damage,dir,crate::horse::skeleton_equipment::DamageSource::ARROW){return died;}
+        self.hurt_physical(damage,dir)
+    }
     pub(crate) fn slime_record(&self)->Option<crate::slime::Record>{
         (self.kind.is_slime()&&self.health>0.).then_some(crate::slime::Record{id:self.id,rng:self.rng,kind:self.kind,state:self.slime,effects:self.effects,
             #[cfg(feature="qa-slime-origin-native")] ordinary:self.slime_origin_known(),
@@ -5764,7 +5770,9 @@ fn update_mobs_full_impl(
                 crate::weather::WeatherKind::Rain,
                 crate::biome::biome_at(world.seed, mob.pos.x as i32, mob.pos.z as i32),
             ) == crate::weather::Precipitation::Rain;
-        if def.burns_in_day && sun_elevation > 0.08 && !raining_here {
+        let legacy_sun = def.burns_in_day;
+        #[cfg(feature="qa-skeleton-trap-sun")] let legacy_sun=legacy_sun&&!(mob.trap_rider&&mob.trap_equipment.is_some());
+        if legacy_sun && sun_elevation > 0.08 && !raining_here {
             let head = (mob.pos + Vec3::new(0.0, def.height, 0.0)).block_pos();
             if world.get_light(head).0 >= 15 {
                 mob.burn_timer += dt;

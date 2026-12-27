@@ -82,6 +82,21 @@ impl App{
         let player=PlayerObservation{pos:self.player.pos,alive:!self.survival.is_dead(),spectator:false};
         for tick in before.saturating_add(1)..=clock.simulated_ticks(){
             let active=|p:Vec3|{let b=p.block_pos();self.streamer.is_active(ChunkPos::from_world(b.x,b.z))};
+            #[cfg(feature="qa-skeleton-trap-sun")] {
+                let day=if clock.daylight(){clock.day_ticks().saturating_sub(clock.simulated_ticks()-tick)}else{clock.day_ticks()};
+                let rain=if matches!(self.weather.kind,crate::weather::WeatherKind::Rain|crate::weather::WeatherKind::Thunder){self.weather.intensity}else{0.};
+                let thunder=if self.weather.kind==crate::weather::WeatherKind::Thunder{rain}else{0.};
+                let full_day=crate::phantom_attempt::java_overworld_sky_darken(day,rain,thunder)==Some(0);
+                for m in self.mobs.iter_mut().filter(|m|m.trap_rider&&m.trap_equipment.is_some()&&m.health>0.){
+                    if !active(m.pos)||!self.world.is_resident(m.pos.block_pos()){continue;}
+                    let head=(m.pos+Vec3::new(0.,m.def().height,0.)).block_pos();
+                    let open=self.world.is_resident(head)&&self.world.get_light(head).0==15&&self.world.surface_height(head.x,head.z)<head.y;
+                    let local_precip=crate::weather::precipitation_at(self.weather.kind,crate::biome::biome_at(self.world.seed,head.x,head.z))==crate::weather::Precipitation::Rain;
+                    let wet=crate::fluid::water_contains_point(&self.world,m.pos)||crate::fluid::water_contains_point(&self.world,m.pos+Vec3::new(0.,1.5,0.))||(rain>0.&&open&&local_precip);
+                    let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^m.id,tick,ChunkPos::from_world(head.x,head.z));
+                    let _=m.complete_selected_trap_sun(crate::horse::skeleton_equipment::SunObservation{day:full_day,sky_visible:open,wet,brightness:if open{1.}else{0.}},&mut draw);
+                }
+            }
             self.horses.advance_skeleton_damage_windows(&self.world,&mut self.mobs,&active);
             self.horses.sync_selected_skeleton_mounts(&mut self.mobs);
             self.horses.advance_skeleton_impulses(&self.world,&active);

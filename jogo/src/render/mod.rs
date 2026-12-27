@@ -4259,7 +4259,8 @@ impl App {
     fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
         let Some(mob)=self.mobs.get_mut(index)else{return;};
         let before=mob.health;
-        let mut died=mob.hurt_physical(damage,projectile.vel);
+        #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died=mob.hurt_physical(damage,projectile.vel);
+        #[cfg(feature="qa-skeleton-trap-combat")] let mut died=mob.hurt_arrow_physical(damage,projectile.vel);
         if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
         let (kind,pos)=(mob.kind,mob.pos);
@@ -13487,7 +13488,8 @@ impl App {
                             {
                             let mob = &mut self.mobs[index];
                             let before=mob.health;
-                            let mut died = mob.hurt_physical(damage, projectile.vel);
+                            #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died = mob.hurt_physical(damage, projectile.vel);
+                            #[cfg(feature="qa-skeleton-trap-combat")] let mut died = mob.hurt_arrow_physical(damage, projectile.vel);
                             if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
                             let (kind, pos) = (mob.kind, mob.pos);
