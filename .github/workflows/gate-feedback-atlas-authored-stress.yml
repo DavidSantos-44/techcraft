@@ -1,0 +1,45 @@
+name: Actual local pack saturated atlas first frame (authored fixtures)
+on:
+  push:
+    branches: ['dot/qa-feedback-atlas-authored-stress']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-feedback-atlas-stress'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux real window and software Vulkan
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Real window with authored high-detail local assets at constrained GPU limit
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_general78_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_general78_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; else export WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; fi
+          "$stage" "$RUNNER_TEMP/atlas-stress-stage"
+          python ../qa-trabalho/integracao/feedback_atlas_stress_process.py "$exe" "$RUNNER_TEMP/atlas-stress-stage" | tee "$RUNNER_TEMP/atlas-stress.log"
+          grep -q FEEDBACK_ATLAS_LOCAL_STRESS_OK "$RUNNER_TEMP/atlas-stress.log"

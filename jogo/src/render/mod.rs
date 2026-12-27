@@ -1035,6 +1035,15 @@ impl Gfx {
         crate::diag::info(&format!("atlas: minimo exato {minimum_atlas_layers}, margem {} camadas",
             adapter_limits.max_texture_array_layers-minimum_atlas_layers));
 
+        #[cfg(feature="qa-feedback-atlas-stress")]
+        let adapter_limits=if feedback_local_atlas_stress(){
+            let actual=adapter_limits.max_texture_array_layers;
+            let target=minimum_atlas_layers.checked_add(32).ok_or("stress layer overflow")?;
+            if actual<target{return Err("adaptador de stress não tem margem mínima real".into());}
+            let mut requested=adapter_limits;requested.max_texture_array_layers=target;
+            crate::diag::info(&format!("FEEDBACK_ATLAS_STRESS_LIMIT actual={actual} requested={target} mandatory={minimum_atlas_layers}"));
+            requested
+        }else{adapter_limits};
         // Limites do proprio adapter, nao os padroes do wgpu: pedir
         // limite acima do que um backend (ex.: GL) suporta faz o
         // request_device falhar mesmo com GPU boa no outro backend.
@@ -1254,6 +1263,10 @@ impl Gfx {
         #[cfg(feature="qa-skeleton-trap-visual")] {if skeleton_trap_app::visual_root_authenticated(){wanted+=1;}}
         #[cfg(feature="qa-spawn-egg-app")] {if spawn_egg_app::visual_root_authenticated(){wanted+=6;}}
         let (reserved,drop_budget)=feedback_atlas_budget(available,wanted,max_layers,sprite_atlas.total_camadas());
+        #[cfg(feature="qa-feedback-atlas-stress")]
+        if feedback_local_atlas_stress(){
+            crate::diag::info(&format!("FEEDBACK_ATLAS_STRESS_BUDGET wanted={wanted} reserved={reserved} desired={} drop_end={drop_budget} max={max_layers}",sprite_atlas.total_camadas()));
+        }
         crate::diag::info(&format!("atlas: folhas de entidades reservadas {reserved}/{wanted}, sprites obrigatorios intactos; somente cache de drop opcional usa o restante"));
         if reserved<wanted{crate::diag::warn("atlas: limite fisico do adaptador, usando geometria de contingencia para entidades sem folha");}
         #[cfg(feature="qa-recovery-compass-runtime")]
@@ -1356,6 +1369,8 @@ impl Gfx {
                     crate::texpack::global().and_then(|pack|crate::texpack::load_local_parrot_sheets(&pack.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_parrot_sheets(&p).ok()))
                 };
+                #[cfg(feature="qa-feedback-atlas-stress")]
+                if feedback_local_atlas_stress(){crate::diag::info(&format!("FEEDBACK_ATLAS_PARROT_LOCAL {}",local.is_some()));}
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_parrot_sheets);
                 for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
                 (total_layers+5,Some(total_layers))
@@ -1370,6 +1385,8 @@ impl Gfx {
                     crate::texpack::global().and_then(|pack|crate::texpack::load_local_ocelot_sheet(&pack.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_ocelot_sheet(&p).ok()))
                 };
+                #[cfg(feature="qa-feedback-atlas-stress")]
+                if feedback_local_atlas_stress(){crate::diag::info(&format!("FEEDBACK_ATLAS_OCELOT_LOCAL {}",local.is_some()));}
                 let image=local.unwrap_or_else(crate::texpack::fallback_ocelot_sheet);
                 atlas_data.extend_from_slice(&image.rgba);
                 (total_layers+1,Some(total_layers))
@@ -1394,6 +1411,8 @@ impl Gfx {
                     crate::texpack::global().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p).ok()))
                 };
+                #[cfg(feature="qa-feedback-atlas-stress")]
+                if feedback_local_atlas_stress(){crate::diag::info(&format!("FEEDBACK_ATLAS_SKELETON_LOCAL {}",local.is_some()));}
                 let image=local.unwrap_or_else(crate::texpack::fallback_skeleton_helmet);atlas_data.extend_from_slice(&image.rgba);(total_layers+1,Some(total_layers))
             }else{(total_layers,None)}
         };
@@ -1404,6 +1423,8 @@ impl Gfx {
                     crate::texpack::global().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p).ok()))
                 };
+                #[cfg(feature="qa-feedback-atlas-stress")]
+                if feedback_local_atlas_stress(){crate::diag::info(&format!("FEEDBACK_ATLAS_EGGS_LOCAL {}",local.is_some()));}
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_rabbit_egg_sheets);
                 for image in &sheets{atlas_data.extend_from_slice(&image.rgba);}
                 (total_layers+6,Some(total_layers))
@@ -29397,6 +29418,17 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};
 #[cfg(feature="qa-general78-candidate")] pub use spawn_egg_app::{prepare_station_focus_stage,station_focus_open_proof};
 
+#[cfg(feature="qa-feedback-atlas-stress")]
+fn feedback_local_atlas_stress()->bool{
+    let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
+    fn exact(p:&std::path::Path,bytes:&[u8])->bool{
+        let Ok(meta)=p.symlink_metadata()else{return false;};
+        #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return false;}}
+        meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()==bytes.len()as u64&&std::fs::read(p).ok().as_deref()==Some(bytes)
+    }
+    exact(&root.join("feedback77-bancada.cfg"),b"TECHCRAFT FEEDBACK 77 PENDING 1\n")
+        &&exact(&root.join("qa-atlas-stress.cfg"),b"TECHCRAFT AUTHORED LOCAL ATLAS STRESS 1\n")
+}
 fn feedback_atlas_budget(available:u32,wanted:u32,max:u32,desired:u32)->(u32,u32){
     let reserved=available.min(wanted);(reserved,desired.min(max-reserved))
 }
