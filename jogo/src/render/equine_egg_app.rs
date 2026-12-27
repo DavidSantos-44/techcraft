@@ -88,12 +88,40 @@ pub fn prepare_equine_egg_stage(root:&Path)->Result<(),String>{
     println!("EQUINE_EGG_STAGE_OK no_preplaced=1 exact_item=1 full_top_only=1");Ok(())
 }
 fn mid(r:(f32,f32,f32,f32))->(f32,f32){((r.0+r.2)*0.5,(r.1+r.3)*0.5)}
+// This is the real title Play button, Worlds keyboard selection and
+// OpenWorld action, with normal pending loading frames. In particular
+// current_world is deliberately unset; the shell owns its assignment.
+fn menu_open(a:&mut App,name:&str,expected:&Path)->Result<(),String>{
+    assert_eq!(a.screen,ShellScreen::Title);assert!(a.current_world.is_none());
+    let expected=expected.canonicalize().map_err(|e|e.to_string())?;
+    a.refresh_worlds();let update=a.updater.button_label();
+    let buttons=crate::shell::title_buttons_with_update(a.aspect(),!a.worlds.is_empty(),update.as_ref().map(|(label,enabled)|(label.as_str(),*enabled)));
+    let play=buttons.iter().find(|b|b.id==crate::shell::ButtonId::Play&&b.enabled).ok_or("botão Jogar ausente")?;
+    a.mouse_ndc=play.rect.center();assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Worlds);
+    let target=a.worlds.iter().position(|e|e.name==name&&e.save_path.canonicalize().ok().as_ref()==Some(&expected)).ok_or("mundo assinado ausente no menu real")?;
+    for _ in 0..a.worlds.len(){if a.world_selected==target{break;}let key=if a.world_selected<target{KeyCode::ArrowDown}else{KeyCode::ArrowUp};assert!(!a.shell_key(key));}
+    assert_eq!(a.world_selected,target);assert!(a.current_world.is_none());
+    assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Loading);assert!(a.loading.is_some());assert!(a.current_world.is_none());
+    for _ in 0..8{a.shell_after_draw();}
+    if a.screen!=ShellScreen::Playing{return Err(format!("menu abriu {:?}: {}",a.screen,a.error_message))}
+    assert!(a.loading.is_none()&&a.grabbed);
+    assert_eq!(a.current_world.as_ref().and_then(|e|e.save_path.canonicalize().ok()),Some(expected));
+    Ok(())
+}
+fn menu_save_title(a:&mut App)->Result<(),String>{
+    a.set_grab(false);a.goto(ShellScreen::Paused);
+    let buttons=crate::shell::pause_buttons(a.aspect());
+    let save=buttons.iter().find(|b|b.id==crate::shell::ButtonId::SaveAndTitle&&b.enabled).ok_or("Salvar e sair ausente")?;
+    a.mouse_ndc=save.rect.center();assert!(!a.shell_click());
+    if a.screen!=ShellScreen::Title{return Err(format!("Salvar e sair falhou: {}",a.error_message))}
+    Ok(())
+}
 pub fn equine_egg_open_proof()->Result<(),String>{
     let root=crate::launch_root::ordinary_end_root().ok_or("ordinary root")?;
     if !marker(&root.join("qa-equine-egg-proof.txt"),b"TECHCRAFT EQUINE EGG DISPOSABLE PROCESS 1\n"){return Err("disposable marker required".into())}
     let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
     let open=||->Result<Box<App>,String>{let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("equine-egg-audio.cfg"))));
-        assert!(!a.equine_egg_active());a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)};
+        assert!(!a.equine_egg_active());menu_open(&mut a,NAME,&entry.save_path)?;assert!(a.equine_egg_active());Ok(a)};
     let mut a=open()?;assert!(a.equine_egg_active());assert!(a.horses.records().is_empty());
     let counter=a.survival.use_counter;
     aim(&mut a,Vec3::new(8.5,220.,12.5),Vec3::new(8.5,219.99,10.5));a.use_right(true);
@@ -110,14 +138,29 @@ pub fn equine_egg_open_proof()->Result<(),String>{
     aim(&mut a,Vec3::new(12.5,220.,12.5),Vec3::new(12.5,219.99,10.5));a.use_right(true);
     assert_eq!(a.horses.records().len(),2);assert_eq!(a.survival.use_counter,counter+2);assert_eq!(a.survival.inventory.held(),held);a.toggle_mode();
     let bodies=a.horses.records().to_vec();let traits=a.horses.native_archive();let variants=a.horses.equine_archive(&a.items).map_err(|e|format!("{e:?}"))?;
-    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    menu_save_title(&mut a)?;drop(a);let mut a=open()?;
     assert_eq!(a.horses.records(),bodies);assert_eq!(a.horses.native_archive(),traits);assert_eq!(a.horses.equine_archive(&a.items).unwrap(),variants);
     assert_eq!(a.survival.use_counter,counter+2);assert!(a.mobs.iter().all(|m|!m.egg_spawned()));
+    // Paused update cannot advance the real native clock. Continue through
+    // the real pause keyboard handler, then run the ordinary completed
+    // world ticks after cold menu open. No body/counter/scope replay.
+    let before_tick=a.native_clock.ok_or("relógio nativo ausente")?.simulated_ticks();
+    a.goto(ShellScreen::Paused);assert!(!a.update_world_if_playing(0.1));
+    assert_eq!(a.native_clock.unwrap().simulated_ticks(),before_tick);
+    assert!(!a.shell_key(KeyCode::Escape));assert_eq!(a.screen,ShellScreen::Playing);
+    for _ in 0..12{assert!(a.update_world_if_playing(0.05));}
+    let completed=a.native_clock.unwrap().simulated_ticks()-before_tick;assert!(completed>0);
+    let ids:Vec<_>=bodies.iter().map(|b|b.id).collect();
+    assert_eq!(a.horses.records().iter().map(|b|b.id).collect::<Vec<_>>(),ids);
+    assert_eq!(a.survival.use_counter,counter+2);assert!(a.equine_egg_active());
+    assert_eq!(a.horses.equine_archive(&a.items).unwrap(),variants);
+    let ticked_traits=a.horses.native_archive();assert_eq!(ticked_traits.as_ref().map(|x|&x.records),traits.as_ref().map(|x|&x.records));
+    let ticked_bodies=a.horses.records().to_vec();
     // Fixture explicitly empties the selected stacks after verified real debit above.
     // This is not a gameplay trash simulation; it tests the living body remains
     // under EGE1 even when no item witness survives.
     for slot in &mut a.survival.inventory.slots{if slot.is_some_and(|s|s.item==spawn_egg::SKELETON_HORSE){*slot=None;}}
-    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;assert_eq!(a.horses.records(),bodies);assert_eq!(a.horses.equine_archive(&a.items).unwrap(),variants);
+    menu_save_title(&mut a)?;drop(a);let mut a=open()?;assert_eq!(a.horses.records(),ticked_bodies);assert_eq!(a.horses.native_archive(),ticked_traits);assert_eq!(a.horses.equine_archive(&a.items).unwrap(),variants);assert_eq!(a.survival.use_counter,counter+2);assert_eq!(a.native_clock.unwrap().simulated_ticks(),before_tick+completed);
     let raw=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;assert_eq!(save::save_version_of(&raw),Some(profile::VERSION));
     let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;let mut stripped=raw[..f-n].to_vec();stripped[4..8].copy_from_slice(&raw[f+4..f+8]);stripped.extend(crate::texpack::crc32(&stripped).to_le_bytes());assert_eq!(save::save_version_of(&stripped),Some(u32::from_le_bytes(*b"EQE1")));assert!(save::game_from_bytes(&stripped).is_err());
     put(&root.join("actual-equine-egg.ege1"),&raw)?;put(&root.join("stripped-equine-egg.eqe1"),&stripped)?;
@@ -125,6 +168,6 @@ pub fn equine_egg_open_proof()->Result<(),String>{
     let foreign=root.join("foreign-equine-egg.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     let control=create_world_entry(&root.join("mundos"),"Equine egg control",profile::SEED+1,GameMode::Creative.name()).map_err(|e|e.to_string())?;
     let mut st=SurvivalState::new();st.mode=GameMode::Creative;let pos=Vec3::new(8.5,220.,12.5);let p=PlayerSave::new(pos,0.,0.,pos,st);put(&control.save_path,&save::game_to_bytes(&World::new(profile::SEED+1),Some(&p),&HashMap::new()))?;
-    a.current_world=Some(control.clone());a.load_save_from(&control.save_path)?;assert!(!a.equine_egg_active());a.screen=ShellScreen::Playing;a.open_ui(2,2);a.switch_creative_tab(crate::hud::CreativeTab::Search,true);assert!(!a.creative_filtered().contains(&CreativeOffer::Item(spawn_egg::SKELETON_HORSE)));
-    println!("EQUINE_EGG_APP_OK actual_ray=2 survival_debit=1 creative_no_debit=1 native_EQC1_cold=2 same_body_refused=1 slab_refused=1 stripped_refused=1 foreign_refused=1 ordinary_hidden=1");Ok(())
+    drop(a);let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("equine-egg-audio.cfg"))));menu_open(&mut a,"Equine egg control",&control.save_path)?;assert!(!a.equine_egg_active());a.open_ui(2,2);a.switch_creative_tab(crate::hud::CreativeTab::Search,true);assert!(!a.creative_filtered().contains(&CreativeOffer::Item(spawn_egg::SKELETON_HORSE)));
+    println!("EQUINE_EGG_APP_OK actual_ray=2 survival_debit=1 creative_no_debit=1 native_EQC1_cold=2 same_body_refused=1 slab_refused=1 stripped_refused=1 foreign_refused=1 ordinary_hidden=1 actual_title_menu=4 real_save_title=2 paused_clock=1 no_replay_tick={completed}");Ok(())
 }

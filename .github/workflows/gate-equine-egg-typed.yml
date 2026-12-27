@@ -74,6 +74,7 @@ jobs:
           "$stage" "$RUNNER_TEMP/equine-egg-stage"
           python ../qa-trabalho/integracao/equine_egg_stage_process.py "$exe" "$RUNNER_TEMP/equine-egg-stage" "$RUNNER_TEMP/equine-egg-witness" | tee "$RUNNER_TEMP/equine-egg-app.log"
           grep -q EQUINE_EGG_APP_OK "$RUNNER_TEMP/equine-egg-app.log"
+          grep -q 'actual_title_menu=4 real_save_title=2 paused_clock=1 no_replay_tick=' "$RUNNER_TEMP/equine-egg-app.log"
       - name: Feature-off unknown version refuses actual EGE1 and stripped EQE1
         run: |
           set -o pipefail
