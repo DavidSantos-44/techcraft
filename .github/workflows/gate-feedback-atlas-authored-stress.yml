@@ -30,7 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux real window and software Vulkan
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
