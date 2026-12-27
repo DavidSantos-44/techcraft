@@ -2925,6 +2925,7 @@ struct App {
     #[cfg(feature="qa-donkey-natural-app")] donkey_natural:Option<donkey_natural_app::Runtime>,
     #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:Option<skeleton_trap_app::Runtime>,
     #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:Option<std::path::PathBuf>,
+    #[cfg(feature="qa-spawn-egg-spawner-app")] egg_spawner_spin:HashMap<(i32,i32,i32),f64>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3301,6 +3302,7 @@ impl App {
             creative_tab: Default::default(),
             creative_results: None,
             #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:None,
+            #[cfg(feature="qa-spawn-egg-spawner-app")] egg_spawner_spin:HashMap::new(),
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
@@ -8685,10 +8687,10 @@ impl App {
         if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
-            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app"))] let before=clock.simulated_ticks();
+            #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-spawn-egg-spawner-app"))] let before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
                 clock.project(&mut self.day);
-                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-skeleton-trap-app"))] let advanced=*clock;
+                #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-skeleton-trap-app",feature="qa-spawn-egg-spawner-app"))] let advanced=*clock;
                 #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
                 #[cfg(feature="qa-slime-scheduler-native")] self.complete_slime_scheduler_ticks(before,advanced);
                 #[cfg(feature="qa-armadillo-scute-app")] self.complete_armadillo_scute_ticks(before,advanced);
@@ -8697,6 +8699,7 @@ impl App {
                 #[cfg(feature="qa-ocelot-app")] self.complete_ocelot_ticks(before,advanced);
                 #[cfg(feature="qa-donkey-natural-app")] self.complete_donkey_natural_ticks(before,advanced);
                 #[cfg(feature="qa-skeleton-trap-app")] self.complete_skeleton_trap_ticks(before,advanced);
+                #[cfg(feature="qa-spawn-egg-spawner-app")] self.complete_egg_spawner_ticks(before,advanced);
             }
         }
     }
@@ -16861,6 +16864,7 @@ impl App {
                 }
             }
         }
+        #[cfg(feature="qa-spawn-egg-spawner-app")] self.egg_spawner_display_vertices(&mut out,view);
         // Corda: linha com barriga do pescoco do mob ate a ancora
         // (mao do jogador ou no na cerca), reusando a linha da vara.
         {

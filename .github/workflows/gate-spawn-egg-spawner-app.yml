@@ -1,0 +1,60 @@
+name: Actual selected configured spawner App source clock and cold SPS2
+on:
+  push:
+    branches: ['dot/qa-spawn-egg-spawner-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general72-stage,qa-skeleton-trap-embedded-app,qa-spawn-egg-spawner-app'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native egg source and mixed save scope
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/egg-app-core.log"
+          for marker in SPAWN_EGG_FARM_CORE_OK SPAWN_EGG_FARM_SOURCE_INIT_OK SPAWN_EGG_RABBIT_VARIANT_OK SPAWN_EGG_RABBIT_SHEETS_OK SPAWN_EGG_RABBIT_FACE_LAYER_OK SPAWN_EGG_CROSSHAIR_OK SPAWN_EGG_PROFILE_OK SPAWN_EGG_RECORD_OK SPAWN_EGG_STATION_ID_OK SPAWN_EGG_RABBIT_MESH_OK SPAWN_EGG_SPAWNER_CLOCK_OK SPAWN_EGG_SPAWNER_NATIVE_OK SPAWN_EGG_SPAWNER_PROFILE_OK SPAWN_EGG_SPAWNER_DISPLAY_OK; do grep -q "$marker" "$RUNNER_TEMP/egg-app-core.log"; done
+      - name: Physical arrows native core and actual tipped clock
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib skeleton_trap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/arrows.log"
+          for marker in SKELETON_TRAP_EMBEDDED_ARROW_OK SKELETON_TRAP_EMBEDDED_PROFILE_OK SKELETON_TRAP_EMBEDDED_TIPPED_OK SKELETON_TRAP_EMBEDDED_TIPPED_COLD_OK; do grep -q "$marker" "$RUNNER_TEMP/arrows.log"; done
+      - name: Actual signed process on disk with normal control
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage; arrow=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; arrow="$arrow.exe"; fi
+          "$stage" "$RUNNER_TEMP/spawn-egg-stage"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/spawn-egg-stage" | tee "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_APP_OK "$RUNNER_TEMP/egg-app.log"
+          grep -q SPAWN_EGG_SPAWNER_APP_OK "$RUNNER_TEMP/egg-app.log"
+          "$arrow" "$RUNNER_TEMP/arrow-stage"
+          python ../qa-trabalho/integracao/skeleton_trap_stage_process.py "$exe" "$RUNNER_TEMP/arrow-stage" | tee "$RUNNER_TEMP/arrow-app.log"
+          grep -q SKELETON_TRAP_EMBEDDED_APP_OK "$RUNNER_TEMP/arrow-app.log"
+          grep -q ARROW_WALL_APP_OK "$RUNNER_TEMP/arrow-app.log"

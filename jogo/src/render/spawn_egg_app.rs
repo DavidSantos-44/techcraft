@@ -31,6 +31,8 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     if !claims(path){return Ok(false)}
     if !signed(path){return Err("SEG1 fora da bancada descartável assinada".into())}
     let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    #[cfg(all(feature="qa-spawn-egg-spawner-profile",not(feature="qa-spawn-egg-spawner-app")))] if !g.world.egg_spawner_clocks.is_empty(){return Err("Gerador selecionado exige executável de gerador".into())}
+    #[cfg(feature="qa-spawn-egg-spawner-app")] if !g.world.egg_spawner_clocks.is_empty(){let Some(clock)=g.world.native_clock else{return Err("Gerador sem relógio nativo".into())};if g.world.egg_spawner_clocks.values().any(|c|c.last_tick!=clock.simulated_ticks()){return Err("Gerador e relógio sem a mesma fronteira concluída".into())}}
     if g.base_seed!=SEED||g.world.seed!=SEED||g.dimension!=Dimension::Overworld||g.player.is_none(){
         return Err("Estado incompatível com a bancada dos ovos".into());
     }
@@ -51,6 +53,7 @@ impl App{
     }
     pub(super) fn bind_spawn_egg_room(&mut self,path:&Path,active:bool)->Result<(),String>{
         self.spawn_egg_room=None;self.creative_results=None;
+        #[cfg(feature="qa-spawn-egg-spawner-app")] self.egg_spawner_spin.clear();
         if self.creative_tab==crate::hud::CreativeTab::SpawnEggs{self.switch_creative_tab(crate::hud::CreativeTab::Building,false);}
         if !active{return Ok(())}
         if self.base_seed!=SEED||self.world.dimension!=Dimension::Overworld||!signed(path)
@@ -61,7 +64,11 @@ impl App{
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
-        if owned{return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))}
+        if owned{
+            #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_valid()||self.world.egg_spawner_clocks.values().any(|c|self.native_clock.is_none_or(|n|c.last_tick!=n.simulated_ticks()))||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false}
+            return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
+        }
+        #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_clocks.is_empty()||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false;}
         !self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::egg_spawned)
             &&!self.survival.inventory.slots.iter().flatten().any(|s|spawn_egg::by_item(s.item).is_some())
             &&!self.survival.offhand().is_some_and(|s|spawn_egg::by_item(s.item).is_some())
@@ -69,6 +76,10 @@ impl App{
     pub(super) fn use_spawn_egg_crosshair(&mut self){
         if !self.spawn_egg_active(){return}
         let Ok(site)=spawn_egg_farm::ray_site(&self.world,&self.mobs,self.survival.mode,self.player.eye(),self.player.look_dir())else{return};
+        #[cfg(feature="qa-spawn-egg-spawner-app")]
+        if let Site::Block{clicked,..}=site{if self.world.get_block(clicked)==crate::block::EGG_CONFIGURED_SPAWNER{
+            let key=World::egg_spawner_key(clicked);if let Some(mut c)=self.world.egg_spawner_clocks.get(&key).copied(){if c.configure(&self.world,&mut self.survival.inventory,self.survival.mode){self.world.egg_spawner_clocks.insert(key,c);}}return;
+        }}
         let Some(counter)=self.survival.use_counter.checked_add(1).filter(|&v|v<(1u64<<45))else{return};
         let id=0x0000_6800_0000_0001u64+(counter<<1);
         let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return}};
@@ -87,6 +98,12 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
     for x in 15..18{for z in 5..10{for y in 218..222{w.set_block_quiet(cell(x,y,z),if y==218{crate::block::STONE}else{crate::block::WATER});}}}
     for z in 4..11{for y in 218..222{w.set_block_quiet(cell(14,y,z),crate::block::STONE);w.set_block_quiet(cell(18,y,z),crate::block::STONE);}}
     for x in 15..18{for y in 218..222{w.set_block_quiet(cell(x,y,4),crate::block::STONE);w.set_block_quiet(cell(x,y,10),if y<=220{crate::block::STONE}else{crate::block::AIR});}}
+    #[cfg(feature="qa-spawn-egg-spawner-app")]
+    {
+        let clock=crate::native_world_clock::Clock::from_parts(6000,0,0,true).map_err(|_|"relógio do gerador")?;
+        if !crate::native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio inválido".into())}
+        if !w.place_egg_spawner_qa(cell(32,220,8),clock.simulated_ticks()){return Err("gerador nativo não criado".into())}
+    }
     w.relight_area(ChunkPos::from_world(a+16,b+16));
     let reg=crate::item::ItemRegistry::new();let mut st=SurvivalState::new();st.mode=GameMode::Survival;
     for(i,id)in [spawn_egg::COW,spawn_egg::SHEEP,spawn_egg::CHICKEN,spawn_egg::RABBIT,spawn_egg::PIG].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&reg,id,5));}
@@ -125,7 +142,10 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;let count=a.survival.use_counter;
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),before);assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.survival.use_counter,count);assert_eq!(a.mobs.iter().find(|m|m.kind==MobKind::Rabbit).unwrap().egg_rabbit_variant(),Some(rabbit));
-    let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
+    #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
+    let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
+    #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     // Native blank world is valid and cannot see or pick any egg in creative.
     let control=create_world_entry(&root.join("mundos"),"Egg scope control",SEED+1,GameMode::Creative.name()).map_err(|e|e.to_string())?;
@@ -188,4 +208,91 @@ fn spawn_egg_rabbit_actual_gpu(){
         let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
     }
     println!("SPAWN_EGG_RABBIT_GPU_OK actual_app_mesh=1 six_distinct_rendered_layers=1 world_shader=1 original_fallback=1 no_Acer_claim=1");
+}
+
+#[cfg(feature="qa-spawn-egg-spawner-app")]
+impl App{
+    pub(super) fn complete_egg_spawner_ticks(&mut self,before:u64,clock:crate::native_world_clock::Clock){
+        if !self.spawn_egg_active()||self.world.egg_spawner_clocks.is_empty(){return}
+        let mut rows=std::mem::take(&mut self.world.egg_spawner_clocks);let mut sequence=self.survival.use_counter;
+        for tick in before.saturating_add(1)..=clock.simulated_ticks(){
+            for (&key,c) in &mut rows{
+                let cp=ChunkPos::from_world(c.anchor.x,c.anchor.z);
+                let active=self.streamer.is_active(cp)&&self.world.is_resident(c.anchor);
+                let center=Vec3::new(c.anchor.x as f32+0.5,c.anchor.y as f32+0.5,c.anchor.z as f32+0.5);
+                let player=active.then_some(self.player.pos);
+                let seed=self.base_seed^(c.anchor.x as i64 as u64).rotate_left(13)^(c.anchor.z as i64 as u64).rotate_left(29)^(c.anchor.y as i64 as u64).rotate_left(37);
+                let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(seed,tick,cp);
+                crate::egg_spawner_clock::tick_native(c,&self.world,tick,player,false,&mut self.mobs,&mut sequence,256,&mut draw);
+                if active&&(self.player.pos-center).length()<16.{
+                    let spin=self.egg_spawner_spin.entry(key).or_insert(0.0);
+                    *spin=(*spin+1000.0/f64::from(i16::max(c.remaining,0)+200)).rem_euclid(360.0);
+                }
+            }
+        }
+        self.egg_spawner_spin.retain(|k,_|rows.contains_key(k));
+        self.world.egg_spawner_clocks=rows;self.survival.use_counter=sequence;
+    }
+    /// Visual-only miniature cached geometry. Source client spin cadence is
+    /// factual; miniature fit is selected approximation until local client
+    /// renderer fidelity is checked. Never an actual Mob or spawned body.
+    pub(super) fn egg_spawner_display_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        if !self.spawn_egg_active(){return}
+        let meshes=egg_spawner_display_meshes();
+        for (&k,c) in &self.world.egg_spawner_clocks{
+            let base=Vec3::new(c.anchor.x as f32+0.5,c.anchor.y as f32+0.22,c.anchor.z as f32+0.5);
+            if (base-self.player.pos).length()>32.||!self.streamer.is_active(ChunkPos::from_world(c.anchor.x,c.anchor.z))||view.is_some_and(|v|outside_entity_sides(v,base,1.)){continue}
+            let Some(i)=spawn_egg::EGGS.iter().position(|e|e.item==c.entity)else{continue};let(m,scale)=&meshes[i];
+            let angle=(self.egg_spawner_spin.get(&k).copied().unwrap_or(0.)*10.).to_radians()as f32;let(sn,cs)=angle.sin_cos();let light=self.light_at(base);
+            for v in m{
+                let rot=|[x,y,z]:[f32;3]|[x*cs+z*sn,y,-x*sn+z*cs];let pos=rot(v.position);let mut vertex=*v;
+                vertex.position=[base.x+pos[0]*scale,base.y+pos[1]*scale,base.z+pos[2]*scale];vertex.normal=rot(v.normal);vertex.light=light;out.push(vertex);
+            }
+        }
+    }
+}
+#[cfg(feature="qa-spawn-egg-spawner-app")]
+fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);5]{
+    static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);5]>=std::sync::OnceLock::new();
+    MESHES.get_or_init(||std::array::from_fn(|i|{
+        let e=spawn_egg::EGGS[i];let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
+        for part in crate::mob_model::live_mob_parts(&m,&crate::mob_model::MobModelParams::idle()){
+            let color=crate::mob_model::wool_part_tint(&m,&part);
+            for face in crate::mob_model::part_faces(&part){for &j in &[0usize,1,2,0,2,3]{let p=face.corners[j];let n=face.normal;
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[color[0]*face.shade,color[1]*face.shade,color[2]*face.shade,1.],uv:face.uvs[j],tile:face.tile as u32,light:[1.,0.]});}}
+        }(out,0.53125/max)
+    }))
+}
+#[cfg(feature="qa-spawn-egg-spawner-app")]
+fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);let initial=a.world.egg_spawner_clocks.get(&k).copied().ok_or("gerador ausente")?;
+    assert_eq!(initial.remaining,20);assert_eq!(initial.entity,spawn_egg::PIG);
+    a.survival.inventory.set_selected(0);let count=a.survival.inventory.held().ok_or("ovo vaca ausente")?.count;
+    aim(&mut a,p(32.5,220.,11.5),p(32.5,220.5,8.5));a.use_right(true);
+    let c=a.world.egg_spawner_clocks[&k];assert_eq!(c.entity,spawn_egg::COW);assert_eq!(c.remaining,20);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+    // Outside source player range keeps timer, completed ticks still update
+    // the persisted anti-replay frontier.
+    aim(&mut a,p(8.5,220.,10.5),p(8.5,220.,8.5));for _ in 0..5{assert!(a.update_world_if_playing(0.05));}
+    assert_eq!(a.world.egg_spawner_clocks[&k].remaining,20);
+    aim(&mut a,p(30.5,220.,11.5),p(32.5,220.5,8.5));for _ in 0..5{assert!(a.update_world_if_playing(0.05));}
+    let clock=a.world.egg_spawner_clocks[&k];assert_eq!(clock.remaining,15);assert_eq!(clock.last_tick,a.native_clock.unwrap().simulated_ticks());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;assert_eq!(a.world.egg_spawner_clocks[&k],clock);
+    a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert_eq!(a.world.egg_spawner_clocks[&k],clock);
+    a.screen=ShellScreen::Playing;let before=a.mobs.len();let seq=a.survival.use_counter;
+    for _ in 0..120{assert!(a.update_world_if_playing(0.05));if a.world.egg_spawner_clocks[&k].remaining>=200{break}}
+    let n=a.mobs.len()-before;assert!((1..=4).contains(&n),"native configured wave missing or oversized: {n}");
+    let after=a.world.egg_spawner_clocks[&k];assert!((200..800).contains(&after.remaining));assert_eq!(a.survival.use_counter,seq+n as u64);
+    assert!(a.mobs.iter().skip(before).all(|b|b.kind==MobKind::Cow&&b.egg_spawned()&&b.farm_kept));
+    let ids:Vec<_>=a.mobs.iter().map(|m|m.id).collect();
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.world.egg_spawner_clocks[&k],after);assert_eq!(a.mobs.iter().map(|m|m.id).collect::<Vec<_>>(),ids);
+    for _ in 0..5{assert!(a.update_world_if_playing(0.05));}assert_eq!(a.mobs.len(),ids.len());
+    assert!(a.world.egg_spawner_valid());
+    println!("SPAWN_EGG_SPAWNER_APP_OK actual_cage_configure=1 real_survival_debit=1 near_range16=1 native_ticks_pause_cold=1 actual_native_wave={n} exact_delay=1 cold_SPS2=1 no_replay=1");Ok(a)
+}
+#[cfg(all(test,feature="qa-spawn-egg-spawner-app"))]
+#[test]fn spawn_egg_spawner_display_cached_five_native_models(){
+    let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
+    for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
+    println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_five=1 actual_native_models=1 no_actor=1");
 }
