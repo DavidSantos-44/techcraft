@@ -865,3 +865,20 @@ for i,(op,t) in enumerate(rs):
     if op.startswith("invoke") and "nextInt:" in t:
         print("TRAP_PLAYER_CRIT_DRAW_ARITHMETIC",json.dumps([o for o,v in rs[max(0,i-9):i] if o in ("iconst_1","iconst_2","idiv","iadd","iload","iload_1","iload_2","iload_3")]))
 print("TRAP_HELD_NUMERIC_SOURCE_OK no_media=1")
+
+# Helmet effects on actual player sources: drowning cadence and armor
+# bypass, oxygen attribute, burn duration rounding, submerged speed.
+for klass,names in [(living,("decreaseAirSupply","increaseAirSupply","baseTick","getDamageAfterArmorAbsorb","getDamageAfterMagicAbsorb")),
+    (entity,("igniteForTicks","igniteForSeconds")),(player,("getDestroySpeed","hurtArmor","hurtHelmet")),
+    (inventory,("hurtArmor",))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        rs=exact(klass,n,a,o);f=members(rs,klass)
+        print("TRAP_PLAYER_HELMET_SOURCE_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,separators=(",",":"),sort_keys=True))
+        print("TRAP_PLAYER_HELMET_SOURCE_ORDER",n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+        if n in ("decreaseAirSupply","increaseAirSupply","igniteForTicks","getDestroySpeed"):
+            print("TRAP_PLAYER_HELMET_NUMERIC",n,json.dumps([op for op,t in rs if op in ("ddiv","dmul","dadd","fadd","fmul","fdiv","iadd","isub","d2i","f2i","fcmpg","fcmpl","dcmpl","dcmpg")]))
+with zipfile.ZipFile(inner) as z:
+    for name in ("bypasses_armor","bypasses_enchantments","bypasses_invulnerability","is_fire","is_projectile","is_explosion"):
+        print("TRAP_HELMET_TAG_FACT",name,json.dumps([x for x in ("drown","in_wall","campfire","on_fire","in_fire","lava","arrow","mob_attack","explosion","player_explosion") if x in dmg_tag(name)]))
+print("TRAP_PLAYER_HELMET_SOURCE_OK no_media=1")
