@@ -188,6 +188,9 @@ qa-monster-mix-shared-cap = ["qa-monster-mix-covered-caves"]
 qa-ocelot-egg-native = ["qa-spawn-egg-app","qa-ocelot-natural-app","qa-spawn-egg-spawner-app"]
 qa-creeper-egg-direct = ["qa-spawn-egg-app","qa-creeper-archive-native"]
 qa-general79-composite = ["qa-general79-parrot-myc","qa-ocelot-egg-native","qa-creeper-egg-direct"]
+qa-general80-equine-combined = ["qa-general79-composite","qa-skeleton-egg-app"]
+qa-skeleton-egg-core = ["qa-equine-cargo-profile","qa-equine-native-riding","qa-spawn-egg-farm"]
+qa-skeleton-egg-app = ["qa-skeleton-egg-core","qa-equine-cargo-app","qa-equine-visual","qa-spawn-egg-app"]
 qa-general79-parrot-myc = ["qa-general78-candidate","qa-parrot-egg-native"]
 qa-general78-candidate = ["qa-general77-stage","qa-mycelium-mooshroom-station","qa-spawn-egg-extended-stations","qa-mycelium-small-mushroom","qa-mycelium-section-count","qa-monster-mix-covered-caves"]
 qa-spawn-egg-app = ["qa-spawn-egg-profile"]
@@ -799,3 +802,7 @@ required-features = ["main-consolidada","qa-general76-stage"]
 [[example]]
 name = "qa_general77_stage"
 required-features = ["main-consolidada","qa-general77-stage"]
+
+[[example]]
+name = "qa_equine_egg_stage"
+required-features = ["qa-skeleton-egg-app"]

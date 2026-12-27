@@ -396,6 +396,9 @@ impl SpriteAtlas {
 
     pub(crate) fn com_pacote(atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> Self {
         let registry = ItemRegistry::new();
+        Self::com_registry(atlas,pack,&registry)
+    }
+    fn com_registry(atlas:&[u8],pack:Option<&crate::texpack::TexturePack>,registry:&ItemRegistry)->Self{
         let primeira_camada = crate::texture::atlas_layers();
         let mut camadas = Vec::new();
         let mut itens = HashMap::new();
@@ -421,7 +424,7 @@ impl SpriteAtlas {
         }
         let uv_pixels = crate::icones::uv_debug_pixels();
         let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
-        debug_assert_eq!(uv_debug_camada+1,required_atlas_layers_for(primeira_camada,&registry));
+        debug_assert_eq!(uv_debug_camada+1,required_atlas_layers_for(primeira_camada,registry));
         camadas.extend_from_slice(&camada_64(&uv_pixels));
         let uv_debug_malha = extrudar(
             &Mascara::de_pixels(&uv_pixels, 16),
@@ -619,4 +622,18 @@ fn feedback_drop_exact_pixels_alias_held_and_prior_without_quality_change(){
     let mut other=different.clone();other[STRIDE-1]=0;
     assert_eq!(append_exact_drop_layer(&mut pages,base,None,&other,&mut index),Some(base as u16+2));assert_eq!(&pages[2*STRIDE..],other.as_slice());
     println!("FEEDBACK_DROP_EXACT_ALIAS_OK held_alias=1 duplicate_alias=1 one_pixel_preserved=1 alpha_preserved=1 bytes_exact=1");
+}
+
+#[cfg(all(test,feature="qa-general80-equine-combined"))]
+pub(crate) fn equine_egg_old_held_prefix_qa(atlas:&[u8],pack:Option<&crate::texpack::TexturePack>){
+    let full=ItemRegistry::new();let old_registry=full.without_typed_equine_egg_qa();
+    assert_eq!(&full.all()[..old_registry.len()],old_registry.all());assert_eq!(full.all().last().unwrap().id,crate::spawn_egg::SKELETON_HORSE);
+    let old=SpriteAtlas::com_registry(atlas,pack,&old_registry);let new=SpriteAtlas::com_registry(atlas,pack,&full);
+    assert_eq!(old.primeira_camada,new.primeira_camada);
+    let bytes=((old.uv_debug_camada-old.primeira_camada) as usize)*64*64*4;
+    assert_eq!(&old.camadas[..bytes],&new.camadas[..bytes]);
+    for(id,sprite)in &old.itens{assert_eq!(new.itens.get(id).unwrap().camada,sprite.camada);}
+    assert_eq!(new.itens.len(),old.itens.len()+1);assert_eq!(new.itens[&crate::spawn_egg::SKELETON_HORSE].camada,old.uv_debug_camada);
+    assert_eq!(new.uv_debug_camada,old.uv_debug_camada+1);
+    println!("G80_EQUINE_HELD_PREFIX_OK held_ids={} bytes={} old_held_min={} new_held_min={} authored_pack={}",old.itens.len(),bytes,old.uv_debug_camada+1,new.uv_debug_camada+1,usize::from(pack.is_some()));
 }

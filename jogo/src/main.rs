@@ -227,6 +227,14 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-station-focus-proof"{
         if let Err(e)=jogo_voxel::render::station_focus_open_proof(){eprintln!("STATION_FOCUS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-general80-equine-combined")]
+    if args.len()==1&&args[0]=="--techcraft-general80-combined-proof"{
+        if let Err(e)=jogo_voxel::render::general80_combined_open_proof(){eprintln!("GENERAL80_COMBINED_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-skeleton-egg-app")]
+    if args.len()==1&&args[0]=="--techcraft-equine-egg-proof"{
+        if let Err(e)=jogo_voxel::render::equine_egg_open_proof(){eprintln!("EQUINE_EGG_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-spawn-egg-app")]
     if args.len()==1&&args[0]=="--techcraft-spawn-egg-proof"{
         if let Err(e)=jogo_voxel::render::spawn_egg_open_proof(){eprintln!("SPAWN_EGG_REFUSED {e}");std::process::exit(1);}return;

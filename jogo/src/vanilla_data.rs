@@ -423,6 +423,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     #[cfg(feature="qa-spawn-egg-mooshroom")] ("ovo gerador de coguvaca",&["item.minecraft.mooshroom_spawn_egg"]),
     #[cfg(feature="qa-spawn-egg-polar-bear")] ("ovo gerador de urso polar",&["item.minecraft.polar_bear_spawn_egg"]),
     #[cfg(feature="qa-spawn-egg-goat-native")] ("ovo gerador de cabra",&["item.minecraft.goat_spawn_egg"]),
+    #[cfg(feature="qa-skeleton-egg-app")] ("ovo gerador de cavalo-esqueleto",&["item.minecraft.skeleton_horse_spawn_egg"]),
     #[cfg(feature="qa-ocelot-egg-native")] ("ovo gerador de jaguatirica",&["item.minecraft.ocelot_spawn_egg"]),
     #[cfg(feature="qa-parrot-egg-native")] ("ovo gerador de papagaio",&["item.minecraft.parrot_spawn_egg"]),
     #[cfg(feature="qa-spawn-egg-catalog")] ("ovo gerador de porco",&["item.minecraft.pig_spawn_egg"]),

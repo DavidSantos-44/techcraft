@@ -2148,7 +2148,7 @@ impl ItemRegistry {
         #[cfg(feature="qa-mycelium-native")]
         {assert!(defs.iter().all(|d|d.id!=crate::mycelium_native::ITEM));defs.push(crate::mycelium_native::item_def());}
         #[cfg(feature="qa-spawn-egg-catalog")]
-        for e in crate::spawn_egg::EGGS{assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
+        for e in crate::spawn_egg::catalog(){assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
         Self { defs }
     }
 
@@ -2250,6 +2250,8 @@ impl ItemRegistry {
     }
 
     /// Todas as definições registradas (atlas de sprites/viewmodel).
+    #[cfg(all(test,feature="qa-general80-equine-combined"))]
+    pub(crate) fn without_typed_equine_egg_qa(&self)->Self{Self{defs:self.defs.iter().copied().filter(|d|d.id!=crate::spawn_egg::SKELETON_HORSE).collect()}}
     pub fn all(&self) -> &[ItemDef] {
         &self.defs
     }

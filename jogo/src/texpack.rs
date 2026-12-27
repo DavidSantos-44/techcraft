@@ -4373,7 +4373,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     #[cfg(feature="qa-spawn-egg-catalog")]
     if let (Ok(base),Ok(overlay))=(source.read_image(&texture_rel("item/spawn_egg")),source.read_image(&texture_rel("item/spawn_egg_overlay"))){
         let base=base.first_frame();let overlay=overlay.first_frame().scaled_nearest(base.width,base.height);
-        for egg in crate::spawn_egg::EGGS{
+        for egg in crate::spawn_egg::catalog(){
             let image=base.tinted(egg.color(0)).composite(&overlay.tinted(egg.color(1))).scaled_nearest(16,16);
             item_icons.insert(egg.name,image.clone());spawn_egg_local.insert(egg.item,image);
         }
@@ -4511,7 +4511,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
     #[cfg(feature="qa-spawn-egg-catalog")]
-    for egg in crate::spawn_egg::EGGS{
+    for egg in crate::spawn_egg::catalog(){
         if let Some(mut sprite)=spawn_egg_local.get(&egg.item).and_then(|img|inventory_models::finish(img.clone())){
             // Do not change the already approved packed atlas UVs.
             sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(egg.name,sprite);
@@ -6335,7 +6335,11 @@ fn spawn_egg_local_art_two_tints_all_native_views_no_atlas_change(){
     let pack=load_from_path(&tmp).unwrap();
     let original=tex::generate_atlas();let mut terrain=original.clone();apply_pack_to_atlas(&pack,&mut terrain);
     assert_eq!(terrain,original,"egg item sprites must preserve terrain atlas");
-    for egg in crate::spawn_egg::EGGS{
+    #[cfg(feature="qa-general80-equine-combined")] {
+        crate::viewmodel::equine_egg_old_held_prefix_qa(&terrain,None);
+        crate::viewmodel::equine_egg_old_held_prefix_qa(&terrain,Some(&pack));
+    }
+    for egg in crate::spawn_egg::catalog(){
         let [r,g,b]=egg.color(0);let primary=[r,g,b,255];let[r,g,b]=egg.color(1);let secondary=[r,g,b,255];
         let image=pack.item_icon(egg.name).unwrap();assert_eq!(image.pixel(0,0),primary);assert_eq!(image.pixel(15,0),secondary);
         let inv=pack.inventory_model_sprite(egg.name).unwrap();assert!(inv.rects.iter().any(|r|r.color==primary));assert!(inv.rects.iter().any(|r|r.color==secondary));
@@ -6344,7 +6348,7 @@ fn spawn_egg_local_art_two_tints_all_native_views_no_atlas_change(){
         let drop=&pack.drop_icons.iter().find(|(i,_)|*i==egg.item).unwrap().1;assert_eq!(drop.pixel(0,0),primary);assert_eq!(drop.pixel(15,0),secondary);
     }
     std::fs::remove_dir_all(tmp).unwrap();
-    println!("SPAWN_EGG_LOCAL_ART_OK selected_items={} source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1",crate::spawn_egg::EGGS.len());
+    println!("SPAWN_EGG_LOCAL_ART_OK selected_items={} source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1",crate::spawn_egg::catalog().count());
 }
 
 // Local rabbit sheets, strict all-six acquisition, original fallback only.

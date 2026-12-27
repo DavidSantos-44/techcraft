@@ -420,6 +420,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
     #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
     #[cfg(feature="qa-equine-cargo-profile")] if version==equine_cargo_profile::VERSION{return true;}
+    #[cfg(feature="qa-skeleton-egg-app")] if matches!(version,equine_egg_profile::VERSION|equine_egg_profile::ORIGIN_VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-profile")] if version==skeleton_trap_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if version==skeleton_gear_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if version==skeleton_arrow_profile::VERSION{return true;}
@@ -1270,6 +1271,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     let creeper_egg_guard=match creeper_egg_profile::begin_writer_inner(world,player,extras,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
     let station_guard=match egg_spawner_profile::begin_writer_inner(world,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
+    #[cfg(feature="qa-skeleton-egg-app")]
+    let equine_egg_guard=match equine_egg_profile::begin_writer_inner(world,player,extras,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="experimental-beacon-parity")]
     {
         let mut selected:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1400,6 +1403,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-creeper-egg-direct")] let out=creeper_egg_profile::wrap(out,world,player,extras,others,packed);
     #[cfg(feature="qa-mycelium-native")] drop(mycelium_guard);
     #[cfg(feature="qa-mycelium-native")] let out=mycelium_profile::wrap(out,world,player,extras,others,packed);
+    #[cfg(feature="qa-skeleton-egg-app")] drop(equine_egg_guard);
+    #[cfg(feature="qa-skeleton-egg-app")] let out=equine_egg_profile::wrap(out,world,player,extras,others,packed);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1512,7 +1517,7 @@ pub fn game_to_bytes_with_discoveries(
 /// Hidden V36/V37/V105 payloads cannot independently claim CAM1/CTS1.
 /// Used by transfer preflight and the archive readers/writers.
 pub(crate) fn shulker_optional_qa_stack_supported(_stack:ItemStack)->bool{
-    #[cfg(feature="qa-spawn-egg-catalog")] if crate::spawn_egg::by_item(_stack.item).is_some(){return false;}
+    #[cfg(feature="qa-spawn-egg-catalog")] if crate::spawn_egg::catalog_by_item(_stack.item).is_some(){return false;}
     #[cfg(feature="qa-camaras")]
     if camaras::qa_stack(_stack){return false;}
     #[cfg(feature="qa-cidade-ancestral")]
@@ -3876,8 +3881,10 @@ mod native_clock_profile;
 mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-ordinary-archive")] mod pearl_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
+#[cfg(feature="qa-skeleton-egg-app")] pub(crate) mod equine_egg_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)!=Some(equine_egg_profile::VERSION)&&!equine_egg_profile::decoding_inner()&&equine_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-spawn-egg-profile")]
     let egg_outer=save_version_of(data)==Some(spawn_egg_profile::VERSION);
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
@@ -3908,6 +3915,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         #[cfg(feature="qa-skeleton-trap-items")] if save_version_of(data)==Some(skeleton_item_profile::VERSION){equine_outer=true;}
         #[cfg(feature="qa-skeleton-trap-player-bow")] if save_version_of(data)==Some(player_gear_arrow_profile::VERSION){equine_outer=true;}
         #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(data)==Some(embedded_arrow_profile::VERSION){equine_outer=true;}
+        #[cfg(feature="qa-skeleton-egg-app")] if (save_version_of(data)==Some(equine_egg_profile::VERSION)||(save_version_of(data)==Some(equine_egg_profile::ORIGIN_VERSION)&&equine_egg_profile::origin_owned()))&&equine_egg_profile::valid_scope(&game){equine_outer=true;}
         if !equine_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-skeleton-trap-profile")] {
@@ -4026,6 +4034,8 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-creeper-egg-direct")] if save_version_of(data)==Some(creeper_egg_profile::VERSION){return creeper_egg_profile::open(data);}
+    #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)==Some(equine_egg_profile::VERSION){return equine_egg_profile::open(data);}
+    #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)==Some(equine_egg_profile::ORIGIN_VERSION){return equine_egg_profile::open_origin(data);}
     #[cfg(feature="qa-mycelium-native")] if save_version_of(data)==Some(mycelium_profile::VERSION){return mycelium_profile::open(data);}
     #[cfg(feature="qa-spawn-egg-spawner-profile")] if save_version_of(data)==Some(egg_spawner_profile::VERSION){return egg_spawner_profile::open(data);}
     #[cfg(feature="qa-spawn-egg-profile")] if save_version_of(data)==Some(spawn_egg_profile::VERSION){return spawn_egg_profile::open(data);}
@@ -6437,6 +6447,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(bytes)==Some(equine_cargo_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(bytes)==Some(equine_egg_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(bytes)==Some(skeleton_trap_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(bytes)==Some(skeleton_gear_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(bytes)==Some(skeleton_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9856,4 +9867,18 @@ fn composite_ocelot_outer(data:&[u8])->bool{
 fn composite_parrot_outer(data:&[u8])->bool{
     #[cfg(feature="qa-general79-composite")] {return selected_egg_chain_owns(data,parrot_profile::VERSION);}
     #[cfg(not(feature="qa-general79-composite"))] {let _=data;false}
+}
+
+#[cfg(all(test,not(feature="qa-skeleton-egg-app")))]
+#[test]
+fn equine_egg_feature_off_refuses_actual_and_stripped(){
+    let Some(root)=std::env::var_os("TECHCRAFT_EGE_WITNESS")else{return};
+    let root=std::path::PathBuf::from(root);
+    let actual=std::fs::read(root.join("actual-equine-egg.ege1")).unwrap();
+    let stripped=std::fs::read(root.join("stripped-equine-egg.eqe1")).unwrap();
+    assert_eq!(save_version_of(&actual),Some(u32::from_le_bytes(*b"EGE1")));
+    assert_eq!(save_version_of(&stripped),Some(u32::from_le_bytes(*b"EQE1")));
+    assert!(!supported_disk_version(u32::from_le_bytes(*b"EGE1"))&&!supported_disk_version(u32::from_le_bytes(*b"EQE1")));
+    assert!(game_from_bytes(&actual).is_err()&&game_from_bytes(&stripped).is_err());
+    println!("EQUINE_EGG_FEATURE_OFF_OK actual_EGE1=1 stripped_EQE1=1 unknown_versions=2");
 }
