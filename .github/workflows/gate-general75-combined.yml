@@ -1,4 +1,4 @@
-name: G75 selected egg mechanisms combined: mooshroom, actual dispenser and configured spawner
+name: G75 selected egg mechanisms combined - mooshroom, actual dispenser and configured spawner
 on:
   push:
     branches: ['dot/qa-general75-egg-combined']
