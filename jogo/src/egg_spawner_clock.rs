@@ -100,9 +100,9 @@ mod tests{
         assert_eq!(c.remaining,0);let mut d=draws(4,None);let mut count=0;
         assert_eq!(c.complete(&w,22,Some(near),false,&mut d,|egg,pos,_|{assert_eq!(egg.item,spawn_egg::COW);assert_eq!(pos,[10.5,221.,6.5]);count+=1;Attempt::Skipped}),Step::NoCandidate);
         assert_eq!(count,4);assert_eq!(c.remaining,0);assert!(d.0.is_empty());
-        let mut d=draws(4,599);let mut n=0;assert_eq!(c.complete(&w,23,Some(near),false,&mut d,|_,_,_|{n+=1;if n<=2{Attempt::Spawned}else{Attempt::Skipped}}),Step::Spawned(2));assert_eq!(c.remaining,799);assert!(d.0.is_empty());
+        let mut d=draws(4,Some(599));let mut n=0;assert_eq!(c.complete(&w,23,Some(near),false,&mut d,|_,_,_|{n+=1;if n<=2{Attempt::Spawned}else{Attempt::Skipped}}),Step::Spawned(2));assert_eq!(c.remaining,799);assert!(d.0.is_empty());
         let bytes=c.bytes(&w).unwrap();let mut cold=Clock::from_bytes(&w,&bytes).unwrap();assert_eq!(cold,c);assert_eq!(cold.complete(&w,23,Some(near),false,&mut none,|_,_,_|panic!()),Step::Duplicate);
-        cold.remaining=0;let mut d=draws(1,0);assert_eq!(cold.complete(&w,24,Some(near),false,&mut d,|_,_,_|Attempt::Reset),Step::Reset(0));assert_eq!(cold.remaining,200);
+        cold.remaining=0;let mut d=draws(1,Some(0));assert_eq!(cold.complete(&w,24,Some(near),false,&mut d,|_,_,_|Attempt::Reset),Step::Reset(0));assert_eq!(cold.remaining,200);
         w.set_block_quiet(p,block::GENERATOR);assert!(Clock::from_bytes(&w,&bytes).is_none());assert!(!cold.configure(&w,&mut inv,GameMode::Survival));assert_eq!(inv.held().unwrap().count,2);
         println!("SPAWN_EGG_SPAWNER_CLOCK_OK actual_anchor=1 configure_preserves_delay=1 default20=1 source_range16=1 exact4_draws=1 max799=1 cap_reset200=1 cold_no_replay=1");
     }
