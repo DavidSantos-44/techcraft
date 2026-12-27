@@ -258,7 +258,7 @@ pub trait NaturalDraws{
 pub(crate) struct SchedulerRandom(JavaRandom);
 #[cfg(feature="qa-slime-scheduler-native")]
 impl SchedulerRandom{
-    #[cfg(feature="qa-creeper-finalize-native")]
+    #[cfg(any(feature="qa-creeper-finalize-native",feature="qa-spawn-egg-spawner-clock"))]
     pub(crate) fn next_double(&mut self)->f64{
         let a=u64::from(self.0.next(26));let b=u64::from(self.0.next(27));
         ((a<<27)|b)as f64/9_007_199_254_740_992.0

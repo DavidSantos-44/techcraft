@@ -1,0 +1,109 @@
+//! Source-default single-type spawner clock, selected factual contract
+//! from Java 1.21.1 source audit 52041596009. No generic legacy spawner
+//! promotion: it must be bound to a known configured block and native actor
+//! admission (placement/obstruction and exact class count) by the caller.
+use crate::{math::{IVec3,Vec3},world::World,item::{Inventory,ItemId},survival::GameMode,spawn_egg,spawn_egg_farm,slime_spawn::{NaturalDraws,SchedulerRandom}};
+pub(crate) const INITIAL:i16=20;
+pub(crate) const MIN:i16=200;
+pub(crate) const MAX:i16=800;
+pub(crate) const COUNT:u8=4;
+pub(crate) const NEARBY:usize=6;
+pub(crate) const PLAYER_RANGE:f64=16.;
+pub(crate) const SPAWN_RANGE:f64=4.;
+pub(crate) trait Draws:NaturalDraws{fn double(&mut self)->Option<f64>;}
+impl Draws for SchedulerRandom{fn double(&mut self)->Option<f64>{Some(self.next_double())}}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Step{Inactive,Duplicate,Countdown,NoCandidate,Spawned(u8),Reset(u8),InvalidDraw}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Attempt{Skipped,Spawned,Reset}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub last_tick:u64}
+fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}
+fn unit(d:&mut impl Draws)->Option<f64>{d.double().filter(|v|(0.0..1.0).contains(v))}
+impl Clock{
+    pub(crate) fn new(w:&World,anchor:IVec3,entity:ItemId,at:u64)->Option<Self>{
+        (w.is_resident(anchor)&&spawn_egg_farm::station(w,w.get_block(anchor))&&spawn_egg::by_item(entity).is_some()).then_some(Self{anchor,entity,remaining:INITIAL,last_tick:at})
+    }
+    pub(crate) fn valid(self,w:&World)->bool{
+        (-1..MAX).contains(&self.remaining)&&spawn_egg::by_item(self.entity).is_some()&&w.is_resident(self.anchor)&&spawn_egg_farm::station(w,w.get_block(self.anchor))
+    }
+    /// Source setEntityId changes next SpawnData id; no reset of Delay.
+    /// Actual held inventory unit is consumed only if operation commits.
+    pub(crate) fn configure(&mut self,w:&World,inv:&mut Inventory,mode:GameMode)->bool{
+        if !self.valid(w){return false}
+        let Some(s)=inv.held()else{return false};
+        if !spawn_egg_farm::plain(s)||spawn_egg::by_item(s.item).is_none(){return false}
+        #[cfg(feature="qa-item-components-live")] if !s.components.is_empty(){return false}
+        if !mode.is_creative()&&!inv.consume_from(inv.selected,1){return false}
+        self.entity=s.item;true
+    }
+    fn delay(&mut self,draw:&mut impl Draws)->bool{if let Some(n)=bounded(draw,(MAX-MIN)as u32){self.remaining=MIN+n as i16;true}else{false}}
+    /// Completed, resident simulation tick only. Source emits four
+    /// candidate attempts; admission callback has exact class/AABB/rules
+    /// and receives the same stream for conditional yaw/finalization draws.
+    pub(crate) fn complete<D:Draws>(&mut self,w:&World,tick:u64,player:Option<Vec3>,spectator:bool,draw:&mut D,
+        mut attempt:impl FnMut(spawn_egg::Egg,[f64;3],&mut D)->Attempt)->Step{
+        if tick<=self.last_tick{return Step::Duplicate}self.last_tick=tick;
+        if !self.valid(w)||spectator{return Step::Inactive}
+        let Some(player)=player else{return Step::Inactive};
+        let c=[self.anchor.x as f64+0.5,self.anchor.y as f64+0.5,self.anchor.z as f64+0.5];
+        let dist=[player.x as f64-c[0],player.y as f64-c[1],player.z as f64-c[2]].map(|v|v*v).into_iter().sum::<f64>();
+        if !dist.is_finite()||dist>=PLAYER_RANGE*PLAYER_RANGE{return Step::Inactive}
+        if self.remaining == -1&&!self.delay(draw){return Step::InvalidDraw}
+        if self.remaining>0{self.remaining-=1;return Step::Countdown}
+        let entity=spawn_egg::by_item(self.entity).unwrap();let mut accepted=0;
+        for _ in 0..COUNT{
+            let pos=(||Some([c[0]+(unit(draw)?-unit(draw)?)*SPAWN_RANGE,
+                self.anchor.y as f64+bounded(draw,3)? as f64-1.,
+                c[2]+(unit(draw)?-unit(draw)?)*SPAWN_RANGE]))();
+            let Some(pos)=pos else{if accepted>0{self.remaining=MIN;}return Step::InvalidDraw};
+            match attempt(entity,pos,draw){Attempt::Skipped=>{},Attempt::Spawned=>accepted+=1,Attempt::Reset=>{
+                if !self.delay(draw){self.remaining=MIN;return Step::InvalidDraw}return Step::Reset(accepted)
+            }}
+        }
+        if accepted==0{return Step::NoCandidate}
+        if !self.delay(draw){self.remaining=MIN;return Step::InvalidDraw}
+        Step::Spawned(accepted)
+    }
+    /// Canonical selected archive row independent of display entity. Old
+    /// reader cannot silently reinterpret a new configured type.
+    pub(crate) fn bytes(self,w:&World)->Option<[u8;28]>{
+        if !self.valid(w){return None}
+        let mut b=[0;28];b[..4].copy_from_slice(b"SPS1");for(i,x)in [self.anchor.x,self.anchor.y,self.anchor.z].into_iter().enumerate(){b[4+i*4..8+i*4].copy_from_slice(&x.to_le_bytes());}
+        b[16..18].copy_from_slice(&self.entity.0.to_le_bytes());b[18..20].copy_from_slice(&self.remaining.to_le_bytes());b[20..28].copy_from_slice(&self.last_tick.to_le_bytes());Some(b)
+    }
+    pub(crate) fn from_bytes(w:&World,b:&[u8])->Option<Self>{
+        if b.len()!=28||&b[..4]!=b"SPS1"{return None}
+        let n=|i:usize|i32::from_le_bytes(b[i..i+4].try_into().unwrap());
+        let s=Self{anchor:IVec3::new(n(4),n(8),n(12)),entity:ItemId(u16::from_le_bytes(b[16..18].try_into().unwrap())),
+            remaining:i16::from_le_bytes(b[18..20].try_into().unwrap()),last_tick:u64::from_le_bytes(b[20..28].try_into().unwrap())};s.valid(w).then_some(s)
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;use crate::{block,chunk::{Chunk,ChunkPos},item::{ItemRegistry,ItemStack}};
+    enum V{D(f64),I(u32,u32)}
+    struct Script(std::collections::VecDeque<V>);
+    impl NaturalDraws for Script{fn unit(&mut self)->Option<f32>{panic!("no float in clock positions")}fn bounded(&mut self,n:u32)->Option<u32>{if let V::I(expected,v)=self.0.pop_front()?{assert_eq!(expected,n);Some(v)}else{panic!("integer draw order")}}}
+    impl Draws for Script{fn double(&mut self)->Option<f64>{if let V::D(d)=self.0.pop_front()?{Some(d)}else{panic!("double draw order")}}}
+    fn draws(n:usize,reset:Option<u32>)->Script{let mut q=std::collections::VecDeque::new();for _ in 0..n{q.extend([V::D(0.75),V::D(0.25),V::I(3,2),V::D(0.25),V::D(0.75)]);}if let Some(v)=reset{q.push_back(V::I(600,v));}Script(q)}
+    #[test]fn spawn_egg_spawner_clock_actual_anchor_config_delay_and_candidate_sequence(){
+        let mut w=World::new(5);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));let p=IVec3::new(8,220,8);w.set_block_quiet(p,block::BLAZE_SPAWNER);
+        let mut c=Clock::new(&w,p,spawn_egg::PIG,0).unwrap();let reg=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::COW,3));
+        let near=Vec3::new(8.5,220.5,9.5);let mut none=draws(0,None);
+        for tick in 1..=5{assert_eq!(c.complete(&w,tick,Some(near),false,&mut none,|_,_,_|panic!()),Step::Countdown);}
+        assert_eq!(c.remaining,15);assert!(c.configure(&w,&mut inv,GameMode::Survival));assert_eq!(c.entity,spawn_egg::COW);assert_eq!(c.remaining,15);assert_eq!(inv.held().unwrap().count,2);
+        assert!(c.configure(&w,&mut inv,GameMode::Creative));assert_eq!(inv.held().unwrap().count,2);
+        assert_eq!(c.complete(&w,6,Some(Vec3::new(24.5,220.5,8.5)),false,&mut none,|_,_,_|panic!()),Step::Inactive);
+        assert_eq!(c.complete(&w,6,Some(near),false,&mut none,|_,_,_|panic!()),Step::Duplicate);assert_eq!(c.remaining,15);
+        for tick in 7..=21{assert_eq!(c.complete(&w,tick,Some(near),false,&mut none,|_,_,_|panic!()),Step::Countdown);}
+        assert_eq!(c.remaining,0);let mut d=draws(4,None);let mut count=0;
+        assert_eq!(c.complete(&w,22,Some(near),false,&mut d,|egg,pos,_|{assert_eq!(egg.item,spawn_egg::COW);assert_eq!(pos,[10.5,221.,6.5]);count+=1;Attempt::Skipped}),Step::NoCandidate);
+        assert_eq!(count,4);assert_eq!(c.remaining,0);assert!(d.0.is_empty());
+        let mut d=draws(4,599);let mut n=0;assert_eq!(c.complete(&w,23,Some(near),false,&mut d,|_,_,_|{n+=1;if n<=2{Attempt::Spawned}else{Attempt::Skipped}}),Step::Spawned(2));assert_eq!(c.remaining,799);assert!(d.0.is_empty());
+        let bytes=c.bytes(&w).unwrap();let mut cold=Clock::from_bytes(&w,&bytes).unwrap();assert_eq!(cold,c);assert_eq!(cold.complete(&w,23,Some(near),false,&mut none,|_,_,_|panic!()),Step::Duplicate);
+        cold.remaining=0;let mut d=draws(1,0);assert_eq!(cold.complete(&w,24,Some(near),false,&mut d,|_,_,_|Attempt::Reset),Step::Reset(0));assert_eq!(cold.remaining,200);
+        w.set_block_quiet(p,block::GENERATOR);assert!(Clock::from_bytes(&w,&bytes).is_none());assert!(!cold.configure(&w,&mut inv,GameMode::Survival));assert_eq!(inv.held().unwrap().count,2);
+        println!("SPAWN_EGG_SPAWNER_CLOCK_OK actual_anchor=1 configure_preserves_delay=1 default20=1 source_range16=1 exact4_draws=1 max799=1 cap_reset200=1 cold_no_replay=1");
+    }
+}

@@ -469,3 +469,5 @@ pub(crate) mod spawn_egg;
 
 #[cfg(feature="qa-spawn-egg-farm")]
 pub(crate) mod spawn_egg_farm;
+
+#[cfg(feature="qa-spawn-egg-spawner-clock")] pub(crate) mod egg_spawner_clock;

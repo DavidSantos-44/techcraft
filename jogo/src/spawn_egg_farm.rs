@@ -77,12 +77,12 @@ fn rabbit_offspring(b:RabbitBiome,parent:RabbitVariant,draw:&mut impl NaturalDra
     let _=bounded(draw,2)?;Ok(parent)
 }
 fn supported(egg:Egg)->bool{matches!(egg.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep|MobKind::Rabbit)}
-fn station(_w:&World,id:BlockId)->bool{
+pub(crate) fn station(_w:&World,id:BlockId)->bool{
     if matches!(id,block::BLAZE_SPAWNER|block::CAVE_SPIDER_SPAWNER|crate::bastiao::MAGMA_CUBE_SPAWNER){return true}
     #[cfg(feature="qa-masmorra")] if id==crate::masmorra::GERADOR{return true}
     false
 }
-fn plain(s:ItemStack)->bool{
+pub(crate) fn plain(s:ItemStack)->bool{
     s.count>0&&s.durability.is_none()&&s.enchants.is_empty()&&s.name.is_none()&&s.trim.is_none()
         &&s.shulker_box.is_none()&&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
 }
