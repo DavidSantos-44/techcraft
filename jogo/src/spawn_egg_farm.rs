@@ -174,7 +174,7 @@ mod tests{
         assert_eq!(counts,[0,80,0,20,0,0]);assert_eq!(rabbit_variant(RabbitBiome::Gold,&mut Script::new(&[(100,99)],&[])),Ok(Gold));
         assert_eq!(rabbit_offspring(RabbitBiome::White,Salt,&mut Script::new(&[(100,99),(20,0)],&[])),Ok(WhiteSplotched));
         assert_eq!(rabbit_offspring(RabbitBiome::White,Salt,&mut Script::new(&[(100,99),(20,1),(2,1)],&[])),Ok(Salt));
-        let mut w=World::new_dimension(42,crate::dimension::Dimension::Nether);
+        let mut w=(1..=64).map(World::new).find(|w|rabbit_biome(w,Vec3::new(5.5,101.,5.5))==Ok(RabbitBiome::Other)).expect("native non-snow/non-desert source biome fixture");
         w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));let p=IVec3::new(5,100,5);w.set_block_quiet(p,block::STONE);
         let items=ItemRegistry::new();let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&items,spawn_egg::RABBIT,2));let mut mobs=Vec::new();
         let receipt=use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:p,face:IVec3::new(0,1,0)},901,0,256,&mut Script::new(&[(100,57)],&[0.25])).unwrap();
