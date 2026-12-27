@@ -13486,7 +13486,13 @@ impl App {
                         ArrowEvent::HitShulkerBolt {index} => {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
                         }
-                        ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
+                        ArrowEvent::Flying => {
+                            #[cfg(feature="qa-skeleton-trap-embedded-arrow")]
+                            if crate::horse::embedded_arrow::try_pickup(&mut projectile,&self.world,self.player.aabb(),self.survival.mode,&mut self.survival.inventory,&self.items){
+                                continue
+                            }
+                            self.endgame.projectiles.push(projectile)
+                        },
                         ArrowEvent::HitItemFrame{frame}=>{
                             self.strike_item_frame(frame,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
                         }

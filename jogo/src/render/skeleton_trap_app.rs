@@ -460,6 +460,31 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
             assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
             assert!(a.endgame.projectiles.iter().any(|p|*p==shot),"cold player SPB1 metadata exact");
             println!("SKELETON_TRAP_PLAYER_GEAR_APP_OK real_drop_bow=1 actual_draw_release=1 offhand_spectral=1 cold_SPB1=1");
+            #[cfg(feature="qa-skeleton-trap-embedded-app")]{
+                let wall=IVec3::new(11,221,8);a.world.set_block_quiet(wall,crate::block::STONE);
+                a.player.pos=Vec3::new(8.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+                a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;a.survival.inventory.set_selected(0);
+                {let ar=&mut *a;assert!(ar.bow_draw.begin_with_offhand(&ar.survival.inventory,ar.survival.mode,ar.survival.offhand()));
+                    ar.bow_draw.advance(1.,&ar.survival.inventory,ar.survival.mode);}
+                let fired=a.release_player_bow().ok_or("second physical bow release")?;
+                assert!(fired.player_gear_arrow.is_some_and(|m|m.ammo.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL));
+                a.endgame.projectiles.push(fired);
+                for _ in 0..3{assert!(a.update_world_if_playing(0.05));if a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)){break}}
+                let embedded=*a.endgame.projectiles.iter().find(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)).ok_or("real wall embed absent")?;
+                assert_eq!(embedded.player_gear_ground.unwrap().shake,7);assert!(embedded.recoverable);
+                let before=a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL);
+                assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+                assert!(a.endgame.projectiles.iter().any(|p|*p==embedded),"PGE1 cold state altered");
+                a.player.pos=Vec3::new(10.5,220.,8.5);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+                for _ in 0..10{assert!(a.update_world_if_playing(0.05));if !a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)){break}}
+                assert!(!a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)),"actual player pickup absent");
+                assert_eq!(a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL),before+1);
+                assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+                assert!(!a.endgame.projectiles.iter().any(|p|p.player_gear_ground.is_some_and(|g|g.block==wall)));
+                assert_eq!(a.survival.inventory.count_item(crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL),before+1);
+                println!("SKELETON_TRAP_EMBEDDED_APP_OK actual_held_arrow=1 real_wall=1 cold_PGE1=1 actual_player_pickup=1 no_replay=1");
+            }
+
         }
         #[cfg(feature="qa-skeleton-trap-player-helmet")]{
             use crate::horse::skeleton_equipment::Gear;

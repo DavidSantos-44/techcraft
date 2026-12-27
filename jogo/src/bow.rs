@@ -240,6 +240,7 @@ fn step_arrow_with_targets(
 )->ArrowEvent{
     #[cfg(feature="qa-skeleton-trap-player-bow")] if let Some(meta)=p.player_gear_arrow{
         if !meta.fits(p){return ArrowEvent::Expired}
+        #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if p.player_gear_ground.is_some_and(|g|!world.is_resident(g.block)){return ArrowEvent::Flying;}
         let Ok(mut clock)=crate::native_world_clock::Clock::from_parts(0,0,meta.phase,false)else{return ArrowEvent::Expired};
         let Ok(ticks)=clock.advance_completed_frame(dt.min(0.1))else{return ArrowEvent::Expired};
         p.player_gear_arrow.as_mut().unwrap().phase=clock.remainder();
@@ -249,8 +250,15 @@ fn step_arrow_with_targets(
             let wet=crate::fluid::water_contains_point(world,p.pos);
             let fire=&mut p.player_gear_arrow.as_mut().unwrap().fire_ticks;
             *fire=if wet{0}else{fire.saturating_sub(1)};
+            #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if p.player_gear_ground.is_some(){
+                use crate::horse::embedded_arrow::{self,GroundTick};
+                match embedded_arrow::advance(p,world){
+                    GroundTick::Embedded=>continue,GroundTick::Unknown=>return ArrowEvent::Flying,GroundTick::Expired=>return ArrowEvent::Expired,GroundTick::Detached=>{}
+                }
+            }
             let event=step_arrow_segment(p,world,mobs,dragon,sentries,bolts,player,0.05,true);
             if event!=ArrowEvent::Flying{return event}
+            #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if p.player_gear_ground.is_some(){continue;}
             let in_water=crate::fluid::water_contains_point(world,p.pos);
             p.vel=p.vel*if in_water{0.6}else{0.99};p.vel.y-=1.;
         }
@@ -378,6 +386,10 @@ fn step_arrow_segment(p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&
             p.pos = contact;
             p.age = p.lifetime;
             return ArrowEvent::HitCrystal { pos: block.block };
+        }
+        #[cfg(feature="qa-skeleton-trap-embedded-arrow")]
+        if selected_native&&block.id!=crate::block::CHORUS_FLOWER&&crate::horse::embedded_arrow::embed(p,world,block.block,block.id,contact,dir,block.distance){
+            return ArrowEvent::Flying
         }
         let normal = Vec3::new(block.normal.x as f32, block.normal.y as f32, block.normal.z as f32);
         let drop = if p.recoverable && world.is_resident(block.block) {

@@ -1,0 +1,51 @@
+name: Actual physical embedded arrow in signed App, native pickup and cold PGE1
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-embedded-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general72-stage,qa-skeleton-trap-embedded-app'
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual native source and cold records in all G72 features
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib skeleton_trap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/trap.log"
+          for marker in SKELETON_TRAP_CLOCK_OK SKELETON_TRAP_NATIVE_ID_OK SKELETON_TRAP_GROUP_OK SKELETON_TRAP_MOUNT_LINK_OK SKELETON_TRAP_IMPULSE_OK SKELETON_TRAP_PROFILE_OK SKELETON_TRAP_GEAR_PROFILE_OK SKELETON_TRAP_DAMAGE_NATIVE_OK SKELETON_TRAP_HELMET_SHEET_OK SKELETON_TRAP_VISUAL_CORE_OK SKELETON_TRAP_TYPED_COMBAT_OK SKELETON_TRAP_NATIVE_SUN_OK SKELETON_TRAP_ARROW_SOURCE_OK SKELETON_TRAP_ARROW_TICK_OK SKELETON_TRAP_ARROW_PROFILE_OK SKELETON_TRAP_GEAR_NATIVE_DEATH_OK SKELETON_TRAP_GEAR_DROP_ENDPOINT_OK SKELETON_TRAP_ITEM_PROFILE_OK SKELETON_TRAP_CREDIT_CORE_OK SKELETON_TRAP_STORM_TICK_OK SKELETON_TRAP_GEAR_TOOLTIP_OK SKELETON_TRAP_PLAYER_GEAR_SHOT_OK SKELETON_TRAP_PLAYER_GEAR_SWEEP_OK SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK SKELETON_TRAP_PLAYER_HELMET_AIR_OK SKELETON_TRAP_EMBEDDED_ARROW_OK SKELETON_TRAP_EMBEDDED_PROFILE_OK; do grep -q "$marker" "$RUNNER_TEMP/trap.log"; done
+          cargo test --locked --features "$FEATURES" --lib general71_equine_cargo_and_ocelot_profiles_cannot_mix -- --nocapture
+      - name: Real signed disposable App stage, pause, cold and replay
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/trap-app-stage"
+          python ../qa-trabalho/integracao/skeleton_trap_stage_process.py "$exe" "$RUNNER_TEMP/trap-app-stage" | tee "$RUNNER_TEMP/trap-app.log"
+          for marker in SKELETON_TRAP_CREDIT_APP_OK SKELETON_TRAP_GEAR_TOOLTIP_APP_OK SKELETON_TRAP_PLAYER_GEAR_APP_OK SKELETON_TRAP_PLAYER_HELMET_APP_OK SKELETON_TRAP_STORM_APP_OK SKELETON_TRAP_EMBEDDED_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/trap-app.log"; done

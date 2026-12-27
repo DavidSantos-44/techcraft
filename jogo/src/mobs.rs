@@ -2392,7 +2392,7 @@ impl Mob {
         for seed in 1..=16384{
             let mut probe=*self;probe.rng=seed;probe.health=0.;
             let(d,_)=probe.death_loot_with(None,items,true);
-            if d.iter().any(|s|s.durability.is_some_and(|v|v>0)&&s.components.skeleton_gear().is_some_and(|(g,_)|g==wanted)){
+            if d.iter().any(|s|s.durability.is_some_and(|v|v>=3)&&s.components.skeleton_gear().is_some_and(|(g,_)|g==wanted)){
                 self.rng=seed;return true
             }
         }false
