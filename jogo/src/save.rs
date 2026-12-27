@@ -9601,3 +9601,11 @@ fn skeleton_trap_gear_profile_old_reader_refuses_actual_positive(){
     assert!(game_from_bytes(&bytes).is_err());
     println!("SKELETON_TRAP_GEAR_FEATURE_OFF_OK");
 }
+
+#[cfg(feature="qa-skeleton-trap-profile")]
+pub(crate) fn skeleton_trap_header(path:&std::path::Path)->bool{
+    let mut b=[0;8];if std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_err(){return false;}
+    let v=save_version_of(&b);
+    #[cfg(feature="qa-skeleton-trap-gear-profile")] if v==Some(skeleton_gear_profile::VERSION){return true;}
+    v==Some(skeleton_trap_profile::VERSION)
+}

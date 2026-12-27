@@ -1,0 +1,187 @@
+//! Signed preview: one actual armed skeleton horse, native tick trigger,
+//! mounted skeleton objects, source impulse movement, visual-only flash,
+//! and exact cold STG1 equipment ownership. The ordinary storm scheduler
+//! and full gear effects remain separate; never enable in a personal world.
+use super::*;
+use crate::{horse::{HorseFleet,TrapClock,TrapTick,PlayerObservation,TrapReceipt},equine_cargo::Species,
+    horse_breeding::{Attributes,Life,Phenotype,Record},save::PlayerSave,shell::create_world_entry};
+use std::io::Write;
+const ROOT:&str="skeleton-trap-bancada.cfg";const SCENE:&str="skeleton-trap-cena.cfg";
+const ROOT_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP DISPOSABLE ROOT 1\n";const SCENE_SIGN:&[u8]=b"TECHCRAFT SKELETON TRAP ROOM 1\n";
+const NAME:&str="Cavalo esqueleto - armadilha e cavaleiros";const SEED:u64=956;
+const HORSE:u32=956101;
+const P:Vec3=Vec3::new(16.5,220.,16.5);
+pub(super) struct Runtime{path:std::path::PathBuf,clocks:Vec<TrapClock>,receipt:Option<TrapReceipt>,lightning_count:u32}
+fn plain(p:&Path,dir:bool)->bool{
+    let Ok(m)=p.symlink_metadata()else{return false};
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false}}
+    if dir{m.file_type().is_dir()}else{m.file_type().is_file()}
+}
+fn marker(p:&Path,b:&[u8])->bool{plain(p,false)&&p.metadata().is_ok_and(|m|m.len()==b.len()as u64)&&std::fs::read(p).ok().as_deref()==Some(b)}
+fn put(p:&Path,b:&[u8])->Result<(),String>{
+    if b.is_empty(){return Err("arquivo vazio".into())}
+    let mut f=std::fs::OpenOptions::new().create_new(true).write(true).open(p).map_err(|e|e.to_string())?;
+    f.write_all(b).and_then(|_|f.sync_all()).map_err(|e|e.to_string())
+}
+pub(super) fn claims(path:&Path)->bool{path.parent().is_some_and(|p|p.join(SCENE).symlink_metadata().is_ok())||save::skeleton_trap_header(path)}
+pub(super) fn signed(path:&Path)->bool{
+    let Some(parent)=path.parent()else{return false};let Some(root)=crate::launch_root::ordinary_end_root()else{return false};
+    let slug=crate::shell::sanitize_world_name(NAME);
+    marker(&root.join(ROOT),ROOT_SIGN)&&marker(&parent.join(SCENE),SCENE_SIGN)&&plain(&root.join("mundos"),true)&&plain(parent,true)&&plain(path,false)
+        &&java_end_runtime::ordinary_path(path)&&parent.file_name().and_then(|n|n.to_str())==Some(slug.as_str())
+        &&path.file_name().and_then(|n|n.to_str())==Some(crate::shell::WORLD_SAVE_FILE)
+        &&parent.canonicalize().ok()==root.join("mundos").join(slug).canonicalize().ok()
+        &&!["equine-cargo-cena.cfg","equine-breed-cena.cfg","donkey-natural-cena.cfg","equine-ride-cena.cfg","ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-cena.cfg","parrot-natural-cena.cfg","parrot-wander-cena.cfg","goat-ram-cena.cfg","goat-repeat-cena.cfg","goat-horn-cena.cfg","geral58-cena.cfg","geral59-cena.cfg","geral60-cena.cfg","geral61-cena.cfg","geral62-cena.cfg","armadillo-scute-cena.cfg","armadillo-growth-cena.cfg"].into_iter().any(|n|parent.join(n).symlink_metadata().is_ok())
+}
+pub(super) fn visual_root_authenticated()->bool{crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))}
+pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    if !signed(path){return Err("STQ1 fora da bancada descartável assinada".into())}
+    let g=save::game_from_bytes(&std::fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let w=&g.world;let a=w.skeleton_trap_archive();let clock=w.native_clock.ok_or("relógio ausente")?;
+    if !a.riders.is_empty()&&w.skeleton_gear_archive().len()!=a.riders.len(){return Err("Cavaleiros sem equipamento nativo".into());}
+    if g.base_seed!=SEED||w.seed!=SEED||g.dimension!=Dimension::Overworld
+        ||g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival)
+        ||!g.village_mobs.is_empty()||!w.farm_records().is_empty()
+        ||!matches!(w.horse_records().len(),1|4)
+        ||w.horse_records().iter().any(|b|!(HORSE..=HORSE+3).contains(&b.id))
+        ||w.horse_records().iter().filter(|b|b.health>0.).any(|b|!w.equine_archive().iter().any(|v|v.id==b.id&&v.species==Species::Skeleton))
+        ||w.equine_archive().iter().any(|v|v.species!=Species::Skeleton)
+        ||a.armed.len()>1||a.riders.len()>4||a.motion.len()>3
+        ||a.armed.iter().any(|r|r.horse!=HORSE||r.last!=clock.simulated_ticks())
+        ||w.horse_records().iter().any(|b|b.health>0.&&!b.tamed&&!a.armed.iter().any(|r|r.horse==b.id))
+        ||g.others.iter().any(|d|!d.world.skeleton_gear_archive().is_empty()||!d.world.skeleton_trap_archive().is_empty()||!d.world.horse_records().is_empty()||!d.world.equine_archive().is_empty()){
+        return Err("Estado incompatível com a bancada do cavalo-esqueleto".into())
+    }
+    Ok(true)
+}
+fn next_unit(state:&mut u64)->f64{
+    // Stable runtime stream per completed trigger, not original Java seed
+    // parity. Each native triangle receives two unbiased 53-bit draws.
+    *state=state.wrapping_add(0x9e3779b97f4a7c15);
+    let mut x=*state;x=(x^(x>>30)).wrapping_mul(0xbf58476d1ce4e5b9);x=(x^(x>>27)).wrapping_mul(0x94d049bb133111eb);
+    ((x^(x>>31))>>11)as f64*(1./9007199254740992.)
+}
+impl App{
+    fn skeleton_trap_active(&self)->bool{
+        self.world.dimension==Dimension::Overworld&&self.base_seed==SEED&&self.horses.equine_stage_active()
+            &&self.skeleton_trap.as_ref().is_some_and(|r|self.current_world.as_ref().is_some_and(|e|e.save_path==r.path))
+    }
+    pub(super) fn bind_skeleton_trap(&mut self,path:&Path)->Result<(),String>{
+        if !signed(path)||self.base_seed!=SEED||self.world.dimension!=Dimension::Overworld||!self.horses.equine_stage_active(){return Err("bancada de armadilha inválida".into())}
+        let gear=self.world.take_skeleton_gear_archive();let a=self.world.take_skeleton_trap_archive();
+        let clocks=self.horses.restore_skeleton_trap_archive(&mut self.mobs,&a,&self.items).ok_or("vínculo nativo inválido")?;
+        if !crate::horse::skeleton_equipment::restore_gear_records(&mut self.mobs,&gear,&self.items){return Err("Equipamento sem proprietário nativo".into());}
+        self.skeleton_trap=Some(Runtime{path:path.to_path_buf(),clocks,receipt:None,lightning_count:0});
+        self.eco=None;self.eco_texto=None;
+        #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
+        Ok(())
+    }
+    pub(super) fn complete_skeleton_trap_ticks(&mut self,before:u64,clock:crate::native_world_clock::Clock){
+        if !self.skeleton_trap_active(){return}
+        let Some(mut state)=self.skeleton_trap.take()else{return};
+        let player=PlayerObservation{pos:self.player.pos,alive:!self.survival.is_dead(),spectator:false};
+        for tick in before.saturating_add(1)..=clock.simulated_ticks(){
+            let active=|p:Vec3|{let b=p.block_pos();self.streamer.is_active(ChunkPos::from_world(b.x,b.z))};
+            self.horses.advance_skeleton_damage_windows(&self.world,&mut self.mobs,&active);
+            self.horses.sync_selected_skeleton_mounts(&mut self.mobs);
+            self.horses.advance_skeleton_impulses(&self.world,&active);
+            self.horses.sync_selected_skeleton_mounts(&mut self.mobs);
+            for c in &mut state.clocks{
+                if !c.armed(){continue}
+                let id=c.horse;
+                let Some(body)=self.horses.records().iter().find(|h|h.id==id&&h.health>0.).copied()else{continue};
+                let resident=active(body.pos)&&self.world.is_resident(body.pos.block_pos());
+                let nearby=player.near(body.pos);let mut receipt=None;
+                let mut seed=self.base_seed^tick.rotate_left(17)^u64::from(id);
+                let b=body.pos.block_pos();let cp=ChunkPos::from_world(b.x,b.z);
+                let day=if clock.daylight(){clock.day_ticks().saturating_sub(clock.simulated_ticks()-tick)}else{clock.day_ticks()};
+                let inhabited=self.world.engine_occupation.as_ref().and_then(|l|l.at(cp,&self.world,&self.streamer)).and_then(|n|{
+                    let missing=crate::phantom_attempt::java_chunk_occupation_delta(clock.simulated_ticks()-tick,cp,true,true,[[self.player.pos.x as f64,self.player.pos.z as f64]]);
+                    n.checked_sub(missing)
+                });
+                let effective=inhabited.map(|n|crate::phantom_attempt::java_regional_difficulty_at(self.settings.difficulty,day,Some(n)));
+                let result=c.complete(tick,resident,nearby,||{
+                    let Some(effective)=effective else{return false};
+                    let mut draws=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^u64::from(id),tick,cp);
+                    receipt=self.horses.commit_selected_equipped_skeleton_trap(id,&self.world,&mut self.mobs,256,||next_unit(&mut seed),&self.items,effective,&mut draws);receipt.is_some()
+                });
+                if result==TrapTick::Triggered{
+                    if let Some(r)=receipt{
+                        self.lightning_pos=Some(body.pos);self.weather.flash=1.;
+                        self.audio.play(Sound::Thunder,0.9);state.lightning_count+=1;state.receipt=Some(r);
+                    }
+                }else if result==TrapTick::Expired{let _=self.horses.discard_expired_skeleton_trap(id,&self.items);}
+            }
+            state.clocks.retain(|c|c.armed()&&self.horses.records().iter().any(|h|h.id==c.horse&&h.health>0.));
+        }
+        self.skeleton_trap=Some(state);
+    }
+    pub(super) fn sync_skeleton_trap_after_mobs(&mut self){
+        if self.skeleton_trap_active(){self.horses.sync_selected_skeleton_mounts(&mut self.mobs);}
+    }
+    pub(super) fn archive_skeleton_trap(&mut self)->bool{
+        if self.skeleton_trap.is_none(){
+            return self.world.skeleton_gear_archive().is_empty()&&self.world.skeleton_trap_archive().is_empty()&&!self.mobs.iter().any(|m|m.trap_rider||m.trap_equipment.is_some())
+                &&self.inactive.iter().all(|d|d.world.skeleton_gear_archive().is_empty()&&d.world.skeleton_trap_archive().is_empty()&&!d.mobs.iter().any(|m|m.trap_rider||m.trap_equipment.is_some()));
+        }
+        if !self.skeleton_trap_active()||!self.current_world.as_ref().is_some_and(|e|signed(&e.save_path)){return false}
+        self.horses.sync_selected_skeleton_mounts(&mut self.mobs);
+        let state=self.skeleton_trap.as_mut().unwrap();
+        state.clocks.retain(|c|c.armed()&&self.horses.records().iter().any(|h|h.id==c.horse&&h.health>0.));
+        let Some((a,gear))=self.horses.skeleton_trap_and_gear_archive(&state.clocks,&self.mobs,&self.items)else{return false};
+        let Ok(v)=self.horses.equine_archive(&self.items)else{return false};
+        self.world.replace_skeleton_trap_and_gear_archives(self.horses.records(),self.horses.native_archive(),&v,a,&gear,&self.items)
+    }
+}
+pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
+    if !root.is_absolute(){return Err("raiz absoluta nova".into())}
+    std::fs::create_dir(root).map_err(|e|e.to_string())?;put(&root.join(ROOT),ROOT_SIGN)?;
+    let mut w=World::new(SEED);w.generate_area(ChunkPos::new(0,0),3);
+    for x in 0..40{for z in 0..40{for y in 219..227{w.set_block_quiet(IVec3::new(x,y,z),if y==219{crate::block::GRASS}else{crate::block::AIR});}}}
+    w.relight_area(ChunkPos::new(1,1));
+    let clock=crate::native_world_clock::Clock::from_parts(18000,0,0,false).map_err(|_|"relógio")?;
+    if !crate::native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio inválido".into())}
+    #[cfg(feature="qa-slime-occupation-native")] {w.engine_occupation=crate::slime_population::EngineOccupation::new(clock);}
+    let reg=crate::item::ItemRegistry::new();let mut fleet=HorseFleet::new(SEED);
+    let record=Record{id:HORSE,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength:0.5,movement_speed:0.20000000298023224}};
+    let arm=fleet.arm_selected_skeleton_trap(HORSE,P,record,0).ok_or("armadilha inválida")?;
+    let a=fleet.skeleton_trap_archive(&[arm],&[],&reg).ok_or("arquivo inicial")?;
+    if !w.replace_skeleton_trap_archives(fleet.records(),fleet.native_archive(),&fleet.equine_archive(&reg).map_err(|e|format!("{e:?}"))?,a,&reg){return Err("arquivo inválido".into())}
+    let mut st=SurvivalState::new();st.mode=GameMode::Survival;
+    st.inventory.slots[0]=Some(ItemStack::new(&reg,crate::item::ITEM_DIAMOND_SWORD,1));
+    st.inventory.slots[1]=Some(ItemStack::new(&reg,crate::item::ITEM_SADDLE,3));
+    let feet=P+Vec3::new(0.,0.,14.);let d=P+Vec3::new(0.,0.75,0.)-(feet+Vec3::new(0.,1.62,0.));
+    let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
+    let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
+    let bytes=save::game_to_bytes(&w,Some(&player),&HashMap::new());save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
+    put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),SCENE_SIGN)?;
+    println!("SKELETON_TRAP_STAGE_OK worlds=1 armed=1 no_preplaced_riders=1");Ok(())
+}
+pub fn skeleton_trap_open_proof()->Result<(),String>{
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary root")?;
+    if !marker(&root.join("qa-skeleton-trap-proof.txt"),b"TECHCRAFT SKELETON TRAP DISPOSABLE PROCESS 1\n"){return Err("disposable marker required".into())}
+    let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
+    let open=||->Result<Box<App>,String>{let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("skeleton-trap-audio.cfg"))));
+        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)};
+    let mut a=open()?;assert_eq!(a.horses.records().len(),1);assert!(a.mobs.is_empty());assert_eq!(a.skeleton_trap.as_ref().unwrap().clocks.len(),1);
+    assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),1);
+    let ticks=a.native_clock.unwrap().simulated_ticks();assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.native_clock.unwrap().simulated_ticks(),ticks);assert_eq!(a.skeleton_trap.as_ref().unwrap().clocks[0].elapsed(),1);
+    a.screen=ShellScreen::Paused;a.player.pos=P+Vec3::new(0.,0.,9.);assert!(!a.update_world_if_playing(0.1));assert_eq!(a.horses.records().len(),1);
+    a.screen=ShellScreen::Playing;assert!(a.update_world_if_playing(0.05));
+    assert_eq!(a.horses.records().len(),4);assert_eq!(a.mobs.iter().filter(|m|m.trap_rider&&m.trap_mount.is_some()).count(),4);
+    let runtime=a.skeleton_trap.as_ref().unwrap();assert_eq!(runtime.lightning_count,1);assert!(runtime.clocks.is_empty());assert!(runtime.receipt.as_ref().unwrap().lightning_visual_only);
+    assert_eq!(a.lightning_pos,Some(P));assert!(a.weather.flash>0.);
+    let before=a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items).unwrap();assert_eq!(before.0.motion.len(),3);assert_eq!(before.1.len(),4);
+    assert!(a.mobs.iter().all(|m|m.trap_equipment.as_ref().is_some_and(|g|g.bow().0.item==crate::item::ITEM_BOW&&g.helmet().is_some_and(|h|h.0.item==crate::item::ITEM_IRON_HELMET))));
+    assert!(a.mobs.iter().all(|m|m.trap_damage.is_some_and(|d|d.ticks()==60)));
+    let bodies=a.horses.records().to_vec();assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.horses.records(),&bodies);assert_eq!(a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items),Some(before));
+    assert!(a.mobs.iter().all(|m|m.trap_damage.is_some_and(|d|d.ticks()==0)));
+    for _ in 0..18{assert!(a.update_world_if_playing(0.05));}
+    assert_eq!(a.horses.records().len(),4);assert_eq!(a.skeleton_trap.as_ref().unwrap().lightning_count,0);
+    assert!(a.horses.records().iter().skip(1).any(|h|(h.pos-P).length()>0.2));
+    let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
+    assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    println!("SKELETON_TRAP_EQUIPPED_APP_OK actual_clock=1 no_preplaced=1 paused=1 native_group=4 visual_lightning_once=1 impulse=1 cold_STG1=1 equipped4=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())
+}

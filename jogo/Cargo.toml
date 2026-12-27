@@ -147,7 +147,7 @@ qa-skeleton-trap-equipment = ["qa-skeleton-trap-profile","qa-slime-scheduler-nat
 qa-skeleton-trap-gear-native = ["qa-skeleton-trap-equipment"]
 qa-skeleton-trap-gear-profile = ["qa-skeleton-trap-gear-native"]
 qa-skeleton-trap-damage = ["qa-skeleton-trap-gear-profile"]
-qa-skeleton-trap-app = ["qa-skeleton-trap-profile","qa-equine-cargo-app","qa-equine-native-riding","qa-equine-visual"]
+qa-skeleton-trap-app = ["qa-skeleton-trap-damage","qa-equine-cargo-app","qa-equine-native-riding","qa-equine-visual","qa-slime-occupation-native"]
 qa-equine-cargo-app = ["qa-equine-cargo-controls","qa-native-clock-new-world"]
 qa-equine-visual = ["qa-equine-cargo-app"]
 qa-equine-birth-native = ["qa-equine-cargo-fleet","qa-horse-birth-native"]
@@ -737,3 +737,7 @@ required-features = ["qa-equine-ride-app"]
 [[example]]
 name = "qa_general72_stage"
 required-features = ["main-consolidada","qa-general72-stage"]
+
+[[example]]
+name = "qa_skeleton_trap_stage"
+required-features = ["qa-skeleton-trap-app"]

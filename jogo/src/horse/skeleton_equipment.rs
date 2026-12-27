@@ -129,6 +129,28 @@ impl NativeGear{
         else{h.durability=Some(d-wear);self.helmet=Some(h);Some(HelmetTick::Protected)}
     }
 }
+
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+pub(crate) fn prepare_group_gear(items:&ItemRegistry,effective:f32,draw:&mut impl NaturalDraws)->Option<[NativeGear;4]>{
+    let order=[Gear::Bow,Gear::IronHelmet];
+    Some([NativeGear::new(items,effective,order,draw)?,NativeGear::new(items,effective,order,draw)?,
+        NativeGear::new(items,effective,order,draw)?,NativeGear::new(items,effective,order,draw)?])
+}
+#[cfg(feature="qa-skeleton-trap-gear-native")]
+impl super::HorseFleet{
+    /// All gear is constructed before the body transaction. Existing
+    /// commit appends exactly the four native receipt identities; no
+    /// second fallible item allocation after a successful group commit.
+    pub(crate) fn commit_selected_equipped_skeleton_trap(&mut self,id:super::HorseId,w:&crate::world::World,mobs:&mut Vec<crate::mobs::Mob>,
+        mob_capacity:usize,unit:impl FnMut()->f64,items:&ItemRegistry,effective:f32,draw:&mut impl NaturalDraws)->Option<super::TrapReceipt>{
+        let prepared=prepare_group_gear(items,effective,draw)?;
+        let begin=mobs.len();let receipt=self.commit_selected_skeleton_trap(id,w,mobs,mob_capacity,unit)?;
+        for ((m,link),gear) in mobs[begin..].iter_mut().zip(receipt.riders).zip(prepared){
+            debug_assert_eq!(m.id,link.skeleton);debug_assert_eq!(m.trap_mount,Some(link.horse));m.trap_equipment=Some(gear);
+        }
+        Some(receipt)
+    }
+}
 #[cfg(feature="qa-skeleton-trap-gear-native")]
 pub(crate) fn equip_native_trap_riders(receipt:&super::TrapReceipt,mobs:&mut [crate::mobs::Mob],items:&ItemRegistry,
     effective:f32,order:[Gear;2],draw:&mut impl NaturalDraws)->bool{
