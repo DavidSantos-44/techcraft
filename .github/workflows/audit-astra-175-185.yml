@@ -1,0 +1,47 @@
+name: Audit approved Astra 175-185 visual cohort
+on:
+  push:
+    branches: ['dot/qa-visual-175-185-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact already-tracked source blob identities
+        run: python qa-trabalho/integracao/astra_visual_175_185.py
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hydrate exact reviewed PR objects inside disposable checkout
+        run: python qa-trabalho/integracao/astra_visual_175_185.py --hydrate
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Full combined selected source tests
+        working-directory: jogo
+        run: cargo test --locked --features main-consolidada --lib -- --test-threads=1
+      - name: Linux independent GPU draws of all new rigs
+        if: runner.os == 'Linux'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+          for rig in marcha malha pluma velo faisca lamento gel fenda basalto argento aurum; do
+            cargo test --locked --features main-consolidada --lib "${rig}_offscreen" -- --ignored --nocapture --test-threads=1
+          done
+      - name: Combined executable smoke build
+        working-directory: jogo
+        run: cargo build --locked --features main-consolidada --bin jogo-voxel-david
