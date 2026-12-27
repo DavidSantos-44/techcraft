@@ -17679,6 +17679,8 @@ impl App {
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
         #[cfg(feature="qa-mob-face-copy-probe")]
         let probe_begin=self.mob_face_probe.active.get().then(||(Instant::now(),out.len()));
+        #[cfg(feature="qa-mob-face-copy-candidate")]
+        let reuse_face_corners=self.mob_face_probe.candidate.get();
         let padrao = || crate::mob_model::live_mob_parts(mob, &params);
         #[cfg(feature="qa-camaras")]
         let partes = self.world.camaras.perfil(mob.id).map_or_else(padrao, |(tipo,escuro)|
@@ -17695,6 +17697,31 @@ impl App {
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
+                #[cfg(feature="qa-mob-face-copy-candidate")]
+                if reuse_face_corners {
+                    // The four arithmetic expressions and attributes
+                    // are identical to the reference below. Triangle
+                    // order remains 0,1,2,0,2,3; no indexed mesh change.
+                    let vertices=std::array::from_fn::<GpuVertex,4,_>(|i| {
+                        let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
+                            else{base+rotate_yaw(face.corners[i]*scale)};
+                        GpuVertex {
+                            position: [p.x, p.y, p.z],
+                            normal: [n.x, n.y, n.z],
+                            color: [
+                                tint[0] * face.shade,
+                                tint[1] * face.shade,
+                                tint[2] * face.shade,
+                                1.0,
+                            ],
+                            uv: uvs[i],
+                            tile,
+                            light,
+                        }
+                    });
+                    out.extend_from_slice(&[vertices[0],vertices[1],vertices[2],vertices[0],vertices[2],vertices[3]]);
+                    continue;
+                }
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
                         else{base+rotate_yaw(face.corners[i]*scale)};
