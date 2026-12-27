@@ -1346,7 +1346,9 @@ impl Mob {
     }
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn mark_egg_spawned(&mut self)->bool{
-        if !matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep)||!self.select_source_farm_dimensions(){return false;}
+        let supported=matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep);
+        #[cfg(feature="qa-spawn-egg-mooshroom")] let supported=supported||self.kind.is_mooshroom();
+        if !supported||!self.select_source_farm_dimensions(){return false;}
         self.egg_spawned=true;true
     }
     #[cfg(feature="qa-spawn-egg-farm")]

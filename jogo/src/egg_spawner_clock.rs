@@ -18,21 +18,25 @@ pub(crate) enum Step{Inactive,Duplicate,Countdown,NoCandidate,Spawned(u8),Reset(
 pub(crate) enum Attempt{Skipped,Spawned,Reset}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct Clock{pub anchor:IVec3,pub entity:ItemId,pub remaining:i16,pub last_tick:u64}
+fn supported_station(id:ItemId)->bool{
+    #[cfg(feature="qa-spawn-egg-mooshroom")] if id==spawn_egg::MOOSHROOM{return false} // native mycelium placement not represented yet
+    spawn_egg::by_item(id).is_some()
+}
 fn bounded(d:&mut impl Draws,n:u32)->Option<u32>{d.bounded(n).filter(|v|*v<n)}
 fn unit(d:&mut impl Draws)->Option<f64>{d.double().filter(|v|(0.0..1.0).contains(v))}
 impl Clock{
     pub(crate) fn new(w:&World,anchor:IVec3,entity:ItemId,at:u64)->Option<Self>{
-        (w.is_resident(anchor)&&spawn_egg_farm::station(w,w.get_block(anchor))&&spawn_egg::by_item(entity).is_some()).then_some(Self{anchor,entity,remaining:INITIAL,last_tick:at})
+        (w.is_resident(anchor)&&spawn_egg_farm::station(w,w.get_block(anchor))&&supported_station(entity)).then_some(Self{anchor,entity,remaining:INITIAL,last_tick:at})
     }
     pub(crate) fn valid(self,w:&World)->bool{
-        (-1..MAX).contains(&self.remaining)&&spawn_egg::by_item(self.entity).is_some()&&w.is_resident(self.anchor)&&spawn_egg_farm::station(w,w.get_block(self.anchor))
+        (-1..MAX).contains(&self.remaining)&&supported_station(self.entity)&&w.is_resident(self.anchor)&&spawn_egg_farm::station(w,w.get_block(self.anchor))
     }
     /// Source setEntityId changes next SpawnData id; no reset of Delay.
     /// Actual held inventory unit is consumed only if operation commits.
     pub(crate) fn configure(&mut self,w:&World,inv:&mut Inventory,mode:GameMode)->bool{
         if !self.valid(w){return false}
         let Some(s)=inv.held()else{return false};
-        if !spawn_egg_farm::plain(s)||spawn_egg::by_item(s.item).is_none(){return false}
+        if !spawn_egg_farm::plain(s)||!supported_station(s.item){return false}
         #[cfg(feature="qa-item-components-live")] if !s.components.is_empty(){return false}
         if !mode.is_creative()&&!inv.consume_from(inv.selected,1){return false}
         self.entity=s.item;true

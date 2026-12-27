@@ -6309,7 +6309,7 @@ fn spawn_egg_local_art_two_tints_all_native_views_no_atlas_change(){
         let drop=&pack.drop_icons.iter().find(|(i,_)|*i==egg.item).unwrap().1;assert_eq!(drop.pixel(0,0),primary);assert_eq!(drop.pixel(15,0),secondary);
     }
     std::fs::remove_dir_all(tmp).unwrap();
-    println!("SPAWN_EGG_LOCAL_ART_OK five_items=1 source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1");
+    println!("SPAWN_EGG_LOCAL_ART_OK selected_items={} source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1",crate::spawn_egg::EGGS.len());
 }
 
 // Local rabbit sheets, strict all-six acquisition, original fallback only.

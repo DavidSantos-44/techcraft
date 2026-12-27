@@ -284,10 +284,12 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
     // stonecutter/recovery/hay IDs. Any other new ID remains a failure.
     #[cfg(feature="qa-spawn-egg-catalog")] {
         let mut added:Vec<_>=items.ids().filter(|id|id.0>=5000).map(|id|id.0).collect();added.sort_unstable();
-        assert_eq!(added,[5000,5001,5002,5003,5004]);
+        let mut expected=vec![5000,5001,5002,5003,5004];
+        #[cfg(feature="qa-spawn-egg-mooshroom")] expected.push(5005);
+        assert_eq!(added,expected);
         for raw in added{let e=crate::spawn_egg::by_item(ItemId(raw)).expect("only selected registry extension");assert_eq!(e.item,ItemId(raw));assert_eq!(items.max_stack(e.item),64);}
     }
-    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)));
+    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)||cfg!(feature="qa-spawn-egg-mooshroom")&&id.0==5005));
     assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);

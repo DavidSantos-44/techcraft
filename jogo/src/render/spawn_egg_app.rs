@@ -73,6 +73,14 @@ impl App{
             &&!self.survival.inventory.slots.iter().flatten().any(|s|spawn_egg::by_item(s.item).is_some())
             &&!self.survival.offhand().is_some_and(|s|spawn_egg::by_item(s.item).is_some())
     }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    pub(super) fn dispense_spawn_egg(&mut self,p:IVec3,slot:usize,one:ItemStack)->bool{
+        if !self.spawn_egg_active(){return false}
+        let Some(counter)=self.survival.use_counter.checked_add(1).filter(|&v|v<(1u64<<45))else{return false};
+        let id=0x0000_6800_0000_0001u64+(counter<<1);
+        let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(p.x,p.z));
+        if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
+    }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
         if !self.spawn_egg_active(){return}
         let Ok(site)=spawn_egg_farm::ray_site(&self.world,&self.mobs,self.survival.mode,self.player.eye(),self.player.look_dir())else{return};
@@ -82,7 +90,7 @@ impl App{
         }}
         let Some(counter)=self.survival.use_counter.checked_add(1).filter(|&v|v<(1u64<<45))else{return};
         let id=0x0000_6800_0000_0001u64+(counter<<1);
-        let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return}};
+        let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return},#[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return};
         let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(at.x,at.z));
         if let Ok(receipt)=spawn_egg_farm::use_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,self.farm_clock,256,&mut draw){
             self.survival.use_counter=counter;if receipt.baby{self.farm_active=true;}
@@ -104,14 +112,22 @@ pub fn prepare_spawn_egg_stage(root:&Path)->Result<(),String>{
         if !crate::native_world_clock::prepare_ordinary_preview(&mut w,clock){return Err("relógio inválido".into())}
         if !w.place_egg_spawner_qa(cell(32,220,8),clock.simulated_ticks()){return Err("gerador nativo não criado".into())}
     }
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    {
+        let machine=cell(24,220,8);let lever=cell(24,220,9);w.set_block_quiet(machine,crate::dispenser::block(crate::dispenser::State{kind:crate::dispenser::Kind::Dispenser,facing:0,triggered:false}));w.set_block_quiet(lever,crate::block::LEVER_OFF);
+        let reg=ItemRegistry::new();if !crate::dispenser::prepare_inventory_slot_qa(&mut w,machine,0,ItemStack::new(&reg,spawn_egg::PIG,2),&reg){return Err("ejetor de ovos não preparado".into())}
+    }
     w.relight_area(ChunkPos::from_world(a+16,b+16));
     let reg=crate::item::ItemRegistry::new();let mut st=SurvivalState::new();st.mode=GameMode::Survival;
     for(i,id)in [spawn_egg::COW,spawn_egg::SHEEP,spawn_egg::CHICKEN,spawn_egg::RABBIT,spawn_egg::PIG].into_iter().enumerate(){st.inventory.slots[i]=Some(ItemStack::new(&reg,id,5));}
+    #[cfg(feature="qa-spawn-egg-mooshroom")] {st.inventory.slots[6]=Some(ItemStack::new(&reg,spawn_egg::MOOSHROOM,5));}
     let feet=p(8.5,220.,10.5);let d=p(8.5,219.99,8.5)-(feet+Vec3::new(0.,1.62,0.));
     let player=PlayerSave::new(feet,(-d.x).atan2(-d.z),d.y.atan2(d.x.hypot(d.z)),feet,st);
     let e=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name()).map_err(|e|e.to_string())?;
     let bytes=save::game_to_bytes(&w,Some(&player),&HashMap::new());save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
     put(&e.save_path,&bytes)?;put(&e.dir.join(SCENE),SCENE_SIGN)?;
+    #[cfg(feature="qa-general75-combined")]
+    {let(a,b)=room_origin();let guide=format!("Sala Ovos de geração - animais\nGerador de criaturas: X={} Y=220 Z={}\nEjetor: X={} Y=220 Z={} (alavanca Z={})\nColoque ovo de vaca/porco no gerador; aproxime-se 16 blocos e aguarde a onda.\nOvo de coguvaca no slot 7; clique no chão e depois no adulto.\n",a+32,b+8,a+24,b+8,b+9);put(&root.join("OVOS-COORDENADAS.txt"),guide.as_bytes())?;}
     println!("SPAWN_EGG_STAGE_OK actual_world=1 actual_held5=1 pool_and_slab=1");Ok(())
 }
 fn mid(r:(f32,f32,f32,f32))->(f32,f32){((r.0+r.2)*0.5,(r.1+r.3)*0.5)}
@@ -130,8 +146,8 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     a.use_right(false);assert_eq!(a.mobs.len(),2);
     a.toggle_mode();assert!(a.survival.mode.is_creative());a.open_ui(2,2);
     let layout=creative_layout(a.aspect());a.mouse_ndc=mid(crate::hud::CreativeTab::SpawnEggs.rect(layout.panel));a.creative_click(false);
-    assert_eq!(a.creative_tab,crate::hud::CreativeTab::SpawnEggs);let offers=a.creative_filtered();assert_eq!(offers.len(),5);
-    assert_eq!(offers[2],CreativeOffer::Item(spawn_egg::PIG));a.mouse_ndc=mid(layout.catalog[2]);a.creative_click(false);assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::PIG);assert_eq!(a.cursor_stack.unwrap().count,64);
+    assert_eq!(a.creative_tab,crate::hud::CreativeTab::SpawnEggs);let offers=a.creative_filtered();assert_eq!(offers.len(),spawn_egg::EGGS.len());
+    let pig=offers.iter().position(|o|*o==CreativeOffer::Item(spawn_egg::PIG)).ok_or("porco na aba")?;a.mouse_ndc=mid(layout.catalog[pig]);a.creative_click(false);assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::PIG);assert_eq!(a.cursor_stack.unwrap().count,64);
     a.mouse_ndc=mid(layout.inventory[5]);a.creative_click(false);assert_eq!(a.survival.inventory.slots[5].unwrap().count,64);a.close_ui();a.survival.inventory.set_selected(5);
     aim(&mut a,p(12.5,220.,10.5),p(12.5,219.49,8.5));a.use_right(true);
     assert_eq!(a.mobs.len(),3);assert_eq!(a.mobs[2].kind,MobKind::Pig);assert_eq!(a.mobs[2].pos,p(12.5,219.5,8.5));assert_eq!(a.survival.inventory.held().unwrap().count,64);
@@ -139,9 +155,25 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     assert!(matches!(site,Site::LiquidSource(_)),"actual pool source {site:?}");a.use_right(true);assert_eq!(a.mobs.len(),4);assert_eq!(a.survival.inventory.held().unwrap().count,64);
     a.toggle_mode();a.survival.inventory.set_selected(3);aim(&mut a,p(20.5,220.,10.5),p(20.5,219.99,8.5));a.use_right(true);
     assert_eq!(a.mobs.len(),5);let rabbit=a.mobs[4].egg_rabbit_variant().ok_or("native rabbit variant missing")?;
+    #[cfg(feature="qa-spawn-egg-mooshroom")]
+    {a.survival.inventory.set_selected(6);aim(&mut a,p(22.5,220.,10.5),p(22.5,219.99,8.5));a.use_right(true);let pos=a.mobs.last().ok_or("coguvaca ausente")?.pos;assert_eq!(a.mobs.last().unwrap().kind,MobKind::MooshroomRed);
+        aim(&mut a,p(22.5,220.,10.5),pos+Vec3::new(0.,0.7,0.));a.use_right(true);assert!(a.mobs.last().is_some_and(|m|m.kind.is_mooshroom()&&m.is_juvenile()));assert_eq!(a.survival.inventory.held().unwrap().count,3);println!("SPAWN_EGG_MOOSHROOM_APP_OK actual_red_adult=1 same_type_child=1");}
     let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;let count=a.survival.use_counter;
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),before);assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.survival.use_counter,count);assert_eq!(a.mobs.iter().find(|m|m.kind==MobKind::Rabbit).unwrap().egg_rabbit_variant(),Some(rabbit));
+    #[cfg(feature="qa-spawn-egg-dispenser")] {
+        use crate::dispenser::{self,Kind,State};
+        let machine=cell(24,220,8);let lever=cell(24,220,9);
+        assert_eq!(a.world.get_block(machine),dispenser::block(State{kind:Kind::Dispenser,facing:0,triggered:false}));assert_eq!(a.world.get_block(lever),crate::block::LEVER_OFF);
+        assert_eq!(a.world.dispensers.inventories[&machine].slots[0].unwrap().count,2);
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.05);
+        let old=a.mobs.len();assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+        for _ in 0..5{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.mobs.len(),old+1);assert_eq!(a.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        for _ in 0..6{a.tick_scoped_redstone(0.05);}assert_eq!(a.mobs.len(),old+1);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;assert_eq!(a.mobs.len(),old+1);assert_eq!(a.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
+    }
     #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
@@ -252,8 +284,8 @@ impl App{
     }
 }
 #[cfg(feature="qa-spawn-egg-spawner-app")]
-fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);5]{
-    static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);5]>=std::sync::OnceLock::new();
+fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]{
+    static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]>=std::sync::OnceLock::new();
     MESHES.get_or_init(||std::array::from_fn(|i|{
         let e=spawn_egg::EGGS[i];let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
         for part in crate::mob_model::live_mob_parts(&m,&crate::mob_model::MobModelParams::idle()){
@@ -294,5 +326,5 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
 #[test]fn spawn_egg_spawner_display_cached_five_native_models(){
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
     for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
-    println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_five=1 actual_native_models=1 no_actor=1");
+    println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
 }
