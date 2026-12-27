@@ -6387,3 +6387,34 @@ pub(crate) fn fallback_rabbit_egg_sheets()->[Image;6]{
     let fallback=fallback_rabbit_egg_sheets();for(a,x)in fallback.iter().enumerate(){assert_eq!(x.rgba.len(),64*64*4);for y in &fallback[a+1..]{assert_ne!(x.rgba,y.rgba);}}
     println!("SPAWN_EGG_RABBIT_SHEETS_OK six_local=1 exact_uv_expand=1 all_or_none=1 wrong_shape_refused=1 six_original_fallback=1");
 }
+
+#[cfg(test)]
+#[test]
+fn feedback_drop_exact_actual_local_pack_preserves_every_drop_pixel(){
+    // Authored synthetic one-pixel PNG fixtures, never source artwork.
+    let top=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let side=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let tmp=std::env::temp_dir().join(format!("tc-feedback-drop-pack-{}",std::process::id()));
+    assert!(!tmp.exists());std::fs::create_dir(&tmp).unwrap();
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    for (i,&(_,asset)) in DROP_ITEM_ASSETS.iter().enumerate(){
+        let path=tmp.join(texture_rel(asset));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,if i%2==0{top}else{side}).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();
+    assert!(pack.drop_icons.len()>20);let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));let stride=64*64*4;
+    let distinct:std::collections::HashSet<_>=sprites.drop_layers.values().collect();
+    let count=pack.drop_icons.len();let appended=sprites.total_camadas()-sprites.uv_debug_camada-1;
+    assert!((appended as usize)<count);assert!(distinct.len()<=count);
+    // Actual lookup used by world drops: compare every retained final item
+    // with original exact nearest64 bytes, including the shared held pages.
+    let mut expected=std::collections::HashMap::new();
+    for (id,img) in &pack.drop_icons{expected.insert(*id,img.scaled_nearest(64,64).rgba);}
+    assert_eq!(sprites.drop_layers.len(),expected.len());
+    for (id,pixels) in expected{
+        let layer=u32::from(sprites.drop_layers[&id]);
+        let start=(layer-sprites.primeira_camada)as usize*stride;
+        assert_eq!(&sprites.camadas[start..start+stride],pixels.as_slice(),"item {id:?}");
+    }
+    println!("FEEDBACK_DROP_EXACT_REAL_PACK_OK local_fixture_items={count} appended={appended} all_rgba_exact=1 no_foreign_art=1");
+}
