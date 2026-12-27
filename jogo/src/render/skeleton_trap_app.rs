@@ -192,8 +192,8 @@ fn prepare_storm_room(root:&Path)->Result<(),String>{
     use crate::{horse::skeleton_weather::{self,Decision},streaming::{ChunkStreamer,StreamConfig},slime_population::EngineOccupation,shell::Difficulty};
     let initial=crate::native_world_clock::Clock::from_parts(18000,0,0,false).map_err(|_|"clock")?;
     let mut chosen=None;
-    for &(cx,cz) in skeleton_weather::STAGE_WITNESSES{
-        let cp=ChunkPos::new(cx,cz);let (x,z)=skeleton_weather::selected_column(SEED,1,cp).ok_or("column")?;
+    for &(tick,cx,cz) in skeleton_weather::STAGE_WITNESSES{
+        let cp=ChunkPos::new(cx,cz);let (x,z)=skeleton_weather::selected_column(SEED,tick,cp).ok_or("column")?;
         if crate::weather::precipitation_at(WeatherKind::Thunder,crate::biome::biome_at(SEED,x,z))!=crate::weather::Precipitation::Rain{continue}
         let mut w=World::new(SEED);let mut streamer=ChunkStreamer::new(StreamConfig{radius:3,unload_margin:0,load_budget:2});
         streamer.prime(&mut w,cp,2);w.relight_area(cp);
@@ -202,9 +202,11 @@ fn prepare_storm_room(root:&Path)->Result<(),String>{
         if feet.y<1.||w.get_block(feet.block_pos())!=crate::block::AIR||w.get_block(feet.block_pos()+IVec3::new(0,1,0))!=crate::block::AIR{continue}
         let player=PlayerObservation{pos:feet,alive:true,spectator:false};
         let mut clock=initial;let mut ledger=EngineOccupation::new(clock).ok_or("known initial occupation")?;
-        clock.advance_completed_frame(0.05).map_err(|_|"tick")?;
-        if !ledger.completed(&w,&streamer,feet,clock){continue}
-        if skeleton_weather::completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true)!=Decision::Trap(at){continue}
+        let mut ok=true;for _ in 0..tick{
+            clock.advance_completed_frame(0.05).map_err(|_|"tick")?;ok&=ledger.completed(&w,&streamer,feet,clock);
+        }
+        if !ok{continue}
+        if skeleton_weather::completed_chunk_candidate(&w,&streamer,&ledger,clock,tick,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true)!=Decision::Trap(at){continue}
         // The saved history is genuinely empty at tick zero; the witness
         // above only verified the future generated dry candidate.
         if !crate::native_world_clock::prepare_ordinary_preview(&mut w,initial){continue}
@@ -237,12 +239,14 @@ fn storm_open_proof(root:&Path)->Result<(),String>{
     assert_eq!(a.native_clock.unwrap().simulated_ticks(),0);assert_eq!(a.weather.kind,WeatherKind::Thunder);
     a.screen=ShellScreen::Paused;assert!(!a.update_world_if_playing(0.1));assert!(a.horses.records().is_empty());
     a.screen=ShellScreen::Playing;assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
-    assert!(a.horses.records().is_empty());assert!(a.update_world_if_playing(0.05));
+    assert!(a.horses.records().is_empty());for _ in 0..24{
+        assert!(a.update_world_if_playing(0.05));if !a.horses.records().is_empty(){break;}
+    }
     assert_eq!(a.horses.records().len(),1,"actual unmodified chunk tick did not admit the trap");assert!(a.mobs.is_empty());
     let state=a.skeleton_trap.as_ref().unwrap();assert_eq!(state.storm_strikes,1);assert_eq!(state.clocks.len(),1);assert_eq!(state.clocks[0].elapsed(),0);
     let body=a.horses.records()[0];assert!(!body.tamed);assert_eq!(a.horses.equine(body.id).unwrap().species(),Species::Skeleton);
-    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
-    assert_eq!(a.horses.records(),&[body]);assert_eq!(a.skeleton_trap.as_ref().unwrap().storm_strikes,0);assert_eq!(a.native_clock.unwrap().simulated_ticks(),1);
+    let born_tick=a.native_clock.unwrap().simulated_ticks();assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.horses.records(),&[body]);assert_eq!(a.skeleton_trap.as_ref().unwrap().storm_strikes,0);assert_eq!(a.native_clock.unwrap().simulated_ticks(),born_tick);
     a.player.pos=body.pos+Vec3::new(0.,0.,8.);a.player.on_ground=true;
     assert!(a.update_world_if_playing(0.05));assert_eq!(a.horses.records().len(),4);assert_eq!(a.mobs.iter().filter(|m|m.trap_rider).count(),4);
     assert_eq!(a.skeleton_trap.as_ref().unwrap().lightning_count,1);
