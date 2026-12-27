@@ -962,3 +962,33 @@ for line in data.splitlines():
             if m:colors.append(int(m.group(1)))
     print("SPAWN_EGG_TINT_FACT",name,json.dumps(colors[-2:]))
 print("SPAWN_EGG_SOURCE_OK no_media=1")
+
+# Selected farm egg bodies, source sheep color and actual age-group
+# initialisation/timer. Numerical facts only.
+for klass,names in [
+    ("net.minecraft.world.entity.AgeableMob",("finalizeSpawn","setBaby","getBreedOffspring")),
+    ("net.minecraft.world.entity.animal.Sheep",("getRandomSheepColor","finalizeSpawn","getBreedOffspring")),
+    ("net.minecraft.world.entity.animal.Chicken",("finalizeSpawn","aiStep","getBreedOffspring")),
+    ("net.minecraft.world.entity.animal.Pig",("finalizeSpawn","getBreedOffspring")),
+    ("net.minecraft.world.entity.animal.Cow",("finalizeSpawn","getBreedOffspring")),
+    ("net.minecraft.world.entity.animal.Rabbit",("getRandomRabbitType","finalizeSpawn","getBreedOffspring")),
+    (mob,("finalizeSpawn","removeWhenFarAway"))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("SPAWN_EGG_FARM_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_FARM_CALL_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+klass="net.minecraft.world.entity.animal.Chicken"
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):active=line.startswith(klass+" -> ")
+    elif active:
+        m=re.search(r"<init>\(([^)]*)\).* -> (\S+)$",line)
+        if m:
+            rs=bytecode_ctor(klass,m.group(1))
+            print("SPAWN_EGG_CHICKEN_CTOR_FACT",m.group(1),json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+for n,a,o in methods[entity_type]:
+    if n=="getYOffset":
+        rs=exact(entity_type,n,a,o)
+        print("SPAWN_EGG_OFFSET_NUMERIC_FACT",json.dumps([op for op,t in rs if op in ("dadd","dsub","dmul","ddiv","dconst_0","dconst_1","ifne","ifeq")]))
+print("SPAWN_EGG_FARM_SOURCE_OK no_media=1")
