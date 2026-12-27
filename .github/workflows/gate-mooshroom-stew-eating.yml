@@ -1,0 +1,39 @@
+name: Actual native brown mooshroom output consumed and cold effect
+on:
+  push:
+    branches: ['dot/qa-mooshroom-stew-eating']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-mooshroom-stew-app'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual feed, cold cow, bowl, complete food use, cold effect and shear
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/stew-eat.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/stew-eat.log"
+          grep -q MOOSHROOM_STEW_NATIVE_APP_OK "$RUNNER_TEMP/stew-eat.log"

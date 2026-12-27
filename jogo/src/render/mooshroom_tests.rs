@@ -108,8 +108,24 @@ fn mooshroom_stew_native_actual_ray_save_cold(){
     aim(&mut app);app.survival.inventory.selected=0;app.use_right(true);assert_eq!(app.survival.inventory.count_item(item),1);
     assert_eq!(app.mobs[i(&app)].mooshroom_stew,None);app.use_right(true);
     assert_eq!(app.survival.inventory.count_item(item),1);assert_eq!(app.survival.inventory.count_item(ITEM_MUSHROOM_STEW),1);
+    // Eat the actual output of the cold-reopened cow, not an injected item.
+    let bowl_count=app.survival.inventory.count_item(ITEM_BOWL);
+    let slot=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==item)).unwrap();
+    assert!(slot<9);app.survival.inventory.set_selected(slot);app.survival.hunger=10;app.survival.health=10.;
+    app.player.pitch=1.5;app.mouse_right=true;app.grabbed=true;app.ui_open=false;
+    app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.inventory.count_item(item),1);
+    assert!(!app.survival.effects.has(EffectKind::Regeneration));
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.survival.inventory.count_item(item),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),bowl_count+1);
+    assert!(app.survival.effects.has(EffectKind::Regeneration));
     assert!(app.save_game());let after=save::load_game(&entry.save_path).unwrap();assert!(!crate::farm_save::encode(&after.world.farm_records()).unwrap().starts_with(b"FAR6"));
+    assert!(after.player.as_ref().unwrap().survival.effects.has(EffectKind::Regeneration));
     app.load_save_in_preview_scope(&entry.save_path,None).unwrap();app.current_world=Some(entry.clone());app.eco=None;
+    assert!(app.survival.effects.has(EffectKind::Regeneration));assert_eq!(app.survival.inventory.count_item(item),0);
+    println!("MOOSHROOM_STEW_ACTUAL_EAT_OK one_real_output=1 pre_completion_intact=1 effect=1 bowl_returned=1 cold_effect=1 no_replay=1");
     aim(&mut app);app.survival.inventory.selected=5;app.use_right(true);assert!(app.held_stack().is_none());
     assert_eq!(app.mobs[i(&app)].mooshroom_stew,Some(item));app.survival.inventory.selected=2;app.use_right(true);
     assert_eq!(app.mobs[i(&app)].kind,MobKind::Cow);assert_eq!(app.mobs[i(&app)].mooshroom_stew,None);
