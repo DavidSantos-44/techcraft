@@ -2181,7 +2181,7 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
                 continue;
             }
         }
-        let mut tile = tile_override.or_else(||crate::block::oak_axis_tile(id,axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
+        let mut tile = tile_override.or_else(||crate::block::pillar_axis_tile(id,axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
         if axis == 0 && sign < 0 && crate::block::cake_bites(id).is_some_and(|n| n > 0) {
             tile = crate::texture::TILE_CAKE_INNER as u32;
         }
@@ -2233,7 +2233,7 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
                     _ => [corner[0], 1.0 - corner[1]],
                 }
             };
-            let uv=crate::block::oak_grain_uv(id,axis,corner).unwrap_or(uv);
+            let uv=crate::block::pillar_grain_uv(id,axis,corner).unwrap_or(uv);
             vertices.push(Vertex {
                 position: [
                     cell[0] as f32 + corner[0],
@@ -2412,7 +2412,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let material = crate::barrel::face_tile(key.id,axis,sign).or_else(||crate::dispenser::face_tile(key.id,axis,sign)).or_else(||crate::observer::face_tile(key.id,axis,sign)).or_else(||crate::block::oak_axis_tile(key.id,axis)).or_else(||crate::pumpkin::front_tile(key.id,axis,sign)).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
+    let material = crate::barrel::face_tile(key.id,axis,sign).or_else(||crate::dispenser::face_tile(key.id,axis,sign)).or_else(||crate::observer::face_tile(key.id,axis,sign)).or_else(||crate::block::pillar_axis_tile(key.id,axis)).or_else(||crate::pumpkin::front_tile(key.id,axis,sign)).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
     let mut tile = furnace_face_material(material, key.furnace_lit) as u32
         | u32::from(key.current) << 16;
     if axis != 1 && key.id == crate::block::WATER {
@@ -2457,7 +2457,7 @@ fn push_quad(
                 b * key.tint[2] as f32 / 32.0,
                 def.alpha,
             ],
-            uv:crate::block::oak_grain_uv(key.id,axis,position).unwrap_or(uvs[corner]),
+            uv:crate::block::pillar_grain_uv(key.id,axis,position).unwrap_or(uvs[corner]),
             tile,
             light,
         });

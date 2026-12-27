@@ -1,0 +1,19 @@
+TECHCRAFT - GERAL 56
+Mundo descartavel "Cavalos e feno" (Sobrevivencia).
+Abra Jogar-Geral.cmd. Se quiser a arte local, coloque seu textures.zip ao lado do executavel.
+Nenhum arquivo externo incluido. Atualizador desligado.
+
+Teste apenas os novos comportamentos:
+1. No curral a esquerda, de uma cenoura dourada para cada adulto.
+   Eles estao separados: veja se se aproximam, surgem coracoes e nasce um potro.
+2. No curral a direita, use feno no potro. A primeira porcao acelera
+   crescimento e recupera saude; a segunda deve faze-lo crescer. Salve e reabra.
+3. Compare os dois cavalos ja selados no corredor sul: um marrom e outro escuro.
+   Monte e compare aceleracao e salto. Use o controle de agachar para desmontar.
+4. Na bancada, faca um fardo com nove trigos e desmonte-o de volta em nove trigos.
+   Coloque um fardo de lado e em pe. Use um fardo na composteira.
+   Compare a fumaça das duas fogueiras: a de cima do feno sobe muito mais.
+
+As coordenadas dos pontos estao em COORDENADAS.txt.
+Os animais e materiais foram preparados apenas para facilitar a verificacao.
+Nao precisa repetir os modelos de criaturas e testes anteriormente aprovados.

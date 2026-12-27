@@ -217,7 +217,10 @@ mod ocaso;
 #[cfg(feature="visual-golem-astra")]mod forja;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
-#[cfg(feature="visual-cavalo-astra")]mod alazao;
+// Keep the exact accepted #172 legacy rig and opt into G56 native phenotype rig only with its actual body profile.
+#[cfg(all(feature="visual-cavalo-astra",not(feature="qa-horse-body-native")))]mod alazao;
+#[cfg(all(feature="visual-cavalo-astra",feature="qa-horse-body-native"))]
+#[path="alazao_native/mod.rs"]mod alazao;
 #[cfg(feature="visual-esqueleto-astra")]mod marfim;
 #[cfg(feature="visual-zumbi-astra")]mod limo;
 #[cfg(feature="visual-porco-astra")]mod marcha;
@@ -8255,6 +8258,8 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if let Some(hay)=crate::block::hay_placement(block,hit.normal){
+                    hay
                 } else if let Some((stripped,_))=crate::block::oak_log_state(block){
                     let Some(axis)=crate::block::oak_axis_from_normal(hit.normal)else{return;};
                     crate::block::oak_log_block(stripped,axis).unwrap()
@@ -12038,13 +12043,20 @@ impl App {
             );
             return false;
         }
+        #[cfg(feature="qa-horse-life-native")]
+        if (self.horses.native_archive().is_some()||self.inactive.iter().any(|d|d.horses.native_archive().is_some()))
+            &&!self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)){
+            self.show_error("CAVALO NATIVO","HLF1 fora de mundo ordinário.".into(),ShellScreen::Paused);return false;
+        }
         let archive_vehicles = |world: &mut World,
                                 boats: &crate::boat::BoatFleet,
                                 carts: &crate::minecart::CartFleet,
                                 horses: &crate::horse::HorseFleet| {
-            world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
+            let ok=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
                 && world.set_cart_records(&carts.records().collect::<Vec<_>>())
-                && world.set_horse_records(horses.records())
+                && world.set_horse_records(horses.records());
+            #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
+            #[cfg(not(feature="qa-horse-life-native"))] ok
         };
         if !archive_vehicles(&mut self.world, &self.boats, &self.carts, &self.horses)
             || self.inactive.iter_mut().any(|dim|
@@ -12677,6 +12689,13 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature="qa-horse-spawn-native")]
+                let native_horses=profile.is_none()&&shulker_session.is_none()&&horse_life_app::ordinary_path(path);
+                #[cfg(feature="qa-horse-life-native")]
+                if (loaded.world.horse_life_archive().is_some()||loaded.others.iter().any(|d|d.world.horse_life_archive().is_some()))
+                    &&(profile.is_some()||shulker_session.is_some()||!horse_life_app::ordinary_path(path)){
+                    return Err("HLF1 exige mundo ordinário".into());
+                }
                 #[cfg(feature="qa-llama-player-lead")]
                 if loaded.others.iter().any(|d|d.world.aldeia.has_paid_leads())
                     ||(loaded.world.aldeia.has_paid_leads()&&(loaded.dimension!=Dimension::Overworld
@@ -12828,6 +12847,10 @@ impl App {
                 self.horses = crate::horse::HorseFleet::new(self.base_seed);
                 let restored = self.horses.restore(&self.world.take_horse_records());
                 debug_assert!(restored, "o leitor de save já validou HOR1");
+                #[cfg(feature="qa-horse-life-native")]
+                assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
+                #[cfg(feature="qa-horse-spawn-native")]
+                self.horses.set_native_spawn(native_horses);
                 let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
                 debug_assert!(restored, "o leitor de save já validou CFI1");
                 // The school graph is transient and cannot leak across saves.
@@ -12862,6 +12885,10 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou CRT1");
                         let restored = state.horses.restore(&state.world.take_horse_records());
                         debug_assert!(restored, "o leitor de save já validou HOR1");
+                        #[cfg(feature="qa-horse-life-native")]
+                        assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
                         debug_assert!(restored, "o leitor de save já validou CFI1");
                         let restored = state.cod.restore(&state.world.take_cod_records());
@@ -12911,6 +12938,8 @@ impl App {
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
                     {
                         let mut state=DimensionState::new(loaded.base_seed, dimension);
+                        #[cfg(feature="qa-horse-spawn-native")]
+                        state.horses.set_native_spawn(native_horses);
                         if dimension==Dimension::Final {
                             if let Some(profile)=&self.city_profile {
                                 let bound=profile.bind_end_world(&mut state.world);
@@ -13644,6 +13673,11 @@ impl App {
         relit
     }
 
+    fn update_world_if_playing(&mut self, dt:f32)->bool{
+        if self.screen!=ShellScreen::Playing{return false;}
+        self.update(dt);true
+    }
+
     fn update(&mut self, dt: f32) {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
@@ -13961,6 +13995,14 @@ impl App {
                 } else {
                     fall_damage((distance - cushion).max(0.0))
                 };
+                #[cfg(feature="qa-hay-native")]
+                let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse&&!on_pig{
+                    let below=IVec3::new(self.player.pos.x.floor() as i32,
+                        (self.player.pos.y-0.5).floor() as i32,self.player.pos.z.floor() as i32);
+                    if crate::hay_native::axis(self.world.get_block(below)).is_some(){
+                        crate::hay_native::fall_damage((distance-cushion).max(0.))
+                    }else{damage}
+                }else{damage};
                 let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
                 // Ponta de estalagmite: dano dobrado do Java.
                 let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{
@@ -18463,8 +18505,7 @@ impl ApplicationHandler for App {
                 // Tempos de CPU por etapa (F3): é o que separa gargalo
                 // de CPU de gargalo de GPU numa foto do David.
                 let t_update = Instant::now();
-                if self.screen == ShellScreen::Playing {
-                    self.update(dt);
+                if self.update_world_if_playing(dt) {
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                     #[cfg(feature = "experimental-mesh-sections-app")]
                     if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
@@ -28892,3 +28933,53 @@ fn general55_ordinary_stage_actual_death_and_compass(){
     assert!(a.chests[&chest].slots[0].is_none());assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
     println!("GENERAL55_STAGE_APP_OK ordinary_open=1 lava_target=1 respawn=1 turning=1 persisted=1 original_unchanged=1");
 }
+
+#[cfg(all(test,feature="qa-hay-native"))]
+#[test]
+fn hay_native_actual_app_place_mine_land_and_archive(){
+    use crate::{hay_native as h,item::ITEM_IRON_HOE};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(68102);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,h::ITEM,3));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[IVec3::new(1,0,0),IVec3::new(0,1,0),IVec3::new(0,0,1)];
+    for (i,n) in faces.into_iter().enumerate(){aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),h::block(i as u8));}
+    assert!(app.survival.inventory.held().is_none());
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    for (i,n) in faces.into_iter().enumerate(){assert_eq!(w.get_block(support+n),h::block(i as u8));}
+    if let Some(p)=std::env::var_os("TECHCRAFT_HAY_BLOCK_WITNESS"){std::fs::write(p,&bytes).unwrap();}
+    let p=support+faces[0];aim(&mut app,center+Vec3::new(1.,0.,0.),faces[0]);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_HOE,1));
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==h::ITEM).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    // Exact raw fall damage for the new block, before legacy armor handling.
+    app.world.set_block_quiet(IVec3::new(5,160,8),STONE);
+    app.world.set_block_quiet(IVec3::new(12,160,8),h::block(2));
+    let land=|a:&mut App,x:f32|{
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(x,161.2,8.5));a.player.vel.y=-6.;
+        a.was_on_ground=false;a.fall_peak_y=171.;
+        a.update(0.05);assert!(a.player.on_ground);
+        20.-a.survival.health
+    };
+    let stone=land(&mut app,5.5);let hay=land(&mut app,12.5);
+    assert_eq!(hay,2.);assert!(stone>hay);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,h::ITEM,1));
+    let player=save::PlayerSave::new(app.player.pos,0.,0.,app.player.pos,app.survival.clone());
+    let inventory_bytes=save::game_to_bytes(&World::new(68102),Some(&player),&Default::default());
+    assert_eq!(save::game_from_bytes(&inventory_bytes).unwrap().player.unwrap().survival.inventory.slots[0].unwrap().item,h::ITEM);
+    if let Some(p)=std::env::var_os("TECHCRAFT_HAY_ITEM_WITNESS"){std::fs::write(p,&inventory_bytes).unwrap();}
+    println!("HAY_NATIVE_APP_OK placed=3 debit=3 mine_drop=1 fall_stone={stone} fall_hay={hay} block_reopen=1 inventory_reopen=1");
+}
+#[cfg(feature="qa-horse-life-native")] mod horse_life_app;
+#[cfg(feature="qa-horse-life-native")] pub use horse_life_app::horse_life_process_proof;
+
+#[cfg(feature="qa-general56-horse-stage")] mod general56_horse_stage;
+#[cfg(feature="qa-general56-horse-stage")] pub use general56_horse_stage::{prepare_general56_horse_stage,general56_horse_open_proof};

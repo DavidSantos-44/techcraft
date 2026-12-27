@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn vela_corda_registros_e_tiles() {
         let blocks = crate::block::BlockRegistry::new();
-        assert_eq!(blocks.len(), if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // ate 3600 (cerco; fauna 3500; vela/corda até 2220)
+        assert_eq!(blocks.len(), if cfg!(feature="qa-hay-native"){4203}else if cfg!(feature="qa-stonecutter-native"){4198}else if cfg!(feature="qa-common-hopper-oriented-block"){4194}else if cfg!(feature="qa-end-chorus-runtime"){3780}else{crate::endgame::fortaleza::porta(true,true).0 as usize+1}); // ate 3600 (cerco; fauna 3500; vela/corda até 2220)
         for count in 1..=4u8 {
             for lit in [false, true] {
                 let def = blocks.get(candle_block(count, lit));

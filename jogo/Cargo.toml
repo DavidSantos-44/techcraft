@@ -15,6 +15,11 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [[example]]
+name = "qa_general56_horse_stage"
+path = "examples/qa_general56_horse_stage.rs"
+required-features = ["main-consolidada","qa-general56-horse-stage"]
+
+[[example]]
 name = "qa_general55_recovery_stage"
 path = "examples/qa_general55_recovery_stage.rs"
 required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-recovery-native-items"]
@@ -97,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]
+main-consolidada = ["main-consolidada-g55-reference", "qa-horse-approach-native", "qa-hay-interactions"]
+main-consolidada-g55-reference = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]
 # Exact prior accepted profiles are kept for strict old-reader and atlas gates.
 main-consolidada-g55-recovery-off-reference = ["main-consolidada-g51-reference", "qa-common-hopper-brewing", "qa-common-hopper-dispenser", "qa-hut-cat-native", "qa-vine-worldgen", "qa-native-clock-new-world", "qa-grindstone-native", "qa-stonecutter-native", "qa-recovery-death-native"]
 main-consolidada-g51-reference = ["main-consolidada-g50-reference", "qa-common-hopper-drops"]
@@ -163,6 +169,13 @@ visual-endermite-astra = ["qa-endermite-native"]
 visual-magma-astra = ["render"]
 visual-silverfish-astra = ["render","qa-masmorra"]
 visual-piglin-astra = ["render"]
+qa-horse-breeding-core = []
+qa-horse-life-native = ["qa-horse-breeding-core","qa-end-normal-world"]
+qa-horse-body-native = ["qa-horse-life-native","visual-cavalo-astra"]
+qa-horse-birth-native = ["qa-horse-body-native"]
+qa-horse-spawn-native = ["qa-horse-birth-native"]
+qa-horse-motion-native = ["qa-horse-spawn-native"]
+qa-horse-approach-native = ["qa-horse-motion-native"]
 qa-composter-core = []
 # Internal native ordinary-world carrier; not enrolled in the desktop profile.
 qa-composter-common-native = ["qa-composter-core"]
@@ -212,6 +225,9 @@ qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset
 qa-recovery-compass-death = ["render"]
 qa-recovery-death-native = ["qa-recovery-compass-death","qa-end-normal-world"]
 qa-recovery-native-items = ["qa-recovery-death-native","qa-stonecutter-native","qa-cidade-ancestral"]
+qa-hay-native = ["qa-recovery-native-items"]
+qa-hay-interactions = ["qa-hay-native","qa-composter-common-native"]
+qa-general56-horse-stage = ["qa-horse-approach-native","qa-hay-interactions","qa-native-clock-new-world","qa-composter-common-app"]
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []

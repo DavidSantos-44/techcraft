@@ -737,7 +737,11 @@ impl App {
         };
         let (sources,writes,checks)=(prepared.source_count(),prepared.written_blocks().len(),prepared.arrival_checks());
         let (spawn,chunks)=prepared.into_initial();
-        self.new_game_with_initial(seed,mode,spawn,Some(chunks));
+        #[cfg(feature="qa-horse-spawn-native")]
+        let native_horses=ship.is_none()&&super::horse_life_app::ordinary_path(&entry.save_path);
+        #[cfg(not(feature="qa-horse-spawn-native"))]
+        let native_horses=false;
+        self.new_game_with_initial(seed,mode,spawn,Some(chunks),native_horses);
         self.current_world=Some(entry);
         #[cfg(feature="qa-native-clock-new-world")]
         if ship.is_none(){self.maybe_begin_native_clock_new_world();}
@@ -798,7 +802,11 @@ impl App {
             .ok_or("SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.")?;
         let entry = crate::shell::create_world_entry(worlds, name, seed, mode.name())
             .map_err(|e| format!("ERRO DE ARQUIVO: {e}"))?;
-        self.new_game(seed, mode, spawn);
+        #[cfg(feature="qa-horse-spawn-native")]
+        let native_horses=proof.is_none()&&super::horse_life_app::ordinary_path(&entry.save_path);
+        #[cfg(not(feature="qa-horse-spawn-native"))]
+        let native_horses=false;
+        self.new_game_with_initial(seed,mode,spawn,None,native_horses);
         #[cfg(feature="qa-husk-fresh-evidence")]
         self.begin_fresh_husk(&entry);
         #[cfg(feature="qa-regional-clock-prototype")]
@@ -936,7 +944,11 @@ impl App {
                 self.show_error("NÃO DEU PARA ABRIR O MUNDO", "SEM PONTO SEGURO NESTA SEED. NENHUM SAVE FOI ALTERADO.".into(), ShellScreen::Worlds);
                 return;
             };
-            self.new_game(seed, mode, spawn);
+            #[cfg(feature="qa-horse-spawn-native")]
+            let native_horses=super::horse_life_app::ordinary_path(&entry.save_path);
+            #[cfg(not(feature="qa-horse-spawn-native"))]
+            let native_horses=false;
+            self.new_game_with_initial(seed,mode,spawn,None,native_horses);
             self.current_world = Some(entry);
             #[cfg(feature="qa-native-clock-new-world")]
             {self.maybe_begin_native_clock_new_world();}
@@ -951,11 +963,11 @@ impl App {
     /// jogador, survival, entidades e streaming. O panorama do título
     /// é substituído por este mundo.
     pub(super) fn new_game(&mut self, seed: u64, mode: GameMode, spawn: (i32,i32,i32)) {
-        self.new_game_with_initial(seed,mode,spawn,None);
+        self.new_game_with_initial(seed,mode,spawn,None,false);
     }
 
     fn new_game_with_initial(&mut self, seed:u64, mode:GameMode,
-        (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>) {
+        (spawn_x,spawn_y,spawn_z):(i32,i32,i32), initial:Option<Vec<crate::chunk::Chunk>>, _native_horses:bool) {
         #[cfg(feature="qa-feather-runtime-room")]
         {self.feather_room_active=false;self.feather_room_runtime=Default::default();}
         self.magic_qa=None;
@@ -982,6 +994,8 @@ impl App {
         self.boats = crate::boat::BoatFleet::default();
         self.carts = crate::minecart::CartFleet::default();
         self.horses = crate::horse::HorseFleet::new(seed);
+        #[cfg(feature="qa-horse-spawn-native")]
+        self.horses.set_native_spawn(_native_horses);
         self.campfires = crate::campfire::Campfires::default();
         self.campfire_view.clear();
         self.cod = crate::cod::CodFleet::default();

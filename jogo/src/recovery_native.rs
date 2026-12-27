@@ -86,7 +86,7 @@ fn native_recovery_registry_recipe_local_projection_and_atlas(){
     for f in 0..32{let(t,x,y)=frame_cell(f);let p=&pages[usize::from(t-START)];
         for yy in 0..16{for xx in 0..16{assert_eq!(p.pixel(x+xx,y+yy),frames[usize::from(f)].pixel(xx,yy));}}
     }
-    assert_ne!(frames[0].rgba,frames[8].rgba);assert_eq!(crate::texture::atlas_layers(),crate::texture::ATLAS_LAYERS+18);
+    assert_ne!(frames[0].rgba,frames[8].rgba);assert_eq!(crate::texture::atlas_layers(),crate::texture::ATLAS_LAYERS+18+u32::from(cfg!(feature="qa-hay-native")));
     let root=std::env::temp_dir().join(format!("tc-recovery-native-local-{}",std::process::id()));
     struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     std::fs::create_dir(&root).unwrap();let _clean=Clean(root.clone());
