@@ -23,6 +23,17 @@ pub(super) fn wrap(mut base:Vec<u8>,w:&World,others:&[(&World,&SaveExtras<'_>)],
 }
 thread_local!{static READING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub(super) fn decoding_inner()->bool{READING.with(|c|c.get())}
+/// During known valid writer construction, inner profiles may round-trip
+/// their data before SPS2 is attached. The guard is dropped before sealing;
+/// the final SPS2 open must pass the full exact voxel/clock validation.
+pub(super) struct WriterInner;
+impl Drop for WriterInner{fn drop(&mut self){READING.with(|c|c.set(false));}}
+pub(super) fn begin_writer_inner(w:&World,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Result<Option<WriterInner>,SaveError>{
+    if others.iter().any(|(w,_)|positive(w)){return Err(err())}
+    if !positive(w){return Ok(None)}
+    if decoding_inner()||packed||w.seed!=spawn_egg_profile::SEED||w.dimension!=Dimension::Overworld||!w.egg_spawner_valid(){return Err(err())}
+    READING.with(|c|c.set(true));Ok(Some(WriterInner))
+}
 pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if decoding_inner()||bytes.len()<24||save_version_of(bytes)!=Some(VERSION){return Err(err())}
     let end=bytes.len()-4;if crc32(&bytes[..end]).to_le_bytes()!=bytes[end..]{return Err(SaveError::ChecksumMismatch)}

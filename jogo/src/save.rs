@@ -1260,6 +1260,8 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 }
 #[allow(unused_variables,unused_mut)]
 fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
+    #[cfg(feature="qa-spawn-egg-spawner-profile")]
+    let station_guard=match egg_spawner_profile::begin_writer_inner(world,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="experimental-beacon-parity")]
     {
         let mut selected:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
@@ -1384,6 +1386,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-skeleton-trap-player-bow")] let out=player_gear_arrow_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] let out=embedded_arrow_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-spawn-egg-profile")] let out=spawn_egg_profile::wrap(out,world,player,extras,others,packed);
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] drop(station_guard);
     #[cfg(feature="qa-spawn-egg-spawner-profile")] let out=egg_spawner_profile::wrap(out,world,others,packed);
     out
 }
