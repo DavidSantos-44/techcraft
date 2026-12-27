@@ -710,6 +710,14 @@ pub fn can_plant_small_mushroom(world: &World, pos: IVec3) -> bool {
     if !world.get_block(pos).is_air() || !mushroom_has_support(world, pos) {
         return false;
     }
+    #[cfg(feature="qa-mycelium-small-mushroom")]
+    {
+        let support=world.get_block(IVec3::new(pos.x,pos.y-1,pos.z));
+        // Mojang's own mycelium and Mushroom Fields guides confirm
+        // small mushrooms grow here regardless of the light level.
+        // Other grow-substrate tags are not introduced by this slice.
+        if crate::mycelium_native::snowy(support).is_some(){return true}
+    }
     let (sky, block) = world.get_light(pos);
     sky.max(block) < 13
 }
@@ -802,4 +810,20 @@ pub(crate) fn chorus_flower_support(world:&World,pos:IVec3) -> ChorusSupport {
     }
     if let Some(chunk)=pending { return Deferred(chunk); }
     if stems==1 && !blocked { Supported } else { Unsupported }
+}
+
+#[cfg(all(test,feature="qa-mycelium-small-mushroom"))]
+#[test]
+fn mycelium_small_mushroom_full_light_actual_native_substrate(){
+    use crate::{chunk::{Chunk,ChunkPos},mycelium_native as m};
+    let cp=ChunkPos::new(0,0);let mut w=World::new(73);w.insert_chunk(Chunk::new(cp));
+    let a=IVec3::new(5,220,5);let b=IVec3::new(6,220,5);
+    w.set_block_quiet(a+IVec3::new(0,-1,0),m::DRY);
+    w.set_block_quiet(b+IVec3::new(0,-1,0),crate::block::DIRT);
+    w.relight_area(cp);
+    assert!(w.get_light(a).0>=13);assert!(w.get_light(b).0>=13);
+    assert!(can_plant_small_mushroom(&w,a));assert!(!can_plant_small_mushroom(&w,b));
+    w.set_block_quiet(a,crate::block::RED_MUSHROOM);assert!(!can_plant_small_mushroom(&w,a));
+    w.set_block_quiet(a,crate::block::AIR);w.set_block_quiet(a+IVec3::new(0,-1,0),crate::block::AIR);assert!(!can_plant_small_mushroom(&w,a));
+    println!("MYCELIUM_SMALL_MUSHROOM_NATIVE_OK real_high_sky=1 mycelium_allowed=1 dirt_refused=1 occupancy_support_refused=2");
 }

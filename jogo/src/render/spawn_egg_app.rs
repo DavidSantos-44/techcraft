@@ -210,7 +210,9 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-mycelium-app")]
-    {a=mycelium_app_proof(a,&open)?;let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+    {a=mycelium_app_proof(a,&open)?;
+        #[cfg(feature="qa-mycelium-small-mushroom")] {a=mycelium_small_mushroom_proof(a,&open)?;}
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
         assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
         let foreign=root.join("foreign-mycelium-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     }
@@ -446,4 +448,28 @@ fn mycelium_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->
     assert_eq!(a.world.get_block(placed),m::SNOWY);
     println!("MYCELIUM_APP_OK real_survival_place=1 debit=1 snow_neighbor=1 paused=1 native_section_spread_tick={positive} cold_exact=1 no_load=1");
     Ok(a)
+}
+
+#[cfg(feature="qa-mycelium-small-mushroom")]
+fn mycelium_small_mushroom_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    use crate::mycelium_native as m;
+    if a.survival.mode.is_creative(){a.toggle_mode();}
+    let brown=cell(6,220,28);let red=cell(8,220,28);let grass=cell(3,220,23);
+    for at in [brown,red]{
+        assert_eq!(a.world.get_block(at+IVec3::new(0,-1,0)),m::DRY);
+        assert_eq!(a.world.get_block(at),crate::block::AIR);assert!(a.world.get_light(at).0>=13);
+    }
+    assert_eq!(a.world.get_block(grass+IVec3::new(0,-1,0)),crate::block::GRASS);assert!(a.world.get_light(grass).0>=13);
+    a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_BROWN_MUSHROOM,2));
+    a.survival.inventory.set_selected(3);aim(&mut a,p(6.5,220.,30.5),p(6.5,219.99,28.5));a.use_right(true);
+    assert_eq!(a.world.get_block(brown),crate::block::BROWN_MUSHROOM);assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    aim(&mut a,p(3.5,220.,25.5),p(3.5,219.99,23.5));a.use_right(true);
+    assert_eq!(a.world.get_block(grass),crate::block::AIR);assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    a.survival.inventory.slots[4]=Some(ItemStack::new(&a.items,crate::item::ITEM_RED_MUSHROOM,2));
+    a.survival.inventory.set_selected(4);aim(&mut a,p(8.5,220.,30.5),p(8.5,219.99,28.5));a.use_right(true);
+    assert_eq!(a.world.get_block(red),crate::block::RED_MUSHROOM);assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(a.world.get_block(brown),crate::block::BROWN_MUSHROOM);assert_eq!(a.world.get_block(red),crate::block::RED_MUSHROOM);
+    assert_eq!(a.survival.inventory.slots[3].unwrap().count,1);assert_eq!(a.survival.inventory.slots[4].unwrap().count,1);
+    println!("MYCELIUM_SMALL_MUSHROOM_APP_OK actual_brown_red=2 exact_debit=2 bright_grass_refused=1 cold_exact=1");Ok(a)
 }
