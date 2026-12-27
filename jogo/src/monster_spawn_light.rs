@@ -4,6 +4,18 @@ use crate::slime_spawn::NaturalDraws;
 #[derive(Clone,Copy,Debug)]
 pub(crate) struct Light{pub sky:u8,pub block:u8,pub sky_darken:u8,pub thunder:bool,pub peaceful:bool}
 impl Light{
+    /// HostileEntity's inherited instance walk-target check. This uses
+    /// normal effective light, not the thunder-specific static gate.
+    /// Public API hierarchy confirms all five common hostile classes
+    /// inherit the method; it does not establish their static spawn
+    /// registration or any species-specific body initialization.
+    #[cfg(feature="qa-monster-mix-body-clearance")]
+    pub(crate) fn walk_target_allowed(self)->Option<bool>{
+        if self.sky>15||self.block>15||self.sky_darken>15{return None;}
+        let raw=self.block.max(self.sky.saturating_sub(self.sky_darken));
+        let f=f32::from(raw)/15.;
+        Some((0.5-f/(4.-3.*f))>=0.)
+    }
     /// None means unsupported data/draw, distinct from an ordinary refusal.
     /// The sky test consumes a draw even when raw sky is zero, before the
     /// block-light rejection; only survivors consume the uniform 0..7.
@@ -55,4 +67,22 @@ fn monster_light_native_actual_world_light_edits(){
     let mut rng=Draws::new([31]);assert_eq!(lit.natural(&mut rng),Some(false));assert_eq!(rng.bounds,[32]);
     w.set_block(lamp,AIR);w.relight_area(cp);assert_eq!(input(&w,false).natural(&mut Draws::new([31,4])),Some(true));
     println!("MONSTER_LIGHT_NATIVE_WORLD_OK sky=15 block_zero=1 thunder=1 actual_lamp_refused=1 removed=1");
+}
+
+#[cfg(all(test,feature="qa-monster-mix-body-clearance"))]
+#[test]
+fn monster_mix_shared_inherited_walk_target(){
+    let mut cases=0;
+    for sky in 0..16u8{for block in 0..16u8{for darken in 0..16u8{
+        let raw=block.max(sky.saturating_sub(darken));
+        // IEEE f32 is important at raw=12: f=0.8f, the rounded
+        // denominator is 1.5999999f, and division is >0.5f.
+        // The previous source equation therefore permits raw 0..11.
+        let expected=raw<12;
+        for thunder in [true,false]{let x=Light{sky,block,sky_darken:darken,thunder,peaceful:false};
+            assert_eq!(x.walk_target_allowed(),Some(expected));cases+=1;
+        }
+    }}}
+    assert_eq!(Light{sky:16,block:0,sky_darken:0,thunder:false,peaceful:false}.walk_target_allowed(),None);
+    println!("MONSTER_MIX_SHARED_WALK_LIGHT_OK cases={cases} separate_from_static_darkness=1 no_draw=1 no_spawn=1");
 }

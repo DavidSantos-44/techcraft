@@ -35,9 +35,43 @@ fn empty_id(id:BlockId)->Result<(),Rejection>{
 /// -0.5). Overworld ambient light is zero; use ordinary sky darkening
 /// here, independently of the thunder-specific static darkness check.
 fn walk_light(light:Light)->bool{
-    let raw=light.block.max(light.sky.saturating_sub(light.sky_darken));
-    let f=f32::from(raw)/15.;
-    (0.5-f/(4.-3.*f))>=0.
+    #[cfg(feature="qa-monster-mix-body-clearance")]
+    {return light.walk_target_allowed().unwrap_or(false);}
+    #[cfg(not(feature="qa-monster-mix-body-clearance"))]
+    {
+        let raw=light.block.max(light.sky.saturating_sub(light.sky_darken));
+        let f=f32::from(raw)/15.;
+        (0.5-f/(4.-3.*f))>=0.
+    }
+}
+/// Diagnostic shared resident shape preflight only. Uses this engine's
+/// actual Mob AABB, not claimed reference dimensions/registration. In
+/// particular a spider covers neighbour columns and an enderman can
+/// reach a third vertical cell. World occupancy is not spawn permission.
+#[cfg(feature="qa-monster-mix-body-clearance")]
+fn resident_shape_fit(world:&World,body:&Mob)->Result<(),Rejection>{
+    let bb=body.aabb();
+    if !crate::vehicle::finite(bb.min)||!crate::vehicle::finite(bb.max){return Err(Rejection::World);}
+    let limit=world.dimension.coord_limit()as f32;
+    if bb.min.x< -limit||bb.max.x>limit||bb.min.z< -limit||bb.max.z>limit||bb.min.y<0.||bb.max.y>WORLD_HEIGHT as f32{return Err(Rejection::World);}
+    let x0=bb.min.x.floor()as i32;let x1=bb.max.x.ceil()as i32-1;
+    let y0=bb.min.y.floor()as i32;let y1=bb.max.y.ceil()as i32-1;
+    let z0=bb.min.z.floor()as i32;let z1=bb.max.z.ceil()as i32-1;
+    if x0>x1||y0>y1||z0>z1||y0<0||y1>=WORLD_HEIGHT
+        ||i64::from(x1)-i64::from(x0)>4||i64::from(y1)-i64::from(y0)>4||i64::from(z1)-i64::from(z0)>4{
+        return Err(Rejection::World);
+    }
+    // Check the entire actual footprint before inspecting collision. A
+    // missing neighbour is unknown, not empty. No chunk creation/streaming.
+    for y in y0..=y1{for z in z0..=z1{for x in x0..=x1{
+        if !world.is_resident(IVec3::new(x,y,z)){return Err(Rejection::Unloaded);}
+    }}}
+    for y in y0..=y1{for z in z0..=z1{for x in x0..=x1{
+        if world.collision_boxes(IVec3::new(x,y,z)).iter().any(|&shape|shape.intersects(bb)){
+            return Err(Rejection::Collision);
+        }
+    }}}
+    Ok(())
 }
 /// Returns a genuine candidate body only; caller MUST NOT insert it as a
 /// complete natural Creeper until finalization/other carriers are audited.
@@ -53,6 +87,9 @@ pub(crate) fn candidate(world:&World,mobs:&[Mob],extra:&[Aabb],c:Context,rng:&mu
     if !light.natural(rng).ok_or(Rejection::InvalidDraw)?{return Err(Rejection::Darkness);}
     let pos=Vec3::new(c.at.x as f32+0.5,c.at.y as f32,c.at.z as f32+0.5);
     let body=Mob::new(MobKind::Creeper,pos,c.seed);let bb=body.aabb();
+    #[cfg(feature="qa-monster-mix-body-clearance")]
+    resident_shape_fit(world,&body)?;
+    #[cfg(not(feature="qa-monster-mix-body-clearance"))]
     if [c.at,head].iter().any(|&p|world.collision_boxes(p).iter().any(|&shape|shape.intersects(bb))){return Err(Rejection::Collision);}
     if !walk_light(light){return Err(Rejection::WalkLight);}
     if mobs.iter().any(|m|m.id==body.id){return Err(Rejection::Identity);}
@@ -98,4 +135,39 @@ mod tests{
         let count=world.chunk_count();assert!(candidate(&world,&[],&[],c,&mut Script::new([31,7])).is_ok());assert_eq!(world.chunk_count(),count);
         println!("CREEPER_GROUND_NATIVE_OK actual_body=1 glass_bedrock_refused=1 rail_fluid_refused=1 plant_valid=1 lamp_rng_order=1 thunder_walk=1 real_collision=1 no_load=1 no_insertion=1");
     }
+}
+
+#[cfg(all(test,feature="qa-monster-mix-body-clearance"))]
+#[test]
+fn monster_mix_shared_resident_shape_footprint(){
+    use crate::chunk::{Chunk,ChunkPos};
+    let cp=ChunkPos::new(0,0);let mut w=World::new(73);w.insert_chunk(Chunk::new(cp));
+    let kinds=[MobKind::Creeper,MobKind::Spider,MobKind::Zombie,MobKind::Skeleton,MobKind::Enderman];
+    let pos=Vec3::new(8.5,150.,8.5);
+    for kind in kinds{let m=Mob::new(kind,pos,71);assert_eq!(resident_shape_fit(&w,&m),Ok(()));}
+    // The spider's actual width occupies the adjacent column. The other
+    // narrow bodies do not touch that block.
+    let side=IVec3::new(9,150,8);w.set_block_quiet(side,STONE);
+    for kind in kinds{let m=Mob::new(kind,pos,73);
+        assert_eq!(resident_shape_fit(&w,&m),if kind==MobKind::Spider{Err(Rejection::Collision)}else{Ok(())});
+    }
+    w.set_block_quiet(side,AIR);
+    // Tall Enderman intersects a third voxel; Skeleton's exact upper
+    // boundary at y=152 is not penetration into the next cell.
+    let top=IVec3::new(8,152,8);w.set_block_quiet(top,STONE);
+    for kind in kinds{let m=Mob::new(kind,pos,75);
+        assert_eq!(resident_shape_fit(&w,&m),if kind==MobKind::Enderman{Err(Rejection::Collision)}else{Ok(())});
+    }
+    w.set_block_quiet(top,AIR);
+    let edge=Vec3::new(15.5,150.,8.5);
+    let spider=Mob::new(MobKind::Spider,edge,77);let creeper=Mob::new(MobKind::Creeper,edge,79);
+    assert_eq!(resident_shape_fit(&w,&spider),Err(Rejection::Unloaded));assert_eq!(resident_shape_fit(&w,&creeper),Ok(()));
+    assert_eq!(w.chunk_count(),1);
+    w.insert_chunk(Chunk::new(cp.offset(1,0)));
+    assert_eq!(resident_shape_fit(&w,&spider),Ok(()));
+    w.set_block_quiet(IVec3::new(16,150,8),STONE);
+    assert_eq!(resident_shape_fit(&w,&spider),Err(Rejection::Collision));
+    assert_eq!(resident_shape_fit(&w,&creeper),Ok(()));
+    assert_eq!(w.chunk_count(),2);
+    println!("MONSTER_MIX_SHARED_FIT_OK actual_bodies=5 spider_adjacent=1 enderman_third=1 skeleton_boundary=1 unloaded_refused=1 no_spawn=1 no_load=1");
 }

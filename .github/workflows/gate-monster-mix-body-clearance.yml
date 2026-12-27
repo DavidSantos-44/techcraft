@@ -1,0 +1,47 @@
+name: Shared hostile ground preflight without new spawn
+on:
+  push:
+    branches: [dot/qa-monster-mix-body-clearance]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-monster-mix-body-clearance'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Real five-body shape and inherited instance light
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib monster_mix_shared -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-shared.log"
+          grep -q MONSTER_MIX_SHARED_FIT_OK "$RUNNER_TEMP/monster-shared.log"
+          grep -q MONSTER_MIX_SHARED_WALK_LIGHT_OK "$RUNNER_TEMP/monster-shared.log"
+      - name: Existing actual Creeper ground and scheduler admissions
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib creeper_ground_native_actual_resident_and_ordered_refusal -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native_actual_high_y_weighted_shared_cap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/creeper-live.log"
+          grep -q CREEPER_SCHEDULER_NATIVE_OK "$RUNNER_TEMP/creeper-live.log"
+          cargo test --locked --features "$FEATURES" --lib monster_light_native_exact_draw_order_and_boundaries -- --nocapture --test-threads=1
