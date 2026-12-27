@@ -308,8 +308,12 @@ impl MeshPool {
         registry: BlockRegistry,
     ) {
         if let Some(tx) = &self.requests {
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let live_pos=snapshot.pos;
             if tx.send(MeshRequest::Full(MeshJob { epoch, seq, snapshot, registry })).is_ok() {
                 self.in_flight += 1;
+                #[cfg(feature="qa-live-stream-telemetry")]
+                crate::live_stream_telemetry::mesh_submit(epoch,seq,live_pos);
             }
         }
     }

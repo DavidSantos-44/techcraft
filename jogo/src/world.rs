@@ -1230,6 +1230,8 @@ impl World {
     }
 
     pub fn insert_chunk(&mut self, chunk: Chunk) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_arrival_scope=crate::live_stream_telemetry::arrival();
         let pos = chunk.pos;
         self.replace_observer_chunk(&chunk);
         self.chunks.insert(pos, chunk);
@@ -1624,6 +1626,8 @@ impl World {
         }
         #[cfg(feature="qa-light-boundary-closure")]
         let before=self.repair_capture_outer(&set);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::light_set(positions.len(),&set);
         let group: HashSet<ChunkPos> = set.iter().copied().collect();
         let mut phase1 = HashMap::new();
         for &pos in &set {

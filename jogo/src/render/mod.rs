@@ -3512,6 +3512,8 @@ impl App {
     /// O snapshot só é copiado na hora de enviar para a thread, então
     /// edições seguidas no mesmo frame viram um trabalho só.
     fn queue_mesh(&mut self, pos: ChunkPos) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::queue_request(pos,self.streamer.is_active(pos),self.mesh_queued.contains(&pos));
         if !self.streamer.is_active(pos) {
             return;
         }
@@ -3704,9 +3706,14 @@ impl App {
 
     fn queue_arrival_light_repairs(&mut self){
         let mut affected=std::collections::BTreeSet::new();
-        for p in self.world.take_arrival_light_remesh(){
+        let live_arrivals=self.world.take_arrival_light_remesh();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let live_seeds=live_arrivals.len();
+        for p in live_arrivals{
             for dz in -1..=1{for dx in -1..=1{affected.insert(p.offset(dx,dz));}}
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::arrival_remesh(live_seeds,affected.len());
         for p in affected{self.queue_mesh(p);}
     }
 
@@ -3729,6 +3736,8 @@ impl App {
         let _live_stage=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::COLLECT);
         while let Some(result) = self.meshing.try_recv() {
             let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::mesh_collect(result.epoch,result.seq,result.pos,result.epoch==self.stream_epoch&&result.seq==current&&self.streamer.is_active(result.pos));
             if result.epoch == self.stream_epoch
                 && result.seq == current
                 && self.streamer.is_active(result.pos)
@@ -3762,6 +3771,8 @@ impl App {
                 || result.seq != current
                 || !self.streamer.is_active(result.pos)
             {
+                #[cfg(feature="qa-live-stream-telemetry")]
+                crate::live_stream_telemetry::mesh_final(result.epoch,result.seq,result.pos,false);
                 continue; // ficou obsoleto esperando o upload
             }
             #[cfg(feature = "experimental-mesh-sections-app")]
@@ -3806,6 +3817,8 @@ impl App {
             };
             if let Some(gfx) = &mut self.gfx {
                 gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
+                #[cfg(feature="qa-live-stream-telemetry")]
+                crate::live_stream_telemetry::mesh_final(result.epoch,result.seq,result.pos,true);
                 #[cfg(feature = "experimental-mesh-sections-app")]
                 if let (Some(probe),Some((bytes,sections,delta)))=(&mut self.mesh_ab_probe,ab_metrics) {
                     probe.upload(result.pos,result.seq,result.worker_elapsed.as_secs_f64()*1000.,
@@ -8752,7 +8765,11 @@ impl App {
         if let Some(clock)=self.native_clock.as_mut(){
             clock.set_daylight(!self.day.paused);
             #[cfg(any(feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-spawn-egg-spawner-app"))] let before=clock.simulated_ticks();
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let live_before=clock.simulated_ticks();
             if clock.advance_completed_frame(dt.min(0.1)).is_ok(){
+                #[cfg(feature="qa-live-stream-telemetry")]
+                crate::live_stream_telemetry::count(2,clock.simulated_ticks()-live_before);
                 clock.project(&mut self.day);
                 #[cfg(any(feature="qa-slime-occupation-native",feature="qa-slime-scheduler-native",feature="qa-armadillo-scute-app",feature="qa-goat-native-ram-app",feature="qa-parrot-native-app",feature="qa-skeleton-trap-app",feature="qa-spawn-egg-spawner-app"))] let advanced=*clock;
                 #[cfg(all(feature="qa-slime-occupation-native",not(feature="qa-slime-scheduler-native")))] self.sample_engine_occupation(advanced);
@@ -11794,6 +11811,10 @@ impl App {
             return;
         }
         self.eco_timer = 0.25;
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_eco=crate::live_stream_telemetry::nested(16);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::count(7,1);
         let (eventos, logs) = match &mut self.eco {
             Some(eco) => {
                 eco.garantir_ao_redor(self.player.pos.x, self.player.pos.z);
@@ -11918,6 +11939,10 @@ impl App {
             return;
         }
         self.amb_timer = 0.25;
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _live_amb=crate::live_stream_telemetry::nested(15);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::count(6,1);
         let eye = self.player.eye();
         let (px, pz) = (eye.x.floor() as i32, eye.z.floor() as i32);
         // Sondas de abrigo: céu aberto acima e em 8 direções laterais
@@ -14058,6 +14083,8 @@ impl App {
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let mut live_update=crate::live_stream_telemetry::update_timer();
         #[cfg(feature="qa-regional-clock-prototype")]
         let qa_clock_frame=self.capture_qa_clock_frame();
         #[cfg(feature="qa-feather-runtime-room")]
@@ -14136,6 +14163,8 @@ impl App {
         let using_held = drawing_bow || self.eating.is_active()
             || self.shield.is_active_in_hands(&self.survival)
             || self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SPYGLASS);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(1);
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -14421,6 +14450,8 @@ impl App {
         } else {
             self.elytra_wear_timer = 0.0;
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(2);
         self.beacon_tick(dt);
         self.condutor_tick(dt);
 
@@ -14521,9 +14552,13 @@ impl App {
         }
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(3);
         self.village_timer -= dt;
         if self.village_timer <= 0.0 && !stage_slime_isolated && !egg_stage_isolated && !stage_ocelot_isolated && !equine_stage_isolated {
             self.village_timer = 1.0;
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::count(5,1);
             // Ovo de farejador racha e eclode perto do jogador.
             if self.world.dimension == Dimension::Overworld {
                 let center = self.player.pos.block_pos();
@@ -14751,6 +14786,8 @@ impl App {
                 self.close_ui();
             }
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(4);
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
         #[cfg(feature="qa-masmorra")]
         self.tick_masmorra(dt,targetable);
@@ -14790,6 +14827,8 @@ impl App {
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             self.world.tick_armor_stands_qa(0.05);
             if self.farm_active { self.tick_livestock_births(); }
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::count(1,1);
         }
         #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
         if self.screen==ShellScreen::Playing&&self.world.qa_composter.is_some()&&self.composter_clock_state.is_some(){self.composter_clock_frame(dt);}
@@ -14826,6 +14865,8 @@ impl App {
         #[cfg(not(feature="experimental-jukebox"))]
         let jukebox_pos: Option<Vec3> = None;
         // Peixe mirado de cada raposa/urso publicado acima.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(5);
         let mut outcome = crate::mobs::update_mobs_full(
             &mut self.mobs,
             &self.world,
@@ -14862,6 +14903,8 @@ impl App {
                 });
             },
         );
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(6);
         #[cfg(feature="qa-skeleton-trap-app")] self.sync_skeleton_trap_after_mobs();
         if self.world.dimension == Dimension::Overworld {
             self.world.cerco.passo(dt, &mut self.mobs);
@@ -15103,6 +15146,8 @@ impl App {
 
         // Chefe wither: voa atrás do alvo mais próximo entre jogador,
         // aldeão e golem; no pacífico paira sem atacar nem quebrar.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(7);
         if let Some(mut boss) = self.wither.take() {
             let peaceful = self.hostile_damage(1.0) <= 0.0;
             let mut candidates: Vec<WitherTarget> = Vec::new();
@@ -15249,6 +15294,8 @@ impl App {
 
         // Ambiente: lava/fogo queimam, água e chuva apagam, submerso
         // gasta ar, cacto espeta.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(8);
         let player_block = self.player.pos.block_pos();
         let player_biome = self.player_column.biome(
             self.base_seed,
@@ -15283,6 +15330,8 @@ impl App {
             let changed = self.stone_plates.step(&mut self.world,&mut self.redstone,
                 plate_contacts,active,plate_ticks);
             self.queue_affected_many(&changed);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::count(3,plate_ticks);
         }
         // Placa de pressão pisada: detona a TNT logo abaixo (armadilha
         // do templo) com explosão contida e dano por distância.
@@ -15337,6 +15386,8 @@ impl App {
             return;
         }
 
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(9);
         self.break_tick(dt);
         // Colocar repetindo enquanto segura o botão direito.
         if self.mouse_right && self.grabbed && !self.ui_open && !using_held {
@@ -15375,6 +15426,8 @@ impl App {
         self.drink_tick(dt.min(0.1));
         // Tech unificada: rede localizada com orçamento por tick;
         // fluido que o conduíte colocou/tirou pede remesh e aviso.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(10);
         self.tick_scoped_tech(dt);
         // Redstone: fila localizada com orçamento; bloco que mudou
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
@@ -15395,6 +15448,8 @@ impl App {
             }
             self.queue_affected_many(&changed);
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(11);
         self.tick_falling(dt);
         // Fluidos: fila com orçamento; célula que mudou pede remesh,
         // avisa redstone e pode derrubar planta sem apoio.
@@ -15426,6 +15481,8 @@ impl App {
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
         // Cobre: atraso da porta/alçapão e pulso do para-raios.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(12);
         let cobre_changed = crate::cobre::tick_pendentes(&mut self.world, dt);
         if !cobre_changed.is_empty() {
             self.queue_affected_many(&cobre_changed);
@@ -15437,20 +15494,36 @@ impl App {
         if self.farm_timer >= 0.2 && self.world.dimension != Dimension::Final {
             self.farm_timer = 0.0;
             let center = self.player.pos.block_pos();
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let live_random=crate::live_stream_telemetry::nested(17);
             let changed = random_tick(&mut self.world, center, 128, &mut self.farm_rng);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            drop(live_random);
             self.queue_affected_many(&changed);
             // Flor-olho: fechada de dia, aberta à noite.
             let sun = self.day.sun_elevation();
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let live_eyes=crate::live_stream_telemetry::nested(18);
             let eyes = crate::jardim_palido::tick_eyeblossoms(&mut self.world, center, sun);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            drop(live_eyes);
             self.queue_affected_many(&eyes);
             // Ovos de tartaruga racham (rápido à noite) e eclodem
             // à noite: filhotes com a praia natal marcada.
             let night = sun <= 0.0;
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let live_eggs=crate::live_stream_telemetry::nested(19);
             let egg_changed = crate::tartaruga::tick_eggs(
                 &mut self.world, &mut self.mobs, center, 128, night,
                 self.farm_clock, &mut self.farm_rng);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            drop(live_eggs);
             self.queue_affected_many(&egg_changed);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::count(4,1);
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(13);
         self.tick_dripleaf_tilt(dt);
         #[cfg(feature="qa-native-world-clock")]
         let native_clock_active=self.native_clock.is_some();
@@ -15467,6 +15540,8 @@ impl App {
         // --- Áudio procedural: passos, chuva, ambiente, mobs,
         // máquinas, chefe e dano. Tudo espaçado e com teto de vozes
         // no mixer; sem dispositivo é silêncio sem custo relevante.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        live_update.switch(14);
         self.audio.update(dt);
         if berry_damage>0.&&!self.survival.is_dead(){self.audio.play(Sound::BerryHurt,0.9);}
         else if self.survival.health < self.audio_prev_health - 0.01
@@ -15621,6 +15696,8 @@ impl App {
                 PendingAction::Dimension,
             );
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::count(0,1);
     }
 
     // Mesmo caminho da hotbar em RedrawRequested e na bancada.
@@ -18881,6 +18958,8 @@ impl ApplicationHandler for App {
                         served[queue as usize] = done > 0;
                     }
                     self.stream_scheduler.end_frame(eligible, served, &budget);
+                    #[cfg(feature="qa-live-stream-telemetry")]
+                    crate::live_stream_telemetry::estimates(self.stream_scheduler.est_ms());
                 }
                 let cpu_stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
                 let t_scene = Instant::now();

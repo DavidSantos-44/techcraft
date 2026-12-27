@@ -63,7 +63,7 @@ fn idle(app:&App)->bool{
         &&app.last_draw.quads_drawn>0
 }
 #[derive(Clone,Copy)]
-struct Sample{cpu:CpuStages,extra:[f64;met::N],wall:f64,interval:Option<f64>,q:[usize;5]}
+struct Sample{cpu:CpuStages,extra:[f64;met::N],updates:[f64;met::U],counts:[u64;met::C],wall:f64,interval:Option<f64>,q:[usize;5]}
 pub(super) struct Probe{
     phase:usize,frames:usize,stable:usize,started:bool,pub capture_this_frame:bool,
     start:Option<Instant>,on:bool,skip_next_interval:bool,
@@ -87,7 +87,7 @@ impl Probe{
             self.started=true;self.phase_started=now;
             crate::diag::info(&format!("LIVE_STREAM_ORDINARY seed={SEED} preset=Bonito radius=6 shadow=1280 workers={}/{} present={:?} simulation_dt=normal",app.generation.worker_count(),app.meshing.worker_count(),app.gfx.as_ref().unwrap().config.present_mode));
         }
-        self.start=Some(Instant::now());self.on=self.frames%2==0;met::begin(self.on);
+        self.start=Some(Instant::now());self.on=matches!(self.frames%8,0|3|5|6);met::begin(self.on);
         if self.frames==0{
             if self.phase==2{
                 app.player.pos=self.base+Vec3::new(48.,0.,32.);app.player.vel=Vec3::ZERO;app.player.yaw=0.9;
@@ -116,20 +116,20 @@ impl Probe{
     pub fn after_frame(&mut self,app:&mut App,cpu:CpuStages)->Option<Result<(),String>>{
         if app.screen==ShellScreen::Error{return Some(Err("ordinary world create/open failed".into()));}
         let Some(start)=self.start.take()else{return None;};
-        let wall=start.elapsed().as_secs_f64()*1e6;let extra=met::take();
+        let wall=start.elapsed().as_secs_f64()*1e6;let extra=met::take();let updates=met::updates();let counts=met::counts();
         met::set_enabled(false);
         if self.capture_this_frame{
             self.skip_next_interval=true;self.prior=None;
         }else{
             let q=[app.streamer.pending_count(),app.generation.in_flight(),app.mesh_queue.len(),app.meshing.in_flight(),app.mesh_ready.len()];
             let k=usize::from(self.on);let index=self.samples[self.phase][k].len();
-            self.samples[self.phase][k].push(Sample{cpu,extra,wall,interval:None,q});
+            self.samples[self.phase][k].push(Sample{cpu,extra,updates,counts,wall,interval:None,q});
             self.prior=Some((self.phase,k,index));
         }
         self.frames+=1;
         if self.phase_started.elapsed()>Duration::from_secs(300)||self.frames>3000{return Some(Err(format!("live streaming phase {} timeout",self.phase)));}
         if idle(app){self.stable+=1;}else{self.stable=0;}
-        let done=match self.phase{0|2=>self.frames>=6&&self.stable>=3,1|5=>self.frames>=121,3|4=>self.frames>=20&&self.stable>=3,_=>false};
+        let done=match self.phase{0|2=>self.frames>=6&&self.stable>=3,1|5=>self.frames>=121&&self.stable>=3,3|4=>self.frames>=20&&self.stable>=3,_=>false};
         if !done{return None;}
         crate::diag::info(&format!("LIVE_STREAM_STAGE phase={} frames={} settled={} active={} gpu_chunks={}",self.phase,self.frames,idle(app),app.streamer.active_count(),app.gfx.as_ref().unwrap().chunks.len()));
         self.phase+=1;self.frames=0;self.stable=0;self.phase_started=Instant::now();
@@ -137,7 +137,7 @@ impl Probe{
         assert_eq!(self.captures,4);
         let (at,old)=self.edit.expect("edit restored");assert_eq!(app.world.get_block(at),old);
         if !app.save_game(){return Some(Err("disposable world save failed".into()));}
-        self.report();Some(Ok(()))
+        met::report_ledger();self.report();Some(Ok(()))
     }
     fn report(&self){
         const NAMES:[&str;6]=["cold","warm","move","light_place","light_remove","warm_after"];
@@ -158,6 +158,27 @@ impl Probe{
                 let all:Vec<_>=self.samples[p][1].iter().map(|s|s.extra[i]).collect();
                 let active:Vec<_>=all.iter().copied().filter(|&s|s>0.).collect();let n=active.len();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
                 crate::diag::info(&format!("LIVE_STREAM_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n}",NAMES[p]));
+            }
+            for(i,name)in met::UL.into_iter().enumerate(){
+                let all:Vec<_>=self.samples[p][1].iter().map(|s|s.updates[i]).collect();
+                let active:Vec<_>=all.iter().copied().filter(|&v|v>0.).collect();let n=active.len();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
+                crate::diag::info(&format!("LIVE_UPDATE_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n}",NAMES[p]));
+            }
+            for(i,name)in met::CL.into_iter().enumerate(){
+                let sums:Vec<_>=(0..2).map(|k|self.samples[p][k].iter().map(|s|s.counts[i]).sum::<u64>()).collect();
+                let frames:Vec<_>=(0..2).map(|k|self.samples[p][k].iter().filter(|s|s.counts[i]>0).count()).collect();
+                crate::diag::info(&format!("LIVE_TICKS phase={} metric={name} off_units={} on_units={} off_frames={} on_frames={}",NAMES[p],sums[0],sums[1],frames[0],frames[1]));
+            }
+            // Compare aggregate update only within actual completed periodic-batch strata.
+            if matches!(p,1|5){
+                for mask in 0..8{
+                    let rows=|k:usize|self.samples[p][k].iter().filter(|s|{
+                        let m=usize::from(s.counts[4]>0)+2*usize::from(s.counts[5]>0)+4*usize::from(s.counts[6]>0);m==mask
+                    }).map(|s|f64::from(s.cpu.update_ms)*1000.).collect::<Vec<_>>();
+                    let a=rows(0);let b=rows(1);let na=a.len();let nb=b.len();if na+nb>0{
+                        let(a50,a95)=pct(a);let(b50,b95)=pct(b);crate::diag::info(&format!("LIVE_UPDATE_STRATUM phase={} mask={mask} off_n={na} on_n={nb} off50={a50:.3} on50={b50:.3} off95={a95:.3} on95={b95:.3}",NAMES[p]));
+                    }
+                }
             }
             let peaks=|k:usize|{let mut peak=[0usize;5];for s in &self.samples[p][k]{for i in 0..5{peak[i]=peak[i].max(s.q[i]);}}peak};
             crate::diag::info(&format!("LIVE_STREAM_QUEUES phase={} off_n={} on_n={} off_peaks={:?} on_peaks={:?}",NAMES[p],self.samples[p][0].len(),self.samples[p][1].len(),peaks(0),peaks(1)));

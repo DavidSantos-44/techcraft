@@ -105,7 +105,10 @@ impl FrameBudget {
     }
 
     pub fn allow(&self, queue: StreamQueue) -> bool {
-        self.allow_at(queue, self.elapsed_ms())
+        let allow=self.allow_at(queue, self.elapsed_ms());
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::budget(queue as usize,self.eligible[queue as usize],allow);
+        allow
     }
 
     /// Registra uma unidade executada e seu custo real medido.
