@@ -11987,12 +11987,19 @@ impl App {
             if new_city.is_some(){return false;}
             return self.save_feather_room();
         }
-        self.save_game_native(new_city,#[cfg(feature="qa-feather-runtime-room")] None)
+        #[cfg(feature="qa-skeleton-trap-item-app")]
+        if self.skeleton_trap.is_some(){
+            if new_city.is_some(){return false;}
+            return self.save_skeleton_trap_items();
+        }
+        self.save_game_native(new_city,#[cfg(feature="qa-feather-runtime-room")] None,#[cfg(feature="qa-skeleton-trap-item-app")] None)
     }
     fn save_game_native(
         &mut self,new_city:Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
         #[cfg(feature="qa-feather-runtime-room")]
         feather_projection:Option<(&save::feather_runtime_room::Session,&save::feather_runtime_room::Rows)>,
+        #[cfg(feature="qa-skeleton-trap-item-app")]
+        skeleton_item_projection:Option<(&str,&save::skeleton_item_profile::Rows)>,
     )->bool{
         #[cfg(feature="qa-aldeia")]
         if !self.world.aldeia.valid_cargo(&self.items)||self.inactive.iter().any(|d|!d.world.aldeia.valid_cargo(&self.items)){
@@ -12397,6 +12404,14 @@ impl App {
                 &others,&self.weather,self.recipe_discovery.archived(),&self.items).map_err(|e|e.to_string()));
         #[cfg(not(feature="qa-feather-runtime-room"))]
         let feather_result:Option<Result<(),String>>=None;
+        #[cfg(feature="qa-skeleton-trap-item-app")]
+        let skeleton_item_result=skeleton_item_projection.map(|(old_hash,rows)|{
+            if !skeleton_trap_app::signed(&save_path){return Err("Bancada do cavalo-esqueleto inválida".to_string());}
+            let base=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            save::skeleton_item_profile::write_scoped(&save_path,old_hash,base,rows,&self.items).map_err(|e|e.to_string())
+        });
+        #[cfg(not(feature="qa-skeleton-trap-item-app"))]
+        let skeleton_item_result:Option<Result<(),String>>=None;
         #[cfg(feature="qa-player-snowball-runtime")]
         let snowball_result=self.snowball_trial.as_mut().map(|trial|{
             if new_city.is_some(){return Err("Bancadas incompatíveis".into());}
@@ -12430,7 +12445,7 @@ impl App {
         });
         #[cfg(not(feature="qa-end-java-runtime"))]
         let java_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=java_result{result} else if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        let result = if let Some(result)=java_result{result} else if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(r)=skeleton_item_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);

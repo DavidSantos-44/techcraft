@@ -2369,6 +2369,19 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="qa-skeleton-trap-item-app")]
+    pub(crate) fn qa_select_credited_gear_loot_draw(&mut self,items:&ItemRegistry)->bool{
+        if !self.trap_rider||self.trap_equipment.is_none()||self.kind!=MobKind::Skeleton{return false}
+        // Only the disposable process proof uses this fixture selector. Normal
+        // play still uses the body's existing RNG without rerolling.
+        for seed in 1..=16384{
+            let mut probe=*self;probe.rng=seed;probe.health=0.;
+            let (d,_)=probe.death_loot_with(None,items,true);
+            if d.iter().any(|s|!s.components.is_empty()){self.rng=seed;return true}
+        }
+        false
+    }
+
     fn next_rand(&mut self) -> u64 {
         // xorshift64*: barato, determinístico por mob.
         let mut x = self.rng;
@@ -4466,6 +4479,17 @@ impl Mob {
         let (stacks,xp)=self.death_loot_damage_inner(data,registry,killed_by_player,cause);
         #[cfg(feature="qa-barter-escrow")]
         let stacks=if let Some(e)=escrow{let mut s=stacks;s.insert(0,e.stack);s}else{stacks};
+        #[cfg(feature="qa-skeleton-trap-items")]
+        let stacks=if self.health<=0.&&self.trap_rider&&self.kind==MobKind::Skeleton{
+            if let Some(gear)=self.trap_equipment.take(){
+                let mut stacks=stacks;
+                if killed_by_player{
+                    let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.next_rand(),self.id,crate::chunk::ChunkPos::from_world(self.pos.block_pos().x,self.pos.block_pos().z));
+                    if let Some(drops)=crate::horse::skeleton_equipment::drop_selected_equipment(&gear,true,registry,&mut draw){stacks.extend(drops);}
+                }
+                stacks
+            }else{stacks}
+        }else{stacks};
         (stacks,xp)
     }
     fn death_loot_damage_inner(

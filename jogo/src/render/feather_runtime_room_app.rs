@@ -133,7 +133,7 @@ impl App{
         };
         for (&key,&s) in &rows{if self.feather_live_slot(key).copied()!=Some(s){return false;}}
         for (&key,&s) in &rows{*self.feather_live_slot(key).expect("validated path")=core(s);}
-        let result=self.save_game_native(None,Some((&session,&rows)));
+        let result=self.save_game_native(None,Some((&session,&rows)),#[cfg(feature="qa-skeleton-trap-item-app")] None);
         for (&key,&s) in &rows{
             let slot=self.feather_live_slot(key).expect("save cannot transfer supported slot");
             assert_eq!(*slot,core(s));*slot=s;

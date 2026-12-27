@@ -148,6 +148,80 @@ impl App{
         self.world.replace_skeleton_trap_and_gear_archives(self.horses.records(),self.horses.native_archive(),&v,a,&gear,&self.items)
     }
 }
+#[cfg(feature="qa-skeleton-trap-item-app")]
+impl App{
+    fn skeleton_item_rows(&self)->Option<save::skeleton_item_profile::Rows>{
+        use save::skeleton_item_profile::{Key,Rows,core};
+        use crate::item::{ArmorSlot,ItemComponents};
+        if !self.skeleton_trap_active()||!self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
+            ||self.ui_open||self.cursor_stack.is_some()||self.craft_grid.cells.iter().any(Option::is_some)
+            ||self.cpu_grid.iter().any(Option::is_some)||self.trade_session.inputs.iter().any(Option::is_some)
+            ||[self.smithing.template,self.smithing.base,self.smithing.addition].into_iter().any(|s|s.is_some())
+            ||self.shulker_session.is_some()||self.city_profile.is_some()||self.phantom_timing.is_some()
+            ||self.advancement_session.is_some()||self.eco.is_some()||self.eco_texto.is_some(){return None;}
+        let mut rows=Rows::new();let mut push=|key:Key,s:ItemStack|->Option<()>{
+            if s.components.is_empty(){return Some(())}
+            if ItemComponents::restore_skeleton_gear(core(s),s.components.bytes(),&self.items)!=Some(s){return None}
+            if rows.insert(key,s).is_some(){return None}Some(())
+        };
+        for (i,s) in self.survival.inventory.slots.iter().enumerate(){if let Some(s)=s{push(Key::Inventory(i as u16),*s)?;}}
+        for (i,s) in self.survival.armor.iter().enumerate(){if let Some(s)=s{
+            if !s.components.is_empty()&&(i!=ArmorSlot::Helmet as usize||s.item!=crate::item::ITEM_IRON_HELMET){return None}
+            if i==ArmorSlot::Helmet as usize{push(Key::Equipment(i as u8),*s)?;}
+        }}
+        if let Some(s)=self.survival.offhand(){push(Key::Offhand,s)?;}
+        if let Some(c)=self.survival.ender_storage(){for(i,s)in c.slots.iter().enumerate(){if let Some(s)=s{push(Key::Ender(i as u8),*s)?;}}}
+        for (&p,c) in &self.chests{for (i,s) in c.slots.iter().enumerate(){if let Some(s)=s{
+            if !s.components.is_empty()&&(!self.world.is_resident(p)||!(crate::block::is_chest(self.world.get_block(p))||crate::barrel::is_barrel(self.world.get_block(p)))){return None}
+            push(Key::Chest{pos:[p.x,p.y,p.z],slot:i as u8},*s)?;
+        }}}
+        for(i,d)in self.drops.iter().enumerate(){if !d.stack.components.is_empty(){push(Key::Drop(u16::try_from(i).ok()?),d.stack)?;}}
+        if rows.len()>1024{return None}
+        let mut claims=Vec::new();save::collect_typed_survival(&self.survival,&mut claims);
+        let extras=save::SaveExtras{furnaces:&self.furnaces,chests:&self.chests,button_timers:self.redstone.button_timers(),enchanting:&self.enchanting,
+            anvils:&self.anvils,tech:Some(&self.tech),village:Some(save::VillageSave{state:&self.village,mobs:&self.mobs}),endgame:Some(&self.endgame),
+            structures:Some(&self.structures),brewing:Some(&self.brewing),wither:self.wither.as_ref(),beacons:Some(&self.beacons)};
+        save::collect_typed_dim(&self.world,&extras,Some(&self.drops),&mut claims);
+        if self.world.drop_records().iter().any(|d|!d.stack.components.is_empty())
+            ||self.campfires.records().any(|r|r.slots.iter().flatten().any(|s|!s.input.components.is_empty())){return None}
+        for d in &self.inactive{
+            let extras=save::SaveExtras{furnaces:&d.furnaces,chests:&d.chests,button_timers:d.redstone.button_timers(),enchanting:&d.enchanting,
+                anvils:&d.anvils,tech:Some(&d.tech),village:Some(save::VillageSave{state:&d.village,mobs:&d.mobs}),endgame:Some(&d.endgame),
+                structures:Some(&d.structures),brewing:Some(&d.brewing),wither:d.wither.as_ref(),beacons:Some(&d.beacons)};
+            save::collect_typed_dim(&d.world,&extras,Some(&d.drops),&mut claims);
+            if d.world.drop_records().iter().any(|r|!r.stack.components.is_empty())||d.campfires.records().any(|r|r.slots.iter().flatten().any(|s|!s.input.components.is_empty())){return None;}
+        }
+        for s in rows.values(){let i=claims.iter().position(|v|v==s)?;claims.swap_remove(i);}
+        if !claims.is_empty(){return None}Some(rows)
+    }
+    fn skeleton_item_live_slot(&mut self,key:save::skeleton_item_profile::Key)->Option<&mut ItemStack>{
+        use save::skeleton_item_profile::Key;match key{
+            Key::Inventory(i)=>self.survival.inventory.slots.get_mut(i as usize)?.as_mut(),
+            Key::Equipment(i) if i==crate::item::ArmorSlot::Helmet as u8=>self.survival.armor.get_mut(i as usize)?.as_mut(),
+            Key::Offhand=>self.survival.offhand_slot_mut().as_mut(),
+            Key::Ender(i)=>self.survival.skeleton_item_ender_mut()?.slots.get_mut(i as usize)?.as_mut(),
+            Key::Chest{pos:[x,y,z],slot}=>self.chests.get_mut(&IVec3::new(x,y,z))?.slots.get_mut(slot as usize)?.as_mut(),
+            Key::Drop(i)=>Some(&mut self.drops.get_mut(i as usize)?.stack),_=>None,
+        }
+    }
+    pub(super) fn save_skeleton_trap_items(&mut self)->bool{
+        use save::skeleton_item_profile::core;
+        let Some(path)=self.current_world.as_ref().map(|e|e.save_path.clone())else{return false;};
+        if !signed(&path){return false}
+        let Ok(old)=std::fs::read(&path)else{return false;};let hash=crate::updater::sha256_hex(&old);
+        self.close_ui();
+        let Some(rows)=self.skeleton_item_rows()else{
+            self.show_error("NÃO DEU PARA SALVAR","Item do cavaleiro em recipiente ainda não certificado. Retire-o e tente novamente; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
+        };
+        for (&key,&s) in &rows{if self.skeleton_item_live_slot(key).copied()!=Some(s){return false;}}
+        for (&key,&s) in &rows{*self.skeleton_item_live_slot(key).expect("validated slot")=core(s);}
+        let result=self.save_game_native(None,#[cfg(feature="qa-feather-runtime-room")] None,Some((&hash,&rows)));
+        for (&key,&s) in &rows{let slot=self.skeleton_item_live_slot(key).expect("stable save slot");
+            assert_eq!(*slot,core(s));*slot=s;}
+        result
+    }
+}
+
 pub fn prepare_skeleton_trap_stage(root:&Path)->Result<(),String>{
     if !root.is_absolute(){return Err("raiz absoluta nova".into())}
     std::fs::create_dir(root).map_err(|e|e.to_string())?;put(&root.join(ROOT),ROOT_SIGN)?;
@@ -203,6 +277,33 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
     for _ in 0..18{assert!(a.update_world_if_playing(0.05));}
     assert_eq!(a.horses.records().len(),4);assert_eq!(a.skeleton_trap.as_ref().unwrap().lightning_count,0);
     assert!(a.horses.records().iter().skip(1).any(|h|(h.pos-P).length()>0.2));
+    #[cfg(feature="qa-skeleton-trap-item-app")]{
+        use crate::endgame::{Projectile,ProjectileKind,ProjectileOrigin};
+        let index={let ar=&mut *a;let items=&ar.items;ar.mobs.iter_mut().position(|m|m.qa_select_credited_gear_loot_draw(items)).ok_or("no typed native loot witness")?};
+        let pos=a.mobs[index].pos;let id=a.mobs[index].id;
+        let mut shot=Projectile::skeleton_arrow(pos-Vec3::new(1.,0.,0.),pos);
+        shot.kind=ProjectileKind::PlayerArrow;shot.origin=ProjectileOrigin::Player;
+        a.hit_causal_arrow_mob(index,1000.,&shot,None);
+        assert!(!a.mobs.iter().any(|m|m.id==id),"native death absent");
+        let ground:Vec<_>=a.drops.iter().filter(|d|!d.stack.components.is_empty()).map(|d|d.stack).collect();
+        assert!(!ground.is_empty(),"typed equipment must drop through actual mob death");
+        assert!(a.save_game(),"{}",a.error_message);drop(a);let mut reopened=open()?;
+        let restored:Vec<_>=reopened.drops.iter().filter(|d|!d.stack.components.is_empty()).map(|d|d.stack).collect();
+        assert_eq!(ground,restored);
+        for d in &mut reopened.drops{d.pickup_delay=0.;}
+        // Native collection uses actual inventory and resident world.
+        let near=reopened.drops.iter().find(|d|!d.stack.components.is_empty()).unwrap().pos;
+        {let ar=&mut *reopened;crate::drops::update_drops(&mut ar.drops,&ar.world,near,&mut ar.survival.inventory,&ar.items,0.05);}
+        let collected:Vec<_>=reopened.survival.inventory.slots.iter().flatten().filter(|s|!s.components.is_empty()).copied().collect();
+        assert!(!collected.is_empty());for c in &collected{assert!(ground.contains(c));}
+        assert!(reopened.save_game(),"{}",reopened.error_message);drop(reopened);a=open()?;
+        let cold:Vec<_>=a.survival.inventory.slots.iter().flatten().filter(|s|!s.components.is_empty()).copied().collect();
+        assert_eq!(cold,collected);
+        let left:Vec<_>=a.drops.iter().filter(|d|!d.stack.components.is_empty()).map(|d|d.stack).collect();
+        let mut all=cold.clone();all.extend(left);assert_eq!(all.len(),ground.len());
+        for s in &ground{let n=all.iter().position(|v|v==s).expect("no loss or duplicate");all.remove(n);}assert!(all.is_empty());
+        println!("SKELETON_TRAP_ITEM_APP_OK native_player_arrow_kill=1 typed_ground_cold=1 native_pickup=1 inventory_cold=1 exact_multiset=1");
+    }
     let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
     assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
     println!("SKELETON_TRAP_ARROW_APP_OK actual_clock=1 native_group=4 cold_STG1_STA1=1 equipped4=1 actual_native_volley=1 cold_flight_exact=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())

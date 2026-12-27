@@ -148,6 +148,8 @@ impl SurvivalState {
         }
     }
 
+    #[cfg(feature="qa-skeleton-trap-items")]
+    pub(crate) fn skeleton_item_ender_mut(&mut self)->Option<&mut ChestState>{self.ender_storage.as_deref_mut()}
     pub fn ender_storage(&self) -> Option<&ChestState> {
         self.ender_storage.as_deref()
     }
