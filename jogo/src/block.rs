@@ -4306,6 +4306,8 @@ impl BlockRegistry {
             assert!(r.defs.len()<=4203,"reserved configured spawner ID already occupied");r.defs.resize(4203,reserved);
             let cage=r.defs[BLAZE_SPAWNER.0 as usize];r.defs.push(BlockDef{name:"gerador de criaturas",solid:true,opaque:false,emission:0,drop:None,xp_drop:(15,43),..cage});
         }
+        #[cfg(feature="qa-mycelium-native")]
+        {assert_eq!(r.defs.len(),4204);r.defs.extend([crate::mycelium_native::block_def(false),crate::mycelium_native::block_def(true)]);}
         r
     }
 

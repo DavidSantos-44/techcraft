@@ -1,0 +1,40 @@
+name: Mycelium native core
+on:
+  push:
+    branches: [dot/qa-mycelium-native-core]
+permissions:
+  contents: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      RUST_MIN_STACK: '33554432'
+      FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-mycelium-native'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native registry, actual voxel ticks and exact cold save
+        run: |
+          set -o pipefail
+          export TECHCRAFT_MYCELIUM_WITNESS="$RUNNER_TEMP/myc.dvxl"
+          cargo test --locked --features "$FEATURES" --lib mycelium_ -- --nocapture --test-threads=1 | tee mycelium.log
+          grep 'MYCELIUM_NATIVE_REGISTRY_OK' mycelium.log
+          grep 'MYCELIUM_NATIVE_SPREAD_OK' mycelium.log
+          grep 'MYCELIUM_PROFILE_OK' mycelium.log
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture
+          cargo test --locked --features "$FEATURES" --lib stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture
+          cargo test --locked --features "${FEATURES%,qa-mycelium-native}" --lib mycelium_old_reader -- --nocapture

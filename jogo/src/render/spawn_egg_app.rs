@@ -47,6 +47,11 @@ fn cell(x:i32,y:i32,z:i32)->IVec3{let(a,b)=room_origin();IVec3::new(x+a,y,z+b)}
 fn aim(a:&mut App,feet:Vec3,target:Vec3){
     a.player.pos=feet;let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));a.player.vel=Vec3::ZERO;a.player.on_ground=true;
 }
+pub(super) fn signed_room_item(id:crate::item::ItemId)->bool{
+    #[cfg(feature="qa-mycelium-native")]
+    if id==crate::mycelium_native::ITEM{return true}
+    spawn_egg::by_item(id).is_some()
+}
 impl App{
     pub(super) fn spawn_egg_active(&self)->bool{
         self.base_seed==SEED&&self.world.dimension==Dimension::Overworld&&self.spawn_egg_room.as_ref().is_some_and(|r|self.current_world.as_ref().is_some_and(|e|&e.save_path==r))
@@ -71,9 +76,12 @@ impl App{
             return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
         }
         #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_clocks.is_empty()||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false;}
+        #[cfg(feature="qa-mycelium-native")]
+        if !crate::save::mycelium_profile::voxels(&self.world).is_some_and(|v|v.is_empty())
+            ||self.inactive.iter().any(|d|!crate::save::mycelium_profile::voxels(&d.world).is_some_and(|v|v.is_empty())){return false}
         !self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::egg_spawned)
-            &&!self.survival.inventory.slots.iter().flatten().any(|s|spawn_egg::by_item(s.item).is_some())
-            &&!self.survival.offhand().is_some_and(|s|spawn_egg::by_item(s.item).is_some())
+            &&!self.survival.inventory.slots.iter().flatten().any(|s|signed_room_item(s.item))
+            &&!self.survival.offhand().is_some_and(|s|signed_room_item(s.item))
     }
     #[cfg(feature="qa-spawn-egg-dispenser")]
     pub(super) fn dispense_spawn_egg(&mut self,p:IVec3,slot:usize,one:ItemStack)->bool{

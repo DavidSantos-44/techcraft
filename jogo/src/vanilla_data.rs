@@ -699,6 +699,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("trigo", &["item.minecraft.wheat", "block.minecraft.wheat"]),
     #[cfg(feature="qa-hay-native")]
     ("fardo de feno", &["block.minecraft.hay_block"]),
+    ("micélio", &["block.minecraft.mycelium"]),
     ("sementes", &["item.minecraft.wheat_seeds"]),
     ("tocha de redstone", &["block.minecraft.redstone_torch"]),
     ("alavanca", &["block.minecraft.lever"]),
@@ -1657,6 +1658,8 @@ impl IdResolver {
         }
         #[cfg(feature="qa-hay-native")]
         {by_vanilla_id.insert("hay_block".into(),crate::hay_native::NAME);}
+        #[cfg(feature="qa-mycelium-native")]
+        {by_vanilla_id.insert("mycelium".into(),crate::mycelium_native::NAME);}
         #[cfg(feature="qa-creeper-plant-support")]
         if native_plant_mapping_enabled()&&by_our_name.contains_key("muda de betula"){
             by_vanilla_id.insert("birch_sapling".into(),"muda de betula");

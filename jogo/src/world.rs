@@ -1901,6 +1901,8 @@ impl World {
         }
         #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
         if self.end_java_sync.is_some()&&!self.try_java_sync_chunk(ChunkPos::from_world(p.x,p.z)){return self.get_block(p);}
+        #[cfg(feature="qa-mycelium-native")]
+        let id=crate::mycelium_native::normalize_at(self,p,id);
         let old = self.get_block(p);
         if old == id {
             return old;
@@ -1943,6 +1945,8 @@ impl World {
         if old==crate::block::EGG_CONFIGURED_SPAWNER&&id!=old{self.egg_spawner_clocks.remove(&(p.x,p.y,p.z));}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
+        #[cfg(feature="qa-mycelium-native")]
+        if let Some((below,next))=crate::mycelium_native::below_update(self,p){self.set_block_quiet(below,next);}
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
         // máximo 15 blocos, então nunca passa disso), em duas fases para
         // não deixar luz fantasma ao apagar uma fonte na borda.
@@ -1966,6 +1970,8 @@ impl World {
         }
         #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
         if self.end_java_sync.is_some()&&!self.try_java_sync_chunk(ChunkPos::from_world(p.x,p.z)){return self.get_block(p);}
+        #[cfg(feature="qa-mycelium-native")]
+        let id=crate::mycelium_native::normalize_at(self,p,id);
         let old = self.get_block(p);
         if old == id {
             return old;
@@ -2008,6 +2014,8 @@ impl World {
         if old==crate::block::EGG_CONFIGURED_SPAWNER&&id!=old{self.egg_spawner_clocks.remove(&(p.x,p.y,p.z));}
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
+        #[cfg(feature="qa-mycelium-native")]
+        if let Some((below,next))=crate::mycelium_native::below_update(self,p){self.set_block_quiet(below,next);}
         old
     }
 

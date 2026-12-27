@@ -2374,6 +2374,8 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     if let Some((id,_))=crate::stonecutter_native::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}
     #[cfg(feature="qa-hay-native")]
     if path=="block/hay_block_top"{return Some(crate::hay_native::TOP);}
+    #[cfg(feature="qa-mycelium-native")]
+    if let Some((tile,_))=crate::mycelium_native::TILES.into_iter().find(|(_,name)|*name==path){return Some(tile);}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -4147,6 +4149,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         let name="block/hay_block_top";report.tiles_mapped+=1;
         match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
             Some(image)=>{tiles.insert(crate::hay_native::TOP,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+            None=>report.tiles_missing.push(name.into()),
+        }
+    }
+    #[cfg(feature="qa-mycelium-native")]
+    for (tile,name) in crate::mycelium_native::TILES{
+        report.tiles_mapped+=1;
+        match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+            Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
             None=>report.tiles_missing.push(name.into()),
         }
     }

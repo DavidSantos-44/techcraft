@@ -9719,13 +9719,13 @@ impl App {
         let query = if tab == crate::hud::CreativeTab::Search { &self.creative_search } else { "" };
         if let Some((stored_tab, stored_query, items)) = self.creative_results.as_ref() {
             #[cfg(feature="qa-spawn-egg-app")]
-            let allowed=self.spawn_egg_active()||!items.iter().any(|o|matches!(o,CreativeOffer::Item(id) if crate::spawn_egg::by_item(*id).is_some()));
+            let allowed=self.spawn_egg_active()||!items.iter().any(|o|matches!(o,CreativeOffer::Item(id) if spawn_egg_app::signed_room_item(*id)));
             #[cfg(not(feature="qa-spawn-egg-app"))]let allowed=true;
             if allowed&&*stored_tab == tab && stored_query == query { return Arc::clone(items); }
         }
         let offered=crate::hud::creative_tab_offers(&self.items, tab, query, &nome_exibido);
         #[cfg(feature="qa-spawn-egg-app")]
-        let offered=if self.spawn_egg_active(){offered}else{offered.into_iter().filter(|o|!matches!(o,CreativeOffer::Item(id) if crate::spawn_egg::by_item(*id).is_some())).collect()};
+        let offered=if self.spawn_egg_active(){offered}else{offered.into_iter().filter(|o|!matches!(o,CreativeOffer::Item(id) if spawn_egg_app::signed_room_item(*id))).collect()};
         let items: Arc<[CreativeOffer]> = offered.into();
         self.creative_results = Some((tab, query.to_owned(), Arc::clone(&items)));
         items

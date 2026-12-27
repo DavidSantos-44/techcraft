@@ -2145,6 +2145,8 @@ impl ItemRegistry {
         if crate::recovery_native::enabled(){for d in crate::recovery_native::item_defs(){assert!(defs.iter().all(|old|old.id!=d.id));defs.push(d);}}
         #[cfg(feature="qa-hay-native")]
         {assert!(defs.iter().all(|d|d.id!=crate::hay_native::ITEM));defs.push(crate::hay_native::item_def());}
+        #[cfg(feature="qa-mycelium-native")]
+        {assert!(defs.iter().all(|d|d.id!=crate::mycelium_native::ITEM));defs.push(crate::mycelium_native::item_def());}
         #[cfg(feature="qa-spawn-egg-catalog")]
         for e in crate::spawn_egg::EGGS{assert!(defs.iter().all(|d|d.id!=e.item),"spawn egg ItemId collision");defs.push(e.definition());}
         Self { defs }
@@ -2168,6 +2170,8 @@ impl ItemRegistry {
         if crate::stonecutter_native::state(block).is_some(){return Some(crate::stonecutter_native::ITEM);}
         #[cfg(feature="qa-hay-native")]
         if crate::hay_native::axis(block).is_some(){return Some(crate::hay_native::ITEM);}
+        #[cfg(feature="qa-mycelium-native")]
+        if crate::mycelium_native::snowy(block).is_some(){return Some(crate::mycelium_native::ITEM);}
         #[cfg(feature="qa-vine-native")]
         if crate::vine_native::Vine::from_block(block).is_some(){return Some(ITEM_VINE);}
         if block == crate::estruturas_menores::DARK_OAK_PLANKS { return Some(ITEM_DARK_OAK_PLANKS); }

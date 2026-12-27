@@ -1,0 +1,153 @@
+//! MYC1 authenticates actual new mycelium voxel IDs and native item
+//! slots in the signed egg laboratory. Earlier readers refuse MYC1.
+use super::*;
+use crate::farm_save::FarmExtra;
+pub(crate) const VERSION:u32=u32::from_le_bytes(*b"MYC1");
+const FOOT:&[u8;4]=b"MYCF";
+const MAX_STACKS:usize=4096;
+const MAX_BLOCKS:usize=65_536;
+const MAX_PAYLOAD:usize=2*1024*1024;
+fn err()->SaveError{SaveError::CorruptChunk}
+fn mycelium_item(s:ItemStack)->bool{s.item==crate::mycelium_native::ITEM}
+fn collect_dim(w:&World,slots:&VanillaSavedSlots<'_>,tech:Option<&TechState>,mobs:&[Mob],end:Option<&EndgameState>,out:&mut Vec<ItemStack>){
+    dimension_component_claims(w,slots,tech,None,out,mycelium_item,true);
+    for &(_,s) in &w.dispensers.orphaned{push_component_claim(out,Some(s),mycelium_item);}
+    for stand in w.armor_stands(){for &s in &stand.armor{push_component_claim(out,s,mycelium_item);}}
+    for row in w.wolf_records(){push_component_claim(out,row.armor,mycelium_item);}
+    for row in w.farm_records(){match row.extra{
+        Some(FarmExtra::Allay{given,carry})=>{push_component_claim(out,given,mycelium_item);push_component_claim(out,carry,mycelium_item);}
+        Some(FarmExtra::Fox{held,..})=>push_component_claim(out,held,mycelium_item),
+        _=>{}
+    }}
+    if let Some(farm)=&w.villager_farm{for inv in farm.inventories.values(){for &s in &inv.slots{push_component_claim(out,s,mycelium_item);}}}
+    for m in mobs{for s in [m.allay_given(),m.allay_carry(),m.fox_held(),m.wolf_armor()]{push_component_claim(out,s,mycelium_item);}}
+    if let Some(end)=end{for p in &end.projectiles{push_component_claim(out,p.arrow_pickup,mycelium_item);}}
+    #[cfg(feature="experimental-jukebox")]
+    for r in w.jukeboxes.occupied.values(){push_component_claim(out,Some(r.stack),mycelium_item);}
+    #[cfg(feature="qa-equine-cargo-profile")]
+    for r in w.equine_archive(){if let Some(cargo)=r.cargo.as_ref(){for &s in cargo.iter(){push_component_claim(out,s,mycelium_item);}}}
+}
+fn live_dim(w:&World,e:&SaveExtras<'_>,out:&mut Vec<ItemStack>){
+    collect_dim(w,&VanillaSavedSlots::from(e),e.tech,e.village.as_ref().map_or(&[],|v|v.mobs),e.endgame,out);
+}
+fn loaded_dim(w:&World,slots:VanillaSavedSlots<'_>,t:&TechState,mobs:&[Mob],end:&EndgameState,out:&mut Vec<ItemStack>){
+    collect_dim(w,&slots,Some(t),mobs,Some(end),out);
+}
+
+fn stack_bytes(claims:&[ItemStack])->Result<Vec<u8>,SaveError>{
+    if claims.len()>MAX_STACKS{return Err(err())}
+    let registry=ItemRegistry::new();
+    let mut rows=Vec::with_capacity(claims.len());
+    for &s in claims{
+        if !crate::item::persistable_stack(s,&registry){return Err(err())}
+        let mut b=Vec::new();write_slot(&mut b,Some(s));if b.len()>u16::MAX as usize{return Err(err())}
+        rows.push(b);
+    }
+    rows.sort_unstable();let mut bytes=Vec::new();bytes.extend((rows.len()as u32).to_le_bytes());
+    for b in rows{bytes.extend((b.len()as u16).to_le_bytes());bytes.extend(b);}
+    Ok(bytes)
+}
+
+pub(crate) fn voxels(w:&World)->Option<Vec<(IVec3,BlockId)>>{
+    let mut rows=Vec::new();
+    for chunk in w.chunks(){
+        let(cx,cz)=chunk.pos.origin();
+        for(n,summary)in chunk.section_summaries().iter().enumerate(){
+            if !summary.any_id(|id|crate::mycelium_native::snowy(id).is_some()){continue}
+            let start=n*crate::chunk::SECTION_VOLUME;
+            for(i,&id)in chunk.blocks()[start..start+crate::chunk::SECTION_VOLUME].iter().enumerate(){
+                if crate::mycelium_native::snowy(id).is_none(){continue}
+                if !chunk.edited||rows.len()>=MAX_BLOCKS{return None}
+                let j=start+i;let at=IVec3::new(cx+(j%16)as i32,(j/256)as i32,cz+((j/16)%16)as i32);
+                if crate::mycelium_native::normalize_at(w,at,id)!=id{return None}
+                rows.push((at,id));
+            }
+        }
+    }
+    rows.sort_unstable_by_key(|(p,_)|(p.x,p.y,p.z));Some(rows)
+}
+fn witness(items:&[ItemStack],rows:&[(IVec3,BlockId)])->Result<Vec<u8>,SaveError>{
+    let mut b=stack_bytes(items)?;if rows.len()>MAX_BLOCKS{return Err(err())}
+    b.extend((rows.len()as u32).to_le_bytes());
+    for (p,id) in rows{for n in [p.x,p.y,p.z]{b.extend(n.to_le_bytes());}b.extend(id.0.to_le_bytes());}
+    if b.len()>MAX_PAYLOAD{return Err(err())}Ok(b)
+}
+type Claims=(Vec<ItemStack>,Vec<(IVec3,BlockId)>);
+fn live(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<Claims,SaveError>{
+    let mut items=Vec::new();if let Some(p)=p{collect_survival_component_claims(&p.survival,&mut items,mycelium_item);}
+    live_dim(w,e,&mut items);let native=voxels(w).ok_or_else(err)?;
+    for (other,ex) in others{let mut i=Vec::new();live_dim(other,ex,&mut i);if !i.is_empty()||!voxels(other).ok_or_else(err)?.is_empty(){return Err(err())}}
+    Ok((items,native))
+}
+fn loaded(g:&SaveGame)->Result<Claims,SaveError>{
+    let mut items=Vec::new();if let Some(p)=g.player.as_ref(){collect_survival_component_claims(&p.survival,&mut items,mycelium_item);}
+    let slots=VanillaSavedSlots{furnaces:&g.furnaces,chests:&g.chests,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing)};
+    loaded_dim(&g.world,slots,&g.tech,&g.village_mobs,&g.endgame,&mut items);let native=voxels(&g.world).ok_or_else(err)?;
+    for d in &g.others{
+        let mut i=Vec::new();let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};
+        loaded_dim(&d.world,slots,&d.tech,&d.village_mobs,&d.endgame,&mut i);if !i.is_empty()||!voxels(&d.world).ok_or_else(err)?.is_empty(){return Err(err())}
+    }
+    Ok((items,native))
+}
+pub(super) fn has_claims(g:&SaveGame)->bool{loaded(g).map_or(true,|(i,b)|!i.is_empty()||!b.is_empty())}
+fn scope(w:&World)->bool{w.seed==spawn_egg_profile::SEED&&w.dimension==Dimension::Overworld}
+thread_local!{static READING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+pub(super) fn decoding_inner()->bool{READING.with(|c|c.get())}
+pub(super) struct WriterInner;
+impl Drop for WriterInner{fn drop(&mut self){READING.with(|c|c.set(false));}}
+pub(super) fn begin_writer_inner(w:&World,p:Option<&PlayerSave>,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Result<Option<WriterInner>,SaveError>{
+    let(i,b)=live(p,w,e,others)?;if i.is_empty()&&b.is_empty(){return Ok(None)}
+    if decoding_inner()||packed||!scope(w)||witness(&i,&b).is_err(){return Err(err())}
+    READING.with(|c|c.set(true));Ok(Some(WriterInner))
+}
+pub(super) fn wrap(mut base:Vec<u8>,w:&World,p:Option<&PlayerSave>,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
+    if base.is_empty(){return base}
+    let Ok((items,rows))=live(p,w,e,others)else{return Vec::new()};
+    if items.is_empty()&&rows.is_empty(){return base}
+    if packed||!scope(w){return Vec::new()}
+    let Ok(payload)=witness(&items,&rows)else{return Vec::new()};
+    let Some(inner)=save_version_of(&base).filter(|v|*v!=VERSION&&supported_disk_version(*v))else{return Vec::new()};
+    base.truncate(base.len()-4);base.extend(&payload);base.extend((payload.len()as u32).to_le_bytes());base.extend(inner.to_le_bytes());base.extend(FOOT);
+    base[4..8].copy_from_slice(&VERSION.to_le_bytes());base.extend(crc32(&base).to_le_bytes());if game_from_bytes(&base).is_err(){return Vec::new()}base
+}
+pub(super) fn owns_inner(bytes:&[u8],version:u32)->bool{
+    if save_version_of(bytes)!=Some(VERSION)||bytes.len()<24{return false}
+    let f=bytes.len()-16;&bytes[f+8..f+12]==FOOT&&u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap())==version
+}
+pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
+    if decoding_inner()||bytes.len()<24||save_version_of(bytes)!=Some(VERSION){return Err(err())}
+    let end=bytes.len()-4;if crc32(&bytes[..end]).to_le_bytes()!=bytes[end..]{return Err(SaveError::ChecksumMismatch)}
+    let f=end-12;if &bytes[f+8..end]!=FOOT{return Err(err())}
+    let n=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;let inner=u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap());
+    if n>MAX_PAYLOAD||inner==VERSION||!supported_disk_version(inner){return Err(err())}
+    let start=f.checked_sub(n).filter(|&v|v>=8).ok_or_else(err)?;
+    let mut base=bytes[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
+    READING.with(|c|c.set(true));let _reset=WriterInner;
+    let mut g=game_from_bytes(&base)?;
+    if g.base_seed!=spawn_egg_profile::SEED||!scope(&g.world)||g.dimension!=Dimension::Overworld{return Err(err())}
+    if spawn_egg_profile::has_claims(&g)&&!matches!(inner,spawn_egg_profile::VERSION|egg_spawner_profile::VERSION){return Err(err())}
+    if egg_spawner_profile::has_claims(&g)&&inner!=egg_spawner_profile::VERSION{return Err(err())}
+    let(i,b)=loaded(&g)?;if i.is_empty()&&b.is_empty(){return Err(err())}
+    if witness(&i,&b)?.as_slice()!=&bytes[start..f]{return Err(err())}
+    g.versao=VERSION;Ok(g)
+}
+#[cfg(test)]
+#[test]
+fn mycelium_profile_exact_cold_state_and_items_nested_station(){
+    use crate::{chunk::{Chunk,ChunkPos},math::Vec3,block,spawn_egg,mycelium_native as m};
+    let reg=ItemRegistry::new();let mut w=World::new(spawn_egg_profile::SEED);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+    let a=IVec3::new(5,220,5);let b=IVec3::new(6,220,5);w.set_block_quiet(a,m::DRY);w.set_block_quiet(b,m::DRY);w.set_block_quiet(b+IVec3::new(0,1,0),block::SNOW_LAYER);
+    assert!(w.place_egg_spawner_qa(IVec3::new(10,220,5),0));
+    let p=Vec3::new(5.5,221.,5.5);let mut st=SurvivalState::new();st.inventory.slots[0]=Some(ItemStack::new(&reg,m::ITEM,3));st.inventory.slots[1]=Some(ItemStack::new(&reg,spawn_egg::COW,2));
+    let pl=PlayerSave::new(p,0.,0.,p,st);let raw=game_to_bytes(&w,Some(&pl),&HashMap::new());
+    assert_eq!(save_version_of(&raw),Some(VERSION));assert!(owns_inner(&raw,egg_spawner_profile::VERSION));
+    let g=game_from_bytes(&raw).unwrap();assert_eq!(voxels(&g.world).unwrap(),vec![(a,m::DRY),(b,m::SNOWY)]);
+    assert_eq!(g.player.as_ref().unwrap().survival.inventory.slots[0],pl.survival.inventory.slots[0]);assert_eq!(g.world.egg_spawner_clocks,w.egg_spawner_clocks);
+    let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
+    let mut stripped=raw[..f-n].to_vec();stripped[4..8].copy_from_slice(&raw[f+4..f+8]);stripped.extend(crc32(&stripped).to_le_bytes());assert!(game_from_bytes(&stripped).is_err());
+    let mut tampered=raw.clone();tampered[f-1]^=1;let end=tampered.len()-4;let crc=crc32(&tampered[..end]);tampered[end..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&tampered).is_err());
+    let mut outside=World::new(1);outside.insert_chunk(Chunk::new(ChunkPos::new(0,0)));outside.set_block_quiet(a,m::DRY);
+    assert!(game_to_bytes(&outside,None,&HashMap::new()).is_empty());
+    if let Some(path)=std::env::var_os("TECHCRAFT_MYCELIUM_WITNESS"){std::fs::write(path,raw).unwrap();}
+    println!("MYCELIUM_PROFILE_OK actual_voxels=2 snow_state=1 native_slots=2 nested_SPS2=1 exact_cold=1 stripped_tamper_refused=2 foreign_refused=1");
+}

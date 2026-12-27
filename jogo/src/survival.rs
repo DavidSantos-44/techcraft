@@ -1466,6 +1466,13 @@ pub fn block_drops_with(
         ctx.block_props = block_state_props(block);
         return data.unwrap().roll_loot(table, &ctx, registry);
     }
+    #[cfg(feature="qa-mycelium-native")]
+    if crate::mycelium_native::snowy(block).is_some(){
+        let silk=held.is_some_and(|s|s.enchants.level(Enchantment::SilkTouch)>0);
+        if silk{return vec![ItemStack::new(registry,crate::mycelium_native::ITEM,1)];}
+        let mut ctx=LootContext::new(loot_seed(pos,block));ctx.explosion_radius=explosion_radius;
+        return if crate::vanilla_loot::mycelium_survives_explosion(&ctx){vec![ItemStack::new(registry,crate::item::ITEM_DIRT,1)]}else{Vec::new()};
+    }
     if explosion_radius.is_some() {
         return Vec::new();
     }

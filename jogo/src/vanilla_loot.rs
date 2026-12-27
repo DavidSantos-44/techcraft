@@ -56,6 +56,8 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     if crate::vanilla_data::native_plant_mapping_enabled()&&block==crate::betula::SAPLING{return Some("birch_sapling");}
     #[cfg(feature="qa-hay-native")]
     if crate::hay_native::axis(block).is_some(){return Some("hay_block");}
+    #[cfg(feature="qa-mycelium-native")]
+    if crate::mycelium_native::snowy(block).is_some(){return Some("mycelium");}
     #[cfg(feature="qa-stonecutter-native")]
     if crate::stonecutter_native::state(block).is_some(){return Some("stonecutter");}
     #[cfg(feature="qa-vine-native")]
@@ -266,6 +268,8 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
     #[cfg(feature="qa-hay-native")]
     if let Some(axis)=crate::hay_native::axis(block){return vec![("axis",["x","y","z"][axis as usize])];}
+    #[cfg(feature="qa-mycelium-native")]
+    if let Some(snowy)=crate::mycelium_native::snowy(block){return vec![("snowy",if snowy{"true"}else{"false"})];}
     #[cfg(feature="qa-stonecutter-native")]
     if let Some((_,name))=crate::stonecutter_native::MAPPINGS.iter().find(|(id,_)|*id==block){return vec![("facing",*name)];}
     #[cfg(feature="qa-vine-native")]
@@ -2107,4 +2111,9 @@ fn enchanted_golden_apple_local_loot_only_no_invented_fallback(){
     }
     assert!(baked.chest_table(ChestLootKind::ShipwreckSupply).is_none());
     println!("ENCHANTED_GOLDEN_APPLE_LOOT_OK fixture=32 absent=2 normal_disabled=1 no_fallback=1");
+}
+
+#[cfg(feature="qa-mycelium-native")]
+pub(crate) fn mycelium_survives_explosion(ctx:&LootContext)->bool{
+    Condition::SurvivesExplosion.test(ctx,&mut ctx.rng())
 }
