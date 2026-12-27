@@ -1,0 +1,46 @@
+name: G78 isolated rig packet upload A/B
+on:
+  push:
+    branches: ['dot/qa-g78-rig-packet-upload']
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+jobs:
+  gpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux software GPU
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual same-device GPU pixels and repeated CPU write timings
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then export WGPU_BACKEND=vulkan; export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; else export WGPU_BACKEND=dx12; fi
+          cargo test --locked --no-default-features --features qa-rig-packet-upload --lib render::rig_packet_upload_test::rig_packet_upload_exact_pixels_and_cpu -- --exact --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/packet.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/packet.log"
+          grep -Fq RIG_PACKET_EXACT_GPU_OK "$RUNNER_TEMP/packet.log"
+          test "$(grep -c '^RIG_PACKET_AB ' "$RUNNER_TEMP/packet.log")" = 3
+      - name: Unchanged standard production build
+        working-directory: jogo
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

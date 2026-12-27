@@ -10,6 +10,10 @@ pub(in crate::render) struct Renderer {
     geometry: [Geometry; 3],
     pipeline: RenderPipeline,
     instances: Buffer,
+    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    packet: Vec<Instance>,
+    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    packet_starts: [[u32;N];3],
     counts: [usize; 3],
     aura: [usize; 3],
     atlas: BindGroup,
@@ -105,6 +109,10 @@ impl Renderer {
             geometry,
             pipeline,
             instances,
+            #[cfg(all(test,feature="qa-rig-packet-upload"))]
+            packet: Vec::new(),
+            #[cfg(all(test,feature="qa-rig-packet-upload"))]
+            packet_starts:[[0;N];3],
             counts: [0; 3],
             aura: [0; 3],
             atlas,
@@ -159,6 +167,75 @@ impl Renderer {
             }
         }
     }
+    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    pub(in crate::render) fn upload_packet(&mut self, q: &Queue, f: &Frame) -> usize {
+        self.counts = f.counts;
+        self.aura = f.aura;
+        self.packet.clear();
+        self.packet_starts=[[0;N];3];
+        let mut stats = 0;
+        for (l, &count) in f.counts.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            for k in 0..N {
+                let count = if k == 6 { f.aura[l] } else { count };
+                if count == 0 {
+                    continue;
+                }
+                stats += self.geometry[l].spans[k].len() * count;
+                let start = (l * N + k) * CAP;
+                self.packet_starts[l][k]=self.packet.len() as u32;
+                self.packet.extend_from_slice(&f.items[start..start+count]);
+            }
+        }
+        if !self.packet.is_empty(){q.write_buffer(&self.instances,0,bytemuck::cast_slice(&self.packet));}
+        stats
+    }
+    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    pub(in crate::render) fn draw_packet<'a>(&'a self, pass: &mut RenderPass<'a>, bind: &'a BindGroup) {
+        for (l, &count) in self.counts.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let g = &self.geometry[l];
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bind, &[]);
+            pass.set_bind_group(1, &self.atlas, &[]);
+            pass.set_vertex_buffer(0, g.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_index_buffer(g.indices.slice(..), IndexFormat::Uint32);
+            for (k, r) in g.spans.iter().enumerate() {
+                let count = if k == 6 { self.aura[l] } else { count };
+                if count == 0 {
+                    continue;
+                }
+                if r.is_empty() {
+                    continue;
+                }
+                let first = self.packet_starts[l][k];
+                pass.draw_indexed(r.clone(), 0, first..first + count as u32);
+            }
+        }
+    }
+    #[cfg(all(test,feature="qa-rig-packet-upload"))]
+    pub(in crate::render) fn packet_validate(&self,f:&Frame)->(usize,usize,usize){
+        let mut total=0;let mut writes=0;
+        for (l,&count) in f.counts.iter().enumerate(){
+            if count==0{continue;}
+            for k in 0..N{
+                let count=if k==6 {f.aura[l]}else{count};
+                if count==0{continue;}
+                let start=(l*N+k)*CAP;
+                assert_eq!(self.packet_starts[l][k] as usize,total);
+                assert_eq!(bytemuck::cast_slice::<Instance,u8>(&self.packet[total..total+count]),bytemuck::cast_slice::<Instance,u8>(&f.items[start..start+count]));
+                total+=count;writes+=1;
+            }
+        }
+        assert_eq!(self.packet.len(),total);
+        (writes,usize::from(total!=0),total*std::mem::size_of::<Instance>())
+    }
+
 }
 fn atlas() -> Vec<u8> {
     let mut tile = Vec::with_capacity(512 * 512 * 4);

@@ -29412,3 +29412,6 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
     let m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert_eq!(out.len(),396);
     println!("FEEDBACK_ATLAS_BUDGET_OK saturated=1 mandatory_unchanged=1 actual_parrot_fallback5=1 actual_ocelot_fallback=1");
 }
+
+#[cfg(all(test,feature="qa-rig-packet-upload",not(feature="qa-wolf-entity-atlas")))]
+mod rig_packet_upload_test;
