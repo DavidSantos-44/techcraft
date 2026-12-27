@@ -173,7 +173,7 @@ pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg
     if m.kind==MobKind::Sheep{let Ok(color)=sheep_color(draw)else{return Attempt::Reset};m.restore_wool_color(color);}
     if m.kind==MobKind::Rabbit{let Ok(b)=rabbit_biome(w,m.pos)else{return Attempt::Skipped};let Ok(v)=rabbit_variant(b,draw)else{return Attempt::Reset};if !m.mark_egg_rabbit(v){return Attempt::Skipped}}
     else if !m.mark_egg_spawned(){return Attempt::Skipped}
-    m.farm_kept=true;m.de_gerador=true;*sequence=next;mobs.push(m);Attempt::Spawned
+    m.farm_kept=true;#[cfg(feature="qa-masmorra")] {m.de_gerador=true;}*sequence=next;mobs.push(m);Attempt::Spawned
 }
 
 /// Resolve the actual crosshair route before any native transaction.

@@ -125,7 +125,8 @@ pub(crate) fn tick_native(c:&mut Clock,w:&World,tick:u64,player:Option<Vec3>,spe
     let mut c=Clock::new(&w,p,spawn_egg::COW,0).unwrap();c.remaining=0;let mut mobs=Vec::new();let mut sequence=0;
     let mut q=std::collections::VecDeque::new();for(x,z)in[(true,false),(false,false),(true,true),(false,true)]{attempt(&mut q,x,z,true)}q.push_back(V::I(600,17));
     let near=Vec3::new(8.5,220.5,9.5);assert_eq!(tick_native(&mut c,&w,1,Some(near),false,&mut mobs,&mut sequence,256,&mut Script(q)),Step::Spawned(4));assert_eq!(sequence,4);assert_eq!(c.remaining,217);
-    assert_eq!(mobs.len(),4);assert!(mobs.iter().all(|m|m.kind==MobKind::Cow&&m.egg_spawned()&&m.farm_kept&&m.de_gerador));
+    assert_eq!(mobs.len(),4);assert!(mobs.iter().all(|m|m.kind==MobKind::Cow&&m.egg_spawned()&&m.farm_kept));
+    #[cfg(feature="qa-masmorra")] assert!(mobs.iter().all(|m|m.de_gerador));
     // Six unrelated pigs in exact range must not consume the cow cap.
     for i in 0..6{mobs.push(Mob::new(MobKind::Pig,Vec3::new(5.5+i as f32,220.,4.5),99+i*2));}
     let mut extra=Mob::new(MobKind::Cow,Vec3::new(7.5,220.,5.5),201);extra.mark_egg_spawned();mobs.push(extra);
