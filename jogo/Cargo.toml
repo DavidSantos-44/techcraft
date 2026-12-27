@@ -177,6 +177,7 @@ qa-general75-combined = ["qa-spawn-egg-mooshroom","qa-spawn-egg-dispenser","qa-s
 qa-general76-stage = ["qa-general72-stage","qa-skeleton-trap-embedded-app","qa-general75-combined","qa-spawn-egg-polar-bear","qa-spawn-egg-goat-native"]
 qa-general77-stage = ["qa-general76-stage"]
 qa-mycelium-native = ["qa-hay-native","qa-spawn-egg-spawner-profile"]
+qa-mycelium-app = ["qa-mycelium-native","qa-spawn-egg-spawner-app","qa-slime-scheduler-native"]
 qa-spawn-egg-app = ["qa-spawn-egg-profile"]
 qa-spawn-egg-profile = ["qa-spawn-egg-rabbit-visual"]
 qa-spawn-egg-rabbit-visual = ["qa-spawn-egg-farm"]

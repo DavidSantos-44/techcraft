@@ -209,12 +209,17 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-mycelium-app")]
+    {a=mycelium_app_proof(a,&open)?;let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+        assert_eq!(save::save_version_of(&raw),Some(crate::save::mycelium_profile::VERSION));
+        let foreign=root.join("foreign-mycelium-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    }
     // Native blank world is valid and cannot see or pick any egg in creative.
     let control=create_world_entry(&root.join("mundos"),"Egg scope control",SEED+1,GameMode::Creative.name()).map_err(|e|e.to_string())?;
     let mut st=SurvivalState::new();st.mode=GameMode::Creative;let player=PlayerSave::new(p(8.5,220.,10.5),0.,0.,p(8.5,220.,10.5),st);
     let raw=save::game_to_bytes(&World::new(SEED+1),Some(&player),&HashMap::new());put(&control.save_path,&raw)?;
     a.current_world=Some(control.clone());a.load_save_from(&control.save_path)?;assert!(!a.spawn_egg_active());a.screen=ShellScreen::Playing;a.open_ui(2,2);a.switch_creative_tab(crate::hud::CreativeTab::Search,true);
-    assert!(!a.creative_filtered().iter().any(|o|matches!(o,CreativeOffer::Item(id) if spawn_egg::by_item(*id).is_some())));
+    assert!(!a.creative_filtered().iter().any(|o|matches!(o,CreativeOffer::Item(id) if signed_room_item(*id))));
     let index=crate::hud::CREATIVE_TABS.iter().position(|t|*t==crate::hud::CreativeTab::SpawnEggs).unwrap();assert!(a.creative_tab_icons()[index].color.is_none());
     println!("SPAWN_EGG_APP_OK actual_creative_tab_and_hotbar=1 survival_debit=3 creative_no_debit=2 same_parent_baby=1 real_block_slab_pool=1 rabbit_variant=1 cold_SEG1=1 foreign_refused=1 ordinary_hidden=1");Ok(())
 }
@@ -404,4 +409,41 @@ fn spawn_egg_goat_bear_actual_gpu(){
         let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
     }
     println!("SPAWN_EGG_GOAT_BEAR_GPU_OK actual_app_mesh=1 four_goat_states=4 adult_cub_bear=2 original_fallback=1 no_Acer_claim=1");
+}
+
+#[cfg(feature="qa-mycelium-app")]
+fn mycelium_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    use crate::mycelium_native as m;
+    if a.survival.mode.is_creative(){a.toggle_mode();}
+    a.survival.inventory.slots[2]=Some(ItemStack::new(&a.items,m::ITEM,2));a.survival.inventory.set_selected(2);
+    let placed=cell(4,220,28);
+    assert_eq!(a.world.get_block(placed),crate::block::AIR);
+    aim(&mut a,p(4.5,220.,30.5),p(4.5,219.99,28.5));a.use_right(true);
+    assert_eq!(a.world.get_block(placed),m::DRY);assert_eq!(a.survival.inventory.held().unwrap().count,1);
+    // Snow updates are real world block transitions, not a separate
+    // rendering flag. The bed is explicit disposable fixture terrain.
+    a.world.set_block(placed+IVec3::new(0,1,0),crate::block::SNOW_LAYER);assert_eq!(a.world.get_block(placed),m::SNOWY);
+    for x in 1..16{for z in 24..39{
+        let at=cell(x,219,z);
+        a.world.set_block_quiet(at,if (x+z)%2==0{m::DRY}else{crate::block::DIRT});
+    }}
+    let first=ChunkPos::from_world(cell(1,219,24).x,cell(1,219,24).z);
+    let last=ChunkPos::from_world(cell(15,219,38).x,cell(15,219,38).z);
+    for z in first.z..=last.z{for x in first.x..=last.x{a.world.relight_area(ChunkPos::new(x,z));}}
+    let count=|a:&App|crate::save::mycelium_profile::voxels(&a.world).unwrap().len();
+    let initial=count(&a);let mut positive=0;
+    let before=a.native_clock.unwrap().simulated_ticks();let chunks=a.world.chunk_count();
+    a.screen=ShellScreen::Paused;a.advance_native_world_clock(0.1);assert_eq!(a.native_clock.unwrap().simulated_ticks(),before);assert_eq!(count(&a),initial);
+    a.screen=ShellScreen::Playing;
+    for tick in 1..=500{a.advance_native_world_clock(0.05);if count(&a)>initial{positive=tick;break;}}
+    assert!(positive>0,"actual completed section clock must spread onto a dirt cell");
+    assert_eq!(a.world.chunk_count(),chunks);
+    let rows=crate::save::mycelium_profile::voxels(&a.world).unwrap();
+    let clock=a.native_clock.unwrap();
+    assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(crate::save::mycelium_profile::voxels(&a.world).unwrap(),rows);
+    assert_eq!(a.native_clock.unwrap(),clock);assert_eq!(a.survival.inventory.slots[2].unwrap().count,1);
+    assert_eq!(a.world.get_block(placed),m::SNOWY);
+    println!("MYCELIUM_APP_OK real_survival_place=1 debit=1 snow_neighbor=1 paused=1 native_section_spread_tick={positive} cold_exact=1 no_load=1");
+    Ok(a)
 }

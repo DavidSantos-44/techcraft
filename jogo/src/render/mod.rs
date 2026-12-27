@@ -8722,6 +8722,7 @@ impl App {
                 #[cfg(feature="qa-ocelot-app")] self.complete_ocelot_ticks(before,advanced);
                 #[cfg(feature="qa-donkey-natural-app")] self.complete_donkey_natural_ticks(before,advanced);
                 #[cfg(feature="qa-skeleton-trap-app")] self.complete_skeleton_trap_ticks(before,advanced);
+                #[cfg(feature="qa-mycelium-app")] self.complete_mycelium_ticks(before,advanced);
                 #[cfg(feature="qa-spawn-egg-spawner-app")] self.complete_egg_spawner_ticks(before,advanced);
             }
         }
@@ -29392,6 +29393,7 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-skeleton-trap-visual")] mod skeleton_trap_visual;
 
 #[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
+#[cfg(feature="qa-mycelium-app")] mod mycelium_app;
 #[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};
 
 fn feedback_atlas_budget(available:u32,wanted:u32,max:u32,desired:u32)->(u32,u32){
