@@ -2387,6 +2387,17 @@ impl Mob {
         Some(TrapDeathLoot{gear:self.trap_equipment?,rng:self.rng,credit:self.trap_player_credit,burn:self.burn_timer})
     }
     #[cfg(feature="qa-skeleton-trap-item-app")]
+    pub(crate) fn qa_select_credited_gear_kind(&mut self,items:&ItemRegistry,wanted:crate::horse::skeleton_equipment::Gear)->bool{
+        if !self.trap_rider||self.trap_equipment.is_none()||self.kind!=MobKind::Skeleton{return false}
+        for seed in 1..=16384{
+            let mut probe=*self;probe.rng=seed;probe.health=0.;
+            let(d,_)=probe.death_loot_with(None,items,true);
+            if d.iter().any(|s|s.durability.is_some_and(|v|v>0)&&s.components.skeleton_gear().is_some_and(|(g,_)|g==wanted)){
+                self.rng=seed;return true
+            }
+        }false
+    }
+    #[cfg(feature="qa-skeleton-trap-item-app")]
     pub(crate) fn qa_select_credited_gear_loot_draw(&mut self,items:&ItemRegistry)->bool{
         if !self.trap_rider||self.trap_equipment.is_none()||self.kind!=MobKind::Skeleton{return false}
         // Only the disposable process proof uses this fixture selector. Normal

@@ -150,6 +150,8 @@ impl SurvivalState {
 
     #[cfg(feature="qa-skeleton-trap-items")]
     pub(crate) fn skeleton_item_ender_mut(&mut self)->Option<&mut ChestState>{self.ender_storage.as_deref_mut()}
+    #[cfg(feature="qa-skeleton-trap-player-bow")]
+    pub(crate) fn selected_bow_ammo_parts(&mut self)->(&mut Inventory,&mut Option<ItemStack>){(&mut self.inventory,&mut self.offhand)}
     pub fn ender_storage(&self) -> Option<&ChestState> {
         self.ender_storage.as_deref()
     }
@@ -430,14 +432,17 @@ impl SurvivalState {
     /// golpe pequeno corta 4%/ponto (teto 80%), golpe grande fura
     /// armadura sem robustez. Proteção soma EPF (teto 20) cortando
     /// até 80% do que sobrou.
-    pub fn damage_factor_for(&self, amount: f32, registry: &ItemRegistry) -> f32 {
+    fn armor_factor_for(&self, amount: f32, registry: &ItemRegistry) -> f32 {
         let points = self.armor_points(registry) as f32;
         let toughness = self.armor_toughness(registry);
         let effective = (points / 5.0)
             .max(points - amount.max(0.0) / (2.0 + toughness / 4.0))
             .min(20.0)
             .max(0.0);
-        (1.0 - effective / 25.0) * self.protection_factor() * self.effects.resistance_factor()
+        1.0-effective/25.0
+    }
+    pub fn damage_factor_for(&self,amount:f32,registry:&ItemRegistry)->f32{
+        self.armor_factor_for(amount,registry)*self.protection_factor()*self.effects.resistance_factor()
     }
 
     pub fn damage_factor(&self, registry: &ItemRegistry) -> f32 {
@@ -450,15 +455,70 @@ impl SurvivalState {
             .iter()
             .flatten()
             .map(|s| s.enchants.level(Enchantment::Protection) as u32)
-            .sum::<u32>()
-            .min(20);
-        1.0 - epf as f32 * 0.04
+            .sum::<u32>();
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] let epf=epf+self.typed_helmet_epf(crate::horse::skeleton_equipment::DamageClass::Other);
+        1.0 - epf.min(20) as f32 * 0.04
+    }
+
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    pub(crate) fn typed_helmet_levels(&self)->Option<crate::horse::skeleton_equipment::Levels>{
+        typed_helmet(self.armor[crate::item::ArmorSlot::Helmet as usize]?)
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    fn typed_helmet_epf(&self,class:crate::horse::skeleton_equipment::DamageClass)->u32{
+        use crate::horse::skeleton_equipment::{Kind,DamageClass};
+        let Some(l)=self.typed_helmet_levels()else{return 0};
+        let specific=match class{DamageClass::Fire=>l.level(Kind::FireProtection),DamageClass::Projectile=>l.level(Kind::ProjectileProtection),
+            DamageClass::Explosion=>l.level(Kind::BlastProtection),_=>0};
+        u32::from(l.level(Kind::Protection))+2*u32::from(specific)
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    fn selected_helmet_damage(&mut self,amount:f32,registry:&ItemRegistry,class:crate::horse::skeleton_equipment::DamageClass,bypass_armor:bool)->Option<(f32,bool)>{
+        self.typed_helmet_levels()?;
+        if self.mode.is_creative()||!amount.is_finite()||amount<=0.||self.is_dead(){return Some((0.,false))}
+        let legacy=self.armor.iter().flatten().map(|s|u32::from(s.enchants.level(Enchantment::Protection))).sum::<u32>();
+        let epf=(legacy+self.typed_helmet_epf(class)).min(20);
+        let armor=if bypass_armor{1.}else{self.armor_factor_for(amount,registry)};
+        let applied=amount*armor*(1.-epf as f32*0.04)*self.effects.resistance_factor();
+        if !bypass_armor{self.wear_armor_points((amount/4.).max(1.)as u16);}
+        let died=self.damage(applied);Some((applied,died))
+    }
+    pub(crate) fn ignite_source_seconds(&mut self,seconds:f32){
+        if !seconds.is_finite()||seconds<=0.{return}
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] if let Some(l)=self.typed_helmet_levels(){
+            let ticks=(seconds*20.).floor()as u32;
+            let scaled=crate::horse::skeleton_equipment::living_burning_ticks(ticks,l.level(crate::horse::skeleton_equipment::Kind::FireProtection));
+            self.fire_timer=self.fire_timer.max(scaled as f32/20.);return
+        }
+        self.fire_timer=self.fire_timer.max(seconds);
+    }
+    pub(crate) fn damage_reduced_blast(&mut self,amount:f32,registry:&ItemRegistry)->(f32,bool){
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] if let Some(r)=self.selected_helmet_damage(amount,registry,crate::horse::skeleton_equipment::DamageClass::Explosion,false){return r}
+        self.damage_reduced(amount,registry)
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    fn damage_reduced_fire(&mut self,amount:f32,registry:&ItemRegistry,bypass_armor:bool)->(f32,bool){
+        self.selected_helmet_damage(amount,registry,crate::horse::skeleton_equipment::DamageClass::Fire,bypass_armor)
+            .unwrap_or_else(||self.damage_reduced(amount,registry))
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    pub(crate) fn selected_submerged_mining_multiplier(&self,submerged:bool)->f32{
+        use crate::horse::skeleton_equipment::Kind;
+        if !submerged{return 1.}
+        self.typed_helmet_levels().map_or(1.,|l|0.2*(1.+4.*f32::from(l.level(Kind::AquaAffinity))))
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    pub(crate) fn selected_explosion_knockback_factor(&self)->f32{
+        use crate::horse::skeleton_equipment::Kind;
+        self.typed_helmet_levels().map_or(1.,|l|(1.-0.15*f32::from(l.level(Kind::BlastProtection))).clamp(0.,1.))
     }
 
     /// Dano que armadura/Proteção reduzem (mob, lava, fogo — queda não).
     /// Gasta durabilidade das peças vestidas (Inquebrável pode poupar).
     /// Devolve (dano aplicado, morreu?).
     pub fn damage_reduced(&mut self, amount: f32, registry: &ItemRegistry) -> (f32, bool) {
+        #[cfg(feature="qa-skeleton-trap-player-helmet")]
+        if let Some(result)=self.selected_helmet_damage(amount,registry,crate::horse::skeleton_equipment::DamageClass::Melee,false){return result}
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return (0.0, false);
         }
@@ -472,6 +532,7 @@ impl SurvivalState {
     /// equipment damage is int(max(1, raw/4)); preserve the legacy
     /// reduction/Unbreaking implementation and all other sources.
     pub(crate) fn damage_reduced_direct_arrow(&mut self, amount:f32, registry:&ItemRegistry)->(f32,bool){
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] if let Some(result)=self.selected_helmet_damage(amount,registry,crate::horse::skeleton_equipment::DamageClass::Projectile,false){return result}
         self.damage_reduced_accepted_source(amount,registry)
     }
     #[cfg(feature="qa-creeper-game-damage-admission")]
@@ -504,6 +565,18 @@ impl SurvivalState {
             // Élitros só gastam planando e param em 1 (não somem).
             if stack.item == crate::item::ITEM_ELYTRA {
                 continue;
+            }
+            #[cfg(feature="qa-skeleton-trap-player-helmet")]
+            if let Some(l)=typed_helmet(*stack){
+                use crate::horse::skeleton_equipment::Kind;
+                let level=l.level(Kind::Unbreaking);
+                let mut use_points=0;
+                for _ in 0..wear{
+                    let roll=selected_gear_unit(&mut self.use_counter);
+                    if !selected_armor_spares(level,roll){use_points+=1;}
+                }
+                if use_points>0{match stack.durability{Some(d) if d>use_points=>stack.durability=Some(d-use_points),_=>*slot=None}}
+                continue
             }
             if unbreaking_spares(stack.enchants.level(Enchantment::Unbreaking), self.use_counter) {
                 self.use_counter += 1;
@@ -574,6 +647,21 @@ impl SurvivalState {
         touching_cactus: bool,
         registry: &ItemRegistry,
     ) -> f32 {
+        self.tick_environment_rain_inner(dt,in_water,head_in_water,in_lava,raining_on_player,touching_cactus,registry,None)
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tick_environment_rain_native_gear(&mut self,dt:f32,in_water:bool,head_in_water:bool,in_lava:bool,
+        raining_on_player:bool,touching_cactus:bool,registry:&ItemRegistry,clock:Option<crate::native_world_clock::Clock>)->f32{
+        // The real completed clock supplies the sub-tick phase, which is
+        // already persisted. No new independent timer or wall-clock draw.
+        if !dt.is_finite()||dt<=0.{return 0.}
+        let ticks=clock.and_then(|mut c|c.advance_completed_frame(dt.min(0.1)).ok());
+        self.tick_environment_rain_inner(dt,in_water,head_in_water,in_lava,raining_on_player,touching_cactus,registry,ticks)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn tick_environment_rain_inner(&mut self,dt:f32,in_water:bool,head_in_water:bool,in_lava:bool,
+        raining_on_player:bool,touching_cactus:bool,registry:&ItemRegistry,_native_air_ticks:Option<u8>)->f32{
         if self.mode.is_creative() || self.is_dead() || dt <= 0.0 {
             return 0.0;
         }
@@ -584,11 +672,13 @@ impl SurvivalState {
         }
         if in_lava && !fire_resistant {
             // Lava: 4 de dano a cada 0,5 s e acende por 15 s (clássico).
-            self.fire_timer = 15.0;
+            #[cfg(feature="qa-skeleton-trap-player-helmet")] if self.typed_helmet_levels().is_some(){self.ignite_source_seconds(15.);}else{self.fire_timer=15.;}
+            #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] {self.fire_timer=15.;}
             self.lava_timer += dt;
             while self.lava_timer >= 0.5 {
                 self.lava_timer -= 0.5;
-                applied += self.damage_reduced(4.0, registry).0;
+                #[cfg(feature="qa-skeleton-trap-player-helmet")] {applied+=self.damage_reduced_fire(4.,registry,false).0;}
+                #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] {applied += self.damage_reduced(4.0, registry).0;}
             }
         } else {
             self.lava_timer = 0.0;
@@ -597,7 +687,8 @@ impl SurvivalState {
                 self.burn_timer += dt;
                 while self.burn_timer >= 1.0 {
                     self.burn_timer -= 1.0;
-                    applied += self.damage_reduced(1.0, registry).0;
+                    #[cfg(feature="qa-skeleton-trap-player-helmet")] {applied+=self.damage_reduced_fire(1.,registry,true).0;}
+                    #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] {applied += self.damage_reduced(1.0, registry).0;}
                 }
             } else {
                 self.burn_timer = 0.0;
@@ -613,6 +704,26 @@ impl SurvivalState {
         // Capacete de tartaruga: fora d'água renova a respiração
         // aquática de 10 s (dentro, o efeito conta até acabar).
         crate::tartaruga::helmet_breath(self, head_in_water);
+        #[cfg(feature="qa-skeleton-trap-player-helmet")]
+        if let (Some(ticks),Some(levels))=(_native_air_ticks,self.typed_helmet_levels()){
+            use crate::horse::skeleton_equipment::{Kind,DamageClass};
+            let oxygen=levels.level(Kind::Respiration);
+            let mut air=(self.air_timer*20.).round().clamp(-19.,300.)as i16;
+            for _ in 0..ticks{
+                if self.is_dead(){break}
+                if head_in_water&&!in_lava{
+                    if !self.effects.has(EffectKind::WaterBreathing)&&!self.effects.has(EffectKind::ConduitPower){
+                        let decrease=oxygen==0||selected_gear_unit(&mut self.use_counter)<1./(1.+f64::from(oxygen));
+                        if decrease{air-=1;}
+                        if air==-20{air=0;
+                            // Drown bypasses armor, but not enchantment protection.
+                            applied+=self.selected_helmet_damage(2.,registry,DamageClass::Other,true).map_or(0.,|v|v.0);
+                        }
+                    }
+                }else{air=(air+4).min(300);}
+            }
+            self.air_timer=f32::from(air)/20.;return applied
+        }
         if head_in_water && !in_lava {
             // A poção impede perder ar, mas não recupera bolhas sem emergir.
             if !self.effects.has(EffectKind::WaterBreathing) && !self.effects.has(EffectKind::ConduitPower) {
@@ -667,7 +778,8 @@ impl SurvivalState {
             return 0.0;
         }
         self.campfire_cooldown = 0.5;
-        self.damage_reduced(1.0, registry).0
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] {return self.damage_reduced_fire(1.,registry,false).0;}
+        #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] self.damage_reduced(1.0, registry).0
     }
 
     /// Elegibilidade do consumo normal no Survival. A maçã dourada
@@ -1102,6 +1214,23 @@ impl Breaking {
 /// Inquebrável poupa a durabilidade com chance nível/(nível+1)
 /// (clássico para ferramentas), sorteio determinístico pelo contador
 /// de usos — sem RNG global, testável e reproduzível.
+#[cfg(feature="qa-skeleton-trap-player-helmet")]
+fn typed_helmet(stack:ItemStack)->Option<crate::horse::skeleton_equipment::Levels>{
+    let (g,l)=stack.components.skeleton_gear()?;
+    (g==crate::horse::skeleton_equipment::Gear::IronHelmet&&stack.item==crate::item::ITEM_IRON_HELMET).then_some(l)
+}
+#[cfg(feature="qa-skeleton-trap-player-helmet")]
+fn selected_gear_unit(counter:&mut u64)->f64{
+    *counter=counter.wrapping_add(1);let mut n=counter.wrapping_mul(0x9e3779b97f4a7c15)^0xd6e8feb86659fd93;
+    n=(n^(n>>30)).wrapping_mul(0xbf58476d1ce4e5b9);n=(n^(n>>27)).wrapping_mul(0x94d049bb133111eb);
+    ((n^(n>>31))>>11)as f64/9007199254740992.
+}
+#[cfg(feature="qa-skeleton-trap-player-helmet")]
+fn selected_armor_spares(level:u8,roll:f64)->bool{
+    // Java 1.21.1 Unbreaking armor: 2L/(5L+5), independent per point.
+    let l=f64::from(level);roll<2.*l/(5.*l+5.)
+}
+
 pub fn unbreaking_spares(level: u8, use_counter: u64) -> bool {
     if level == 0 {
         return false;
@@ -1441,4 +1570,48 @@ pub fn block_drops(
         explosion_radius,
         has_entity,
     )
+}
+
+#[cfg(all(test,feature="qa-skeleton-trap-player-helmet"))]
+#[test]
+fn skeleton_trap_player_helmet_source_damage_classes_and_wear(){
+    use crate::{item::{ItemStack,ItemRegistry,ITEM_IRON_HELMET,ArmorSlot},horse::skeleton_equipment::{Gear,Kind,Levels,typed_gear_stack}};
+    let items=ItemRegistry::new();let make=|k,n|{let mut l=[0;11];l[k as usize]=n;let l=Levels::from_bytes(Gear::IronHelmet,l).unwrap();
+        let mut h=ItemStack::new(&items,ITEM_IRON_HELMET,1);h.durability=Some(100);typed_gear_stack(h,Gear::IronHelmet,l,&items).unwrap()};
+    let mut st=SurvivalState::new();st.mode=GameMode::Survival;st.armor[0]=Some(make(Kind::ProjectileProtection,4));
+    let d=st.damage_reduced_direct_arrow(10.,&items).0;assert!((d-10.*0.984*0.68).abs()<1e-4);assert_eq!(st.armor[0].unwrap().durability,Some(98));
+    st.health=20.;let d=st.damage_reduced(10.,&items).0;assert!((d-9.84).abs()<1e-4);
+    st.health=20.;st.armor[0]=Some(make(Kind::FireProtection,3));st.ignite_source_seconds(5.);assert_eq!(st.fire_timer,2.75);
+    st.ignite_source_seconds(1.);assert_eq!(st.fire_timer,2.75);let d=st.damage_reduced_fire(1.,&items,true).0;
+    assert!((d-0.76).abs()<1e-5);assert_eq!(st.armor[0].unwrap().durability,Some(100));
+    let d=st.damage_reduced_fire(4.,&items,false).0;assert!((d-4.*0.984*0.76).abs()<1e-4);assert_eq!(st.armor[0].unwrap().durability,Some(99));
+    st.health=20.;st.armor[0]=Some(make(Kind::BlastProtection,4));let d=st.damage_reduced_blast(10.,&items).0;assert!((d-10.*0.984*0.68).abs()<1e-4);
+    assert!((st.selected_explosion_knockback_factor()-0.4).abs()<1e-5);
+    st.armor[0]=Some(make(Kind::AquaAffinity,1));assert_eq!(st.selected_submerged_mining_multiplier(true),1.);
+    st.armor[0]=Some(make(Kind::Respiration,3));assert_eq!(st.selected_submerged_mining_multiplier(true),0.2);
+    assert!(selected_armor_spares(3,0.299));assert!(!selected_armor_spares(3,0.3));assert!(!selected_armor_spares(0,0.));
+    let mut z=ItemStack::new(&items,ITEM_IRON_HELMET,1);z.durability=Some(0);st.armor[ArmorSlot::Helmet as usize]=Some(typed_gear_stack(z,Gear::IronHelmet,Levels::default(),&items).unwrap());
+    st.health=20.;st.damage_reduced_direct_arrow(1.,&items);assert!(st.armor[0].is_none());
+    println!("SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK projectile=1 fire_bypass=1 lava=1 blast=1 actual_armor_wear=1 zero_break=1");
+}
+
+#[cfg(all(test,feature="qa-skeleton-trap-player-helmet"))]
+#[test]
+fn skeleton_trap_player_helmet_native_air_tick_split_and_drown(){
+    use crate::{item::{ItemStack,ItemRegistry,ITEM_IRON_HELMET},horse::skeleton_equipment::{Gear,Kind,Levels,typed_gear_stack},native_world_clock::Clock};
+    let items=ItemRegistry::new();let make=|k,n|{let mut l=[0;11];l[k as usize]=n;
+        typed_gear_stack(ItemStack::new(&items,ITEM_IRON_HELMET,1),Gear::IronHelmet,Levels::from_bytes(Gear::IronHelmet,l).unwrap(),&items).unwrap()};
+    let mut a=SurvivalState::new();a.mode=GameMode::Survival;a.armor[0]=Some(make(Kind::Respiration,3));let mut b=a.clone();
+    let mut ca=Clock::fresh();let mut cb=Clock::fresh();
+    for _ in 0..60{
+        for dt in [0.02,0.03]{a.tick_environment_rain_native_gear(dt,true,true,false,false,false,&items,Some(ca));ca.advance_completed_frame(dt).unwrap();}
+        b.tick_environment_rain_native_gear(0.05,true,true,false,false,false,&items,Some(cb));cb.advance_completed_frame(0.05).unwrap();
+    }
+    assert_eq!(ca,cb);assert_eq!(a.air_timer,b.air_timer);assert_eq!(a.use_counter,b.use_counter);
+    assert!(a.air_timer>12.&&a.air_timer<15.);assert_eq!(a.use_counter,60);
+    b.armor[0]=Some(make(Kind::Protection,4));b.air_timer=-0.95;b.health=20.;
+    let d=b.tick_environment_rain_native_gear(0.05,true,true,false,false,false,&items,Some(cb));
+    assert!((d-1.68).abs()<1e-4);assert_eq!(b.air_timer,0.);assert_eq!(b.armor[0].unwrap().durability,Some(165));
+    cb.advance_completed_frame(0.05).unwrap();b.tick_environment_rain_native_gear(0.05,false,false,false,false,false,&items,Some(cb));assert_eq!(b.air_timer,0.2);
+    println!("SKELETON_TRAP_PLAYER_HELMET_AIR_OK actual_60_ticks=1 split_exact=1 oxygen_rng=1 drown_bypass=1 recover4=1");
 }

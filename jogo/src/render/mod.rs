@@ -4265,11 +4265,26 @@ impl App {
         #[cfg(feature="qa-skeleton-trap-arrows")] if !died&&mob.health<before{
             if let Some(meta)=projectile.trap_arrow{
                 let punch=meta.knockback_per_second(0.);if punch>0.{let dir=Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized();mob.vel=mob.vel+dir*punch+Vec3::new(0.,2.,0.);}
-                if meta.flame&&mob.trap_rider&&mob.trap_equipment.is_some(){mob.burn_timer=mob.burn_timer.max(100.);}
+                if meta.flame&&mob.trap_rider&&mob.trap_equipment.is_some(){
+                    #[cfg(feature="qa-skeleton-trap-player-helmet")] let ticks=crate::horse::skeleton_equipment::living_burning_ticks(100,
+                        mob.trap_equipment.as_ref().and_then(|g|g.helmet()).map_or(0,|(_,l)|l.level(crate::horse::skeleton_equipment::Kind::FireProtection)))as f32;
+                    #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let ticks=100.;
+                    mob.burn_timer=mob.burn_timer.max(ticks);
+                }
             }
         }
+        #[cfg(feature="qa-skeleton-trap-player-bow")]
+        if !died&&mob.health<before&&mob.trap_rider{if let Some(meta)=projectile.player_gear_arrow{
+            let punch=meta.knockback_per_second(0.);if punch>0.{let dir=Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized();mob.vel=mob.vel+dir*punch+Vec3::new(0.,2.,0.);}
+            if meta.fire_ticks>0&&mob.trap_equipment.is_some(){
+                #[cfg(feature="qa-skeleton-trap-player-helmet")] let ticks=crate::horse::skeleton_equipment::living_burning_ticks(100,
+                    mob.trap_equipment.as_ref().and_then(|g|g.helmet()).map_or(0,|(_,l)|l.level(crate::horse::skeleton_equipment::Kind::FireProtection)))as f32;
+                #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let ticks=100.;
+                mob.burn_timer=mob.burn_timer.max(ticks);
+            }
+        }}
         if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
-                            if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
+                            if !died&&mob.health<before&&crate::bow::spectral_arrow(projectile){mob.aplicar_brilho();}
         let (kind,pos)=(mob.kind,mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
@@ -4308,7 +4323,7 @@ impl App {
         let player_damage = crystal_explosion_damage(player_dist);
         if player_damage > 0.0 {
             let (applied, _) =
-                self.survival.damage_reduced(player_damage, &self.items);
+                self.survival.damage_reduced_blast(player_damage, &self.items);
             if applied > 0.0 {
                 println!("Cristal explodiu: -{applied:.0} de vida");
             }
@@ -4458,12 +4473,14 @@ impl App {
         self.audio.play_at(Sound::Explosion, listener, right, center);
         if impact > 0.0 && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let damage = self.hostile_damage(18.0 * impact);
-            let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+            let (applied, _) = self.survival.damage_reduced_blast(damage, &self.items);
             if applied > 0.0 {
                 let away = self.player.pos - center;
                 let dir = Vec3::new(away.x,0.0,away.z).normalized();
+                #[cfg(feature="qa-skeleton-trap-player-helmet")] let damp=self.survival.selected_explosion_knockback_factor();
+                #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let damp=1.;
                 self.player.knockback = self.player.knockback
-                    + (dir * 5.0 + Vec3::new(0.0,2.0,0.0)) * impact;
+                    + (dir * 5.0 + Vec3::new(0.0,2.0,0.0)) * (impact*damp);
                 self.audio.play(Sound::Hurt, 0.65);
             }
         }
@@ -4482,9 +4499,11 @@ impl App {
             let dist = (player_center - center).length();
             if dist < reach {
                 let damage = self.hostile_damage(12.0 * (1.0 - dist / reach));
-                let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+                let (applied, _) = self.survival.damage_reduced_blast(damage, &self.items);
                 let dir = Vec3::new(player_center.x - center.x, 0.0, player_center.z - center.z).normalized();
-                self.player.knockback = self.player.knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
+                #[cfg(feature="qa-skeleton-trap-player-helmet")] let damp=self.survival.selected_explosion_knockback_factor();
+                #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let damp=1.;
+                self.player.knockback = self.player.knockback + (dir * 7.0 + Vec3::new(0.0, 3.0, 0.0))*damp;
                 self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                 println!("Explosao do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
             }
@@ -5747,6 +5766,10 @@ impl App {
             if self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{self.breaking.reset();return;}
             if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner==Some((hit.block,self.world.dimension))){self.close_ui();}
         }
+        #[cfg(feature="qa-skeleton-trap-player-helmet")]
+        let selected_mining=self.survival.selected_submerged_mining_multiplier(self.player.head_in_water)
+            *if self.survival.typed_helmet_levels().is_some()&&!self.player.on_ground{0.2}else{1.};
+        #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let selected_mining=1.;
         if !self.breaking.advance_haste(
             hit.block,
             hit.id,
@@ -5755,7 +5778,7 @@ impl App {
             &self.items,
             self.survival.mode,
             dt,
-            self.survival.effects.mining_multiplier(),
+            self.survival.effects.mining_multiplier()*selected_mining,
         ) {
             // Batida repetida enquanto quebra (espaçada, baixa).
             self.audio_dig_timer -= dt;
@@ -8531,7 +8554,7 @@ impl App {
         // Interações com blocos e entidades têm prioridade. Na ausência
         // delas, clique inicia a puxada; repetição nunca dispara.
         if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_BOW)
-            && (!initial_click || self.bow_draw.begin(&self.survival.inventory, self.survival.mode))
+            && (!initial_click || self.bow_draw.begin_with_offhand(&self.survival.inventory, self.survival.mode,self.survival.offhand()))
         {
             return;
         }
@@ -11596,7 +11619,7 @@ impl App {
         let dist = (self.player.pos - center_pos).length();
         if dist < 7.0 && self.survival.mode == GameMode::Survival {
             let damage = (14.0 * (1.0 - dist / 7.0)).max(1.0);
-            let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+            let (applied, _) = self.survival.damage_reduced_blast(damage, &self.items);
             println!("Explosao! -{applied:.0} de vida ({:.0}/20)", self.survival.health);
         } else {
             println!("Explosao!");
@@ -11854,7 +11877,9 @@ impl App {
         } else {
             WeatherKind::Clear
         };
-        if novo_kind != self.weather.kind {
+        #[cfg(feature="qa-skeleton-trap-storm-app")] let selected_storm=self.skeleton_storm_active();
+        #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let selected_storm=false;
+        if !selected_storm&&novo_kind != self.weather.kind {
             self.weather.kind = novo_kind;
             match novo_kind {
                 WeatherKind::Clear => println!("O tempo abriu."),
@@ -11862,8 +11887,10 @@ impl App {
                 WeatherKind::Thunder => println!("Tempestade com raios! Hostis podem aparecer de dia."),
             }
         }
-        self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
-        self.weather.remaining = 60.0;
+        if !selected_storm{
+            self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
+            self.weather.remaining = 60.0;
+        }
         // Superfícies: 3x3 chunks ao redor, passo de 1 s ativo.
         let (cx, cz) = (px.div_euclid(16), pz.div_euclid(16));
         for dz in -1..=1 {
@@ -13467,7 +13494,7 @@ impl App {
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
-                                    projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items, projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW), 1)),
+                                    crate::bow::recovered_arrow_ammo(&projectile,&self.items),
                                     projectile.pos, Vec3::ZERO,
                                 ));
                             }
@@ -13487,7 +13514,7 @@ impl App {
                                 self.pop_unsupported(pos);
                             }
                             if recoverable {
-                                let arrow=projectile.arrow_pickup.unwrap_or_else(||ItemStack::new(&self.items,projectile.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW),1));
+                                let arrow=crate::bow::recovered_arrow_ammo(&projectile,&self.items);
                                 self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
@@ -13515,8 +13542,17 @@ impl App {
                             #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died = mob.hurt_physical(damage, projectile.vel);
                             #[cfg(feature="qa-skeleton-trap-combat")] let mut died = mob.hurt_arrow_physical(damage, projectile.vel);
                             #[cfg(feature="qa-skeleton-trap-credit")] if by_player&&mob.health<before{mob.note_selected_trap_player_hit();}
+                            #[cfg(feature="qa-skeleton-trap-player-bow")] if !died&&mob.health<before&&mob.trap_rider{if let Some(meta)=projectile.player_gear_arrow{
+                                let punch=meta.knockback_per_second(0.);if punch>0.{let dir=Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized();mob.vel=mob.vel+dir*punch+Vec3::new(0.,2.,0.);}
+                                if meta.fire_ticks>0&&mob.trap_equipment.is_some(){
+                #[cfg(feature="qa-skeleton-trap-player-helmet")] let ticks=crate::horse::skeleton_equipment::living_burning_ticks(100,
+                    mob.trap_equipment.as_ref().and_then(|g|g.helmet()).map_or(0,|(_,l)|l.level(crate::horse::skeleton_equipment::Kind::FireProtection)))as f32;
+                #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] let ticks=100.;
+                mob.burn_timer=mob.burn_timer.max(ticks);
+            }
+                            }}
                             if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
-                            if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
+                            if !died&&mob.health<before&&crate::bow::spectral_arrow(&projectile){mob.aplicar_brilho();}
                             let (kind, pos) = (mob.kind, mob.pos);
                             self.play_mob_hit_voice(kind,pos,died);
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
@@ -13798,7 +13834,7 @@ impl App {
                             self.player.knockback = self.player.knockback + dir * 1.8;
                             #[cfg(feature="qa-skeleton-trap-arrows")] if let Some(meta)=projectile.trap_arrow{
                                 let punch=meta.knockback_per_second(0.);if punch>0.{self.player.knockback=self.player.knockback+dir*punch+Vec3::new(0.,2.,0.);}
-                                if meta.flame{self.survival.fire_timer=self.survival.fire_timer.max(5.);}
+                                if meta.flame{self.survival.ignite_source_seconds(5.);}
                             }
                             self.audio.play(Sound::Hurt, 0.55);
                         }
@@ -14286,8 +14322,10 @@ impl App {
         // determinísticas; raio quando o núcleo de tempestade passa.
         self.amb_tick(dt);
         self.weather.flash = (self.weather.flash - dt * 3.5).max(0.0);
+        #[cfg(feature="qa-skeleton-trap-storm-app")] let selected_storm=self.skeleton_storm_active();
+        #[cfg(not(feature="qa-skeleton-trap-storm-app"))] let selected_storm=false;
         if self.world.dimension == Dimension::Overworld
-            && self.weather.kind == WeatherKind::Thunder
+            && self.weather.kind == WeatherKind::Thunder && !selected_storm
         {
             let t = self.start.elapsed().as_secs_f32();
             if (t * 0.37).fract() < dt * 0.12 * self.amb_env.tempestade {
@@ -15109,14 +15147,12 @@ impl App {
         self.player.berry_contact=berry;
         let touching_cactus=!self.survival.mode.is_creative()&&cactus;
         let berry_damage=self.survival.tick_sweet_berry(if self.player.flying{None}else{berry},moved,dt,&self.items);
+        #[cfg(feature="qa-skeleton-trap-player-helmet")]
+        self.survival.tick_environment_rain_native_gear(dt.min(0.1),self.player.in_water,self.player.head_in_water,self.player.in_lava,
+            raining_on_player,touching_cactus,&self.items,self.native_clock);
+        #[cfg(not(feature="qa-skeleton-trap-player-helmet"))]
         self.survival.tick_environment_rain(
-            dt.min(0.1),
-            self.player.in_water,
-            self.player.head_in_water,
-            self.player.in_lava,
-            raining_on_player,
-            touching_cactus,
-            &self.items,
+            dt.min(0.1),self.player.in_water,self.player.head_in_water,self.player.in_lava,raining_on_player,touching_cactus,&self.items,
         );
         self.survival.tick_suffocation(&self.world, &self.player, dt);
         self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);
@@ -15737,6 +15773,15 @@ impl App {
         frame
     }
 
+    fn release_player_bow(&mut self)->Option<Projectile>{
+        #[cfg(feature="qa-skeleton-trap-player-bow")]{
+            let mode=self.survival.mode;let (inventory,offhand)=self.survival.selected_bow_ammo_parts();
+            self.bow_draw.release_with_offhand(inventory,offhand,mode,self.player.eye(),self.player.look_dir(),self.player.vel,self.player.on_ground)
+        }
+        #[cfg(not(feature="qa-skeleton-trap-player-bow"))]{
+            self.bow_draw.release(&mut self.survival.inventory,self.survival.mode,self.player.eye(),self.player.look_dir())
+        }
+    }
     fn slot_view(&self, stack: Option<ItemStack>) -> SlotView {
         match stack {
             None => SlotView::default(),
@@ -15825,7 +15870,10 @@ impl App {
                             .map(|max| d as f32 / max as f32),
                         None => None,
                     },
-                    enchanted: !stack.enchants.is_empty(),
+                    enchanted: !stack.enchants.is_empty()||{
+                        #[cfg(feature="qa-skeleton-trap-items")] {stack.components.skeleton_gear().is_some_and(|(_,l)|l.iter().next().is_some())}
+                        #[cfg(not(feature="qa-skeleton-trap-items"))] {false}
+                    },
                     // Chave do ícone do pacote externo (texpack).
                     // Nome INTERNO: é a chave do ícone do pacote
                     // (texpack) — nome exibido aqui fazia o ícone
@@ -15833,6 +15881,7 @@ impl App {
                     name: def.map(|d| d.name),
                     custom_name: stack.name,
                     enchantments: stack.enchants,
+                    #[cfg(feature="qa-skeleton-trap-items")] typed_gear:stack.components.skeleton_gear().map(|(_,l)|l),
                     trim: stack.trim,
                 }
             }
@@ -18601,10 +18650,7 @@ impl ApplicationHandler for App {
                         if was_held && self.screen == ShellScreen::Playing && self.grabbed
                             && !self.ui_open && !self.survival.is_dead()
                         {
-                            if let Some(arrow) = self.bow_draw.release(
-                                &mut self.survival.inventory, self.survival.mode,
-                                self.player.eye(), self.player.look_dir(),
-                            ) {
+                            if let Some(arrow) = self.release_player_bow() {
                                 self.endgame.projectiles.push(arrow);
                                 self.audio.play(Sound::BowShoot, 0.65);
                             }
