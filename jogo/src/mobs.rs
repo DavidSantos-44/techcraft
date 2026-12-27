@@ -1319,6 +1319,7 @@ impl Mob {
         self.allay_dup_cooldown=crate::mobs_restantes::ALLAY_DUPLICATE_COOLDOWN_SECS;
         true
     }
+    #[cfg(feature="visual-axolotl-astra")] pub(crate) fn axolotl_remaining(&self)->f32{self.axolotl_play_dead}
     pub fn axolotl_variant(&self)->u8{self.axolotl_variant}
     pub fn axolotl_playing_dead(&self)->bool{
         self.kind==MobKind::Axolotl&&self.axolotl_play_dead>0.
