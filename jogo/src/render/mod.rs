@@ -2073,6 +2073,8 @@ impl Gfx {
         // Preset novo: shadow map (resolução/distância) pode ter
         // mudado; força redesenho no próximo frame.
         self.shadow_cache.invalidate();
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        self.mob_face_capture.shadow_bundle.clear();
         if settings.shadow_resolution != self.shadow_resolution {
             self.shadow_resolution = settings.shadow_resolution;
             self.shadow_view =
@@ -2214,6 +2216,8 @@ impl Gfx {
             sections, connectivity
         });
         self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        self.mob_face_capture.shadow_bundle.clear();
         #[cfg(feature="qa-connectivity-map-retention")]
         self.connectivity_map_cache.get_mut().invalidate_version();
         self.shadow_cache.invalidate();
@@ -2228,6 +2232,8 @@ impl Gfx {
     fn remove_chunk(&mut self, pos: ChunkPos) {
         if self.chunks.remove(&pos).is_some() {
             self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        self.mob_face_capture.shadow_bundle.clear();
             #[cfg(feature="qa-connectivity-map-retention")]
             self.connectivity_map_cache.get_mut().invalidate_version();
             self.shadow_cache.invalidate();
@@ -2237,6 +2243,8 @@ impl Gfx {
     fn clear_chunks(&mut self) {
         self.chunks.clear();
         self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        self.mob_face_capture.shadow_bundle.clear();
         #[cfg(feature="qa-connectivity-map-retention")]
         self.connectivity_map_cache.get_mut().invalidate_device();
         self.shadow_cache.invalidate();
@@ -2275,6 +2283,8 @@ impl Gfx {
     ) -> DrawStats {
         #[cfg(feature="qa-mob-face-copy-probe")]
         let mut phase = mob_face_runtime::PhaseTimer::new(self.mob_face_capture.measure);
+        #[cfg(feature="qa-mob-face-copy-probe")]
+        { self.mob_face_capture.last_bundle_hit=false; }
         #[cfg(feature="qa-mob-face-copy-probe")]
         macro_rules! phase { ($i:expr) => { phase.mark($i); }; }
         #[cfg(not(feature="qa-mob-face-copy-probe"))]
@@ -2435,12 +2445,31 @@ impl Gfx {
             });
             casters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             phase!(3);
-            for (_, (vb, ib, count)) in casters {
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..*count, 0, 0..1);
-                stats.shadow_sections += 1;
-                stats.shadow_quads += (*count / 6) as usize;
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            let bundled = self.mob_face_capture.use_shadow_bundle && !casters.is_empty() && casters.len() <= 4096;
+            #[cfg(not(feature="qa-mob-face-copy-probe"))]
+            let bundled = false;
+            #[cfg(feature="qa-mob-face-copy-probe")]
+            if bundled {
+                if self.mob_face_capture.force_bundle_miss { self.mob_face_capture.shadow_bundle.clear(); }
+                let (bundle,hit) = self.mob_face_capture.shadow_bundle.get_or_record(
+                    &self.device,&self.shadow_pipeline,&self.shadow_bind_group,
+                    &self.shadow_view,self.chunk_version,&casters);
+                pass.execute_bundles(std::iter::once(bundle));
+                self.mob_face_capture.last_bundle_hit=hit;
+                for (_, (_, _, count)) in &casters {
+                    stats.shadow_sections += 1;
+                    stats.shadow_quads += (*count / 6) as usize;
+                }
+            }
+            if !bundled {
+                for (_, (vb, ib, count)) in casters {
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                    stats.shadow_sections += 1;
+                    stats.shadow_quads += (*count / 6) as usize;
+                }
             }
             phase!(17);
         }

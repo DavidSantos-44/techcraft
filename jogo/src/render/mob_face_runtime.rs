@@ -5,7 +5,76 @@ use std::path::Path;
 use wgpu::{Buffer,Device,CommandEncoder,Texture};
 
 #[derive(Default)]
-pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19]}
+pub(super) struct CaptureState {
+    pub capture:bool,pub pixels:Vec<u8>,pub measure:bool,pub phases:[f64;19],
+    pub use_shadow_bundle:bool,pub force_bundle_miss:bool,pub last_bundle_hit:bool,pub shadow_bundle:ShadowBundleCache,
+}
+type RowKey=(wgpu::Id<wgpu::Buffer>,wgpu::Id<wgpu::Buffer>,u32);
+#[derive(PartialEq,Eq)]
+struct BundleIdentity{
+    device:wgpu::Id<wgpu::Device>,pipeline:wgpu::Id<wgpu::RenderPipeline>,
+    bind:wgpu::Id<wgpu::BindGroup>,view:wgpu::Id<wgpu::TextureView>,version:u64,
+}
+struct OrderedBundle{identity:BundleIdentity,rows:Vec<RowKey>,bundle:wgpu::RenderBundle}
+#[derive(Default)]
+pub(super) struct ShadowBundleCache{entry:Option<OrderedBundle>}
+impl ShadowBundleCache{
+    pub(super) fn clear(&mut self){self.entry=None;}
+    pub(super) fn get_or_record<'a>(&'a mut self,device:&wgpu::Device,pipeline:&wgpu::RenderPipeline,
+        bind:&wgpu::BindGroup,view:&wgpu::TextureView,version:u64,casters:&[(f32,&BufferPair)])->(&'a wgpu::RenderBundle,bool){
+        assert!(!casters.is_empty()&&casters.len()<=4096);
+        let identity=BundleIdentity{device:device.global_id(),pipeline:pipeline.global_id(),
+            bind:bind.global_id(),view:view.global_id(),version};
+        let row_keys=||casters.iter().map(|(_,p)|(p.0.global_id(),p.1.global_id(),p.2));
+        let hit=self.entry.as_ref().is_some_and(|e|e.identity==identity&&e.rows.iter().copied().eq(row_keys()));
+        if !hit{
+            self.clear();
+            let mut enc=device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor{
+                label:Some("QA ordered immutable shadow commands"),color_formats:&[],
+                depth_stencil:Some(wgpu::RenderBundleDepthStencil{format:wgpu::TextureFormat::Depth32Float,depth_read_only:false,stencil_read_only:true}),
+                sample_count:1,multiview:None,
+            });
+            enc.set_pipeline(pipeline);enc.set_bind_group(0,bind,&[]);
+            for (_,(vb,ib,count)) in casters{
+                enc.set_vertex_buffer(0,vb.slice(..));
+                enc.set_index_buffer(ib.slice(..),wgpu::IndexFormat::Uint32);
+                enc.draw_indexed(0..*count,0,0..1);
+            }
+            self.entry=Some(OrderedBundle{identity,rows:row_keys().collect(),bundle:enc.finish(&wgpu::RenderBundleDescriptor{label:Some("QA immutable ordered casters")})});
+        }
+        (&self.entry.as_ref().unwrap().bundle,hit)
+    }
+}
+// Read the actual depth view via textureLoad into bit-identical f32 words. This is
+// capture-only and does not modify the shadow texture usage or timed path.
+fn depth_words(gfx:&Gfx)->Vec<u8>{
+    let n=gfx.shadow_resolution;
+    let size=u64::from(n)*u64::from(n)*4;
+    let d=&gfx.device;
+    let shader=d.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("QA actual shadow depth bits"),
+        source:wgpu::ShaderSource::Wgsl(r#"
+@group(0) @binding(0) var dep: texture_depth_2d;
+@group(0) @binding(1) var<storage,read_write> words: array<u32>;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3<u32>){
+  let dims=textureDimensions(dep);
+  if(id.x<dims.x&&id.y<dims.y){words[id.y*dims.x+id.x]=bitcast<u32>(textureLoad(dep,vec2<i32>(id.xy),0));}
+}
+"#.into())});
+    let pipeline=d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{
+        label:Some("QA shadow readback"),layout:None,module:&shader,entry_point:"main",compilation_options:Default::default(),cache:None});
+    let buf=d.create_buffer(&wgpu::BufferDescriptor{label:Some("QA depth words"),size,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false});
+    let read=d.create_buffer(&wgpu::BufferDescriptor{label:Some("QA depth readback"),size,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+    let bind=d.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&pipeline.get_bind_group_layout(0),entries:&[
+        wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&gfx.shadow_view)},
+        wgpu::BindGroupEntry{binding:1,resource:buf.as_entire_binding()}]});
+    let mut e=d.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:None});
+    {let mut p=e.begin_compute_pass(&wgpu::ComputePassDescriptor{label:None,timestamp_writes:None});
+      p.set_pipeline(&pipeline);p.set_bind_group(0,&bind,&[]);p.dispatch_workgroups(n.div_ceil(8),n.div_ceil(8),1);}
+    e.copy_buffer_to_buffer(&buf,0,&read,0,size);gfx.queue.submit([e.finish()]);
+    let (tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|tx.send(r).unwrap());
+    d.poll(wgpu::Maintain::Wait);rx.recv().unwrap().unwrap();
+    let result=read.slice(..).get_mapped_range().to_vec();read.unmap();result
+}
 pub(super) struct PhaseTimer{previous:Option<Instant>,pub samples:[f64;19]}
 impl PhaseTimer{
     pub fn new(enabled:bool)->Self{Self{previous:enabled.then(Instant::now),samples:[0.;19]}}
@@ -144,10 +213,11 @@ fn scene(app:&mut App,time:f32)->Frame{
     let(vm,vm_u)=app.viewmodel_vertices(aspect,time);
     Frame{hud,split,vertices,vm,vm_u,u,sky,aspect,entity_us,generic_us,generic_calls,generic_vertices}
 }
-fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<SectionPos>,measure:bool)->DrawStats{
+fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<SectionPos>,candidate:bool)->DrawStats{
     let gfx=app.gfx.as_mut().unwrap();
     gfx.mob_face_capture.capture=capture;
-    gfx.mob_face_capture.measure=measure;
+    gfx.mob_face_capture.measure=true;
+    gfx.mob_face_capture.use_shadow_bundle=candidate;
     let presented=gfx.frames_presented;
     let result=gfx.draw(&f.u,true,shadow_redraw,Some(visible),[0.52,0.72,0.84],app.player.eye(),&f.hud,
         f.split.then_some((f.aspect,app.survival.inventory.selected)),false,&f.vertices,
@@ -160,63 +230,177 @@ fn draw(app:&mut App,f:&Frame,capture:bool,shadow_redraw:bool,visible:&HashSet<S
     result
 }
 fn pct(v:&mut[f64])->(f64,f64){v.sort_by(|a,b|a.total_cmp(b));(v[v.len()/2],v[v.len()*95/100])}
+const METRICS:[&str;6]=["shadow_total","encoder_cpu","queue_submit","present","draw_wall","whole_complete"];
+#[derive(Default)]
+struct Samples{lat:[[Vec<f64>;6];2]}
+impl Samples{
+    fn add(&mut self,candidate:bool,p:[f64;19],draw:f64,whole:f64){
+        let shadow=p[3]+p[4]+p[17];
+        // Includes real lookup/build and all encoder/closure work, excludes
+        // surface acquisition, submit and present, which are reported separately.
+        let cpu=p.iter().enumerate().filter(|(i,_)|![1,14,15,16].contains(i)).map(|(_,v)|*v).sum::<f64>();
+        for(v,x)in self.lat[usize::from(candidate)].iter_mut().zip([shadow,cpu,p[14],p[16],draw,whole]){v.push(x);}
+    }
+    fn report(&mut self,label:&str,require_gain:bool)->bool{
+        let mut ok=true;
+        for (i,name) in METRICS.into_iter().enumerate(){
+            let (a50,a95)=pct(&mut self.lat[0][i]);let(b50,b95)=pct(&mut self.lat[1][i]);
+            let material=require_gain&&i<=1;
+            let guard=if material{a50>=250.&&a95>=250.&&b50<=a50*0.85&&b95<=a95*0.85}
+                else{b50<=a50*1.05&&b95<=a95*1.05};
+            ok&=guard;
+            crate::diag::info(&format!("SHADOW_BUNDLE_AB label={label} metric={name} old50={a50:.3} new50={b50:.3} old95={a95:.3} new95={b95:.3} material={material} gate={guard}"));
+        }
+        ok
+    }
+}
+fn compare_pixels(app:&mut App,f:&Frame,visible:&HashSet<SectionPos>,expect_cold:bool)->DrawStats{
+    let old=draw(app,f,true,true,visible,false);
+    let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
+    let depth=depth_words(app.gfx.as_ref().unwrap());
+    assert_eq!(depth.len(),1280*1280*4);
+    let st=draw(app,f,true,true,visible,true);
+    let gfx=app.gfx.as_ref().unwrap();
+    assert_eq!(gfx.mob_face_capture.last_bundle_hit,!expect_cold);
+    assert_eq!(stat_key(old),stat_key(st));assert_eq!(img,gfx.mob_face_capture.pixels);
+    assert_eq!(depth,depth_words(gfx));old
+}
+fn timed(app:&mut App,f:&Frame,visible:&HashSet<SectionPos>,redraw:bool,candidate:bool,force_miss:bool,
+    samples:&mut Samples,accept:bool)->(DrawStats,bool){
+    app.gfx.as_mut().unwrap().mob_face_capture.force_bundle_miss=force_miss&&candidate;
+    let t=Instant::now();let st=draw(app,f,false,redraw,visible,candidate);let e=Instant::now();
+    let gfx=app.gfx.as_ref().unwrap();gfx.device.poll(wgpu::Maintain::Wait);let end=Instant::now();
+    let hit=gfx.mob_face_capture.last_bundle_hit;
+    if accept{samples.add(candidate,gfx.mob_face_capture.phases,e.duration_since(t).as_secs_f64()*1e6,end.duration_since(t).as_secs_f64()*1e6);}
+    app.gfx.as_mut().unwrap().mob_face_capture.force_bundle_miss=false;
+    (st,hit)
+}
+fn publish_edit(app:&mut App,at:IVec3,block:crate::block::BlockId){
+    app.world.set_block(at,block);let cp=ChunkPos::from_world(at.x,at.z);
+    app.world.relight_positions(&[cp]);
+    let c=app.world.chunk(cp).unwrap();
+    let snapshot=ChunkSnapshot::capture_world(c,&app.world,Some(app.base_seed));
+    let m=crate::meshing::mesh_snapshot_sections(&snapshot,&app.world.registry);
+    let conn=crate::occlusion::chunk_connectivity(c,&app.world.registry);
+    let gfx=app.gfx.as_mut().unwrap();let old=gfx.chunk_version;
+    gfx.upload_chunk(cp,&m,conn);assert_eq!(gfx.chunk_version,old.wrapping_add(1));
+    assert!(gfx.mob_face_capture.shadow_bundle.entry.is_none());
+}
 pub(super) fn run(app:&mut App)->Result<(),String>{
-    let ps=setup(app)?;
-    assert_eq!(ps.len(),169);
+    let ps=setup(app)?;assert_eq!(ps.len(),169);
     let active:HashSet<_>=ps.iter().copied().collect();
     let conn=app.gfx.as_ref().unwrap().connectivity_map();
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
-    crate::diag::info(&format!("SYSTEMIC_DRAW_BASELINE actual_app=1 generated_chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
-    const NAMES:[&str;19]=["enqueue_uploads","surface_acquire","encoder+frustum","shadow_list_sort","shadow_pass_drop","world_begin","world_list_sort","opaque_encode","entity_sky_encode","transparent_sort","world_pass_drop","viewmodel_hud_encode","capture_setup","encoder_finish","queue_submit","capture_finish","present","shadow_draw_loop","transparent_draw_loop"];
+    crate::diag::info(&format!("SHADOW_BUNDLE_SCENE generated_chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
+    let mut dense=true;let mut guard=true;
     for (label,n) in [("ordinary",0usize),("sparse",1),("mixed",10),("overflow",40)]{
-        stage(app,n);
-        if n==0{app.drops.clear();app.orbs.clear();}
+        stage(app,n);if n==0{app.drops.clear();app.orbs.clear();}
         let visible=visible_sections(app.player.eye(),&conn,&active);
         let f=scene(app,0.3);
-        let old=draw(app,&f,true,true,&visible,false);
-        let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        let again=draw(app,&f,true,true,&visible,true);
-        assert_eq!(stat_key(old),stat_key(again));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
+        app.gfx.as_mut().unwrap().mob_face_capture.shadow_bundle.clear();
+        let old=compare_pixels(app,&f,&visible,true);
         assert!(old.quads_drawn>0&&old.shadow_quads>0&&old.hud_vertices>0&&!f.vm.is_empty());
-        let source_vertices=f.vertices.len();
-        if n==40{assert!(source_vertices>ENTITY_CAPACITY);}
+        assert_eq!(stat_key(old),stat_key(compare_pixels(app,&f,&visible,false)));
+        if n==40{assert!(f.vertices.len()>ENTITY_CAPACITY);}
         app.recycle_entity_frame(f.vertices);
-        let mut phases:[[Vec<f64>;19];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
-        let mut overhead:[[Vec<f64>;2];2]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
-        let mut entity=Vec::new();
+        let mut hits=Samples::default();let mut cached=Samples::default();let mut seen=0;
         for sample in 0..66{
             let f=scene(app,0.3);
-            let redraw=sample%4==0;
-            for measure in [sample%2==0,sample%2!=0]{
-                let t=Instant::now();let st=draw(app,&f,false,redraw,&visible,measure);let e=Instant::now();
-                app.gfx.as_ref().unwrap().device.poll(wgpu::Maintain::Wait);let end=Instant::now();
-                assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
-                if sample>=6{
-                    if measure{let p=app.gfx.as_ref().unwrap().mob_face_capture.phases;
-                        for(i,x)in p.into_iter().enumerate(){assert!(x.is_finite()&&x>=0.);phases[usize::from(redraw)][i].push(x);}
-                    }
-                    let k=usize::from(measure);overhead[k][0].push(e.duration_since(t).as_secs_f64()*1e6);
-                    overhead[k][1].push(end.duration_since(t).as_secs_f64()*1e6);
+            for redraw in [false,true]{
+                for candidate in [sample%2==0,sample%2!=0]{
+                    let (st,hit)=timed(app,&f,&visible,redraw,candidate,false,
+                        if redraw{&mut hits}else{&mut cached},sample>=6);
+                    assert_eq!(st.entity_vertices,old.entity_vertices);assert_eq!(st.quads_drawn,old.quads_drawn);
+                    if redraw&&candidate{assert!(hit);if sample>=6{seen+=1;}}
+                    else {assert!(!hit);}
                 }
             }
-            if sample>=6{entity.push(f.entity_us);}
             app.recycle_entity_frame(f.vertices);
         }
-        let (e50,e95)=pct(&mut entity);
-        crate::diag::info(&format!("SYSTEMIC_DRAW_SCENE label={label} sections={} quads={} shadow_quads={} source_vertices={source_vertices} entity_p50_us={e50:.3} entity_p95_us={e95:.3} exact_rgba=1",old.sections_drawn,old.quads_drawn,old.shadow_quads));
-        for redraw in [false,true]{for(i,values)in phases[usize::from(redraw)].iter_mut().enumerate(){let (p50,p95)=pct(values);crate::diag::info(&format!("SYSTEMIC_DRAW_PHASE label={label} shadow_redraw={redraw} phase={} p50_us={p50:.3} p95_us={p95:.3}",NAMES[i]));}}
-        for (i,name) in ["draw_wall","whole_draw_complete"].into_iter().enumerate(){let(a50,a95)=pct(&mut overhead[0][i]);let(b50,b95)=pct(&mut overhead[1][i]);
-            let guard=b50<=a50*1.05&&b95<=a95*1.05;crate::diag::info(&format!("SYSTEMIC_DRAW_OVERHEAD label={label} metric={name} off50={a50:.3} on50={b50:.3} off95={a95:.3} on95={b95:.3} guard={guard}"));}
+        assert_eq!(seen,60);
+        let ok=hits.report(&format!("{label}-redraw-hit"),n!=1);
+        if n!=1{dense&=ok;}else{guard&=ok;}
+        guard&=cached.report(&format!("{label}-cached"),false);
+        crate::diag::info(&format!("SHADOW_BUNDLE_PARITY label={label} exact_rgba=1 exact_depth=1 source_counts=1 hits={seen}"));
     }
-    stage(app,10);
-    for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
-        app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
-        let visible=visible_sections(app.player.eye(),&conn,&active);
-        let f=scene(app,0.3+i as f32*0.1);
-        let st=draw(app,&f,true,true,&visible,false);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
-        assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true,&visible,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
-        app.recycle_entity_frame(f.vertices);crate::diag::info(&format!("SYSTEMIC_DRAW_REENTRY frame={i} exact_rgba=1"));
+    // Actual cold construction cost, timed from inside draw, not hidden in setup.
+    stage(app,0);app.drops.clear();app.orbs.clear();
+    let visible=visible_sections(app.player.eye(),&conn,&active);
+    let mut misses=Samples::default();
+    for sample in 0..66{
+        let f=scene(app,0.3);
+        for candidate in [sample%2==0,sample%2!=0]{
+            let (_,hit)=timed(app,&f,&visible,true,candidate,true,&mut misses,sample>=6);assert!(!hit);
+        }
+        app.recycle_entity_frame(f.vertices);
     }
-    crate::diag::info("SYSTEMIC_DRAW_COMPLETE default_unchanged=1 no_optimization=1 no_fps_claim=1");
+    let miss_guard=misses.report("forced-cold-construction",false);guard&=miss_guard;
+    // Movement / actual changed section publication + explicit clear.
+    // Alternating edit changes the real GPU identity, not a synthetic cache key.
+    let base=app.player.pos;let at=IVec3::new(379,crate::generation::terrain_height(73,379,-231)+1,-231);
+    let original=app.world.get_block(at);let different=if original==crate::block::STONE{crate::block::AIR}else{crate::block::STONE};
+    let mut churn=Samples::default();let mut churn_hits=0;let mut churn_misses=0;
+    for sample in 0..66{
+        app.player.pos=base+Vec3::new((sample%7)as f32*1.3,0.,(sample%11)as f32*0.7);
+        app.player.yaw=(sample%9)as f32*0.65;
+        if sample%8==0{publish_edit(app,at,if (sample/8)%2==0{different}else{original});}
+        if sample==33{let gfx=app.gfx.as_mut().unwrap();gfx.mob_face_capture.shadow_bundle.clear();}
+        let conn=app.gfx.as_ref().unwrap().connectivity_map();let visible=visible_sections(app.player.eye(),&conn,&active);
+        let mut f=scene(app,0.3+sample as f32*0.01);
+        // Changing light direction forces real caster-order changes.
+        let angle=sample as f32*0.035;let sun=Vec3::new(angle.sin()*0.7,0.77,angle.cos()*0.7).normalized();
+        f.u.light_mvp=light_space_matrix(app.player.pos,sun,64.,128./1280.);
+        f.u.sun_dir=[sun.x,sun.y,sun.z,f.u.sun_dir[3]];
+        let mut old=None;let mut new=None;
+        for candidate in [sample%2==0,sample%2!=0]{
+            let (st,hit)=timed(app,&f,&visible,true,candidate,false,&mut churn,sample>=6);
+            if candidate{new=Some(stat_key(st));if sample>=6{if hit{churn_hits+=1;}else{churn_misses+=1;}}}
+            else{old=Some(stat_key(st));}
+        }
+        assert_eq!(old,new);
+        if sample%11==0{let _=compare_pixels(app,&f,&visible,false);}
+        app.recycle_entity_frame(f.vertices);
+    }
+    assert_eq!(churn_hits+churn_misses,60);assert!(churn_misses>0);
+    guard&=churn.report("moving-edit-publication",false);
+    publish_edit(app,at,original);app.player.pos=base;app.player.yaw=0.;
+    // Preset recreation also invalidates even if the value is unchanged.
+    let settings=app.config.settings();app.gfx.as_mut().unwrap().apply_graphics_settings(settings);
+    assert!(app.gfx.as_ref().unwrap().mob_face_capture.shadow_bundle.entry.is_none());
+    let conn=app.gfx.as_ref().unwrap().connectivity_map();let visible=visible_sections(app.player.eye(),&conn,&active);
+    let f=scene(app,0.3);let _=compare_pixels(app,&f,&visible,true);app.recycle_entity_frame(f.vertices);
+    crate::diag::info(&format!("SHADOW_BUNDLE_CHURN exact_rgba=1 exact_depth=1 hits={churn_hits} misses={churn_misses} publication=1 graphics_invalidate=1"));
+    // Normal refresh cadence from unmodified ShadowCache::decide, 180
+    // virtual display ticks. Separate from forced redraw workload.
+    let mut cadence=Samples::default();let mut shadow_cache=[ShadowCache::default();2];let mut redraws=0;
+    for frame in 0..180{
+        let mut f=scene(app,0.3+frame as f32/180.);
+        let now=frame as f32/180.;let a=shadow_cache[0].decide(true,1280,f.u.light_mvp,now);
+        let b=shadow_cache[1].decide(true,1280,f.u.light_mvp,now);assert_eq!(a,b);
+        f.u.light_mvp=a.0;redraws+=usize::from(a.1);
+        for candidate in [frame%2==0,frame%2!=0]{
+            let _=timed(app,&f,&visible,a.1,candidate,false,&mut cadence,true);
+        }
+        app.recycle_entity_frame(f.vertices);
+    }
+    assert_eq!(shadow_cache[0].redraws,shadow_cache[1].redraws);assert!(redraws>=9&&redraws<=11);
+    guard&=cadence.report("normal-180-virtual-cadence",false);
+    // Empty renderer: no live caster, no allocation and no changes.
+    app.gfx.as_mut().unwrap().clear_chunks();
+    let empty=HashSet::new();let mut empty_samples=Samples::default();
+    for sample in 0..66{
+        let f=scene(app,0.3);
+        for candidate in [sample%2==0,sample%2!=0]{
+            let(st,hit)=timed(app,&f,&empty,true,candidate,false,&mut empty_samples,sample>=6);
+            assert!(!hit);assert_eq!(st.shadow_sections,0);assert!(app.gfx.as_ref().unwrap().mob_face_capture.shadow_bundle.entry.is_none());
+        }
+        app.recycle_entity_frame(f.vertices);
+    }
+    guard&=empty_samples.report("empty-no-live-buffer",false);
+    let f=scene(app,0.3);let st=draw(app,&f,true,true,&empty,false);
+    let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);let depth=depth_words(app.gfx.as_ref().unwrap());
+    assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true,&empty,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
+    assert_eq!(depth,depth_words(app.gfx.as_ref().unwrap()));app.recycle_entity_frame(f.vertices);
+    crate::diag::info(&format!("SHADOW_BUNDLE_COMPLETE dense_gate={dense} regression_guard={guard} miss_guard={miss_guard} redraws={redraws} default_off=1 no_fps_claim=1"));
     Ok(())
 }
