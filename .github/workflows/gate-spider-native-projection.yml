@@ -1,0 +1,49 @@
+name: Common Spider selected native MONSTER projection without admission
+on:
+  push:
+    branches: [dot/qa-spider-native-projection]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-spider-native-projection'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual selected row, wide body, native scheduler and legacy A/B
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib spider_projection_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/spider.log"
+          grep -q SPIDER_PROJECTION_ROW_OK "$RUNNER_TEMP/spider.log"
+          grep -q SPIDER_PROJECTION_GEOMETRY_OK "$RUNNER_TEMP/spider.log"
+          grep -q SPIDER_PROJECTION_RUNTIME_OK "$RUNNER_TEMP/spider.log"
+      - name: Existing source weight, no reroll, light and G78 partition cardinality
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib slime_scheduler_factual_all_weights_and_rng_bounds -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib slime_biome_catalog_preserves_duplicate_ids_exact_boundaries_and_unknowns -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib monster_light_native_exact_draw_order_and_boundaries -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib monster_mix_actual_producers_authored_ab -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native_actual_high_y_weighted_shared_cap -- --nocapture --test-threads=1

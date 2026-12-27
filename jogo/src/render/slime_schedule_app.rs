@@ -9,6 +9,9 @@
 //! surface producer while shared native MONSTER coverage is incomplete. Per-chunk stream
 //! independent of global Java RNG; destination must be actively simulated
 //! and the selected local biome row retains its identity.
+#[cfg(feature="qa-spider-native-projection")]
+#[path="spider_projection_preflight.rs"]
+mod spider_projection_preflight;
 use super::*;
 use std::path::PathBuf;
 use crate::{native_world_clock::Clock,slime_population::{self as pop,Population},
@@ -20,6 +23,7 @@ pub(super) struct Runtime{
     _structures:Option<StructureCatalog>,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:bool,
     #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:bool,
+    #[cfg(feature="qa-spider-native-projection")] spider_projection:Option<spider_projection_preflight::Probe>,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec<crate::math::Aabb>,
     last_tick:u64,
     projections:std::collections::HashMap<ChunkPos,ProjectionChunk>,
@@ -44,6 +48,8 @@ pub(super) fn local_catalog_candidates(pin:Option<PathBuf>,roots:&[PathBuf])->Ve
     for root in roots{push(root.join("versions").join("1.21.1").join("1.21.1.jar"));}
     out
 }
+struct SelectedRow<'a>{kind:crate::slime_biome_projection::Kind,row:usize,entry:&'a crate::slime_biome_catalog::Entry,
+    total:u32,weighted_draw:u32,group_draw:u32,attempts:usize,costed:bool}
 impl Runtime{
     fn load_first(candidates:Vec<PathBuf>,tick:u64)->Result<Self,String>{
         let mut last=None;
@@ -66,6 +72,7 @@ impl Runtime{
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
             #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:false,
+            #[cfg(feature="qa-spider-native-projection")] spider_projection:None,
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
     }
     /// Candidate only: give the fast native Creeper producer resident
@@ -96,18 +103,33 @@ impl Runtime{
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:false,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
             #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:false,
+            #[cfg(feature="qa-spider-native-projection")] spider_projection:None,
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,
             #[cfg(feature="qa-slime-height-summary")] fast_height:true,
             completed:0,sampled:0,admitted:0,crossed:0}
     }
     fn choose_group(&self,kind:crate::slime_biome_projection::Kind,rng:&mut impl NaturalDraws)->Option<(usize,MobKind)>{
+        self.choose_group_observed(kind,rng,|_|{})
+    }
+    fn choose_group_observed(&self,kind:crate::slime_biome_projection::Kind,rng:&mut impl NaturalDraws,
+        mut observe:impl FnMut(SelectedRow<'_>))->Option<(usize,MobKind)>{
         if let Some(catalog)=self.catalog.as_ref(){
             let b=catalog.biome(kind.local_key())?;
-            if b.total_weight()==0{return None;}
-            let (_,entry)=rng.bounded(b.total_weight()).and_then(|draw|b.choose(draw))?;
-            let draw=rng.bounded(u32::from(entry.max-entry.min)+1)?;
-            let attempts=usize::from(entry.min)+draw as usize;
-            if b.has_cost(&entry.id){return None;}
+            let total=b.total_weight();
+            if total==0{return None;}
+            let weighted_draw=rng.bounded(total)?;
+            let (row,entry)=b.choose(weighted_draw)?;
+            let span=u32::from(entry.max-entry.min)+1;
+            let group_draw=rng.bounded(span)?;
+            if group_draw>=span{return None;}
+            let attempts=usize::from(entry.min)+group_draw as usize;
+            let costed=b.has_cost(&entry.id);
+            let selected=SelectedRow{kind,row,entry,total,weighted_draw,group_draw,attempts,costed};
+            // One exact weighted row and one exact subsequent draw.
+            // The diagnostic observer never receives the RNG, cannot
+            // reroll a refusal and cannot turn a row into an admission.
+            observe(selected);
+            if costed{return None;}
             let species=match entry.id.as_str(){
                 "slime"=>MobKind::Slime,
                 #[cfg(feature="qa-creeper-scheduler-native")] "creeper" if self.creeper_enabled=>MobKind::Creeper,
@@ -186,7 +208,23 @@ impl Runtime{
                         if chosen.is_none(){break;}continue;
                     };
                     if chosen.is_none(){
-                        let Some((group_attempts,species))=self.choose_group(kind,&mut rng)else{break;};
+                        #[cfg(feature="qa-spider-native-projection")]
+                        let decision=if self.spider_projection.is_some(){
+                            let mut witnessed=None;
+                            let decision=self.choose_group_observed(kind,&mut rng,|row|{
+                                witnessed=Some(spider_projection_preflight::Selection::from_row(row));
+                            });
+                            if let Some(probe)=self.spider_projection.as_mut(){
+                                match witnessed{
+                                    Some(row)=>probe.observe(row,world,a,&eligible,at,sky,decision.is_some()),
+                                    None=>probe.no_named_row(self.catalog.is_none()),
+                                }
+                            }
+                            decision
+                        }else{self.choose_group(kind,&mut rng)};
+                        #[cfg(not(feature="qa-spider-native-projection"))]
+                        let decision=self.choose_group(kind,&mut rng);
+                        let Some((group_attempts,species))=decision else{break;};
                         attempts=group_attempts;
                         chosen=Some((kind,species));
                     }
