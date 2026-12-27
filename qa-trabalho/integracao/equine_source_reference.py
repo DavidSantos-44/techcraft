@@ -719,3 +719,14 @@ for c in [arrow, "net.minecraft.world.entity.projectile.ProjectileUtil", "net.mi
         rs=exact(c,n,args,alias)
         print("TRAP_ARROW_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(members(rs,c),sort_keys=True,separators=(",",":")))
 print("TRAP_FIRE_TAG_SOURCE_OK no_media=1")
+
+# Exact numerical projectile base from a mob shot and spread, plus
+# source discrete arrow drag/gravity and fire ordering. No client media.
+for c in [arrow,"net.minecraft.world.entity.projectile.Projectile",entity,mob]:
+    for n,args,alias in methods.get(c,[]):
+        if n not in ("setBaseDamageFromMob","getMovementToShoot","getDefaultGravity","tick","isSunBurnTick","getLightLevelDependentMagicValue"):continue
+        if n=="tick" and c!=arrow:continue
+        rs=exact(c,n,args,alias);f=members(rs,c)
+        print("TRAP_ARROW_MOTION_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(f,sort_keys=True,separators=(",",":")))
+        print("TRAP_ARROW_MOTION_ORDER_FACT",n,json.dumps(calls_exact(rs,c),separators=(",",":")))
+print("TRAP_ARROW_BASE_MOTION_SOURCE_OK no_media=1")
