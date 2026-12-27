@@ -39,7 +39,14 @@ pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
     Ok(true)
 }
 fn room_origin()->(i32,i32){
-    for n in 0..64{let x=n*64;let z=0;if crate::biome::biome_at(SEED,x+20,z+8)!=crate::biome::Biome::Mountains{return(x,z)}}
+    for n in 0..64{
+        let x=n*64;let z=0;let biome=crate::biome::biome_at(SEED,x+20,z+8);
+        if biome==crate::biome::Biome::Mountains{continue;}
+        #[cfg(feature="qa-spawn-egg-extended-stations")]
+        if matches!(biome,crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean)
+            ||matches!(crate::biome::biome_at(SEED,x+32,z+8),crate::biome::Biome::Ocean|crate::biome::Biome::DeepOcean){continue;}
+        return(x,z)
+    }
     (0,0)
 }
 fn p(x:f32,y:f32,z:f32)->Vec3{let(a,b)=room_origin();Vec3::new(x+a as f32,y,z+b as f32)}
@@ -195,6 +202,8 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
         println!("SPAWN_EGG_DISPENSER_APP_OK actual_powered_machine=1 cold_pending=1 one_native_body=1 one_debit=1 no_replay=1");
     }
     #[cfg(feature="qa-spawn-egg-spawner-app")] {a=spawner_app_proof(a,&open)?;}
+    #[cfg(feature="qa-spawn-egg-extended-stations")]
+    {a=extended_station_app_proof(a,&open)?;}
     let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
@@ -358,4 +367,28 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
     for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
     println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
+}
+
+#[cfg(feature="qa-spawn-egg-extended-stations")]
+fn extended_station_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);
+    for (slot,egg,kind) in [(8,spawn_egg::GOAT,MobKind::Goat),(7,spawn_egg::POLAR_BEAR,MobKind::PolarBear)]{
+        if a.survival.mode.is_creative(){a.toggle_mode();}
+        a.survival.inventory.set_selected(slot);let count=a.survival.inventory.held().ok_or("ovo estendido ausente")?.count;
+        let before=a.world.egg_spawner_clocks[&k];let target=p(32.5,220.99,8.5);
+        aim(&mut a,p(32.5,222.,8.5),target);let site=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()).map_err(|e|format!("mira no gerador estendido {e:?}"))?;
+        assert!(matches!(site,Site::Block{clicked,..} if clicked==anchor));
+        a.use_right(true);
+        let changed=a.world.egg_spawner_clocks[&k];assert_eq!(changed.entity,egg);assert_eq!(changed.remaining,before.remaining);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
+        a.toggle_mode();a.player.pos=p(32.5,220.,15.5);a.player.vel=Vec3::ZERO;
+        let initial=a.mobs.iter().filter(|m|m.kind==kind).count();
+        let max=u32::from(changed.remaining.max(0) as u16)+180;
+        for _ in 0..max{assert!(a.update_world_if_playing(0.05));if a.mobs.iter().filter(|m|m.kind==kind).count()>initial{break;}}
+        let now=a.mobs.iter().filter(|m|m.kind==kind).count();assert!(now>initial,"source native wave missing {:?}",kind);
+        assert!((200..800).contains(&a.world.egg_spawner_clocks[&k].remaining));
+        let rows=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let c=a.world.egg_spawner_clocks[&k];assert!(a.save_game(),"{}",a.error_message);
+        drop(a);a=open()?;assert_eq!(a.world.egg_spawner_clocks[&k],c);assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),rows);
+    }
+    println!("SPAWN_EGG_EXTENDED_STATIONS_APP_OK real_goat_config=1 real_bear_config=1 preserved_delay=2 native_waves=2 cold=2");
+    Ok(a)
 }
