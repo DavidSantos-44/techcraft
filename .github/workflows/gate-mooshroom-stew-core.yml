@@ -1,0 +1,46 @@
+name: Brown mooshroom native pending stew receipt core
+on:
+  push:
+    branches: ['dot/qa-mooshroom-stew-core']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-mooshroom-stew-core'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native transaction, actual FarmRecord roundtrip, typed witness and strict negatives
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/stew-native.log"
+          grep -q MOOSHROOM_STEW_NATIVE_CORE_OK "$RUNNER_TEMP/stew-native.log"
+          grep -q MOOSHROOM_STEW_NATIVE_CONTAINER_OK "$RUNNER_TEMP/stew-native.log"
+      - name: Existing App bowl milk shear and save remain unchanged
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib coguvaca_app_duas_variantes_tigela_leite_tesoura_e_save -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/stew-legacy.log"
+          grep -q MOOSHROOM_APP_OK "$RUNNER_TEMP/stew-legacy.log"
+      - name: Compile exact feature-off normal executable
+        run: cargo check --locked --features main-consolidada --bin jogo-voxel-david

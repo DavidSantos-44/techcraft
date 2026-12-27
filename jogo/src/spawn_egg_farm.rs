@@ -89,7 +89,7 @@ fn matches_source_type(egg:Egg,kind:MobKind)->bool{
 #[cfg(feature="qa-spawn-egg-mooshroom")]
 fn mooshroom_offspring(parent:MobKind,draw:&mut impl NaturalDraws)->Result<MobKind,Rejected>{
     if !parent.is_mooshroom(){return Err(Rejected::NoParent)}
-    if bounded(draw,1024)?==0{return Ok(if parent==MobKind::MooshroomRed{MobKind::MooshroomBrown}else{MobKind::MooshroomRed})}
+    if bounded(draw,crate::mooshroom::MUTATION_CHANCE)?==0{return Ok(if parent==MobKind::MooshroomRed{MobKind::MooshroomBrown}else{MobKind::MooshroomRed})}
     let _=bounded(draw,2)?;Ok(parent)
 }
 pub(crate) fn station(_w:&World,id:BlockId)->bool{

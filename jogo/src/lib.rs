@@ -221,6 +221,8 @@ pub mod render;
 
 pub mod milk;
 pub mod mooshroom;
+#[cfg(feature="qa-mooshroom-stew-core")]
+pub(crate) mod mooshroom_stew_native;
 
 pub mod eggs;
 pub mod bow;
