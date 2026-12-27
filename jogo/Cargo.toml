@@ -309,6 +309,7 @@ qa-general68-stage = ["qa-general67-stage","qa-goat-repeat-app","qa-parrot-natur
 qa-general69-stage = ["qa-general68-stage","qa-ocelot-app","qa-parrot-wander-app"]
 qa-general70-stage = ["qa-general69-stage","qa-ocelot-breed-app","qa-ocelot-natural-app"]
 qa-general71-stage = ["qa-general70-stage","qa-equine-visual","qa-equine-breed-app"]
+qa-general74-stage = ["qa-general72-stage","qa-skeleton-trap-embedded-app","qa-spawn-egg-app"]
 qa-general72-stage = ["qa-general71-stage","qa-donkey-natural-app","qa-equine-ride-app"]
 qa-parrot-natural-scheduler = ["qa-parrot-native-cohort","qa-general66-stage","qa-creature-shared-distance-app"]
 qa-parrot-natural-app = ["qa-parrot-natural-scheduler","qa-parrot-shoulder-app"]
@@ -765,3 +766,7 @@ required-features = ["qa-skeleton-trap-app"]
 [[example]]
 name = "qa_spawn_egg_stage"
 required-features = ["qa-spawn-egg-app"]
+
+[[example]]
+name = "qa_general74_stage"
+required-features = ["main-consolidada","qa-general74-stage"]
