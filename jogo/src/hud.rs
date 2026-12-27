@@ -2283,6 +2283,7 @@ pub struct SlotView {
     pub name: Option<&'static str>,
     pub custom_name: Option<crate::item::ItemName>,
     pub enchantments: crate::enchant::EnchantSet,
+    #[cfg(feature="qa-skeleton-trap-items")] pub(crate) typed_gear:Option<crate::horse::skeleton_equipment::Levels>,
     /// Enfeite de armadura da peça (faixa colorida + descrição).
     pub trim: Option<crate::ferraria::Trim>,
 }
@@ -3668,6 +3669,31 @@ fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
     push_java_item_tooltip_with_data(v,panel,panel_h,mouse,view,&pack.hud().inventory_font,aspect,crate::vanilla_data::global());
 }
 
+#[cfg(feature="qa-skeleton-trap-items")]
+fn skeleton_gear_tooltip_lines(levels:crate::horse::skeleton_equipment::Levels,data:Option<&crate::vanilla_data::VanillaData>)->Vec<String>{
+    use crate::horse::skeleton_equipment::Kind;
+    Kind::TOOLTIP_ORDER.into_iter().filter_map(|kind|{
+        let level=levels.level(kind);if level==0{return None}
+        let (key,fallback)=kind.tooltip_label();let name=data.and_then(|d|d.display_name(key)).unwrap_or(fallback);
+        if level==1&&matches!(kind,Kind::Flame|Kind::Infinity|Kind::AquaAffinity){return Some(name.to_string());}
+        let roman=match level{1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>return None};
+        Some(format!("{name} {roman}"))
+    }).collect()
+}
+#[cfg(all(test,feature="qa-skeleton-trap-items"))]
+#[test]
+fn skeleton_trap_gear_tooltip_exact_source_order_and_zero_level(){
+    use crate::horse::skeleton_equipment::{Gear,Kind,Levels};
+    let mut l=[0;11];for(k,n)in [(Kind::Infinity,1),(Kind::Unbreaking,3),(Kind::Flame,1),(Kind::Power,5),(Kind::Punch,2)]{l[k as usize]=n;}
+    let bow=Levels::from_bytes(Gear::Bow,l).unwrap();
+    assert_eq!(skeleton_gear_tooltip_lines(bow,None),["Força V","Chama","Impacto II","Inquebrável III","Infinidade"]);
+    let mut h=[0;11];for(k,n)in [(Kind::BlastProtection,4),(Kind::AquaAffinity,1),(Kind::Respiration,3),(Kind::Unbreaking,2)]{h[k as usize]=n;}
+    let helm=Levels::from_bytes(Gear::IronHelmet,h).unwrap();
+    assert_eq!(skeleton_gear_tooltip_lines(helm,None),["Proteção contra explosões IV","Respiração III","Afinidade aquática","Inquebrável II"]);
+    assert!(skeleton_gear_tooltip_lines(Levels::default(),None).is_empty());
+    println!("SKELETON_TRAP_GEAR_TOOLTIP_OK source_order=1 real_levels=9 zero_no_fake_enchantment=1");
+}
+
 fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
     mouse:(f32,f32),view:SlotView,font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,aspect:f32,data:Option<&crate::vanilla_data::VanillaData>)
 {
@@ -3703,6 +3729,8 @@ fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32
         let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
         format!("{name} {level}")
     }).collect::<Vec<_>>();
+    #[cfg(feature="qa-skeleton-trap-items")]
+    if let Some(levels)=view.typed_gear{enchantments.extend(skeleton_gear_tooltip_lines(levels,data));}
     // Enfeite como no clássico: padrão e material em linhas próprias.
     if let Some(trim)=view.trim {
         enchantments.push(format!("Enfeite {}", trim.pattern_def().name));

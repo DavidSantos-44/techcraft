@@ -15814,7 +15814,10 @@ impl App {
                             .map(|max| d as f32 / max as f32),
                         None => None,
                     },
-                    enchanted: !stack.enchants.is_empty(),
+                    enchanted: !stack.enchants.is_empty()||{
+                        #[cfg(feature="qa-skeleton-trap-items")] {stack.components.skeleton_gear().is_some_and(|(_,l)|l.iter().next().is_some())}
+                        #[cfg(not(feature="qa-skeleton-trap-items"))] {false}
+                    },
                     // Chave do ícone do pacote externo (texpack).
                     // Nome INTERNO: é a chave do ícone do pacote
                     // (texpack) — nome exibido aqui fazia o ícone
@@ -15822,6 +15825,7 @@ impl App {
                     name: def.map(|d| d.name),
                     custom_name: stack.name,
                     enchantments: stack.enchants,
+                    #[cfg(feature="qa-skeleton-trap-items")] typed_gear:stack.components.skeleton_gear().map(|(_,l)|l),
                     trim: stack.trim,
                 }
             }

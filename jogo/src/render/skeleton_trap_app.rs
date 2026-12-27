@@ -299,6 +299,9 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
         assert!(reopened.save_game(),"{}",reopened.error_message);drop(reopened);a=open()?;
         let cold:Vec<_>=a.survival.inventory.slots.iter().flatten().filter(|s|!s.components.is_empty()).copied().collect();
         assert_eq!(cold,collected);
+        for &item in &cold{let view=a.slot_view(Some(item));let levels=item.components.skeleton_gear().unwrap().1;
+            assert_eq!(view.typed_gear,Some(levels));assert_eq!(view.enchanted,levels.iter().next().is_some());}
+        println!("SKELETON_TRAP_GEAR_TOOLTIP_APP_OK actual_inventory_view=1 source_levels_exact=1");
         let left:Vec<_>=a.drops.iter().filter(|d|!d.stack.components.is_empty()).map(|d|d.stack).collect();
         let mut all=cold.clone();all.extend(left);assert_eq!(all.len(),ground.len());
         for s in &ground{let n=all.iter().position(|v|v==s).expect("no loss or duplicate");all.remove(n);}assert!(all.is_empty());

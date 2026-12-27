@@ -14,6 +14,16 @@ impl Gear{
 #[repr(u8)]
 pub(crate) enum Kind{Protection,FireProtection,BlastProtection,ProjectileProtection,Respiration,AquaAffinity,Unbreaking,Power,Punch,Flame,Infinity}
 impl Kind{
+    #[cfg(feature="qa-skeleton-trap-items")]
+    pub(crate) const TOOLTIP_ORDER:[Kind;11]=[Kind::Power,Kind::Flame,Kind::Punch,Kind::Protection,Kind::BlastProtection,Kind::FireProtection,Kind::ProjectileProtection,Kind::Respiration,Kind::AquaAffinity,Kind::Unbreaking,Kind::Infinity];
+    #[cfg(feature="qa-skeleton-trap-items")]
+    pub(crate) fn tooltip_label(self)->(&'static str,&'static str){match self{
+        Self::Power=>("enchantment.minecraft.power","Força"),Self::Flame=>("enchantment.minecraft.flame","Chama"),Self::Punch=>("enchantment.minecraft.punch","Impacto"),
+        Self::Protection=>("enchantment.minecraft.protection","Proteção"),Self::BlastProtection=>("enchantment.minecraft.blast_protection","Proteção contra explosões"),
+        Self::FireProtection=>("enchantment.minecraft.fire_protection","Proteção contra fogo"),Self::ProjectileProtection=>("enchantment.minecraft.projectile_protection","Proteção contra projéteis"),
+        Self::Respiration=>("enchantment.minecraft.respiration","Respiração"),Self::AquaAffinity=>("enchantment.minecraft.aqua_affinity","Afinidade aquática"),
+        Self::Unbreaking=>("enchantment.minecraft.unbreaking","Inquebrável"),Self::Infinity=>("enchantment.minecraft.infinity","Infinidade"),
+    }}
     const ALL:[Self;11]=[Self::Protection,Self::FireProtection,Self::BlastProtection,Self::ProjectileProtection,Self::Respiration,Self::AquaAffinity,Self::Unbreaking,Self::Power,Self::Punch,Self::Flame,Self::Infinity];
     fn spec(self)->Spec{match self{
         Self::Protection=>Spec::new(10,4,1,11,12,11,1),
