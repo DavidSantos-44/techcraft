@@ -1,0 +1,7 @@
+# Selected direct Creeper egg
+
+Source receipts already completed: spawn-egg catalog commit d3276e53 (Creeper creative order 14, tint 10592673 / 894731); 52042274763 job 160913538306 (EntityType.create draws yaw then calls Mob.finalizeSpawn; the generic finalizer references only FOLLOW_RANGE permanent triangular modifier and handed float, no spawn reason), Creeper native finalize 51932809344, existing NCR1 source carrier. No new reference archive, external art or audio downloaded/retained.
+
+Item 5010 only; 5008/5009 are reserved for separate parrot/ocelot candidates. Native body actually uses existing direct egg ray, block alignment and source-fluid position. Dedicated direct endpoint uses existing native Creeper finalizer, not animal dimensions or offspring, natural placement, station, dispenser, custom entity data or named egg. The special native complete-fuse/AI signed scenes remain separate; ordinary live body update is tested, no full Java AI parity claim.
+
+An explicit distinct egg-origin marker prevents falsely claiming an ordinary natural census receipt. The positive body lives once in NCR1; its high state bit distinguishes direct egg rows while ordinary NCR1 bytes remain unchanged. CGE1 outer signed witness has exact sorted IDs and digest of the canonical native row bytes. Both stripping the outer and old reader fail closed on the new origin marker. The compatible signed egg stage may also own SEG1/SPS2. No foreign save, non-signed world, duplicate farm row or extra Creeper carrier is created. No main or package promotion.

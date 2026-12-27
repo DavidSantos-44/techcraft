@@ -3,7 +3,9 @@
 use crate::{cave_spider,creeper_finalize::Traits,dimension::Dimension,mobs::{Mob,MobKind,MobState},slime_population::Persistence};
 pub(crate) const CAP:usize=256;
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub(crate) struct Record{pub body:cave_spider::Record,pub traits:Traits,pub charged:bool,pub state:MobState,pub aggro:f32}
+pub(crate) struct Record{pub body:cave_spider::Record,pub traits:Traits,pub charged:bool,pub state:MobState,pub aggro:f32,
+    #[cfg(feature="qa-creeper-egg-direct")] pub egg:bool,
+}
 /// A finalized candidate is not proof of actual ordinary admission.
 pub(crate) fn confirmed(m:&Mob)->bool{
     m.kind==MobKind::Creeper&&m.native_creeper_traits().is_some()&&m.native_census_persistence()==Persistence::No
@@ -17,10 +19,16 @@ pub(crate) fn valid(dim:Dimension,rows:&[Record])->bool{
 pub(crate) fn snapshot(dim:Dimension,mobs:&[Mob])->Option<Vec<Record>>{
     let mut rows=Vec::new();
     for m in mobs.iter().filter(|m|m.kind==MobKind::Creeper&&m.native_creeper_traits().is_some()){
-        if !m.health.is_finite()||!confirmed(m){return None;}
+        #[cfg(feature="qa-creeper-egg-direct")]
+        let confirmed_body=confirmed(m)||m.creeper_egg_body();
+        #[cfg(not(feature="qa-creeper-egg-direct"))]
+        let confirmed_body=confirmed(m);
+        if !m.health.is_finite()||!confirmed_body{return None;}
         if m.health<=0.{continue;}
         if mobs.iter().filter(|other|other.id==m.id).count()!=1{return None;}
-        rows.push(Record{body:m.registro_corpo(),traits:m.native_creeper_traits()?,charged:m.creeper_charged,state:m.state,aggro:m.aggro_timer});
+        rows.push(Record{body:m.registro_corpo(),traits:m.native_creeper_traits()?,charged:m.creeper_charged,state:m.state,aggro:m.aggro_timer,
+            #[cfg(feature="qa-creeper-egg-direct")] egg:m.creeper_egg_body(),
+        });
     }
     rows.sort_unstable_by_key(|r|r.body.id);valid(dim,&rows).then_some(rows)
 }
@@ -32,7 +40,13 @@ pub(crate) fn restore(dim:Dimension,mobs:&mut Vec<Mob>,rows:&[Record])->bool{
     for r in rows{
         let mut m=Mob::de_registro_corpo(MobKind::Creeper,r.body);
         if !m.set_native_creeper_traits(r.traits){return false;}
-        m.creeper_charged=r.charged;m.state=r.state;m.aggro_timer=r.aggro;m.positive_ordinary_spawn();
+        m.creeper_charged=r.charged;m.state=r.state;m.aggro_timer=r.aggro;
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if r.egg{
+            if !m.mark_creeper_egg_body(){return false;}
+            bodies.push(m);continue;
+        }
+        m.positive_ordinary_spawn();
         if !confirmed(&m){return false;}
         bodies.push(m);
     }

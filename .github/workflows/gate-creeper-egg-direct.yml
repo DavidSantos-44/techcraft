@@ -1,0 +1,66 @@
+name: Selected direct Creeper egg and signed native carrier
+on:
+  push:
+    branches: [dot/qa-creeper-egg-direct]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-creeper-egg-direct'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Direct egg native draw, source body and exact cold marker
+        run: |
+          set -o pipefail
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/cge1.dvxl"
+          cargo test --locked --features "$FEATURES" --lib creeper_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/cge.log"
+          grep -q CREEPER_EGG_DIRECT_OK "$RUNNER_TEMP/cge.log"
+          grep -q CREEPER_EGG_PROFILE_OK "$RUNNER_TEMP/cge.log"
+      - name: Existing source Creeper natural archive and exact catalog/visual
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib creeper_native_profile_legacy_charge_single_carrier_exact_roundtrip -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_catalog_exact_source_subset_and_native_registry -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_local_art_two_tints_all_native_views_no_atlas_change -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_spawner_profile_actual_marker_state_and_nested_seg -- --nocapture --test-threads=1
+      - name: Actual signed App process and ordinary creative refusal
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/spawn-egg-stage"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/spawn-egg-stage" | tee "$RUNNER_TEMP/app.log"
+          grep -q 'CREEPER_EGG_APP_OK' "$RUNNER_TEMP/app.log"
+          grep -q 'SPAWN_EGG_APP_OK' "$RUNNER_TEMP/app.log"
+      - name: Exact feature-off reader refuses outer and stripped native origin
+        run: |
+          set -o pipefail
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/cge1.dvxl"
+          cargo test --locked --features "${FEATURES%,qa-creeper-egg-direct}" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/old.log"
+          grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/old.log"

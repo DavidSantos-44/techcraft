@@ -183,6 +183,47 @@ pub(crate) fn use_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:
     let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:m.is_juvenile(),consumed};mobs.push(m);Ok(receipt)
 }
 
+/// Selected direct Creeper egg endpoint. The actual block alignment and
+/// fluid-source route are shared with existing direct eggs. Source
+/// EntityType.create draws yaw before generic Mob.finalizeSpawn; audit
+/// 52042274763 lists only the permanent FOLLOW_RANGE triangle and handed
+/// draw in that finalizer, with no spawn-reason branch. Creeper inherits
+/// it. No natural placement, category cap, cage/dispenser or offspring.
+#[cfg(feature="qa-creeper-egg-direct")]
+pub(crate) fn use_creeper_egg(w:&World,mobs:&mut Vec<Mob>,inventory:&mut Inventory,mode:GameMode,site:Site,id:u64,
+    cap:usize,draw:&mut impl crate::creeper_finalize::FinalizeDraws)->Result<Receipt,Rejected>{
+    if w.seed!=crate::save::spawn_egg_profile::SEED||w.dimension!=crate::dimension::Dimension::Overworld{return Err(Rejected::Unknown)}
+    let selected=inventory.selected;let stack=inventory.held().ok_or(Rejected::NotEgg)?;
+    if stack.item!=spawn_egg::CREEPER{return Err(Rejected::NotEgg)}
+    if !plain(stack){return Err(Rejected::Named)}
+    #[cfg(feature="qa-item-components-live")] if !stack.components.is_empty(){return Err(Rejected::Named)}
+    if mobs.len()>=cap{return Err(Rejected::Capacity)}
+    if id==0||id&1==0||id>u64::MAX>>1||mobs.iter().any(|m|m.id==id)||w.farm_records().iter().any(|m|m.id==id){return Err(Rejected::Duplicate)}
+    let mut m=Mob::new(MobKind::Creeper,Vec3::ZERO,id);
+    match site{
+        Site::Block{clicked,face}=>{
+            if !face_valid(face)||!inside_world(w,clicked){return Err(Rejected::Unknown)}
+            let b=w.get_block(clicked);if b==block::AIR{return Err(Rejected::InvalidSite)}
+            if station(w,b){return Err(Rejected::UnsupportedStation)}
+            let target=if w.collision_boxes(clicked).is_empty(){clicked}else{clicked+face};
+            aligned(w,&mut m,target,target!=clicked&&face==IVec3::new(0,1,0))?;
+        },
+        Site::LiquidSource(at)=>{
+            if !inside_world(w,at){return Err(Rejected::Unknown)}
+            if !matches!(w.get_block(at),block::WATER|block::LAVA){return Err(Rejected::InvalidSite)}
+            m.pos=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+            if !resident_body(w,m.aabb()){return Err(Rejected::Unknown)}
+            if crate::physics::aabb_collides(w,m.aabb()){return Err(Rejected::Blocked)}
+        },
+        Site::Offspring{..}=>return Err(Rejected::NoParent),
+        #[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return Err(Rejected::InvalidSite),
+    }
+    if !crate::creeper_finalize::apply(&mut m,draw)||!m.mark_creeper_egg_body(){return Err(Rejected::Random)}
+    if inventory.held()!=Some(stack){return Err(Rejected::StackChanged)}
+    let consumed=!mode.is_creative();if consumed&&!inventory.consume_from(selected,1){return Err(Rejected::StackChanged)}
+    let receipt=Receipt{id:m.id,kind:m.kind,pos:m.pos,baby:false,consumed};mobs.push(m);Ok(receipt)
+}
+
 /// Native dispenser endpoint. Slot choice and one-item debit remain in the
 /// real scheduled redstone machine transaction; this endpoint only admits
 /// the body when the concrete source/facing/slot are still present.
@@ -200,6 +241,7 @@ pub(crate) fn dispenser_body(w:&World,mobs:&mut Vec<Mob>,p:IVec3,slot:usize,one:
 #[cfg(feature="qa-spawn-egg-spawner-native")]
 pub(crate) fn configured_spawner_attempt(w:&World,p:IVec3,mobs:&mut Vec<Mob>,egg:Egg,pos:[f64;3],sequence:&mut u64,cap:usize,draw:&mut impl NaturalDraws)->crate::egg_spawner_clock::Attempt{
     use crate::egg_spawner_clock::{Attempt,NEARBY,SPAWN_RANGE};
+    #[cfg(feature="qa-creeper-egg-direct")] if egg.item==spawn_egg::CREEPER{return Attempt::Skipped}
     #[cfg(feature="qa-spawn-egg-polar-bear")] if egg.item==spawn_egg::POLAR_BEAR{return Attempt::Skipped} // not yet a source-verified habitat/placement route
     #[cfg(feature="qa-spawn-egg-goat-native")] if egg.item==spawn_egg::GOAT{return Attempt::Skipped} // selected habitat route not verified
     if !pos.iter().all(|v|v.is_finite()&&v.abs()<30_000_000.)||mobs.len()>=cap{return Attempt::Skipped}
@@ -426,4 +468,36 @@ mod tests{
         for(n,color)in[(0,DyeColor::Black),(5,DyeColor::Gray),(10,DyeColor::LightGray),(15,DyeColor::Brown)]{assert_eq!(sheep_color(&mut Script::new(&[(100,n)],&[])),Ok(color));}
         println!("SPAWN_EGG_FARM_SOURCE_INIT_OK chicken_ticks=11999 sheep_source_draws=1 refusals_atomic=1");
     }
+}
+
+#[cfg(all(test,feature="qa-creeper-egg-direct"))]
+#[test]
+fn creeper_egg_direct_source_transaction(){
+    use crate::{creeper_finalize,creeper_native_archive,slime_spawn::SchedulerRandom,chunk::{Chunk,ChunkPos},item::ItemRegistry,slime_population::Persistence};
+    let reg=ItemRegistry::new();let cp=ChunkPos::new(0,0);let mut w=World::new(crate::save::spawn_egg_profile::SEED);w.insert_chunk(Chunk::new(cp));
+    let plate=IVec3::new(5,150,5);w.set_block_quiet(plate,block::STONE_SLAB_BOTTOM);
+    let water=IVec3::new(7,150,5);w.set_block_quiet(water,block::WATER);
+    let cage=IVec3::new(9,150,5);w.set_block_quiet(cage,block::BLAZE_SPAWNER);
+    let mut inv=Inventory::new();inv.slots[0]=Some(ItemStack::new(&reg,spawn_egg::CREEPER,3));
+    let mut mobs=Vec::new();let mut draw=SchedulerRandom::direct_reference_seed(991);let mut expected=SchedulerRandom::direct_reference_seed(991);
+    let (yaw,t)=creeper_finalize::sample(None,&mut expected).unwrap();
+    let r=use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Block{clicked:plate,face:IVec3::new(0,1,0)},81,256,&mut draw).unwrap();
+    assert!(r.consumed&&!r.baby);assert_eq!(r.pos,Vec3::new(5.5,150.5,5.5));assert_eq!(inv.held().unwrap().count,2);
+    assert_eq!(mobs[0].native_creeper_traits(),Some(t));assert_eq!(mobs[0].yaw,(std::f32::consts::PI-yaw.to_radians()).rem_euclid(std::f32::consts::TAU));
+    assert!(mobs[0].creeper_egg_body());assert!(!creeper_native_archive::confirmed(&mobs[0]));assert_eq!(mobs[0].native_census_persistence(),Persistence::Unknown);
+    assert_eq!(draw.bounded(997),expected.bounded(997));
+    let r=use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Creative,Site::LiquidSource(water),83,256,&mut draw).unwrap();
+    assert!(!r.consumed&&!r.baby);assert_eq!(r.pos,Vec3::new(7.5,150.,5.5));assert_eq!(inv.held().unwrap().count,2);
+    let old=inv.held();
+    for (site,id,want) in [(Site::Offspring{parent:81},85,Rejected::NoParent),(Site::Block{clicked:cage,face:IVec3::new(0,1,0)},87,Rejected::UnsupportedStation),
+        (Site::Block{clicked:plate,face:IVec3::new(0,1,0)},81,Rejected::Duplicate)]{
+        assert_eq!(use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,site,id,256,&mut draw),Err(want));
+        assert_eq!(inv.held(),old);assert_eq!(mobs.len(),2);
+    }
+    assert!(use_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::LiquidSource(water),89,0,256,&mut draw).is_err());
+    #[cfg(feature="qa-spawn-egg-dispenser")]
+    assert_eq!(use_creeper_egg(&w,&mut mobs,&mut inv,GameMode::Survival,Site::Dispenser{target:water,face:IVec3::new(0,1,0)},91,256,&mut draw),Err(Rejected::InvalidSite));
+    assert_eq!(inv.held(),old);assert_eq!(mobs.len(),2);assert!(crate::farm_save::snapshot(&mobs,0).is_empty());
+    assert_eq!(creeper_native_archive::snapshot(w.dimension,&mobs).unwrap().iter().filter(|r|r.egg).count(),2);
+    println!("CREEPER_EGG_DIRECT_OK slab_align=1 source_water=1 survival_debit=1 creative_no_debit=1 exact_native_draws=1 no_natural=1 no_farm=1 offspring_cage_dispenser_refused=3 duplicate_refused=1");
 }

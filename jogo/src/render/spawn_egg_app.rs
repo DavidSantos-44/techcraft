@@ -67,10 +67,13 @@ impl App{
     pub(super) fn spawn_egg_save_scope(&self)->bool{
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
         if owned{
+            #[cfg(feature="qa-creeper-egg-direct")] if self.inactive.iter().any(|d|d.mobs.iter().any(Mob::creeper_egg_body)){return false;}
             #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_valid()||self.world.egg_spawner_clocks.values().any(|c|self.native_clock.is_none_or(|n|c.last_tick!=n.simulated_ticks()))||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false}
             return self.spawn_egg_active()&&self.current_world.as_ref().is_some_and(|e|signed(&e.save_path))
         }
         #[cfg(feature="qa-spawn-egg-spawner-app")] if !self.world.egg_spawner_clocks.is_empty()||self.inactive.iter().any(|d|!d.world.egg_spawner_clocks.is_empty()){return false;}
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::creeper_egg_body){return false;}
         !self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::egg_spawned)
             &&!self.survival.inventory.slots.iter().flatten().any(|s|spawn_egg::by_item(s.item).is_some())
             &&!self.survival.offhand().is_some_and(|s|spawn_egg::by_item(s.item).is_some())
@@ -94,6 +97,13 @@ impl App{
         let id=0x0000_6800_0000_0001u64+(counter<<1);
         let at=match site{Site::Block{clicked,..}=>clicked,Site::LiquidSource(at)=>at,Site::Offspring{parent}=>match self.mobs.iter().find(|m|m.id==parent){Some(m)=>m.pos.block_pos(),None=>return},#[cfg(feature="qa-spawn-egg-dispenser")] Site::Dispenser{..}=>return};
         let mut draw=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,self.farm_clock,ChunkPos::from_world(at.x,at.z));
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if self.survival.inventory.held().is_some_and(|s|s.item==spawn_egg::CREEPER){
+            if spawn_egg_farm::use_creeper_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,256,&mut draw).is_ok(){
+                self.survival.use_counter=counter;
+            }
+            return;
+        }
         if let Ok(receipt)=spawn_egg_farm::use_egg(&self.world,&mut self.mobs,&mut self.survival.inventory,self.survival.mode,site,id,self.farm_clock,256,&mut draw){
             self.survival.use_counter=counter;if receipt.baby{self.farm_active=true;}
         }
@@ -201,6 +211,15 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-spawner-app")] assert_eq!(save::save_version_of(&raw),Some(crate::save::egg_spawner_profile::VERSION));
     #[cfg(not(feature="qa-spawn-egg-spawner-app"))] assert_eq!(save::save_version_of(&raw),Some(crate::save::spawn_egg_profile::VERSION));
     let foreign=root.join("foreign-egg-proof.dvxl");put(&foreign,&raw)?;assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-creeper-egg-direct")]
+    {
+        a=creeper_egg_app_proof(a,&open)?;
+        let raw=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;
+        assert_eq!(save::save_version_of(&raw),Some(crate::save::creeper_egg_profile::VERSION));
+        let foreign=root.join("foreign-creeper-egg-proof.dvxl");put(&foreign,&raw)?;
+        assert!(a.load_save_from(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,raw);
+        std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
+    }
     // Native blank world is valid and cannot see or pick any egg in creative.
     let control=create_world_entry(&root.join("mundos"),"Egg scope control",SEED+1,GameMode::Creative.name()).map_err(|e|e.to_string())?;
     let mut st=SurvivalState::new();st.mode=GameMode::Creative;let player=PlayerSave::new(p(8.5,220.,10.5),0.,0.,p(8.5,220.,10.5),st);
@@ -396,4 +415,68 @@ fn spawn_egg_goat_bear_actual_gpu(){
         let image=b.slice(..).get_mapped_range().to_vec();b.unmap();let pixels=image.chunks_exact(4).filter(|p|p[0]!=0||p[1]!=0||p[2]!=0).count();assert!(pixels>100);assert!(images.iter().all(|p|p!=&image));images.push(image);
     }
     println!("SPAWN_EGG_GOAT_BEAR_GPU_OK actual_app_mesh=1 four_goat_states=4 adult_cub_bear=2 original_fallback=1 no_Acer_claim=1");
+}
+
+#[cfg(feature="qa-creeper-egg-direct")]
+fn creeper_egg_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->Result<Box<App>,String>{
+    use crate::{creeper_native_archive,creeper_finalize,slime_spawn::SchedulerRandom,slime_population::Persistence};
+    if !a.survival.mode.is_creative(){a.toggle_mode();}
+    a.open_ui(2,2);let layout=creative_layout(a.aspect());
+    a.mouse_ndc=mid(crate::hud::CreativeTab::SpawnEggs.rect(layout.panel));a.creative_click(false);
+    let offers=a.creative_filtered();let i=offers.iter().position(|o|*o==CreativeOffer::Item(spawn_egg::CREEPER)).ok_or("ovo de creeper ausente da aba")?;
+    assert_eq!(i,2);
+    // Disposable input slot; create actual held stack via the real UI.
+    a.survival.inventory.slots[2]=None;
+    a.mouse_ndc=mid(layout.catalog[i]);a.creative_click(false);
+    assert_eq!(a.cursor_stack.unwrap().item,spawn_egg::CREEPER);assert_eq!(a.cursor_stack.unwrap().count,64);
+    a.mouse_ndc=mid(layout.inventory[2]);a.creative_click(false);a.close_ui();a.survival.inventory.set_selected(2);
+    assert_eq!(a.survival.inventory.held().unwrap().count,64);
+    a.toggle_mode();assert!(!a.survival.mode.is_creative());
+    let before=a.survival.use_counter;let count=a.mobs.len();
+    let id=0x0000_6800_0000_0001u64+((before+1)<<1);
+    let clicked=cell(4,219,28);
+    let mut rng=SchedulerRandom::for_chunk(a.base_seed^id,a.farm_clock,ChunkPos::from_world(clicked.x,clicked.z));
+    let (yaw,traits)=creeper_finalize::sample(None,&mut rng).ok_or("creeper source draw")?;
+    aim(&mut a,p(4.5,220.,30.5),p(4.5,219.99,28.5));
+    assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Block{clicked:c,..}) if c==clicked));
+    a.use_right(true);
+    assert_eq!(a.survival.use_counter,before+1);assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.mobs.len(),count+1);
+    let m=a.mobs.last().unwrap();
+    assert_eq!(m.id,id);assert_eq!(m.kind,MobKind::Creeper);assert_eq!(m.pos,p(4.5,220.,28.5));
+    assert_eq!(m.native_creeper_traits(),Some(traits));assert_eq!(m.yaw,(std::f32::consts::PI-yaw.to_radians()).rem_euclid(std::f32::consts::TAU));
+    assert_eq!(m.def().aggro_range,traits.follow_range()as f32);
+    assert!(m.creeper_egg_body()&&!m.egg_spawned()&&!m.farm_kept&&!creeper_native_archive::confirmed(m));
+    assert_eq!(m.native_census_persistence(),Persistence::Unknown);
+    // A same-type direct entity interaction never fabricates offspring.
+    aim(&mut a,p(4.5,220.,30.5),p(4.5,220.7,28.5));
+    assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Offspring{parent}) if parent==id));
+    a.use_right(true);assert_eq!(a.mobs.len(),count+1);assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+1);
+    #[cfg(feature="qa-spawn-egg-spawner-app")]
+    {
+        let anchor=cell(32,220,8);let k=World::egg_spawner_key(anchor);let original=a.world.egg_spawner_clocks[&k];
+        aim(&mut a,p(32.5,222.,8.5),p(32.5,220.99,8.5));
+        assert!(matches!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),Ok(Site::Block{clicked,..}) if clicked==anchor));
+        a.use_right(true);assert_eq!(a.world.egg_spawner_clocks[&k],original);
+        assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+1);
+    }
+    a.toggle_mode();assert!(a.survival.mode.is_creative());
+    aim(&mut a,p(7.5,220.,30.5),p(7.5,219.99,28.5));a.use_right(true);
+    assert_eq!(a.survival.inventory.held().unwrap().count,63);assert_eq!(a.survival.use_counter,before+2);assert_eq!(a.mobs.len(),count+2);
+    assert!(a.mobs.last().is_some_and(|m|m.creeper_egg_body()));
+    let before_tick=a.mobs.iter().find(|m|m.id==id).unwrap().age;
+    // Real existing Mob update, not a pose-only preview. The direct-egg
+    // slice does not claim the complete native fuse/AI special-scene path.
+    assert!(a.update_world_if_playing(0.05));
+    assert!(a.mobs.iter().find(|m|m.id==id).unwrap().age>before_tick);
+    let rows=creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap();
+    assert_eq!(rows.iter().filter(|r|r.egg).count(),2);
+    assert!(!crate::farm_save::snapshot(&a.mobs,a.farm_clock).iter().any(|r|r.kind==MobKind::Creeper));
+    let sequence=a.survival.use_counter;assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+    assert_eq!(creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap(),rows);
+    assert_eq!(a.mobs.iter().filter(|m|m.creeper_egg_body()).count(),2);
+    assert!(a.mobs.iter().filter(|m|m.creeper_egg_body()).all(|m|!creeper_native_archive::confirmed(m)&&m.native_census_persistence()==Persistence::Unknown));
+    assert!(!a.world.farm_records().iter().any(|r|r.kind==MobKind::Creeper));
+    assert_eq!(a.survival.use_counter,sequence);assert_eq!(a.survival.inventory.slots[2].unwrap().count,63);
+    println!("CREEPER_EGG_APP_OK real_ui=1 survival_ray_debit=1 creative_ray_no_debit=1 no_offspring=1 no_cage=1 live_tick=1 exact_NCR1_CGE1_cold=2 no_farm=1 no_natural=1");
+    Ok(a)
 }

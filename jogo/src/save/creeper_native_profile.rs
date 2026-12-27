@@ -24,17 +24,29 @@ fn allowed_inner(v:u32)->bool{
     #[cfg(feature="qa-pearl-end-transit-native")] if v==pearl_transit_profile::VERSION{return false;}
     true
 }
-fn encode(d:u8,r:&native::Record,out:&mut Vec<u8>){
-    out.extend([d,state_id(r.state),u8::from(r.charged),u8::from(r.traits.left_handed)]);
+pub(super) fn encode(d:u8,r:&native::Record,out:&mut Vec<u8>){
+    // Existing ordinary NCR1 bytes stay exact. High state bit is only
+    // the explicit direct-egg origin, and an old NCR1 reader refuses it.
+    let tag=state_id(r.state);
+    #[cfg(feature="qa-creeper-egg-direct")] let tag=tag|if r.egg{0x80}else{0};
+    out.extend([d,tag,u8::from(r.charged),u8::from(r.traits.left_handed)]);
     out.extend(r.aggro.to_le_bytes());out.extend(r.traits.follow_modifier.to_le_bytes());
     crate::cave_spider::encode(std::slice::from_ref(&r.body),out);
 }
 fn decode(r:&mut Reader<'_>)->Result<(u8,native::Record),SaveError>{
-    let d=r.u8()?;let state=state(r.u8()?)?;let charged=flag(r.u8()?)?;let left_handed=flag(r.u8()?)?;
+    let d=r.u8()?;let tag=r.u8()?;
+    #[cfg(feature="qa-creeper-egg-direct")]
+    let egg=tag&0x80!=0;
+    #[cfg(feature="qa-creeper-egg-direct")]
+    if egg&&!creeper_egg_profile::decoding_inner(){return Err(err());}
+    #[cfg(feature="qa-creeper-egg-direct")] let tag=tag&0x7f;
+    let state=state(tag)?;let charged=flag(r.u8()?)?;let left_handed=flag(r.u8()?)?;
     let aggro=r.f32()?;let follow_modifier=f64::from_le_bytes(r.take(8)?.try_into().unwrap());
     let mut body=crate::cave_spider::Reader{bytes:&r.data[r.at..],at:0};let v=body.records_for(20.)?;
     if v.len()!=1{return Err(err());}r.at+=body.at;
-    Ok((d,native::Record{body:v[0],traits:Traits{follow_modifier,left_handed},charged,state,aggro}))
+    Ok((d,native::Record{body:v[0],traits:Traits{follow_modifier,left_handed},charged,state,aggro,
+        #[cfg(feature="qa-creeper-egg-direct")] egg,
+    }))
 }
 pub(super) fn other_carrier(w:&World,id:u64)->bool{
     if w.farm_records().iter().any(|m|m.id==id)||w.squid_records().iter().any(|m|m.id==id)
@@ -54,6 +66,8 @@ pub(super) fn wrap(mut base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&
         let mobs=e.village.as_ref().map_or(&[][..],|v|v.mobs);
         let Some(v)=native::snapshot(w.dimension,mobs)else{return Vec::new();};
         if v.iter().any(|r|other_carrier(w,r.body.id)){return Vec::new();}
+        #[cfg(feature="qa-creeper-egg-direct")]
+        if v.iter().any(|r|r.egg)&&!creeper_egg_profile::decoding_inner(){return Vec::new();}
         rows.extend(v.into_iter().map(|r|(w.dimension.id(),r)));
     }
     if rows.is_empty(){return base;}

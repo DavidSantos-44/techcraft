@@ -376,6 +376,7 @@ mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
 #[cfg(feature="qa-creeper-archive-native")] mod creeper_native_profile;
+#[cfg(feature="qa-creeper-egg-direct")] pub(crate) mod creeper_egg_profile;
 #[cfg(feature="qa-creeper-ignite-archive")] mod creeper_ignite_profile;
 #[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 #[cfg(feature="qa-equine-cargo-profile")] mod equine_cargo_profile;
@@ -425,6 +426,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if version==embedded_arrow_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
+    #[cfg(feature="qa-creeper-egg-direct")] if version==creeper_egg_profile::VERSION{return true;}
     #[cfg(feature="qa-creeper-ignite-archive")] if version==creeper_ignite_profile::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
@@ -1260,6 +1262,8 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 }
 #[allow(unused_variables,unused_mut)]
 fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
+    #[cfg(feature="qa-creeper-egg-direct")]
+    let creeper_egg_guard=match creeper_egg_profile::begin_writer_inner(world,player,extras,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
     let station_guard=match egg_spawner_profile::begin_writer_inner(world,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="experimental-beacon-parity")]
@@ -1388,6 +1392,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-spawn-egg-profile")] let out=spawn_egg_profile::wrap(out,world,player,extras,others,packed);
     #[cfg(feature="qa-spawn-egg-spawner-profile")] drop(station_guard);
     #[cfg(feature="qa-spawn-egg-spawner-profile")] let out=egg_spawner_profile::wrap(out,world,others,packed);
+    #[cfg(feature="qa-creeper-egg-direct")] drop(creeper_egg_guard);
+    #[cfg(feature="qa-creeper-egg-direct")] let out=creeper_egg_profile::wrap(out,world,player,extras,others,packed);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3642,6 +3648,7 @@ impl<'a> Reader<'a> {
     }
     fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
         let item = ItemId(self.u16()?);
+        if item.0==5010&&!cfg!(feature="qa-creeper-egg-direct"){return Err(SaveError::CorruptChunk);}
         if item.0==3641&&!cfg!(feature="qa-vine-native"){return Err(SaveError::CorruptChunk);}
         if item.0==3690&&!cfg!(feature="qa-lily-pad"){return Err(SaveError::CorruptChunk);}
         if matches!(item.0,4100|4101){
@@ -3722,7 +3729,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"))||(item.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800|4100|4101|5010)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"))||(item.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3732,7 +3739,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items"))||(output.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800|4100|4101|5010)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items"))||(output.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -3866,10 +3873,20 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let egg_outer=save_version_of(data)==Some(spawn_egg_profile::VERSION);
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
     let egg_outer=egg_outer||save_version_of(data)==Some(egg_spawner_profile::VERSION);
+    #[cfg(feature="qa-creeper-egg-direct")]
+    let egg_outer=egg_outer||creeper_egg_profile::owns_inner(data,spawn_egg_profile::VERSION);
+    #[cfg(all(feature="qa-creeper-egg-direct",feature="qa-spawn-egg-spawner-profile"))]
+    let egg_outer=egg_outer||creeper_egg_profile::owns_inner(data,egg_spawner_profile::VERSION);
     #[cfg(feature="qa-spawn-egg-profile")]
     if !egg_outer&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
-    if save_version_of(data)!=Some(egg_spawner_profile::VERSION)&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    {
+        let cage_outer=save_version_of(data)==Some(egg_spawner_profile::VERSION);
+        #[cfg(feature="qa-creeper-egg-direct")] let cage_outer=cage_outer||creeper_egg_profile::owns_inner(data,egg_spawner_profile::VERSION);
+        if !cage_outer&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    }
+    #[cfg(feature="qa-creeper-egg-direct")]
+    if save_version_of(data)!=Some(creeper_egg_profile::VERSION)&&!creeper_egg_profile::decoding_inner()&&creeper_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")] let ocelot_outer=save_version_of(data)==Some(ocelot_profile::VERSION);
     #[cfg(feature="qa-ocelot-breed-profile")] let ocelot_outer=ocelot_outer||save_version_of(data)==Some(ocelot_breed_profile::VERSION);
     #[cfg(feature="qa-equine-cargo-profile")] {
@@ -3989,6 +4006,7 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     Ok(game)
 }
 fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-creeper-egg-direct")] if save_version_of(data)==Some(creeper_egg_profile::VERSION){return creeper_egg_profile::open(data);}
     #[cfg(feature="qa-spawn-egg-spawner-profile")] if save_version_of(data)==Some(egg_spawner_profile::VERSION){return egg_spawner_profile::open(data);}
     #[cfg(feature="qa-spawn-egg-profile")] if save_version_of(data)==Some(spawn_egg_profile::VERSION){return spawn_egg_profile::open(data);}
     #[cfg(feature="qa-goat-ram-memory-profile")] if save_version_of(data)==Some(goat_ram_memory_profile::VERSION){return goat_ram_memory_profile::open(data);}
@@ -6408,6 +6426,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] if save_version_of(bytes)==Some(embedded_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-creeper-egg-direct")] if save_version_of(bytes)==Some(creeper_egg_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(bytes)==Some(creeper_ignite_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-endermite-ordinary")] if save_version_of(bytes)==Some(endermite_ordinary_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-pearl-end-transit-native")] if save_version_of(bytes)==Some(pearl_transit_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9708,7 +9727,8 @@ fn skeleton_trap_player_gear_arrow_old_reader_refuses_positive(){
 #[cfg(feature="qa-spawn-egg-profile")]
 pub(crate) fn spawn_egg_header(path:&std::path::Path)->bool{
     let mut b=[0;8];if std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_err(){return false}
-    let v=save_version_of(&b);#[cfg(feature="qa-spawn-egg-spawner-profile")] if v==Some(egg_spawner_profile::VERSION){return true}
+    let v=save_version_of(&b);#[cfg(feature="qa-creeper-egg-direct")] if v==Some(creeper_egg_profile::VERSION){return true}
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if v==Some(egg_spawner_profile::VERSION){return true}
     v==Some(spawn_egg_profile::VERSION)
 }
 
@@ -9722,3 +9742,14 @@ fn skeleton_trap_embedded_arrow_old_reader_refuses_positive(){
 
 #[cfg(all(test,not(feature="qa-spawn-egg-spawner-profile")))]
 #[test]fn spawn_egg_spawner_profile_old_reader_refuses_marker(){let Some(path)=std::env::var_os("TECHCRAFT_SPS2_WITNESS")else{return};let raw=std::fs::read(path).unwrap();assert!(game_from_bytes(&raw).is_err());let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;let mut inner=raw[..f-n].to_vec();inner[4..8].copy_from_slice(&raw[f+4..f+8]);inner.extend(crc32(&inner).to_le_bytes());assert!(game_from_bytes(&inner).is_err());println!("SPAWN_EGG_SPAWNER_PROFILE_OLD_REFUSED");}
+
+#[cfg(all(test,not(feature="qa-creeper-egg-direct")))]
+#[test]fn creeper_egg_old_reader_refuses_positive_and_stripped(){
+    let Some(path)=std::env::var_os("TECHCRAFT_CGE1_WITNESS")else{return;};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save_version_of(&raw),Some(u32::from_le_bytes(*b"CGE1")));
+    assert!(game_from_bytes(&raw).is_err());
+    let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
+    let mut inner=raw[..f-n].to_vec();inner[4..8].copy_from_slice(&raw[f+4..f+8]);inner.extend(crc32(&inner).to_le_bytes());
+    assert!(game_from_bytes(&inner).is_err());
+    println!("CREEPER_EGG_OLD_READER_OK outer_refused=1 stripped_marker_refused=1");
+}
