@@ -1,0 +1,46 @@
+name: Ordinary native Creeper receiver preflight inventory
+on:
+  push:
+    branches: [dot/qa-creeper-ordinary-receiver-preflight]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-creeper-ordinary-receiver-preflight'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual ordinary App receiver census no terminal mutations
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib ordinary_creeper_actual_receiver_preflight_geometry_and_blockers -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/receiver.log"
+          grep -q CREEPER_ORDINARY_RECEIVERS_OK "$RUNNER_TEMP/receiver.log"
+      - name: Existing exact geometry and actual farm source dimensions
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib creeper_game_effect_actual_entity_admission_distinguishes_outside_and_unknown -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib creeper_game_effect_source_open_endpoint_floor_and_known_obstruction -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib creeper_game_damage_adult_farm_geometry_real_body_dimensions -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib creeper_scheduler_native_actual_high_y_weighted_shared_cap -- --nocapture --test-threads=1

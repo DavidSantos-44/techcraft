@@ -1,5 +1,8 @@
 //! Signed terminal effect adapter, not linked into normal game.
 //! The entire known plan and player exposure are computed before edits.
+#[cfg(feature="qa-creeper-ordinary-receiver-preflight")]
+#[path="creeper_ordinary_receivers.rs"]
+mod ordinary_receivers;
 use super::*;
 use crate::{creeper_game_loot::{Prepared,DropRule},vanilla_data::VanillaData,creeper_game_effect::{self as geometry,Power,Admission},creeper_game_block_effect as cells,creeper_game_block_commit::{self as commit,TerrainRule},creeper_game_damage as damage,damage_window::DamageWindow,slime_spawn::{NaturalDraws,SchedulerRandom}};
 #[derive(Debug)]
