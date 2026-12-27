@@ -10,10 +10,26 @@ pub(super) struct CaptureState {pub capture:bool,pub pixels:Vec<u8>}
 pub(super) struct Metrics{
     pub active:std::cell::Cell<bool>,pub fixed_time:std::cell::Cell<Option<f32>>,
     us:std::cell::Cell<f64>,calls:std::cell::Cell<usize>,vertices:std::cell::Cell<usize>,
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    trace_active:std::cell::Cell<bool>,
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    trace:std::cell::RefCell<Vec<crate::mob_model::PartTex>>,
 }
 impl Metrics{
     pub(super) fn record(&self,us:f64,vertices:usize){self.us.set(self.us.get()+us);self.calls.set(self.calls.get()+1);self.vertices.set(self.vertices.get()+vertices);}
     fn reset(&self,time:f32){self.active.set(true);self.fixed_time.set(Some(time));self.us.set(0.);self.calls.set(0);self.vertices.set(0);}
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    pub(super) fn trace_part(&self,tex:crate::mob_model::PartTex,faces:&[crate::mob_model::MobFace;6]){
+        if !self.trace_active.get(){return;}
+        use crate::mob_model::{qa_parttex_metadata,qa_parttex_meta_bits_equal,PartTexMeta};
+        let expected=qa_parttex_metadata(tex);
+        for (a,b) in expected.iter().zip(faces){assert!(qa_parttex_meta_bits_equal(a,&PartTexMeta{tile:b.tile,uvs:b.uvs,shade:b.shade}),"extracted raw metadata differs");}
+        self.trace.borrow_mut().push(tex);
+    }
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    fn start_trace(&self){self.trace.borrow_mut().clear();self.trace_active.set(true);}
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    fn end_trace(&self)->Vec<crate::mob_model::PartTex>{self.trace_active.set(false);std::mem::take(&mut *self.trace.borrow_mut())}
 }
 pub(super) fn enabled()->bool{
     let Some(root)=std::env::var_os("TECHCRAFT_MOB_FACE_PROBE_ROOT")else{return false;};
@@ -160,9 +176,17 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
     let (w,h,present)=app.gfx.as_ref().map(|g|(g.config.width,g.config.height,g.config.present_mode)).unwrap();
     crate::diag::info(&format!("MOB_FACE_BASELINE_SCENE actual_app=1 chunks={} size={}x{} shadow=1280 present={present:?}",ps.len(),w,h));
     let mut material=true;
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    let mut metadata_gate=true;
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    let mut all_traces=Vec::new();
     for (label,n) in [("empty",0usize),("sparse",1),("mixed",10),("overflow",40)]{
         stage(app,n);
+        #[cfg(feature="qa-parttex-metadata-baseline")]
+        app.mob_face_probe.start_trace();
         let f=scene(app,0.3);
+        #[cfg(feature="qa-parttex-metadata-baseline")]
+        let trace=app.mob_face_probe.end_trace();
         let old=draw(app,&f,true,true);
         let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
         let again=draw(app,&f,true,true);
@@ -186,6 +210,11 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
         let (e50,e95)=pct(&mut timings[0]);let(g50,g95)=pct(&mut timings[1]);let(s50,s95)=pct(&mut timings[2]);let(c50,c95)=pct(&mut timings[3]);let(f50,f95)=pct(&mut timings[4]);
         let fraction=100.*g50/e50.max(1.);
         if n==10{material&=g50>=250.&&fraction>=20.;}
+        #[cfg(feature="qa-parttex-metadata-baseline")]
+        {
+            metadata_gate&=parttex_replay(label,&trace,g50);
+            all_traces.push(trace);
+        }
         crate::diag::info(&format!("MOB_FACE_BASELINE scenario={label} ordinary_calls={generic_calls} ordinary_vertices={generic_vertices} source_vertices={source_vertices} entity_p50_us={e50:.3} entity_p95_us={e95:.3} generic_p50_us={g50:.3} generic_p95_us={g95:.3} generic_fraction={fraction:.3} scene_p50_us={s50:.3} scene_p95_us={s95:.3} scene_draw_p50_us={c50:.3} scene_draw_p95_us={c95:.3} complete_p50_us={f50:.3} complete_p95_us={f95:.3} exact_rgba=1"));
     }
     // Actual re-entry and changed animation state still use same draw
@@ -194,11 +223,125 @@ pub(super) fn run(app:&mut App)->Result<(),String>{
     stage(app,10);
     for (i,yaw) in [0.,std::f32::consts::PI,0.,0.3,0.].into_iter().enumerate(){
         app.player.yaw=yaw;for m in &mut app.mobs{m.walk_phase+=0.3;m.hurt_timer=(i%2) as f32*0.1;}
+        #[cfg(feature="qa-parttex-metadata-baseline")]
+        app.mob_face_probe.start_trace();
         let f=scene(app,0.3+i as f32*0.1);
+        #[cfg(feature="qa-parttex-metadata-baseline")]
+        all_traces.push(app.mob_face_probe.end_trace());
         let st=draw(app,&f,true,true);let img=std::mem::take(&mut app.gfx.as_mut().unwrap().mob_face_capture.pixels);
         assert_eq!(stat_key(st),stat_key(draw(app,&f,true,true)));assert_eq!(img,app.gfx.as_ref().unwrap().mob_face_capture.pixels);
         app.recycle_entity_frame(f.vertices);crate::diag::info(&format!("MOB_FACE_BASELINE_REENTRY frame={i} exact_rgba=1"));
     }
+    #[cfg(feature="qa-parttex-metadata-baseline")]
+    {parttex_churn(&all_traces);crate::diag::info(&format!("PARTTEX_METADATA_BASELINE_COMPLETE material_opportunity={metadata_gate} no_cache_in_renderer=1"));}
     crate::diag::info(&format!("MOB_FACE_BASELINE_COMPLETE material={material} target_geometry_unchanged=1"));
     Ok(())
 }
+
+#[cfg(feature="qa-parttex-metadata-baseline")]
+mod parttex_replay_impl{
+    use super::*;
+    use crate::mob_model::{PartTex,EntitySheet,PartTexMeta,qa_parttex_metadata,qa_parttex_meta_bits_equal};
+    const CAPACITY:usize=512;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
+    enum Key{Sheet(EntitySheet,[u32;2],[u32;3],bool),Flat(EntitySheet,[u32;4],bool)}
+    fn key(tex:PartTex)->Option<Key>{match tex{
+        PartTex::Sheet{sheet,uv,size,mirror} if uv.into_iter().chain(size).all(f32::is_finite)=>Some(Key::Sheet(sheet,uv.map(f32::to_bits),size.map(f32::to_bits),mirror)),
+        PartTex::Flat{sheet,rect,mirror} if rect.into_iter().all(f32::is_finite)=>Some(Key::Flat(sheet,rect.map(f32::to_bits),mirror)),
+        // Tile and CrossPlant are already trivial. Unknown/non-finite
+        // values never enter the bounded cache.
+        _=>None,
+    }}
+    fn bucket(key:Key)->usize{
+        let mut h=0xcbf29ce484222325u64;let mut mix=|v:u32|{h=(h^v as u64).wrapping_mul(0x100000001b3);};
+        match key{
+            Key::Sheet(s,u,d,m)=>{mix(1);mix(s as u32);for x in u.into_iter().chain(d){mix(x);}mix(m as u32);}
+            Key::Flat(s,r,m)=>{mix(2);mix(s as u32);for x in r{mix(x);}mix(m as u32);}
+        }
+        ((h^(h>>32)^(h>>17)) as usize)&(CAPACITY-1)
+    }
+    #[derive(Clone,Copy)]
+    struct Entry{key:Key,meta:[PartTexMeta;6]}
+    struct Cache{slot:Vec<Option<Entry>>,hits:usize,misses:usize,direct:usize,collisions:usize}
+    impl Cache{
+        fn new()->Self{Self{slot:vec![None;CAPACITY],hits:0,misses:0,direct:0,collisions:0}}
+        fn clear(&mut self){self.slot.fill(None);self.hits=0;self.misses=0;self.direct=0;self.collisions=0;}
+        // A direct-mapped table, exact full key comparison. Collision
+        // evicts only the metadata entry; it can never return wrong UV.
+        // Borrow metadata directly as eventual face construction would.
+        fn visit<R>(&mut self,tex:PartTex,consume:impl FnOnce(&[PartTexMeta;6])->R)->R{
+            let Some(k)=key(tex)else{self.direct+=1;return consume(&qa_parttex_metadata(tex));};
+            let idx=bucket(k);
+            let entry=&mut self.slot[idx];
+            if entry.as_ref().is_some_and(|e|e.key==k){self.hits+=1;}
+            else{self.misses+=1;self.collisions+=usize::from(entry.is_some());*entry=Some(Entry{key:k,meta:qa_parttex_metadata(tex)});}
+            consume(&entry.as_ref().unwrap().meta)
+        }
+    }
+    fn equal(a:&[PartTexMeta;6],b:&[PartTexMeta;6])->bool{a.iter().zip(b).all(|(a,b)|qa_parttex_meta_bits_equal(a,b))}
+    fn verify(cache:&mut Cache,trace:&[PartTex]){
+        for &tex in trace{let base=qa_parttex_metadata(tex);cache.visit(tex,|m|assert!(equal(&base,m),"exact-key cache metadata mismatch"));}
+        assert_eq!(cache.slot.len(),CAPACITY);
+    }
+    fn uncached(trace:&[PartTex])->f64{
+        let t=Instant::now();
+        for &tex in trace{let m=qa_parttex_metadata(std::hint::black_box(tex));std::hint::black_box(&m);}
+        t.elapsed().as_secs_f64()*1e6
+    }
+    fn cached(cache:&mut Cache,trace:&[PartTex])->f64{
+        let t=Instant::now();
+        for &tex in trace{cache.visit(std::hint::black_box(tex),|m|{std::hint::black_box(m);});}
+        t.elapsed().as_secs_f64()*1e6
+    }
+    pub(super) fn replay(label:&str,trace:&[PartTex],generic_p50:f64)->bool{
+        if trace.is_empty(){
+            crate::diag::info(&format!("PARTTEX_METADATA_BASELINE scenario={label} parts=0 distinct=0 lookup_us=0 allocations=0 gate=true"));
+            return true;
+        }
+        let distinct:std::collections::HashSet<_>=trace.iter().filter_map(|&t|key(t)).collect();
+        let mut cache=Cache::new();verify(&mut cache,trace);
+        let mut a=Vec::new();let mut b=Vec::new();let mut cold=Vec::new();let mut cold_alloc=Vec::new();
+        for sample in 0..80{
+            let (ta,tb)=if sample%2==0{(uncached(trace),cached(&mut cache,trace))}
+                else{let tb=cached(&mut cache,trace);(uncached(trace),tb)};
+            let t=Instant::now();let mut fresh=Cache::new();let allocation=t.elapsed().as_secs_f64()*1e6;
+            let tc=cached(&mut fresh,trace);
+            if sample>=10{a.push(ta);b.push(tb);cold.push(tc);cold_alloc.push(allocation);}
+        }
+        let (a50,a95)=pct(&mut a);let(b50,b95)=pct(&mut b);let(c50,c95)=pct(&mut cold);let(alloc50,alloc95)=pct(&mut cold_alloc);
+        let gain50=100.*(a50-b50)/a50.max(1e-6);let gain95=100.*(a95-b95)/a95.max(1e-6);
+        let fraction=100.*a50/generic_p50.max(1.);
+        let mut one=Cache::new();verify(&mut one,trace);let initial_misses=one.misses;let initial_hits=one.hits;
+        verify(&mut one,trace);let repeat_hits=one.hits-initial_hits;let repeat_misses=one.misses-initial_misses;
+        let no_regress=gain50>=-5.&&gain95>=-5.;
+        let warm_material=gain50>=15.&&gain95>=15.;
+        // Actual baseline generic CPU budget, not a synthetic FPS
+        // claim. Cold setup cost includes table allocation separately.
+        let cold_extra=(c95+alloc95-a95).max(0.);
+        let gate=match label{
+            "sparse"=>no_regress&&cold_extra<=5.,
+            "mixed"=>a50>=100.&&fraction>=15.&&warm_material&&cold_extra<=generic_p50*0.05,
+            "overflow"=>warm_material&&cold_extra<=generic_p50*0.05,
+            _=>true,
+        };
+        crate::diag::info(&format!("PARTTEX_METADATA_BASELINE scenario={label} parts={} distinct={} uncached_p50_us={a50:.3} uncached_p95_us={a95:.3} warm_p50_us={b50:.3} warm_p95_us={b95:.3} cold_p50_us={c50:.3} cold_p95_us={c95:.3} alloc_p50_us={alloc50:.3} alloc_p95_us={alloc95:.3} gain50={gain50:.3} gain95={gain95:.3} generic_fraction={fraction:.3} initial_misses={initial_misses} repeat_hits={repeat_hits} repeat_misses={repeat_misses} collisions={} direct={} capacity={CAPACITY} bytes={} gate={gate}",
+            trace.len(),distinct.len(),one.collisions,one.direct,CAPACITY*std::mem::size_of::<Option<Entry>>()));
+        gate
+    }
+    pub(super) fn churn(traces:&[Vec<PartTex>]){
+        let mut c=Cache::new();
+        for t in traces{verify(&mut c,t);}
+        // Adversarial finite UV keys > capacity, with exact collision
+        // compare and stable raw metadata. Re-enter actual pose traces
+        // after eviction; no dependence on world, atlas, or pose state.
+        let varied:Vec<_>=(0..2048).map(|n|PartTex::Sheet{sheet:EntitySheet::Chest,uv:[n as f32*0.015625,7.],size:[5.,9.,11.],mirror:n%2!=0}).collect();
+        verify(&mut c,&varied);assert!(c.collisions>0);
+        for t in traces.iter().rev(){verify(&mut c,t);}
+        let entries=c.slot.iter().filter(|x|x.is_some()).count();assert!(entries<=CAPACITY);
+        crate::diag::info(&format!("PARTTEX_METADATA_CHURN_EXACT trace_frames={} collision_replacements={} entries={entries} capacity={CAPACITY} no_runtime_cache=1",traces.len(),c.collisions));
+    }
+}
+#[cfg(feature="qa-parttex-metadata-baseline")]
+fn parttex_replay(label:&str,trace:&[crate::mob_model::PartTex],generic:f64)->bool{parttex_replay_impl::replay(label,trace,generic)}
+#[cfg(feature="qa-parttex-metadata-baseline")]
+fn parttex_churn(traces:&[Vec<crate::mob_model::PartTex>]){parttex_replay_impl::churn(traces)}

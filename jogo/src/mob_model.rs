@@ -3671,3 +3671,87 @@ pub(crate) fn rabbit_egg_face_tile(m:&crate::mobs::Mob,base:u16,start:Option<u32
         assert_eq!(rabbit_egg_face_tile(&rabbit,old,Some(1350)),1350+u32::from(i));assert_eq!(rabbit_egg_face_tile(&rabbit,old,None),u32::from(old));assert_eq!(rabbit_egg_face_tile(&rabbit,EntitySheet::Cow.layer(),Some(1350)),u32::from(EntitySheet::Cow.layer()));}
     println!("SPAWN_EGG_RABBIT_FACE_LAYER_OK selected6=1 legacy_unchanged=1 other_faces_unchanged=1");
 }
+
+#[cfg(feature="qa-parttex-metadata-baseline")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct PartTexMeta{pub tile:u16,pub uvs:[[f32;2];4],pub shade:f32}
+
+/// Probe-only exact extraction of immutable metadata. Actual part_faces
+/// still uses its original source; this is measured on replay, never
+/// used to generate game geometry.
+#[cfg(feature="qa-parttex-metadata-baseline")]
+pub(crate) fn qa_parttex_metadata(tex:PartTex)->[PartTexMeta;6]{
+    if let PartTex::CrossPlant{tile}=tex{
+        let uvs=[[0.,1.],[0.,0.],[1.,0.],[1.,1.]];
+        return std::array::from_fn(|i|PartTexMeta{tile,uvs,shade:if i<2{1.}else{0.86}});
+    }
+    std::array::from_fn(|face_idx|{
+        let base: [[f32; 2]; 4] = if face_idx == 1 {
+            [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+        } else {
+            [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
+        };
+        let (tile, uvs) = match tex {
+            PartTex::CrossPlant{..}=>unreachable!("plantas são despachadas antes"),
+            PartTex::Tile { side, front } => {
+                (if face_idx == 2 { front } else { side }, base)
+            }
+            PartTex::Flat { sheet, rect, mirror } => {
+                let (sw, sh) = sheet.size();
+                if face_idx > 1 {
+                    // Laterais da membrana: degeneradas (área zero),
+                    // só topo/fundo desenham.
+                    let uv = [rect[0] / sw, rect[1] / sh];
+                    (sheet.layer(), [uv; 4])
+                } else {
+                    let inset_u = 0.5 / 64.0 * sw / rect[2].max(1.0);
+                    let inset_v = 0.5 / 64.0 * sh / rect[3].max(1.0);
+                    let uvs = base.map(|[bu, bv]| {
+                        let bu = if mirror { 1.0 - bu } else { bu };
+                        let bu = bu.clamp(inset_u, 1.0 - inset_u);
+                        let bv = bv.clamp(inset_v, 1.0 - inset_v);
+                        [
+                            (rect[0] + bu * rect[2]) / sw,
+                            (rect[1] + bv * rect[3]) / sh,
+                        ]
+                    });
+                    (sheet.layer(), uvs)
+                }
+            }
+            PartTex::Sheet { sheet, uv, size, mirror } => {
+                let (x, y, rw, rh, flip) = if sheet==EntitySheet::Pufferfish&&size[2]==0. {
+                    // Só as duas faces verticais existem: amostrar a área
+                    // útil da primeira, sem deixar UV degenera cruzar a folha.
+                    if matches!(face_idx,2|3){(uv[0],uv[1],size[0],size[1],face_idx==3)}
+                    else{(uv[0],uv[1],0.,0.,false)}
+                }else if matches!(sheet,EntitySheet::TropicalA|EntitySheet::TropicalB)&&(size[0]==0.||size[2]==0.){
+                    let (u,v)=(uv[0],uv[1]);
+                    let (w,h,d)=(size[0],size[1],size[2]);
+                    if w==0.{
+                        if matches!(face_idx,4|5){(u,v+d,d,h,face_idx==5)}
+                        else{(u,v+d,0.,0.,false)}
+                    }else if face_idx==2{(u,v,w,h,false)}else if face_idx==3{(u+w,v,w,h,false)}
+                    else{(u,v,0.,0.,false)}
+                }else{box_uv_rect(uv,size,mirror,face_idx)};
+                let (sw, sh) = sheet.size();
+                // Margem de meio texel da camada: mip não vaza do
+                // retângulo vizinho da folha.
+                let inset_u = 0.5 / 64.0 * sw / rw.max(1.0);
+                let inset_v = 0.5 / 64.0 * sh / rh.max(1.0);
+                let uvs = base.map(|[bu, bv]| {
+                    let bu = if flip { 1.0 - bu } else { bu };
+                    let bu = bu.clamp(inset_u, 1.0 - inset_u);
+                    let bv = bv.clamp(inset_v, 1.0 - inset_v);
+                    [(x + bu * rw) / sw, (y + bv * rh) / sh]
+                });
+                (sheet.layer(), uvs)
+            }
+        };
+        PartTexMeta{tile,uvs,shade:[1.,0.50,0.80,0.80,0.68,0.62][face_idx]}
+    })
+}
+#[cfg(feature="qa-parttex-metadata-baseline")]
+pub(crate) fn qa_parttex_meta_bits_equal(a:&PartTexMeta,b:&PartTexMeta)->bool{
+    a.tile==b.tile&&a.shade.to_bits()==b.shade.to_bits()&&
+        a.uvs.map(|x|x.map(f32::to_bits))==b.uvs.map(|x|x.map(f32::to_bits))
+}
