@@ -817,3 +817,12 @@ for n,args,alias in methods[living]:
     f=members(rs,living)
     print("TRAP_RECENT_CREDIT_FACT",n,args,json.dumps({"ops":ops,"constants":f["constants"],"calls":[v for v in f["calls"] if any(s in v for s in ("Player","Wolf","Loot","Experience","DamageSource"))]},separators=(",",":")))
 print("TRAP_RECENT_CREDIT_SOURCE_OK no_media=1")
+
+# Item tooltip order fact from source tag (only selected gear enchant names).
+with zipfile.ZipFile(inner) as z:
+    tag=json.loads(z.read("data/minecraft/tags/enchantment/tooltip_order.json"))["values"]
+    selected={"protection","fire_protection","blast_protection","projectile_protection","respiration","aqua_affinity","unbreaking","power","punch","flame","infinity"}
+    keys=[v.split(":",1)[1] for v in tag if isinstance(v,str) and v.startswith("minecraft:") and v.split(":",1)[1] in selected]
+    assert set(keys)==selected,keys
+    print("TRAP_GEAR_TOOLTIP_ORDER_FACT",json.dumps(keys))
+print("TRAP_GEAR_TOOLTIP_SOURCE_OK no_media=1")
