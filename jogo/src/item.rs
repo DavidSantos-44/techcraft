@@ -40,6 +40,10 @@ impl ItemId {
 }
 
 // Itens de bloco (mesmo número do bloco).
+#[cfg(feature="qa-vine-native")]
+pub const ITEM_VINE:ItemId=ItemId(3641);
+#[cfg(feature="qa-lily-pad")]
+pub const ITEM_LILY_PAD:ItemId=ItemId(crate::block::LILY_PAD.0);
 pub const ITEM_GRASS: ItemId = ItemId(GRASS.0);
 pub const ITEM_DIRT: ItemId = ItemId(DIRT.0);
 pub const ITEM_STONE: ItemId = ItemId(STONE.0);
@@ -773,6 +777,10 @@ impl ItemRegistry {
         ] {
             add(ItemDef { places: Some(places), ..block_item(id, name, color, tile) });
         }
+        #[cfg(feature="qa-vine-native")]
+        add(ItemDef{places:None,..block_item(ITEM_VINE,"trepadeira",[0.32,0.64,0.22],tex::TILE_VINE)});
+        #[cfg(feature="qa-lily-pad")]
+        add(block_item(ITEM_LILY_PAD,"nenufar",[0.28,0.53,0.16],tex::TILE_LILY_PAD));
         add(block_item(ITEM_GRASS, "bloco de grama", [0.36, 0.72, 0.25], tex::TILE_GRASS_SIDE));
         add(block_item(ITEM_DIRT, "terra", [0.55, 0.38, 0.22], tex::TILE_DIRT));
         add(block_item(ITEM_STONE, "pedra", [0.52, 0.52, 0.55], tex::TILE_STONE));
@@ -2131,6 +2139,10 @@ impl ItemRegistry {
         if crate::recovery_qa::active(){defs.extend(crate::recovery_qa::item_defs());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if let Some(def)=crate::chiseled_bookshelf_runtime::item_def(){defs.push(def);}
+        #[cfg(feature="qa-stonecutter-native")]
+        {assert!(defs.iter().all(|d|d.id!=crate::stonecutter_native::ITEM));defs.push(crate::stonecutter_native::item_def());}
+        #[cfg(feature="qa-recovery-native-items")]
+        if crate::recovery_native::enabled(){for d in crate::recovery_native::item_defs(){assert!(defs.iter().all(|old|old.id!=d.id));defs.push(d);}}
         Self { defs }
     }
 
@@ -2148,6 +2160,10 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        #[cfg(feature="qa-stonecutter-native")]
+        if crate::stonecutter_native::state(block).is_some(){return Some(crate::stonecutter_native::ITEM);}
+        #[cfg(feature="qa-vine-native")]
+        if crate::vine_native::Vine::from_block(block).is_some(){return Some(ITEM_VINE);}
         if block == crate::estruturas_menores::DARK_OAK_PLANKS { return Some(ITEM_DARK_OAK_PLANKS); }
         if crate::vela_corda::is_candle(block) { return Some(ITEM_CANDLE); }
         if crate::vela_corda::is_cake_candle(block) { return Some(ITEM_CAKE); }

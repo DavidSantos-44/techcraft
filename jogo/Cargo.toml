@@ -15,6 +15,26 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [[example]]
+name = "qa_general55_recovery_stage"
+path = "examples/qa_general55_recovery_stage.rs"
+required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-recovery-native-items"]
+
+[[example]]
+name = "qa_general54_native_stations_stage"
+path = "examples/qa_general54_native_stations_stage.rs"
+required-features = ["main-consolidada", "qa-native-clock-new-world", "qa-grindstone-native", "qa-stonecutter-native"]
+
+[[example]]
+name = "qa_general53_native_hut_clock_stage"
+path = "examples/qa_general53_native_hut_clock_stage.rs"
+required-features = ["main-consolidada", "qa-hut-cat-native", "qa-vine-worldgen", "qa-native-world-clock"]
+
+[[example]]
+name = "qa_general52_native_automation_stage"
+path = "examples/qa_general52_native_automation_stage.rs"
+required-features = ["main-consolidada", "qa-common-hopper-brewing", "qa-common-hopper-dispenser", "qa-swamp-native"]
+
+[[example]]
 name = "qa_pearl_runtime_stage"
 path = "examples/qa_pearl_runtime_stage.rs"
 required-features = ["qa-pearl-runtime"]
@@ -77,7 +97,10 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-g50-reference", "qa-common-hopper-drops"]
+main-consolidada = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]
+# Exact prior accepted profiles are kept for strict old-reader and atlas gates.
+main-consolidada-g55-recovery-off-reference = ["main-consolidada-g51-reference", "qa-common-hopper-brewing", "qa-common-hopper-dispenser", "qa-hut-cat-native", "qa-vine-worldgen", "qa-native-clock-new-world", "qa-grindstone-native", "qa-stonecutter-native", "qa-recovery-death-native"]
+main-consolidada-g51-reference = ["main-consolidada-g50-reference", "qa-common-hopper-drops"]
 # Current approved desktop feature cohort without the G51 native hoppers.
 main-consolidada-g50-reference = [
     "visual-golem-astra",
@@ -141,7 +164,7 @@ visual-magma-astra = ["render"]
 visual-silverfish-astra = ["render","qa-masmorra"]
 visual-piglin-astra = ["render"]
 qa-composter-core = []
-# Native ordinary-world carrier, enrolled in the approved G51 desktop profile.
+# Internal native ordinary-world carrier; not enrolled in the desktop profile.
 qa-composter-common-native = ["qa-composter-core"]
 qa-composter-common-shape = ["qa-composter-common-native"]
 qa-composter-common-mesh = ["qa-composter-common-shape", "qa-composter-local-catalog"]
@@ -155,6 +178,18 @@ qa-common-hopper-oriented-block = ["qa-common-hopper-facing"]
 qa-common-hopper-oriented-app = ["qa-common-hopper-oriented-block"]
 qa-common-hopper-chest = ["qa-common-hopper-oriented-app"]
 qa-common-hopper-drops = ["qa-common-hopper-chest"]
+qa-common-hopper-dispenser = ["qa-common-hopper-drops"]
+qa-lily-pad = []
+qa-swamp-native = ["qa-lily-pad"]
+qa-swamp-hut-native = ["qa-swamp-native"]
+qa-hut-cat-native = ["qa-swamp-hut-native"]
+
+qa-vine-kernel = []
+qa-vine-native = ["qa-vine-kernel", "qa-swamp-native"]
+qa-vine-worldgen = ["qa-vine-native"]
+qa-native-world-clock = []
+qa-native-clock-new-world = ["qa-native-world-clock", "qa-end-normal-world"]
+qa-common-hopper-brewing = ["qa-common-hopper-drops"]
 qa-composter-local-catalog = ["qa-composter-core"]
 qa-composter-rack = ["qa-composter-core"]
 qa-composter-app = ["qa-composter-rack","render"]
@@ -175,6 +210,8 @@ qa-connectivity-map-retention = []
 qa-g38-perf-companion = ["qa-connectivity-map-retention","qa-mesh-ordered-bitset"]
 # Recovery target and native player carrier exist in disposable tests only.
 qa-recovery-compass-death = ["render"]
+qa-recovery-death-native = ["qa-recovery-compass-death","qa-end-normal-world"]
+qa-recovery-native-items = ["qa-recovery-death-native","qa-stonecutter-native","qa-cidade-ancestral"]
 qa-recovery-compass-runtime = ["qa-recovery-compass-death","render"]
 qa-mesh-ordered-bitset = []
 qa-loom-core = []
@@ -192,6 +229,7 @@ qa-endermite-native = ["render","qa-masmorra"]
 qa-grindstone-core = []
 qa-grindstone-app = ["qa-grindstone-core","render"]
 qa-grindstone-runtime = ["qa-grindstone-app"]
+qa-grindstone-native = ["qa-grindstone-runtime","qa-end-normal-world"]
 
 # Dedicated authenticated QA scene; no common world activation.
 qa-golem-repair = []
@@ -298,6 +336,7 @@ qa-regional-clock-prototype = []
 qa-stonecutter-core = []
 qa-stonecutter-station = ["qa-stonecutter-core"]
 qa-stonecutter-runtime = ["qa-stonecutter-station"]
+qa-stonecutter-native = ["qa-stonecutter-runtime","qa-common-hopper-oriented-block","qa-masmorra","qa-tridente","qa-end-normal-world"]
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

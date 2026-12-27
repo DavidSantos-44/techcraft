@@ -1,0 +1,7 @@
+# Trepadeiras na geração natural: candidata independente
+
+A presença de trepadeiras nas árvores do pântano e da selva é descrita por [Mojang: Taking Inventory: Vines](https://www.minecraft.net/en-us/article/taking-inventory--vines). O novo passe `qa-vine-worldgen` usa a vegetação já criada pelo TechCraft, não scripts ou recursos extraídos. É independente da colocação do jogador e permanece fora de `main-consolidada`.
+
+Após estruturas, árvores, flores, água e vitórias-régias, seleciona de forma determinística faces de carvalhos reais em pântano e árvores reais da selva. Só adiciona em ar, acima do solo, fora de regiões protegidas. A copa ou tronco fornece o primeiro apoio e os segmentos inferiores conservam o mesmo bit lateral. Cadeias têm até 3 blocos no pântano e 5 na selva, densidades próprias (não é o RNG Java exato). O passe usa âncoras dentro do próprio chunk, inclusive colunas na borda; não inventa folhas de um chunk ainda não gerado. Toda a árvore anterior permanece intacta. Random ticks de crescimento posterior não fazem parte deste candidato.
+
+Censo local natural em 18 chunks de duas seeds: 26 trepadeiras em pântano, 592 em selva, 145 segmentos herdados. A ordem inversa produziu blocos idênticos. No cenário sintético há 259 segmentos, 25 pendentes, sem alterar água, pedras, flores ou coluna reservada. A comparação integral de 2.359.328 bytes, mascarando **somente** os 618 novos voxels de trepadeira para ar, resultou no SHA-256 idêntico `0c049ac994fd0aede3dd0f6bdd037775a815505fea993d748cbc33acd582d6f7`. Sem aprovação visual até David testar.

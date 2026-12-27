@@ -91,6 +91,8 @@ impl App {
             Vec3::new(axis(KeyCode::KeyD, KeyCode::KeyA), 0.0, axis(KeyCode::KeyW, KeyCode::KeyS))
         } else { Vec3::ZERO };
         self.boats.tick(&self.world, self.player.pos, wish, dt);
+        #[cfg(feature="qa-lily-pad")]
+        for p in self.boats.take_lily_contacts(){self.break_native_lily_pad(p);}
         self.apply_boat_seat()
     }
 

@@ -182,6 +182,8 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature="qa-recovery-death-native")] pub use shell_ui::recovery_native_death_process_proof;
+#[cfg(feature="qa-recovery-native-items")]pub use shell_ui::{recovery_native_items_process_proof,recovery_native_city_loot_process_proof};
 #[cfg(feature="qa-recovery-compass-runtime")]
 pub use shell_ui::{recovery_room_prepare,recovery_process_proof,recovery_echo_room_prepare,recovery_echo_process_proof};
 #[cfg(feature="qa-omen-app")] mod omen_app_qa;
@@ -197,6 +199,7 @@ mod dispenser_ui;
 mod stonecutter_qa_ui;
 #[cfg(feature="qa-stonecutter-runtime")]
 pub use stonecutter_qa_ui::stonecutter_process_proof;
+#[cfg(feature="qa-stonecutter-native")]pub use stonecutter_qa_ui::native_stonecutter_process_proof;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2915,6 +2918,7 @@ struct App {
     fall_peak_y: f32,
     was_on_ground: bool,
     day: DayCycle,
+    #[cfg(feature="qa-native-world-clock")] native_clock:Option<crate::native_world_clock::Clock>,
     keys: HashSet<KeyCode>,
     grabbed: bool,
     hotbar_scroll_remainder: f64,
@@ -3145,6 +3149,8 @@ impl App {
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
+                #[cfg(feature="qa-stonecutter-native")]
+                if crate::launch_root::ordinary_end_root().is_some(){let recipe=crate::stonecutter_native::craft_recipe();recipes.retain(|r|r.output!=recipe.output);recipes.push(recipe);}
                 #[cfg(feature="qa-chiseled-bookshelf-runtime")]
                 if let Some(recipe)=crate::chiseled_bookshelf_runtime::craft_recipe(){recipes.retain(|r|r.output!=recipe.output);recipes.push(recipe);}
                 #[cfg(feature="qa-recovery-compass-runtime")]
@@ -3152,6 +3158,8 @@ impl App {
                     recipes.retain(|r|r.output!=crate::recovery_qa::COMPASS);
                     recipes.push(crate::recovery_qa::recipe());
                 }
+                #[cfg(feature="qa-recovery-native-items")]
+                if crate::launch_root::ordinary_end_root().is_some(){let r=crate::recovery_native::recipe();recipes.retain(|x|x.output!=r.output);recipes.push(r);}
                 recipes
             },
             breaking: Breaking::default(),
@@ -3336,6 +3344,7 @@ impl App {
             fall_peak_y: spawn_y,
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
+            #[cfg(feature="qa-native-world-clock")] native_clock:None,
             keys: HashSet::new(),
             grabbed: false,
             hotbar_scroll_remainder: 0.0,
@@ -4961,6 +4970,8 @@ impl App {
     }
 
     fn check_block_support_on_arrival(&mut self,at:ChunkPos){
+        #[cfg(feature="qa-vine-native")]
+        for p in crate::vine_native::recheck_on_arrival(&mut self.world,at){self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);}
         self.check_chorus_support_on_arrival(at);
         let lost=crate::cocoa::lost_on_arrival(&mut self.world,at);
         self.finish_cocoa_lost(lost);
@@ -5061,7 +5072,58 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-lily-pad")]
+    fn pop_lily_pad_at_support(&mut self,below:IVec3){
+        let at=below+IVec3::new(0,1,0);
+        if self.world.get_block(at)!=crate::block::LILY_PAD||!self.world.is_resident(below)||crate::lily_pad::supported(&self.world,at){return;}
+        self.break_native_lily_pad(at);
+    }
+    #[cfg(feature="qa-lily-pad")]
+    fn break_native_lily_pad(&mut self,at:IVec3){
+        if self.world.get_block(at)!=crate::block::LILY_PAD{return;}
+        self.world.set_block(at,crate::block::AIR);self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+        self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_LILY_PAD,1),at));
+    }
+    #[cfg(feature="qa-lily-pad")]
+    fn use_lily_pad(&mut self,eye:Vec3,dir:Vec3){
+        let max=if self.survival.mode.is_creative(){5.}else{4.5};
+        let target=crate::raycast::raycast_fluid_source(&self.world,eye,dir,max).filter(|h|h.id==crate::block::WATER).map(|h|h.block)
+            .or_else(||raycast(&self.world,eye,dir,max).filter(|h|h.id==crate::block::ICE&&h.normal.y==1).map(|h|h.block));
+        let Some(support)=target else{return;};let at=support+IVec3::new(0,1,0);
+        let base=Vec3::new(at.x as f32,at.y as f32,at.z as f32);
+        let [x0,y0,z0]=crate::lily_pad::MIN;let [x1,y1,z1]=crate::lily_pad::MAX;
+        if self.player.aabb().intersects(Aabb{min:base+Vec3::new(x0,y0,z0),max:base+Vec3::new(x1,y1,z1)}){return;}
+        if !crate::lily_pad::place(&mut self.world,at){return;}
+        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+        self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);self.viewmodel.trigger_swing();
+        self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::LILY_PAD)),at);
+    }
+    #[cfg(feature="qa-vine-native")]
+    fn use_native_vine(&mut self,eye:Vec3,dir:Vec3){
+        use crate::vine_native::{Side,Vine};
+        let max=if self.survival.mode.is_creative(){5.}else{4.5};
+        let Some(hit)=raycast(&self.world,eye,dir,max)else{return;};
+        let at=if Vine::from_block(hit.id).is_some(){hit.block}else{hit.block+hit.normal};
+        if !self.world.is_resident(at){return;}
+        let mut sides=Side::ALL;
+        if Vine::from_block(hit.id).is_none(){
+            let Some(side)=sides.into_iter().find(|s|s.offset()==IVec3::new(-hit.normal.x,-hit.normal.y,-hit.normal.z))else{return;};
+            sides=[side;5];
+        }else{sides.sort_by(|a,b|{
+            let score=|s:Side|{let p=s.offset();dir.x*p.x as f32+dir.y*p.y as f32+dir.z*p.z as f32};
+            score(*b).total_cmp(&score(*a))
+        });}
+        for side in sides{
+            if !crate::vine_native::try_attach(&mut self.world,at,side){continue;}
+            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+            self.queue_affected(at);self.fluids.notify(at);self.redstone.notify(at);self.viewmodel.trigger_swing();return;
+        }
+    }
     fn pop_unsupported(&mut self, below: IVec3) {
+        #[cfg(feature="qa-vine-native")]
+        for at in crate::vine_native::prune_support(&mut self.world,below){self.queue_affected(at);self.fluids.notify(at);self.redstone.notify(at);}
+        #[cfg(feature="qa-lily-pad")]
+        self.pop_lily_pad_at_support(below);
         // Bambu sem apoio quebra em cadeia (dropa cada segmento).
         for at in crate::panda::quebrar_bambu_sem_apoio(&mut self.world, below) {
             self.queue_affected(at);
@@ -5690,6 +5752,11 @@ impl App {
                 ||!crate::stonecutter_station_qa::allowed(hit.block)
                 ||(self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT){self.breaking.reset();return;}
         }
+        #[cfg(feature="qa-stonecutter-native")]
+        if crate::stonecutter_native::state(hit.id).is_some(){
+            if self.survival.mode==GameMode::Survival&&crate::survival::can_harvest(&def,held,&self.items)&&self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT{self.breaking.reset();return;}
+            if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner==Some((hit.block,self.world.dimension))){self.close_ui();}
+        }
         if !self.breaking.advance_haste(
             hit.block,
             hit.id,
@@ -6037,6 +6104,8 @@ impl App {
             self.queue_affected(pos);
             self.fluids.notify(pos);
             self.redstone.notify(pos);
+            #[cfg(feature="qa-lily-pad")]
+            self.pop_lily_pad_at_support(pos);
         }
         if let Some(stack) = result.overflow {
             self.drop_stack(stack, 0.0);
@@ -6543,6 +6612,10 @@ impl App {
             let _=self.use_stonecutter_station_qa(hit,initial_click);
             return;
         }
+        #[cfg(feature="qa-vine-native")]
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_VINE){if initial_click{self.use_native_vine(eye,dir);}return;}
+        #[cfg(feature="qa-lily-pad")]
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_LILY_PAD){if initial_click{self.use_lily_pad(eye,dir);}return;}
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
         #[cfg(feature="qa-aldeia")] if self.usar_aldeia(eye,dir,initial_click){return;}
@@ -6574,6 +6647,8 @@ impl App {
         if self.use_common_composter(hit){return;}
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         if self.use_stonecutter_station_qa(hit,initial_click){return;}
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.use_native_stonecutter(hit,initial_click){return;}
         // Sino da vila (cerco): botao direito destaca invasores.
         if initial_click && !sneak_pressed(self.mod_keys()) {
             if let Some(h) = hit.filter(|h| h.id == crate::cerco::BLOCO_SINO) {
@@ -7729,7 +7804,9 @@ impl App {
                     let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
                         boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
                     });
-                    #[cfg(feature="qa-common-hopper-runtime")]
+                    #[cfg(feature="qa-common-hopper-brewing")]
+                    let cycled=self.redstone.cycle_comparator_with_common_brewing(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active,&self.brewing);
+                    #[cfg(all(feature="qa-common-hopper-runtime",not(feature="qa-common-hopper-brewing")))]
                     let cycled=self.redstone.cycle_comparator_with_common_hoppers(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped,&self.tech.kinetic,&active);
                     #[cfg(not(feature="qa-common-hopper-runtime"))]
                     let cycled=if scoped.is_some() {
@@ -8547,6 +8624,36 @@ impl App {
         }
     }
 
+    #[cfg(feature="qa-native-clock-new-world")]
+    fn maybe_begin_native_clock_new_world(&mut self)->bool{
+        let Some(path)=self.current_world.as_ref().map(|w|w.save_path.as_path())else{return false;};
+        if !java_end_runtime::ordinary_path(path)
+            ||!matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            ||!path.parent().and_then(|p|std::fs::read_dir(p).ok()).is_some_and(|mut entries|entries.all(|e|e.is_ok_and(|e|e.file_name()=="meta.cfg")))
+            ||self.native_clock.is_some()||self.world.native_clock.is_some()||self.world.dimension!=Dimension::Overworld{return false;}
+        let clock=crate::native_world_clock::Clock::fresh();
+        self.native_clock=Some(clock);clock.project(&mut self.day);
+        self.eco_hora_anterior=self.day.time_of_day;
+        crate::diag::info("Relogio nativo de mundo novo: 24000 ticks por dia");
+        true
+    }
+    #[cfg(feature="qa-native-world-clock")]
+    fn advance_native_world_clock(&mut self,dt:f32){
+        if self.screen!=ShellScreen::Playing||self.loading.is_some()||self.survival.is_dead()||!dt.is_finite()||dt<0.{return;}
+        if let Some(clock)=self.native_clock.as_mut(){
+            clock.set_daylight(!self.day.paused);
+            if clock.advance_completed_frame(dt.min(0.1)).is_ok(){clock.project(&mut self.day);}
+        }
+    }
+    #[cfg(feature="qa-native-world-clock")]
+    fn archive_native_world_clock(&mut self)->bool{
+        let Some(clock)=self.native_clock.as_mut()else{return true;};
+        clock.set_daylight(!self.day.paused);clock.project(&mut self.day);
+        if self.world.dimension==Dimension::Overworld{self.world.native_clock=Some(*clock);true}
+        else if let Some(overworld)=self.inactive.iter_mut().find(|d|d.dimension==Dimension::Overworld){
+            overworld.world.native_clock=Some(*clock);true
+        }else{false}
+    }
     /// Cópia persistível do relógio solar para a IA opt-in de comércio.
     fn sync_villager_restock_day(&mut self){
         if self.world.restock_clock.is_some()&&self.world.dimension==Dimension::Overworld{
@@ -8596,6 +8703,8 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                #[cfg(feature="qa-native-world-clock")]
+                if let Some(clock)=self.native_clock.as_mut(){let _=clock.accepted_sleep();clock.project(&mut self.day);}
                 #[cfg(feature="qa-regional-clock-prototype")]
                 if self.regional_clock_frame_ready(){if let Some(clock)=self.regional_clock_session.as_mut(){clock.accepted_sleep();}}
                 self.sync_villager_restock_day();
@@ -9652,7 +9761,11 @@ impl App {
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
-        if self.stonecutter_qa_open(){return;} // no Q output semantics claimed in this QA
+        if self.stonecutter_qa_open(){
+            #[cfg(feature="qa-stonecutter-native")]
+            self.native_stonecutter_drop();
+            return;
+        }
         if !self.ui_open {
             let all = drop_stack_pressed(self.mod_keys());
             self.drop_selected(all);
@@ -10746,6 +10859,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner.is_some()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
         if self.grindstone_qa_open(){self.close_ui();}
         #[cfg(feature="qa-stonecutter-runtime")]
@@ -10920,7 +11035,7 @@ impl App {
         if let Some(trial)=self.husk_fresh_trial.as_mut(){trial.invalidate();}
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
-        if self.enchant_open.is_some() || self.ender_chest_open.is_some() || self.grindstone_qa_open() {
+        if self.enchant_open.is_some() || self.ender_chest_open.is_some() || self.grindstone_qa_open() || self.stonecutter_qa_open() {
             self.close_ui();
         }
         self.furnace_clock.reset();
@@ -11590,6 +11705,8 @@ impl App {
         let biome = crate::biome::biome_at(seed, x, z);
         let bioma = match biome {
             Biome::Plains => BiomaClima::Plains,
+            #[cfg(feature="qa-swamp-native")]
+            Biome::Swamp=>BiomaClima::Forest,
             Biome::Forest | Biome::DarkForest | Biome::PaleGarden => BiomaClima::Forest,
             Biome::Desert => BiomaClima::Desert,
             Biome::SnowyTaiga => BiomaClima::SnowyTaiga,
@@ -11853,6 +11970,10 @@ impl App {
             self.beacons.retain(|p,_|!self.world.is_resident(*p)||self.world.get_block(*p)==crate::block::BEACON);
             for d in &mut self.inactive {d.beacons.retain(|p,_|!d.world.is_resident(*p)||d.world.get_block(*p)==crate::block::BEACON);}
         }
+        #[cfg(feature="qa-native-world-clock")]
+        if !self.archive_native_world_clock(){
+            self.show_error("NÃO DEU PARA SALVAR","Relógio do mundo principal ausente. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
+        }
         self.sync_villager_restock_day();
         if let Some(state)=self.world.villager_farm.as_mut(){state.cleanup(&self.mobs);}
         if let Some(state)=self.world.villager_breed.as_mut(){state.cleanup(&self.mobs);}
@@ -11985,6 +12106,12 @@ impl App {
         self.world.cerco.snapshot(&self.mobs);
         for dim in &mut self.inactive {
             dim.world.cerco.snapshot(&dim.mobs);
+        }
+        #[cfg(feature="qa-hut-cat-native")]
+        if !self.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_hut_cat_records(&crate::hut_cat_native::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar gatos residentes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
         }
         if !self.world.set_witch_records(&crate::witch::snapshot(&self.mobs))
             || self.inactive.iter_mut().any(|d|!d.world.set_witch_records(&crate::witch::snapshot(&d.mobs))){
@@ -12762,6 +12889,8 @@ impl App {
                         state.world.masmorra.restaurar(&mut state.mobs);
                         let ok=crate::cave_spider::restore(&mut state.mobs,&state.world.take_cave_spider_records());debug_assert!(ok);
                         let ok=crate::tipped_arrow::restore_strays(&mut state.mobs,&state.world.take_stray_records());debug_assert!(ok);
+                        #[cfg(feature="qa-hut-cat-native")]
+                        if !crate::hut_cat_native::restore(&mut state.mobs,&state.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
                         Self::restore_leashes(&mut state.mobs,&mut state.world);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
@@ -12774,9 +12903,9 @@ impl App {
                             state.redstone.revalidate_detector_chunk(&state.world, chunk.pos);
                         }
                         state.redstone.revalidate_loaded_powered_rails(&state.world);
-                        state
+                        Ok::<_,String>(state)
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>,String>>()?;
                 for dimension in Dimension::ALL {
                     if dimension != loaded.dimension
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
@@ -12863,6 +12992,8 @@ impl App {
                 self.argento.get_mut().reset();
                 let ok=crate::cave_spider::restore(&mut self.mobs,&self.world.take_cave_spider_records());debug_assert!(ok);
                 let ok=crate::tipped_arrow::restore_strays(&mut self.mobs,&self.world.take_stray_records());debug_assert!(ok);
+                #[cfg(feature="qa-hut-cat-native")]
+                if !crate::hut_cat_native::restore(&mut self.mobs,&self.world.take_hut_cat_records()){return Err("Gato residente com identidade duplicada no save.".into());}
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
@@ -12927,6 +13058,12 @@ impl App {
                     self.day.time_of_day=clock.phase;
                     self.eco_hora_anterior=clock.phase;
                 }
+                #[cfg(feature="qa-native-world-clock")]
+                {
+                    self.native_clock=self.world.native_clock.or_else(||self.inactive.iter().find(|d|d.dimension==Dimension::Overworld).and_then(|d|d.world.native_clock));
+                    if let Some(clock)=self.native_clock{clock.project(&mut self.day);self.eco_hora_anterior=self.day.time_of_day;}
+                }
+
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();
@@ -12972,7 +13109,11 @@ impl App {
         let mut brewing_state_changes:Vec<(IVec3,u8,u8)>=Vec::new();
         for (pos,state) in self.brewing.iter_mut() {
             let before=Self::brewing_bottle_mask(state);
+            #[cfg(feature="qa-common-hopper-brewing")]
+            let before_inventory=(state.ingredient,state.fuel,state.bottles);
             if state.tick_in_world(dt.min(0.1),*pos,&mut self.drops){brewed+=1;}
+            #[cfg(feature="qa-common-hopper-brewing")]
+            if before_inventory!=(state.ingredient,state.fuel,state.bottles){self.redstone.notify_furnace_inventory(&self.world,*pos);}
             let after=Self::brewing_bottle_mask(state);
             if before!=after{brewing_state_changes.push((*pos,before,after));}
         }
@@ -13555,7 +13696,9 @@ impl App {
         }
         if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
-        if self.grindstone_qa.as_ref().is_some_and(|s|!self.grindstone_station_reachable(s.at)){self.close_ui();}
+        if self.grindstone_qa.as_ref().is_some_and(|s|s.dimension!=self.world.dimension||!self.grindstone_station_reachable(s.at)){self.close_ui();}
+        #[cfg(feature="qa-stonecutter-native")]
+        if self.native_stonecutter_session_invalid(){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -14862,8 +15005,14 @@ impl App {
             self.queue_affected_many(&egg_changed);
         }
         self.tick_dripleaf_tilt(dt);
+        #[cfg(feature="qa-native-world-clock")]
+        let native_clock_active=self.native_clock.is_some();
+        #[cfg(not(feature="qa-native-world-clock"))]
+        let native_clock_active=false;
+        #[cfg(feature="qa-native-world-clock")]
+        if native_clock_active{self.advance_native_world_clock(dt);}
         if self.world.dimension == Dimension::Overworld {
-            self.day.advance(dt.min(0.1));
+            if !native_clock_active{self.day.advance(dt.min(0.1));}
             self.sync_villager_restock_day();
             self.eco_tick(dt);
         }
@@ -15278,7 +15427,7 @@ impl App {
         }
     }
 
-    #[cfg(feature="qa-recovery-compass-runtime")]
+    #[cfg(any(feature="qa-recovery-compass-runtime",feature="qa-recovery-native-items"))]
     fn recovery_display_frame(&self)->u8{
         let (sy,cy)=self.player.yaw.sin_cos();
         crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,self.player.pos,Vec3::new(-sy,0.,-cy),self.base_seed,(self.compass_time*20.)as u64)
@@ -15303,6 +15452,12 @@ impl App {
                 if crate::recovery_qa::active()&&stack.item==crate::recovery_qa::COMPASS{
                     return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
                         tile:u16::from(self.recovery_display_frame()),name:Some(crate::recovery_qa::COMPASS_NAME),
+                        custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
+                }
+                #[cfg(feature="qa-recovery-native-items")]
+                if stack.item==crate::recovery_native::COMPASS&&crate::recovery_native::enabled(){
+                    return SlotView{color:Some([0.82,0.86,0.88,1.]),count:stack.count,icon:IconKind::Compass,
+                        tile:u16::from(self.recovery_display_frame()),name:Some(crate::recovery_native::COMPASS_NAME),
                         custom_name:stack.name,enchantments:stack.enchants,trim:stack.trim,..SlotView::default()};
                 }
                 if stack.item == crate::item::ITEM_COMPASS {
@@ -15513,7 +15668,13 @@ impl App {
                     let shelf=false;
                     #[cfg(feature="qa-chiseled-bookshelf-runtime")]
                     if shelf{push_exact_shelf_item(&mut out,Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]),[rot[0]+p.rot[0],rot[1]+p.rot[1],rot[2]+p.rot[2]],p.tamanho,light,u32::MAX);}
-                    if !shelf{
+                    #[cfg(feature="qa-stonecutter-native")]
+                    let stonecutter=def.id==crate::stonecutter_native::ITEM;
+                    #[cfg(not(feature="qa-stonecutter-native"))]
+                    let stonecutter=false;
+                    #[cfg(feature="qa-stonecutter-native")]
+                    if stonecutter{push_native_stonecutter_item(&mut out,&self.world.registry,crate::meshing::global_models(),Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]),[rot[0]+p.rot[0],rot[1]+p.rot[1],rot[2]+p.rot[2]],p.tamanho,light);}
+                    if !shelf&&!stonecutter{
                     let half = Vec3::new(p.tamanho / 2.0, p.tamanho / 2.0, p.tamanho / 2.0);
                     let block_def = def.places.map(|b| self.world.registry.get(b));
                     let tiles = match block_def {
@@ -15566,6 +15727,10 @@ impl App {
                         .then(||self.recovery_display_frame());
                     #[cfg(feature="qa-recovery-compass-runtime")]
                     let camada=recovery_frame.map_or(camada,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let native_frame=(crate::recovery_native::enabled()&&def.id==crate::recovery_native::COMPASS&&!crate::viewmodel::uv_debug_ligado()).then(||self.recovery_display_frame());
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let camada=native_frame.map_or(camada,|f|u32::from(crate::recovery_native::compass_tile(f)));
                     let p = pose(cat);
                     let origin = Vec3::new(
                         p.pos[0] + offset[0],
@@ -15614,6 +15779,8 @@ impl App {
                             let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                             #[cfg(not(feature="qa-recovery-compass-runtime"))]
                             let uv=quad.uv[i];
+                            #[cfg(feature="qa-recovery-native-items")]
+                            let uv=native_frame.map_or(uv,|f|crate::recovery_native::frame_uv(f,uv));
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
@@ -15653,6 +15820,8 @@ impl App {
                   else { Vec3::new(-0.51, -0.55, -0.96) };
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if def.id==crate::chiseled_bookshelf_runtime::ITEM{push_exact_shelf_item(out,pos,[0.,-0.32,0.],0.24,light,u32::MAX);return;}
+        #[cfg(feature="qa-stonecutter-native")]
+        if def.id==crate::stonecutter_native::ITEM{push_native_stonecutter_item(out,&self.world.registry,crate::meshing::global_models(),pos,[0.,-0.32,0.],0.24,light);return;}
         if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
             let tile = if stack.item == crate::item::ITEM_COMPASS {
                 u32::from(crate::compass::tile(self.compass_display_frame()))
@@ -15664,6 +15833,10 @@ impl App {
                 .then(||self.recovery_display_frame());
             #[cfg(feature="qa-recovery-compass-runtime")]
             let tile=recovery_frame.map_or(tile,|f|u32::from(crate::recovery_qa::compass_tile(f)));
+            #[cfg(feature="qa-recovery-native-items")]
+            let native_frame=(crate::recovery_native::enabled()&&stack.item==crate::recovery_native::COMPASS).then(||self.recovery_display_frame());
+            #[cfg(feature="qa-recovery-native-items")]
+            let tile=native_frame.map_or(tile,|f|u32::from(crate::recovery_native::compass_tile(f)));
             for quad in &sprite.malha {
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
                     let p = quad.corners[i];
@@ -15671,6 +15844,8 @@ impl App {
                     let uv=recovery_frame.map_or(quad.uv[i],|f|crate::recovery_qa::frame_uv(f,quad.uv[i]));
                     #[cfg(not(feature="qa-recovery-compass-runtime"))]
                     let uv=quad.uv[i];
+                    #[cfg(feature="qa-recovery-native-items")]
+                    let uv=native_frame.map_or(uv,|f|crate::recovery_native::frame_uv(f,uv));
                     out.push(GpuVertex {
                         position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
                         normal: quad.normal,
@@ -16290,6 +16465,14 @@ impl App {
                 ^ (drop.pos.z * 19349663.0) as i64 as u64;
             let (bob, angle) = drop_pose(drop.age, seed);
             let center = drop.pos + Vec3::new(0.0, bob, 0.0);
+            #[cfg(feature="qa-recovery-native-items")]
+            if drop.stack.item==crate::recovery_native::COMPASS&&crate::recovery_native::enabled(){
+                let(sin,cos)=angle.sin_cos();
+                let f=crate::compass::recovery_visual_frame(self.survival.last_death,self.world.dimension,drop.pos,Vec3::new(-sin,0.,-cos),self.base_seed,(self.compass_time*20.)as u64);
+                let start=out.len();push_flat_drop(&mut out,center,angle,crate::recovery_native::compass_tile(f),self.light_at(drop.pos));
+                for v in &mut out[start..]{v.uv=crate::recovery_native::frame_uv(f,v.uv);}
+                continue;
+            }
             push_dropped_item_bounded(&mut out, def, &self.world.registry, drop_models,
                 center, angle, self.light_at(drop.pos), drop_layer_limit);
         }
@@ -17296,6 +17479,28 @@ fn push_exact_shelf_item(out:&mut Vec<GpuVertex>,origin:Vec3,rotation:[f32;3],si
             out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});}
     }
 }
+#[cfg(feature="qa-stonecutter-native")]
+fn push_native_stonecutter_item(out:&mut Vec<GpuVertex>,blocks:&crate::block::BlockRegistry,models:Option<&crate::vanilla_model::ModelBake>,origin:Vec3,rotation:[f32;3],size:f32,light:[f32;2]){
+    let id=crate::block::BlockId(4194);
+    let rotate=|v:Vec3|crate::mob_model::rotate(v,rotation[0],rotation[1],rotation[2]);
+    if let Some(quads)=models.and_then(|m|m.quads(id)).filter(|q|!q.is_empty()&&q.len()<=12){
+        for q in quads{
+            let n=rotate(Vec3::new(q.normal[0],q.normal[1],q.normal[2]));
+            for i in [0usize,1,2,0,2,3]{let v=q.corners[i];let p=origin+rotate(Vec3::new(v[0]-0.5,v[1]-0.5,v[2]-0.5)*size);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});
+            }
+        }
+        return;
+    }
+    static FALLBACK:std::sync::OnceLock<crate::meshing::Mesh>=std::sync::OnceLock::new();
+    let mesh=FALLBACK.get_or_init(||crate::meshing::mesh_inventory_block(id,blocks));
+    assert!(mesh.indices.len()<=72);
+    for &i in &mesh.indices{let v=mesh.vertices[i as usize];
+        let p=origin+rotate(Vec3::new(v.position[0]-0.5,v.position[1]-0.5,v.position[2]-0.5)*size);
+        let n=rotate(Vec3::new(v.normal[0],v.normal[1],v.normal[2]));
+        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:v.color,uv:v.uv,tile:v.tile,light});
+    }
+}
 #[cfg(test)]
 fn push_dropped_item(
     out: &mut Vec<GpuVertex>,
@@ -17365,7 +17570,18 @@ fn push_dropped_item_bounded(
             return;
         }
     }
+    #[cfg(feature="qa-stonecutter-native")]
+    if item.is_some_and(|d|d.id==crate::stonecutter_native::ITEM){
+        push_native_stonecutter_item(out,blocks,models,center,[0.,yaw,0.],0.28,light);
+        return;
+    }
     let flat_tile = item.and_then(|def| match def.id {
+        #[cfg(feature="qa-vine-native")]
+        crate::item::ITEM_VINE=>crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied().filter(|&tile|u32::from(tile)<drop_layer_limit).or(Some(def.tile)),
+        #[cfg(feature="qa-lily-pad")]
+        crate::item::ITEM_LILY_PAD=>crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied()
+            .filter(|&tile|u32::from(tile)<drop_layer_limit).or_else(||crate::viewmodel::sprite_atlas().itens.get(&def.id)
+            .and_then(|v|u16::try_from(v.camada).ok()).filter(|&tile|u32::from(tile)<drop_layer_limit)).or(Some(def.tile)),
         crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
         // Modelos de item planos; não usar geometria posicionada,
         // conexões ou o estado energizado do bloco dentro do mundo.
@@ -28413,6 +28629,8 @@ pub use rod_runtime_room_app::rod_room_process_probe;
 mod grindstone_qa;
 #[cfg(feature="qa-grindstone-runtime")]
 pub use grindstone_qa::{grindstone_room_prepare,grindstone_process_probe};
+#[cfg(feature="qa-grindstone-native")]
+pub use grindstone_qa::grindstone_native_process_probe;
 
 #[cfg(feature="qa-masmorra")] mod masmorra;
 #[cfg(feature="qa-tridente")] mod tridente;
@@ -28432,3 +28650,245 @@ pub fn java_end_runtime_process_proof()->Result<(),String>{java_end_runtime::pro
 
 #[cfg(feature="qa-end-normal-world")]
 pub fn end_normal_runtime_process_proof(refuse:bool,fallback:bool)->Result<(),String>{java_end_runtime::normal_process_proof(refuse,fallback)}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_actual_app_source_and_ice_bucket_support_reopen(){
+    use crate::{block::{AIR,ICE,WATER,WATER_FLOWING,LILY_PAD},item::{ITEM_LILY_PAD,ITEM_BUCKET,ITEM_WATER_BUCKET},save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-lily-pad-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let water=IVec3::new(5,149,8);let ice=IVec3::new(9,149,8);let flowing=IVec3::new(12,149,8);
+    let mut world=World::new(73);
+    for x in 2..=14{for z in 3..=13{for y in 148..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==148{STONE}else{AIR});}}}
+    for(p,id)in[(water,WATER),(ice,ICE),(flowing,WATER_FLOWING)]{world.set_block_quiet(p,id);}
+    let items=ItemRegistry::new();let mut s=crate::survival::SurvivalState::new();s.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_LILY_PAD,3));s.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_BUCKET,1));
+    let feet=Vec3::new(5.5,150.,5.5);let player=PlayerSave::new(feet,0.,0.,feet,s);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&player),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;a};
+    let aim=|a:&mut App,p:IVec3|{a.player.pos=Vec3::new(p.x as f32+0.5,150.,5.5);let d=Vec3::new(p.x as f32+0.5,149.9,8.5)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    let above=|q|q+IVec3::new(0,1,0);let mut a=open();
+    for p in [water,ice]{aim(&mut a,p);a.use_right(true);assert_eq!(a.world.get_block(above(p)),LILY_PAD);}
+    aim(&mut a,flowing);a.use_right(true);assert_eq!(a.world.get_block(above(flowing)),AIR);assert_eq!(a.survival.inventory.count_item(ITEM_LILY_PAD),1);
+    a.survival.inventory.set_selected(1);assert!(a.apply_bucket_action(crate::bucket::BucketAction::Collect(water)));
+    assert_eq!(a.world.get_block(water),AIR);assert_eq!(a.world.get_block(above(water)),AIR);
+    assert_eq!(a.survival.inventory.count_item(ITEM_WATER_BUCKET),1);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    a.pop_lily_pad_at_support(water);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    assert!(a.save_game(),"{}",a.error_message);
+    if let Some(witness)=std::env::var_os("TECHCRAFT_LILY_PAD_WITNESS"){std::fs::copy(&path,witness).unwrap();}
+    drop(a);let a=open();
+    assert_eq!(a.world.get_block(above(ice)),LILY_PAD);assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    assert_eq!(a.survival.inventory.count_item(ITEM_LILY_PAD),1);
+    println!("LILY_PAD_APP_OK actual_clicks=2 flowing_refused=1 bucket_support_drop_once=1 native_reopen=1");
+}
+
+#[cfg(all(test,feature="qa-lily-pad"))]
+#[test]
+fn lily_pad_boat_actual_hull_contact_breaks_once_and_wall_still_blocks(){
+    use crate::{block::{AIR,WATER,LILY_PAD},item::ITEM_LILY_PAD};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.screen=ShellScreen::Playing;a.grabbed=true;a.eco=None;
+    a.world=World::new(73);
+    for x in 2..=13{for z in 2..=13{for y in 149..=154{
+        a.world.set_block_quiet(IVec3::new(x,y,z),match y{149=>STONE,150=>WATER,_=>AIR});
+    }}}
+    for x in 5..=11{for y in 150..=153{a.world.set_block_quiet(IVec3::new(x,y,4),STONE);}}
+    let pad=IVec3::new(8,151,7);assert!(crate::lily_pad::place(&mut a.world,pad));
+    let remote=IVec3::new(11,151,7);assert!(crate::lily_pad::place(&mut a.world,remote));
+    let id=a.boats.place(&a.world,Vec3::new(8.5,150.9,10.5),0.).unwrap();
+    a.player.pos=Vec3::new(8.5,151.,10.5);assert!(a.boats.board(&a.world,id,a.player.pos));a.keys.insert(KeyCode::KeyW);
+    for _ in 0..100{a.update_boats(0.05);}
+    assert_eq!(a.world.get_block(pad),AIR);assert_eq!(a.world.get_block(remote),LILY_PAD);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    let p=a.boats.boats()[0].record.pos;assert!(p.z<7.5&&p.z>=5.0+crate::boat::HALF_WIDTH-0.001,"wall collision {p:?}");
+    for _ in 0..20{a.update_boats(0.05);}assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_LILY_PAD).count(),1);
+    println!("LILY_PAD_BOAT_APP_OK real_steer=1 pad_contact=1 drop_once=1 remote_pad_unchanged=1 wall_blocks=1");
+}
+
+#[cfg(all(test,feature="qa-hut-cat-native"))]
+#[test]
+fn hut_cat_native_actual_hut_activation_death_and_dimension_reopen(){
+    use crate::{estruturas_menores::{MinorKind,minor_plan},save::PlayerSave};
+    let seed=191u64;
+    let plan=(-5..=5).flat_map(|z|(-5..=5).map(move|x|(x,z)))
+        .find_map(|r|minor_plan(seed,r,MinorKind::WitchHut)).expect("real native swamp hut");
+    let cat_at=plan.mobs.iter().find(|(k,_)|*k==MobKind::Cat).unwrap().1;
+    let root=std::env::temp_dir().join(format!("tc-hut-cat-native-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let mut world=World::new(seed);
+    let center=ChunkPos::from_world(plan.center.x,plan.center.z);
+    world.generate_area(center,2);
+    let feet=Vec3::new(plan.center.x as f32+0.5,plan.center.y as f32+4.,plan.center.z as f32+0.5);
+    let mut survival=crate::survival::SurvivalState::new();survival.mode=GameMode::Creative;
+    let saved=PlayerSave::new(feet,0.,0.,feet,survival);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&saved),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();a.world.generate_area(center,2);a.village_timer=0.;a.update(0.05);
+    let cat=a.mobs.iter_mut().find(|m|m.kind==MobKind::Cat&&m.home_center==Some(plan.center)).expect("actual App activated resident cat");
+    cat.health=7.;let id=cat.id;let expected=cat.hut_cat_record().unwrap();
+    assert!(a.structures.delivered.contains(&cat_at));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();
+    assert_eq!(a.mobs.iter().find(|m|m.id==id).and_then(|m|m.hut_cat_record()),Some(expected));
+    assert!(a.structures.delivered.contains(&cat_at));
+    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    assert!(a.inactive.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap().mobs.iter().any(|m|m.id==id));
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();assert_eq!(a.world.dimension,Dimension::Infernal);
+    let inactive=a.inactive.iter().find(|d|d.world.dimension==Dimension::Overworld).unwrap();
+    assert_eq!(inactive.mobs.iter().find(|m|m.id==id).and_then(|m|m.hut_cat_record()),Some(expected));
+    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.world.dimension,Dimension::Overworld);
+    assert_eq!(a.mobs.iter().filter(|m|m.id==id).count(),1);
+    let cat=a.mobs.iter_mut().find(|m|m.id==id).unwrap();cat.health=0.;
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();a.world.generate_area(center,2);a.player.pos=feet;a.village_timer=0.;a.update(0.05);
+    assert!(!a.mobs.iter().any(|m|m.id==id));assert!(a.structures.delivered.contains(&cat_at));
+    // This tests the original resident marker. Java's independent cat
+    // population scheduler is not implemented by this archive.
+    println!("HUT_CAT_NATIVE_APP_OK natural_hut=1 actual_activation=1 stable_body=1 active_reopen=1 inactive_reopen=1 death_not_resurrected=1");
+}
+
+#[cfg(all(test,feature="qa-vine-native"))]
+#[test]
+fn vine_native_actual_app_placement_and_player_climb(){
+    use crate::{block::{AIR,STONE},item::{ITEM_VINE,ItemRegistry,ItemStack},vine_native::{Side,Vine}};
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.world=World::new(73);a.eco=None;
+    a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Survival;
+    let items=ItemRegistry::new();a.survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_VINE,4));
+    let target=IVec3::new(8,150,8);
+    for y in 148..=154{for x in 4..=12{for z in 4..=12{a.world.set_block_quiet(IVec3::new(x,y,z),if y==148{STONE}else{AIR});}}}
+    a.world.set_block_quiet(target+Side::North.offset(),STONE);
+    let aim=|a:&mut App,feet:Vec3,at:Vec3|{a.player.pos=feet;let d=at-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+    aim(&mut a,Vec3::new(8.5,149.,11.5),Vec3::new(8.5,150.5,7.5));a.use_right(true);
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),3);a.use_right(true);
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),3);
+    a.world.set_block_quiet(target+Side::East.offset(),STONE);
+    aim(&mut a,Vec3::new(5.5,149.,8.5),Vec3::new(9.5,150.5,8.5));a.use_right(true);
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit()|Side::East.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),2);
+    for y in 151..=153{let p=IVec3::new(8,y,8);a.world.set_block_quiet(p+Side::North.offset(),STONE);assert!(crate::vine_native::try_attach(&mut a.world,p,Side::North));}
+    a.player.pos=Vec3::new(8.5,150.1,8.5);a.player.vel=Vec3::ZERO;
+    for _ in 0..5{a.player.update(&a.world,Vec3::ZERO,true,false,0.05);}
+    assert!(a.player.pos.y>150.6,"climb {:?}",a.player.pos);assert!(a.player.on_ladder);
+    a.world.set_block_quiet(target+Side::East.offset(),AIR);a.pop_unsupported(target+Side::East.offset());
+    assert_eq!(Vine::from_block(a.world.get_block(target)).unwrap().mask(),Side::North.bit());
+    assert_eq!(a.survival.inventory.count_item(ITEM_VINE),2);assert!(a.drops.is_empty());
+    // Real mining uses the same thin selection and ordinary shears.
+    a.survival.inventory.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_SHEARS,1));
+    let shears_before=a.survival.inventory.slots[0].unwrap();
+    aim(&mut a,Vec3::new(8.5,149.,11.5),Vec3::new(8.5,150.5,8.02));a.mouse_left=true;
+    for _ in 0..60{if a.world.get_block(target).is_air(){break;}a.break_tick(0.05);}
+    assert_eq!(a.world.get_block(target),AIR);
+    assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_VINE).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+    assert_ne!(a.survival.inventory.slots[0].unwrap(),shears_before);
+    println!("VINE_NATIVE_APP_OK actual_clicks=2 duplicate_no_debit=1 climb=1 partial_support_no_drop=1 real_shears_drop_once=1");
+}
+
+#[cfg(all(test,feature="qa-native-world-clock"))]
+#[test]
+fn native_world_clock_actual_app_pause_sleep_and_dimension_reopen(){
+    use crate::block::AIR;
+    use crate::native_world_clock::{Clock,DAY_TICKS};
+    use crate::save::PlayerSave;
+    let seed=73u64;
+    let root=std::env::temp_dir().join(format!("tc-native-world-clock-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root.clone());
+    let dir=root.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    let mut world=World::new(seed);
+    for x in 4..=13{for z in 4..=13{for y in 149..=155{world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+    let bed=IVec3::new(8,150,8);assert!(place_bed(&mut world,bed,0));
+    let initial=Clock::from_parts(4*DAY_TICKS+6000,123,0,true).unwrap();world.native_clock=Some(initial);
+    let feet=Vec3::new(7.5,150.,8.5);
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Creative;
+    let player=PlayerSave::new(feet,0.,0.,feet,survival);
+    std::fs::write(&path,save::game_to_bytes(&world,Some(&player),&Default::default())).unwrap();
+    let entry=crate::shell::WorldEntry{name:"ordinary".into(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();assert_eq!(a.native_clock,Some(initial));assert_eq!(a.day.day_length_secs,1200.);assert_eq!(a.day.day_index,4);
+    for _ in 0..20{a.update(0.05);}
+    let c=a.native_clock.unwrap();assert_eq!(c.day_ticks(),initial.day_ticks()+20);assert_eq!(c.simulated_ticks(),143);
+    a.advance_native_world_clock(f32::NAN);a.advance_native_world_clock(-0.01);assert_eq!(a.native_clock,Some(c));
+    a.screen=ShellScreen::Paused;a.update(0.1);assert_eq!(a.native_clock,Some(c));
+    a.screen=ShellScreen::Playing;a.day.paused=true;
+    for _ in 0..3{a.update(1./60.);}
+    let stopped=a.native_clock.unwrap();assert_eq!(stopped.day_ticks(),c.day_ticks());assert_eq!(stopped.simulated_ticks(),c.simulated_ticks()+1);
+    a.day.paused=false;a.update(0.025);let expected=a.native_clock.unwrap();assert!(expected.remainder()>0);assert!(expected.daylight());
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();assert_eq!(a.native_clock,Some(expected));
+    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    a.update(0.025);let after=a.native_clock.unwrap();assert_eq!(after.day_ticks(),expected.day_ticks()+1);assert_eq!(after.simulated_ticks(),expected.simulated_ticks()+1);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open();assert_eq!(a.native_clock,Some(after));assert_eq!(a.world.dimension,Dimension::Infernal);
+    a.swap_to_dimension(Dimension::Overworld);assert_eq!(a.world.dimension,Dimension::Overworld);
+    a.player.pos=feet;a.mobs.clear();
+    // Set explicit test night, then exercise the real accepted/refused bed path.
+    let night=Clock::from_parts(4*DAY_TICKS+18_000,after.simulated_ticks(),after.remainder(),true).unwrap();
+    a.native_clock=Some(night);night.project(&mut a.day);
+    a.mobs.push(crate::mobs::Mob::new(MobKind::Zombie,a.player.pos,191));
+    a.try_sleep_in_bed(bed);assert_eq!(a.native_clock,Some(night));
+    a.mobs.clear();a.try_sleep_in_bed(bed);
+    let slept=a.native_clock.unwrap();assert_eq!(slept.day_ticks(),5*DAY_TICKS);assert_eq!(slept.simulated_ticks(),night.simulated_ticks());assert_eq!(slept.remainder(),night.remainder());
+    assert_eq!(a.day.time_of_day,0.);assert_eq!(a.day.day_index,5);
+    assert!(a.save_game());drop(a);let a=open();assert_eq!(a.native_clock,Some(slept));assert_eq!(a.day.day_index,5);
+    println!("NATIVE_WORLD_CLOCK_APP_OK ticks20=1 pause_no_ticks=1 daylight_freeze=1 fractional_reopen=1 nether_time=1 inactive_overworld_reopen=1 hostile_sleep_refused=1 accepted_morning=1");
+}
+
+#[cfg(all(test,feature="qa-hut-cat-native",feature="qa-vine-worldgen",feature="qa-native-world-clock"))]
+#[test]
+fn general53_ordinary_stage_actual_app_open_and_bed(){
+    let Some(root)=std::env::var_os("TECHCRAFT_GENERAL53_STAGE")else{return;};
+    let root=std::path::PathBuf::from(root);
+    let entries=crate::shell::list_worlds(&root.join("mundos"));assert_eq!(entries.len(),1);
+    let source=&entries[0];let original=std::fs::read(&source.save_path).unwrap();
+    let fresh=std::env::temp_dir().join(format!("g53-stage-app-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(fresh.clone());
+    let dir=fresh.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");std::fs::write(&path,&original).unwrap();
+    let entry=crate::shell::WorldEntry{name:source.name.clone(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:source.seed,mode:source.mode.clone(),size_bytes:source.size_bytes,modified_unix:source.modified_unix};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();let clock=a.native_clock.unwrap();assert_eq!(clock.day_ticks(),2*crate::native_world_clock::DAY_TICKS+18000);
+    let feet=a.player.pos.block_pos();let bed=IVec3::new(feet.x-1,feet.y,feet.z);
+    assert!(crate::block::is_bed(a.world.get_block(bed)),"bed {bed:?} at {feet:?}");
+    a.try_sleep_in_bed(bed);assert_eq!(a.native_clock.unwrap().day_ticks(),3*crate::native_world_clock::DAY_TICKS);
+    let plan=(-5..=5).flat_map(|z|(-5..=5).map(move|x|(x,z))).find_map(|r|crate::estruturas_menores::minor_plan(a.base_seed,r,crate::estruturas_menores::MinorKind::WitchHut)).unwrap();
+    a.player.pos=Vec3::new(plan.center.x as f32+0.5,plan.center.y as f32+4.,plan.center.z as f32+0.5);
+    a.world.generate_area(ChunkPos::from_world(plan.center.x,plan.center.z),2);a.village_timer=0.;a.update(0.05);
+    let cat=a.mobs.iter().find(|m|m.kind==MobKind::Cat&&m.home_center==Some(plan.center)).unwrap();let cat_id=cat.id;
+    let time=a.native_clock.unwrap();assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let a=open();assert_eq!(a.native_clock,Some(time));assert_eq!(a.mobs.iter().filter(|m|m.id==cat_id).count(),1);
+    assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL53_STAGE_APP_OK ordinary_open=1 bed_sleep=1 native_hut_activation=1 cat_reopen=1 clock_reopen=1 original_unchanged=1");
+}
+
+#[cfg(all(test,feature="qa-recovery-native-items",feature="qa-native-clock-new-world"))]
+#[test]
+fn general55_ordinary_stage_actual_death_and_compass(){
+    let Some(root)=std::env::var_os("TECHCRAFT_GENERAL55_STAGE")else{return;};
+    let root=std::path::PathBuf::from(root);
+    let entries=crate::shell::list_worlds(&root.join("mundos"));assert_eq!(entries.len(),1);
+    let source=&entries[0];let original=std::fs::read(&source.save_path).unwrap();
+    let fresh=std::env::temp_dir().join(format!("g55-stage-app-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(fresh.clone());
+    let dir=fresh.join("mundos/ordinary");std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");std::fs::write(&path,&original).unwrap();
+    let entry=crate::shell::WorldEntry{name:source.name.clone(),slug:"ordinary".into(),dir:dir.clone(),save_path:path.clone(),seed:source.seed,mode:source.mode.clone(),size_bytes:source.size_bytes,modified_unix:source.modified_unix};
+    let open=||{let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.current_world=Some(entry.clone());a.load_save_from(&path).unwrap();a.screen=ShellScreen::Playing;a.eco=None;a};
+    let mut a=open();let feet=a.player.pos.block_pos();
+    let chest=IVec3::new(feet.x-2,feet.y,feet.z-4);
+    let lava=IVec3::new(feet.x+6,feet.y-1,feet.z-2);
+    assert!(a.survival.last_death.is_none());
+    assert_eq!(a.world.get_block(lava),crate::block::LAVA);
+    assert_eq!(a.chests[&chest].slots[0].unwrap().item,crate::recovery_native::COMPASS);
+    assert_eq!(a.chests[&chest].slots[1].unwrap().count,8);
+    a.player.pos=Vec3::new(lava.x as f32+0.5,lava.y as f32+0.5,lava.z as f32+0.5);
+    a.survival.health=0.;a.on_player_death();
+    let death=crate::compass::LastDeath::new(Dimension::Overworld,lava);
+    assert_eq!(a.survival.last_death,death);a.respawn_player();assert_eq!(a.player.pos.block_pos(),feet);
+    a.survival.inventory.slots[0]=a.chests.get_mut(&chest).unwrap().slots[0].take();
+    a.survival.inventory.selected=0;a.player.yaw=0.;
+    let frame=a.slot_view(a.held_stack()).tile;assert_eq!(a.slot_view(a.held_stack()).name,Some(crate::recovery_native::COMPASS_NAME));
+    a.player.yaw=std::f32::consts::FRAC_PI_2;assert_ne!(a.slot_view(a.held_stack()).tile,frame);
+    a.player.yaw=0.;assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let a=open();assert_eq!(a.survival.last_death,death);assert_eq!(a.slot_view(a.held_stack()).tile,frame);
+    assert!(a.chests[&chest].slots[0].is_none());assert_eq!(std::fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL55_STAGE_APP_OK ordinary_open=1 lava_target=1 respawn=1 turning=1 persisted=1 original_unchanged=1");
+}

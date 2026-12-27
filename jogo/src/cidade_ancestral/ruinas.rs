@@ -205,6 +205,13 @@ pub fn gerar(seed: u64, chunk: &mut Chunk) {
 /// registrada, não falsificada com outro item).
 pub fn saque(seed: u64, pos: IVec3, items: &ItemRegistry) -> Vec<ItemStack> {
     let h = hash_region(seed, (pos.x, pos.z), 0xf871);
+    // Prefer a wholly converted local Java table. If unsupported entries
+    // prevent it, retain the earlier base loot and only use the locally
+    // verified marginal echo count, never substitute a disc fragment.
+    #[cfg(feature="qa-recovery-native-items")]
+    let local=crate::vanilla_data::global().filter(|_|crate::recovery_native::enabled());
+    #[cfg(feature="qa-recovery-native-items")]
+    if let Some(rolled)=local.and_then(|data|data.chest_loot_roll(crate::vanilla_loot::ChestLootKind::AncientCity,h^pos.y as u64,items)){return rolled;}
     let mut botas = ItemStack::new(items, ITEM_IRON_BOOTS, 1);
     botas
         .enchants
@@ -253,6 +260,11 @@ pub fn saque(seed: u64, pos: IVec3, items: &ItemRegistry) -> Vec<ItemStack> {
         } else {
             saque.push(ItemStack::new(items, item, n));
         }
+    }
+    #[cfg(feature="qa-recovery-native-items")]
+    if let Some(cat)=local.and_then(|d|d.native_echo_catalog.as_ref()){
+        let count=cat.count(hash_region(seed,(pos.x,pos.z),0x4543484f^pos.y as u64));
+        crate::recovery_native::append_echo_if_fits(&mut saque,count,items);
     }
     saque
 }

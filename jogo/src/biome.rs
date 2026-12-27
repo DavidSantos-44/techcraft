@@ -27,6 +27,8 @@ pub enum Biome {
     Lake,
     Mountains,
     DarkForest,
+    #[cfg(feature="qa-swamp-native")]
+    Swamp,
     /// Jardim pálido: núcleo mais úmido e frio da floresta escura,
     /// carvalho pálido, musgo pálido e creaking à noite.
     PaleGarden,
@@ -40,6 +42,8 @@ impl Biome {
             Biome::Forest => "FLORESTA",
             Biome::DarkForest => "FLORESTA NEGRA",
             Biome::PaleGarden => "JARDIM PALIDO",
+            #[cfg(feature="qa-swamp-native")]
+            Biome::Swamp=>"PANTANO",
             Biome::Desert => "DESERTO",
             Biome::SnowyTaiga => "TAIGA NEVADA",
             Biome::Jungle => "SELVA",
@@ -73,6 +77,8 @@ impl Biome {
             Biome::Jungle => [0.55, 0.78, 0.62],
             Biome::Forest | Biome::DarkForest => [0.62, 0.78, 0.66],
             Biome::PaleGarden => [0.62, 0.66, 0.60],
+            #[cfg(feature="qa-swamp-native")]
+            Biome::Swamp=>[0.38,0.48,0.39],
             Biome::Ocean => [0.42, 0.62, 0.88],
             Biome::DeepOcean => [0.30, 0.48, 0.82],
             Biome::Beach => [0.78, 0.84, 0.86],
@@ -250,6 +256,8 @@ pub fn biome_from(climate: Climate, surface_height: i32) -> Biome {
     if surface_height < sea {
         return Biome::Ocean;
     }
+    #[cfg(feature="qa-swamp-native")]
+    if crate::swamp_native::eligible(climate,surface_height,sea){return Biome::Swamp;}
     if surface_height <= sea + 1 {
         // Praia só na beira; deserto/neve encostam na água com a cara
         // deles (areia/neve até a margem), como no modelo clássico.

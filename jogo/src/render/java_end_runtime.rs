@@ -102,7 +102,7 @@ impl Runtime{
     }
 }
 #[cfg(feature="qa-end-normal-world")]
-fn ordinary_path(path:&Path)->bool{
+pub(super) fn ordinary_path(path:&Path)->bool{
     let Some(root)=crate::launch_root::ordinary_end_root()else{return false;};
     let Some(parent)=path.parent()else{return false;};
     if path.file_name().and_then(|n|n.to_str())!=Some(crate::shell::WORLD_SAVE_FILE)||!parent.symlink_metadata().is_ok_and(|m|m.file_type().is_dir()){return false;}
@@ -744,6 +744,28 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
         let entry=app.current_world.as_ref().ok_or("Mundo fallback ausente")?;
         let b=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
         if !b.starts_with(b"DVXL")||app.java_end_runtime.is_some(){return Err("Fallback comum não permaneceu DVXL".into());}
+        #[cfg(feature="qa-native-clock-new-world")]
+        {
+            use crate::native_world_clock::Clock;
+            if app.native_clock!=Some(Clock::fresh())||crate::save::save_version_of(&b)!=Some(u32::from_le_bytes(*b"NWC1")){return Err("Criação fallback não iniciou o relógio nativo".into());}
+            let saved=entry.clone();app.screen=ShellScreen::Playing;app.update(0.05);
+            let elapsed=app.native_clock.ok_or("Relógio ausente")?;
+            if elapsed.simulated_ticks()!=1||elapsed.day_ticks()!=1||!app.save_game(){return Err("Primeiro tick fallback não persistiu".into());}
+            let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));cold.current_world=Some(saved.clone());cold.load_save_from(&saved.save_path)?;
+            if cold.native_clock!=Some(elapsed){return Err("Relógio fallback não reabriu".into());}
+            let interrupted=crate::shell::create_world_entry(&worlds,"Incomplete ordinary control",base,GameMode::Creative.name()).map_err(|e|e.to_string())?;
+            cold.open_world(interrupted.clone());
+            if cold.native_clock!=Some(Clock::fresh())||!interrupted.save_path.is_file(){return Err("Pasta comum sem save não iniciou o relógio".into());}
+            // A prepared test room must never gain authority from a normal
+            // process if it has an extra marker, even without a save.
+            let marked=crate::shell::create_world_entry(&worlds,"Marked empty control",base,GameMode::Creative.name()).map_err(|e|e.to_string())?;
+            std::fs::write(marked.dir.join("qa-scope-marker.txt"),b"disposable negative witness").map_err(|e|e.to_string())?;
+            cold.open_world(marked.clone());
+            if cold.native_clock.is_some(){return Err("Sala marcada vazou no relógio de mundo novo".into());}
+            let outside=root.join("nao-mundos");std::fs::create_dir(&outside).map_err(|e|e.to_string())?;
+            if !cold.create_world_with_proof(&outside,"Outside normal worlds",base,GameMode::Creative,None)?||cold.native_clock.is_some(){return Err("Pasta fora da raiz recebeu relógio".into());}
+            println!("NATIVE_CLOCK_NEW_WORLD_FALLBACK_OK new_clock=1 first_tick=1 cold_reopen=1 incomplete_world=1 marked_room_refused=1 outside_refused=1");
+        }
         println!("END_NORMAL_NO_LOCAL_FALLBACK_PROCESS_OK world_created=1 legacy=1 no_java_runtime=1");return Ok(());
     }
     let old=crate::shell::create_world_entry(&worlds,"Legacy control",19,GameMode::Survival.name()).map_err(|e|e.to_string())?;
@@ -755,7 +777,14 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
     let entry=app.current_world.clone().ok_or("Mundo novo ausente")?;
     let initial=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
     if !initial.starts_with(b"EJN1")||app.java_end_runtime.as_ref().is_none_or(|r|!r.normal_world())||app.world.dimension!=Dimension::Overworld{return Err("Criação normal não ativou EJN1 local".into());}
-    app.screen=ShellScreen::Playing;app.travel_through_final_portal();
+    app.screen=ShellScreen::Playing;
+    #[cfg(feature="qa-native-clock-new-world")]
+    {
+        if app.native_clock!=Some(crate::native_world_clock::Clock::fresh()){return Err("Novo mundo EJN1 não iniciou o relógio".into());}
+        app.update(0.05);
+        if app.native_clock.is_none_or(|c|c.day_ticks()!=1||c.simulated_ticks()!=1){return Err("Relógio EJN1 não avançou um tick real".into());}
+    }
+    app.travel_through_final_portal();
     if !app.java_end_active()||app.endgame.boss.is_none()||app.endgame.boss_defeated{return Err("Chegada natural não manteve dragão inicial".into());}
     app.on_dragon_death(app.player.pos);
     let inner=crate::end_gateway_java_qa::ring(crate::end_gateway_java_qa::order(base)[0]).ok_or("Portal interior")?+IVec3::new(0,96,0);
@@ -769,6 +798,8 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
     let before=app.player.pos;app.survival.mode=GameMode::Creative;app.java_city_panorama();
     if app.player.pos!=before{return Err("Atalho da sala E vazou ao mundo normal".into());}app.survival.mode=GameMode::Survival;
     if app.frame_hit(before,f.normal()*-1.,3.).is_none_or(|hit|hit.at!=f.at)||!app.attack_ship_frame(before,f.normal()*-1.){return Err("Elytra normal não foi retirada pela moldura".into());}
+    #[cfg(feature="qa-native-clock-new-world")]
+    let persisted_clock={app.advance_native_world_clock(0.025);let c=app.native_clock.ok_or("Relógio End ausente")?;if c.remainder()==0{return Err("Fração do tick não foi registrada no End".into());}c};
     if !app.save_game(){return Err(app.error_message.clone());}drop(app);
     let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("normal-proof-audio.cfg"))));cold.eco=None;
     cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
@@ -776,11 +807,19 @@ pub(super) fn normal_process_proof(refuse:bool,fallback:bool)->Result<(),String>
         ||cold.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).map(|d|u32::from(d.stack.count)).sum::<u32>()!=1{
         return Err("Reabertura normal perdeu gateway/elytra".into());
     }
+    #[cfg(feature="qa-native-clock-new-world")]
+    if cold.native_clock!=Some(persisted_clock){return Err("EJN1 perdeu NWC1 no Overworld inativo".into());}
     cold.travel_through_final_portal();if cold.world.dimension!=Dimension::Overworld||!cold.save_game(){return Err("Retorno e save normal".into());}
     cold.load_save_from(&entry.save_path)?;
     if cold.world.dimension!=Dimension::Overworld||cold.java_end_runtime.as_ref().is_none_or(|r|!r.normal_world()){return Err("End comum inativo não reabriu".into());}
+    #[cfg(feature="qa-native-clock-new-world")]
+    if cold.native_clock!=Some(persisted_clock){return Err("Retorno ao Overworld perdeu NWC1".into());}
     cold.current_world=Some(old.clone());cold.load_save_from(&old.save_path)?;
+    #[cfg(feature="qa-native-clock-new-world")]
+    if cold.native_clock.is_some(){return Err("Relógio foi migrado sem autorização no mundo legado".into());}
     if cold.java_end_runtime.is_some()||std::fs::read(&old.save_path).map_err(|e|e.to_string())?!=legacy{return Err("Mundo antigo mudou durante a prova".into());}
+    #[cfg(feature="qa-native-clock-new-world")]
+    println!("NATIVE_CLOCK_NEW_WORLD_EJN1_OK fresh_clock=1 mixed_ejn1_nwc1=1 fraction_end=1 inactive_overworld=1 reopens=2 old_save_unchanged=1");
     println!("END_NORMAL_ACTUAL_PROCESS_OK seed={base} normal_launch=1 new_world=1 legacy_byte_exact=1 boss=1 gateway=1 ship_elytra=1 cold_reopens=2 qa_shortcut_refused=1");
     Ok(())
 }

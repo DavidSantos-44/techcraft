@@ -1,0 +1,7 @@
+# Relógio nativo de mundo (candidato QA)
+- Um único contador solar inteiro, 24.000 ticks, 20 ticks/s (20 minutos por dia sem atrasos), separado do tempo de simulação. O ciclo congela independentemente da simulação. Oito fases de lua.
+- NWC1 preserva ticks e fração do frame em um único registro no Overworld; o mundo pode estar inativo enquanto o jogador está no Nether ou no End. Arquivos legados permanecem sem NWC1, sem reconstrução fictícia do tempo histórico.
+- O App avança somente durante jogabilidade ativa; pausa/tela de carregamento não avançam. Respeita o teto anterior de 100 ms por frame, não recupera o tempo perdido por frames atrasados. Portanto, não é uma afirmação de equivalência do agendador global Java.
+- Dormir só avança a data se o caminho real de dormir do jogo aceitar. Não incrementa o contador de simulação, não apaga a fração de tick. O caminho de rejeição por monstro está testado.
+- O relógio está atrás de qa-native-world-clock e requer um mundo preparado com registro explícito. Não migra saves antigos e ainda não ativa relógio novo automaticamente na criação normal. Não altera main.
+- Provas: passo a 20/60/180 FPS, fase lunar discreta, pausa, congelamento solar, sono aceito/rejeitado, reabertura durante frame fracionário e em outra dimensão, bytes internos intactos, CRC válido com registros inválidos, rejeição pelo leitor anterior, coexistência com HPC1 (cinco slots).

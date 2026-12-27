@@ -100,6 +100,7 @@ pub struct World {
     pub registry: BlockRegistry,
     /// Ativado só pela bancada que grava VRC2; mundo legado fica None.
     pub restock_clock: Option<crate::village_restock::DayStamp>,
+    #[cfg(feature="qa-native-world-clock")] pub(crate) native_clock:Option<crate::native_world_clock::Clock>,
     /// Inventário privado e lavoura somente no mundo QA marcado.
     pub villager_farm:Option<crate::villager_farm::FarmState>,
     /// Reprodução de aldeão QA exclusivamente em mundo V84 marcado.
@@ -126,6 +127,7 @@ pub struct World {
     wolf_archive:Vec<crate::wolf::WolfRecord>,
     armadillo_archive:Vec<crate::armadillo::ArmadilloRecord>,
     witch_archive:Vec<crate::witch::Record>,
+    #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec<crate::hut_cat_native::Record>,
     slime_archive:Vec<crate::slime::Record>,
     husk_archive:Vec<crate::husk::Record>,
     cave_spider_archive:Vec<crate::cave_spider::Record>,
@@ -208,6 +210,7 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             restock_clock: None,
+            #[cfg(feature="qa-native-world-clock")] native_clock:None,
             villager_farm:None,
             villager_breed:None,
             chunks: HashMap::new(),
@@ -232,6 +235,7 @@ impl World {
             #[cfg(feature="qa-cidade-ancestral")]
             cidade: Default::default(),
             witch_archive:Vec::new(),
+            #[cfg(feature="qa-hut-cat-native")] hut_cat_archive:Vec::new(),
             slime_archive:Vec::new(),husk_archive:Vec::new(),cave_spider_archive:Vec::new(),stray_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -924,6 +928,16 @@ impl World {
         if !crate::witch::valid(rs){return false;}self.witch_archive=rs.to_vec();true
     }
     pub(crate) fn take_witch_records(&mut self)->Vec<crate::witch::Record>{std::mem::take(&mut self.witch_archive)}
+    #[cfg(feature="qa-hut-cat-native")]
+    pub(crate) fn hut_cat_records(&self)->&[crate::hut_cat_native::Record]{&self.hut_cat_archive}
+    #[cfg(feature="qa-hut-cat-native")]
+    pub(crate) fn set_hut_cat_records(&mut self,rows:&[crate::hut_cat_native::Record])->bool{
+        if !crate::hut_cat_native::valid(rows){return false;}
+        self.hut_cat_archive=rows.to_vec();self.hut_cat_archive.sort_unstable_by_key(|r|r.id);true
+    }
+    #[cfg(feature="qa-hut-cat-native")]
+    pub(crate) fn take_hut_cat_records(&mut self)->Vec<crate::hut_cat_native::Record>{std::mem::take(&mut self.hut_cat_archive)}
+
     pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
         if !crate::wolf::valid(records){return false;}
         self.wolf_archive=records.to_vec();true

@@ -739,6 +739,8 @@ impl App {
         let (spawn,chunks)=prepared.into_initial();
         self.new_game_with_initial(seed,mode,spawn,Some(chunks));
         self.current_world=Some(entry);
+        #[cfg(feature="qa-native-clock-new-world")]
+        if ship.is_none(){self.maybe_begin_native_clock_new_world();}
         #[cfg(feature="qa-end-normal-world")]
         if ship.is_none(){self.maybe_begin_ordinary_end();}
         if !self.save_game_with_new_city(ship) {return;}
@@ -802,6 +804,8 @@ impl App {
         #[cfg(feature="qa-regional-clock-prototype")]
         self.begin_regional_clock(&entry)?;
         self.current_world = Some(entry);
+        #[cfg(feature="qa-native-clock-new-world")]
+        if proof.is_none(){self.maybe_begin_native_clock_new_world();}
         #[cfg(feature="qa-end-normal-world")]
         if proof.is_none(){self.maybe_begin_ordinary_end();}
         Ok(self.save_game_with_new_city(proof))
@@ -934,6 +938,8 @@ impl App {
             };
             self.new_game(seed, mode, spawn);
             self.current_world = Some(entry);
+            #[cfg(feature="qa-native-clock-new-world")]
+            {self.maybe_begin_native_clock_new_world();}
             if !self.save_game() { return; }
             self.refresh_worlds();
             self.goto(ShellScreen::Playing);
@@ -1051,6 +1057,7 @@ impl App {
         self.structures = StructureState::default();
         self.weather = Weather::new(seed);
         self.lightning_pos = None;
+        #[cfg(feature="qa-native-world-clock")] {self.native_clock=None;}
         self.day = DayCycle {
             day_length_secs: self.config.day_length_secs,
             ..DayCycle::default()
@@ -1185,12 +1192,17 @@ impl App {
         let recovery_active=crate::recovery_qa::active();
         #[cfg(not(feature="qa-recovery-compass-runtime"))]
         let recovery_active=false;
-        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime"))]
-        if recovery_active||cfg!(all(test,feature="qa-recovery-compass-death")){
+        #[cfg(feature="qa-recovery-death-native")]
+        let ordinary_death=self.current_world.as_ref().is_some_and(|e|!e.slug.starts_with("qa-")&&java_end_runtime::ordinary_path(&e.save_path)
+            &&std::fs::read_dir(&e.dir).is_ok_and(|mut d|d.all(|e|e.is_ok_and(|e|!e.file_name().to_string_lossy().starts_with("qa-")))));
+        #[cfg(not(feature="qa-recovery-death-native"))]
+        let ordinary_death=false;
+        #[cfg(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native"))]
+        if recovery_active||ordinary_death||cfg!(all(test,feature="qa-recovery-compass-death")){
             if let Some(death)=crate::compass::LastDeath::capture(self.world.dimension,death_pos){self.survival.last_death=Some(death);}
         }
-        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime")))]
-        let _=recovery_active;
+        #[cfg(not(any(all(test,feature="qa-recovery-compass-death"),feature="qa-recovery-compass-runtime",feature="qa-recovery-death-native")))]
+        let _=(recovery_active,ordinary_death);
         let xp_dropped = self.survival.experience.die();
         if xp_dropped > 0 {
             for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {
@@ -3283,5 +3295,132 @@ pub fn recovery_echo_process_proof()->Result<(),String>{
     a.close_ui();a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);reopen(&mut a)?;
     assert_eq!(a.survival.inventory.count_item(qa::ECHO),count);assert!(a.chests[&qa::ECHO_CHEST].is_empty());
     println!("RECOVERY_ECHO_REAL_CHEST_OK count={count} clicks={clicks} native_reopens=2 chest_empty=1 no_reroll=1 marginal_only=1");
+    Ok(())
+}
+
+/// Ordinary-world death target proof runs in the actual standalone
+/// executable, without activating the private R room or its item IDs.
+#[cfg(feature="qa-recovery-death-native")]
+pub fn recovery_native_death_process_proof()->Result<(),String>{
+    use crate::{compass::{LastDeath,recovery_frame},item::ITEM_COMPASS};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-death-process.txt");
+    let expected=b"TECHCRAFT NATIVE DEATH TARGET DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut app=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-death-audio.cfg"))));
+    if !app.create_world_with_proof(&worlds,"Ordinary death target",197,GameMode::Survival,None)?{return Err(app.error_message.clone());}
+    let entry=app.current_world.clone().ok_or("New world absent")?;
+    let initial=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert!(!initial.windows(4).any(|b|b==b"RCD1"));assert!(app.survival.last_death.is_none());
+    let north=Vec3::new(0.,0.,-1.);
+    app.eco=None;app.eco_texto=None;app.screen=ShellScreen::Playing;
+    let p=Vec3::new(10.25,150.75,0.75);
+    app.world.ensure_chunk(ChunkPos::from_world(10,0));
+    app.player.pos=p;app.survival.health=0.;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_COMPASS,1));
+    app.on_player_death();assert_eq!(app.screen,ShellScreen::Death);
+    let first=LastDeath::new(Dimension::Overworld,IVec3::new(10,150,0));
+    assert_eq!(app.survival.last_death,first);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_COMPASS).count(),1);
+    assert_eq!(recovery_frame(first,Dimension::Overworld,Vec3::new(0.5,150.,0.5),north),Some(8));
+    app.respawn_player();assert_eq!(app.survival.last_death,first);
+    assert!(app.save_game());
+    let first_bytes=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(first_bytes.windows(4).filter(|b|*b==b"RCD1").count(),1);
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-death-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
+    assert_eq!(cold.survival.last_death,first);assert_eq!(fs::read(&entry.save_path).map_err(|e|e.to_string())?,first_bytes);
+    cold.swap_to_dimension(Dimension::Infernal);assert_eq!(cold.world.dimension,Dimension::Infernal);
+    assert_eq!(recovery_frame(first,Dimension::Infernal,Vec3::ZERO,north),None);
+    cold.world.ensure_chunk(ChunkPos::from_world(-21,0));
+    cold.player.pos=Vec3::new(-20.25,150.5,0.75);cold.survival.health=0.;cold.on_player_death();
+    let second=LastDeath::new(Dimension::Infernal,IVec3::new(-21,150,0));
+    assert_eq!(cold.survival.last_death,second);assert_ne!(first,second);
+    assert_eq!(recovery_frame(second,Dimension::Infernal,Vec3::new(0.5,150.,0.5),north),Some(24));
+    cold.respawn_player();assert_eq!(cold.world.dimension,Dimension::Overworld);assert_eq!(cold.survival.last_death,second);
+    assert_eq!(recovery_frame(second,Dimension::Overworld,Vec3::ZERO,north),None);assert!(cold.save_game());
+    let raw=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(raw.windows(4).filter(|b|*b==b"RCD1").count(),1);assert_eq!(save::game_from_bytes(&raw).map_err(|e|format!("{e:?}"))?.player.unwrap().survival.last_death,second);
+    cold.load_save_from(&entry.save_path)?;assert_eq!(cold.survival.last_death,second);
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_DEATH_BEFORE"){fs::write(path,initial).map_err(|e|e.to_string())?;}
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_DEATH_AFTER"){fs::write(path,raw).map_err(|e|e.to_string())?;}
+    println!("RECOVERY_NATIVE_DEATH_ACTUAL_OK deaths=2 respawn=2 dimension=2 reopen=2 signed_coordinate=1 compass_drop=1 no_death_legacy=1");
+    Ok(())
+}
+
+#[cfg(feature="qa-recovery-native-items")]
+pub fn recovery_native_items_process_proof()->Result<(),String>{
+    use crate::{recovery_native as n,compass::LastDeath,item::ITEM_COMPASS};
+    use std::fs;
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-items-process.txt");let expected=b"TECHCRAFT NATIVE RECOVERY ITEMS DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-items-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary recovery items",199,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;
+    a.world.ensure_chunk(ChunkPos::from_world(10,0));a.player.pos=Vec3::new(10.25,150.75,0.75);
+    a.survival.health=0.;a.on_player_death();a.respawn_player();
+    let death=LastDeath::new(Dimension::Overworld,IVec3::new(10,150,0));assert_eq!(a.survival.last_death,death);
+    // Material acquisition is represented separately in the local table.
+    // This disposable fixture supplies exactly eight genuine echo shards
+    // and a compass; no pseudo disc fragments and no free output.
+    a.open_ui(3,3);for i in 0..9{a.craft_grid.cells[i]=Some(ItemStack::new(&a.items,if i==4{ITEM_COMPASS}else{n::ECHO},1));}
+    let (x0,y0,x1,y1)=inventory_layout(16./9.,3,3).output;a.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+    a.keys.insert(KeyCode::ShiftLeft);a.ui_click(false);a.keys.clear();a.close_ui();
+    assert_eq!(a.survival.inventory.count_item(n::COMPASS),1);assert!(a.craft_grid.cells.iter().all(Option::is_none));assert_eq!(a.survival.inventory.count_item(n::ECHO),0);
+    let index=a.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==n::COMPASS)).unwrap();assert!(index<9);
+    a.survival.inventory.selected=index;a.player.pos=Vec3::new(0.5,150.,0.5);a.player.yaw=0.;
+    let slot=a.slot_view(a.held_stack());assert_eq!(slot.tile,8);assert_eq!(slot.name,Some(n::COMPASS_NAME));
+    let(held,_)=a.viewmodel_vertices(16./9.,0.);assert!(held.iter().any(|v|v.tile==u32::from(n::compass_tile(8))));
+    let mut off=Vec::new();a.push_secondary_viewmodel(&mut off,a.held_stack().unwrap(),[1.,1.]);assert!(off.iter().all(|v|v.tile==u32::from(n::compass_tile(8)))&&!off.is_empty());
+    a.player.yaw=std::f32::consts::FRAC_PI_2;
+    let reversed=a.slot_view(a.held_stack());assert_ne!(reversed.tile,8);a.player.yaw=0.;
+    assert!(a.save_game());let raw=fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+    let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-recovery-items-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;cold.screen=ShellScreen::Playing;
+    assert_eq!(cold.survival.last_death,death);assert_eq!(cold.survival.inventory.count_item(n::COMPASS),1);assert_eq!(cold.slot_view(cold.held_stack()).tile,8);
+    cold.swap_to_dimension(Dimension::Infernal);
+    assert_eq!(crate::compass::recovery_frame(death,cold.world.dimension,cold.player.pos,Vec3::new(0.,0.,-1.)),None);
+    cold.survival.inventory.selected=index;cold.drop_selected(false);assert_eq!(cold.survival.inventory.count_item(n::COMPASS),0);
+    assert!(cold.drops.iter().any(|d|d.stack.item==n::COMPASS));assert!(cold.save_game());
+    if let Some(path)=std::env::var_os("TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS"){fs::write(path,fs::read(&entry.save_path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;}
+    println!("RECOVERY_NATIVE_ITEMS_ACTUAL_OK recipe=8+1 output=1 death_target=1 held=1 offhand=1 frame_turn=1 reopen=1 wrong_dim=1 native_drop=1");
+    Ok(())
+}
+
+#[cfg(feature="qa-recovery-native-items")]
+pub fn recovery_native_city_loot_process_proof()->Result<(),String>{
+    use crate::{recovery_native as n,cidade_ancestral::ruinas,structures::activate_structures};
+    let root=crate::launch_root::ordinary_end_root().ok_or("Ordinary launch required")?;
+    let marker=root.join("qa-recovery-native-city-process.txt");let expected=b"TECHCRAFT NATIVE CITY ECHO DISPOSABLE PROCESS 1\n";
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file()&&m.len()==expected.len()as u64)||std::fs::read(marker).ok().as_deref()!=Some(expected){return Err("Disposable proof marker required".into());}
+    let worlds=root.join("mundos");if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("Empty disposable worlds required".into());}
+    let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-city-echo-audio.cfg"))));
+    if !a.create_world_with_proof(&worlds,"Ordinary echo loot",7,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("New world absent")?;
+    a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;
+    let c=ruinas::centro(7,0,0);
+    for p in ruinas::baus(c){a.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));assert!(a.world.cidade_qa_em(p));assert!(crate::block::is_chest(a.world.get_block(p)));}
+    let data=crate::vanilla_data::global().ok_or("Authored local data missing")?;
+    assert!(data.native_echo_catalog.is_some());assert!(data.chest_loot(crate::vanilla_loot::ChestLootKind::AncientCity).is_some());
+    let n1=activate_structures(7,&a.world,&mut a.chests,&mut a.structures,&a.items,c.x as f32,c.z as f32);
+    assert_eq!(n1,4);
+    for p in ruinas::baus(c){let chest=&a.chests[&p];assert_eq!(chest.slots.iter().flatten().map(|s|u32::from(s.count)).sum::<u32>(),2);
+        assert!(chest.slots.iter().flatten().all(|s|s.item==n::ECHO));}
+    // Ordinary generated chest delivery is one-shot, and its native
+    // inventory survives cold save/open without re-rolling the table.
+    assert_eq!(activate_structures(7,&a.world,&mut a.chests,&mut a.structures,&a.items,c.x as f32,c.z as f32),0);
+    assert!(a.save_game());let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("native-city-echo-audio.cfg"))));
+    cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;
+    for p in ruinas::baus(c){cold.world.ensure_chunk(ChunkPos::from_world(p.x,p.z));assert!(cold.structures.delivered.contains(&p));
+        assert_eq!(cold.chests[&p].slots.iter().flatten().filter(|s|s.item==n::ECHO).map(|s|u32::from(s.count)).sum::<u32>(),2);}
+    assert_eq!(activate_structures(7,&cold.world,&mut cold.chests,&mut cold.structures,&cold.items,c.x as f32,c.z as f32),0);
+    println!("RECOVERY_NATIVE_CITY_LOCAL_OK ordinary=1 actual_city=1 chests=4 echo=8 reopen=1 no_reroll=1 authored_loot=1");
     Ok(())
 }

@@ -48,6 +48,10 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    #[cfg(feature="qa-stonecutter-native")]
+    if crate::stonecutter_native::state(block).is_some(){return Some("stonecutter");}
+    #[cfg(feature="qa-vine-native")]
+    if crate::vine_native::Vine::from_block(block).is_some(){return Some("vine");}
     #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
     if crate::stonecutter_station_qa::state(block).is_some(){return Some("stonecutter");}
     if let Some(s)=crate::cave_vine::State::from_id(block){return Some(s.model());}
@@ -252,6 +256,10 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    #[cfg(feature="qa-stonecutter-native")]
+    if let Some((_,name))=crate::stonecutter_native::MAPPINGS.iter().find(|(id,_)|*id==block){return vec![("facing",*name)];}
+    #[cfg(feature="qa-vine-native")]
+    if let Some(v)=crate::vine_native::Vine::from_block(block){return v.properties().into_iter().map(|(k,on)|(k,if on{"true"}else{"false"})).collect();}
     if let Some(s)=crate::cave_vine::State::from_id(block){return vec![("berries",s.berry_property())];}
     if crate::cavernas::is_cavern_block(block){return crate::cavernas::state_props(block);}
     if let Some(a)=crate::sweet_berry::age(block){return vec![("age",["0","1","2","3"][a as usize])];}
@@ -419,6 +427,7 @@ pub enum ChestLootKind {
     StrongholdLibrary,
     StrongholdCorridor,
     NetherBridge,
+    #[cfg(feature="qa-recovery-native-items")] AncientCity,
 }
 
 impl ChestLootKind {
@@ -437,6 +446,7 @@ impl ChestLootKind {
             ChestLootKind::StrongholdLibrary => "chests/stronghold_library",
             ChestLootKind::StrongholdCorridor => "chests/stronghold_corridor",
             ChestLootKind::NetherBridge => "chests/nether_bridge",
+            #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity=>"chests/ancient_city",
         }
     }
 
@@ -455,11 +465,12 @@ impl ChestLootKind {
             ChestLootKind::StrongholdLibrary => "fortaleza-biblioteca",
             ChestLootKind::StrongholdCorridor => "fortaleza-corredor",
             ChestLootKind::NetherBridge => "fortaleza-infernal",
+            #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity=>"cidade-ancestral",
         }
     }
 }
 
-pub const ALL_CHESTS: [ChestLootKind; 13] = [
+pub const ALL_CHESTS: [ChestLootKind; 13+cfg!(feature="qa-recovery-native-items")as usize] = [
     ChestLootKind::DesertTemple,
     ChestLootKind::ShipwreckSupply,
     ChestLootKind::ShipwreckTreasure,
@@ -473,6 +484,7 @@ pub const ALL_CHESTS: [ChestLootKind; 13] = [
     ChestLootKind::StrongholdLibrary,
     ChestLootKind::StrongholdCorridor,
     ChestLootKind::NetherBridge,
+    #[cfg(feature="qa-recovery-native-items")] ChestLootKind::AncientCity,
 ];
 
 // ------------------------------------------------------------------

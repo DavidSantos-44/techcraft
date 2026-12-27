@@ -1,0 +1,38 @@
+name: Native 20 Hz world clock, sleep and exact archive
+on:
+  push:
+    branches: ['dot/qa-native-world-clock']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  clock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-world-clock
+      - name: Real App simulation, archive, sleep and mixed five-slot hopper
+        run: |
+          export TECHCRAFT_NATIVE_CLOCK_WITNESS="$RUNNER_TEMP/native-clock.dvxl"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-native-world-clock --lib native_world_clock -- --nocapture --test-threads=1
+          test -s "$TECHCRAFT_NATIVE_CLOCK_WITNESS"
+          cargo test --locked --features main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser --lib native_world_clock_old_reader_refuses_actual_witness -- --nocapture

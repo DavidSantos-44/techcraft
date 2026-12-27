@@ -1,0 +1,7 @@
+# Persistência do gato residente da cabana (candidata)
+
+A cabana natural já tinha um marcador de entrega único. O gato criado como `MobKind::Cat`, porém, não era incluído nas rotinas de gravação de criaturas comuns: saía do jogo, o marcador continuava presente e o residente desaparecia. A QA de gato domesticável tem outro carrier e não é reutilizada por engano.
+
+`qa-hut-cat-native` depende da cabana de pântano, permanece fora de `main-consolidada`. O estado vivo conserva identidade/RNG, posição, velocidade, direção, saúde, estado de IA, centro de origem, temporizadores, direção de passeio e efeitos. O HCT1 é um envelope condicional, ordenado por dimensão/ID, por fora do save nativo anterior, com tamanho limitado, CRC, validação dos campos finitos e rejeição de duplicatas. Sem gatos, os bytes anteriores são exatos. Leitores antigos recusam o formato em vez de descartar silenciosamente o gato. A rotina valida antes de substituir o arquivo e trata a dimensão ativa e as inativas. Em carregamento, restaura o corpo antes da associação de guias.
+
+A prova App usa uma cabana natural da seed 191, ativação real, salva gato com HP7, reabre, troca para Infernal (gato dormente), salva/reabre, retorna e verifica identidade/estado, depois mata o residente e confirma que o marcador original não o recria. Esta prova não implementa a população natural adicional de gatos no pântano, domesticação, variedades nem alterações no comportamento de spawn; a bruxa usa seu carrier anterior. Aprovação visual e promoção a main continuam separadas.

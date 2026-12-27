@@ -25,6 +25,8 @@ pub enum Catch {
 pub enum WaterCell {
     Unloaded,
     Air,
+    #[cfg(feature="qa-lily-pad")]
+    LilyPad,
     /// Bloco-fonte: pode compor a área de tesouro.
     Water,
     /// Água lateral ou em queda: a boia funciona, mas não vale para tesouro.
@@ -394,9 +396,10 @@ pub fn open_water(p: IVec3, cell: &impl Fn(IVec3) -> WaterCell) -> bool {
                 (1, WaterCell::Air),
                 (2, WaterCell::Air),
             ] {
-                if cell(p + IVec3::new(dx, dy, dz)) != expected {
-                    return false;
-                }
+                let actual=cell(p + IVec3::new(dx, dy, dz));
+                #[cfg(feature="qa-lily-pad")]
+                if expected==WaterCell::Air&&actual==WaterCell::LilyPad{continue;}
+                if actual!=expected{return false;}
             }
         }
     }
@@ -408,6 +411,8 @@ pub fn world_cell(world: &World, p: IVec3) -> WaterCell {
         return WaterCell::Unloaded;
     }
     let b = world.get_block(p);
+    #[cfg(feature="qa-lily-pad")]
+    if b==block::LILY_PAD{return WaterCell::LilyPad;}
     if b.is_air() {
         WaterCell::Air
     } else if b == block::WATER {

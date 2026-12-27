@@ -81,6 +81,8 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
         }));
         #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
         let shape=shape.or_else(||crate::stonecutter_station_qa::shape_at(id,cell));
+        #[cfg(feature="qa-stonecutter-native")]
+        let shape=shape.or_else(||crate::stonecutter_native::shape_at(id,cell));
         if let Some(box_shape) = shape {
             let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)
                 .filter(|d| *d >= entry - 1e-5 && *d <= exit + 1e-5)?;
@@ -104,6 +106,13 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
                 }
             }
             return Some(distance);
+        }
+        #[cfg(feature="qa-vine-native")]
+        if let Some(v)=crate::vine_native::Vine::from_block(id){
+            let (d,side)=crate::vine_native::ray_selection(v,cell,origin,dir,max_dist)?;
+            if d<entry-1e-5||d>exit+1e-5{return None;}
+            let off=side.offset();shape_normal=Some(IVec3::new(-off.x,-off.y,-off.z));
+            return Some(d);
         }
         if let Some(facing)=crate::block::ladder_facing(id) {
             let (a,b)=crate::block::ladder_bounds(facing);
