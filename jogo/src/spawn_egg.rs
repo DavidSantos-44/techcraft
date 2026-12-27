@@ -57,3 +57,5 @@ fn spawn_egg_catalog_exact_source_subset_and_native_registry(){
     let all=creative_tab_offers(&reg,CreativeTab::Search,"ovo gerador",&str::trim);assert_eq!(all,expected);
     println!("SPAWN_EGG_CATALOG_OK source_order={} distinct_ids={} stack64={} tab=1 search={}",EGGS.len(),EGGS.len(),EGGS.len(),EGGS.len());
 }
+
+#[path="spawn_egg_source_catalog.rs"] pub(crate) mod source_catalog;
