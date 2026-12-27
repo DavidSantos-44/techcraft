@@ -162,6 +162,7 @@ qa-skeleton-trap-player-bow = ["qa-skeleton-trap-items"]
 qa-skeleton-trap-player-helmet = ["qa-skeleton-trap-items"]
 qa-skeleton-trap-combined-app = ["qa-skeleton-trap-credit","qa-skeleton-trap-storm-app","qa-skeleton-trap-player-bow","qa-skeleton-trap-player-helmet"]
 qa-spawn-egg-catalog = []
+qa-spawn-egg-app = ["qa-spawn-egg-profile"]
 qa-spawn-egg-profile = ["qa-spawn-egg-rabbit-visual"]
 qa-spawn-egg-rabbit-visual = ["qa-spawn-egg-farm"]
 qa-spawn-egg-farm = ["qa-spawn-egg-catalog","qa-farm-source-dimensions","qa-slime-scheduler-native"]
@@ -758,3 +759,7 @@ required-features = ["main-consolidada","qa-general72-stage"]
 [[example]]
 name = "qa_skeleton_trap_stage"
 required-features = ["qa-skeleton-trap-app"]
+
+[[example]]
+name = "qa_spawn_egg_stage"
+required-features = ["qa-spawn-egg-app"]

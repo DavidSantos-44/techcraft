@@ -4261,6 +4261,7 @@ fn push_creative_category_tabs(
     mouse: (f32, f32), aspect: f32, pack: Option<&crate::texpack::TexturePack>,
 ) {
     for (tab, &icon) in CREATIVE_TABS.into_iter().zip(icons) {
+        #[cfg(feature="qa-spawn-egg-app")] if tab==CreativeTab::SpawnEggs&&icon.color.is_none(){continue;}
         let r = tab.rect(panel);
         let (row, col) = tab.position();
         let sprite = pack.and_then(|p| p.hud().creative_category_tabs[row][col][usize::from(tab == selected)].as_ref());
@@ -4431,7 +4432,7 @@ pub fn build_creative_tabbed_ui(
         );
     }
     let name_top = layout.name_line.3 - 0.010;
-    let hovered_tab = tabs.and_then(|_| creative_tab_hit(layout.panel, mouse_ndc)).map(CreativeTab::label);
+    let hovered_tab = tabs.and_then(|(_,icons)|creative_tab_hit(layout.panel,mouse_ndc).filter(|tab|CREATIVE_TABS.iter().position(|t|t==tab).is_some_and(|i|icons[i].color.is_some()))).map(CreativeTab::label);
     let hover_name = hovered_tab.or(hover_name);
     let label = hover_name.unwrap_or("Clique pega a pilha - Shift-clique guarda - roda pagina");
     let px = fit_px_h(label, layout.name_line.2 - layout.name_line.0, 0.0105, aspect);

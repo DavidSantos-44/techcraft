@@ -864,6 +864,7 @@ struct Gfx {
     #[cfg(feature="qa-ocelot-app")] ocelot_atlas:Option<u32>,
     #[cfg(feature="qa-equine-visual")] equine_atlas_start:Option<u32>,
     #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile:Option<u32>,
+    #[cfg(feature="qa-spawn-egg-app")] rabbit_egg_atlas_start:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
     cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
@@ -1376,6 +1377,18 @@ impl Gfx {
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_skeleton_helmet(&p).ok()))
                 };
                 let image=local.unwrap_or_else(crate::texpack::fallback_skeleton_helmet);atlas_data.extend_from_slice(&image.rgba);(total_layers+1,Some(total_layers))
+            }else{(total_layers,None)}
+        };
+        #[cfg(feature="qa-spawn-egg-app")]
+        let (total_layers,rabbit_egg_atlas_start)={
+            if spawn_egg_app::visual_root_authenticated()&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(6)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
+                let local=if std::env::var("TEXTURAS_MINECRAFT").is_ok_and(|v|v.eq_ignore_ascii_case("off")){None}else{
+                    crate::texpack::global().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p.source_path).ok())
+                        .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::local_rabbit_egg_sheets(&p).ok()))
+                };
+                let sheets=local.unwrap_or_else(crate::texpack::fallback_rabbit_egg_sheets);
+                for image in &sheets{atlas_data.extend_from_slice(&image.rgba);}
+                (total_layers+6,Some(total_layers))
             }else{(total_layers,None)}
         };
         crate::diag::info(&format!(
@@ -1898,6 +1911,7 @@ impl Gfx {
             #[cfg(feature="qa-ocelot-app")] ocelot_atlas,
             #[cfg(feature="qa-equine-visual")] equine_atlas_start,
             #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile,
+            #[cfg(feature="qa-spawn-egg-app")] rabbit_egg_atlas_start,
             #[cfg(feature = "qa-cat-arena")]
             cat_atlas,
             shadow_view,
@@ -2910,6 +2924,7 @@ struct App {
     #[cfg(feature="qa-parrot-natural-app")] parrot_natural:Option<parrot_natural_app::Runtime>,
     #[cfg(feature="qa-donkey-natural-app")] donkey_natural:Option<donkey_natural_app::Runtime>,
     #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:Option<skeleton_trap_app::Runtime>,
+    #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3285,6 +3300,7 @@ impl App {
             creative_personal: false,
             creative_tab: Default::default(),
             creative_results: None,
+            #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:None,
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
@@ -6604,6 +6620,10 @@ impl App {
         if created_repair{self.end_golem_live_tick();}
     }
     fn use_right_body(&mut self, initial_click: bool,_created_repair:bool) {
+        #[cfg(feature="qa-spawn-egg-app")]
+        if self.held_stack().is_some_and(|s|crate::spawn_egg::by_item(s.item).is_some()){
+            if initial_click{self.use_spawn_egg_crosshair();}return;
+        }
         #[cfg(feature="qa-player-snowball-runtime")]
         if self.snowball_trial.is_some(){if initial_click{self.snowball_qa_throw();}return;}
         let eye = self.player.eye();
@@ -9672,15 +9692,22 @@ impl App {
         let tab = self.creative_tab;
         let query = if tab == crate::hud::CreativeTab::Search { &self.creative_search } else { "" };
         if let Some((stored_tab, stored_query, items)) = self.creative_results.as_ref() {
-            if *stored_tab == tab && stored_query == query { return Arc::clone(items); }
+            #[cfg(feature="qa-spawn-egg-app")]
+            let allowed=self.spawn_egg_active()||!items.iter().any(|o|matches!(o,CreativeOffer::Item(id) if crate::spawn_egg::by_item(*id).is_some()));
+            #[cfg(not(feature="qa-spawn-egg-app"))]let allowed=true;
+            if allowed&&*stored_tab == tab && stored_query == query { return Arc::clone(items); }
         }
-        let items: Arc<[CreativeOffer]> = crate::hud::creative_tab_offers(&self.items, tab, query, &nome_exibido).into();
+        let offered=crate::hud::creative_tab_offers(&self.items, tab, query, &nome_exibido);
+        #[cfg(feature="qa-spawn-egg-app")]
+        let offered=if self.spawn_egg_active(){offered}else{offered.into_iter().filter(|o|!matches!(o,CreativeOffer::Item(id) if crate::spawn_egg::by_item(*id).is_some())).collect()};
+        let items: Arc<[CreativeOffer]> = offered.into();
         self.creative_results = Some((tab, query.to_owned(), Arc::clone(&items)));
         items
     }
 
     fn switch_creative_tab(&mut self, tab: crate::hud::CreativeTab, focus_search: bool) {
         use crate::hud::CreativeTab;
+        #[cfg(feature="qa-spawn-egg-app")] if tab==CreativeTab::SpawnEggs&&!self.spawn_egg_active(){return;}
         if self.creative_tab != tab {
             self.creative_page = 0;
             self.creative_search.clear();
@@ -9691,7 +9718,10 @@ impl App {
     }
 
     fn creative_tab_icons(&self) -> [SlotView; crate::hud::CREATIVE_TABS.len()] {
-        crate::hud::CREATIVE_TABS.map(|tab| self.slot_view(Some(ItemStack::new(&self.items, tab.icon(), 1))))
+        crate::hud::CREATIVE_TABS.map(|tab| {
+            #[cfg(feature="qa-spawn-egg-app")] if tab==crate::hud::CreativeTab::SpawnEggs&&!self.spawn_egg_active(){return SlotView::default();}
+            self.slot_view(Some(ItemStack::new(&self.items, tab.icon(), 1)))
+        })
     }
 
     /// Clique no inventário criativo: grade pega pilha cheia (direito
@@ -11936,6 +11966,8 @@ impl App {
         if !self.archive_goat_ram_stage(new_city.is_some()){
             self.show_error("NÃO DEU PARA SALVAR","Investida em andamento ou fora da bancada assinada; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;
         }
+        #[cfg(feature="qa-spawn-egg-app")]
+        if !self.spawn_egg_save_scope(){self.show_error("NÃO DEU PARA SALVAR","Ovos fora da bancada assinada. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-skeleton-trap-app")]
         if !self.archive_skeleton_trap(){self.show_error("NÃO DEU PARA SALVAR","Armadilha fora da bancada assinada ou vínculo inválido; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-ocelot-app")]
@@ -12580,6 +12612,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-spawn-egg-app")] let egg_room=spawn_egg_app::prepare_open(path)?;
         #[cfg(all(feature="qa-armadillo-scute-archive",not(feature="qa-armadillo-scute-app")))]
         if save::armadillo_scute_header(path){
             return Err("Arquivo de relógio de escama fora da bancada assinada. Arquivo mantido.".into());
@@ -12659,6 +12692,7 @@ impl App {
             if ocelot_room{self.bind_ocelot_room(path)?;}}
         #[cfg(feature="qa-donkey-natural-app")] {self.donkey_natural=None;if donkey_natural_app::claims(path){self.bind_donkey_natural(path)?;}}
         #[cfg(feature="qa-skeleton-trap-app")] {self.skeleton_trap=None;if skeleton_trap_app::claims(path){self.bind_skeleton_trap(path)?;}}
+        #[cfg(feature="qa-spawn-egg-app")] self.bind_spawn_egg_room(path,egg_room)?;
         Ok(())
     }
 
@@ -12686,6 +12720,9 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(not(feature="qa-spawn-egg-app"))] if path.parent().is_some_and(|p|p.join("spawn-egg-cena.cfg").symlink_metadata().is_ok()){return Err("Ovos de geração exigem executável QA".into());}
+        #[cfg(all(feature="qa-spawn-egg-profile",not(feature="qa-spawn-egg-app")))] if save::spawn_egg_header(path){return Err("SEG1 fora da bancada assinada".into());}
+        #[cfg(feature="qa-spawn-egg-app")] if spawn_egg_app::claims(path)&&!spawn_egg_app::signed(path){return Err("SEG1 fora da bancada assinada".into());}
         #[cfg(not(feature="qa-skeleton-trap-app"))] if path.parent().is_some_and(|p|p.join("skeleton-trap-cena.cfg").symlink_metadata().is_ok()){return Err("Armadilha exige executável QA".into());}
         #[cfg(all(feature="qa-skeleton-trap-profile",not(feature="qa-skeleton-trap-app")))] if save::skeleton_trap_header(path){return Err("STQ1 fora da bancada assinada".into());}
         #[cfg(feature="qa-equine-cargo-app")] let equine_room=equine_cargo_app::prepare_open(path)?;
@@ -17587,6 +17624,8 @@ impl App {
             for face in faces {
                 let n = orient(face.normal);
                 let tile=wolf_render_tile(mob,face.tile);
+                #[cfg(feature="qa-spawn-egg-app")]
+                let tile=if mob.egg_rabbit_variant().is_some(){crate::mob_model::rabbit_egg_face_tile(mob,face.tile,self.gfx.as_ref().and_then(|g|g.rabbit_egg_atlas_start))}else{tile};
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
@@ -29309,3 +29348,6 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-skeleton-trap-app")] mod skeleton_trap_app;
 #[cfg(feature="qa-skeleton-trap-app")] pub use skeleton_trap_app::{prepare_skeleton_trap_stage,skeleton_trap_open_proof};
 #[cfg(feature="qa-skeleton-trap-visual")] mod skeleton_trap_visual;
+
+#[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
+#[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};

@@ -9674,3 +9674,8 @@ fn skeleton_trap_player_gear_arrow_old_reader_refuses_positive(){
 #[test]fn spawn_egg_profile_old_reader_refuses_positive(){
     let Some(path)=std::env::var_os("TECHCRAFT_SEG1_WITNESS")else{return};let raw=std::fs::read(path).unwrap();assert!(game_from_bytes(&raw).is_err());println!("SPAWN_EGG_PROFILE_OLD_REFUSED");
 }
+
+#[cfg(feature="qa-spawn-egg-profile")]
+pub(crate) fn spawn_egg_header(path:&std::path::Path)->bool{
+    let mut b=[0;8];std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_ok()&&save_version_of(&b)==Some(spawn_egg_profile::VERSION)
+}
