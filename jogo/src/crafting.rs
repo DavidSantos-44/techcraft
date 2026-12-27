@@ -1245,6 +1245,11 @@ pub fn recipes() -> Vec<Recipe> {
             }
         }
     }
+    #[cfg(feature="qa-hay-native")]
+    {
+        result.push(Recipe::shaped(crate::hay_native::NAME,&[&[wheat;3],&[wheat;3],&[wheat;3]],crate::hay_native::ITEM,1));
+        result.push(Recipe::shapeless("trigo",vec![crate::hay_native::ITEM],ITEM_WHEAT,9));
+    }
     result
 }
 

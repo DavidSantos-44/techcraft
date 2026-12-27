@@ -375,11 +375,13 @@ mod masmorra;
 mod tridente;
 #[cfg(feature="qa-aldeia")] mod aldeia;
 mod brasa;
+#[cfg(feature="qa-horse-life-native")] mod horse_life_profile;
 fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-hut-cat-native")] if version==hut_cat_profile::VERSION{return true;}
     #[cfg(feature="qa-native-world-clock")] if version==native_clock_profile::VERSION{return true;}
     #[cfg(feature="qa-composter-common-native")] if version==composter_common_profile::VERSION{return true;}
     #[cfg(feature="qa-common-hopper-native")] if version==common_hopper_profile::VERSION{return true;}
+    #[cfg(feature="qa-horse-life-native")] if version==horse_life_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-aldeia")] if version==aldeia::VERSAO{return true;}
     if version==SAVE_VERSION_VELA_CORDA{return true;}
@@ -1273,7 +1275,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
-    brasa::wrap(out,world,extras,others)
+    let out=brasa::wrap(out,world,extras,others);
+    #[cfg(feature="qa-horse-life-native")] let out=horse_life_profile::wrap(out,world,others);
+    out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let worlds=||std::iter::once(world).chain(others.iter().map(|(w,_)|*w));
@@ -3544,6 +3548,7 @@ impl<'a> Reader<'a> {
         }
         if item.0==4194&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
         if (4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"){return Err(SaveError::CorruptChunk);}
+        if item.0==4200&&!cfg!(feature="qa-hay-native"){return Err(SaveError::CorruptChunk);}
         if item.0==3700{
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             let permitted=crate::stonecutter_station_qa::private_read();
@@ -3605,7 +3610,7 @@ impl<'a> Reader<'a> {
         let mut out = Vec::new();
         for _ in 0..count {
             let item = ItemId(self.u16()?);
-            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
+            if matches!(item.0,3700|3800|4100|4101)||(item.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&item.0)&&!cfg!(feature="qa-recovery-native-items"))||(item.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
                 out.push((item, amount));
@@ -3615,7 +3620,7 @@ impl<'a> Reader<'a> {
     }
     fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
         let output = ItemId(self.u16()?);
-        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items")){return Err(SaveError::CorruptChunk);}
+        if matches!(output.0,3700|3800|4100|4101)||(output.0==4194&&!cfg!(feature="qa-stonecutter-native"))||((4198..=4199).contains(&output.0)&&!cfg!(feature="qa-recovery-native-items"))||(output.0==4200&&!cfg!(feature="qa-hay-native")){return Err(SaveError::CorruptChunk);}
         let output_count = self.u8()?;
         let inputs = self.amounts()?;
         Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
@@ -3752,6 +3757,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     if save_version_of(data)==Some(common_hopper_profile::VERSION){return common_hopper_profile::open(data);}
     #[cfg(feature="qa-composter-common-native")]
     if save_version_of(data)==Some(composter_common_profile::VERSION){return composter_common_profile::open(data);}
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(data)==Some(horse_life_profile::VERSION){return horse_life_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
     // Aldeia zumbi QA (ALZ1) e o envelope mais externo (porte
     // PR #159); ler() desembrulha e recorre em game_from_bytes,
@@ -5496,6 +5502,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
                 if !allowed{return Err(SaveError::CorruptChunk);}
             }
             if (4194..=4197).contains(&id.0)&&!cfg!(feature="qa-stonecutter-native"){return Err(SaveError::CorruptChunk);}
+            if (4200..=4202).contains(&id.0)&&!cfg!(feature="qa-hay-native"){return Err(SaveError::CorruptChunk);}
             if (4190..=4193).contains(&id.0){
                 #[cfg(feature="qa-common-hopper-oriented-block")]
                 let allowed=common_hopper_profile::decoding_inner();
@@ -6107,6 +6114,7 @@ fn validate_save_bytes(bytes:&[u8])->Result<(),SaveError>{game_from_bytes(bytes)
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-hut-cat-native")] if save_version_of(bytes)==Some(hut_cat_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-native-world-clock")] if save_version_of(bytes)==Some(native_clock_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-horse-life-native")] if save_version_of(bytes)==Some(horse_life_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-aldeia")] if save_version_of(bytes)==Some(aldeia::VERSAO){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-masmorra")] if save_version_of(bytes)==Some(masmorra::VERSAO){validate_save_bytes(bytes)?;}
@@ -9091,6 +9099,26 @@ fn recovery_native_items_old_reader_refuses_actual_drop(){
     }
 }
 
+#[cfg(all(test,not(feature="qa-hay-native")))]
+#[test]
+fn hay_native_old_reader_refuses_actual_block_and_item(){
+    for key in ["TECHCRAFT_HAY_BLOCK_WITNESS","TECHCRAFT_HAY_ITEM_WITNESS"]{
+        if let Some(path)=std::env::var_os(key){
+            let raw=std::fs::read(path).unwrap();
+            assert!(game_from_bytes(&raw).is_err(),"{key}");
+            println!("HAY_NATIVE_OLD_READER_REFUSED {key}");
+        }
+    }
+}
+
+#[cfg(all(test,not(feature="qa-horse-life-native")))]
+#[test]
+fn horse_life_old_reader_refuses_witness(){
+    let Some(p)=std::env::var_os("TECHCRAFT_HORSE_LIFE_WITNESS")else{return;};
+    let bytes=std::fs::read(p).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
+    assert!(game_from_bytes(&bytes).is_err());println!("HORSE_LIFE_OLD_READER_REFUSED");
+}
+
 #[cfg(all(test,feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
 #[test]
 fn approved_g51_brasa_hopper_composter_combined_archive(){
@@ -9202,4 +9230,62 @@ fn approved_g55_brasa_clock_cat_hopper_composter_combined_archive(){
     assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
     if let Some(path)=std::env::var_os("TECHCRAFT_G55_BRASA_MIXED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
     println!("G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=5 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
+
+#[cfg(all(test,feature="qa-horse-life-native",feature="qa-hut-cat-native",feature="qa-native-world-clock",feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let cats=crate::hut_cat_native::snapshot(&[Mob::new(MobKind::Cat,Vec3::new(-30.,170.,18.),73)]);
+    assert!(w.set_hut_cat_records(&cats));
+    let clock=crate::native_world_clock::Clock::from_parts(73_000,192,500_000_000,true).unwrap();
+    w.native_clock=Some(clock);
+    use crate::{horse::HorseRecord,horse_breeding::{Archive,Record,Life,Phenotype,Attributes}};
+    let horse=HorseRecord{id:1,pos:Vec3::new(-30.,170.,18.),yaw:0.,temper:3,tamed:false,saddled:false,health:20.,armor:None};
+    assert!(w.set_horse_records(&[horse]));
+    let row=Record{id:1,life:Life::baby(),phenotype:Phenotype{color:4,markings:3},attributes:Attributes{health:24.,jump_strength:0.71,movement_speed:0.21}};
+    let archive=Archive{records:vec![row],phase:0.021};assert!(w.set_horse_life_archive(Some(archive.clone())));
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(horse_life_profile::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"HLFF");
+    assert_eq!(&bytes[ftr+4..ftr+8],b"BRS1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,horse_life_profile::VERSION);
+    assert_eq!(game.world.horse_life_archive(),Some(&archive));
+    assert_eq!(game.world.native_clock,Some(clock));
+    assert_eq!(game.world.hut_cat_records(),cats.as_slice());
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G56_SIX_ENVELOPE_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=6 horse=1 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
 }

@@ -1,0 +1,330 @@
+name: Validate approved G51-G56 and Astra visuals 170-185
+on:
+  push:
+    branches: ['dot/qa-approved-g56-170-185-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact approved identities and G55 merge provenance
+        run: python qa-trabalho/integracao/approved_g56_170_185_verify.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux ordinary rendering dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Full combined source tests, exact G51 atlas and old reader guards
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/g51-hpc.dvxl"
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/g51-ejn.dvxl"
+          export TECHCRAFT_COMMON_COMPOSTER_OUT="$RUNNER_TEMP/g51-cmp.dvxl"
+          export TECHCRAFT_COMMON_HOPPER_OUT="$RUNNER_TEMP/g51-hopper.dvxl"
+          export TECHCRAFT_G51_BRASA_MIXED_WITNESS="$RUNNER_TEMP/g51-bhc.dvxl"
+          export TECHCRAFT_SWAMP_WATER_WITNESS="$RUNNER_TEMP/g52-swamp-water.bin"
+          export TECHCRAFT_LILY_PAD_WITNESS="$RUNNER_TEMP/g52-lily.dvxl"
+          export TECHCRAFT_HUT_CAT_WITNESS="$RUNNER_TEMP/g53-hct.dvxl"
+          export TECHCRAFT_NATIVE_CLOCK_WITNESS="$RUNNER_TEMP/g53-nwc.dvxl"
+          export TECHCRAFT_VINE_WITNESS="$RUNNER_TEMP/g53-vine.dvxl"
+          export TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/g53-worldgen.bin"
+          export TECHCRAFT_G55_BRASA_MIXED_WITNESS="$RUNNER_TEMP/g55-bnhhc.dvxl"
+          export TECHCRAFT_G56_SIX_ENVELOPE_WITNESS="$RUNNER_TEMP/g56-six.dvxl"
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/g51-mixed.log" 2>&1 || { tail -500 "$RUNNER_TEMP/g51-mixed.log"; exit 1; }
+          grep -E 'GENERAL51_EJN1_HPC1_MIXED_OK|COMMON_HOPPER_DROPS_APP_OK|COMMON_HOPPER_DROPS_INDEX_DENSE_OK|GENERAL51_ORIGINAL_MAIN_ATLAS|G51_BRASA_HPC1_CMP1_MIXED_OK|test result:' "$RUNNER_TEMP/g51-mixed.log"
+          for marker in GENERAL51_EJN1_HPC1_MIXED_OK COMMON_HOPPER_DROPS_APP_OK COMMON_HOPPER_DROPS_INDEX_DENSE_OK G51_BRASA_HPC1_CMP1_MIXED_OK; do grep -q "$marker" "$RUNNER_TEMP/g51-mixed.log"; done
+          for marker in SWAMP_NATIVE_WORLDGEN_CENSUS LILY_PAD_BOAT_APP_OK HUT_CAT_NATIVE_APP_OK VINE_NATIVE_KERNEL_OK VINE_WORLDGEN_REAL_OK NATIVE_WORLD_CLOCK_APP_OK NWC1_HCT1_HPC1_MIX_OK RECOVERY_NATIVE_ITEMS_CORE_OK STONECUTTER_NATIVE_LOCAL_ART_OK CONNECTIVITY_MAP_ACTUAL_APP_OK G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK HORSE_ATTRIBUTE_REFERENCE_OK HORSE_LIFE_PROFILE_OK HORSE_NATIVE_BODY_RIG_OK HORSE_NATIVE_BIRTH_CORE_OK HORSE_NATIVE_SPAWN_GROUP_OK HORSE_NATIVE_SPAWN_RECORDS_OK HORSE_NATIVE_MOTION_CORE_OK HORSE_NATIVE_MOTION_APP_OK HORSE_NATIVE_APPROACH_CORE_OK HORSE_HAY_ARCHIVE_OK HAY_NATIVE_CORE_OK HAY_NATIVE_MESH_OK HAY_NATIVE_LOCAL_ART_OK HAY_NATIVE_APP_OK HAY_NATIVE_INTERACTIONS_OK HAY_NATIVE_SIGNAL_OK; do grep -q "$marker" "$RUNNER_TEMP/g51-mixed.log"; done
+          for file in "$TECHCRAFT_SWAMP_WATER_WITNESS" "$TECHCRAFT_LILY_PAD_WITNESS" "$TECHCRAFT_HUT_CAT_WITNESS" "$TECHCRAFT_NATIVE_CLOCK_WITNESS" "$TECHCRAFT_VINE_WITNESS" "$TECHCRAFT_VINE_WORLDGEN_WITNESS" "$TECHCRAFT_G55_BRASA_MIXED_WITNESS" "$TECHCRAFT_G56_SIX_ENVELOPE_WITNESS"; do test -s "$file"; done
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g51-mixed.log"; fi
+          cargo test --locked --features main-consolidada-g50-reference --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g51-original-atlas.log"
+          diff <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-mixed.log") <(grep -oE 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=[0-9]+ sha=[0-9a-f]{64}' "$RUNNER_TEMP/g51-original-atlas.log")
+          for test in common_hopper_side_raw_dvxl_rejected_without_native_envelope composter_common_old_reader_refuses common_hopper_old_reader_refuses approved_g51_brasa_native_inner_old_reader_refuses; do
+            cargo test --locked --features main-consolidada-g50-reference --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g51-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-$test.log"
+          done
+          grep -q COMPOSTER_COMMON_OLD_READER_REFUSED "$RUNNER_TEMP/g51-composter_common_old_reader_refuses.log"
+          grep -q COMMON_HOPPER_OLD_READER_REFUSES_HPC1 "$RUNNER_TEMP/g51-common_hopper_old_reader_refuses.log"
+          grep -q G51_BRASA_MIXED_OLD_READER_REFUSED "$RUNNER_TEMP/g51-approved_g51_brasa_native_inner_old_reader_refuses.log"
+          cargo test --locked --features main-consolidada-g50-reference,qa-common-hopper-facing --lib common_hopper_oriented_old_hpc_reader_refusal -- --nocapture | tee "$RUNNER_TEMP/g51-oriented-old.log"
+          grep -q COMMON_HOPPER_ORIENTED_OLD_HPC_REFUSED "$RUNNER_TEMP/g51-oriented-old.log"
+      - name: Existing approval regression integration suite
+        working-directory: jogo
+        run: cargo test --locked --features main-consolidada --test casca --test dot_creeper --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos --test wither_farol_voo --test cidade_ancestral --test dot_olho_aranha --test dot_cavalo --test dot_cavalo_equipamento --test astra_esqueleto -- --test-threads=1
+      - name: Linux isolated GPU draws (legacy benchmark atlas ABI)
+        if: runner.os == 'Linux'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Existing benchmark modules intentionally exclude wolf-entity-atlas.
+          # Full combined code (including that atlas) already passed above;
+          # these render tests independently witness each exact approved rig.
+          rig_features="$(python -c 'import tomllib; f=tomllib.load(open("Cargo.toml","rb"))["features"]; print(",".join(x for y in f["main-consolidada-g51-reference"] for x in (f[y] if y=="main-consolidada-g50-reference" else [y]) if x!="qa-wolf-entity-atlas"))')"
+          export WGPU_BACKEND=vulkan ASTRA_PORTRAIT=1 TEXTURAS_MINECRAFT=off SONS_MINECRAFT=off DADOS_MINECRAFT=off
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          for species in brasa trama cavalo esqueleto zumbi porco vaca galinha; do
+            cargo run --locked --no-default-features --features "$rig_features" --example "astra_$species" -- "$RUNNER_TEMP/astra-$species"
+          done
+          cargo test --locked --no-default-features --features "$rig_features" --lib -- --list > "$RUNNER_TEMP/astra-rigs-list.txt"
+          for rig in brasa trama alazao marfim limo marcha malha pluma velo faisca lamento gel fenda basalto argento aurum; do
+            case "$rig" in
+              brasa) export ASTRA_STAGE="$RUNNER_TEMP/astra-brasa";;
+              trama) export ASTRA_STAGE="$RUNNER_TEMP/astra-trama";;
+              alazao) export ASTRA_STAGE="$RUNNER_TEMP/astra-cavalo";;
+              marfim) export ASTRA_STAGE="$RUNNER_TEMP/astra-esqueleto";;
+              limo) export ASTRA_STAGE="$RUNNER_TEMP/astra-zumbi";;
+              marcha) export ASTRA_STAGE="$RUNNER_TEMP/astra-porco";;
+              malha) export ASTRA_STAGE="$RUNNER_TEMP/astra-vaca";;
+              pluma) export ASTRA_STAGE="$RUNNER_TEMP/astra-galinha";;
+            esac
+            export ASTRA_RGBA="$RUNNER_TEMP/astra-${rig}-front.rgba"
+            name="render::${rig}::benchmark::${rig}_offscreen"
+            grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+            cargo test --locked --no-default-features --features "$rig_features" --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            grep -Fq "1 passed; 0 failed" "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            test -s "$ASTRA_RGBA"
+          done
+          echo 'ASTRA_16_GPU_OFFSCREEN_OK actual_software_GPU_only=1 isolated_legacy_benchmark_atlas=1'
+      - name: Actual End GPU native pipeline in full combined profile
+        if: runner.os == 'Linux'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WGPU_BACKEND=vulkan
+          cargo test --locked --features main-consolidada --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g51-end-gpu.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g51-end-gpu.log"
+      - name: Actual binary, normal End process and G51 ordinary world
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david --example qa_general51_native_hoppers_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_general51_native_hoppers_stage
+          if [[ "$RUNNER_OS" == "Windows" ]]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe"
+          "$stage" "$RUNNER_TEMP/g51-stage-proof"
+      - name: Specific G52-G55 exact prior profile and old reader witnesses
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_PERF_VISIBLE_QUEUE=1
+          export TECHCRAFT_LILY_PAD_WITNESS="$RUNNER_TEMP/g52-lily.dvxl"
+          export TECHCRAFT_HUT_CAT_WITNESS="$RUNNER_TEMP/g53-hct.dvxl"
+          export TECHCRAFT_NATIVE_CLOCK_WITNESS="$RUNNER_TEMP/g53-nwc.dvxl"
+          export TECHCRAFT_VINE_WITNESS="$RUNNER_TEMP/g53-vine.dvxl"
+          g52prior="main-consolidada-g51-reference,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-lily-pad"
+          g53prior="main-consolidada-g51-reference,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-swamp-native"
+          g54prior="main-consolidada-g51-reference,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native"
+          TECHCRAFT_SWAMP_WATER_WITNESS="$RUNNER_TEMP/g52-prior-water.bin" cargo test --locked --features "$g52prior" --lib swamp_native_generated_water_witness -- --nocapture
+          cmp "$RUNNER_TEMP/g52-swamp-water.bin" "$RUNNER_TEMP/g52-prior-water.bin"
+          cargo test --locked --features main-consolidada-g51-reference --lib lily_pad_old_reader_refuses_actual_native_witness -- --nocapture | tee "$RUNNER_TEMP/g52-lily-old.log"
+          grep -q 'test result: ok. 1 passed;' "$RUNNER_TEMP/g52-lily-old.log"
+          TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/g53-prior-worldgen.bin" cargo test --locked --features "$g53prior,qa-hut-cat-native,qa-vine-native,qa-native-world-clock" --lib vine_worldgen_existing_voxel_witness -- --nocapture
+          cmp "$RUNNER_TEMP/g53-worldgen.bin" "$RUNNER_TEMP/g53-prior-worldgen.bin"
+          for test in hut_cat_old_reader_refuses_actual_native_witness vine_native_old_reader_refuses_actual_witness native_world_clock_old_reader_refuses_actual_witness; do
+            cargo test --locked --features "$g53prior" --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g53-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g53-$test.log"
+          done
+          # All native artwork/catalog checks from the G54/G55 gates remain actual tests.
+          for test in native_stonecutter_local_exact_art_and_catalog native_recovery_registry_recipe_local_projection_and_atlas recovery_native_hud_fallback_dynamic native_recovery_local_frame_import_and_echo; do
+            cargo test --locked --features main-consolidada --lib "$test" -- --nocapture | tee "$RUNNER_TEMP/g55-$test.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/g55-$test.log"
+          done
+          grep -q STONECUTTER_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g55-native_stonecutter_local_exact_art_and_catalog.log"
+          grep -q RECOVERY_NATIVE_ITEMS_CORE_OK "$RUNNER_TEMP/g55-native_recovery_registry_recipe_local_projection_and_atlas.log"
+          grep -q RECOVERY_NATIVE_HUD_FALLBACK_OK "$RUNNER_TEMP/g55-recovery_native_hud_fallback_dynamic.log"
+          grep -q RECOVERY_NATIVE_LOCAL_ART_OK "$RUNNER_TEMP/g55-native_recovery_local_frame_import_and_echo.log"
+          echo 'G52_G53_PRIOR_EXACT_OK'
+      - name: G52-G55 actual ordinary App processes and stage packages
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_PERF_VISIBLE_QUEUE=1
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david --bin preview_geografia --bin preview_ecossistema --example qa_general52_native_automation_stage --example qa_general53_native_hut_clock_stage --example qa_general54_native_stations_stage --example qa_general55_recovery_stage
+          exe=target/debug/jogo-voxel-david
+          suffix=""; if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          exe="$exe$suffix"
+          python ../qa-trabalho/integracao/end_normal_process.py "$exe" | tee "$RUNNER_TEMP/g55-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_EJN1_OK "$RUNNER_TEMP/g55-fresh-process.log"
+          grep -q NATIVE_CLOCK_NEW_WORLD_FALLBACK_OK "$RUNNER_TEMP/g55-fresh-process.log"
+          "target/debug/examples/qa_general52_native_automation_stage$suffix" "$RUNNER_TEMP/g52-stage-proof"
+          "target/debug/examples/qa_general53_native_hut_clock_stage$suffix" "$RUNNER_TEMP/g53-stage-proof"
+          TECHCRAFT_GENERAL53_STAGE="$RUNNER_TEMP/g53-stage-proof" cargo test --locked --features main-consolidada --lib general53_ordinary_stage_actual_app_open_and_bed -- --nocapture | tee "$RUNNER_TEMP/g53-stage-app.log"
+          grep -q GENERAL53_STAGE_APP_OK "$RUNNER_TEMP/g53-stage-app.log"
+          python ../qa-trabalho/integracao/grindstone_native_process.py "$exe"
+          export TECHCRAFT_STONECUTTER_NATIVE_WITNESS="$RUNNER_TEMP/g54-native-stonecutter.dvxl"
+          python ../qa-trabalho/integracao/stonecutter_native_process.py "$exe"
+          "target/debug/examples/qa_general54_native_stations_stage$suffix" "$RUNNER_TEMP/g54-stage-proof"
+          export TECHCRAFT_NATIVE_RECOVERY_ITEM_WITNESS="$RUNNER_TEMP/recovery-native-item.dvxl"
+          python ../qa-trabalho/integracao/recovery_native_death_process.py "$exe"
+          python ../qa-trabalho/integracao/recovery_native_items_process.py "$exe"
+          python ../qa-trabalho/integracao/recovery_native_city_process.py "$exe"
+          "target/debug/examples/qa_general55_recovery_stage$suffix" "$RUNNER_TEMP/g55-stage-proof"
+          TECHCRAFT_GENERAL55_STAGE="$RUNNER_TEMP/g55-stage-proof" cargo test --locked --features main-consolidada --lib general55_ordinary_stage_actual_death_and_compass -- --nocapture | tee "$RUNNER_TEMP/g55-stage.log"
+          grep -q GENERAL55_STAGE_APP_OK "$RUNNER_TEMP/g55-stage.log"
+          g54prior="main-consolidada-g51-reference,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native"
+          cargo test --locked --features "$g54prior" --lib native_stonecutter_old_reader_refuses_actual_witness -- --nocapture | tee "$RUNNER_TEMP/g54-old-reader.log"
+          grep -q STONECUTTER_NATIVE_OLD_READER_REFUSED "$RUNNER_TEMP/g54-old-reader.log"
+          cargo test --locked --features main-consolidada-g55-recovery-off-reference --lib recovery_native_items_old_reader_refuses_actual_drop -- --nocapture | tee "$RUNNER_TEMP/g55-old-reader.log"
+          grep -q RECOVERY_NATIVE_ITEM_OLD_READER_REFUSED "$RUNNER_TEMP/g55-old-reader.log"
+          echo 'G52_G53_G54_G55_ORDINARY_APPS_OK'
+      - name: Windows actual first frame with all rigs and no installed external assets
+        if: runner.os == 'Windows'
+        working-directory: jogo
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'astra-all-rigs-smoke'
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'g55-stage-proof') -Destination $root -Recurse
+          Copy-Item qa/g55-focus/Jogar-Geral.cmd $root
+          Copy-Item 'target/debug/jogo-voxel-david.exe' (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),'off',[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          $log=Join-Path $root 'jogo.log'
+          try {
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Combined first frame failed'}
+            Write-Output 'ASTRA_16_WINDOWS_FIRST_FRAME_OK'
+          } finally { $proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null} }
+
+  horse:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux ordinary rendering dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: approved-g56-native
+      - name: Ordinary native inventory, spawn, birth, motion, approach and exact cold archive
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-core.dvxl"
+          cargo test --locked --features main-consolidada --lib horse_life_profile -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-life.log"
+          grep -q HORSE_LIFE_PROFILE_OK "$RUNNER_TEMP/horse-life.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-app.dvxl"
+          cargo build --locked --features main-consolidada --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david; if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/horse-app.log"
+          for marker in HORSE_LIFE_APP_OK HORSE_NATIVE_BODY_APP_OK HORSE_NATIVE_BIRTH_APP_OK HORSE_NATIVE_SPAWN_APP_OK HORSE_NATIVE_APPROACH_APP_OK HORSE_HAY_APP_OK; do grep -q "$marker" "$RUNNER_TEMP/horse-app.log"; done
+          cargo test --locked --features main-consolidada-g55-reference --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-life-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-life-old.log"
+      - name: Actual mixed archive, physical hay and exact feature-off refusal
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_HORSE_HAY_MIXED_WITNESS="$RUNNER_TEMP/horse-hay-mixed.dvxl"
+          export TECHCRAFT_HAY_BLOCK_WITNESS="$RUNNER_TEMP/hay-block.dvxl"
+          export TECHCRAFT_HAY_ITEM_WITNESS="$RUNNER_TEMP/hay-item.dvxl"
+          cargo test --locked --features main-consolidada --lib horse_hay_mixed_archive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mixed-archive.log"
+          grep -q HORSE_HAY_ARCHIVE_OK "$RUNNER_TEMP/mixed-archive.log"
+          cargo test --locked --features main-consolidada --lib hay_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/hay.log"
+          for key in CORE MESH LOCAL_ART APP INTERACTIONS SIGNAL; do grep -q "HAY_NATIVE_${key}_OK" "$RUNNER_TEMP/hay.log"; done
+          cargo test --locked --features main-consolidada-g55-reference --lib hay_native_old_reader_refuses_actual_block_and_item -- --nocapture | tee "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_BLOCK_WITNESS' "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_ITEM_WITNESS' "$RUNNER_TEMP/hay-old.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-hay-mixed.dvxl"
+          cargo test --locked --features main-consolidada-g55-reference --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-mixed-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-mixed-old.log"
+      - name: Actual native GPU phenotype and half-size (separate from original rig)
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+          ASTRA_PORTRAIT: '1'
+          TEXTURAS_MINECRAFT: 'off'
+          DADOS_MINECRAFT: 'off'
+          SONS_MINECRAFT: 'off'
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-horse"; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          export ASTRA_STAGE="$RUNNER_TEMP/horse-body-stage"
+          features="render,visual-enderman-astra,qa-alazao-foal-gallery,qa-horse-body-native"
+          cargo run --locked --features "$features" --example astra_cavalo -- "$ASTRA_STAGE"
+          for pose in adult-white adult-black baby-white; do
+            export ASTRA_NATIVE_HORSE="$pose"
+            export ASTRA_RGBA="$RUNNER_TEMP/$pose-0.rgba"
+            cargo test --locked --features "$features" --lib render::alazao::benchmark::alazao_offscreen -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$pose.log"
+            grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/$pose.log"
+            test -s "$ASTRA_RGBA"
+          done
+          python - <<'PY'
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          frames=[(root/(name+"-0.rgba")).read_bytes() for name in ["adult-white","adult-black","baby-white"]]
+          assert all(len(f)==1152*1152*4 for f in frames)
+          hashes=[hashlib.sha256(f).hexdigest() for f in frames]
+          assert len(set(hashes))==3
+          print("HORSE_NATIVE_BODY_GPU_OK distinct=3",*hashes)
+          PY
+      - name: Disposable G56 stage proof, feature NOT in ordinary profile
+        run: |
+          set -euo pipefail
+          cargo build --locked --features main-consolidada,qa-general56-horse-stage --bin jogo-voxel-david --example qa_general56_horse_stage
+          suffix=""; if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          root="$RUNNER_TEMP/g56-stage-proof"
+          "target/debug/examples/qa_general56_horse_stage$suffix" "$root"
+          cp "target/debug/jogo-voxel-david$suffix" "$root/TechCraft.exe"
+          cp qa/g56-focus/Jogar-Geral.cmd "$root/"
+          printf off > "$root/atualizador.txt"
+          printf 'TECHCRAFT GENERAL56 DISPOSABLE 1\n' > "$root/qa-general56-open-proof.txt"
+          (cd "$root"; export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off SONS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1; ./TechCraft.exe --techcraft-general56-open-proof) | tee "$RUNNER_TEMP/g56-stage.log"
+          grep -q GENERAL56_OPEN_OK "$RUNNER_TEMP/g56-stage.log"

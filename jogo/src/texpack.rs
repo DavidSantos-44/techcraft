@@ -2372,6 +2372,8 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
     if crate::stonecutter_station_qa::active(){if let Some((id,_))=crate::stonecutter_station_qa::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}}
     #[cfg(feature="qa-stonecutter-native")]
     if let Some((id,_))=crate::stonecutter_native::TILES.into_iter().find(|(_,name)|*name==path){return Some(id);}
+    #[cfg(feature="qa-hay-native")]
+    if path=="block/hay_block_top"{return Some(crate::hay_native::TOP);}
     for spec in TILE_SPECS {
         if spec.tile==tex::TILE_REDSTONE_BLOCK&&!crate::block::qa_redstone_block_enabled(){continue;}
         if spec.paths.contains(&path) {
@@ -4135,6 +4137,14 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         report.tiles_mapped+=1;
         match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
             Some(image)=>{tiles.insert(tile,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
+            None=>report.tiles_missing.push(name.into()),
+        }
+    }
+    #[cfg(feature="qa-hay-native")]
+    {
+        let name="block/hay_block_top";report.tiles_mapped+=1;
+        match build_spec_image(&source,&[name],None,None,None,&mut report.warnings){
+            Some(image)=>{tiles.insert(crate::hay_native::TOP,image.scaled(tex::TILE_SIZE,tex::TILE_SIZE));}
             None=>report.tiles_missing.push(name.into()),
         }
     }
@@ -5909,4 +5919,21 @@ fn vine_native_local_world_and_flat_icon_tinted(){
     assert_eq!(pack.drop_icons.iter().find(|(id,_)|*id==ITEM_VINE).unwrap().1.pixel(0,0),rgba);
     let hand=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));assert_eq!(hand.itens[&ITEM_VINE].categoria,crate::viewmodel::Categoria::Plano);
     println!("VINE_NATIVE_LOCAL_ART_OK world=1 item=1 tint=1 inventory=1 creative=1 ground=1 hand=1 synthetic=1");
+}
+
+#[cfg(all(test,feature="qa-hay-native"))]
+#[test]
+fn hay_native_local_caps_and_sides(){
+    let tmp=std::env::temp_dir().join(format!("tc-hay-art-{}",std::process::id()));
+    struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(tmp.clone());
+    // Authored uniform one-pixel synthetic fixtures, intentionally unrelated to client art.
+    let top=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    let side=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8];
+    for(asset,data)in [("block/hay_block_top",top),("block/hay_block_side",side)]{let p=tmp.join(texture_rel(asset));std::fs::create_dir_all(p.parent().unwrap()).unwrap();std::fs::write(p,data).unwrap();}
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (tile,rgba) in [(crate::hay_native::TOP,[80,120,40,255]),(tex::TILE_STRAW,[40,80,120,255])]{
+        let start=usize::from(tile)*stride;assert!(atlas[start..start+stride].chunks_exact(4).all(|p|p==rgba));
+    }
+    println!("HAY_NATIVE_LOCAL_ART_OK top=1 side=1 distinct=1 synthetic=1");
 }

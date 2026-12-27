@@ -1,0 +1,98 @@
+name: Compatible native horse, hay, user-approved rigs and archive cohort
+on:
+  push:
+    branches: ['dot/qa-horse-hay-cohort']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  PRIOR: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-native-items'
+jobs:
+  life:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: native-horse-motion
+      - name: Exact inheritance, feeding and native archive
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_breeding -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-rule.log"
+          grep -q HORSE_ATTRIBUTE_REFERENCE_OK "$RUNNER_TEMP/horse-rule.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-core.dvxl"
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_life_profile -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-life.log"
+          grep -q HORSE_LIFE_PROFILE_OK "$RUNNER_TEMP/horse-life.log"
+      - name: Real paired contact core, invariants and capacity
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_native_birth_contact_transaction_atomic -- --nocapture | tee "$RUNNER_TEMP/birth-core.log"
+          grep -q HORSE_NATIVE_BIRTH_CORE_OK "$RUNNER_TEMP/birth-core.log"
+      - name: Native first group initialization and legacy row preservation
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_native_spawn_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/spawn-core.log"
+          grep -q HORSE_NATIVE_SPAWN_GROUP_OK "$RUNNER_TEMP/spawn-core.log"
+          grep -q HORSE_NATIVE_SPAWN_RECORDS_OK "$RUNNER_TEMP/spawn-core.log"
+      - name: Native mounted dry motion and real attributes
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_native_motion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/motion.log"
+          grep -q HORSE_NATIVE_MOTION_CORE_OK "$RUNNER_TEMP/motion.log"
+          grep -q HORSE_NATIVE_MOTION_APP_OK "$RUNNER_TEMP/motion.log"
+      - name: Bounded route around obstructions, no movement across inactive or unsupported ground
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_native_approach_actual_nav -- --nocapture | tee "$RUNNER_TEMP/approach.log"
+          grep -q HORSE_NATIVE_APPROACH_CORE_OK "$RUNNER_TEMP/approach.log"
+      - name: Real ordinary spawn, inventory feeding, birth, XP and cold reopen
+        run: |
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-life-app.dvxl"
+          cargo build --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/horse_life_process.py "$exe" | tee "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_NATIVE_BIRTH_APP_OK "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_NATIVE_SPAWN_APP_OK "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_NATIVE_APPROACH_APP_OK "$RUNNER_TEMP/birth-app.log"
+          grep -q HORSE_HAY_APP_OK "$RUNNER_TEMP/birth-app.log"
+          cargo test --locked --features "$PRIOR" --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-life-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-life-old.log"
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --test dot_cavalo --test dot_cavalo_equipamento -- --test-threads=1
+      - name: Actual mixed archive layers, hay, composter and particle emitter
+        run: |
+          export TECHCRAFT_HORSE_HAY_MIXED_WITNESS="$RUNNER_TEMP/horse-hay-mixed.dvxl"
+          export TECHCRAFT_HAY_BLOCK_WITNESS="$RUNNER_TEMP/hay-block.dvxl"
+          export TECHCRAFT_HAY_ITEM_WITNESS="$RUNNER_TEMP/hay-item.dvxl"
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib horse_hay_mixed_archive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mixed-archive.log"
+          grep -q HORSE_HAY_ARCHIVE_OK "$RUNNER_TEMP/mixed-archive.log"
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib hay_native -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/hay.log"
+          for key in CORE MESH LOCAL_ART APP INTERACTIONS SIGNAL; do grep -q "HAY_NATIVE_${key}_OK" "$RUNNER_TEMP/hay.log"; done
+          cargo test --locked --features "$PRIOR" --lib hay_native_old_reader_refuses_actual_block_and_item -- --nocapture | tee "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_BLOCK_WITNESS' "$RUNNER_TEMP/hay-old.log"
+          grep -q 'HAY_NATIVE_OLD_READER_REFUSED TECHCRAFT_HAY_ITEM_WITNESS' "$RUNNER_TEMP/hay-old.log"
+          export TECHCRAFT_HORSE_LIFE_WITNESS="$RUNNER_TEMP/horse-hay-mixed.dvxl"
+          cargo test --locked --features "$PRIOR" --lib horse_life_old_reader_refuses_witness -- --nocapture | tee "$RUNNER_TEMP/horse-mixed-old.log"
+          grep -q HORSE_LIFE_OLD_READER_REFUSED "$RUNNER_TEMP/horse-mixed-old.log"
+      - name: Full mixed regression with original atlas witness
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/horse-hay-full.log" 2>&1 || { grep -n -A12 -B4 -E "panicked at|FAILED|failures:" "$RUNNER_TEMP/horse-hay-full.log" | tail -180; tail -300 "$RUNNER_TEMP/horse-hay-full.log"; exit 1; }
+          grep -E 'HORSE_HAY_|HAY_NATIVE_|CONNECTIVITY_MAP_ACTUAL_APP_OK|test result:' "$RUNNER_TEMP/horse-hay-full.log"
+          grep -q CONNECTIVITY_MAP_ACTUAL_APP_OK "$RUNNER_TEMP/horse-hay-full.log"
+          cargo test --locked --features "$PRIOR,qa-horse-approach-native,qa-hay-interactions" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/hay-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/hay-atlas.log"; fi

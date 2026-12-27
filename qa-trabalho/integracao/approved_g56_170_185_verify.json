@@ -1,0 +1,92 @@
+{
+  "parent": "0fda326181761a0aad58076a5ea4e06b0daf454a",
+  "g56": "16b35c310ef47035ef959b6f41a583703f146524",
+  "exact": {
+    ".github/workflows/gate-approved-visual-170.yml": "5f3d85ce57e67fe9c176ad201bc9c5755ffaee79",
+    ".github/workflows/gate-approved-visual-171.yml": "38060180c6925eb723b169b6a2629674a674d3cb",
+    ".github/workflows/gate-approved-visual-172.yml": "676ce925ede95e0c6c4543585be6c7828bf7cb04",
+    ".github/workflows/gate-hay-interactions.yml": "2f983db057169740195f6c0bf6efb2071dcfeb6e",
+    ".github/workflows/gate-hay-native.yml": "9612fa8c4e9ecfba6246148bf585dc427288a728",
+    ".github/workflows/gate-horse-approach-native.yml": "e03536058a8bfc72c2e21dfeee02b5717020c3c0",
+    ".github/workflows/gate-horse-birth-native.yml": "664013cea705d7ef35262c75f394a0d65ca63c9e",
+    ".github/workflows/gate-horse-body-native.yml": "36a910542cc479a9cff3aa17b3521e066deb47ca",
+    ".github/workflows/gate-horse-breeding-core.yml": "a7bc7a1297826ea9dcdda76bd14e2412fec6357c",
+    ".github/workflows/gate-horse-hay-cohort.yml": "110db87c21ec4d5d91ab8f8a2f5de25a030c26c7",
+    ".github/workflows/gate-horse-life-native.yml": "56f367056c34b3261331ee79eb4ee5cb93f32967",
+    ".github/workflows/gate-horse-motion-native.yml": "8d5f3108e6731660794c4a86fbdebef0b2808840",
+    ".github/workflows/gate-horse-spawn-native.yml": "ee42630a60a1dcc4958edbba7a12dcf56aa18f0a",
+    ".github/workflows/package-general56-horse.yml": "3855b01ddefbe9743008aa9cafde575a9421af53",
+    "jogo/NOTAS-CAVALO-REPRODUCAO.md": "b8b9fdf00539ae9064623f8030fabb053582be26",
+    "jogo/examples/qa_general56_horse_stage.rs": "5530006f81599c204e5e574f9069dd6c8549bfad",
+    "jogo/qa/g56-focus/Jogar-Geral.cmd": "a1a21d325dbe96c6fd24c74c422f43eb6a1d58a0",
+    "jogo/qa/g56-focus/LEIA-TESTE.txt": "b77a510f2817bfaaf4476554b8c833e8f713ba0f",
+    "jogo/src/arqueologia.rs": "2656f220ed3c74ee0b43f2e2f79edf25def93825",
+    "jogo/src/block.rs": "8c019e0bfd7650468d74eb6700169e325b836465",
+    "jogo/src/composter.rs": "8d8f4c4ad60138c2b39cccd73939f0e79ba28626",
+    "jogo/src/crafting.rs": "118556f7365c758cd794b7f4bfd5f8b198ecb9cc",
+    "jogo/src/estruturas_menores.rs": "842c426a3368373f829895fbca23db1976056bf0",
+    "jogo/src/estruturas_restantes.rs": "56822f3ebd8c50635ddd9319c9da1d6cf3251d2d",
+    "jogo/src/ferraria.rs": "7cd4ce14721ca0ea2514ca3024bb335b20fd9ac2",
+    "jogo/src/hay_native.rs": "666774320583968ea5bd6f1c9361feca413bf5d9",
+    "jogo/src/horse.rs": "dd180ebf4ecad89b741851b25e9b3239fb98b228",
+    "jogo/src/horse/native_approach.rs": "5769b9d901947ba049ae2e685db1e094461f02e4",
+    "jogo/src/horse/native_birth.rs": "73588a52dfcd32ebfe30e430c978ec47f9583984",
+    "jogo/src/horse/native_motion.rs": "f2a5987bbfef72210107dfcae4d3418e1150ba78",
+    "jogo/src/horse/native_spawn.rs": "ea2034f377c4e6b8839b931fe72f6e594af40c3b",
+    "jogo/src/horse_breeding.rs": "6d51f15a56b43c23a901743efe8d99fb95c09b71",
+    "jogo/src/item.rs": "3ff7e6ada755e0e496c36317d775c3c0ace4f500",
+    "jogo/src/jardim_palido.rs": "bfc8560502131f371965225a659203bf4876b0fa",
+    "jogo/src/lib.rs": "28be23be41f42b223d5756185b2f9c1753bdf702",
+    "jogo/src/main.rs": "de9ee9f21792e6abed77d7bfc314fa617b906288",
+    "jogo/src/mansao.rs": "c94ede01fea8139987a0de133bff5fab96e8603a",
+    "jogo/src/meshing.rs": "665dd2d60bbbc211f462ca07200926f31a139eea",
+    "jogo/src/monumento.rs": "3356fcd489f201b6a7cc951ecbdfe534ecb8fed4",
+    "jogo/src/recovery_native.rs": "d5230bc9858e8b9197ac5cc0a88ff93a6ce87a39",
+    "jogo/src/render/campfires_ui.rs": "ee8ff238140838f62a9241c38a460c7657c1291e",
+    "jogo/src/render/general56_horse_stage.rs": "a5ecd94015701d6f6a2030ae3cdd4db74957e95c",
+    "jogo/src/render/horse_life_app.rs": "3ea4a113e9e8c3a2152c9d4fa7d9b4f03970d485",
+    "jogo/src/render/shell_ui.rs": "213ca60f4dfc70cdf5281eed9a220018092623ba",
+    "jogo/src/save/horse_life_profile.rs": "b9407ff2901393f394f6b8978ae2ac6c4913c71d",
+    "jogo/src/texpack.rs": "e1fc8b3be3bae36bd6f2b34658f92aec942ff2cb",
+    "jogo/src/texture.rs": "30a3ee19b06f5651f51c7fb283c5c19e0eefd061",
+    "jogo/src/vanilla_data.rs": "359613edec5249e2e1d1f517a60522bdb3a8ec5b",
+    "jogo/src/vanilla_loot.rs": "fa11dec098aa86de9f9e95dfecb4c6bcc49ae4ac",
+    "jogo/src/vanilla_model.rs": "c638e743bd654007f192d03d15f5ec66e0037724",
+    "jogo/src/vela_corda.rs": "063753b76b801944d4c4a26d653a1e7707b99157",
+    "jogo/src/world.rs": "ac878b98f7668a6432a2a82357673b6972017635",
+    "qa-trabalho/integracao/horse_life_process.py": "09663ec635e4c4c4507e824995ad60e85a6cbdba",
+    "qa-trabalho/refs/HorseAttributeReference.java": "83ceb500e743c2f53341610e3aa824d1f384cbfd"
+  },
+  "alazao_native": {
+    "jogo/src/render/alazao_native/atlas.png": {
+      "source": "jogo/src/render/alazao/atlas.png",
+      "sha": "33a683d764ad7d1a78825e3ef7ff1d14c8fde85e"
+    },
+    "jogo/src/render/alazao_native/benchmark.rs": {
+      "source": "jogo/src/render/alazao/benchmark.rs",
+      "sha": "3e2c6ba8ee911662e6e999ab6f8af10c500079a0"
+    },
+    "jogo/src/render/alazao_native/gpu.rs": {
+      "source": "jogo/src/render/alazao/gpu.rs",
+      "sha": "8701e0bcae7575abf64bb76895b2b654233d7b01"
+    },
+    "jogo/src/render/alazao_native/mod.rs": {
+      "source": "jogo/src/render/alazao/mod.rs",
+      "sha": "896715bf8be185f960dc1b768575d6117f60bbff"
+    },
+    "jogo/src/render/alazao_native/sculpt.rs": {
+      "source": "jogo/src/render/alazao/sculpt.rs",
+      "sha": "e18b7e75fb967f293a12d88af98bc5f873353e48"
+    },
+    "jogo/src/render/alazao_native/skin.wgsl": {
+      "source": "jogo/src/render/alazao/skin.wgsl",
+      "sha": "9df00480efb8e367855553a4f8a55cade1c943f5"
+    }
+  },
+  "merged": {
+    "jogo/Cargo.toml": "7c73cac233d27dca19fca82e5ce6ae6e86cb1edf",
+    "jogo/src/render/horses_ui.rs": "da2241416fdcd8d700e8c23ea4049b0f070b2da7",
+    "jogo/src/render/mod.rs": "0a0cc1bbb95f605e61b6a0847f2089b11330ae69",
+    "jogo/src/save.rs": "a9032317e1394fe16377eb3065017b2f3d5ace79"
+  }
+}
