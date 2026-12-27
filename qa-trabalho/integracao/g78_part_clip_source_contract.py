@@ -23,7 +23,7 @@ for path,sha in expected.items():
     if path.endswith("skin.wgsl"):
         assert "instance_index" not in (root/path).read_text(encoding="utf-8"), "Instance ordinal now affects shader; don't compact"
     if actual!=sha:raise SystemExit(f"Unreviewed shader/geometry/state change {path}: {actual} vs {sha}")
-base=subprocess.check_output(["git","-C",str(root),"show","05b72b4ec4f5d018978511b19dd2764f443f4295:jogo/src/render/mod.rs"],text=True)
+base=subprocess.check_output(["git","-C",str(root),"show","05b72b4ec4f5d018978511b19dd2764f443f4295:jogo/src/render/mod.rs"],text=True,encoding="utf-8")
 current=(root/"jogo/src/render/mod.rs").read_text(encoding="utf-8")
 def shadow(s):
     start=s.index("        // 0) Shadow map do sol")
