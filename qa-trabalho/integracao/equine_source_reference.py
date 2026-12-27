@@ -992,3 +992,20 @@ for n,a,o in methods[entity_type]:
         rs=exact(entity_type,n,a,o)
         print("SPAWN_EGG_OFFSET_NUMERIC_FACT",json.dumps([op for op,t in rs if op in ("dadd","dsub","dmul","ddiv","dconst_0","dconst_1","ifne","ifeq")]))
 print("SPAWN_EGG_FARM_SOURCE_OK no_media=1")
+
+# Source rabbit selected variant by biome, same-parent egg offspring, and
+# persistence for ordinary passive farm animal. Facts only.
+rabbit="net.minecraft.world.entity.animal.Rabbit"
+for klass,names in [(rabbit,("getRandomRabbitVariant","getBreedOffspring","getVariant","setVariant","addAdditionalSaveData","readAdditionalSaveData")),
+    ("net.minecraft.world.entity.animal.Sheep",("getOffspringColor",)),
+    ("net.minecraft.world.entity.animal.Animal",("removeWhenFarAway","requiresCustomPersistence"))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        rs=exact(klass,n,a,o)
+        print("SPAWN_EGG_VARIANT_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_VARIANT_ORDER",n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+with zipfile.ZipFile(inner) as z:
+    for name in ("spawns_white_rabbits","spawns_gold_rabbits"):
+        p="data/minecraft/tags/worldgen/biome/"+name+".json"
+        print("SPAWN_EGG_RABBIT_BIOME_FACT",name,json.dumps(json.loads(z.read(p))["values"]))
+print("SPAWN_EGG_VARIANT_SOURCE_OK no_media=1")
