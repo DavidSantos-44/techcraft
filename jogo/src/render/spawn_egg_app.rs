@@ -217,6 +217,7 @@ pub fn spawn_egg_open_proof()->Result<(),String>{
     #[cfg(feature="qa-spawn-egg-extended-stations")]
     {a=extended_station_app_proof(a,&open)?;}
     #[cfg(feature="qa-parrot-egg-native")] {
+        if a.survival.mode.is_creative(){a.toggle_mode();}
         a.survival.inventory.slots.swap(5,13);a.survival.inventory.set_selected(5);
         aim(&mut a,p(10.5,220.,32.5),p(10.5,219.99,30.5));let seq=a.survival.use_counter;
         a.use_right(true);let bird=a.mobs.last().ok_or("papagaio ausente")?;
