@@ -3,7 +3,10 @@
 //! ceil(unit*4) initial attempts, +/- difference of two bounded(6) draws,
 //! weighted entry once then min..max attempts, max 4 successful per chunk.
 //! Slime and opt-in Creeper slices: unsupported species/structure/costed
-//! tables remain excluded, legacy other spawns unchanged. Per-chunk stream
+//! tables remain excluded, legacy other spawns unchanged. The separate
+//! ordinary mixed-producer safety candidate gives the fast native Creeper
+//! path only resident roof-covered sites and preserves the legacy mixed
+//! surface producer while shared native MONSTER coverage is incomplete. Per-chunk stream
 //! independent of global Java RNG; destination must be actively simulated
 //! and the selected local biome row retains its identity.
 use super::*;
@@ -16,6 +19,7 @@ pub(super) struct Runtime{
     catalog:Option<Catalog>,
     _structures:Option<StructureCatalog>,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:bool,
+    #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:bool,
     #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec<crate::math::Aabb>,
     last_tick:u64,
     projections:std::collections::HashMap<ChunkPos,ProjectionChunk>,
@@ -51,6 +55,9 @@ impl Runtime{
     fn load(path:&Path,tick:u64)->Result<Self,String>{
         let(catalog,structures)=crate::vanilla_data::slime_spawn_catalogs_from_local_jar(path)?;
         if catalog.count()!=64||structures.count()!=6{return Err("catalogo 1.21.1 local incompleto".into());}
+        #[cfg(feature="qa-monster-mix-covered-caves")]
+        {return Ok(Self::ordinary(catalog,structures,tick));}
+        #[cfg(not(feature="qa-monster-mix-covered-caves"))]
         Ok(Self::new(catalog,structures,tick))
     }
     fn new(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
@@ -58,13 +65,37 @@ impl Runtime{
         Self{catalog:Some(catalog),_structures:Some(structures),
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
+            #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:false,
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,#[cfg(feature="qa-slime-height-summary")] fast_height:true,completed:0,sampled:0,admitted:0,crossed:0}
+    }
+    /// Candidate only: give the fast native Creeper producer resident
+    /// covered columns that the legacy surface_height+1 producer cannot
+    /// reach. Keep surface Creepers with the existing legacy mixed
+    /// producer. This is producer partitioning, NOT a source requirement
+    /// or a full cave classifier. An extensive covered area can still
+    /// favour the incomplete native MONSTER category. Existing source
+    /// trials keep their unrestricted constructor.
+    #[cfg(feature="qa-monster-mix-covered-caves")]
+    fn ordinary(catalog:Catalog,structures:StructureCatalog,last_tick:u64)->Self{
+        let mut r=Self::new(catalog,structures,last_tick);
+        r.creeper_covered_only=true;
+        r
+    }
+    #[cfg(feature="qa-creeper-scheduler-native")]
+    fn owns_creeper_site(&self,world:&World,at:IVec3)->bool{
+        if !self.creeper_enabled{return false;}
+        #[cfg(feature="qa-monster-mix-covered-caves")]
+        if self.creeper_covered_only{return resident_creeper_roof(world,at);}
+        #[cfg(not(feature="qa-monster-mix-covered-caves"))]
+        let _=(world,at);
+        true
     }
     #[cfg(feature="qa-slime-factual-fallback")]
     fn factual(last_tick:u64)->Self{
         Self{catalog:None,_structures:None,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_enabled:false,
             #[cfg(feature="qa-creeper-scheduler-native")] creeper_obstacles:Vec::new(),
+            #[cfg(feature="qa-monster-mix-covered-caves")] creeper_covered_only:false,
             last_tick,projections:Default::default(),projection_bakes:0,projection_hits:0,
             #[cfg(feature="qa-slime-height-summary")] fast_height:true,
             completed:0,sampled:0,admitted:0,crossed:0}
@@ -174,6 +205,10 @@ impl Runtime{
                         MobKind::Slime=>permit.try_scheduled(world,&mut a.mobs,input,kind,effective,&mut rng).is_some(),
                         #[cfg(feature="qa-creeper-scheduler-native")]
                         MobKind::Creeper=>{
+                            // The chosen row and count are already consumed.
+                            // A surface owned by the legacy producer is
+                            // a refusal, not permission to reroll species.
+                            if !self.owns_creeper_site(world,at){continue;}
                             if !collected_obstacles{
                                 // Actual non-Mob body carriers, collected once lazily per tick,
                                 // reusing storage. Mob bodies are checked live per admission.
@@ -298,6 +333,25 @@ fn walk(at:IVec3,rng:&mut impl NaturalDraws)->Option<IVec3>{
     if dx.abs()>5||dz.abs()>5{return None;}
     Some(at+IVec3::new(dx,0,dz))
 }
+/// Evidence of a real roof above the actual 1.7-high Creeper body in
+/// this resident column. Highest *solid* matches the existing legacy
+/// surface producer; a known opaque full cube above the body proves this
+/// candidate is strictly below that producer's feet. Transparent/partial
+/// blocks alone are not counted as a roof. No arbitrary Y or load.
+/// This proves covered geometry, not topological closure or cave biome.
+#[cfg(feature="qa-monster-mix-covered-caves")]
+fn resident_creeper_roof(world:&World,at:IVec3)->bool{
+    if world.dimension!=Dimension::Overworld||at.y<1||at.y>=crate::chunk::WORLD_HEIGHT-2||!world.is_resident(at){return false;}
+    let surface=world.surface_height(at.x,at.z);
+    if surface<at.y+2{return false;}
+    for y in at.y+2..=surface{
+        let p=IVec3::new(at.x,y,at.z);
+        if !world.is_resident(p){return false;}
+        let id=world.get_block(p);let d=world.registry.get(id);
+        if d.solid&&d.opaque&&crate::block::is_full_cube(id){return true;}
+    }
+    false
+}
 #[cfg(feature="qa-creeper-scheduler-native")]
 fn collect_creeper_obstacles(a:&App,out:&mut Vec<crate::math::Aabb>){
     use crate::vehicle::body;
@@ -317,7 +371,7 @@ fn collect_creeper_obstacles(a:&App,out:&mut Vec<crate::math::Aabb>){
 impl App{
     #[cfg(feature="qa-creeper-scheduler-native")]
     pub(super) fn native_creeper_owns_legacy(&self,mob:&Mob)->bool{
-        self.world.dimension==Dimension::Overworld&&self.slime_scheduler.as_ref().is_some_and(|r|r.creeper_enabled)
+        self.world.dimension==Dimension::Overworld&&self.slime_scheduler.as_ref().is_some_and(|r|r.owns_creeper_site(&self.world,mob.pos.block_pos()))
             &&mob.kind==MobKind::Creeper&&mob.native_census_persistence()==pop::Persistence::No
             &&mob.native_creeper_traits().is_none()
     }
@@ -348,6 +402,10 @@ impl App{
             Ok(mut runtime)=>{
                 #[cfg(all(feature="qa-general66-stage",feature="qa-creeper-scheduler-native"))]
                 if self.feedback_slime_room{runtime.creeper_enabled=false;crate::diag::info("Bancada descartavel de slimes: apenas a selecao natural de slimes; creepers e outros hostis isolados.");}
+                #[cfg(feature="qa-monster-mix-covered-caves")]
+                if runtime.catalog.as_ref().is_some_and(Catalog::has_uncosted_creeper){
+                    crate::diag::info("MONSTER candidato: Creeper nativo apenas em coluna residente coberta; produtor comum misto continua dono da superficie. Isso nao equivale ao conjunto Java completo.");
+                }
                 self.slime_scheduler=Some(runtime);crate::diag::info("Spawn de slime nativo: catalogo local 1.21.1, relogio e ocupacao conhecidos");}
             Err(e)=>{
                 #[cfg(feature="qa-slime-factual-fallback")]
@@ -714,6 +772,28 @@ fn creeper_scheduler_native_actual_high_y_weighted_shared_cap(){
     let mut legacy=Mob::new(MobKind::Creeper,target,919);legacy.positive_ordinary_spawn();
     let mut zombie=Mob::new(MobKind::Zombie,target,921);zombie.positive_ordinary_spawn();
     assert!(a.native_creeper_owns_legacy(&legacy));assert!(!a.native_creeper_owns_legacy(&zombie));assert!(!a.native_creeper_owns_legacy(&a.mobs[0]));
+    #[cfg(feature="qa-monster-mix-covered-caves")]
+    {
+        // Existing native bodies remain valid/censused. The genuine
+        // high-Y cave source path still owns this resident covered site.
+        assert!(resident_creeper_roof(&a.world,site));
+        let ids=a.mobs.iter().map(|m|m.id).collect::<Vec<_>>();
+        a.slime_scheduler=Some(Runtime::ordinary(catalog(data),StructureCatalog::bake(version,[]).unwrap(),a.native_clock.unwrap().simulated_ticks()));
+        assert!(a.slime_scheduler.as_ref().unwrap().catalog.as_ref().unwrap().has_uncosted_creeper());
+        assert!(a.native_creeper_owns_legacy(&legacy));
+        assert_eq!(a.mobs.iter().map(|m|m.id).collect::<Vec<_>>(),ids);
+        let surface=a.world.surface_height(site.x,site.z)+1;
+        let mut surface_legacy=Mob::new(MobKind::Creeper,Vec3::new(target.x,surface as f32,target.z),923);
+        surface_legacy.positive_ordinary_spawn();
+        assert!(!resident_creeper_roof(&a.world,surface_legacy.pos.block_pos()));
+        assert!(!a.native_creeper_owns_legacy(&surface_legacy));
+        reset(&mut a,data);
+        a.slime_scheduler=Some(Runtime::ordinary(catalog(data),StructureCatalog::bake(version,[]).unwrap(),tick-1));
+        a.advance_native_world_clock(0.05);
+        assert!(a.mobs.iter().any(|m|m.pos==target&&m.native_creeper_traits().is_some()));
+        assert_eq!(a.slime_scheduler.as_ref().unwrap().completed,1);
+        println!("MONSTER_MIX_CAVE_PRESERVED_OK actual_high_y=1 legacy_surface_allowed=1 covered_legacy_suppressed=1 existing_bodies_preserved=1");
+    }
     a.slime_scheduler=None;assert!(!a.native_creeper_owns_legacy(&legacy));
     println!("CREEPER_SCHEDULER_NATIVE_OK actual_y={} weighted_no_reroll=1 horse_collision=1 shared_cap=1 split_tick=1 finalized=1 selective_legacy=1 fallback=1",site.y);
 }
@@ -771,7 +851,13 @@ fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
     }
     fn jar(version:&str)->Vec<u8>{
         let mut rows=vec![("version.json".into(),format!(r#"{{"id":"{version}"}}"#).into_bytes())];
-        for i in 0..64{rows.push((format!("data/minecraft/worldgen/biome/qa_{i}.json"),br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.to_vec()));}
+        for i in 0..64{
+            // Authored row only, not copied from the game. It proves that
+            // a real local catalog with a Creeper row cannot itself enable
+            // the disproportionate ordinary spawn producer.
+            let data=if i==0{br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":11,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#.as_slice()}else{br#"{"spawners":{"monster":[]},"spawn_costs":{}}"#.as_slice()};
+            rows.push((format!("data/minecraft/worldgen/biome/qa_{i}.json"),data.to_vec()));
+        }
         for key in crate::slime_biome_catalog::structure::KEYS{
             rows.push((format!("data/minecraft/worldgen/structure/{key}.json"),br#"{"spawn_overrides":{"monster":{"bounding_box":"piece","spawns":[]}}}"#.to_vec()));
         }
@@ -786,6 +872,12 @@ fn slime_scheduler_local_exact_reference_with_wrong_version_pin(){
     let candidates=local_catalog_candidates(Some(wrong.clone()),&[install.clone(),install.clone()]);
     assert_eq!(candidates,vec![wrong.clone(),right.clone()]);assert!(Runtime::load(&wrong,0).is_err());
     let r=Runtime::load_first(candidates,721).unwrap();assert_eq!(r.catalog.as_ref().unwrap().count(),64);assert_eq!(r._structures.as_ref().unwrap().count(),6);assert_eq!(r.last_tick,721);
+    #[cfg(feature="qa-monster-mix-covered-caves")]
+    {
+        assert!(r.catalog.as_ref().unwrap().has_uncosted_creeper());
+        assert!(r.creeper_enabled&&r.creeper_covered_only);
+        println!("MONSTER_MIX_LOCAL_LOADER_OK authored_row_preserved=1 ordinary_native_creeper_covered_only=1 source_no_download=1");
+    }
     assert_eq!(std::fs::read(&wrong).unwrap(),bad);assert_eq!(std::fs::read(&right).unwrap(),exact);
     assert_eq!(local_catalog_candidates(None,&[install.clone()]),vec![right.clone()]);
     std::fs::remove_file(&right).unwrap();assert!(Runtime::load_first(local_catalog_candidates(Some(wrong.clone()),&[install]),0).is_err());
@@ -840,4 +932,97 @@ fn feedback_slime_room_catalog_does_not_turn_creeper_rolls_into_slimes(){
     let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),Some((4,MobKind::Creeper)));assert_eq!(draw.0,2);
     r.creeper_enabled=false;let mut draw=Draw(0);assert_eq!(r.choose_group(Kind::Plains,&mut draw),None);assert_eq!(draw.0,2);
     println!("FEEDBACK_SLIME_SCOPE_OK source_creeper_group=4 isolated_rejection=1 draws_unchanged=2 no_reroll=1");
+}
+
+
+#[cfg(all(test,feature="qa-monster-mix-covered-caves"))]
+#[test]
+fn monster_mix_resident_roof_witness(){
+    use crate::{block::{AIR,STONE,GLASS,COBBLESTONE_WALL},chunk::Chunk};
+    let mut w=World::new(73);let cp=ChunkPos::new(0,0);w.insert_chunk(Chunk::new(cp));
+    let feet=IVec3::new(8,150,8);let roof=feet+IVec3::new(0,4,0);
+    w.set_block_quiet(feet+IVec3::new(0,-1,0),STONE);
+    assert!(!resident_creeper_roof(&w,feet));
+    w.set_block_quiet(roof,GLASS);assert!(!resident_creeper_roof(&w,feet));
+    w.set_block_quiet(roof,COBBLESTONE_WALL);assert!(!resident_creeper_roof(&w,feet));
+    w.set_block_quiet(roof,STONE);assert!(resident_creeper_roof(&w,feet));
+    assert!(!resident_creeper_roof(&w,IVec3::new(8,w.surface_height(8,8)+1,8)));
+    assert!(!resident_creeper_roof(&w,IVec3::new(16,150,8)));
+    w.set_block_quiet(roof,AIR);assert!(!resident_creeper_roof(&w,feet));
+    assert_eq!(w.chunk_count(),1);
+    println!("MONSTER_MIX_ROOF_WITNESS_OK opaque_full=1 glass_partial_refused=2 surface_refused=1 edit_invalidation=1 unloaded_refused=1 no_load=1");
+}
+#[cfg(all(test,feature="qa-monster-mix-covered-caves"))]
+#[test]
+fn monster_mix_actual_producers_authored_ab(){
+    use crate::{block::STONE,slime_population::EngineOccupation};
+    let seed=73;
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+    a.world=World::new(seed);a.mobs.clear();a.screen=ShellScreen::Playing;
+    a.survival.mode=GameMode::Survival;a.settings.difficulty=crate::shell::Difficulty::Normal;
+    a.player=Player::new(Vec3::new(8.5,231.,8.5));a.world_spawn=Vec3::new(1000.5,231.,1000.5);
+    a.streamer=ChunkStreamer::new(StreamConfig::default());
+    a.streamer.prime(&mut a.world,ChunkPos::new(0,0),4);
+    let positions:Vec<_>=a.streamer.active_positions().into_iter().collect();
+    assert_eq!(positions.len(),81);
+    for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{
+        a.world.set_block_quiet(IVec3::new(x+dx,230,z+dz),STONE);
+    }}}
+    a.world.relight_positions(&positions);
+    let chunks=a.world.chunk_count();
+    let version=br#"{"id":"1.21.1"}"#;
+    // Same authored weights and group ranges as the fallback A/B; not a
+    // claim about vanilla. Both producers use real resident geometry.
+    let rows=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:zombie","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:skeleton","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:spider","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:enderman","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+    let catalog=||Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),rows.to_vec()))).unwrap();
+    let mut results=Vec::new();
+    // Open fixture A/B and then the partition in a huge resident roof
+    // fixture. The last trial exposes incomplete MONSTER coverage in
+    // caves even when the surface producer has disjoint ownership.
+    for (partition,roof_heavy) in [(false,false),(true,false),(true,true)]{
+        if roof_heavy{
+            for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{
+                a.world.set_block_quiet(IVec3::new(x+dx,234,z+dz),STONE);
+            }}}
+            a.world.relight_positions(&positions);
+        }
+        a.mobs.clear();a.spawner=Spawner::new(seed);
+        let clock=Clock::from_parts(18_000,0,0,false).unwrap();
+        a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::restore(clock,true,0,&[]);
+        let structures=StructureCatalog::bake(version,[]).unwrap();
+        a.slime_scheduler=Some(if partition{Runtime::ordinary(catalog(),structures,0)}else{Runtime::new(catalog(),structures,0)});
+        let mut legacy_admitted=0;let mut legacy_suppressed=0;let mut legacy_creepers=0;
+        for _ in 0..600{
+            a.advance_native_world_clock(0.05);
+            if let Some(m)=a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,a.player.pos,-1.,0.05,a.settings.difficulty.hostile_cap(),false){
+                if m.kind==MobKind::Creeper{assert!(!resident_creeper_roof(&a.world,m.pos.block_pos()),"legacy Creeper was not surface-owned");}
+                if !a.native_creeper_owns_legacy(&m){
+                    if m.kind==MobKind::Creeper{legacy_creepers+=1;}
+                    a.mobs.push(m);legacy_admitted+=1;
+                }else{legacy_suppressed+=1;}
+            }
+        }
+        let r=a.slime_scheduler.as_ref().unwrap();
+        assert_eq!(r.completed,600);assert_eq!(a.world.chunk_count(),chunks);
+        let creepers=a.mobs.iter().filter(|m|m.kind==MobKind::Creeper).count();
+        let native=a.mobs.iter().filter(|m|m.native_creeper_traits().is_some()).count();
+        let covered=a.mobs.iter().filter(|m|m.native_creeper_traits().is_some()&&resident_creeper_roof(&a.world,m.pos.block_pos())).count();
+        let surface=native-covered;
+        let other=a.mobs.iter().filter(|m|matches!(m.kind,MobKind::Zombie|MobKind::Spider|MobKind::Skeleton|MobKind::Enderman)).count();
+        assert_eq!(native as u64,r.admitted);assert_eq!(creepers,native+legacy_creepers);
+        assert_eq!(a.mobs.len(),native+legacy_admitted);
+        assert_eq!(a.ordinary_monster_counts().unwrap().global,a.mobs.len()as u32);
+        if partition{assert_eq!(surface,0,"covered-only native admitted a surface body");assert_eq!(legacy_suppressed,0);}
+        results.push((creepers,native,covered,surface,other,legacy_creepers,legacy_admitted,legacy_suppressed));
+        a.settings.difficulty=crate::shell::Difficulty::Peaceful;let n=a.mobs.len();
+        a.advance_native_world_clock(0.05);assert!(a.spawner.tick_difficulty_passivos(&a.world,&a.mobs,a.player.pos,-1.,2.,0,false).is_none());assert_eq!(a.mobs.len(),n);
+        a.settings.difficulty=crate::shell::Difficulty::Normal;
+    }
+    let (before,after,roof)=(results[0],results[1],results[2]);
+    assert!(before.3>0,"open fixture must exercise native surface admission");
+    assert!(after.2>0,"partition must retain a real resident covered admission");
+    assert!(roof.2>0,"roof-heavy geometry must exercise native covered admission");
+    assert!(after.4>=before.4,"open fixture common neighbours did not improve: {before:?} versus {after:?}");
+    println!("MONSTER_MIX_PARTITION_AB_OK ticks=600 active=81 fixture_not_vanilla=1 old_creepers={} old_native={} old_native_covered={} old_native_surface={} old_others={} old_legacy_creepers={} new_creepers={} new_native={} new_native_covered={} new_native_surface={} new_others={} new_legacy_creepers={} roof_creepers={} roof_native_covered={} roof_native_surface={} roof_others={} roof_legacy_creepers={} no_load=1 peaceful_refused=3",before.0,before.1,before.2,before.3,before.4,before.5,after.0,after.1,after.2,after.3,after.4,after.5,roof.0,roof.2,roof.3,roof.4,roof.5);
 }
