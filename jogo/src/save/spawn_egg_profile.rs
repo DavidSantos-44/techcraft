@@ -141,4 +141,5 @@ pub(crate) fn parrot_claims_valid(g:&SaveGame)->bool{
     g.base_seed==SEED&&g.dimension==Dimension::Overworld&&g.world.seed==SEED
         &&g.player.as_ref().is_some_and(|p|g.world.parrot_records().iter().all(|r|parrot_id(r.body.id,p.survival.use_counter)))
         &&g.others.iter().all(|d|d.world.parrot_records().is_empty())
+        &&{#[cfg(feature="qa-parrot-shoulder-profile")] {g.player.as_ref().is_some_and(|p|p.parrot_shoulders.slots.iter().all(Option::is_none))} #[cfg(not(feature="qa-parrot-shoulder-profile"))] {true}}
 }

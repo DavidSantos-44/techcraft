@@ -175,6 +175,7 @@ impl App{
             ||self.inactive.iter().any(|d|!d.world.parrot_records().is_empty()||d.mobs.iter().any(|m|m.kind==MobKind::Parrot))
             ||!crate::parrot_archive::can_snapshot(self.world.dimension,&self.mobs){return false;}
         #[cfg(feature="qa-parrot-egg-native")] if self.spawn_egg_active()&&self.mobs.iter().any(|m|m.kind==MobKind::Parrot&&!crate::save::spawn_egg_profile::parrot_id(m.id,self.survival.use_counter)){return false;}
+        #[cfg(all(feature="qa-parrot-egg-native",feature="qa-parrot-shoulder-app"))] if self.spawn_egg_active()&&self.parrot_shoulders.slots.iter().any(Option::is_some){return false;}
         self.world.set_parrot_records(&crate::parrot_archive::snapshot(&self.mobs))
     }
 }

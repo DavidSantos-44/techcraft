@@ -336,7 +336,9 @@ impl App{
 fn egg_spawner_display_meshes()->&'static [(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]{
     static MESHES:std::sync::OnceLock<[(Vec<GpuVertex>,f32);crate::spawn_egg::EGGS.len()]>=std::sync::OnceLock::new();
     MESHES.get_or_init(||std::array::from_fn(|i|{
-        let e=spawn_egg::EGGS[i];let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
+        let e=spawn_egg::EGGS[i];
+        #[cfg(feature="qa-parrot-egg-native")] if e.item==spawn_egg::PARROT{return (Vec::new(),0.);}
+        let m=Mob::new(e.kind,Vec3::ZERO,1);let mut out=Vec::new();let b=m.aabb();let max=(b.max.x-b.min.x).max(b.max.y-b.min.y).max(b.max.z-b.min.z).max(1.);
         for part in crate::mob_model::live_mob_parts(&m,&crate::mob_model::MobModelParams::idle()){
             let color=crate::mob_model::wool_part_tint(&m,&part);
             for face in crate::mob_model::part_faces(&part){for &j in &[0usize,1,2,0,2,3]{let p=face.corners[j];let n=face.normal;
@@ -374,7 +376,9 @@ fn spawner_app_proof(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String>)->R
 #[cfg(all(test,feature="qa-spawn-egg-spawner-app"))]
 #[test]fn spawn_egg_spawner_display_cached_five_native_models(){
     let a=egg_spawner_display_meshes();let b=egg_spawner_display_meshes();assert!(std::ptr::eq(a,b));
-    for (mesh,scale) in a{assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
+    for (i,(mesh,scale)) in a.iter().enumerate(){
+        #[cfg(feature="qa-parrot-egg-native")] if spawn_egg::EGGS[i].item==spawn_egg::PARROT{assert!(mesh.is_empty());assert_eq!(*scale,0.);continue;}
+        let _=i;assert!(!mesh.is_empty());assert!(*scale>0.&&*scale<=0.53125);assert!(mesh.iter().all(|v|v.position.iter().all(|p|p.is_finite())));}
     println!("SPAWN_EGG_SPAWNER_DISPLAY_OK cache_selected=1 actual_native_models=1 no_actor=1");
 }
 
