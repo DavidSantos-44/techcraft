@@ -381,6 +381,7 @@ mod brasa;
 #[cfg(feature="qa-equine-cargo-profile")] mod equine_cargo_profile;
 #[cfg(feature="qa-skeleton-trap-profile")] mod skeleton_trap_profile;
 #[cfg(feature="qa-skeleton-trap-gear-profile")] mod skeleton_gear_profile;
+#[cfg(feature="qa-skeleton-trap-arrow-profile")] mod skeleton_arrow_profile;
 #[cfg(feature="qa-contact-hostile-archive")] mod contact_hostile_profile;
 #[cfg(feature="qa-armadillo-scute-archive")] mod armadillo_scute_profile;
 #[cfg(feature="qa-goat-cooldown-profile")] mod goat_cooldown_profile;
@@ -411,6 +412,7 @@ fn supported_disk_version(version:u32)->bool{
     #[cfg(feature="qa-equine-cargo-profile")] if version==equine_cargo_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-profile")] if version==skeleton_trap_profile::VERSION{return true;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if version==skeleton_gear_profile::VERSION{return true;}
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] if version==skeleton_arrow_profile::VERSION{return true;}
     if version==brasa::VERSION{return true;}
     #[cfg(feature="qa-creeper-archive-native")] if version==creeper_native_profile::VERSION{return true;}
     #[cfg(feature="qa-creeper-ignite-archive")] if version==creeper_ignite_profile::VERSION{return true;}
@@ -1367,6 +1369,8 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-equine-cargo-profile")] let out=equine_cargo_profile::wrap(out,world,others);
     #[cfg(feature="qa-skeleton-trap-profile")] let out=skeleton_trap_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-skeleton-trap-gear-profile")] let out=skeleton_gear_profile::wrap(out,world,extras,others);
+    #[cfg(all(feature="qa-skeleton-trap-arrows",not(feature="qa-skeleton-trap-arrow-profile")))] if std::iter::once(extras).chain(others.iter().map(|(_,e)|*e)).filter_map(|e|e.endgame).any(|s|s.projectiles.iter().any(|p|p.trap_arrow.is_some())){return Vec::new();}
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] let out=skeleton_arrow_profile::wrap(out,world,extras,others);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -3846,14 +3850,21 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
         let mut equine_outer=save_version_of(data)==Some(equine_cargo_profile::VERSION);
         #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)==Some(skeleton_trap_profile::VERSION){equine_outer=true;}
         #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(data)==Some(skeleton_gear_profile::VERSION){equine_outer=true;}
+        #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){equine_outer=true;}
         if !equine_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.equine_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-skeleton-trap-profile")] {
         let mut trap_outer=save_version_of(data)==Some(skeleton_trap_profile::VERSION);
         #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(data)==Some(skeleton_gear_profile::VERSION){trap_outer=true;}
+        #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){trap_outer=true;}
         if !trap_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_trap_archive().is_empty()){return Err(SaveError::CorruptChunk);}
     }
-    #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(data)!=Some(skeleton_gear_profile::VERSION)&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_gear_archive().is_empty()){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="qa-skeleton-trap-gear-profile")] {
+        #[allow(unused_mut)] let mut gear_outer=save_version_of(data)==Some(skeleton_gear_profile::VERSION);
+        #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){gear_outer=true;}
+        if !gear_outer&&std::iter::once(&game.world).chain(game.others.iter().map(|d|&d.world)).any(|w|!w.skeleton_gear_archive().is_empty()){return Err(SaveError::CorruptChunk);}
+    }
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)!=Some(skeleton_arrow_profile::VERSION)&&std::iter::once(&game.endgame).chain(game.others.iter().map(|d|&d.endgame)).any(|s|s.projectiles.iter().any(|p|p.trap_arrow.is_some())){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-profile")]
     if !ocelot_outer&&(!game.world.ocelot_records().is_empty()||game.others.iter().any(|d|!d.world.ocelot_records().is_empty())){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-ocelot-breed-profile")]
@@ -3963,6 +3974,7 @@ fn game_from_bytes_dispatch(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(data)==Some(equine_cargo_profile::VERSION){return equine_cargo_profile::open(data);}
     #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(data)==Some(skeleton_trap_profile::VERSION){return skeleton_trap_profile::open(data);}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(data)==Some(skeleton_gear_profile::VERSION){return skeleton_gear_profile::open(data);}
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(data)==Some(skeleton_arrow_profile::VERSION){return skeleton_arrow_profile::open(data);}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(data)==Some(creeper_ignite_profile::VERSION){return creeper_ignite_profile::open(data);}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(data)==Some(creeper_native_profile::VERSION){return creeper_native_profile::open(data);}
     if save_version_of(data)==Some(brasa::VERSION){return brasa::open(data);}
@@ -6335,6 +6347,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     #[cfg(feature="qa-equine-cargo-profile")] if save_version_of(bytes)==Some(equine_cargo_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-profile")] if save_version_of(bytes)==Some(skeleton_trap_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if save_version_of(bytes)==Some(skeleton_gear_profile::VERSION){validate_save_bytes(bytes)?;}
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] if save_version_of(bytes)==Some(skeleton_arrow_profile::VERSION){validate_save_bytes(bytes)?;}
     if save_version_of(bytes)==Some(brasa::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-archive-native")] if save_version_of(bytes)==Some(creeper_native_profile::VERSION){validate_save_bytes(bytes)?;}
     #[cfg(feature="qa-creeper-ignite-archive")] if save_version_of(bytes)==Some(creeper_ignite_profile::VERSION){validate_save_bytes(bytes)?;}
@@ -9602,10 +9615,18 @@ fn skeleton_trap_gear_profile_old_reader_refuses_actual_positive(){
     println!("SKELETON_TRAP_GEAR_FEATURE_OFF_OK");
 }
 
+#[cfg(all(test,not(feature="qa-skeleton-trap-arrow-profile")))]
+#[test]
+fn skeleton_trap_arrow_profile_old_reader_refuses_actual_positive(){
+    let Some(path)=std::env::var_os("TECHCRAFT_STA_WITNESS")else{return};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save_version_of(&bytes),Some(u32::from_le_bytes(*b"STA1")));assert!(game_from_bytes(&bytes).is_err());println!("SKELETON_TRAP_ARROW_FEATURE_OFF_OK");
+}
+
 #[cfg(feature="qa-skeleton-trap-profile")]
 pub(crate) fn skeleton_trap_header(path:&std::path::Path)->bool{
     let mut b=[0;8];if std::fs::File::open(path).and_then(|mut f|std::io::Read::read_exact(&mut f,&mut b)).is_err(){return false;}
     let v=save_version_of(&b);
+    #[cfg(feature="qa-skeleton-trap-arrow-profile")] if v==Some(skeleton_arrow_profile::VERSION){return true;}
     #[cfg(feature="qa-skeleton-trap-gear-profile")] if v==Some(skeleton_gear_profile::VERSION){return true;}
     v==Some(skeleton_trap_profile::VERSION)
 }

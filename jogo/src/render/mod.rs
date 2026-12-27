@@ -4261,6 +4261,12 @@ impl App {
         let before=mob.health;
         #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died=mob.hurt_physical(damage,projectile.vel);
         #[cfg(feature="qa-skeleton-trap-combat")] let mut died=mob.hurt_arrow_physical(damage,projectile.vel);
+        #[cfg(feature="qa-skeleton-trap-arrows")] if !died&&mob.health<before{
+            if let Some(meta)=projectile.trap_arrow{
+                let punch=meta.knockback_per_second(0.);if punch>0.{let dir=Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized();mob.vel=mob.vel+dir*punch+Vec3::new(0.,2.,0.);}
+                if meta.flame&&mob.trap_rider&&mob.trap_equipment.is_some(){mob.burn_timer=mob.burn_timer.max(100.);}
+            }
+        }
         if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
         let (kind,pos)=(mob.kind,mob.pos);
@@ -13771,6 +13777,10 @@ impl App {
                             if let Some(e)=projectile.arrow_effect{crate::alchemy::apply_arrow_effect_to_player(&mut self.survival,e);}
                             let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
                             self.player.knockback = self.player.knockback + dir * 1.8;
+                            #[cfg(feature="qa-skeleton-trap-arrows")] if let Some(meta)=projectile.trap_arrow{
+                                let punch=meta.knockback_per_second(0.);if punch>0.{self.player.knockback=self.player.knockback+dir*punch+Vec3::new(0.,2.,0.);}
+                                if meta.flame{self.survival.fire_timer=self.survival.fire_timer.max(5.);}
+                            }
                             self.audio.play(Sound::Hurt, 0.55);
                         }
                     }
@@ -14803,6 +14813,19 @@ impl App {
             }
         }
         // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
+        #[cfg(feature="qa-skeleton-trap-arrows")]
+        if self.skeleton_trap.is_some(){
+            let difficulty=match self.settings.difficulty{crate::shell::Difficulty::Peaceful=>0,crate::shell::Difficulty::Easy=>1,crate::shell::Difficulty::Normal=>2,crate::shell::Difficulty::Hard=>3};
+            let tick=self.native_clock.map_or(0,|c|c.simulated_ticks());let feet=self.player.pos;
+            outcome.projectiles.retain_mut(|p|{
+                let crate::endgame::ProjectileOrigin::Mob{kind:MobKind::Skeleton,id}=p.origin else{return true};
+                let Some(m)=self.mobs.iter().find(|m|m.id==id&&m.trap_rider)else{return true};
+                let Some(gear)=m.trap_equipment.as_ref()else{return false};
+                let at=p.pos.block_pos();let mut rng=crate::slime_spawn::SchedulerRandom::for_chunk(self.base_seed^id,tick,ChunkPos::from_world(at.x,at.z));
+                let Some(native)=crate::horse::skeleton_arrow::native_shot(id,p.pos,feet,1.8,1.,difficulty,gear.bow().1,||rng.next_double())else{return false};
+                *p=native;true
+            });
+        }
         self.endgame.projectiles.extend(outcome.projectiles);
         // Golpes mob→mob (golem em hostil, zumbi em aldeão) e portas
         // que aldeão/golem pediu para abrir no caminho.

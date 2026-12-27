@@ -847,6 +847,7 @@ pub enum ProjectileOrigin {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
+    #[cfg(feature="qa-skeleton-trap-arrows")] pub(crate) trap_arrow:Option<crate::horse::skeleton_arrow::TrapArrow>,
     pub kind: ProjectileKind,
     pub origin: ProjectileOrigin,
     pub pos: Vec3,
@@ -874,7 +875,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { #[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}
@@ -913,6 +914,7 @@ impl Projectile {
             return false;
         }
         self.kind = ProjectileKind::PlayerArrow;
+        #[cfg(feature="qa-skeleton-trap-arrows")] {self.trap_arrow=None;} // existing deflection conversion
         self.origin=ProjectileOrigin::Player;
         self.vel = self.vel * -0.10;
         self.damage = 1.0;
@@ -1004,7 +1006,27 @@ pub fn step_projectile_skeleton_targets(projectile:&mut Projectile,world:&World,
     player_targetable:bool,mobs:&[crate::mobs::Mob],dt:f32)->ProjectileEvent{
     step_projectile_inner(projectile,world,player_pos,player_targetable,mobs,dt)
 }
-fn step_projectile_inner(
+fn step_projectile_inner(projectile:&mut Projectile,world:&World,player_pos:Vec3,player_targetable:bool,mobs:&[crate::mobs::Mob],dt:f32)->ProjectileEvent{
+    #[cfg(feature="qa-skeleton-trap-arrows")] if let Some(meta)=projectile.trap_arrow{
+        let Ok(mut timer)=crate::native_world_clock::Clock::from_parts(0,0,meta.phase,false)else{return ProjectileEvent::Expired};
+        let Ok(ticks)=timer.advance_completed_frame(dt.min(0.1))else{return ProjectileEvent::Expired};
+        projectile.trap_arrow.as_mut().unwrap().phase=timer.remainder();
+        for _ in 0..ticks{
+            let event=step_projectile_core(projectile,world,player_pos,player_targetable,mobs,0.05);
+            if event!=ProjectileEvent::Flying{
+                #[cfg(feature="experimental-jukebox-loot")] let target=matches!(event,ProjectileEvent::HitPlayer|ProjectileEvent::HitMob(_));
+                #[cfg(not(feature="experimental-jukebox-loot"))] let target=event==ProjectileEvent::HitPlayer;
+                if target{projectile.damage=meta.impact_damage(projectile.vel.length());}
+                return event;
+            }
+            let inertia=if crate::fluid::water_contains_point(world,projectile.pos){0.6_f32}else{0.99_f32};
+            projectile.vel=projectile.vel*inertia;projectile.vel.y-=1.;
+        }
+        return ProjectileEvent::Flying;
+    }
+    step_projectile_core(projectile,world,player_pos,player_targetable,mobs,dt)
+}
+fn step_projectile_core(
     projectile:&mut Projectile,world:&World,player_pos:Vec3,player_targetable:bool,
     _mobs:&[crate::mobs::Mob],dt:f32
 )->ProjectileEvent{
@@ -1037,7 +1059,8 @@ fn step_projectile_inner(
     if projectile.age >= projectile.lifetime {
         return ProjectileEvent::Expired;
     }
-    projectile.vel.y += projectile.gravity() * dt;
+    #[cfg(not(feature="qa-skeleton-trap-arrows"))] {projectile.vel.y += projectile.gravity() * dt;}
+    #[cfg(feature="qa-skeleton-trap-arrows")] if projectile.trap_arrow.is_none(){projectile.vel.y += projectile.gravity() * dt;}
     if projectile.kind == ProjectileKind::Pearl && world.dimension == crate::dimension::Dimension::Final {
         let delta = projectile.vel * dt;
         let dist = delta.length();

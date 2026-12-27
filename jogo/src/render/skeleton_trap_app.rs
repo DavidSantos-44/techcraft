@@ -187,10 +187,17 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
     assert_eq!(a.horses.records().len(),4);assert_eq!(a.mobs.iter().filter(|m|m.trap_rider&&m.trap_mount.is_some()).count(),4);
     let runtime=a.skeleton_trap.as_ref().unwrap();assert_eq!(runtime.lightning_count,1);assert!(runtime.clocks.is_empty());assert!(runtime.receipt.as_ref().unwrap().lightning_visual_only);
     assert_eq!(a.lightning_pos,Some(P));assert!(a.weather.flash>0.);
-    let before=a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items).unwrap();assert_eq!(before.0.motion.len(),3);assert_eq!(before.1.len(),4);
+    let triggered=a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items).unwrap();assert_eq!(triggered.0.motion.len(),3);assert_eq!(triggered.1.len(),4);
     assert!(a.mobs.iter().all(|m|m.trap_equipment.as_ref().is_some_and(|g|g.bow().0.item==crate::item::ITEM_BOW&&g.helmet().is_some_and(|h|h.0.item==crate::item::ITEM_IRON_HELMET))));
     assert!(a.mobs.iter().all(|m|m.trap_damage.is_some_and(|d|d.ticks()==60)));
-    let bodies=a.horses.records().to_vec();assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    a.player.pos=P+Vec3::new(0.,0.,13.);a.player.on_ground=true;
+    #[cfg(feature="qa-skeleton-trap-arrows")]{
+        for _ in 0..45{if a.endgame.projectiles.iter().any(|p|p.trap_arrow.is_some()){break}assert!(a.update_world_if_playing(0.05));}
+        assert!(a.endgame.projectiles.iter().any(|p|p.trap_arrow.is_some()),"equipped native volley absent");
+    }
+    let before=a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items).unwrap();
+    let flight=a.endgame.projectiles.clone();let bodies=a.horses.records().to_vec();assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
+    assert_eq!(a.endgame.projectiles,flight);
     assert_eq!(a.horses.records(),&bodies);assert_eq!(a.horses.skeleton_trap_and_gear_archive(&[],&a.mobs,&a.items),Some(before));
     assert!(a.mobs.iter().all(|m|m.trap_damage.is_some_and(|d|d.ticks()==0)));
     for _ in 0..18{assert!(a.update_world_if_playing(0.05));}
@@ -198,5 +205,5 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
     assert!(a.horses.records().iter().skip(1).any(|h|(h.pos-P).length()>0.2));
     let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
     assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;
-    println!("SKELETON_TRAP_EQUIPPED_APP_OK actual_clock=1 no_preplaced=1 paused=1 native_group=4 visual_lightning_once=1 impulse=1 cold_STG1=1 equipped4=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())
+    println!("SKELETON_TRAP_ARROW_APP_OK actual_clock=1 native_group=4 cold_STG1_STA1=1 equipped4=1 actual_native_volley=1 cold_flight_exact=1 source_window60_cold0=1 no_replay=1 foreign_refused=1");Ok(())
 }

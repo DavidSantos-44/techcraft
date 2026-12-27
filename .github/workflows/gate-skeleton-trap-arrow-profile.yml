@@ -1,0 +1,41 @@
+name: Selected source skeleton bow flight and STA1 cold owner metadata
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-arrow-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  arrow:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual native selected arrow and exact projectile profile
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_STA_WITNESS="$RUNNER_TEMP/arrow.sta"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-arrow-profile skeleton_trap_arrow -- --nocapture | tee "$RUNNER_TEMP/arrow.log"
+          for marker in SKELETON_TRAP_ARROW_SOURCE_OK SKELETON_TRAP_ARROW_TICK_OK SKELETON_TRAP_ARROW_PROFILE_OK; do grep -q "$marker" "$RUNNER_TEMP/arrow.log"; done
+      - name: Old native projectile reader refuses positive STA1
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_STA_WITNESS="$RUNNER_TEMP/arrow.sta"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-arrows skeleton_trap_arrow_profile_old_reader_refuses_actual_positive -- --nocapture | tee "$RUNNER_TEMP/arrow-off.log"
+          grep -q SKELETON_TRAP_ARROW_FEATURE_OFF_OK "$RUNNER_TEMP/arrow-off.log"

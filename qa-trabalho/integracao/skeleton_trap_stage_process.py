@@ -11,4 +11,4 @@ with owned_stage_dir(prefix="skeleton-trap-") as tmp:
     env={k:v for k,v in os.environ.items() if not k.upper().startswith("TECHCRAFT_")}
     env.update(TECHCRAFT_UPDATE_URL="off",JOGO_SEM_PAUSA="1",TEXTURAS_MINECRAFT="off",SONS_MINECRAFT="off",DADOS_MINECRAFT="off",MINECRAFT_HOME=str(root/"empty-java"),APPDATA=str(root/"empty-appdata"))
     p=subprocess.run([str(root/"TechCraft.exe"),"--techcraft-skeleton-trap-proof"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding="utf-8",errors="replace",timeout=600)
-    print(p.stdout);assert p.returncode==0 and "SKELETON_TRAP_EQUIPPED_APP_OK" in p.stdout
+    print(p.stdout);assert p.returncode==0 and "SKELETON_TRAP_ARROW_APP_OK" in p.stdout
