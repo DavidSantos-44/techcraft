@@ -25,8 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Exact integrated identities from approved PR heads
-        run: python qa-trabalho/integracao/astra_visual_175_185_verify.py
+      - name: Exact integrated identities from both approved cohorts
+        run: |
+          python qa-trabalho/integracao/astra_visual_175_185_verify.py
+          python qa-trabalho/integracao/astra_visual_170_185_verify.py
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux ordinary rendering dependencies
         if: runner.os == 'Linux'
