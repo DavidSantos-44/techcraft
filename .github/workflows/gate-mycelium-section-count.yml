@@ -1,0 +1,47 @@
+name: Exact mycelium section counter and actual unchanged clock
+on:
+  push:
+    branches: [dot/qa-mycelium-section-count]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  RUST_MIN_STACK: '33554432'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general77-stage,qa-mycelium-section-count'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native exact section coordinates and save profile
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mycelium_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/myc.log"
+          for marker in MYCELIUM_APP_SECTION_MAP_OK MYCELIUM_PROFILE_OK MYCELIUM_NATIVE_SPREAD_OK MYCELIUM_SECTION_COUNT_OK MYCELIUM_SECTION_WORK_OK; do grep -q "$marker" "$RUNNER_TEMP/myc.log"; done
+      - name: Actual signed room process and reload
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/spawn-egg-stage"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/spawn-egg-stage" | tee "$RUNNER_TEMP/app.log"
+          grep -q MYCELIUM_APP_OK "$RUNNER_TEMP/app.log"
+          grep -q "native_section_spread_tick=85" "$RUNNER_TEMP/app.log"
+          grep -q SPAWN_EGG_APP_OK "$RUNNER_TEMP/app.log"

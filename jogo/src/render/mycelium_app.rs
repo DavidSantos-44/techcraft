@@ -10,7 +10,9 @@ fn active_sections(w:&World,s:&ChunkStreamer)->Vec<(ChunkPos,usize)>{
     let mut rows=Vec::new();
     for cp in s.active_positions(){
         if let Some(c)=w.chunk(cp){for(n,summary)in c.section_summaries().iter().enumerate(){
-            if summary.any_id(|id|m::snowy(id).is_some()){rows.push((cp,n));}
+            #[cfg(feature="qa-mycelium-section-count")] let contains=summary.mycelium!=0;
+            #[cfg(not(feature="qa-mycelium-section-count"))] let contains=summary.any_id(|id|m::snowy(id).is_some());
+            if contains{rows.push((cp,n));}
         }}
     }
     rows.sort_unstable_by_key(|(p,n)|(p.x,p.z,*n));rows
@@ -49,4 +51,26 @@ fn mycelium_app_section_visits_are_actual_unique_coordinates(){
     for n in 0..4096{let p=sampled_pos(cp,13,n);assert_eq!(ChunkPos::from_world(p.x,p.z),cp);assert!((208..224).contains(&p.y));assert!(coords.insert((p.x,p.y,p.z)));}
     assert_eq!(coords.len(),4096);
     println!("MYCELIUM_APP_SECTION_MAP_OK exact_4096_coords=1 negative_chunk=1");
+}
+
+#[cfg(all(test,feature="qa-mycelium-section-count"))]
+#[test]
+fn mycelium_section_count_actual_radius6_reduces_empty_visits(){
+    use crate::chunk::{Chunk,SECTIONS_PER_CHUNK};
+    let mut w=World::new(73);let center=ChunkPos::new(0,0);
+    let mut legacy=0usize;let mut chunks=Vec::with_capacity(169);
+    for z in -6..=6{for x in -6..=6{
+        let cp=ChunkPos::new(x,z);let mut c=Chunk::new(cp);
+        for sy in 0..SECTIONS_PER_CHUNK{c.set(1,(sy*16+1)as i32,1,crate::block::EGG_CONFIGURED_SPAWNER);}
+        if cp==center{c.set(2,219,2,m::DRY);c.set(2,235,2,m::SNOWY);}
+        legacy+=c.section_summaries().iter().filter(|s|s.any_id(|id|m::snowy(id).is_some())).count();
+        chunks.push(c);
+    }}
+    w.insert_chunks_batch(chunks);
+    let mut streamer=ChunkStreamer::new(StreamConfig::default());streamer.prime(&mut w,center,6);
+    assert_eq!(streamer.active_count(),169);let exact=active_sections(&w,&streamer);
+    assert_eq!(exact,vec![(center,13),(center,14)]);
+    assert_eq!(legacy,169*SECTIONS_PER_CHUNK);
+    let old_visits=legacy*3;let new_visits=exact.len()*3;assert!(new_visits<old_visits/100);
+    println!("MYCELIUM_SECTION_WORK_OK actual_chunks=169 legacy_candidate_sections={legacy} exact_sections={} old_visits={old_visits} new_visits={new_visits} no_acer_claim=1",exact.len());
 }
