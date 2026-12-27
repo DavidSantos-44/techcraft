@@ -769,3 +769,32 @@ for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[sl
     if a and a.group(1) in names:order.append(names[a.group(1)])
 print("TRAP_EQUIPMENT_ENUM_ORDER_FACT",json.dumps(order))
 print("TRAP_DROP_DURABILITY_SOURCE_OK no_media=1")
+
+# Source player-held gear actions: ammo/creative, bow charge and crit,
+# exact durability and protection hooks. Report facts, not bytecode or assets.
+bow="net.minecraft.world.item.BowItem"
+weapon="net.minecraft.world.item.ProjectileWeaponItem"
+player="net.minecraft.world.entity.player.Player"
+inventory="net.minecraft.world.entity.player.Inventory"
+helper="net.minecraft.world.item.enchantment.EnchantmentHelper"
+for klass,names in [(bow,("releaseUsing","getPowerForTime","customArrow","use")),
+                    (weapon,("draw","shoot","shootProjectile","getProjectile")),
+                    (player,("getProjectile","hurtArmor","hurtHelmet","actuallyHurt","getDamageAfterArmorAbsorb")),
+                    (inventory,("hurtArmor",)),
+                    (helper,("processAmmoUse","processDurabilityChange","modifyDamageProtection","getDamageProtection","modifyKnockback")),
+                    (arrow,("onHitEntity","doKnockback","tick","setCritArrow","getBaseDamage"))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:r=exact(klass,n,a,o)
+        except AssertionError:
+            print("TRAP_PLAYER_GEAR_ABSTRACT_FACT",klass.rsplit(".",1)[-1],n,a);continue
+        f=members(r,klass)
+        print("TRAP_PLAYER_GEAR_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
+        print("TRAP_PLAYER_GEAR_ORDER_FACT",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(r,klass),separators=(",",":")))
+        if n in ("getPowerForTime","releaseUsing","onHitEntity","hurtArmor"):
+            print("TRAP_PLAYER_GEAR_NUMERIC_FACT",n,json.dumps([op for op,t in r if op in ("fadd","fsub","fmul","fdiv","iadd","isub","idiv","imul","f2i","i2f","d2i","l2i","ladd","ldiv","fcmpl","fcmpg")]))
+with zipfile.ZipFile(inner) as z:
+    for n in ("power","punch","flame","infinity","unbreaking","protection","projectile_protection","blast_protection","fire_protection","respiration","aqua_affinity"):
+        e=json.loads(z.read("data/minecraft/enchantment/"+n+".json"))["effects"]
+        print("TRAP_PLAYER_GEAR_EFFECT_TYPES_FACT",n,json.dumps(sorted(e.keys())))
+print("TRAP_PLAYER_HELD_GEAR_SOURCE_OK no_media=1")
