@@ -82,6 +82,7 @@ mod native_approach;
 #[cfg(feature="qa-skeleton-trap-profile")] pub(crate) use skeleton_trap::{TrapArchive,ArmedRecord,TrapRiderRecord,TrapMotionRecord};
 #[cfg(feature="qa-skeleton-trap-equipment")] pub(crate) mod skeleton_equipment;
 #[cfg(feature="qa-skeleton-trap-damage")] pub(crate) mod skeleton_damage;
+#[cfg(feature="qa-skeleton-trap-arrows")] pub(crate) mod skeleton_arrow;
 
 
 #[derive(Clone, Copy, Debug, PartialEq)]
