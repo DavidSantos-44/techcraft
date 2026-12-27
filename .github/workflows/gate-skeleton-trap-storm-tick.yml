@@ -1,0 +1,34 @@
+name: Selected generated stochastic skeleton trap chunk tick
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-storm-tick']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  storm:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual unmodified selected RNG, generated terrain and native occupation
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-weather skeleton_trap_weather -- --nocapture | tee "$RUNNER_TEMP/storm.log"
+          grep -q SKELETON_TRAP_STORM_TICK_OK "$RUNNER_TEMP/storm.log"
+          grep -q SKELETON_TRAP_WEATHER_NATIVE_OK "$RUNNER_TEMP/storm.log"

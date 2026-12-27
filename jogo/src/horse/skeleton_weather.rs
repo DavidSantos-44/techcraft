@@ -47,7 +47,10 @@ pub(crate) fn dry_surface_site(w:&World,s:&ChunkStreamer,ledger:&EngineOccupatio
     let below=w.get_block(at+IVec3::new(0,-1,0));
     if below!=crate::block::GRASS&&below!=crate::block::STONE{return None;}
     if crate::weather::precipitation_at(weather,crate::biome::biome_at(w.seed,at.x,at.z))!=Precipitation::Rain{return None}
-    if crate::cobre::atrair_raio(w,at).is_some(){return None}
+    // The source rod POI search reaches 128 blocks. The native helper
+    // has a different visual radius; refuse any registered candidate in
+    // the source radius until full POI redirection is certified.
+    if w.para_raios.iter().any(|p|{let d=*p-at;let x=i64::from(d.x);let y=i64::from(d.y);let z=i64::from(d.z);x*x+y*y+z*z<=128*128})||crate::cobre::atrair_raio(w,at).is_some(){return None}
     // The source may redirect to a sky-visible living entity in the
     // selected vertical column's inflated AABB. Refuse that complex case.
     if mobs.iter().any(|m|m.health>0.&&(m.pos.x-(at.x as f32+0.5)).abs()<=3.5
@@ -58,6 +61,35 @@ pub(crate) fn dry_surface_site(w:&World,s:&ChunkStreamer,ledger:&EngineOccupatio
     let inhabited=ledger.at(cp,w,s)?;
     let effective=crate::phantom_attempt::java_regional_difficulty_at(difficulty,clock.day_ticks(),Some(inhabited));
     Some(Site{at,rain:true,rod_below:false,difficulty:effective})
+}
+/// The engine world-position draw is independent of the lightning gate
+/// stream. Seed parity with Java's shared LCG is not claimed here.
+pub(crate) fn selected_column(seed:u64,tick:u64,cp:ChunkPos)->Option<(i32,i32)>{
+    let mut position=SchedulerRandom::for_chunk(seed^0x2ebc_f4b7_1d39_858du64,tick,cp);
+    let(x,z)=cp.origin();Some((x+NaturalDraws::bounded(&mut position,16)? as i32,z+NaturalDraws::bounded(&mut position,16)? as i32))
+}
+fn near_sky_candidate(p:Vec3,at:IVec3)->bool{
+    (p.x-(at.x as f32+0.5)).abs()<=3.5&&(p.z-(at.z as f32+0.5)).abs()<=3.5&&p.y>=at.y as f32-3.
+}
+/// Source tick admission over actual resident active chunk, completed
+/// clock and real occupation history. The selected simple dry path refuses
+/// all entity targeting, including player and native horse bodies.
+pub(crate) fn completed_chunk_candidate(w:&World,s:&ChunkStreamer,ledger:&EngineOccupation,clock:Clock,tick:u64,
+    difficulty:Difficulty,weather:WeatherKind,cp:ChunkPos,player:PlayerObservation,mobs:&[crate::mobs::Mob],horses:&[HorseRecord],mob_spawning:bool)->Decision{
+    if tick==0||tick>clock.simulated_ticks()||clock.simulated_ticks()-tick>1||ledger.sampled_ticks()!=clock.simulated_ticks(){return Decision::Unknown}
+    let conditions=Conditions{dimension:w.dimension,active:s.is_active(cp)&&w.chunk(cp).is_some(),raining:weather==WeatherKind::Thunder,
+        thundering:weather==WeatherKind::Thunder,mob_spawning};
+    let mut draw=SchedulerRandom::for_chunk(w.seed,tick,cp);
+    choose(conditions,&mut draw,|_|{
+        let (x,z)=selected_column(w.seed,tick,cp)?;
+        let at=IVec3::new(x,w.surface_height(x,z)+1,z);
+        if player.alive&&!player.spectator&&near_sky_candidate(player.pos,at)||horses.iter().any(|h|h.health>0.&&near_sky_candidate(h.pos,at)){return None}
+        let mut site=dry_surface_site(w,s,ledger,clock,difficulty,weather,cp,at,mobs)?;
+        let missing=crate::phantom_attempt::java_chunk_occupation_delta(clock.simulated_ticks()-tick,cp,true,true,[[f64::from(player.pos.x),f64::from(player.pos.z)]]);
+        let occupation=ledger.at(cp,w,s)?.checked_sub(missing)?;
+        let day=if clock.daylight(){clock.day_ticks().checked_sub(clock.simulated_ticks()-tick)?}else{clock.day_ticks()};
+        site.difficulty=crate::phantom_attempt::java_regional_difficulty_at(difficulty,day,Some(occupation));Some(site)
+    })
 }
 /// A positive decision still has to create the actual native HorseFleet
 /// body at a supported resident dry site. No separate mob/cap, no
@@ -75,6 +107,10 @@ pub(crate) fn admit_selected(w:&World,fleet:&mut HorseFleet,decision:Decision,ti
             jump_strength:crate::horse_breeding::generate_jump(&mut unit)?}};
     fleet.arm_selected_skeleton_trap(id,pos,rec,tick)
 }
+/// Deterministic witnesses selected by the unmodified real per-chunk RNG
+/// at tick 1 (not an injected zero draw). Stage construction must test the
+/// generated terrain and reject unsupported weather/height/target cases.
+pub(crate) const STAGE_WITNESSES:&[(i32,i32)]=&[(-2023,1498),(-1002,-604),(1001,603),(2022,-1499),(-4069,-175),(-1934,3625),(1933,-3626),(4068,174)];
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -82,6 +118,34 @@ mod tests{
     impl Draws for Script{
         fn bounded(&mut self,n:u32)->Option<u32>{self.log.push(n);Some(self.draw)}
         fn double(&mut self)->Option<f64>{self.log.push(0);Some(self.double)}
+    }
+    #[test]fn skeleton_trap_weather_unmodified_rng_generated_selected_candidate(){
+        use crate::streaming::StreamConfig;
+        let seed=956;
+        let clock0=Clock::from_parts(18000,0,0,false).unwrap();
+        let mut proven=None;
+        for &(cx,cz) in STAGE_WITNESSES{
+            let cp=ChunkPos::new(cx,cz);
+            let (x,z)=selected_column(seed,1,cp).unwrap();
+            if !matches!(crate::weather::precipitation_at(WeatherKind::Thunder,crate::biome::biome_at(seed,x,z)),Precipitation::Rain){continue}
+            let mut w=World::new(seed);let mut streamer=ChunkStreamer::new(StreamConfig{radius:3,unload_margin:0,load_budget:2});
+            streamer.prime(&mut w,cp,2);w.relight_area(cp);
+            let at=IVec3::new(x,w.surface_height(x,z)+1,z);
+            let p=Vec3::new(x as f32+14.5,(w.surface_height(x+14,z)+1)as f32,z as f32+0.5);
+            let player=PlayerObservation{pos:p,alive:true,spectator:false};
+            let mut clock=clock0;let mut ledger=EngineOccupation::new(clock).unwrap();clock.advance_completed_frame(0.05).unwrap();
+            if !ledger.completed(&w,&streamer,p,clock){continue}
+            let decision=completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],true);
+            if decision!=Decision::Trap(at){continue}
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Clear,cp,player,&[],&[],true),Decision::None);
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,player,&[],&[],false),Decision::Ordinary(at));
+            let near=PlayerObservation{pos:Vec3::new(x as f32+0.5,at.y as f32,z as f32+0.5),..player};
+            assert_eq!(completed_chunk_candidate(&w,&streamer,&ledger,clock,1,Difficulty::Normal,WeatherKind::Thunder,cp,near,&[],&[],true),Decision::Unknown);
+            let mut native=HorseFleet::new(seed);let trap=admit_selected(&w,&mut native,decision,1,956101,||0.5,|p|streamer.is_active(ChunkPos::from_world(p.x,p.z))).unwrap();
+            assert!(trap.armed());assert_eq!(native.records().len(),1);proven=Some((cx,cz,x,at.y,z));break
+        }
+        let proven=proven.expect("generated real tick 1 stochastic dry witness");
+        println!("SKELETON_TRAP_STORM_TICK_OK native_seed=956 tick=1 actual_rng=1 no_preplaced=1 target={proven:?} player_target_refused=1 gamerule=1 clear=1");
     }
     #[test]fn skeleton_trap_weather_source_short_circuits(){
         let c=Conditions{dimension:Dimension::Overworld,active:true,raining:true,thundering:true,mob_spawning:true};
