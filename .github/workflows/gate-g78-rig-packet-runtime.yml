@@ -27,7 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux actual window and graphics dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev libwayland-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
@@ -51,7 +51,7 @@ jobs:
           export MINECRAFT_HOME="$stage/empty-java" APPDATA="$stage/empty-appdata"
           if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_RIG_PACKET_PROBE_ROOT="$(cygpath -w "$stage")"; else export TECHCRAFT_RIG_PACKET_PROBE_ROOT="$stage"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/rig-xdg"; mkdir "$XDG_RUNTIME_DIR";chmod 700 "$XDG_RUNTIME_DIR"; fi
           cd "$stage"
-          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a -s '-screen 0 1280x720x24' ./TechCraft.exe; else ./TechCraft.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a -s '-screen 0 1280x720x24' ./TechCraft.exe || { cat jogo.log; exit 1; }; else ./TechCraft.exe || { cat jogo.log; exit 1; }; fi
           cat jogo.log
           grep -Fq RIG_PACKET_RUNTIME_COMPLETE jogo.log
           test "$(grep -c 'RIG_PACKET_RUNTIME_EXACT n=' jogo.log)" = 4
