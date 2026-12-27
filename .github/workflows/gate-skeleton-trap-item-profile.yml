@@ -1,0 +1,37 @@
+name: Native skeleton trap gear drops and exact SGI1 item persistence
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-item-profile']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native equipment, zero durability endpoint and actual save rows
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-items skeleton_trap_equipment -- --nocapture | tee "$RUNNER_TEMP/drop.log"
+          grep -q SKELETON_TRAP_GEAR_DROP_ENDPOINT_OK "$RUNNER_TEMP/drop.log"
+          grep -q SKELETON_TRAP_TYPED_ITEM_OK "$RUNNER_TEMP/drop.log"
+          TECHCRAFT_SGI_WITNESS="$RUNNER_TEMP/sgi.dvxl" cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-items skeleton_trap_item_profile -- --nocapture | tee "$RUNNER_TEMP/sgi.log"
+          grep -q SKELETON_TRAP_ITEM_PROFILE_OK "$RUNNER_TEMP/sgi.log"
+          test -s "$RUNNER_TEMP/sgi.dvxl"

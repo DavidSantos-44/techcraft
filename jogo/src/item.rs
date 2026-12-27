@@ -2344,7 +2344,8 @@ impl ItemComponents{
         let(kind,_)=crate::horse::skeleton_equipment::decode_gear_component(b)?;
         if !core.components.is_empty()||!persistable_stack(core,items)||core.item!=kind.item()||core.count!=1||core.durability.is_none()
             ||!core.enchants.is_empty()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some(){return None}
-        Some(ItemStack{components:Self(b),..core})
+        if b[3]==1&&core.durability!=Some(1){return None}
+        Some(ItemStack{components:Self(b),durability:if b[3]==1{Some(0)}else{core.durability},..core})
     }
     #[cfg(feature="qa-skeleton-trap-items")]
     pub(crate) fn skeleton_gear(self)->Option<(crate::horse::skeleton_equipment::Gear,crate::horse::skeleton_equipment::Levels)>{crate::horse::skeleton_equipment::decode_gear_component(self.0)}

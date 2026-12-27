@@ -350,7 +350,11 @@ pub(crate) const GEAR_HELMET_TAG:u8=5;
 /// stays empty for this equipment and may not silently stand in for it.
 #[cfg(feature="qa-skeleton-trap-items")]
 pub(crate) fn encode_gear_component(gear:Gear,l:Levels)->Option<[u8;4]>{
-    if !l.valid(gear)||l.iter().next().is_none(){return None;}
+    encode_gear_payload(gear,l,false)
+}
+#[cfg(feature="qa-skeleton-trap-items")]
+fn encode_gear_payload(gear:Gear,l:Levels,zero:bool)->Option<[u8;4]>{
+    if !l.valid(gear)||(!zero&&l.iter().next().is_none()){return None;}
     let get=|k|u16::from(l.level(k));
     let (tag,bits)=match gear{
         Gear::Bow=>(GEAR_BOW_TAG,get(Kind::Unbreaking)|(get(Kind::Power)<<2)|(get(Kind::Punch)<<5)|(get(Kind::Flame)<<7)|(get(Kind::Infinity)<<8)),
@@ -360,11 +364,11 @@ pub(crate) fn encode_gear_component(gear:Gear,l:Levels)->Option<[u8;4]>{
             (GEAR_HELMET_TAG,protection|(level<<3)|(get(Kind::Respiration)<<6)|(get(Kind::AquaAffinity)<<8)|(get(Kind::Unbreaking)<<9))
         }
     };
-    let [lo,hi]=bits.to_le_bytes();Some([tag,lo,hi,0])
+    let [lo,hi]=bits.to_le_bytes();Some([tag,lo,hi,u8::from(zero)])
 }
 #[cfg(feature="qa-skeleton-trap-items")]
 pub(crate) fn decode_gear_component(b:[u8;4])->Option<(Gear,Levels)>{
-    if b[3]!=0{return None}
+    if b[3]>1{return None}
     let bits=u16::from_le_bytes([b[1],b[2]]);let mut levels=[0u8;11];
     let gear=match b[0]{
         GEAR_BOW_TAG=>{
@@ -383,13 +387,35 @@ pub(crate) fn decode_gear_component(b:[u8;4])->Option<(Gear,Levels)>{
         _=>return None,
     };
     let l=Levels::from_bytes(gear,levels)?;
-    (encode_gear_component(gear,l)==Some(b)).then_some((gear,l))
+    (encode_gear_payload(gear,l,b[3]==1)==Some(b)).then_some((gear,l))
 }
 #[cfg(feature="qa-skeleton-trap-items")]
-pub(crate) fn typed_gear_stack(core:ItemStack,gear:Gear,levels:Levels,items:&ItemRegistry)->Option<ItemStack>{
+pub(crate) fn typed_gear_stack(mut core:ItemStack,gear:Gear,levels:Levels,items:&ItemRegistry)->Option<ItemStack>{
     if core.item!=gear.item(){return None}
-    if levels.iter().next().is_none(){return (core.components.is_empty()&&crate::item::persistable_stack(core,items)).then_some(core);}
-    crate::item::ItemComponents::restore_skeleton_gear(core,encode_gear_component(gear,levels)?,items)
+    let zero=core.durability==Some(0);
+    if !zero&&levels.iter().next().is_none(){return (core.components.is_empty()&&crate::item::persistable_stack(core,items)).then_some(core);}
+    if zero{core.durability=Some(1);}
+    crate::item::ItemComponents::restore_skeleton_gear(core,encode_gear_payload(gear,levels,zero)?,items)
+}
+/// Direct credited-player loot. Probability and nested bounded draws follow the
+/// audited selected equipment path; the zero remaining endpoint remains
+/// a broken-but-present source stack (not silently replaced by one durability).
+#[cfg(feature="qa-skeleton-trap-items")]
+pub(crate) fn drop_selected_equipment(gear:&NativeGear,credited:bool,items:&ItemRegistry,draw:&mut impl NaturalDraws)->Option<Vec<ItemStack>>{
+    let mut out=Vec::new();
+    if !credited{return Some(out);}
+    for (kind,source,l) in std::iter::once((Gear::Bow,gear.bow,gear.bow_levels))
+        .chain(gear.helmet.map(|h|(Gear::IronHelmet,h,gear.helmet_levels))){
+        let chance=draw.unit()?;
+        if !chance.is_finite()||!(0.0..1.0).contains(&chance){return None}
+        if chance>=0.085{continue}
+        let max=items.get(kind.item())?.max_durability()?;
+        let outer=bounded(draw,u32::from(max).checked_sub(3)?)?;
+        let remaining=bounded(draw,outer+1)? as u16;
+        let core=ItemStack{durability:Some(remaining),..source};
+        out.push(typed_gear_stack(core,kind,l,items)?);
+    }
+    Some(out)
 }
 #[cfg(test)]
 mod tests{
@@ -527,6 +553,21 @@ mod tests{
     }
 
     #[cfg(feature="qa-skeleton-trap-items")]
+    #[test]fn skeleton_trap_equipment_drop_order_and_zero_endpoint(){
+        let items=ItemRegistry::new();let mut bow_levels=Levels::default();bow_levels.0[Kind::Power as usize]=4;
+        let gear=NativeGear{bow:ItemStack::new(&items,ITEM_BOW,1),bow_levels,helmet:Some(ItemStack::new(&items,ITEM_IRON_HELMET,1)),helmet_levels:Levels::default()};
+        let mut draw=Script::new(&[(381,380),(381,0),(162,10),(11,5)],&[0.0,0.084]);
+        let drops=drop_selected_equipment(&gear,true,&items,&mut draw).unwrap();
+        assert_eq!(drops.len(),2);assert_eq!(drops[0].durability,Some(0));assert_eq!(drops[0].components.skeleton_gear(),Some((Gear::Bow,bow_levels)));
+        assert_eq!(drops[1].durability,Some(5));assert!(drops[1].components.is_empty());
+        let mut no=Script::new(&[],&[0.085,0.99]);assert!(drop_selected_equipment(&gear,true,&items,&mut no).unwrap().is_empty());
+        let mut none=Script::new(&[],&[]);assert!(drop_selected_equipment(&gear,false,&items,&mut none).unwrap().is_empty());
+        let plain=ItemStack{components:crate::item::ItemComponents::EMPTY,durability:Some(1),..drops[0]};
+        assert_eq!(crate::item::ItemComponents::restore_skeleton_gear(plain,drops[0].components.bytes(),&items),Some(drops[0]));
+        assert!(crate::item::ItemComponents::restore_skeleton_gear(ItemStack{durability:Some(2),..plain},drops[0].components.bytes(),&items).is_none());
+        println!("SKELETON_TRAP_GEAR_DROP_ENDPOINT_OK credited=1 chance_085=1 nested_draws=2 zero_endpoint=1");
+    }
+    #[cfg(feature="qa-skeleton-trap-items")]
     #[test]fn skeleton_trap_equipment_typed_item_actual_ground_pickup_and_slots(){
         use crate::{item::{Inventory,ItemComponents,click_stack_slot},world::World,math::{Vec3,IVec3},drops::{DroppedItem,update_drops}};
         let items=ItemRegistry::new();
@@ -547,7 +588,7 @@ mod tests{
         assert!(click_stack_slot(&mut chest,cursor,false,&items).is_none());assert_eq!(chest,Some(first));
         assert_eq!(click_stack_slot(&mut chest,None,true,&items),Some(first));assert!(chest.is_none());
         assert!(!crate::item::persistable_stack(first,&items)); // old native writer must project
-        for b in [[GEAR_BOW_TAG,0,0,0],[GEAR_BOW_TAG,0,2,0],[GEAR_BOW_TAG,28,0,0],[GEAR_HELMET_TAG,1,0,0],[GEAR_HELMET_TAG,0,8,0],[GEAR_HELMET_TAG,9,0,1]]{assert!(decode_gear_component(b).is_none(),"{b:?}")}
+        for b in [[GEAR_BOW_TAG,0,0,0],[GEAR_BOW_TAG,0,2,0],[GEAR_BOW_TAG,28,0,0],[GEAR_HELMET_TAG,1,0,0],[GEAR_HELMET_TAG,0,8,0],[GEAR_HELMET_TAG,9,0,2]]{assert!(decode_gear_component(b).is_none(),"{b:?}")}
         let plain=ItemStack{components:ItemComponents::EMPTY,..first};assert_eq!(ItemComponents::restore_skeleton_gear(plain,second.components.bytes(),&items),None);
         assert_eq!(ItemComponents::restore_skeleton_gear(plain,first.components.bytes(),&items),Some(first));
         println!("SKELETON_TRAP_TYPED_ITEM_OK exact_bow_helmet_levels=1 actual_ground_pickup=2 chest_transaction=1 durability=1 old_writer_refuses=1 malformed=6");
