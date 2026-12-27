@@ -750,3 +750,22 @@ for args in list(dict.fromkeys(ctors)):
     rs=bytecode_ctor(mob,args);f=members(rs,mob)
     print("TRAP_MOB_DROP_DEFAULT_FACT",args,json.dumps({"constants":f["constants"],"fields":[x for x in f["fields"] if "DropChance" in x],"calls":[x for x in f["calls"] if "fill" in x.lower()]},separators=(",",":")))
 print("TRAP_GEAR_DROP_SOURCE_OK no_media=1")
+
+# Confirm the exact nested equipment durability numeric range and
+# EquipmentSlot order, including the possible max-damage endpoint.
+n="dropCustomDeathLoot";args=next(a for nn,a,o in methods[mob] if nn==n)
+rows=exact(mob,n,args);calls=calls_exact(rows,mob)
+print("TRAP_DROP_DURABILITY_COUNTS_FACT",json.dumps({"maxDamageCalls":sum(x[1]=="getMaxDamage" for x in calls),"boundedCalls":sum(x[1]=="nextInt" for x in calls),"clampOrMax":any("Math.max" in t or "Mth.clamp" in t for op,t in rows),"numeric":members(rows,mob)["constants"]}))
+itemstack="net.minecraft.world.item.ItemStack"
+for nn,aa,alias in methods[itemstack]:
+    if nn not in ("setDamageValue","getDamageValue","isBroken"):continue
+    rs=exact(itemstack,nn,aa,alias)
+    print("TRAP_ITEM_DAMAGE_RANGE_FACT",nn,aa,json.dumps(members(rs,itemstack),sort_keys=True,separators=(",",":")))
+slot_class="net.minecraft.world.entity.EquipmentSlot"
+names={o:n for _,n,o in fields[slot_class] if n in ("MAINHAND","OFFHAND","FEET","LEGS","CHEST","HEAD","BODY")}
+order=[]
+for line in subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[slot_class]],check=True,capture_output=True,text=True).stdout.splitlines():
+    a=re.search(r"\bputstatic\s+.*// Field (\w+):",line)
+    if a and a.group(1) in names:order.append(names[a.group(1)])
+print("TRAP_EQUIPMENT_ENUM_ORDER_FACT",json.dumps(order))
+print("TRAP_DROP_DURABILITY_SOURCE_OK no_media=1")
