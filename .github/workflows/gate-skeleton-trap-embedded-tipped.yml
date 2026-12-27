@@ -1,0 +1,45 @@
+name: Selected physical embedded player arrow, pickup and PGE1 cold state
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-embedded-tipped']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  embedded:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual selected wall, shake, pickup, block release and cold SPB1
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/ground.pge"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-embedded-arrow skeleton_trap_embedded -- --nocapture | tee "$RUNNER_TEMP/ground.log"
+          grep -q SKELETON_TRAP_EMBEDDED_ARROW_OK "$RUNNER_TEMP/ground.log"
+          grep -q SKELETON_TRAP_EMBEDDED_PROFILE_OK "$RUNNER_TEMP/ground.log"
+          grep -q SKELETON_TRAP_EMBEDDED_TIPPED_OK "$RUNNER_TEMP/ground.log"
+          grep -q SKELETON_TRAP_EMBEDDED_TIPPED_COLD_OK "$RUNNER_TEMP/ground.log"
+          test -s "$TECHCRAFT_PGE_WITNESS"
+      - name: Old native player flight rejects positive PGE1
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/ground.pge"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-player-bow skeleton_trap_embedded_arrow_old_reader_refuses_positive -- --nocapture | tee "$RUNNER_TEMP/old.log"
+          grep -q SKELETON_TRAP_EMBEDDED_ARROW_FEATURE_OFF_OK "$RUNNER_TEMP/old.log"

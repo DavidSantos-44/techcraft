@@ -43,7 +43,7 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
         let i=r.u32()?as usize;if i>=MAX||prev.is_some_and(|v|v>=i){return Err(err())}prev=Some(i);
         let block=IVec3::new(r.i32()?,r.i32()?,r.i32()?);let state=BlockId(r.u16()?);let life=r.u16()?;let shake=r.u8()?;
         let mut w=[0;9];for v in &mut w{*v=r.u32()?;}
-        let g=EmbeddedArrow{block,state,life,shake};let p=game.endgame.projectiles.get_mut(i).ok_or_else(err)?;
+        let g=EmbeddedArrow{block,state,life,shake,potion_ticks:0};let p=game.endgame.projectiles.get_mut(i).ok_or_else(err)?;
         if p.player_gear_ground.is_some()||w!=witness(p)||!g.fits(p,&game.world)||p.age>=p.lifetime{return Err(err())}
         p.player_gear_ground=Some(g);
     }
@@ -69,5 +69,14 @@ fn skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner(){
         let mut bad=bytes.clone();bad[at]=val;let sum=crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&sum);assert!(game_from_bytes(&bad).is_err(),"malformed {at}");
     }
     if let Some(path)=std::env::var_os("TECHCRAFT_PGE_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    let tipped=crate::tipped_arrow::item_for_key("slowness").unwrap();
+    let mut potion=shot(p,Vec3::new(1.,0.,0.),Vec3::ZERO,true,20,Levels::default(),ItemStack::new(&items,tipped,1),false,56,||0.5).unwrap();
+    assert_eq!(crate::bow::step_player_arrow(&mut potion,&w,&[],0.05),crate::bow::ArrowEvent::Flying);
+    potion.player_gear_ground.as_mut().unwrap().life=777;potion.player_gear_ground.as_mut().unwrap().potion_ticks=599;
+    let mut tipped_state=EndgameState::default();tipped_state.projectiles.push(potion);
+    let g=game_from_bytes(&encode(&tipped_state)).unwrap();let cold=g.endgame.projectiles[0];
+    assert_eq!(cold.player_gear_ground.unwrap().life,777);assert_eq!(cold.player_gear_ground.unwrap().potion_ticks,0);
+    assert_eq!(cold.arrow_effect,potion.arrow_effect);assert_eq!(cold.player_gear_arrow.unwrap().ammo,potion.player_gear_arrow.unwrap().ammo);
+    println!("SKELETON_TRAP_EMBEDDED_TIPPED_COLD_OK life_saved=1 inGroundTime_transient=1 potion_preserved=1");
     println!("SKELETON_TRAP_EMBEDDED_PROFILE_OK PGE1=1 SPB1_inner_exact=1 life=1 shake=1 malformed=4");
 }
