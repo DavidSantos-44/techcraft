@@ -914,3 +914,51 @@ for klass in ("net.minecraft.world.entity.projectile.Arrow","net.minecraft.world
         print("TRAP_ARROW_SUBTYPE_GROUND_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(f,sort_keys=True,separators=(",",":")))
         print("TRAP_ARROW_SUBTYPE_GROUND_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
 print("TRAP_ARROW_SUBTYPE_GROUND_SOURCE_OK no_media=1")
+
+# Creative spawn eggs: factual source item catalog and real use/placement,
+# spawner configuration, offspring and water-use routes. No assets/media.
+egg="net.minecraft.world.item.SpawnEggItem"
+entity_type="net.minecraft.world.entity.EntityType"
+for klass,names in [(egg,("useOn","use","getType","getColor","spawnsEntity","getEggForType","spawnOffspringFromSpawnEgg","requiredFeatures")),
+    (entity_type,("spawn","create","createWithCustomName","updateCustomEntityTag","getYOffset")),
+    ("net.minecraft.world.level.BaseSpawner",("setEntityId","setNextSpawnData")),
+    ("net.minecraft.world.level.block.entity.SpawnerBlockEntity",("setEntityId",))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("SPAWN_EGG_ROUTE_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_ROUTE_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+items_class="net.minecraft.world.item.Items"
+egg_fields={o:n for _,n,o in fields[items_class] if n.endswith("_SPAWN_EGG")}
+print("SPAWN_EGG_ITEM_KEYS_FACT",json.dumps(sorted(n.lower() for n in egg_fields.values())))
+creative="net.minecraft.world.item.CreativeModeTabs"
+for n,a,o in methods.get(creative,[]):
+    if "lambda" not in n and n!="bootstrap":continue
+    try:rs=exact(creative,n,a,o)
+    except AssertionError:continue
+    order=[]
+    for op,t in rs:
+        if op!="getstatic":continue
+        match=re.search(r"// Field "+re.escape(classes[items_class].replace(".","/"))+r"\.(\w+):",t)
+        if match and match.group(1) in egg_fields:order.append(egg_fields[match.group(1)].lower())
+    if order:print("SPAWN_EGG_CREATIVE_ORDER_FACT",n,a,json.dumps(order))
+# Server item initializer, only factual primary/secondary integer tint
+# parameters and registry key; never client sprite/model bytes.
+data=subprocess.run(["javap","-p","-c","-classpath",str(inner),classes[items_class]],check=True,capture_output=True,text=True).stdout
+recent=[]
+for line in data.splitlines():
+    m=re.match(r"\s*\d+:\s+(\w+)\s*(.*)",line)
+    if not m:continue
+    op,t=m.groups();recent.append((op,t));recent=recent[-32:]
+    if op!="putstatic":continue
+    field=re.search(r"// Field (\w+):",t)
+    if not field or field.group(1) not in egg_fields:continue
+    name=egg_fields[field.group(1)].lower()
+    colors=[]
+    for q,v in recent:
+        if q in ("ldc","ldc_w"):
+            m=re.search(r"// int (\d+)",v)
+            if m:colors.append(int(m.group(1)))
+    print("SPAWN_EGG_TINT_FACT",name,json.dumps(colors[-2:]))
+print("SPAWN_EGG_SOURCE_OK no_media=1")
