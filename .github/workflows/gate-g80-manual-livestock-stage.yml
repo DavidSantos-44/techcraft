@@ -1,0 +1,55 @@
+name: G80 one ordinary manual livestock room real menu
+on:
+  push:
+    branches: ['dot/qa-g80-manual-livestock-stage']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Build authored one-room stage, then verify actual copied normal menu and rays
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --example qa_general80_livestock_stage
+          stage=target/debug/examples/qa_general80_livestock_stage
+          if [ "$RUNNER_OS" = Windows ]; then stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/g80-livestock-stage" | tee "$RUNNER_TEMP/g80-stage.log"
+          grep -q G80_LIVESTOCK_STAGE_OK "$RUNNER_TEMP/g80-stage.log"
+          cp -R "$RUNNER_TEMP/g80-livestock-stage" "$RUNNER_TEMP/g80-livestock-copy"
+          export TECHCRAFT_G80_LIVESTOCK_STAGE="$RUNNER_TEMP/g80-livestock-copy"
+          cargo test --locked --features "$FEATURES" --lib g80_manual_livestock_stage_real_menu_and_ray -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-manual-stage.log"
+          grep -q G80_LIVESTOCK_STAGE_ACTUAL_OK "$RUNNER_TEMP/g80-manual-stage.log"
+      - name: Common juvenile source interaction and exact stew behavior still pass
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib common_juvenile_feed_normal_menu_all_foods_and_cold -- --nocapture | tee "$RUNNER_TEMP/g80-common.log"
+          grep -q COMMON_JUVENILE_APP_OK "$RUNNER_TEMP/g80-common.log"
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture | tee "$RUNNER_TEMP/g80-stew.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/g80-stew.log"

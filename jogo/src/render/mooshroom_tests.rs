@@ -298,3 +298,37 @@ fn common_juvenile_feature_off_reads_actual_save(){
     }
     println!("COMMON_JUVENILE_OLD_READER_OK actual_save=1 three_legacy_bodies=1 no_new_codec=1");
 }
+ 
+#[cfg(all(feature="qa-common-juvenile-feed",feature="qa-mooshroom-stew-app"))]
+#[test]
+fn g80_manual_livestock_stage_real_menu_and_ray(){
+    mod stage{use crate as jogo_voxel;include!("../../examples/qa_general80_livestock_stage.rs");}
+    let Some(dir)=std::env::var_os("TECHCRAFT_G80_LIVESTOCK_STAGE")else{return;};let root=std::path::PathBuf::from(dir);
+    assert_eq!(std::fs::read(root.join(stage::ROOT_MARKER)).unwrap(),stage::ROOT_VALUE);
+    let entries=crate::shell::list_worlds(&root.join("mundos"));assert_eq!(entries.len(),1);let e=entries[0].clone();assert_eq!(e.name,stage::NAME);
+    let original=std::fs::read(&e.save_path).unwrap();
+    let open=||{let mut a=App::build(AudioEngine::silent_for_test);assert!(a.current_world.is_none());a.open_world(e.clone());assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        assert_eq!(a.current_world.as_ref().unwrap().save_path,e.save_path);assert!(a.gfx.is_none());a.eco=None;a.grabbed=true;a.ui_open=false;a};
+    let mut a=open();assert_eq!(a.mobs.iter().filter(|m|m.farm_kept).count(),6);
+    let ix=|a:&App,id|a.mobs.iter().position(|m|m.id==id).unwrap();
+    let aim=|a:&mut App,id|{
+        let b=a.mobs[ix(a,id)];let p=b.pos;let z=8.;
+        a.player=Player::new(Vec3::new(p.x,p.y,z));
+        let d=p+Vec3::new(0.,(b.aabb().max.y-b.aabb().min.y)*0.5,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let (i,dist)=nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).unwrap();assert_eq!(a.mobs[i].id,id);
+        assert!(raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_none_or(|h|h.distance>=dist));
+    };
+    let remaining=|a:&App,id|match crate::breeding::age(&a.mobs[ix(a,id)],a.farm_clock){crate::breeding::AnimalAge::Juvenile{until}=>until-a.farm_clock,_=>panic!("juvenile expected")};
+    for (id,slot) in [(stage::SHEEP,0),(stage::PIG,1),(stage::CHICKEN,2),(stage::COW,0),(stage::RED,0)]{
+        assert_eq!(remaining(&a,id),1200);aim(&mut a,id);a.survival.inventory.set_selected(slot);let count=a.held_stack().unwrap().count;a.use_right(true);assert_eq!(remaining(&a,id),1080);assert_eq!(a.held_stack().unwrap().count,count-1);
+    }
+    assert!(!a.mobs[ix(&a,stage::BROWN)].is_juvenile());aim(&mut a,stage::BROWN);a.survival.inventory.set_selected(3);a.use_right(true);
+    let stew=a.mobs[ix(&a,stage::BROWN)].mooshroom_stew.unwrap();assert_eq!(crate::vela_corda::stew_effect(stew).unwrap().0,crate::alchemy::EffectKind::Regeneration);assert_eq!(a.held_stack().unwrap().count,3);
+    assert_eq!(std::fs::read(&e.save_path).unwrap(),original);
+    assert!(a.save_game(),"{}",a.error_message);drop(a);
+    let mut a=open();for id in [stage::SHEEP,stage::PIG,stage::CHICKEN,stage::COW,stage::RED]{assert_eq!(remaining(&a,id),1080);}
+    assert_eq!(a.mobs[ix(&a,stage::BROWN)].mooshroom_stew,Some(stew));aim(&mut a,stage::BROWN);a.survival.inventory.set_selected(4);a.use_right(true);assert_eq!(a.survival.inventory.count_item(stew),1);
+    assert_eq!(a.mobs[ix(&a,stage::BROWN)].mooshroom_stew,None);a.use_right(true);assert_eq!(a.survival.inventory.count_item(ITEM_MUSHROOM_STEW),1);
+    println!("G80_LIVESTOCK_STAGE_ACTUAL_OK normal_menu=2 juvenile_actual_rays=5 growth_1200_1080=1 cold_identity=5 pending_stew_cold=1 actual_output=1 second_bowl_normal=1");
+}
