@@ -16,7 +16,27 @@ impl App {
             .min_by(|a,b|a.1.total_cmp(&b.1).then_with(||a.0.cmp(&b.0))) else{return false;};
         if crate::raycast::raycast_collision(&self.world,eye,dir,reach).is_some_and(|hit|hit.distance<=distance){return false;}
         if !crate::creeper_native_archive::confirmed(&self.mobs[index]){return false;}
-        let Some(_receipt)=crate::creeper_ignite_held::use_flint(&mut self.mobs[index],&mut self.survival,&self.items)else{return false;};
+        #[cfg(feature="qa-creeper-ordinary-ignite-guard")]
+        {
+            // A native body in a normal world has persistent latch
+            // storage but no actual terminal consumer. Do not spend
+            // the held item, mutate the latch, or fall through to a
+            // block behind the entity. Only a bound exact signed
+            // room with its selected body and terminal scope can
+            // perform the existing transaction.
+            let m=&self.mobs[index];
+            let admitted=self.world.dimension==Dimension::Overworld&&self.native_clock.is_some()&&
+                self.survival.mode==GameMode::Survival&&self.streamer.is_active(ChunkPos::from_world(m.pos.block_pos().x,m.pos.block_pos().z))&&
+                self.creeper_tick_probe.as_ref().is_some_and(|p|p.accepts_signed_manual_ignition(m.id));
+            if !admitted{
+                crate::diag::warn("Ignicao manual de Creeper indisponivel neste mundo; isqueiro preservado.");
+                return true; // handled entity click, not a successful ignition
+            }
+        }
+        let Some(_receipt)=crate::creeper_ignite_held::use_flint(&mut self.mobs[index],&mut self.survival,&self.items)else{
+            #[cfg(feature="qa-creeper-ordinary-ignite-guard")] {return true;}
+            #[cfg(not(feature="qa-creeper-ordinary-ignite-guard"))] return false;
+        };
         self.viewmodel.trigger_swing();
         // The native ignition sound is a distinct future local sound
         // event; do not substitute the fuse hiss or another audio asset.
@@ -56,6 +76,42 @@ pub fn creeper_ignite_process_proof()->Result<(),String>{
     assert!(unlit(&a));assert_eq!(wear(&a),Some(3));a.mobs.pop();
     a.mobs[0].pos.x=6.5;a.use_right(true);assert!(unlit(&a));assert_eq!(wear(&a),Some(3));
     a.mobs[0].pos.x=5.5;a.use_right(false);assert!(unlit(&a));assert_eq!(wear(&a),Some(3));
+    #[cfg(feature="qa-creeper-ordinary-ignite-guard")]
+    {
+        assert!(a.creeper_tick_probe.is_none());
+        // Honest disabled interaction: an actual confirmed native
+        // Creeper is nearer than the real flint-targetable block.
+        // The unhandled fallback would otherwise consume this use.
+        let behind=IVec3::new(7,251,4);a.world.set_block_quiet(behind,crate::block::TNT);
+        let hp=a.survival.health;let count=a.mobs.len();let drops=a.drops.len();
+        a.use_right(true);assert!(unlit(&a));assert_eq!(wear(&a),Some(3));assert_eq!(a.world.get_block(behind),crate::block::TNT);
+        a.use_right(false);a.use_right(true);assert!(unlit(&a));assert_eq!(wear(&a),Some(3));
+        assert_eq!(a.mobs.len(),count);assert_eq!(a.survival.health,hp);assert_eq!(a.drops.len(),drops);
+        a.survival.mode=GameMode::Creative;a.use_right(true);assert!(unlit(&a));assert_eq!(wear(&a),Some(3));assert_eq!(a.world.get_block(behind),crate::block::TNT);
+        a.survival.mode=GameMode::Survival;
+        // An old saved positive latch is deliberately preserved,
+        // never reset as part of this interaction guard.
+        assert!(a.mobs[0].ignite_native_creeper());assert!(!unlit(&a));
+        a.use_right(true);assert!(!unlit(&a));assert_eq!(wear(&a),Some(3));assert_eq!(a.world.get_block(behind),crate::block::TNT);
+        let mut second=Mob::new(MobKind::Creeper,Vec3::new(6.5,250.,8.5),919);
+        assert!(crate::creeper_finalize::apply(&mut second,&mut rng));second.positive_ordinary_spawn();a.mobs.push(second);
+        assert!(!a.mobs[1].native_creeper_fuse_state().unwrap().ignited);
+        assert!(a.save_game(),"{}",a.error_message);drop(a);
+        let mut cold=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("creeper-ignite-audio.cfg"))));
+        cold.current_world=Some(entry.clone());cold.load_save_from(&entry.save_path)?;
+        cold.eco=None;cold.eco_texto=None;cold.screen=ShellScreen::Playing;
+        assert!(cold.creeper_tick_probe.is_none());
+        let old=cold.mobs.iter().find(|m|m.id==913).ok_or("Old positive native body not restored")?;
+        assert!(old.native_creeper_fuse_state().unwrap().ignited);
+        let unlit=cold.mobs.iter().find(|m|m.id==919).ok_or("Unlit native body not restored")?;
+        assert!(!unlit.native_creeper_fuse_state().unwrap().ignited);
+        assert_eq!(wear(&cold),Some(3));assert_eq!(cold.world.get_block(behind),crate::block::TNT);
+        cold.use_right(true);assert_eq!(wear(&cold),Some(3));assert_eq!(cold.world.get_block(behind),crate::block::TNT);
+        assert!(cold.mobs.iter().find(|m|m.id==913).unwrap().native_creeper_fuse_state().unwrap().ignited);
+        println!("CREEPER_ORDINARY_IGNITE_GUARD_OK actual_click=1 wall=1 nearer_mob=1 reach=1 ordinary_survival_wear_zero=1 ordinary_creative_wear_zero=1 latch_unchanged=1 behind_block_intact=1 held_repeat_refused=1 prior_ignited_cold=1 unlit_cold=1 no_probe=1");
+        Ok(())
+    }
+    #[cfg(not(feature="qa-creeper-ordinary-ignite-guard"))]{
     a.use_right(true);assert!(!unlit(&a));assert_eq!(wear(&a),Some(2));
     a.use_right(true);assert_eq!(wear(&a),Some(1));
     let mut creative=Mob::new(MobKind::Creeper,Vec3::new(6.5,250.,4.5),919);
@@ -72,4 +128,5 @@ pub fn creeper_ignite_process_proof()->Result<(),String>{
     assert!(restored.native_creeper_fuse_state().unwrap().ignited);assert!(cold.survival.inventory.held().is_none());
     println!("CREEPER_IGNITE_APP_OK actual_click=1 wall=1 nearer_mob=1 reach=1 held_repeat=1 break=1 creative=1 cold_latch=1 native_body=1");
     Ok(())
+    }
 }

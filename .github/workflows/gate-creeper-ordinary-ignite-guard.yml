@@ -1,0 +1,67 @@
+name: Native ordinary Creeper ignition interaction safety guard
+on:
+  push:
+    branches: [dot/qa-creeper-ordinary-ignite-guard]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Feature-off exact old interaction proof
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$BASE" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/creeper_ignite_process.py "$exe" | tee "$RUNNER_TEMP/old.log"
+          grep -q CREEPER_IGNITE_APP_OK "$RUNNER_TEMP/old.log"
+      - name: Exact signed capability and native latch core unchanged
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$BASE,qa-creeper-ordinary-ignite-guard" --lib creeper_ordinary_ignite_guard_exact_terminal_capability -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/capability.log"
+          grep -q CREEPER_IGNITE_GUARD_CAPABILITY_OK "$RUNNER_TEMP/capability.log"
+          cargo test --locked --features "$BASE,qa-creeper-ordinary-ignite-guard" --lib creeper_ignite_held_native_inventory_and_repeated_latch -- --nocapture --test-threads=1
+      - name: Actual ordinary refusal no wear no latch no behind-block fallthrough and cold
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$BASE,qa-creeper-ordinary-ignite-guard" --bin jogo-voxel-david --example qa_general58_stage
+          exe=target/debug/jogo-voxel-david
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/creeper_ignite_process.py "$exe" guard | tee "$RUNNER_TEMP/guard.log"
+          grep -q CREEPER_ORDINARY_IGNITE_GUARD_OK "$RUNNER_TEMP/guard.log"
+      - name: Actual authenticated signed stage terminal and manual debit unchanged
+        run: |
+          set -o pipefail
+          exe=target/debug/jogo-voxel-david
+          stage=target/debug/examples/qa_general58_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/guard-general58-stage"
+          python ../qa-trabalho/integracao/general58_stage_process.py "$exe" "$RUNNER_TEMP/guard-general58-stage" | tee "$RUNNER_TEMP/positive.log"
+          grep -q GENERAL58_OPEN_OK "$RUNNER_TEMP/positive.log"

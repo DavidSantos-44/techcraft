@@ -27,6 +27,10 @@ pub(super) struct RoomSession{pub body_id:u64,pub failed:bool}
 #[cfg(feature="qa-general58-stage")]
 impl Probe{
     pub(super) fn room_active(&self)->bool{self.room.is_some()}
+    #[cfg(feature="qa-creeper-ordinary-ignite-guard")]
+    pub(super) fn accepts_signed_manual_ignition(&self,id:u64)->bool{
+        self.effects.is_some()&&self.room.as_ref().is_some_and(|room|!room.failed&&room.body_id==id)
+    }
     pub(super) fn for_room(body_id:u64,effects:super::creeper_terminal_app::TerminalEffects)->Self{
         Self{next_id:1,room:Some(RoomSession{body_id,failed:false}),ai:Some(AiProbe::default()),effects:Some(effects),..Default::default()}
     }
@@ -260,4 +264,17 @@ pub fn creeper_tick_process_proof()->Result<(),String>{
     assert_eq!(cold.world.get_block(IVec3::new(5,249,4)),crate::block::STONE);
     println!("CREEPER_TICK_APP_OK completed_clock=1 half_ticks=1 pause=1 actual_wall=1 pre_ai_order=1 retained_target=1 move_receipt=1 manual_cold=1 terminal6_once=1 terrain_unchanged_probe=1");
     Ok(())
+}
+
+#[cfg(all(test,feature="qa-creeper-ordinary-ignite-guard"))]
+#[test]
+fn creeper_ordinary_ignite_guard_exact_terminal_capability(){
+    use crate::creeper_game_block_commit::TerrainRule;
+    let mut probe=Probe::for_room(931,super::creeper_terminal_app::TerminalEffects::new(TerrainRule::Keep));
+    assert!(probe.accepts_signed_manual_ignition(931));
+    assert!(!probe.accepts_signed_manual_ignition(933));
+    probe.room.as_mut().unwrap().failed=true;assert!(!probe.accepts_signed_manual_ignition(931));
+    probe.room.as_mut().unwrap().failed=false;probe.effects=None;assert!(!probe.accepts_signed_manual_ignition(931));
+    assert!(!Probe::default().accepts_signed_manual_ignition(931));
+    println!("CREEPER_IGNITE_GUARD_CAPABILITY_OK exact_body=1 foreign_refused=1 failed_refused=1 no_effects_refused=1 no_room_refused=1");
 }
