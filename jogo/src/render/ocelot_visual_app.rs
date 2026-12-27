@@ -58,3 +58,8 @@ fn ocelot_actual_gpu_original_fallback_and_pose(){
     }
     assert_ne!(images[0],images[1]);println!("OCELOT_GPU_OK native_vertices=396 pose_diff=1 actual_world_shader=1 original_fallback=1 no_acer_claim=1");
 }
+
+pub(super) fn fallback_vertices(out:&mut Vec<GpuVertex>,mob:&Mob,light:[f32;2]){
+    let start=out.len();vertices(out,mob,crate::texture::TILE_WOOL as u32,light);
+    for v in &mut out[start..]{v.color[0]*=0.9;v.color[1]*=0.66;v.color[2]*=0.32;}
+}

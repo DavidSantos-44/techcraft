@@ -1,0 +1,50 @@
+name: Feedback atlas budget and actual visible fauna
+on:
+  push:
+    branches: ['dot/qa-feedback-atlas-77']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general76-stage'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Same App fallback and saturated budget
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib feedback_atlas -- --nocapture | tee "$RUNNER_TEMP/feedback-atlas.log"
+          grep -q FEEDBACK_ATLAS_BUDGET_OK "$RUNNER_TEMP/feedback-atlas.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib general51_original_main_atlas_exact_witness -- --nocapture
+      - name: Signed real App egg process no local assets
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/feedback-egg"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/feedback-egg" | tee "$RUNNER_TEMP/feedback-egg.log"
+          grep -q SPAWN_EGG_APP_OK "$RUNNER_TEMP/feedback-egg.log"

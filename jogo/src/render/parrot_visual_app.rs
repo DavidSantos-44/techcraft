@@ -66,3 +66,10 @@ fn parrot_actual_gpu_variants_and_pose(){
     assert!(images[0]!=images[5],"actual pose difference");
     println!("PARROT_ACTUAL_GPU_OK variants=5 flight_pose=1 actual_world_shader=1 original_fallback=1 no_acer_claim=1");
 }
+
+pub(super) fn fallback_vertices(out:&mut Vec<GpuVertex>,mob:&Mob,light:[f32;2]){
+    let start=out.len();vertices(out,mob,0,light);
+    let colors=[[0.90,0.18,0.14],[0.20,0.46,0.90],[0.22,0.72,0.28],[0.23,0.75,0.77],[0.63,0.67,0.70]];
+    let color=colors[(mob.parrot_variant as usize).min(4)];
+    for (i,v) in out[start..].iter_mut().enumerate(){v.tile=crate::texture::TILE_WOOL as u32;v.uv=[[0.,0.],[1.,0.],[1.,1.],[0.,0.],[1.,1.],[0.,1.]][i%6];for j in 0..3{v.color[j]*=color[j];}}
+}

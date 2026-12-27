@@ -1236,14 +1236,32 @@ impl Gfx {
         // phantom, banner or cat layers. If the device is full, only
         // their own signed graphical rooms refuse; the normal atlas
         // remains byte/order-compatible with the prior source.
-        let reserved = available.min(u32::from(want_phantom)
-            + if want_banners { city_banner::MAX_TILES } else { 0 });
+        // Reserve actual entity sheets BEFORE optional drop-cache pages.
+        // The old budget let the drop atlas fill the adapter, so real
+        // parrot/ocelot render paths returned no vertices and the egg
+        // room refused when its rabbit pages could not be allocated.
+        let mut wanted=u32::from(want_phantom)+if want_banners{city_banner::MAX_TILES}else{0};
+        wanted+=u32::from(want_bat)+u32::from(want_endermite);
+        #[cfg(feature="qa-cat-arena")]
+        {if std::env::var_os(crate::cat_arena::ROOT_ENV).is_some_and(|root|{
+            let root=Path::new(&root);let path=root.join("mundos").join(crate::cat_arena::SLUG).join(crate::shell::WORLD_SAVE_FILE);
+            crate::cat_arena::scoped(&path,root)
+        }){wanted+=1;}}
+        #[cfg(feature="visual-wolf-astra")] {wanted+=wolf_visual::PAGES;}
+        #[cfg(feature="qa-parrot-visual")] {wanted+=5;}
+        #[cfg(feature="qa-ocelot-app")] {if ocelot_app::visual_root_authenticated(){wanted+=1;}}
+        #[cfg(feature="qa-equine-visual")] {if equine_cargo_app::visual_root_authenticated(){wanted+=4;}}
+        #[cfg(feature="qa-skeleton-trap-visual")] {if skeleton_trap_app::visual_root_authenticated(){wanted+=1;}}
+        #[cfg(feature="qa-spawn-egg-app")] {if spawn_egg_app::visual_root_authenticated(){wanted+=6;}}
+        let (reserved,drop_budget)=feedback_atlas_budget(available,wanted,max_layers,sprite_atlas.total_camadas());
+        crate::diag::info(&format!("atlas: folhas de entidades reservadas {reserved}/{wanted}, sprites obrigatorios intactos; somente cache de drop opcional usa o restante"));
+        if reserved<wanted{crate::diag::warn("atlas: limite fisico do adaptador, usando geometria de contingencia para entidades sem folha");}
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active()&&sprite_atlas.total_camadas()>max_layers-reserved{
             return Err(format!("Bússola QA: atlas completo exige {}, limite disponível {} (nenhuma qualidade reduzida)",
                 sprite_atlas.total_camadas(),max_layers-reserved));
         }
-        let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
+        let total_layers = drop_budget;
         let drop_layer_limit = total_layers;
         let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
         let used = (total_layers - sprite_atlas.primeira_camada) as usize * bytes;
@@ -17493,13 +17511,16 @@ impl App {
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
         #[cfg(feature="qa-ocelot-app")]
         if mob.kind==MobKind::Ocelot{
-            let Some(tile)=self.gfx.as_ref().and_then(|g|g.ocelot_atlas)else{return;};
-            ocelot_visual_app::vertices(out,mob,tile,self.light_at(mob.pos));return;
+            let light=self.light_at(mob.pos);
+            if let Some(tile)=self.gfx.as_ref().and_then(|g|g.ocelot_atlas){ocelot_visual_app::vertices(out,mob,tile,light);}
+            else{ocelot_visual_app::fallback_vertices(out,mob,light);}
+            return;
         }
         #[cfg(feature="qa-parrot-visual")]
         if mob.kind==MobKind::Parrot{
-            let Some(start)=self.gfx.as_ref().and_then(|g|g.parrot_atlas_start)else{return;};
-            parrot_visual_app::vertices(out,mob,start,self.light_at(mob.pos));
+            let light=self.light_at(mob.pos);
+            if let Some(start)=self.gfx.as_ref().and_then(|g|g.parrot_atlas_start){parrot_visual_app::vertices(out,mob,start,light);}
+            else{parrot_visual_app::fallback_vertices(out,mob,light);}
             return;
         }
 
@@ -29365,3 +29386,18 @@ fn goat_source_horn_app_actual_drop_cold(){
 
 #[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
 #[cfg(feature="qa-spawn-egg-app")] pub use spawn_egg_app::{prepare_spawn_egg_stage,spawn_egg_open_proof};
+
+fn feedback_atlas_budget(available:u32,wanted:u32,max:u32,desired:u32)->(u32,u32){
+    let reserved=available.min(wanted);(reserved,desired.min(max-reserved))
+}
+#[cfg(all(test,feature="qa-parrot-visual",feature="qa-ocelot-app"))]
+#[test]
+fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
+    assert_eq!(feedback_atlas_budget(248,13,2048,2500),(13,2035));
+    assert_eq!(feedback_atlas_budget(8,13,2048,2500),(8,2040)); // mandatory core not displaced
+    assert_eq!(feedback_atlas_budget(248,13,2048,1900),(13,1900)); // no unnecessary trim
+    let a=Box::new(App::build(AudioEngine::silent_for_test));assert!(a.gfx.is_none());
+    for i in 0..5{let m=Mob::new_selected_parrot(Vec3::ZERO,914001,|_|Some(i)).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert!(out.len()>100);assert!(out.iter().all(|v|v.tile==crate::texture::TILE_WOOL as u32));}
+    let m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert_eq!(out.len(),396);
+    println!("FEEDBACK_ATLAS_BUDGET_OK saturated=1 mandatory_unchanged=1 actual_parrot_fallback5=1 actual_ocelot_fallback=1");
+}

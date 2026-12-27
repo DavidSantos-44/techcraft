@@ -56,8 +56,10 @@ impl App{
         #[cfg(feature="qa-spawn-egg-spawner-app")] self.egg_spawner_spin.clear();
         if self.creative_tab==crate::hud::CreativeTab::SpawnEggs{self.switch_creative_tab(crate::hud::CreativeTab::Building,false);}
         if !active{return Ok(())}
-        if self.base_seed!=SEED||self.world.dimension!=Dimension::Overworld||!signed(path)
-            ||self.gfx.as_ref().is_some_and(|g|g.rabbit_egg_atlas_start.is_none()){return Err("Bancada dos ovos inválida ou seis folhas não cabem no atlas".into())}
+        if self.base_seed!=SEED||self.world.dimension!=Dimension::Overworld||!signed(path){return Err("Bancada dos ovos inválida".into())}
+        if self.gfx.as_ref().is_some_and(|g|g.rabbit_egg_atlas_start.is_none()){
+            crate::diag::warn("Ovos: folha selecionada sem margem; a mecânica e o corpo nativo continuam disponíveis.");
+        }
         self.spawn_egg_room=Some(path.to_path_buf());self.eco=None;self.eco_texto=None;
         #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
         Ok(())
