@@ -393,7 +393,7 @@ impl App{
             // The initial body and ground/head cells must be actual
             // resident simulation geometry, never request/load a chunk.
             let accept=|feet:IVec3|eligible.contains(ChunkPos::from_world(feet.x,feet.z))&&world.is_resident(feet)&&
-                world.is_resident(feet-IVec3::new(0,1,0))&&world.is_resident(feet+IVec3::new(0,1,0));
+                world.is_resident(feet+IVec3::new(0,-1,0))&&world.is_resident(feet+IVec3::new(0,1,0));
             self.spawner.tick_difficulty_passivos_surface(world,&self.mobs,self.player.pos,sun,dt,cap,passives,Some((allow,&accept)))
         }else{
             self.spawner.tick_difficulty_passivos(world,&self.mobs,self.player.pos,sun,dt,cap,passives)
