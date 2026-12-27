@@ -1,0 +1,80 @@
+name: Combined bovine juvenile wheat and native egg-origin brown mooshroom stew
+on:
+  push:
+    branches: ['dot/qa-bovine-growth-egg-stew']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-mooshroom-egg-stew,qa-bovine-juvenile-feed'
+  OLD: 'main-consolidada,qa-mooshroom-stew-app,qa-spawn-egg-mooshroom,qa-spawn-egg-app'
+  MIXED: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-general78-candidate,qa-mooshroom-egg-stew,qa-bovine-juvenile-feed'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Native only-body witness, egg origin cold and stripped refusal
+        run: |
+          set -o pipefail
+          export TECHCRAFT_MOOSHROOM_EGG_STEW_WITNESS="$RUNNER_TEMP/mooshroom-egg-stew.dvxl"
+          cargo test --locked --features "$FEATURES" --lib mooshroom_egg_stew_exact_only_native_claim -- --nocapture | tee "$RUNNER_TEMP/mooshroom-egg-profile.log"
+          grep -q MOOSHROOM_EGG_STEW_PROFILE_OK "$RUNNER_TEMP/mooshroom-egg-profile.log"
+          test -s "$TECHCRAFT_MOOSHROOM_EGG_STEW_WITNESS"
+      - name: Actual native signed egg stage, red mutation fixture, age and stew
+        run: |
+          set -o pipefail
+          cargo build --locked --features "$FEATURES" --bin jogo-voxel-david --example qa_spawn_egg_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_spawn_egg_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; stage="$stage.exe"; fi
+          "$stage" "$RUNNER_TEMP/mooshroom-egg-stage"
+          python ../qa-trabalho/integracao/spawn_egg_stage_process.py "$exe" "$RUNNER_TEMP/mooshroom-egg-stage" | tee "$RUNNER_TEMP/mooshroom-egg-app.log"
+          for marker in SPAWN_EGG_APP_OK SPAWN_EGG_MOOSHROOM_APP_OK MOOSHROOM_EGG_STEW_APP_OK MOOSHROOM_EGG_JUVENILE_WHEAT_OK; do grep -q "$marker" "$RUNNER_TEMP/mooshroom-egg-app.log"; done
+      - name: Existing ordinary FAR6 and actual consumption remain compatible
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib mooshroom_stew_native_actual_ray_save_cold -- --nocapture | tee "$RUNNER_TEMP/ordinary-stew.log"
+          grep -q MOOSHROOM_STEW_NATIVE_APP_OK "$RUNNER_TEMP/ordinary-stew.log"
+          grep -q MOOSHROOM_STEW_ACTUAL_EAT_OK "$RUNNER_TEMP/ordinary-stew.log"
+      - name: Ordinary bovine juvenile actual ray and unchanged legacy save
+        run: |
+          set -o pipefail
+          export TECHCRAFT_BOVINE_GROWTH_WITNESS="$RUNNER_TEMP/bovine-growth.dvxl"
+          cargo test --locked --features "$FEATURES" --lib bovine_juvenile_feed_actual_normal_ray_and_cold -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/bovine-growth.log"
+          grep -q BOVINE_JUVENILE_FEED_APP_OK "$RUNNER_TEMP/bovine-growth.log"
+          test -s "$TECHCRAFT_BOVINE_GROWTH_WITNESS"
+      - name: Prior reader accepts actual nonextended bovine growth
+        run: |
+          set -o pipefail
+          export TECHCRAFT_BOVINE_GROWTH_WITNESS="$RUNNER_TEMP/bovine-growth.dvxl"
+          cargo test --locked --features "$OLD" --lib bovine_juvenile_feed_old_reader_positive_legacy_format -- --nocapture | tee "$RUNNER_TEMP/bovine-old.log"
+          grep -q BOVINE_JUVENILE_FEED_OLD_READER_OK "$RUNNER_TEMP/bovine-old.log"
+      - name: Feature-off old FAR6 reader refuses exact selected egg receipt
+        run: |
+          set -o pipefail
+          export TECHCRAFT_MOOSHROOM_EGG_STEW_WITNESS="$RUNNER_TEMP/mooshroom-egg-stew.dvxl"
+          cargo test --locked --features "$OLD" --lib mooshroom_egg_stew_old_reader_refuses_exact_carrier -- --nocapture | tee "$RUNNER_TEMP/mooshroom-egg-old.log"
+          grep -q MOOSHROOM_EGG_STEW_OLD_READER_OK "$RUNNER_TEMP/mooshroom-egg-old.log"
+      - name: Compile mixed G78 source graph without default enrollment
+        run: cargo check --locked --features "$MIXED" --bin jogo-voxel-david --lib

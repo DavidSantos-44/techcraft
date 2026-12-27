@@ -268,6 +268,22 @@ fn mooshroom_egg_stew_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,String
     a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,flower,2));a.survival.inventory.set_selected(1);
     aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.4,0.));a.use_right(true);
     assert_eq!(a.survival.inventory.held().unwrap().count,2);assert_eq!(a.mobs[i(&a)].mooshroom_stew,None);
+    #[cfg(feature="qa-bovine-juvenile-feed")]
+    let until={
+        let initial=until-a.farm_clock;assert_eq!(initial,24000);
+        a.survival.inventory.slots[3]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,2));
+        a.survival.inventory.set_selected(3);
+        aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.4,0.));
+        a.use_right(true);
+        let grown=match a.mobs[i(&a)].breeding{AnimalAge::Juvenile{until}=>until,_=>return Err("wheat prematurely matured calf".into())};
+        assert_eq!(grown-a.farm_clock,21600);
+        assert_eq!(a.survival.inventory.held().unwrap().count,1);
+        assert!(a.mobs[i(&a)].egg_spawned()&&a.mobs[i(&a)].mooshroom_stew.is_none());
+        a.survival.inventory.set_selected(1);
+        assert_eq!(a.survival.inventory.held().unwrap().count,2);
+        println!("MOOSHROOM_EGG_JUVENILE_WHEAT_OK actual_native_egg_body=1 one_debit=1 age_24000_21600=1 origin_preserved=1 juvenile_flower_refused=1");
+        grown
+    };
     a.farm_clock=until-1;a.tick_livestock_births();assert!(a.mobs[i(&a)].is_juvenile());
     a.farm_clock=until;a.tick_livestock_births();assert!(!a.mobs[i(&a)].is_juvenile());
     aim(&mut a,p(25.5,220.,18.5),pos+Vec3::new(0.,0.8,0.));a.use_right(true);
