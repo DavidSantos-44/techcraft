@@ -53,7 +53,9 @@ pub(crate) fn voxels(w:&World)->Option<Vec<(IVec3,BlockId)>>{
     for chunk in w.chunks(){
         let(cx,cz)=chunk.pos.origin();
         for(n,summary)in chunk.section_summaries().iter().enumerate(){
-            if !summary.any_id(|id|crate::mycelium_native::snowy(id).is_some()){continue}
+            #[cfg(feature="qa-mycelium-section-count")] if summary.mycelium==0{continue}
+            #[cfg(not(feature="qa-mycelium-section-count"))] if !summary.any_id(|id|crate::mycelium_native::snowy(id).is_some()){continue}
+            #[cfg(feature="qa-mycelium-section-count")] let before=rows.len();
             let start=n*crate::chunk::SECTION_VOLUME;
             for(i,&id)in chunk.blocks()[start..start+crate::chunk::SECTION_VOLUME].iter().enumerate(){
                 if crate::mycelium_native::snowy(id).is_none(){continue}
@@ -62,6 +64,7 @@ pub(crate) fn voxels(w:&World)->Option<Vec<(IVec3,BlockId)>>{
                 if crate::mycelium_native::normalize_at(w,at,id)!=id{return None}
                 rows.push((at,id));
             }
+            #[cfg(feature="qa-mycelium-section-count")] if rows.len()-before!=usize::from(summary.mycelium){return None;}
         }
     }
     rows.sort_unstable_by_key(|(p,_)|(p.x,p.y,p.z));Some(rows)

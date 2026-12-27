@@ -106,6 +106,8 @@ pub struct SectionSummary {
     /// Células opacas de cubo cheio: as únicas que o greedy desenha
     /// e que, cercadas de opaco, não geram face nenhuma.
     pub opaque_full_cube: u16,
+    #[cfg(feature="qa-mycelium-section-count")]
+    pub(crate) mycelium: u16,
     /// Superconjunto dos IDs que já estiveram na seção (ver acima).
     pub id_mask: [u64; 16],
     /// Maior palavra que já recebeu algum ID; evita percorrer cauda vazia.
@@ -167,6 +169,8 @@ impl SectionSummary {
         bump(&mut self.emissive, class.emission > 0);
         bump(&mut self.full_cube, full && !id.is_air());
         bump(&mut self.opaque_full_cube, class.opaque && full);
+        #[cfg(feature="qa-mycelium-section-count")]
+        bump(&mut self.mycelium,crate::mycelium_native::snowy(id).is_some());
         if delta > 0 {
             let word=id.0 as usize/64;
             if word<self.id_mask.len() {
@@ -692,4 +696,20 @@ mod high_id_summary_tests {
         assert!(unknown.any_id(|_|false)); // fail-conservative outside mask.
         println!("SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes={}",std::mem::size_of::<SectionSummary>());
     }
+}
+
+#[cfg(all(test,feature="qa-mycelium-section-count"))]
+#[test]
+fn mycelium_section_count_exact_mutation_and_rebuild(){
+    use crate::{mycelium_native as m,block::{EGG_CONFIGURED_SPAWNER,AIR,STONE}};
+    let cp=ChunkPos::new(-3,7);let mut c=Chunk::new(cp);let s=13;
+    c.set(1,220,1,EGG_CONFIGURED_SPAWNER);assert!(c.section_summary(s).any_id(|id|m::snowy(id).is_some()));
+    assert_eq!(c.section_summary(s).mycelium,0);
+    c.set(2,220,2,m::DRY);c.set(3,220,3,m::SNOWY);assert_eq!(c.section_summary(s).mycelium,2);
+    c.set(2,220,2,m::SNOWY);assert_eq!(c.section_summary(s).mycelium,2);
+    c.set(3,220,3,AIR);assert_eq!(c.section_summary(s).mycelium,1);
+    let mut cold=Chunk::from_blocks(cp,c.blocks().to_vec()).unwrap();assert_eq!(cold.section_summary(s).mycelium,1);
+    cold.set(2,220,2,STONE);assert_eq!(cold.section_summary(s).mycelium,0);
+    assert!(cold.section_summary(s).any_id(|id|m::snowy(id).is_some()));
+    println!("MYCELIUM_SECTION_COUNT_OK real_set_replace_remove=1 cold_rebuild=1 high_id_false_positive_removed=1 summary_bytes={}",std::mem::size_of::<SectionSummary>());
 }

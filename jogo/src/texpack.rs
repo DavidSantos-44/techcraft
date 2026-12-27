@@ -4411,6 +4411,19 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             item_icons.insert(spec.name, icon);
         }
     }
+    #[cfg(feature="qa-mycelium-native")]
+    {
+        // This real block has no flat item texture in a texture-only
+        // pack. Use its actual dry side and top, not the generic cube.
+        // Do not tint the source or use the snowy side for inventory.
+        let m=crate::mycelium_native::NAME;
+        if let (Some(side),Some(top))=(tiles.get(&crate::mycelium_native::SIDE),tiles.get(&crate::mycelium_native::TOP)){
+            if side.rgba.chunks_exact(4).all(|p|p[3]==255)&&top.rgba.chunks_exact(4).all(|p|p[3]==255){
+                inventory_cubes.insert(m,java_inventory_cube(side,top));
+            }
+            item_icons.insert(m,iso_block_icon(side,top,1.0));
+        }
+    }
     // Baú e cama não têm item/ no pacote dele (cama é entidade;
     // `item/red_bed` não existe no textures.zip): compõe o ícone
     // da folha de entidade — frente do baú com tampa+fecho, topo
@@ -4504,6 +4517,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(egg.name,sprite);
         }
         if let Some(image)=spawn_egg_local.get(&egg.item){drop_icons.push((egg.item,image.clone()));}
+    }
+    #[cfg(feature="qa-mycelium-native")]
+    {
+        let name=crate::mycelium_native::NAME;
+        if !inventory_models.contains_key(name){
+            if let Some(sprite)=inventory_cubes.get(name).and_then(|im|inventory_models::finish(im.clone())){
+                inventory_models.insert(name,sprite);
+            }
+        }
+        // New local model uses its existing cached pixel geometry,
+        // including source JSON when present, without repacking old UVs.
+        if let Some(sprite)=inventory_models.get_mut(name){sprite.atlas_image=None;sprite.atlas_uv=None;}
     }
     let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
     report.inventory_placement_icons = baked.placement.len();
@@ -6396,6 +6421,75 @@ pub(crate) fn fallback_rabbit_egg_sheets()->[Image;6]{
     let bad=Image{width:64,height:64,rgba:vec![255;64*64*4]};std::fs::write(dir.join("salt.png"),png_bytes(&bad)).unwrap();assert!(local_rabbit_egg_sheets(&root.0).is_err());
     let fallback=fallback_rabbit_egg_sheets();for(a,x)in fallback.iter().enumerate(){assert_eq!(x.rgba.len(),64*64*4);for y in &fallback[a+1..]{assert_ne!(x.rgba,y.rgba);}}
     println!("SPAWN_EGG_RABBIT_SHEETS_OK six_local=1 exact_uv_expand=1 all_or_none=1 wrong_shape_refused=1 six_original_fallback=1");
+}
+
+#[cfg(all(test,feature="qa-mycelium-native"))]
+#[test]
+fn mycelium_local_texture_pack_actual_world_and_item_routes(){
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+    use crate::{mycelium_native as m,block::BlockRegistry,item::ItemRegistry};
+    struct Owned(std::path::PathBuf);impl Drop for Owned{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Owned(std::env::temp_dir().join(format!("tc-myc-textures-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    std::fs::create_dir(&root.0).unwrap();
+    let mut expected=HashMap::new();
+    for (i,(tile,key)) in m::TILES.into_iter().enumerate(){
+        // Original authored test pixels, distinctive faces and one
+        // individual pixel; no game or third-party texture bytes.
+        let mut im=Image{width:16,height:16,rgba:[40+i as u8*60,80+i as u8*20,150-i as u8*30,255].repeat(256)};
+        im.rgba[4*19..4*20].copy_from_slice(&[200,20+i as u8*40,70,255]);
+        let path=root.0.join(texture_rel(key));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(&path,png_bytes(&im)).unwrap();
+        expected.insert(tile,im.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+    }
+    let pack=load_from_path(&root.0).unwrap();let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let stride=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (tile,img) in &expected{
+        let start=usize::from(*tile)*stride;
+        assert_eq!(pack.tiles[tile].rgba,img.rgba);assert_eq!(&atlas[start..start+stride],img.rgba.as_slice());
+    }
+    let side=&expected[&m::SIDE];let top=&expected[&m::TOP];
+    assert_eq!(pack.item_icon(m::NAME).unwrap().rgba,iso_block_icon(side,top,1.).rgba);
+    assert_eq!(pack.inventory_icon(m::NAME).unwrap().rgba,java_inventory_cube(side,top).rgba);
+    assert!(pack.inventory_model_sprite(m::NAME).is_some());assert!(pack.creative_model_sprite(m::NAME).is_some());assert!(pack.menu_icon_atlas_uv(m::NAME).is_none());
+    let blocks=BlockRegistry::new();let reg=ItemRegistry::new();let item=reg.get(m::ITEM).unwrap();
+    assert_eq!(item.places,Some(m::DRY));assert!(matches!(crate::viewmodel::categoria(item),crate::viewmodel::Categoria::Bloco));
+    assert_eq!(blocks.get(m::DRY).face_tile(1),m::TOP);assert_eq!(blocks.get(m::DRY).face_tile(0),m::SIDE);assert_eq!(blocks.get(m::SNOWY).face_tile(0),m::SNOW_SIDE);
+    assert!(pack.drop_icons.iter().all(|(id,_)|*id!=m::ITEM));
+    let held=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));assert!(!held.itens.contains_key(&m::ITEM));assert!(!held.drop_layers.contains_key(&m::ITEM));
+    println!("MYCELIUM_LOCAL_TEXTURES_OK actual_tiles=3 exact_rgba=1 hotbar_local=1 personal_local=1 creative_local=1 native_block_held_drop=1 no_repack=1");
 }
 
 #[cfg(test)]
