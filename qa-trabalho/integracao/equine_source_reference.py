@@ -1061,3 +1061,24 @@ for klass in ("net.minecraft.world.entity.animal.MushroomCow","net.minecraft.wor
         print("SPAWN_EGG_NEXT_FARM_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
         print("SPAWN_EGG_NEXT_FARM_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
 print("SPAWN_EGG_STATION_SOURCE_OK no_media=1")
+
+# Source spawner positive geometry, range, passive predicates and dispenser
+# boolean operand, limited to factual numeric/control relationships.
+for klass,names in [
+    ("net.minecraft.world.entity.animal.Animal",("checkAnimalSpawnRules","isBrightEnoughToSpawn","checkSpawnRules")),
+    ("net.minecraft.world.entity.animal.Rabbit",("checkRabbitSpawnRules",)),
+    ("net.minecraft.world.entity.SpawnPlacements",("checkSpawnRules","isSpawnPositionOk")),
+    (spawner,("isNearPlayer","serverTick","delay")),
+    ("net.minecraft.core.dispenser.DispenseItemBehavior$1",("execute",))]:
+    for n,a,o in methods.get(klass,[]):
+        if n not in names:continue
+        try:rs=exact(klass,n,a,o)
+        except AssertionError:continue
+        print("SPAWN_EGG_STATION_PLACEMENT_FACT",klass.rsplit(".",1)[-1],n,a,json.dumps(members(rs,klass),sort_keys=True,separators=(",",":")))
+        print("SPAWN_EGG_STATION_PLACEMENT_ORDER",klass.rsplit(".",1)[-1],n,json.dumps(calls_exact(rs,klass),separators=(",",":")))
+        if n in ("isBrightEnoughToSpawn","checkRabbitSpawnRules","delay","execute"):
+            print("SPAWN_EGG_STATION_PREDICATE_OPS",klass.rsplit(".",1)[-1],n,json.dumps([op for op,t in rs if op.startswith(("if","iconst_","dconst_","fconst_")) or op in ("iadd","isub","dmul","dadd","dsub","i2d","ireturn")]))
+with zipfile.ZipFile(inner) as z:
+    name="data/minecraft/tags/block/rabbits_spawnable_on.json"
+    print("SPAWN_EGG_RABBIT_BLOCK_TAG",json.dumps(json.loads(z.read(name))["values"]))
+print("SPAWN_EGG_STATION_PLACEMENT_SOURCE_OK no_media=1")

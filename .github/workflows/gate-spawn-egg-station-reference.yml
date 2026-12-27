@@ -1,4 +1,4 @@
-name: Java 1.21.1 spawn egg spawner/dispenser and next farm factual audit
+name: Java 1.21.1 egg spawner placement and selected facts
 on:
   push:
     branches: ['dot/qa-spawn-egg-station-reference']
@@ -30,3 +30,4 @@ jobs:
           python qa-trabalho/integracao/equine_source_reference.py "$root/inner.jar" "$root/server.txt" | tee "$RUNNER_TEMP/equine-facts.log"
           grep -q EQUINE_SOURCE_FACTS_OK "$RUNNER_TEMP/equine-facts.log"
           grep -q SPAWN_EGG_STATION_SOURCE_OK "$RUNNER_TEMP/equine-facts.log"
+          grep -q SPAWN_EGG_STATION_PLACEMENT_SOURCE_OK "$RUNNER_TEMP/equine-facts.log"
