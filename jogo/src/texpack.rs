@@ -6311,3 +6311,79 @@ fn spawn_egg_local_art_two_tints_all_native_views_no_atlas_change(){
     std::fs::remove_dir_all(tmp).unwrap();
     println!("SPAWN_EGG_LOCAL_ART_OK five_items=1 source_tints=2 hud_inventory_creative_drop=1 existing_atlas_exact=1 synthetic=1");
 }
+
+// Local rabbit sheets, strict all-six acquisition, original fallback only.
+// Nearest square expansion retains the model's normalized 64x32 UV.
+#[cfg(feature="qa-spawn-egg-rabbit-visual")]
+pub(crate) fn local_rabbit_egg_sheets(path:&Path)->Result<[Image;6],String>{
+    use crate::spawn_egg_farm::RabbitVariant;let source=Source::open(path)?;let mut rows=Vec::with_capacity(6);
+    for i in 0..6{let v=RabbitVariant::from_byte(i).unwrap();let name=v.local_key();let key=format!("assets/minecraft/textures/entity/rabbit/{name}.png");
+        let raw=source.read_exact_capped(&key,256*1024).ok_or_else(||format!("folha local de coelho ausente: {name}"))?;
+        let im=decode_png_capped(&raw,256,128*1024)?;if !matches!((im.width,im.height),(64,32)|(128,64)|(256,128)){return Err(format!("folha de coelho inválida: {name}"))}
+        let im=im.scaled_nearest(64,32);if im.rgba.chunks_exact(4).filter(|p|p[3]>=128).count()<128{return Err(format!("folha de coelho vazia: {name}"))}
+        rows.push(im.scaled_nearest(64,64));
+    } rows.try_into().map_err(|_|"seis folhas obrigatórias".into())
+}
+#[cfg(feature="qa-spawn-egg-rabbit-visual")]
+pub(crate) fn fallback_rabbit_egg_sheets()->[Image;6]{
+    let colors:[[u8;3];6]=[[136,91,55],[225,224,211],[38,35,39],[227,223,211],[192,146,67],[138,128,116]];
+    std::array::from_fn(|i|{
+        let mut rgba=Vec::with_capacity(64*32*4);
+        for y in 0..32u32{for x in 0..64u32{
+            let mut base=colors[i];if i==3&&((x/5+y/4)%5==1){base=[67,58,54];}
+            if i==5&&((x+y*3)%7<3){base=[100,96,91];}
+            let n=((x*11^y*29^((i as u32)*17))%13)as i16-6;
+            rgba.extend(base.map(|v|(i16::from(v)+n).clamp(0,255)as u8));rgba.push(255);
+        }}
+        Image{width:64,height:32,rgba}.scaled_nearest(64,64)
+    })
+}
+#[cfg(all(test,feature="qa-spawn-egg-rabbit-visual"))]
+#[test]fn spawn_egg_rabbit_local_six_source_sheets_and_fallback(){
+    fn png_bytes(image: &Image) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(name);
+            out.extend(data);
+            out.extend(crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw = Vec::new();
+        for y in 0..image.height {
+            raw.push(0);
+            let start = (y * image.width * 4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start + (image.width * 4) as usize]);
+        }
+        assert!(raw.len() <= u16::MAX as usize, "fixture cabe num bloco stored");
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut idat = vec![0x78, 0x01, 0x01];
+        idat.extend((raw.len() as u16).to_le_bytes());
+        idat.extend((!(raw.len() as u16)).to_le_bytes());
+        idat.extend(&raw);
+        idat.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(image.width.to_be_bytes());
+        ihdr.extend(image.height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    use crate::spawn_egg_farm::RabbitVariant;
+    struct Owned(std::path::PathBuf);impl Drop for Owned{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Owned(std::env::temp_dir().join(format!("tc-rabbit-egg-sheets-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let dir=root.0.join("assets/minecraft/textures/entity/rabbit");std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..6{let name=RabbitVariant::from_byte(i).unwrap().local_key();let mut im=Image{width:64,height:32,rgba:[20+i*30,100,170,255].repeat(64*32)};im.rgba[4*64..4*65].copy_from_slice(&[13,17,19,255]);std::fs::write(dir.join(format!("{name}.png")),png_bytes(&im)).unwrap();}
+    let sheets=local_rabbit_egg_sheets(&root.0).unwrap();for (i,im) in sheets.iter().enumerate(){assert_eq!((im.width,im.height),(64,64));assert_eq!(im.pixel(0,0),[20+i as u8*30,100,170,255]);assert_eq!(im.pixel(0,2),[13,17,19,255]);assert_eq!(im.pixel(0,3),[13,17,19,255]);}
+    std::fs::remove_file(dir.join("salt.png")).unwrap();assert!(local_rabbit_egg_sheets(&root.0).is_err());
+    let bad=Image{width:64,height:64,rgba:vec![255;64*64*4]};std::fs::write(dir.join("salt.png"),png_bytes(&bad)).unwrap();assert!(local_rabbit_egg_sheets(&root.0).is_err());
+    let fallback=fallback_rabbit_egg_sheets();for(a,x)in fallback.iter().enumerate(){assert_eq!(x.rgba.len(),64*64*4);for y in &fallback[a+1..]{assert_ne!(x.rgba,y.rgba);}}
+    println!("SPAWN_EGG_RABBIT_SHEETS_OK six_local=1 exact_uv_expand=1 all_or_none=1 wrong_shape_refused=1 six_original_fallback=1");
+}

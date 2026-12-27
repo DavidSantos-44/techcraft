@@ -3648,3 +3648,18 @@ fn parrot_original_model_uv_and_wing_pose(){
     assert_ne!(perched[5].roll,wing[5].roll);
     println!("PARROT_MODEL_ORIGINAL_OK parts=9 uv_bounded=1 wing_pose=1 no_external_assets=1");
 }
+
+#[cfg(feature="qa-spawn-egg-rabbit-visual")]
+pub(crate) fn rabbit_egg_face_tile(m:&crate::mobs::Mob,base:u16,start:Option<u32>)->u32{
+    if base==EntitySheet::Rabbit.layer(){
+        if let(Some(v),Some(start))=(m.egg_rabbit_variant(),start){return start+v as u32;}
+    }u32::from(base)
+}
+#[cfg(all(test,feature="qa-spawn-egg-rabbit-visual"))]
+#[test]fn spawn_egg_rabbit_only_own_native_face_remaps(){
+    use crate::{math::Vec3,mobs::{Mob,MobKind},spawn_egg_farm::RabbitVariant};
+    let legacy=Mob::new(MobKind::Rabbit,Vec3::ZERO,7);let old=EntitySheet::Rabbit.layer();assert_eq!(rabbit_egg_face_tile(&legacy,old,Some(1350)),u32::from(old));
+    for i in 0..6{let mut rabbit=legacy;assert!(rabbit.mark_egg_rabbit(RabbitVariant::from_byte(i).unwrap()));
+        assert_eq!(rabbit_egg_face_tile(&rabbit,old,Some(1350)),1350+u32::from(i));assert_eq!(rabbit_egg_face_tile(&rabbit,old,None),u32::from(old));assert_eq!(rabbit_egg_face_tile(&rabbit,EntitySheet::Cow.layer(),Some(1350)),u32::from(EntitySheet::Cow.layer()));}
+    println!("SPAWN_EGG_RABBIT_FACE_LAYER_OK selected6=1 legacy_unchanged=1 other_faces_unchanged=1");
+}
