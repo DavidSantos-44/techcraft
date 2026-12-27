@@ -1,0 +1,42 @@
+name: Selected player held rider bow transactions and SPB1 native flight
+on:
+  push:
+    branches: ['dot/qa-skeleton-trap-player-bow']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  bow:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual selected player bow transaction, voxel sweep and cold ammo
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/player.spb"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-player-bow skeleton_trap_player_gear -- --nocapture | tee "$RUNNER_TEMP/player.log"
+          for marker in SKELETON_TRAP_PLAYER_GEAR_SHOT_OK SKELETON_TRAP_PLAYER_GEAR_SWEEP_OK SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK; do grep -q "$marker" "$RUNNER_TEMP/player.log"; done
+          test -s "$TECHCRAFT_SPB_WITNESS"
+      - name: Old selected gear reader rejects positive SPB1
+        shell: bash
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/player.spb"
+          cargo test --manifest-path jogo/Cargo.toml --lib --features qa-skeleton-trap-items skeleton_trap_player_gear_arrow_old_reader_refuses_positive -- --nocapture | tee "$RUNNER_TEMP/old.log"
+          grep -q SKELETON_TRAP_PLAYER_GEAR_FEATURE_OFF_OK "$RUNNER_TEMP/old.log"

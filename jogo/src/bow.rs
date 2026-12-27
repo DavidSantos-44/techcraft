@@ -25,18 +25,24 @@ struct Draw {
 }
 
 #[derive(Default)]
-pub struct BowDraw(Option<Draw>);
+pub struct BowDraw(Option<Draw>, #[cfg(feature="qa-skeleton-trap-player-bow")] u64);
 
 impl BowDraw {
     pub fn begin(&mut self, inventory: &Inventory, mode: GameMode) -> bool {
+        self.begin_with_offhand(inventory,mode,None)
+    }
+    pub fn begin_with_offhand(&mut self,inventory:&Inventory,mode:GameMode,_offhand:Option<ItemStack>)->bool{
         if self.0.is_some() {
             return false;
         }
         let slot = inventory.selected;
         let Some(stack) = inventory.slots.get(slot).copied().flatten() else { return false };
+        #[cfg(feature="qa-skeleton-trap-player-bow")] let typed=typed_bow_levels(stack).is_some();
+        #[cfg(not(feature="qa-skeleton-trap-player-bow"))] let typed=false;
+        let ammo=ammo_slot(inventory).is_some()||(typed&&_offhand.is_some_and(|s|crate::tipped_arrow::is_ammo(s.item)&&s.count>0));
         if stack.item != ITEM_BOW || stack.count != 1
-            || stack.durability.is_some_and(|d| d == 0 || d > BOW_MAX_DURABILITY)
-            || (!mode.is_creative() && ammo_slot(inventory).is_none())
+            || stack.durability.is_some_and(|d| (d == 0&&!typed) || d > BOW_MAX_DURABILITY)
+            || (!mode.is_creative() && !ammo)
         {
             return false;
         }
@@ -71,9 +77,17 @@ impl BowDraw {
     pub fn release(
         &mut self, inventory: &mut Inventory, mode: GameMode, eye: Vec3, look: Vec3,
     ) -> Option<Projectile> {
+        self.release_with_offhand(inventory,&mut None,mode,eye,look,Vec3::ZERO,true)
+    }
+    pub fn release_with_offhand(&mut self,inventory:&mut Inventory,_offhand:&mut Option<ItemStack>,mode:GameMode,
+        eye:Vec3,look:Vec3,_motion:Vec3,_ground:bool)->Option<Projectile>{
         let draw = self.0.take()?;
         if !still_equipped(&draw, inventory, mode) || draw.elapsed + 1e-5 < MIN_DRAW_SECS {
             return None;
+        }
+        #[cfg(feature="qa-skeleton-trap-player-bow")]
+        if let Some(levels)=typed_bow_levels(draw.stack){
+            return release_typed_bow(draw,inventory,_offhand,eye,look,_motion,_ground,levels,&mut self.1);
         }
         let len = look.length();
         if !len.is_finite() || len <= 1e-5 || ![eye.x, eye.y, eye.z].iter().all(|v| v.is_finite()) {
@@ -106,6 +120,47 @@ impl BowDraw {
         }
         Some(arrow)
     }
+}
+
+#[cfg(feature="qa-skeleton-trap-player-bow")]
+fn typed_bow_levels(stack:ItemStack)->Option<crate::horse::skeleton_equipment::Levels>{
+    let (gear,levels)=stack.components.skeleton_gear()?;
+    (gear==crate::horse::skeleton_equipment::Gear::Bow&&stack.item==ITEM_BOW&&stack.count==1).then_some(levels)
+}
+#[cfg(feature="qa-skeleton-trap-player-bow")]
+#[derive(Clone,Copy)]
+enum AmmoPlace{Offhand,Inventory(usize),CreativeDefault}
+#[cfg(feature="qa-skeleton-trap-player-bow")]
+fn selected_ammo(inventory:&Inventory,offhand:Option<ItemStack>,creative:bool)->Option<(AmmoPlace,ItemStack)>{
+    if let Some(s)=offhand.filter(|s|crate::tipped_arrow::is_ammo(s.item)&&s.count>0){return Some((AmmoPlace::Offhand,s))}
+    if let Some(i)=ammo_slot(inventory){return Some((AmmoPlace::Inventory(i),inventory.slots[i]?))}
+    if creative{Some((AmmoPlace::CreativeDefault,ItemStack{item:crate::item::ITEM_ARROW,count:1,durability:None,enchants:crate::enchant::EnchantSet::new(),name:None,trim:None,
+        shulker_box:None,hive_payload:None,fish_bucket_health:None,components:crate::item::ItemComponents::EMPTY}))}else{None}
+}
+#[cfg(feature="qa-skeleton-trap-player-bow")]
+fn release_typed_bow(draw:Draw,inventory:&mut Inventory,offhand:&mut Option<ItemStack>,eye:Vec3,look:Vec3,motion:Vec3,on_ground:bool,
+    levels:crate::horse::skeleton_equipment::Levels,rng:&mut u64)->Option<Projectile>{
+    use crate::horse::{player_gear_arrow as source,skeleton_equipment::Kind};
+    let (place,ammo)=selected_ammo(inventory,*offhand,draw.mode.is_creative())?;
+    let ticks=(draw.elapsed*20.+1e-5).floor() as u32;
+    let mut next=*rng;let seed=source::next(&mut next);
+    let p=source::shot(eye,look,motion,on_ground,ticks,levels,ammo,draw.mode.is_creative(),seed,||source::unit(&mut next))?;
+    if !draw.mode.is_creative(){
+        let wear=if levels.level(Kind::Unbreaking)==0{true}else{source::wear_bow(levels,source::unit(&mut next))?};
+        if !p.player_gear_arrow?.intangible{
+            match place{
+                AmmoPlace::Inventory(i)=>{if !inventory.consume_from(i,1){return None}},
+                AmmoPlace::Offhand=>{if *offhand!=Some(ammo){return None}
+                    *offhand=if ammo.count==1{None}else{Some(ItemStack{count:ammo.count-1,..ammo})};},
+                AmmoPlace::CreativeDefault=>return None
+            }
+        }
+        if wear{
+            let left=draw.stack.durability.unwrap_or(BOW_MAX_DURABILITY);
+            inventory.slots[draw.slot]=if left<=1{None}else{Some(ItemStack{durability:Some(left-1),..draw.stack})};
+        }
+    }
+    *rng=next;Some(p)
 }
 
 fn still_equipped(draw: &Draw, inventory: &Inventory, mode: GameMode) -> bool {
@@ -175,6 +230,32 @@ fn step_arrow_with_targets(
     p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
     sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,
 )->ArrowEvent{
+    #[cfg(feature="qa-skeleton-trap-player-bow")] if let Some(meta)=p.player_gear_arrow{
+        if !meta.fits(p){return ArrowEvent::Expired}
+        let Ok(mut clock)=crate::native_world_clock::Clock::from_parts(0,0,meta.phase,false)else{return ArrowEvent::Expired};
+        let Ok(ticks)=clock.advance_completed_frame(dt.min(0.1))else{return ArrowEvent::Expired};
+        p.player_gear_arrow.as_mut().unwrap().phase=clock.remainder();
+        for _ in 0..ticks{
+            // Actual source movement before drag and gravity. Water can
+            // extinguish the selected Flame arrow; preserve fire state.
+            let wet=crate::fluid::water_contains_point(world,p.pos);
+            let fire=&mut p.player_gear_arrow.as_mut().unwrap().fire_ticks;
+            *fire=if wet{0}else{fire.saturating_sub(1)};
+            let event=step_arrow_segment(p,world,mobs,dragon,sentries,bolts,player,0.05,true);
+            if event!=ArrowEvent::Flying{return event}
+            let in_water=crate::fluid::water_contains_point(world,p.pos);
+            p.vel=p.vel*if in_water{0.6}else{0.99};p.vel.y-=1.;
+        }
+        return ArrowEvent::Flying
+    }
+    step_arrow_segment(p,world,mobs,dragon,sentries,bolts,player,dt,false)
+}
+fn impact_damage(p:&mut Projectile)->f32{
+    #[cfg(feature="qa-skeleton-trap-player-bow")] if let Some(m)=&mut p.player_gear_arrow{return m.impact_damage(p.vel.length())}
+    p.damage
+}
+fn step_arrow_segment(p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,selected_native:bool)->ArrowEvent{
     if p.age >= p.lifetime {
         return ArrowEvent::Expired;
     }
@@ -186,15 +267,16 @@ fn step_arrow_with_targets(
     if p.age >= p.lifetime {
         return ArrowEvent::Expired;
     }
-    if is_water(world.get_block(p.pos.block_pos())) {
-        p.vel = p.vel * 0.6_f32.powf(dt * 20.0);
-    }else if p.kind==ProjectileKind::DispenserArrow {
-        p.vel=p.vel*0.99_f32.powf(dt*20.0);
-    }
-    p.vel.y += p.gravity() * dt;
-    if p.kind==ProjectileKind::DispenserArrow{
-        // Arrow start damage is velocity-dependent; engine uses blocks/s.
-        p.damage=(p.vel.length()*0.1).ceil();
+    if !selected_native{
+        if is_water(world.get_block(p.pos.block_pos())) {
+            p.vel = p.vel * 0.6_f32.powf(dt * 20.0);
+        }else if p.kind==ProjectileKind::DispenserArrow {
+            p.vel=p.vel*0.99_f32.powf(dt*20.0);
+        }
+        p.vel.y += p.gravity() * dt;
+        if p.kind==ProjectileKind::DispenserArrow{
+            p.damage=(p.vel.length()*0.1).ceil();
+        }
     }
     let delta = p.vel * dt;
     let len = delta.length();
@@ -241,7 +323,7 @@ fn step_arrow_with_targets(
             }
             p.pos=p.pos+dir*distance;
             p.age=p.lifetime;
-            return if bolt {ArrowEvent::HitShulkerBolt{index:i}} else {ArrowEvent::HitShulker{index:i,damage:p.damage}};
+            return if bolt {ArrowEvent::HitShulkerBolt{index:i}} else {ArrowEvent::HitShulker{index:i,damage:impact_damage(p)}};
         }
     }
     if let Some(dragon) = dragon.filter(|dragon| {
@@ -267,13 +349,13 @@ fn step_arrow_with_targets(
             }
             p.pos = p.pos + dir * distance;
             p.age = p.lifetime;
-            return ArrowEvent::HitDragon { damage: p.damage };
+            return ArrowEvent::HitDragon { damage: impact_damage(p) };
         }
     }
     if let Some((index, distance)) = hit {
         p.pos = p.pos + dir * distance;
         p.age = p.lifetime; // impacto terminal mesmo se chamado de novo
-        return if index==usize::MAX{ArrowEvent::HitPlayer{damage:p.damage}}else{ArrowEvent::HitMob { index, damage: p.damage }};
+        return if index==usize::MAX{ArrowEvent::HitPlayer{damage:impact_damage(p)}}else{ArrowEvent::HitMob { index, damage: impact_damage(p) }};
     }
     if let Some((frame,distance))=frame {
         p.pos=p.pos+dir*distance;
@@ -346,4 +428,26 @@ mod frame_projectile_gate {
         assert!(world.item_frames().is_empty());
         println!("FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1 cover=1");
     }
+}
+
+#[cfg(all(test,feature="qa-skeleton-trap-player-bow"))]
+#[test]
+fn skeleton_trap_player_gear_bow_actual_inventory_ammo_and_zero(){
+    use crate::{horse::skeleton_equipment::{Gear,Kind,Levels,typed_gear_stack},item::{ItemRegistry,ITEM_ARROW,ITEM_BOW}};
+    let items=ItemRegistry::new();let mut b=[0;11];b[Kind::Infinity as usize]=1;b[Kind::Power as usize]=5;
+    let levels=Levels::from_bytes(Gear::Bow,b).unwrap();let mut inv=Inventory::new();
+    inv.slots[0]=Some(typed_gear_stack(ItemStack::new(&items,ITEM_BOW,1),Gear::Bow,levels,&items).unwrap());
+    let mut bow=BowDraw::default();let mode=GameMode::Survival;assert!(!bow.begin(&inv,mode));
+    inv.slots[1]=Some(ItemStack::new(&items,ITEM_ARROW,3));assert!(bow.begin(&inv,mode));bow.advance(1.,&inv,mode);
+    let mut off=Some(ItemStack::new(&items,crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL,2));
+    let shot=bow.release_with_offhand(&mut inv,&mut off,mode,Vec3::ZERO,Vec3::new(1.,0.,0.),Vec3::ZERO,true).unwrap();
+    assert_eq!(off.unwrap().count,1);assert_eq!(shot.player_gear_arrow.unwrap().ammo.item,crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL);assert!(shot.recoverable);
+    assert_eq!(inv.slots[1].unwrap().count,3);assert_eq!(inv.slots[0].unwrap().durability,Some(BOW_MAX_DURABILITY-1));
+    assert!(bow.begin(&inv,mode));bow.advance(1.,&inv,mode);let shot=bow.release(&mut inv,mode,Vec3::ZERO,Vec3::new(1.,0.,0.)).unwrap();
+    assert!(!shot.recoverable);assert_eq!(inv.slots[1].unwrap().count,3);assert_eq!(inv.slots[0].unwrap().durability,Some(BOW_MAX_DURABILITY-2));
+    let mut zero=ItemStack::new(&items,ITEM_BOW,1);zero.durability=Some(0);
+    inv.slots[0]=Some(typed_gear_stack(zero,Gear::Bow,Levels::default(),&items).unwrap());
+    assert!(bow.begin(&inv,mode));bow.advance(1.,&inv,mode);assert!(bow.release(&mut inv,mode,Vec3::ZERO,Vec3::new(1.,0.,0.)).is_some());
+    assert!(inv.slots[0].is_none());assert_eq!(inv.slots[1].unwrap().count,2);
+    println!("SKELETON_TRAP_PLAYER_BOW_TRANSACTION_OK actual_inventory=1 infinity_normal=1 offhand_priority=1 spectral_consumed=1 zero_break=1");
 }
