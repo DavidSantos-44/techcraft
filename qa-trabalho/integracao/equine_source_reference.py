@@ -730,3 +730,23 @@ for c in [arrow,"net.minecraft.world.entity.projectile.Projectile",entity,mob]:
         print("TRAP_ARROW_MOTION_FACT",c.rsplit(".",1)[-1],n,args,json.dumps(f,sort_keys=True,separators=(",",":")))
         print("TRAP_ARROW_MOTION_ORDER_FACT",n,json.dumps(calls_exact(rs,c),separators=(",",":")))
 print("TRAP_ARROW_BASE_MOTION_SOURCE_OK no_media=1")
+
+# Equipment drop source facts: native slot ordering, default drop chance,
+# recently-hit gate and two bounded durability draws. No copied code.
+for n,args,alias in methods[mob]:
+    if n not in ("dropCustomDeathLoot","setDropChance","setGuaranteedDrop","getEquipmentDropChance","setPersistenceRequired"):continue
+    rs=exact(mob,n,args,alias)
+    print("TRAP_GEAR_DROP_FACT",n,args,json.dumps(members(rs,mob),sort_keys=True,separators=(",",":")))
+    if n=="dropCustomDeathLoot":
+        print("TRAP_GEAR_DROP_ORDER_FACT",json.dumps(calls_exact(rs,mob),separators=(",",":")))
+        print("TRAP_GEAR_DROP_ARITHMETIC_FACT",json.dumps([o for o,t in rs if o in ("isub","iadd","fsub","fadd","fcmpg","fcmpl","ifge","ifgt","ifle","iflt")]))
+ctors=[]
+for line in raw.decode().splitlines():
+    if line and not line[0].isspace() and not line.startswith("#"):active=line.startswith(mob+" -> ")
+    elif active:
+        a=re.search(r"<init>\(([^)]*)\).* -> (\S+)$",line)
+        if a:ctors.append(a.group(1))
+for args in list(dict.fromkeys(ctors)):
+    rs=bytecode_ctor(mob,args);f=members(rs,mob)
+    print("TRAP_MOB_DROP_DEFAULT_FACT",args,json.dumps({"constants":f["constants"],"fields":[x for x in f["fields"] if "DropChance" in x],"calls":[x for x in f["calls"] if "fill" in x.lower()]},separators=(",",":")))
+print("TRAP_GEAR_DROP_SOURCE_OK no_media=1")
