@@ -155,6 +155,7 @@ qa-skeleton-trap-app = ["qa-skeleton-trap-arrow-profile","qa-equine-cargo-app","
 qa-skeleton-trap-visual = ["qa-skeleton-trap-app"]
 qa-skeleton-trap-items = ["qa-skeleton-trap-arrow-profile","qa-item-components-live"]
 qa-skeleton-trap-item-app = ["qa-skeleton-trap-items","qa-skeleton-trap-visual"]
+qa-skeleton-trap-credit = ["qa-skeleton-trap-item-app"]
 qa-equine-cargo-app = ["qa-equine-cargo-controls","qa-native-clock-new-world"]
 qa-equine-visual = ["qa-equine-cargo-app"]
 qa-equine-birth-native = ["qa-equine-cargo-fleet","qa-horse-birth-native"]

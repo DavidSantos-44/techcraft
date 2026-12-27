@@ -864,6 +864,7 @@ pub struct Mob {
     #[cfg(feature="qa-skeleton-trap-links")] pub(crate) trap_mount:Option<crate::horse::HorseId>,
     #[cfg(feature="qa-skeleton-trap-gear-native")] pub(crate) trap_equipment:Option<crate::horse::skeleton_equipment::NativeGear>,
     #[cfg(feature="qa-skeleton-trap-damage")] pub(crate) trap_damage:Option<crate::horse::skeleton_damage::DamageWindow>,
+    #[cfg(feature="qa-skeleton-trap-credit")] pub(crate) trap_player_credit:u8,
     // Explicit transient signed-body selection; an ordinary or cold
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
@@ -1100,6 +1101,7 @@ impl Mob {
             #[cfg(feature="qa-skeleton-trap-links")] trap_mount:None,
             #[cfg(feature="qa-skeleton-trap-gear-native")] trap_equipment:None,
             #[cfg(feature="qa-skeleton-trap-damage")] trap_damage:None,
+            #[cfg(feature="qa-skeleton-trap-credit")] trap_player_credit:0,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
@@ -2369,6 +2371,21 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="qa-skeleton-trap-credit")]
+    pub(crate) fn note_selected_trap_player_hit(&mut self){
+        if self.trap_rider&&self.trap_equipment.is_some()&&self.kind==MobKind::Skeleton{self.trap_player_credit=100;}
+    }
+    #[cfg(feature="qa-skeleton-trap-credit")]
+    pub(crate) fn selected_trap_credit_tick(&mut self){
+        if self.health>0.{self.trap_player_credit=self.trap_player_credit.saturating_sub(1);}
+    }
+    #[cfg(feature="qa-skeleton-trap-credit")]
+    pub(crate) fn selected_recent_credit(&self)->bool{self.trap_rider&&self.trap_player_credit>0}
+    #[cfg(feature="qa-skeleton-trap-credit")]
+    fn selected_trap_death_receipt(&self)->Option<TrapDeathLoot>{
+        if !self.trap_rider||self.kind!=MobKind::Skeleton||self.health>0.{return None}
+        Some(TrapDeathLoot{gear:self.trap_equipment?,rng:self.rng,credit:self.trap_player_credit,burn:self.burn_timer})
+    }
     #[cfg(feature="qa-skeleton-trap-item-app")]
     pub(crate) fn qa_select_credited_gear_loot_draw(&mut self,items:&ItemRegistry)->bool{
         if !self.trap_rider||self.trap_equipment.is_none()||self.kind!=MobKind::Skeleton{return false}
@@ -4476,6 +4493,7 @@ impl Mob {
     )->(Vec<ItemStack>,u32){
         #[cfg(feature="qa-barter-escrow")]
         let escrow=self.take_barter_escrow();
+        #[cfg(feature="qa-skeleton-trap-credit")] let killed_by_player=killed_by_player||self.selected_recent_credit();
         let (stacks,xp)=self.death_loot_damage_inner(data,registry,killed_by_player,cause);
         #[cfg(feature="qa-barter-escrow")]
         let stacks=if let Some(e)=escrow{let mut s=stacks;s.insert(0,e.stack);s}else{stacks};
@@ -4674,9 +4692,21 @@ impl Mob {
     }
 }
 
+/// Selected environmental death carries native gear/RNG and transient credit.
+#[cfg(feature="qa-skeleton-trap-credit")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct TrapDeathLoot{gear:crate::horse::skeleton_equipment::NativeGear,rng:u64,credit:u8,burn:f32}
+#[cfg(feature="qa-skeleton-trap-credit")]
+impl TrapDeathLoot{
+    pub(crate) fn restore(self,id:u64,pos:Vec3)->Mob{
+        let mut m=Mob::new(MobKind::Skeleton,pos,id);m.id=id;m.trap_rider=true;m.trap_equipment=Some(self.gear);
+        m.rng=self.rng;m.trap_player_credit=self.credit;m.burn_timer=self.burn;m.health=0.;m
+    }
+}
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    #[cfg(feature="qa-skeleton-trap-credit")] pub(crate) trap_loot:Option<TrapDeathLoot>,
     /// Morreu amarrado: a casca dropa a trela.
     pub leashed:bool,
     pub slime:Option<(u8,u64,bool)>,
@@ -5505,7 +5535,7 @@ fn update_mobs_full_impl(
                     ground_items.push(drop);
                 }
             }
-            outcome.deaths.push(MorteMob {
+            outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),
                 leashed:mob.leash.is_some(),
                 slime:mob.slime_death_receipt(),                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
@@ -5631,7 +5661,7 @@ fn update_mobs_full_impl(
                 _ => {}
             }
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -5640,7 +5670,7 @@ fn update_mobs_full_impl(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_guardian(world,dt,player_pos,player_targetable,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -5653,7 +5683,7 @@ fn update_mobs_full_impl(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_drowned(world,dt,player_pos,player_targetable,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -5662,7 +5692,7 @@ fn update_mobs_full_impl(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_vex(world,dt,player_pos,player_targetable,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -5677,7 +5707,7 @@ fn update_mobs_full_impl(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_axolotl(world,dt,player_pos,&prey,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5687,7 +5717,7 @@ fn update_mobs_full_impl(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_turtle(world,dt,player_pos,courtship,follow_food,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5704,7 +5734,7 @@ fn update_mobs_full_impl(
             mob.tick_dolphin(world,dt,player_pos,player_targetable,
                 player_water,precipitating,&pod,anger_pos,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5716,7 +5746,7 @@ fn update_mobs_full_impl(
                 courtship,follow_food,&fox_prey,&fox_wolves,
                 ground_items,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5728,7 +5758,7 @@ fn update_mobs_full_impl(
                 &bear_cubs,&bear_adults,&bear_foxes,&bear_positions,
                 &mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5740,7 +5770,7 @@ fn update_mobs_full_impl(
                 courtship,follow_food,&panda_positions,
                 ground_items,&mut outcome);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5756,7 +5786,7 @@ fn update_mobs_full_impl(
                 #[cfg(feature="qa-barter-escrow")]
                 if let Some(refund)=mob.take_barter_escrow(){barter_refunds.push(refund);}
 
-                outcome.deaths.push(MorteMob{leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),leashed:mob.leash.is_some(),slime:None,pig_saddled:false,juvenile:mob.is_juvenile(),wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             plate_contact(mob);
@@ -5805,7 +5835,7 @@ fn update_mobs_full_impl(
                     mob.health -= 1.0;
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
-                        outcome.deaths.push(MorteMob {
+                        outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),
                             leashed:mob.leash.is_some(),
                             slime:mob.slime_death_receipt(),
                 pig_saddled:mob.pig_saddled(),
@@ -6219,7 +6249,7 @@ fn update_mobs_full_impl(
             });
             if !heart_ok || is_day {
                 mob.health = 0.0;
-                outcome.deaths.push(MorteMob {
+                outcome.deaths.push(MorteMob{#[cfg(feature="qa-skeleton-trap-credit")] trap_loot:mob.selected_trap_death_receipt(),
                     leashed: mob.leash.is_some(),
                     slime: None,
                     pig_saddled: false,

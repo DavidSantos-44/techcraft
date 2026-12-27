@@ -97,6 +97,8 @@ impl App{
                     let _=m.complete_selected_trap_sun(crate::horse::skeleton_equipment::SunObservation{day:full_day,sky_visible:open,wet,brightness:if open{1.}else{0.}},&mut draw);
                 }
             }
+            #[cfg(feature="qa-skeleton-trap-credit")]
+            for m in self.mobs.iter_mut().filter(|m|m.trap_rider&&active(m.pos)&&self.world.is_resident(m.pos.block_pos())){m.selected_trap_credit_tick();}
             self.horses.advance_skeleton_damage_windows(&self.world,&mut self.mobs,&active);
             self.horses.sync_selected_skeleton_mounts(&mut self.mobs);
             self.horses.advance_skeleton_impulses(&self.world,&active);
@@ -303,6 +305,23 @@ pub fn skeleton_trap_open_proof()->Result<(),String>{
         let mut all=cold.clone();all.extend(left);assert_eq!(all.len(),ground.len());
         for s in &ground{let n=all.iter().position(|v|v==s).expect("no loss or duplicate");all.remove(n);}assert!(all.is_empty());
         println!("SKELETON_TRAP_ITEM_APP_OK native_player_arrow_kill=1 typed_ground_cold=1 native_pickup=1 inventory_cold=1 exact_multiset=1");
+        #[cfg(feature="qa-skeleton-trap-credit")]{
+            let index={let ar=&mut *a;let items=&ar.items;ar.mobs.iter_mut().position(|m|m.qa_select_credited_gear_loot_draw(items)).ok_or("recent player credit witness")?};
+            let p=a.mobs[index].pos;let id=a.mobs[index].id;
+            let mut shot=Projectile::skeleton_arrow(p-Vec3::new(1.,0.,0.),p);shot.kind=ProjectileKind::PlayerArrow;shot.origin=ProjectileOrigin::Player;
+            a.hit_causal_arrow_mob(index,1.,&shot,None);
+            assert_eq!(a.mobs[index].trap_player_credit,100);assert!(a.mobs[index].selected_recent_credit());
+            let prior=a.drops.iter().filter(|d|!d.stack.components.is_empty()).count();
+            assert!(a.mobs[index].hurt(1000.,Vec3::ZERO));
+            assert!(a.update_world_if_playing(0.05));
+            assert!(!a.mobs.iter().any(|m|m.id==id));
+            let after=a.drops.iter().filter(|d|!d.stack.components.is_empty()).count();
+            assert!(after>prior,"actual environmental death must retain typed gear/player credit");
+            assert!(a.save_game(),"{}",a.error_message);drop(a);a=open()?;
+            assert_eq!(a.drops.iter().filter(|d|!d.stack.components.is_empty()).count(),after);
+            assert!(a.mobs.iter().all(|m|m.trap_player_credit==0));
+            println!("SKELETON_TRAP_CREDIT_APP_OK actual_arrow_credit100=1 actual_ambient_death=1 cold_ground=1 cold_credit_zero=1");
+        }
     }
     let b=std::fs::read(&e.save_path).map_err(|e|e.to_string())?;let foreign=root.join("foreign-skeleton-proof.dvxl");put(&foreign,&b)?;
     assert!(prepare_open(&foreign).is_err());assert_eq!(std::fs::read(&foreign).map_err(|e|e.to_string())?,b);std::fs::remove_file(foreign).map_err(|e|e.to_string())?;

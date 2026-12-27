@@ -4261,6 +4261,7 @@ impl App {
         let before=mob.health;
         #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died=mob.hurt_physical(damage,projectile.vel);
         #[cfg(feature="qa-skeleton-trap-combat")] let mut died=mob.hurt_arrow_physical(damage,projectile.vel);
+        #[cfg(feature="qa-skeleton-trap-credit")] if projectile.origin==crate::endgame::ProjectileOrigin::Player&&mob.health<before{mob.note_selected_trap_player_hit();}
         #[cfg(feature="qa-skeleton-trap-arrows")] if !died&&mob.health<before{
             if let Some(meta)=projectile.trap_arrow{
                 let punch=meta.knockback_per_second(0.);if punch>0.{let dir=Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized();mob.vel=mob.vel+dir*punch+Vec3::new(0.,2.,0.);}
@@ -4852,6 +4853,7 @@ impl App {
         self.particles
             .burst_hit(hit_pos, crate::texture::TILE_WOOL);
         let mob = &mut self.mobs[index];
+        #[cfg(feature="qa-skeleton-trap-credit")] let trap_before=mob.health;
         #[cfg(feature="qa-camaras")]
         let died = if wolf_absorbed {false} else if let Some(stack) = maca {
             crate::camara_desafio::combate::golpe(mob,dir,stack,&mut self.player,
@@ -4859,6 +4861,7 @@ impl App {
         } else { mob.hurt_physical(damage,dir) };
         #[cfg(not(feature="qa-camaras"))]
         let died = if wolf_absorbed {false} else {mob.hurt_physical(damage, dir)};
+        #[cfg(feature="qa-skeleton-trap-credit")] if mob.health<trap_before{mob.note_selected_trap_player_hit();}
         let (kind, pos) = (mob.kind, mob.pos);
         self.play_mob_hit_voice(kind,pos,died);
         // Espinhos do guardião: bater corpo a corpo fere o atacante.
@@ -13511,6 +13514,7 @@ impl App {
                             let before=mob.health;
                             #[cfg(not(feature="qa-skeleton-trap-combat"))] let mut died = mob.hurt_physical(damage, projectile.vel);
                             #[cfg(feature="qa-skeleton-trap-combat")] let mut died = mob.hurt_arrow_physical(damage, projectile.vel);
+                            #[cfg(feature="qa-skeleton-trap-credit")] if by_player&&mob.health<before{mob.note_selected_trap_player_hit();}
                             if !died&&mob.health<before{if let Some(e)=projectile.arrow_effect{died=crate::alchemy::apply_arrow_effect_to_mob(mob,e);}}
                             if !died&&mob.health<before&&projectile.arrow_pickup.is_some_and(|p|p.item==crate::fauna_infernal::ITEM_FLECHA_ESPECTRAL){mob.aplicar_brilho();}
                             let (kind, pos) = (mob.kind, mob.pos);
@@ -14796,6 +14800,13 @@ impl App {
                 pos + Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
         for morte in outcome.deaths {
+            #[cfg(feature="qa-skeleton-trap-credit")]
+            if let Some(receipt)=morte.trap_loot{
+                let body=receipt.restore(morte.id,morte.pos);let credit=body.selected_recent_credit();
+                self.mob_loot_with_context(morte.kind,morte.pos,Some(body),credit,credit,false,
+                    Some(crate::vanilla_loot::LootDamageCause{attacker:None,direct:None}),crate::vanilla_data::global());
+                continue
+            }
             if morte.leashed {
                 self.drops.push(DroppedItem::new(
                     ItemStack::new(&self.items, crate::item::ITEM_LEAD, 1),

@@ -573,6 +573,19 @@ mod tests{
         println!("SKELETON_TRAP_NATIVE_SUN_OK source_random=1 wet_rejected=1 helmet_break_tick_protected=1 next_ignition160=1 shade_fire=1 wet_extinguish=1 actual_native_health=1");
     }
 
+    #[cfg(feature="qa-skeleton-trap-credit")]
+    #[test]fn skeleton_trap_equipment_recent_credit_exact_timer(){
+        use crate::{mobs::{Mob,MobKind},math::Vec3};
+        let items=ItemRegistry::new();let mut l=Levels::default();l.0[Kind::Power as usize]=3;
+        let gear=NativeGear{bow:ItemStack::new(&items,ITEM_BOW,1),bow_levels:l,helmet:None,helmet_levels:Levels::default()};
+        let mut m=Mob::new(MobKind::Skeleton,Vec3::new(8.5,220.,8.5),123);m.trap_rider=true;m.trap_equipment=Some(gear);
+        assert!(!m.selected_recent_credit());m.note_selected_trap_player_hit();assert_eq!(m.trap_player_credit,100);
+        for _ in 0..99{m.selected_trap_credit_tick();}assert!(m.selected_recent_credit());assert_eq!(m.trap_player_credit,1);
+        m.selected_trap_credit_tick();assert!(!m.selected_recent_credit());
+        assert!(m.qa_select_credited_gear_loot_draw(&items));m.note_selected_trap_player_hit();m.health=0.;m.selected_trap_credit_tick();
+        let(d,_)=m.death_loot_with(None,&items,false);assert!(d.iter().any(|s|!s.components.is_empty()));assert!(m.trap_equipment.is_none());
+        println!("SKELETON_TRAP_CREDIT_CORE_OK timer100=1 tick99=1 tick100=0 credited_environment=1");
+    }
     #[cfg(feature="qa-skeleton-trap-items")]
     #[test]fn skeleton_trap_equipment_death_loot_native_owner_consumed_once(){
         use crate::{mobs::{Mob,MobKind},math::Vec3};
