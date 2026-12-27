@@ -108,6 +108,11 @@ fn live_livestock(mob: &Mob) -> bool {
 }
 
 fn juvenile_feed_enabled(mob:&Mob)->bool{
+    // Existing source-backed whole-second growth reduction is reused for
+    // the narrow cow/mooshroom wheat route. Java forced-age accumulation
+    // and happy-villager particles are separate, not claimed here.
+    #[cfg(feature="qa-bovine-juvenile-feed")]
+    if matches!(mob.kind,MobKind::Cow|MobKind::MooshroomRed|MobKind::MooshroomBrown){return true;}
     #[cfg(feature="qa-armadillo-juvenile-feed")]
     if mob.armadillo_source_threat_selected()&&mob.kind==MobKind::Armadillo{return true;}
     matches!(mob.kind,MobKind::Rabbit|MobKind::Turtle|MobKind::Panda)

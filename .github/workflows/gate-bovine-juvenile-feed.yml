@@ -1,0 +1,51 @@
+name: Ordinary bovine juvenile wheat growth
+on:
+  push:
+    branches: ['dot/qa-bovine-juvenile-feed']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-bovine-juvenile-feed'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual ordinary juvenile cow and mooshroom wheat, survival and creative cold
+        run: |
+          set -o pipefail
+          export TECHCRAFT_BOVINE_GROWTH_WITNESS="$RUNNER_TEMP/bovine-growth.dvxl"
+          cargo test --locked --features "$FEATURES" --lib bovine_juvenile_feed_actual_normal_ray_and_cold -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/bovine-growth.log"
+          grep -q BOVINE_JUVENILE_FEED_APP_OK "$RUNNER_TEMP/bovine-growth.log"
+          test -s "$TECHCRAFT_BOVINE_GROWTH_WITNESS"
+      - name: Feature-off reader still opens actual legacy-format save
+        run: |
+          set -o pipefail
+          export TECHCRAFT_BOVINE_GROWTH_WITNESS="$RUNNER_TEMP/bovine-growth.dvxl"
+          cargo test --locked --features main-consolidada --lib bovine_juvenile_feed_old_reader_positive_legacy_format -- --nocapture | tee "$RUNNER_TEMP/bovine-old.log"
+          grep -q BOVINE_JUVENILE_FEED_OLD_READER_OK "$RUNNER_TEMP/bovine-old.log"
+      - name: Original adult mooshroom app interactions
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib coguvaca_app_duas_variantes_tigela_leite_tesoura_e_save -- --nocapture | tee "$RUNNER_TEMP/bovine-adult.log"
+          grep -q MOOSHROOM_APP_OK "$RUNNER_TEMP/bovine-adult.log"
