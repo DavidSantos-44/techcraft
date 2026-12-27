@@ -637,6 +637,21 @@ impl SurvivalState {
         touching_cactus: bool,
         registry: &ItemRegistry,
     ) -> f32 {
+        self.tick_environment_rain_inner(dt,in_water,head_in_water,in_lava,raining_on_player,touching_cactus,registry,None)
+    }
+    #[cfg(feature="qa-skeleton-trap-player-helmet")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tick_environment_rain_native_gear(&mut self,dt:f32,in_water:bool,head_in_water:bool,in_lava:bool,
+        raining_on_player:bool,touching_cactus:bool,registry:&ItemRegistry,clock:Option<crate::native_world_clock::Clock>)->f32{
+        // The real completed clock supplies the sub-tick phase, which is
+        // already persisted. No new independent timer or wall-clock draw.
+        if !dt.is_finite()||dt<=0.{return 0.}
+        let ticks=clock.and_then(|mut c|c.advance_completed_frame(dt.min(0.1)).ok());
+        self.tick_environment_rain_inner(dt,in_water,head_in_water,in_lava,raining_on_player,touching_cactus,registry,ticks)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn tick_environment_rain_inner(&mut self,dt:f32,in_water:bool,head_in_water:bool,in_lava:bool,
+        raining_on_player:bool,touching_cactus:bool,registry:&ItemRegistry,_native_air_ticks:Option<u8>)->f32{
         if self.mode.is_creative() || self.is_dead() || dt <= 0.0 {
             return 0.0;
         }
@@ -678,6 +693,26 @@ impl SurvivalState {
         // Capacete de tartaruga: fora d'água renova a respiração
         // aquática de 10 s (dentro, o efeito conta até acabar).
         crate::tartaruga::helmet_breath(self, head_in_water);
+        #[cfg(feature="qa-skeleton-trap-player-helmet")]
+        if let (Some(ticks),Some(levels))=(_native_air_ticks,self.typed_helmet_levels()){
+            use crate::horse::skeleton_equipment::{Kind,DamageClass};
+            let oxygen=levels.level(Kind::Respiration);
+            let mut air=(self.air_timer*20.).round().clamp(-19.,300.)as i16;
+            for _ in 0..ticks{
+                if self.is_dead(){break}
+                if head_in_water&&!in_lava{
+                    if !self.effects.has(EffectKind::WaterBreathing)&&!self.effects.has(EffectKind::ConduitPower){
+                        let decrease=oxygen==0||selected_gear_unit(&mut self.use_counter)<1./(1.+f64::from(oxygen));
+                        if decrease{air-=1;}
+                        if air==-20{air=0;
+                            // Drown bypasses armor, but not enchantment protection.
+                            applied+=self.selected_helmet_damage(2.,registry,DamageClass::Other,true).map_or(0.,|v|v.0);
+                        }
+                    }
+                }else{air=(air+4).min(300);}
+            }
+            self.air_timer=f32::from(air)/20.;return applied
+        }
         if head_in_water && !in_lava {
             // A poção impede perder ar, mas não recupera bolhas sem emergir.
             if !self.effects.has(EffectKind::WaterBreathing) && !self.effects.has(EffectKind::ConduitPower) {
@@ -732,7 +767,8 @@ impl SurvivalState {
             return 0.0;
         }
         self.campfire_cooldown = 0.5;
-        self.damage_reduced(1.0, registry).0
+        #[cfg(feature="qa-skeleton-trap-player-helmet")] {return self.damage_reduced_fire(1.,registry,false).0;}
+        #[cfg(not(feature="qa-skeleton-trap-player-helmet"))] self.damage_reduced(1.0, registry).0
     }
 
     /// Elegibilidade do consumo normal no Survival. A maçã dourada
@@ -1545,4 +1581,25 @@ fn skeleton_trap_player_helmet_source_damage_classes_and_wear(){
     let mut z=ItemStack::new(&items,ITEM_IRON_HELMET,1);z.durability=Some(0);st.armor[ArmorSlot::Helmet as usize]=Some(typed_gear_stack(z,Gear::IronHelmet,Levels::default(),&items).unwrap());
     st.health=20.;st.damage_reduced_direct_arrow(1.,&items);assert!(st.armor[0].is_none());
     println!("SKELETON_TRAP_PLAYER_HELMET_DAMAGE_OK projectile=1 fire_bypass=1 lava=1 blast=1 actual_armor_wear=1 zero_break=1");
+}
+
+#[cfg(all(test,feature="qa-skeleton-trap-player-helmet"))]
+#[test]
+fn skeleton_trap_player_helmet_native_air_tick_split_and_drown(){
+    use crate::{item::{ItemStack,ItemRegistry,ITEM_IRON_HELMET},horse::skeleton_equipment::{Gear,Kind,Levels,typed_gear_stack},native_world_clock::Clock};
+    let items=ItemRegistry::new();let make=|k,n|{let mut l=[0;11];l[k as usize]=n;
+        typed_gear_stack(ItemStack::new(&items,ITEM_IRON_HELMET,1),Gear::IronHelmet,Levels::from_bytes(Gear::IronHelmet,l).unwrap(),&items).unwrap()};
+    let mut a=SurvivalState::new();a.mode=GameMode::Survival;a.armor[0]=Some(make(Kind::Respiration,3));let mut b=a.clone();
+    let mut ca=Clock::fresh();let mut cb=Clock::fresh();
+    for _ in 0..60{
+        for dt in [0.02,0.03]{a.tick_environment_rain_native_gear(dt,true,true,false,false,false,&items,Some(ca));ca.advance_completed_frame(dt).unwrap();}
+        b.tick_environment_rain_native_gear(0.05,true,true,false,false,false,&items,Some(cb));cb.advance_completed_frame(0.05).unwrap();
+    }
+    assert_eq!(ca,cb);assert_eq!(a.air_timer,b.air_timer);assert_eq!(a.use_counter,b.use_counter);
+    assert!(a.air_timer>12.&&a.air_timer<15.);assert_eq!(a.use_counter,60);
+    b.armor[0]=Some(make(Kind::Protection,4));b.air_timer=-0.95;b.health=20.;
+    let d=b.tick_environment_rain_native_gear(0.05,true,true,false,false,false,&items,Some(cb));
+    assert!((d-1.68).abs()<1e-4);assert_eq!(b.air_timer,0.);assert_eq!(b.armor[0].unwrap().durability,Some(165));
+    cb.advance_completed_frame(0.05).unwrap();b.tick_environment_rain_native_gear(0.05,false,false,false,false,false,&items,Some(cb));assert_eq!(b.air_timer,0.2);
+    println!("SKELETON_TRAP_PLAYER_HELMET_AIR_OK actual_60_ticks=1 split_exact=1 oxygen_rng=1 drown_bypass=1 recover4=1");
 }
