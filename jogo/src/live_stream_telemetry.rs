@@ -13,7 +13,7 @@ thread_local!{
     static FRAME:Cell<[f64;N]> = Cell::new([0.;N]);
     static UPDATES:Cell<[f64;U]> = Cell::new([0.;U]);
     static COUNTS:Cell<[u64;C]> = Cell::new([0;C]);
-    static ARRIVAL:Cell<bool> = Cell::new(false);
+    static ARRIVAL_SCOPE:Cell<bool> = Cell::new(false);
     static ARRIVAL_SET:RefCell<HashSet<crate::chunk::ChunkPos>> = RefCell::new(HashSet::new());
     static LEDGER:RefCell<Ledger> = RefCell::new(Ledger::default());
 }
@@ -52,12 +52,12 @@ pub struct Nested{kind:usize,start:Option<Instant>}
 pub fn nested(kind:usize)->Nested{Nested{kind,start:enabled().then(Instant::now)}}
 impl Drop for Nested{fn drop(&mut self){if let Some(t)=self.start{let us=t.elapsed().as_secs_f64()*1e6;UPDATES.with(|f|{let mut a=f.get();a[self.kind]+=us;f.set(a);});}}}
 pub struct ArrivalGuard{old:bool}
-pub fn arrival()->ArrivalGuard{let old=ARRIVAL.with(|a|a.replace(true));ArrivalGuard{old}}
-impl Drop for ArrivalGuard{fn drop(&mut self){ARRIVAL.with(|a|a.set(self.old));}}
+pub fn arrival()->ArrivalGuard{let old=ARRIVAL_SCOPE.with(|a|a.replace(true));ArrivalGuard{old}}
+impl Drop for ArrivalGuard{fn drop(&mut self){ARRIVAL_SCOPE.with(|a|a.set(self.old));}}
 pub fn light_set(raw:usize,set:&[crate::chunk::ChunkPos]){
     if !active(){return;}
     count(8,1);count(9,raw as u64);count(10,set.len()as u64);
-    if ARRIVAL.with(|a|a.get()){
+    if ARRIVAL_SCOPE.with(|a|a.get()){
         count(11,set.len()as u64);
         let repeats=ARRIVAL_SET.with(|a|{let mut seen=a.borrow_mut();set.iter().filter(|&&p|!seen.insert(p)).count()});count(12,repeats as u64);
         LEDGER.with(|l|{let mut l=l.borrow_mut();l.arrival_sets+=1;l.arrival_members+=set.len()as u64;l.arrival_repeated+=repeats as u64;l.arrival_hist[set.len().min(8)]+=1;let overlap=set.iter().filter(|p|l.last_arrival_set.contains(*p)).count();l.arrival_overlap_previous+=overlap as u64;l.last_arrival_set.clear();l.last_arrival_set.extend(set.iter().copied());l.arrival_seen.extend(set.iter().copied());});
