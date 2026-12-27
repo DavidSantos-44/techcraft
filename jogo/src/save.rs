@@ -6395,6 +6395,16 @@ mod shulker_save_tests {
     }
 
     #[test]
+    fn shulker_geodo_cores_no_arquivo(){
+        let mut end=EndgameState{shulkers:Sentries::restore([row(12.)]).unwrap(),..Default::default()};
+        for color in 0..16{
+            end.shulkers.guards[0].tint=color;
+            let game=game_from_bytes(&snapshot(Dimension::Final,&end,false)).unwrap();
+            assert_eq!(game.endgame.shulkers.guards[0].tint,color);
+        }
+    }
+
+    #[test]
     fn shulker_v32_preserva_ferido_e_derrotado_com_end_ativo_ou_inativo() {
         let dead = SentryRecord { marker: IVec3::new(2, 162, 4), ..row(0.) };
         let endgame = EndgameState {
