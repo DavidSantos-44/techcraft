@@ -1,4 +1,4 @@
-name: General 80 unified focused package and actual ordinary menu
+name: General 80 R2 unified focused package and actual ordinary menu
 on:
   push:
     branches: ['dot/qa-general80-package']
@@ -106,6 +106,8 @@ jobs:
           cargo test --locked --features "$old" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture | tee "$RUNNER_TEMP/g80-cge-old.log"
           grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/g80-cge-old.log"
       - name: Full native regression graph and exact original atlas
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
         run: |
           set -o pipefail
           cargo test --locked --features "$FEATURES" --lib -- --nocapture --test-threads=1 > "$RUNNER_TEMP/g80-full.log" 2>&1 || { grep -n -A12 -B4 -E 'panicked at|FAILED|failures:' "$RUNNER_TEMP/g80-full.log" | tail -200 || true; tail -250 "$RUNNER_TEMP/g80-full.log"; exit 1; }
@@ -232,7 +234,7 @@ jobs:
           $wanted=@('slime-natural-cena.cfg','parrot-cena.cfg','parrot-natural-cena.cfg','parrot-wander-cena.cfg','ocelot-cena.cfg','ocelot-breed-cena.cfg','ocelot-natural-cena.cfg','spawn-egg-cena.cfg','feedback77-bancada.cfg','OVOS-COORDENADAS.txt','ESTACOES-NOVAS.txt','equine-egg-bancada.cfg','equine-egg-cena.cfg','g80-livestock-fixture.cfg','CURRAL-NOVO-TESTE.txt','general80-pacote.cfg')
           foreach($marker in $wanted){if(@($files|Where-Object Name -eq $marker).Count -ne 1){throw "Missing or duplicate $marker"}}
           if(@($files|Where-Object Name -eq 'skeleton-trap-cena.cfg').Count -ne 2 -or @($files|Where-Object Name -eq 'mundo.dvxl').Count -ne 12 -or @(Get-ChildItem (Join-Path $root 'mundos') -Directory).Count -ne 12 -or @($files|Where-Object Extension -eq '.exe').Count -ne 1 -or @($files|Where-Object {$_.Name -match 'goat-ram-cena|goat-horn-cena|goat-repeat-cena|equine-cargo-cena|equine-breed-cena|donkey-natural-cena|equine-ride-cena|jogo.log|\.jar$|textures\.zip$|java-local\.json$|\.ogg$|\.mp3$'}).Count){throw 'Unexpected old or external package file'}
-          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-80.zip'
+          $zip=Join-Path $env:RUNNER_TEMP 'TechCraft-Geral-80-R2.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [IO.Compression.ZipFile]::CreateFromDirectory($root,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
           $sha=(Get-FileHash $zip).Hash.ToLowerInvariant()
@@ -294,7 +296,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: TechCraft-Geral-80
+          name: TechCraft-Geral-80-R2
           path: ${{ steps.zip.outputs.file }}
           if-no-files-found: error
           retention-days: 14

@@ -4,6 +4,7 @@
   "changed_paths": [
     ".github/workflows/package-general80.yml",
     "jogo/qa/g80-focus/LEIA-TESTE.txt",
+    "jogo/src/lib.rs",
     "jogo/src/render/shell_ui.rs",
     "qa-trabalho/integracao/g80_menu_ui_release.ps1",
     "qa-trabalho/integracao/g80_package_provenance.json",
@@ -12,7 +13,7 @@
   "exact_blobs": {
     ".github/workflows/gate-g80-manual-livestock-stage.yml": "9f7753f57b8bcace161a52520b87901856cdc9a5",
     ".github/workflows/gate-general80-unified.yml": "944f67dc4d83776ddce698ab4b3da146a9b69efc",
-    ".github/workflows/package-general80.yml": "29fafc616779a98dbc4e93fd414fc3e66222ae41",
+    ".github/workflows/package-general80.yml": "0d0c5d7050bef8ceffb0fe81a59fe64dcd18450a",
     "jogo/Cargo.toml": "04e03acbb893569e6079e65d04a631877a657253",
     "jogo/examples/qa_equine_egg_stage.rs": "77d16604c0111832fce7f1ca87051e32150b3c6a",
     "jogo/examples/qa_general78_stage.rs": "3be1ceb951d12f0126191742794398de9f7a5f56",
@@ -22,6 +23,7 @@
     "jogo/src/farm_save.rs": "f3c4526adcb73d116f23dc816a85b66343e8d70e",
     "jogo/src/horse.rs": "ed9d328a9df41481a30cc186d8ee944e22fc674b",
     "jogo/src/horse/skeleton_egg.rs": "431429293ab5a46231ca95839ea0b8896f460523",
+    "jogo/src/lib.rs": "6d49773d8f64c3d4c79857b89d4f357483062306",
     "jogo/src/mooshroom_stew_native.rs": "1f643f6db8154bd726adb123e78001039cbe3593",
     "jogo/src/render/equine_egg_app.rs": "783732d180de3d66dba0a31e9265d9b9287171cf",
     "jogo/src/render/mod.rs": "c7c2382ff1a77308aed7ddf71c7455869fa7e4b4",

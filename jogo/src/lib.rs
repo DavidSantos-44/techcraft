@@ -296,10 +296,22 @@ fn stonecutter_preallocation_registry_atlas_legacy_identity(){
         #[cfg(feature="qa-parrot-egg-native")] expected.push(5008);
         #[cfg(feature="qa-ocelot-egg-native")] expected.push(5009);
         #[cfg(feature="qa-creeper-egg-direct")] expected.push(5010);
+        #[cfg(feature="qa-skeleton-egg-app")] expected.push(5011);
         assert_eq!(added,expected);
-        for raw in added{let e=crate::spawn_egg::by_item(ItemId(raw)).expect("only selected registry extension");assert_eq!(e.item,ItemId(raw));assert_eq!(items.max_stack(e.item),64);}
+        for raw in added{
+            #[cfg(feature="qa-skeleton-egg-app")]
+            if raw==5011 {
+                // The only explicitly allocated new ID is typed equine,
+                // never accepted by the previous Mob-only egg route.
+                let id=ItemId(raw);let e=crate::spawn_egg::catalog_by_item(id).expect("typed skeleton horse egg");
+                assert_eq!(e.item,id);assert!(matches!(e.carrier,crate::spawn_egg::Carrier::Equine(crate::equine_cargo::Species::Skeleton)));
+                assert!(crate::spawn_egg::by_item(id).is_none());assert_eq!(items.max_stack(id),64);assert!(items.get(id).is_some_and(|d|d.places.is_none()));
+                continue;
+            }
+            let e=crate::spawn_egg::by_item(ItemId(raw)).expect("only selected registry extension");assert_eq!(e.item,ItemId(raw));assert_eq!(items.max_stack(e.item),64);
+        }
     }
-    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-mycelium-native")&&id.0==4201||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)||cfg!(feature="qa-spawn-egg-mooshroom")&&id.0==5005||cfg!(feature="qa-spawn-egg-polar-bear")&&id.0==5006||cfg!(feature="qa-spawn-egg-goat-native")&&id.0==5007||cfg!(feature="qa-parrot-egg-native")&&id.0==5008||cfg!(feature="qa-ocelot-egg-native")&&id.0==5009||cfg!(feature="qa-creeper-egg-direct")&&id.0==5010));
+    assert!(items.ids().all(|id|id.0<3700||cfg!(feature="qa-stonecutter-native")&&id.0==4194||cfg!(feature="qa-recovery-native-items")&&(id.0==4198||id.0==4199)||cfg!(feature="qa-hay-native")&&id.0==4200||cfg!(feature="qa-mycelium-native")&&id.0==4201||cfg!(feature="qa-spawn-egg-catalog")&&(5000..=5004).contains(&id.0)||cfg!(feature="qa-spawn-egg-mooshroom")&&id.0==5005||cfg!(feature="qa-spawn-egg-polar-bear")&&id.0==5006||cfg!(feature="qa-spawn-egg-goat-native")&&id.0==5007||cfg!(feature="qa-parrot-egg-native")&&id.0==5008||cfg!(feature="qa-ocelot-egg-native")&&id.0==5009||cfg!(feature="qa-creeper-egg-direct")&&id.0==5010||cfg!(feature="qa-skeleton-egg-app")&&id.0==5011));
     assert_eq!(crate::vanilla_model::needed_blockstates().contains(&"stonecutter"),cfg!(feature="qa-stonecutter-native"));
     let atlas=crate::texture::generate_atlas();
     assert_eq!(atlas.len(),crate::texture::atlas_layers() as usize*(crate::texture::TILE_SIZE as usize).pow(2)*4);
