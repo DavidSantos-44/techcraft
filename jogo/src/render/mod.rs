@@ -215,6 +215,7 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="qa-irisara-native-visual")]mod irisara;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 #[cfg(feature="visual-cavalo-astra")]mod alazao;
@@ -904,6 +905,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="qa-irisara-native-visual")]irisara:irisara::Renderer,
     #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
     #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
@@ -1899,6 +1901,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="qa-irisara-native-visual")]let irisara={let r=irisara::Renderer::new(&device,&queue,format,&bind_layout);crate::diag::info("IRISARA_NATIVE_PIPELINE_READY");r};
         #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1978,6 +1981,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="qa-irisara-native-visual")]irisara,
             #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-aranha-astra")]trama,
             #[cfg(feature="visual-cavalo-astra")]alazao,
@@ -2278,6 +2282,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="qa-irisara-native-visual")]bird_frame:&irisara::Frame,
         #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
         #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
@@ -2339,6 +2344,7 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="qa-irisara-native-visual")]{stats.entity_vertices+=self.irisara.upload(&self.queue,bird_frame);}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
@@ -2527,6 +2533,7 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-irisara-native-visual")]self.irisara.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
@@ -3048,6 +3055,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="qa-irisara-native-visual")]irisara:std::cell::RefCell<irisara::Frame>,
     #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
     #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
@@ -3491,6 +3499,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="qa-irisara-native-visual")]irisara:Default::default(),
             #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
             #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
@@ -11283,6 +11292,7 @@ impl App {
         *self.ocaso.get_mut()=Default::default();
         #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
         #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="qa-irisara-native-visual")]self.irisara.get_mut().reset();
         #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
         #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
         #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
@@ -13368,6 +13378,7 @@ impl App {
                 *self.ocaso.get_mut()=Default::default();
                 #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
                 #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="qa-irisara-native-visual")]self.irisara.get_mut().reset();
                 #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
                 #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
                 #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
@@ -16788,6 +16799,7 @@ impl App {
             *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+        #[cfg(feature="qa-irisara-native-visual")]self.irisara.get_mut().reset();
             #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
             #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
             #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
@@ -16821,6 +16833,7 @@ impl App {
         self.linen.borrow_mut().clear();
         self.linen_gallery(time);
         self.ocaso.borrow_mut().clear();
+        #[cfg(feature="qa-irisara-native-visual")]self.irisara.borrow_mut().clear();
         #[cfg(feature="qa-cidade-ancestral")]self.resonance.borrow_mut().clear();
         #[cfg(feature="visual-golem-astra")]{
             let mut frame=self.forja.borrow_mut();
@@ -16982,6 +16995,11 @@ impl App {
             if matches!(mob.kind,MobKind::Spider|MobKind::CaveSpider) && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.5,0.),2.0)){continue;}
                 if self.trama.borrow_mut().add(mob,self.player.eye(),time,&self.world){continue;}
+            }
+            #[cfg(feature="qa-irisara-native-visual")]
+            if mob.kind==MobKind::Parrot&&self.gfx.is_some()&&self.selected_parrot_scope(){
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.45,0.),1.2)){continue;}
+                if self.irisara_native_body(mob,time){continue;}
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -19917,6 +19935,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="qa-irisara-native-visual")]&self.irisara.borrow(),
                             #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
                             #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),

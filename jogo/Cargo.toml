@@ -352,6 +352,7 @@ qa-parrot-wander-app = ["qa-parrot-wander-core","qa-parrot-party-app","qa-parrot
 qa-parrot-shoulder-contract = ["qa-parrot-contract"]
 qa-parrot-spawn-site = ["qa-parrot-body"]
 qa-parrot-visual = ["qa-parrot-body","render"]
+qa-irisara-native-visual = ["qa-parrot-native-app"]
 qa-parrot-native-cohort = ["qa-parrot-archive","qa-parrot-flight","qa-parrot-shoulder-contract","qa-parrot-spawn-site","qa-parrot-visual"]
 qa-parrot-native-app = ["qa-parrot-native-cohort","qa-general66-stage"]
 qa-parrot-native-shoulders = ["qa-parrot-native-cohort"]

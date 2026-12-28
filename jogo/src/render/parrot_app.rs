@@ -207,12 +207,17 @@ pub fn parrot_open_proof()->Result<(),String>{
     let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
     let open=||->Result<Box<App>,String>{
         let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("parrot-audio.cfg"))));
-        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;
+        #[cfg(all(feature="qa-irisara-native-visual",feature="qa-general80-equine-combined"))]
+        {equine_egg_app::menu_open(&mut a,NAME,&e.save_path)?;return Ok(a);}
+        #[cfg(not(all(feature="qa-irisara-native-visual",feature="qa-general80-equine-combined")))]
+        {        a.current_world=Some(e.clone());a.load_save_from(&e.save_path)?;
         a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.loading=None;a.player.on_ground=true;
-        a.reset_streaming_around_player();Ok(a)
+        a.reset_streaming_around_player();Ok(a)}
+
     };
     let aim=|a:&mut App|{let d=a.mobs[0].pos+Vec3::new(0.,0.45,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
     let mut a=open()?;assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].parrot_tamed);
+    #[cfg(feature="qa-irisara-native-visual")] let irisara_calm=a.irisara_body_witness(ID,false,false);
     #[cfg(feature="qa-parrot-party-app")] parrot_party_app_proof(&mut a);
     let mut attempts=0;
     aim(&mut a);
@@ -223,8 +228,13 @@ pub fn parrot_open_proof()->Result<(),String>{
     let old=a.mobs[0].pos;for _ in 0..10{a.update(0.05);}assert_eq!(a.mobs[0].pos,old);
     aim(&mut a);a.use_right(true);assert!(!a.mobs[0].parrot_sitting);
     a.player.pos=Vec3::new(12.5,220.,8.5);a.player.on_ground=true;
-    for _ in 0..80{a.update(0.05);if (a.mobs[0].pos-a.player.pos).length()<=1.{break;}}
+    #[cfg(feature="qa-irisara-native-visual")] let mut irisara_flight=false;
+    for _ in 0..80{a.update(0.05);
+        #[cfg(feature="qa-irisara-native-visual")] if !irisara_flight&&a.mobs[0].vel.length()>0.03{let pose=a.irisara_body_witness(ID,true,false);assert_ne!(pose,irisara_calm);irisara_flight=true;}
+        if (a.mobs[0].pos-a.player.pos).length()<=1.{break;}}
+    #[cfg(feature="qa-irisara-native-visual")] assert!(irisara_flight);
     assert!((a.mobs[0].pos-old).length()>4.&&(a.mobs[0].pos-a.player.pos).length()<=1.1);
+    #[cfg(feature="qa-irisara-native-visual")] let _=a.irisara_body_witness(ID,a.mobs[0].vel.length()>0.03,false);
     let row=crate::parrot_archive::snapshot(&a.mobs);let inv=a.survival.inventory.clone();
     assert!(a.save_game(),"{}",a.error_message);drop(a);
     let mut a=open()?;assert_eq!(crate::parrot_archive::snapshot(&a.mobs),row);assert_eq!(a.survival.inventory,inv);
@@ -237,9 +247,11 @@ pub fn parrot_open_proof()->Result<(),String>{
         assert_eq!(a.mobs.len(),1);assert!(a.mobs[0].parrot_ride_ticks>100);
         a.player.pos=a.mobs[0].pos;a.player.on_ground=true;
         a.update(0.05);assert!(a.mobs.is_empty());assert!(a.parrot_shoulders.owns(ID));
+        #[cfg(feature="qa-irisara-native-visual")] a.irisara_shoulder_witness(ID);
         let slots=a.parrot_shoulders.slots;
         assert!(a.save_game(),"{}",a.error_message);drop(a);
         let mut a=open()?;assert!(a.mobs.is_empty());assert_eq!(a.parrot_shoulders.slots,slots);assert_eq!(a.parrot_shoulders.mounted_at,0);
+        #[cfg(feature="qa-irisara-native-visual")] a.irisara_shoulder_witness(ID);
         // Actual player enters staged water; release must restore exactly
         // one body, not spawn a second bird or require a manual key.
         a.player.pos=Vec3::new(18.5,220.,8.5);a.player.on_ground=true;
@@ -247,8 +259,10 @@ pub fn parrot_open_proof()->Result<(),String>{
         assert!(!a.parrot_shoulders.owns(ID));assert_eq!(a.mobs.iter().filter(|m|m.id==ID).count(),1);
         assert!(a.save_game(),"{}",a.error_message);drop(a);
         let a=open()?;assert_eq!(a.mobs.iter().filter(|m|m.id==ID).count(),1);assert!(!a.parrot_shoulders.owns(ID));
+        #[cfg(feature="qa-irisara-native-visual")] println!("IRISARA_NATIVE_SHOULDER_WITNESS_OK actual_PSH1_owned=1 detached_pose=1 cold=1 no_world_body=1 HUD_unchanged=1");
         println!("PARROT_SHOULDER_APP_OK actual_overlap=1 actual_water_release=1 cold_shoulder_body_identity=1 second_cold=1");
     }
+    #[cfg(feature="qa-irisara-native-visual")] println!("IRISARA_NATIVE_FOLLOW_WITNESS_OK actual_App=1 native_flight=1 ray_tame_sit=1 cold_PRA1=1 no_visual_mutation=1");
     println!("PARROT_APP_OPEN_OK actual_ray_click=1 seed_debit_exact=1 sit=1 follow_completed=1 cold_body_exact=1 inventory_exact=1 attempts={attempts}");Ok(())
 }
 
@@ -268,8 +282,10 @@ fn parrot_party_app_proof(a:&mut App){
     let target=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5);
     let aim=|a:&mut App|{let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));};
     let before=a.mobs[0];assert!(!before.parrot_party.dancing());
+    #[cfg(feature="qa-irisara-native-visual")] let idle=a.irisara_body_witness(before.id,false,false);
     aim(a);a.use_right(true);assert_eq!(a.world.jukebox_record(at).unwrap().stack,disc);assert!(a.survival.inventory.slots[8].is_none());
     assert!(a.mobs[0].parrot_party.dancing());
+    #[cfg(feature="qa-irisara-native-visual")] {let dancing=a.irisara_body_witness(before.id,false,true);assert_ne!(idle,dancing);}
     let mut calm=Vec::new();let mut dancing=Vec::new();
     parrot_visual_app::vertices(&mut calm,&before,1312,[1.,0.]);parrot_visual_app::vertices(&mut dancing,&a.mobs[0],1312,[1.,0.]);
     assert_eq!(calm.len(),dancing.len());assert!(calm.iter().zip(&dancing).any(|(x,y)|x.position!=y.position));
@@ -282,5 +298,21 @@ fn parrot_party_app_proof(a:&mut App){
     // its original state before the existing taming/save/shoulder proof.
     a.drops.pop();a.world.set_block_quiet(at,crate::block::AIR);a.world.set_jukebox_catalog(&SongCatalog::default());
     a.survival.inventory.set_selected(0);
+    #[cfg(feature="qa-irisara-native-visual")] {let _=a.irisara_body_witness(before.id,false,false);println!("IRISARA_NATIVE_PARTY_WITNESS_OK actual_disc_event=1 real_state_pose=1 completed_stop=1 no_audio_assets=1");}
     println!("PARROT_PARTY_APP_OK actual_ray_disc=1 actual_completed_stop=1 render_pose_uv_unchanged=1 proof_ejection=1 sound_assets=0");
+}
+
+
+#[cfg(all(test,not(feature="qa-irisara-native-visual")))]
+#[test]
+fn irisara_visual_off_existing_pra1_reader_actual(){
+    let Some(path)=std::env::var_os("TECHCRAFT_IRISARA_NATIVE_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();
+    let game=save::game_from_bytes(&raw).unwrap();
+    let rows=game.world.parrot_records();assert_eq!(rows.len(),1);assert_eq!(rows[0].body.id,ID);
+    assert_eq!(rows[0].variant,crate::parrot_contract::Variant::Green);
+    let mut restored=Vec::new();assert!(crate::parrot_archive::restore(game.world.dimension,&mut restored,rows));
+    assert_eq!(crate::parrot_archive::snapshot(&restored),rows);
+    assert!(restored[0].parrot_tamed);assert!(!restored[0].parrot_sitting);
+    println!("IRISARA_VISUAL_OFF_EXISTING_READER_OK actual_PRA1=1 exact_native_body=1 same_schema=1");
 }

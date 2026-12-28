@@ -1,0 +1,85 @@
+name: Irisara native Parrot visual bridge
+on:
+  push:
+    branches: ['dot/qa-irisara-native-visual']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact approved rig and native state projections
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-common-egg-feed,qa-irisara-native-visual"
+          test "$(git rev-parse HEAD:jogo/src/render/irisara/sculpt.rs)" = 82214f2e90872408c8cdba84a6a7bf1f52ea6cbb
+          test "$(git rev-parse HEAD:jogo/src/render/irisara/gpu.rs)" = 7852b0dc45c772002207ca23674ebffd5944d648
+          test "$(git rev-parse HEAD:jogo/src/render/irisara/skin.wgsl)" = 9cd919ead3aa74e3bd5b4e07dd42cef361e62da7
+          test "$(git rev-parse HEAD:jogo/src/render/carving.rs)" = aef70a16e43824d5842fc347ec2cba9f4b0b7fcd
+          cargo test --locked --features "$features" --lib irisara:: -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/irisara-proj.log"
+          grep -q IRISARA_NATIVE_PROJECTION_OK "$RUNNER_TEMP/irisara-proj.log"
+          grep -q 'IRISARA lod=0 triangles=9656' "$RUNNER_TEMP/irisara-proj.log"
+          cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/irisara-terrain.log"
+          grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/irisara-terrain.log"
+      - name: Actual approved pipeline rendering five native variants
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-common-egg-feed,qa-irisara-native-visual"
+          cargo test --locked --features "$features" --lib irisara_native_actual_gpu_variants -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/irisara-gpu.log"
+          grep -q IRISARA_NATIVE_ACTUAL_GPU_OK "$RUNNER_TEMP/irisara-gpu.log"
+      - name: Native signed app real follow, perch, party and detached shoulder
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-common-egg-feed,qa-irisara-native-visual"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_parrot_native_stage --example qa_parrot_wander_stage --example qa_general78_station_stage --example qa_equine_egg_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; native=target/debug/examples/qa_parrot_native_stage; wander=target/debug/examples/qa_parrot_wander_stage
+          farm=target/debug/examples/qa_general78_station_stage; equine=target/debug/examples/qa_equine_egg_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; native="$native.exe"; wander="$wander.exe"; farm="$farm.exe"; equine="$equine.exe"; trap="$trap.exe"; fi
+          "$native" "$RUNNER_TEMP/irisara-native"
+          "$wander" "$RUNNER_TEMP/irisara-wander"
+          python ../qa-trabalho/integracao/irisara_native_process.py "$exe" "$RUNNER_TEMP/irisara-native" "$RUNNER_TEMP/irisara-wander" "$RUNNER_TEMP/irisara-witness" | tee "$RUNNER_TEMP/irisara-app.log"
+          "$farm" "$RUNNER_TEMP/irisara-farm"
+          "$equine" "$RUNNER_TEMP/irisara-equine"
+          "$trap" "$RUNNER_TEMP/irisara-trap"
+          python ../qa-trabalho/integracao/g80_merge_stage.py "$RUNNER_TEMP/irisara-combined" "$RUNNER_TEMP/irisara-farm" "$RUNNER_TEMP/irisara-equine" "$RUNNER_TEMP/irisara-trap"
+          python ../qa-trabalho/integracao/irisara_egg_process.py "$exe" "$RUNNER_TEMP/irisara-combined" "$RUNNER_TEMP/irisara-composite-witness" | tee "$RUNNER_TEMP/irisara-egg.log"
+      - name: Actual normal Windows Gfx startup with existing synthetic local stress pack
+        if: runner.os == 'Windows'
+        run: |
+          set -o pipefail
+          python ../qa-trabalho/integracao/feedback_atlas_local_release_process.py target/debug/jogo-voxel-david.exe "$RUNNER_TEMP/irisara-combined" | tee "$RUNNER_TEMP/irisara-gfx.log"
+          grep -q IRISARA_NATIVE_PIPELINE_READY "$RUNNER_TEMP/irisara-gfx.log"
+          grep -q FEEDBACK_ATLAS_LOCAL_RELEASE_OK "$RUNNER_TEMP/irisara-gfx.log"
+      - name: Feature-off native reader existing actual archive and legacy refusal
+        run: |
+          set -o pipefail
+          TECHCRAFT_IRISARA_NATIVE_WITNESS="$RUNNER_TEMP/irisara-witness/actual-PRA1.dvxl" cargo test --locked --features "$BASE,qa-general81-common-egg-feed" --lib irisara_visual_off_existing_pra1_reader_actual -- --nocapture | tee "$RUNNER_TEMP/irisara-old-native.log"
+          grep -q IRISARA_VISUAL_OFF_EXISTING_READER_OK "$RUNNER_TEMP/irisara-old-native.log"
+          TECHCRAFT_PARROT_ARCHIVE_WITNESS="$RUNNER_TEMP/irisara-witness/actual-PRA1.dvxl" cargo test --locked --features "$BASE" --lib parrot_archive_old_reader_refuses_exact_witness -- --nocapture | tee "$RUNNER_TEMP/irisara-old.log"
+          grep -q PARROT_ARCHIVE_OLD_READER_REFUSED "$RUNNER_TEMP/irisara-old.log"

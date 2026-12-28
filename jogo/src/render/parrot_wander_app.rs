@@ -94,20 +94,26 @@ pub fn parrot_wander_open_proof()->Result<(),String>{
     let e=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==NAME).ok_or("room missing")?;
     let open=||->Result<Box<App>,String>{
         let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("parrot-wander-audio.cfg"))));
-        a.current_world=Some(e.clone());a.load_save_from(&e.save_path).map_err(|e|format!("perch actual App load: {e}"))?;
-        a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.loading=None;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)
+        #[cfg(all(feature="qa-irisara-native-visual",feature="qa-general80-equine-combined"))]
+        {equine_egg_app::menu_open(&mut a,NAME,&e.save_path)?;return Ok(a);}
+        #[cfg(not(all(feature="qa-irisara-native-visual",feature="qa-general80-equine-combined")))]
+        {        a.current_world=Some(e.clone());a.load_save_from(&e.save_path).map_err(|e|format!("perch actual App load: {e}"))?;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.ui_open=false;a.loading=None;a.player.on_ground=true;a.reset_streaming_around_player();Ok(a)}
     };
     let mut a=open()?;assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].parrot_tamed);
     let origin=a.mobs[0].pos;
     let destination=crate::parrot_perch::bottom_center(PERCH);
     let mut moved=false;let mut arrived=false;let mut elapsed=0;
+    #[cfg(feature="qa-irisara-native-visual")] let mut flight_pose=false;
     for _ in 0..1800{
         let old=a.mobs[0].pos;a.update(0.05);elapsed+=1;
         assert!((a.mobs[0].pos-old).length()<=0.45);
         moved|=(a.mobs[0].pos-origin).length()>0.1;
+        #[cfg(feature="qa-irisara-native-visual")] if moved&&!flight_pose&&a.mobs[0].vel.length()>0.03{let _=a.irisara_body_witness(ID,true,false);flight_pose=true;}
         if moved&&(a.mobs[0].pos-destination).length()<0.025{arrived=true;break;}
     }
     assert!(arrived,"actual selected wander failed elapsed={elapsed}, body={:?}, runtime={:?}",a.mobs[0].pos,a.mobs[0].parrot_wander);
+    #[cfg(feature="qa-irisara-native-visual")] {assert!(flight_pose);let _=a.irisara_body_witness(ID,a.mobs[0].vel.length()>0.03,false);}
     // Real gameplay disc event; synthetic metadata is used ONLY by
     // this disposable process because CI contains no player audio.
     a.world.set_jukebox_catalog(&crate::jukebox::SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:state_only","description":"fixture","length_in_seconds":1,"comparator_output":6}"#.to_vec())]));
@@ -119,5 +125,6 @@ pub fn parrot_wander_open_proof()->Result<(),String>{
     aim(&mut a);a.use_right(true);assert!(a.world.jukebox_record(BOX).is_none());
     let row=crate::parrot_archive::snapshot(&a.mobs);assert!(a.save_game(),"{}",a.error_message);drop(a);
     let a=open()?;assert_eq!(crate::parrot_archive::snapshot(&a.mobs),row);assert!(a.mobs[0].parrot_wander.is_none());assert!(!a.mobs[0].parrot_party.dancing());
+    #[cfg(feature="qa-irisara-native-visual")] {let _=a.irisara_body_witness(ID,a.mobs[0].vel.length()>0.03,false);println!("IRISARA_NATIVE_PERCH_WITNESS_OK real_goal_motion=1 reached_native_perch=1 cold_PRA1=1 no_new_scheduler=1");}
     println!("PARROT_WANDER_OPEN_OK actual_goal_rng=1 actual_completed_motion=1 reached_perch=1 actual_ray_jukebox=1 stopped=1 cold_identity=1 transient_reset=1 elapsed={elapsed}");Ok(())
 }

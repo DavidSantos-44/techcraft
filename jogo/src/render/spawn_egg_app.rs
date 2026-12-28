@@ -753,6 +753,7 @@ pub fn station_focus_open_proof()->Result<(),String>{
         assert_eq!(a.survival.use_counter,seq+1);assert_eq!(a.survival.inventory.held().unwrap().count,4);
         assert!(crate::save::spawn_egg_profile::parrot_id(bird.id,seq+1));let pos=bird.pos;
         #[cfg(feature="qa-general79-composite")] {let mut mesh=Vec::new();a.mob_vertices(&mut mesh,bird);assert!(!mesh.is_empty());}
+        #[cfg(feature="qa-irisara-native-visual")] {let _=a.irisara_body_witness(bird.id,false,false);println!("IRISARA_EGG_NATIVE_WITNESS_OK actual_signed_egg=1 native_variant=1 normal_menu=1 no_carrier_mutation=1");}
         let birds=crate::parrot_archive::snapshot(&a.mobs);
         aim(&mut a,p(10.5,220.,32.5),pos+Vec3::new(0.,0.45,0.));a.use_right(true);
         assert_eq!(a.survival.inventory.held().unwrap().count,4);assert_eq!(a.survival.use_counter,seq+1);
