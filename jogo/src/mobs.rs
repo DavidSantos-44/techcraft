@@ -1774,6 +1774,7 @@ impl Mob {
         self.allay_dup_cooldown=crate::mobs_restantes::ALLAY_DUPLICATE_COOLDOWN_SECS;
         true
     }
+    #[cfg(feature="visual-axolotl-astra")] pub(crate) fn axolotl_remaining(&self)->f32{self.axolotl_play_dead}
     pub fn axolotl_variant(&self)->u8{self.axolotl_variant}
     pub fn axolotl_playing_dead(&self)->bool{
         self.kind==MobKind::Axolotl&&self.axolotl_play_dead>0.
@@ -1939,6 +1940,7 @@ impl Mob {
     pub fn turtle_home(&self)->Option<IVec3>{
         (self.kind==MobKind::Turtle).then_some(self.turtle_home).flatten()
     }
+    #[cfg(feature="visual-tartaruga-astra")] pub(crate) fn turtle_digging(&self)->bool{self.turtle_pregnant()&&self.turtle_lay_left>0.}
     pub fn turtle_pregnant(&self)->bool{
         self.kind==MobKind::Turtle&&self.turtle_pregnant
     }
@@ -1984,6 +1986,8 @@ impl Mob {
     #[cfg(test)]
     pub(crate) fn set_dolphin_moist(&mut self,secs:f32){self.dolphin_moist=secs;}
     // ---- Raposa (raposa.rs) ----
+    #[cfg(feature="visual-raposa-astra")]
+    pub(crate) fn fox_pounce_age(&self)->f32{crate::raposa::POUNCE_COOLDOWN_SECS-self.fox_pounce_cooldown}
     pub fn fox_variant(&self)->crate::raposa::Variante{self.fox_variant}
     pub fn fox_held(&self)->Option<crate::item::ItemStack>{
         (self.kind==MobKind::Fox).then_some(self.fox_held).flatten()
