@@ -84,12 +84,14 @@ pub fn validate_process()->Result<Capability,Error>{
     select_graphics(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Cwd)?,&Env::process())
 }
 
+#[path="map_graphics_preview.rs"]
+mod preview;
 mod window{
     use super::*;
     use std::sync::Arc;
     use wgpu as g;
     use winit::{application::ApplicationHandler,event::WindowEvent,event_loop::{ActiveEventLoop,EventLoop},window::{Window,WindowId}};
-    struct Surface{window:Arc<Window>,surface:g::Surface<'static>,device:g::Device,queue:g::Queue,config:g::SurfaceConfiguration}
+    struct Surface{window:Arc<Window>,surface:g::Surface<'static>,device:g::Device,queue:g::Queue,config:g::SurfaceConfiguration,preview:preview::GpuPreview}
     impl Surface{
         fn new(window:Arc<Window>)->Result<Self,String>{
             let instance=g::Instance::new(g::InstanceDescriptor{backends:if cfg!(windows){g::Backends::DX12}else{g::Backends::VULKAN},..Default::default()});
@@ -101,12 +103,13 @@ mod window{
             let format=*caps.formats.first().ok_or("No surface format")?;
             let config=g::SurfaceConfiguration{usage:g::TextureUsages::RENDER_ATTACHMENT,format,width:size.width.max(1),height:size.height.max(1),present_mode:g::PresentMode::Fifo,alpha_mode:*caps.alpha_modes.first().ok_or("No alpha mode")?,view_formats:vec![],desired_maximum_frame_latency:2};
             surface.configure(&device,&config);
-            Ok(Self{window,surface,device,queue,config})
+            let preview=preview::GpuPreview::new(&device,&queue,format)?;
+            Ok(Self{window,surface,device,queue,config,preview})
         }
         fn present(&self)->Result<(),String>{
             let tex=self.surface.get_current_texture().map_err(|e|e.to_string())?;
             let view=tex.texture.create_view(&Default::default());let mut encoder=self.device.create_command_encoder(&Default::default());
-            {let _pass=encoder.begin_render_pass(&g::RenderPassDescriptor{label:Some("QA capability placeholder; no map UI"),color_attachments:&[Some(g::RenderPassColorAttachment{view:&view,resolve_target:None,ops:g::Operations{load:g::LoadOp::Clear(g::Color{r:0.08,g:0.18,b:0.24,a:1.0}),store:g::StoreOp::Store}})],depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None});}
+            self.preview.draw(&mut encoder,&view);
             self.queue.submit(Some(encoder.finish()));tex.present();self.device.poll(g::Maintain::Wait);
             Ok(())
         }
@@ -117,7 +120,7 @@ mod window{
         fn resumed(&mut self,e:&ActiveEventLoop){
             if self.surface.is_some(){return;}
             if let Err(err)=self.cap.recheck(){self.stop(e,format!("Stale graphics capability: {err:?}"));return;}
-            let attrs=Window::default_attributes().with_title("TechCraft QA MAPA - autorizacao grafica; SEM interface jogavel").with_inner_size(winit::dpi::LogicalSize::new(640,400));
+            let attrs=Window::default_attributes().with_title("TechCraft QA MAPA - projecao sintetica somente leitura - SEM interface jogavel").with_inner_size(winit::dpi::LogicalSize::new(preview::W as u32,preview::H as u32));
             let window=match e.create_window(attrs){Ok(w)=>Arc::new(w),Err(err)=>{self.stop(e,err.to_string());return;}};
             match Surface::new(window){Ok(gfx)=>{gfx.window.request_redraw();self.surface=Some(gfx)},Err(err)=>self.stop(e,err)}
         }
@@ -129,7 +132,7 @@ mod window{
                     if let Err(err)=self.cap.recheck(){self.stop(e,format!("Stale graphics capability: {err:?}"));return;}
                     if let Some(gfx)=self.surface.as_ref(){
                         if let Err(err)=gfx.present(){self.stop(e,err);return;}
-                        if !self.presented{self.presented=true;println!("MAP_GRAPHICS_FIRST_FRAME_OK mode=MG seed=815425 present=1 runtime_map_registry=0 app_input=0 map_ui=0 save_write=0 native_sha={} source={}",self.cap.native_sha(),self.cap.source());}
+                        if !self.presented{self.presented=true;println!("MAP_GRAPHICS_HUD_VISIBLE_OK synthetic=1 actual_surface=1 input_commit=0 live_native_saved_map=0");println!("MAP_GRAPHICS_FIRST_FRAME_OK mode=MG seed=815425 present=1 runtime_map_registry=0 app_input=0 map_ui=0 save_write=0 native_sha={} source={}",self.cap.native_sha(),self.cap.source());}
                     }
                 }
                 _=>{}

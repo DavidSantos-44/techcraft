@@ -1,0 +1,155 @@
+name: G81 exclusive MG synthetic read-only map HUD projection
+on:
+  push:
+    branches: ['dot/qa-g81-map-graphics-hud-readonly']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact inherited map source and inert normal registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object jogo/src/cartography_core.rs)" = f232d43d757fc70b4c52c72c321fd203b0a35c98
+          test "$(git hash-object jogo/src/cartography_sampling_core.rs)" = 3635b0384a20695de9fae1a50fe0e25f1bc4d2a0
+          test "$(git hash-object jogo/src/cartography_raster_rgba.rs)" = a4bf3236629a5e1b729ca03f61f18dafc812d985
+          test "$(git hash-object jogo/src/cartography_table_session.rs)" = 7d4e6390f5761578bd3efc200d62cb52be525a4f
+      - name: Actual detached menu, native workbench, projection and cold use
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/map2"
+          if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_QA_MAP2_WITNESSES="$(cygpath -w "$RUNNER_TEMP/map2")"; else export TECHCRAFT_QA_MAP2_WITNESSES="$RUNNER_TEMP/map2"; fi
+          cargo test --locked --no-default-features --features qa-cartography-map2-app --lib cartography_map2_app_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/map2.log"
+          grep -Fq 'CARTOGRAPHY_MAP2_APP_OK title_menu=4 raycast_workbench=1 crafted_blank=2 exact_paper_debit=16 exact_compass_debit=2' "$RUNNER_TEMP/map2.log"
+          grep -Fq 'full_drop_cap_atomic=1 full_drop_live=1 raw_unknown_refused=1 raw_filled_refused=1 old_tag4_refused=1 stale_save_refused=1 occupied_temp_refused=1 corruption_refused=1 cold_reopens=3 mixed_ordinary_drop=1 exact_physical_bits=1 current_outer_refused=1 current_stripped_refused=1 production_registry=0 renderer=0' "$RUNNER_TEMP/map2.log"
+          test -s "$RUNNER_TEMP/map2/positive-native.dvxl"
+          test -s "$RUNNER_TEMP/map2/outer.mcq2"
+          test -s "$RUNNER_TEMP/map2/stripped.dvxl"
+      - name: Actual map-table stand-in menu/ray/cursor and cold claims
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/map2-table"
+          if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_QA_MAP2_WITNESSES="$(cygpath -w "$RUNNER_TEMP/map2-table")"; else export TECHCRAFT_QA_MAP2_WITNESSES="$RUNNER_TEMP/map2-table"; fi
+          cargo test --locked --no-default-features --features qa-cartography-map2-app --lib cartography_map2_table_actual_workspace_and_cold_claims -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/map2-table.log"
+          grep -Fq 'CARTOGRAPHY_MAP2_TABLE_OK title_menu=2 raycast_standin=1 native_ui_click=1 clone_shared=2 unique_locked=1 unique_zoom=1 source_raster_preserved=1 wrong_cursor_refused=1 full_cursor_atomic=1 stale_lease_refused=1 marker_refused=2 repeat_refused=1 full_close_atomic=1 open_save_refused=1 close_return_all=1 q_no_drop=1 transient_pane_save_refused=1 cold_exact=1 current_outer_refused=1 current_stripped_refused=1 normal_registry=0 true_cartography_visual=0 java_close_claim=0' "$RUNNER_TEMP/map2-table.log"
+          test -s "$RUNNER_TEMP/map2-table/positive-native.dvxl"
+          test -s "$RUNNER_TEMP/map2-table/outer.mcq2"
+          test -s "$RUNNER_TEMP/map2-table/stripped.dvxl"
+      - name: Install software Vulkan for detached raster
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Actual cold selected native MapId GPU raster and dirty rows
+        shell: bash
+        working-directory: jogo
+        env:
+          TECHCRAFT_MAP2_GPU_TEST: '1'
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features qa-cartography-map2-app --lib cartography_map2_table_actual_workspace_and_cold_claims -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/map2-gpu.log"
+          grep -Fq 'MAP2_SELECTED_DETACHED_GPU_OK pixels=16384 vertices=4 triangles=2 cold_full=65536 unchanged=0 move=0 one_row=512 span3=1536 locked_isolated=1 zoom_blank=1 invalid_palette_refused=1 wrong_slot_refused=1 stale_scope_refused=1 actual_ui=0 external_assets=0' "$RUNNER_TEMP/map2-gpu.log"
+      - name: Feature-off ordinary import and no-test App build
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --lib cartography_import_map_recipe_not_treasure -- --nocapture | tee "$RUNNER_TEMP/import.log"
+          grep -Fq CARTOGRAPHY_MAP_IMPORT_GUARD_OK "$RUNNER_TEMP/import.log"
+          cargo check --locked --no-default-features --features qa-cartography-map2-app --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          path: old-reader
+          persist-credentials: false
+      - name: Exact previous G81 reader on real native, outer and stripped bytes
+        shell: bash
+        working-directory: old-reader/jogo
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          cat > examples/map2_previous_reader.rs <<'RS'
+          use jogo_voxel::save;
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_QA_MAP2_WITNESSES").unwrap());
+              let positive=std::fs::read(root.join("positive-native.dvxl")).unwrap();
+              let native=save::game_from_bytes(&positive).unwrap();
+              let reopened=save::game_to_bytes(&native.world,native.player.as_ref(),&native.furnaces);
+              assert_eq!(reopened,positive,"ordinary previous bytes changed");
+              for file in ["outer.mcq2","stripped.dvxl"]{let p=root.join(file);let b=std::fs::read(&p).unwrap();assert!(save::game_from_bytes(&b).is_err());assert!(save::load_game(&p).is_err());assert_eq!(std::fs::read(&p).unwrap(),b);}
+              let items=jogo_voxel::item::ItemRegistry::new();assert!(items.ids().all(|id|!matches!(id.0,65000..=65002)));
+              println!("MAP2_PREVIOUS_READER_OK exact_previous=1 ordinary_roundtrip=1 outer_refused=1 stripped_refused=1 previous_file_unchanged=2 registry=0 native_sha={}",jogo_voxel::updater::sha256_hex(&positive));
+          }
+          RS
+          if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_QA_MAP2_WITNESSES="$(cygpath -w "$RUNNER_TEMP/map2")"; else export TECHCRAFT_QA_MAP2_WITNESSES="$RUNNER_TEMP/map2"; fi
+          cargo run --locked --no-default-features --example map2_previous_reader | tee "$RUNNER_TEMP/map2-old.log"
+          grep -Fq 'MAP2_PREVIOUS_READER_OK exact_previous=1 ordinary_roundtrip=1 outer_refused=1 stripped_refused=1 previous_file_unchanged=2 registry=0' "$RUNNER_TEMP/map2-old.log"
+          if [[ "$RUNNER_OS" == Windows ]]; then export TECHCRAFT_QA_MAP2_WITNESSES="$(cygpath -w "$RUNNER_TEMP/map2-table")"; else export TECHCRAFT_QA_MAP2_WITNESSES="$RUNNER_TEMP/map2-table"; fi
+          cargo run --locked --no-default-features --example map2_previous_reader | tee "$RUNNER_TEMP/map2-table-old.log"
+          grep -Fq 'MAP2_PREVIOUS_READER_OK exact_previous=1 ordinary_roundtrip=1 outer_refused=1 stripped_refused=1 previous_file_unchanged=2 registry=0' "$RUNNER_TEMP/map2-table-old.log"
+
+      - name: Build ordinary and exclusive graphics startup executables
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/map-graphics"
+          export CARGO_PROFILE_DEV_OPT_LEVEL=1
+          cargo build --locked --no-default-features --features render --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          fixture=target/debug/examples/qa_map_graphics_fixture
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fixture="$fixture.exe"; fi
+          cp "$exe" "$RUNNER_TEMP/map-graphics/ordinary"
+          cargo build --locked --no-default-features --features qa-cartography-graphics-capability --bin jogo-voxel-david --example qa_map_graphics_fixture
+          cp "$exe" "$RUNNER_TEMP/map-graphics/graphics"
+          "$fixture" > "$RUNNER_TEMP/map-graphics/fixture.dvxl"
+          test -s "$RUNNER_TEMP/map-graphics/fixture.dvxl"
+          # Ordinary/composite/test carrier features must never combine with capability.
+          if cargo check --locked --no-default-features --features qa-cartography-graphics-capability,qa-cartography-map2-app --bin jogo-voxel-david > "$RUNNER_TEMP/map-graphics/mixed.log" 2>&1; then
+            echo "ERROR: mixed graphics feature compiled"; exit 1
+          fi
+          grep -Fq 'Map graphics capability is an exclusive no-default profile' "$RUNNER_TEMP/map-graphics/mixed.log"
+      - name: Real no-args ordinary and signed graphics-only startup windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/map-graphics"
+          old="$RUNNER_TEMP/map2/positive-native.dvxl"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y xvfb xauth libxkbcommon-x11-dev mesa-vulkan-drivers
+            xvfb-run -a python qa-trabalho/integracao/map_graphics_capability_process.py "$stage/ordinary" "$stage/graphics" "$stage/fixture.dvxl" "$old" "$GITHUB_SHA" | tee "$RUNNER_TEMP/map-graphics.log"
+          else
+            python qa-trabalho/integracao/map_graphics_capability_process.py "$(cygpath -w "$stage/ordinary")" "$(cygpath -w "$stage/graphics")" "$(cygpath -w "$stage/fixture.dvxl")" "$(cygpath -w "$old")" "$GITHUB_SHA" | tee "$RUNNER_TEMP/map-graphics.log"
+          fi
+          grep -Fq 'MAP_GRAPHICS_PROCESS_OK rejected=16 ordinary_noargs=1 actual_present=1 exact_fixture=1 previous_scope_refused=1 no_writes=1 map_ui=0' "$RUNNER_TEMP/map-graphics.log"
+          grep -Fq 'MAP_GRAPHICS_HUD_PROJECTION_OK typed_slots=12 hit_edges=48 source_pixels=49152 clone_pixels=16384 lock_pixels=16384 zoom_blank=16384 invalid_blank=16384 unknown_refused=1 store_rows=2 no_preview_alloc=1 no_mutation=1 actual_input=0' "$RUNNER_TEMP/map-graphics.log"
+          grep -Fq 'MAP_GRAPHICS_HUD_READBACK_OK pixels=614400 bytes=2457600 shared_canvas=1 synthetic=1 state_write=0 map_alloc_on_draw=0 input_commit=0 full_client_ui=0' "$RUNNER_TEMP/map-graphics.log"
+          grep -Fq 'MAP_GRAPHICS_HUD_VISIBLE_OK synthetic=1 actual_surface=1 input_commit=0 live_native_saved_map=0' "$RUNNER_TEMP/map-graphics.log"

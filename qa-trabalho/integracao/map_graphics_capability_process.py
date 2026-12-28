@@ -80,6 +80,9 @@ def run():
             finally:stop(proc)
         result=out.read_text(errors="replace")
         print(result)
+        assert "MAP_GRAPHICS_HUD_PROJECTION_OK typed_slots=12 hit_edges=48 source_pixels=49152 clone_pixels=16384 lock_pixels=16384 zoom_blank=16384 invalid_blank=16384 unknown_refused=1 store_rows=2 no_preview_alloc=1 no_mutation=1 actual_input=0" in result
+        assert "MAP_GRAPHICS_HUD_READBACK_OK pixels=614400 bytes=2457600 shared_canvas=1 synthetic=1 state_write=0 map_alloc_on_draw=0 input_commit=0 full_client_ui=0" in result
+        assert "MAP_GRAPHICS_HUD_VISIBLE_OK synthetic=1 actual_surface=1 input_commit=0 live_native_saved_map=0" in result
         assert "runtime_map_registry=0 app_input=0 map_ui=0 save_write=0" in result
         assert f"native_sha={sha(original)} source={source}" in result
         assert files(p)==before

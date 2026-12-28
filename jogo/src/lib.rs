@@ -504,13 +504,13 @@ pub(crate) mod spawn_egg_farm;
 
 
 // Detached map/cartography proof: no normal App, registry or save hook.
-#[cfg(all(test,feature="qa-cartography-table-session"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability"))]
 mod cartography_core;
 #[cfg(all(test,feature="qa-cartography-table-session"))]
 mod cartography_sampling_core;
-#[cfg(all(test,feature="qa-cartography-table-session"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability"))]
 mod cartography_raster_rgba;
-#[cfg(all(test,feature="qa-cartography-table-session"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability"))]
 mod cartography_table_session;
 
 #[cfg(all(test,feature="qa-cartography-map2-app"))]
