@@ -9267,6 +9267,15 @@ impl App {
             return;
         };
         let shift = ui_shift_pressed(self.mod_keys());
+        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+        {
+            let source=match hit{
+                TerminalHit::Inventory(i) if shift=>self.survival.inventory.slots[i],
+                TerminalHit::List|TerminalHit::Row(_)=>self.cursor_stack,
+                _=>None,
+            };
+            if source.is_some_and(|s|crate::digital::b3a_refuse(&self.world,s.item,crate::digital::B3aRoute::Terminal)){return}
+        }
         match hit {
             TerminalHit::Inventory(i) => {
                 if shift {
@@ -9396,9 +9405,14 @@ impl App {
                 self.cpu_grid[cell] = holder.slots[0];
             }
             CpuHit::Encode => {
+                #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+                if self.cpu_grid.iter().flatten().any(|s|crate::digital::b3a_refuse(&self.world,s.item,crate::digital::B3aRoute::Encode)){return}
                 let cells: Vec<Option<ItemStack>> = self.cpu_grid.to_vec();
                 match Pattern::from_grid(&cells, &self.recipes, &self.items) {
                     Some(pattern) => {
+                        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+                        if std::iter::once(pattern.output).chain(pattern.inputs.iter().map(|(id,_)|*id))
+                            .any(|id|crate::digital::b3a_refuse(&self.world,id,crate::digital::B3aRoute::Encode)){return}
                         let name = self
                             .items
                             .get(pattern.output)

@@ -265,3 +265,6 @@ fn normal_egg_acquisition_b3_actual_ui_process(){
     assert_eq!(std::fs::read(&path).unwrap(),final_raw);
     println!("NORMAL_EGG_B3_UI_OK actual_title_create_playing=1 normal_process_clock_occupation=1 default_hidden_before_after=2 foreign_same_path_hidden=1 creative_right1_shift64=1 physical_offhand_doublechest_barrel=1 actual_drop_pickup=1 save_cursor_chest_drop_refused_unchanged=3 actual_ray_full_top=1 slab_refused=1 stale_file_refused=1 held_repeat=1 no_body_debit_rng=1 actual_discard=65 clean_save_title_cold=1");
 }
+
+#[cfg(feature="qa-normal-egg-digital-ingress")]
+#[path="normal_egg_digital_ingress.rs"] mod digital_ingress;

@@ -114,6 +114,72 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 }
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
+
+// Private B3A test-only aggregate boundary, no production/default state.
+// TechState::tick moves DigitalState out temporarily; the actual World
+// address, seed and dimension are the stable tested owner, not &self.
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum B3aRoute{Terminal,Deposit,Import,Buffer,Encode,Request,Job}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub(crate) struct B3aStats{
+    pub terminal:u32,pub deposit:u32,pub import:u32,pub buffer:u32,pub encode:u32,pub request:u32,pub job:u32,pub rollback:u32,
+}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+#[derive(Clone,Copy)]
+struct B3aOwner{address:usize,seed:u64,dimension:crate::dimension::Dimension,stats:B3aStats}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+thread_local!{static B3A_GUARD:std::cell::RefCell<Option<B3aOwner>>=const{std::cell::RefCell::new(None)};}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+pub(crate) struct B3aGuard(std::marker::PhantomData<std::rc::Rc<()>>);
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+impl Drop for B3aGuard{fn drop(&mut self){B3A_GUARD.with(|v|*v.borrow_mut()=None);}}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+impl B3aGuard{
+    pub(crate) fn stats(&self)->B3aStats{B3A_GUARD.with(|v|v.borrow().as_ref().expect("private guard").stats)}
+}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+pub(crate) fn b3a_begin(world:&World)->Option<B3aGuard>{
+    // Callers must first establish the actual B3 acquisition ticket.
+    // This internal guard is not built into game executables.
+    if crate::launch_root::ordinary_end_root().is_none()||world.dimension!=crate::dimension::Dimension::Overworld{return None}
+    B3A_GUARD.with(|v|{
+        let mut v=v.borrow_mut();if v.is_some(){return None}
+        *v=Some(B3aOwner{address:world as *const World as usize,seed:world.seed,dimension:world.dimension,stats:B3aStats::default()});
+        Some(B3aGuard(std::marker::PhantomData))
+    })
+}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+pub(crate) fn b3a_refuse(world:&World,item:ItemId,route:B3aRoute)->bool{
+    if item!=crate::spawn_egg::COW{return false}
+    B3A_GUARD.with(|v|{
+        let mut v=v.borrow_mut();let Some(s)=v.as_mut()else{return false};
+        if s.address!=world as *const World as usize||s.seed!=world.seed||s.dimension!=world.dimension{return false}
+        let n=match route{B3aRoute::Terminal=>&mut s.stats.terminal,B3aRoute::Deposit=>&mut s.stats.deposit,
+            B3aRoute::Import=>&mut s.stats.import,B3aRoute::Buffer=>&mut s.stats.buffer,
+            B3aRoute::Encode=>&mut s.stats.encode,B3aRoute::Request=>&mut s.stats.request,B3aRoute::Job=>&mut s.stats.job};
+        *n=n.saturating_add(1);true
+    })
+}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+fn b3a_observe_rollback(world:&World,item:ItemId,back:u32,leftover:u32){
+    if item==crate::spawn_egg::COW&&back>0&&leftover==0{
+        B3A_GUARD.with(|v|if let Some(s)=v.borrow_mut().as_mut(){
+            if s.address==world as *const World as usize&&s.seed==world.seed&&s.dimension==world.dimension{
+                s.stats.rollback=s.stats.rollback.saturating_add(1);
+            }
+        });
+    }
+}
+#[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+fn b3a_job_has_cow(j:&CraftJob)->bool{
+    let cow=crate::spawn_egg::COW;
+    j.output==cow||j.inputs.iter().chain(&j.missing).chain(&j.reserved).any(|(i,_)|*i==cow)
+        ||j.output_buffer.is_some_and(|(i,_)|i==cow)
+        ||j.steps.iter().any(|s|s.output==cow||s.inputs.iter().chain(&s.reserved).any(|(i,_)|*i==cow)||s.output_buffer.is_some_and(|(i,_)|i==cow))
+}
+
 pub fn is_storable(stack: &ItemStack) -> bool {
     #[cfg(feature="qa-item-components-live")]
     if !stack.components.is_empty(){return false;}
@@ -697,6 +763,7 @@ pub enum CraftRequestError {
     Cycle,
     TooDeep,
     TooComplex,
+    #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))] OwnedEggAggregate,
 }
 
 impl CraftRequestError {
@@ -710,6 +777,8 @@ impl CraftRequestError {
             CraftRequestError::Cycle => "padroes em ciclo: ingrediente depende dele mesmo",
             CraftRequestError::TooDeep => "cadeia de padroes profunda demais",
             CraftRequestError::TooComplex => "pedido complexo demais para uma CPU",
+            #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+            CraftRequestError::OwnedEggAggregate => "ovo temporário não entra em contagem digital",
         }
     }
 }
@@ -1063,6 +1132,8 @@ impl DigitalState {
         terminal: IVec3,
         stack: ItemStack,
     ) -> Option<ItemStack> {
+        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+        if b3a_refuse(world,stack.item,B3aRoute::Deposit){return Some(stack)}
         if !is_storable(&stack) || !self.is_powered(world, machines, terminal) {
             return Some(stack);
         }
@@ -1168,6 +1239,8 @@ impl DigitalState {
         if !self.is_powered(world, machines, device) {
             return Err(CraftRequestError::Unpowered);
         }
+        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+        if b3a_refuse(world,output,B3aRoute::Request){return Err(CraftRequestError::OwnedEggAggregate)}
         let cpu_positions: Vec<IVec3> = network
             .active
             .iter()
@@ -1207,6 +1280,14 @@ impl DigitalState {
             CraftPlanError::TooDeep => CraftRequestError::TooDeep,
             CraftPlanError::TooComplex => CraftRequestError::TooComplex,
         })?;
+        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+        {
+            let cow=crate::spawn_egg::COW;
+            if (final_pattern.inputs.iter().any(|(i,_)|*i==cow)
+                ||plan.missing.iter().any(|(i,_)|*i==cow)
+                ||plan.steps.iter().any(|s|s.output==cow||s.inputs.iter().any(|(i,_)|*i==cow)))
+                &&b3a_refuse(world,cow,B3aRoute::Request){return Err(CraftRequestError::OwnedEggAggregate)}
+        }
         let missing = plan.missing.clone();
         let mut job = CraftJob {
             output: final_pattern.output,
@@ -1328,6 +1409,9 @@ impl DigitalState {
                 &mut interface_budget,
                 &mut report,
             );
+            #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+            self.tick_cpus(network, &mut report,world);
+            #[cfg(not(all(test,feature="qa-normal-egg-digital-ingress")))]
             self.tick_cpus(network, &mut report);
         }
         report
@@ -1357,6 +1441,12 @@ impl DigitalState {
             let Some(mut interface) = self.interfaces.remove(&pos) else {
                 continue;
             };
+            #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+            if interface.buffer.is_some_and(|s|b3a_refuse(world,s.item,B3aRoute::Buffer)){
+                // Opaque old physical buffer: keep it in its original
+                // owner, do not turn into counts or retry new ingress.
+                self.interfaces.insert(pos,interface);continue;
+            }
             if interface.cooldown > 0 {
                 interface.cooldown -= 1;
                 self.interfaces.insert(pos, interface);
@@ -1398,6 +1488,8 @@ impl DigitalState {
                             else {
                                 continue;
                             };
+                            #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+                            if b3a_refuse(world,item,B3aRoute::Import){continue}
                             let room = self.room_in(network, item);
                             let amount = budget.min(room).min(available as u32).min(255) as u8;
                             if amount == 0 {
@@ -1462,6 +1554,8 @@ impl DigitalState {
                                 if (inserted as u32) < taken {
                                     let back = taken - inserted as u32;
                                     let leftover = self.insert_into(network, item, back);
+                                    #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+                                    b3a_observe_rollback(world,item,back,leftover);
                                     if leftover > 0 {
                                         interface.buffer = Some(ItemStack::new(
                                             registry,
@@ -1493,7 +1587,8 @@ impl DigitalState {
         }
     }
 
-    fn tick_cpus(&mut self, network: &Network, report: &mut DigitalReport) {
+    fn tick_cpus(&mut self, network: &Network, report: &mut DigitalReport,
+        #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))] world:&World) {
         let positions: Vec<IVec3> = network
             .active
             .iter()
@@ -1504,6 +1599,12 @@ impl DigitalState {
             let Some(mut cpu) = self.cpus.remove(&pos) else {
                 continue;
             };
+            #[cfg(all(test,feature="qa-normal-egg-digital-ingress"))]
+            if cpu.job.as_ref().is_some_and(b3a_job_has_cow)&&b3a_refuse(world,crate::spawn_egg::COW,B3aRoute::Job){
+                // Old reservations/buffer remain byte-for-byte; existing
+                // explicit cancel/remove/withdraw recovery is untouched.
+                self.cpus.insert(pos,cpu);continue;
+            }
             if let Some(job) = cpu.job.as_mut() {
                 // Trabalho de save antigo sem etapas vira etapa única.
                 if job.steps.is_empty() && (job.batches_left > 0 || job.output_buffer.is_some()) {
