@@ -244,6 +244,7 @@ mod ocaso;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
+#[cfg(feature="visual-panda-astra")]mod bambu;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -930,6 +931,7 @@ struct Gfx {
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
+    #[cfg(feature="visual-panda-astra")]bambu:bambu::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1857,6 +1859,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-panda-astra")]let bambu=bambu::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1954,6 +1957,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
             #[cfg(feature="visual-coelho-astra")]lebre,
+            #[cfg(feature="visual-panda-astra")]bambu,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2277,6 +2281,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
+        #[cfg(feature="visual-panda-astra")]panda_frame:&bambu::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2361,6 +2366,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
+        #[cfg(feature="visual-panda-astra")]{stats.entity_vertices+=self.bambu.upload(&self.queue,panda_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2572,6 +2578,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-panda-astra")]self.bambu.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -3108,6 +3115,7 @@ struct App {
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
+    #[cfg(feature="visual-panda-astra")]bambu:std::cell::RefCell<bambu::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3535,6 +3543,7 @@ impl App {
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
+            #[cfg(feature="visual-panda-astra")]bambu:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -14625,6 +14634,10 @@ impl App {
         // self.streamer): publish_* pede &mut self.
         self.publish_fox_fish();
         self.publish_bear_fish();
+        #[cfg(feature="visual-panda-astra")]
+        for m in self.mobs.iter_mut().filter(|m|m.kind==MobKind::Panda){
+            m.panda_thunder=self.weather.kind==WeatherKind::Thunder && self.world.dimension==Dimension::Overworld;
+        }
         #[cfg(feature="qa-golem-created-live")]
         let golem_live_tick=self.begin_golem_live_tick();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
@@ -14680,6 +14693,27 @@ impl App {
             self.trade_session.heroi = self.world.cerco.heroi > 0.0;
         }
         // Plantacao pisoteada pelo devastador quebra sem drop.
+        #[cfg(feature="visual-panda-astra")]
+        {
+            for &at in &outcome.panda_growls {
+                self.audio.play_at(Sound::MobAmbient(MobVoice::Panda),self.player.eye(),self.right_vec(),at);
+            }
+            for &(at,sneeze) in &outcome.panda_fx {
+                self.particles.spawn_burst(at,if sneeze{crate::texture::TILE_SNOW}else{crate::texture::TILE_BAMBU_CAULE},6,0.55,0.8,0.4);
+            }
+            if self.current_world.as_ref().is_some_and(|w|w.slug=="astra-pandas") && self.world.seed==bambu::SEED {
+                bambu::showcase(&mut self.mobs);
+                let t=self.start.elapsed().as_secs_f32();
+                if (t*2.).floor()>((t-dt)*2.).floor(){
+                    for m in &self.mobs{
+                        if matches!(bambu::slot(m),Some(8|12)){
+                            let scale=if m.is_juvenile(){0.5}else{1.};
+                            self.particles.spawn_burst(m.pos+Vec3::new(0.,0.82,0.6)*scale,crate::texture::TILE_BAMBU_CAULE,5,0.4,0.7,0.35);
+                        }
+                    }
+                }
+            }
+        }
         for cell in outcome.trampled.iter().copied() {
             if crate::block::is_crop(self.world.get_block(cell)) {
                 self.world.set_block(cell, crate::block::AIR);
@@ -16526,6 +16560,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        #[cfg(feature="visual-panda-astra")]{*self.bambu.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
     }
@@ -16546,6 +16581,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+        #[cfg(feature="visual-panda-astra")]self.bambu.get_mut().clear();
     }
 
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
@@ -16771,6 +16807,7 @@ impl App {
         self.append_phantom_qa_vertices(&mut out,time);
         #[cfg(feature = "qa-cat-arena")]
         self.append_cat_qa_vertices(&mut out);
+        #[cfg(feature="visual-panda-astra")]self.bambu.borrow_mut().clear();
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -16990,6 +17027,13 @@ impl App {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}
                 let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));
                 if self.lebre.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}
+            }
+            #[cfg(feature="visual-panda-astra")]
+            if self.gfx.is_some() && mob.kind==MobKind::Panda{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.7,0.),2.4)){continue;}
+                let display=self.world.seed==bambu::SEED && self.current_world.as_ref().is_some_and(|w|w.slug=="astra-pandas");
+                self.bambu.borrow_mut().panda(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.7,0.)),display);
+                continue;
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -19917,6 +19961,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
+                            #[cfg(feature="visual-panda-astra")]&self.bambu.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),

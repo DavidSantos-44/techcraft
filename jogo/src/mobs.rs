@@ -1013,6 +1013,8 @@ pub struct Mob {
     panda_sit_left:f32,
     panda_roll_left:f32,
     panda_sneeze_left:f32,
+    #[cfg(feature="visual-panda-astra")]
+    pub(crate) panda_thunder:bool,
     panda_anger_mob:Option<u64>,
     /// Fauna infernal: ira de alarme, escambo, conversão e
     /// brilho espectral (transitório, fauna_infernal.rs).
@@ -1136,6 +1138,8 @@ impl Mob {
             panda_held:None,panda_eat_left:0.,panda_sit_left:0.,
             panda_roll_left:0.,panda_sneeze_left:crate::panda::SNEEZE_MIN_SECS
                 +((seed>>23)%70)as f32,
+            #[cfg(feature="visual-panda-astra")]
+            panda_thunder:false,
             panda_anger_mob:None,
             infernal:crate::fauna_infernal::Estado::default(),
             cerco:crate::cerco::Flags::default(),
@@ -1469,6 +1473,8 @@ impl Mob {
         (self.bear_stand_left/crate::urso::STAND_SECS).clamp(0.,1.)
     }
     // ---- Panda (panda.rs) ----
+    #[cfg(feature="visual-panda-astra")]
+    pub(crate) fn panda_timers(&self)->(f32,f32){(self.panda_eat_left,self.panda_sneeze_left)}
     pub fn panda_genes(&self)->(crate::panda::Personalidade,crate::panda::Personalidade){
         self.panda_genes
     }
@@ -3117,6 +3123,8 @@ impl Mob {
                     drop.pickup_delay=0.5;
                     ground_items.push(drop);
                 }
+                #[cfg(feature="visual-panda-astra")]
+                out.panda_fx.push((self.pos+Vec3::new(-self.yaw.sin()*0.44,0.44,-self.yaw.cos()*0.44),true));
                 // O espirro assusta o próprio filhote (pula).
                 self.vel.y=self.vel.y.max(3.5);
             }
@@ -3124,6 +3132,12 @@ impl Mob {
         // Comendo sentado: para, mastiga e se cura um pouco.
         if self.panda_held.is_some(){
             self.panda_eat_left-=dt;
+            #[cfg(feature="visual-panda-astra")]
+            if ((self.panda_eat_left+dt).max(0.)*2.).ceil()> (self.panda_eat_left.max(0.)*2.).ceil()
+                &&self.panda_held.is_some_and(|s|s.item==p::ITEM_BAMBU){
+                let scale=if self.is_juvenile(){0.5}else{1.};
+                out.panda_fx.push((self.pos+Vec3::new(-self.yaw.sin()*0.6,0.82,-self.yaw.cos()*0.6)*scale,false));
+            }
             self.state=MobState::Idle;
             self.vel.x=0.;self.vel.z=0.;
             self.vel.y=(self.vel.y-32.*dt).max(-12.);
@@ -3157,6 +3171,8 @@ impl Mob {
                 wish=dir;speed=p::CHASE_SPEED;
                 if dist<=def.attack_range&&self.attack_cooldown<=0.{
                     self.attack_cooldown=def.attack_cooldown_secs;
+                    #[cfg(feature="visual-panda-astra")]
+                    out.panda_growls.push(self.pos);
                     match mob_id{
                         Some(id)=>out.mob_hits.push((id,def.damage,dir,Some(self.id))),
                         None=>out.add_player_strike(PlayerStrike{
@@ -3256,6 +3272,13 @@ impl Mob {
                     wish=self.wander_dir;
                 }
             }
+        }
+        #[cfg(feature="visual-panda-astra")]
+        if self.panda_thunder && pers==Pers::Preocupado {
+            self.panda_sit_left=0.;
+            self.state=MobState::Flee;
+            wish=toward(player_pos,self.pos).0;
+            speed=p::FLEE_SPEED;
         }
         if wish.length()>1e-4{
             self.yaw=(-wish.x).atan2(-wish.z);
@@ -4198,6 +4221,10 @@ pub struct PlayerStrike {
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
 #[derive(Clone, Debug, Default)]
 pub struct MobOutcome {
+    #[cfg(feature="visual-panda-astra")]
+    pub panda_fx:Vec<(Vec3,bool)>,
+    #[cfg(feature="visual-panda-astra")]
+    pub panda_growls:Vec<Vec3>,
     /// Dano total ao jogador neste passo.
     pub player_damage: f32,
     pub player_strikes: Vec<PlayerStrike>,
@@ -6254,6 +6281,13 @@ fn update_mobs_full_impl(
     });
     #[cfg(feature="qa-barter-escrow")]
     ground_items.extend(barter_refunds);
+    #[cfg(feature="visual-panda-astra")]
+    for &(pos,sneeze) in &outcome.panda_fx {
+        if !sneeze {continue;}
+        for adult in mobs.iter_mut().filter(|m|m.kind==MobKind::Panda&&!m.is_juvenile()&&(m.pos-pos).length()<5.){
+            adult.vel.y=adult.vel.y.max(4.5);
+        }
+    }
     outcome
 }
 
