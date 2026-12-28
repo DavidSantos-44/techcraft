@@ -402,6 +402,11 @@ internal sealed class Ins {
 internal sealed class Call {
     internal int PC;internal Member M;internal V Receiver;internal V[] Args;
     internal bool Is(string owner,string name){return M!=null&&M.Owner==owner&&M.Name==name;}
+    internal string ResultOrigin(){
+        if(M==null)return null;string result="call:"+M.Owner+"."+M.Name+"@"+(Receiver==null?"static":Receiver.Origin);
+        if(Args.Length>0)result+="("+String.Join(",",Args.Select(v=>v.Origin).ToArray())+")";
+        return result.Length<=512&&!result.Contains("?")?result:null;
+    }
     internal void Merge(Call b){
         if(M==null||b.M==null||M.Key!=b.M.Key)M=null;
         if(Receiver!=null&&b.Receiver!=null)Receiver=V.Join(Receiver,b.Receiver);
@@ -669,7 +674,6 @@ internal sealed class Evidence {
             ||Double.IsNaN(n)||Double.IsInfinity(n)||Math.Abs(n)>1000000)return null;
         return n.ToString("R",CultureInfo.InvariantCulture);
     }
-    private static bool Has(V v,string token){return v!=null&&v.Origin!="?"&&!v.Origin.Contains("?")&&v.Origin.Contains(token);}
     private static void Add(Report r,string k,string v){if(v!=null)r.Known(k,v);}
     private static bool SameReceiver(Call a,Call b){return a!=null&&b!=null&&a.Receiver!=null&&b.Receiver!=null&&a.Receiver.Origin!="?"&&!a.Receiver.Origin.Contains("?")&&a.Receiver.Same(b.Receiver);}
     private bool SameInstance(Call a,Call b){
@@ -718,15 +722,16 @@ internal sealed class Evidence {
             if(SameInstance(triangle,hand)&&mob.Before(triangle,hand)&&mob.Before(hand,set))r.Known("mob_same_rng_order","triangle>hand>setter_if_reached_same_receiver");
             if(triangle!=null&&triangle.M.Desc=="(DD)D"&&triangle.Args.Length==2&&Numeric(triangle.Args[0],0)&&Numeric(triangle.Args[1],0.11485000000000001))
                 r.Known("triangle_spread","0.11485");
-            if(hand!=null&&mob.Compares.GroupBy(c=>c.Item4).Any(g=>g.All(c=>(c.Item1==149||c.Item1==150)&&
-                ((Has(c.Item2,"call:"+Random+".nextFloat@")&&Numeric(c.Item3,(double)0.05f))||(Has(c.Item3,"call:"+Random+".nextFloat@")&&Numeric(c.Item2,(double)0.05f))))))
+            if(hand!=null&&hand.M.Desc=="()F"&&hand.ResultOrigin()!=null&&mob.Compares.GroupBy(c=>c.Item4).Any(g=>g.All(c=>(c.Item1==149||c.Item1==150)&&
+                ((c.Item2.Origin==hand.ResultOrigin()&&Numeric(c.Item3,(double)0.05f))||(c.Item3.Origin==hand.ResultOrigin()&&Numeric(c.Item2,(double)0.05f))))))
                 r.Known("handed_threshold_compare","0.05f");
             if(HandedBranch(mob,hand,set))r.Known("handed_less_than","draw_lt_0.05_sets_true");
             Call mod=mob.One(Instance,"addPermanentModifier");var ctors=mob.Find(Modifier,"<init>");
-            if(mod!=null&&mod.Args.Length==1&&ctors.Count==1&&ctors[0].Receiver!=null&&mod.Args[0].Same(ctors[0].Receiver)
-                &&ctors[0].Args.Length==3&&IsStaticField(ctors[0].Args[0],Mob,"RANDOM_SPAWN_BONUS_ID")
-                &&Has(ctors[0].Args[1],"call:"+Random+".triangle@")&&IsStaticField(ctors[0].Args[2],Modifier+"$Operation","ADD_MULTIPLIED_BASE")
-                &&Has(mod.Receiver,"."+ "getAttribute@")&&Has(mod.Receiver,"field:"+Attributes+".FOLLOW_RANGE@static"))
+            var attributes=mob.Calls.Values.Where(x=>x.M!=null&&(x.M.Owner==Mob||x.M.Owner==Living)&&x.M.Name=="getAttribute"&&x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==1&&IsStaticField(x.Args[0],Attributes,"FOLLOW_RANGE")).ToList();
+            if(mod!=null&&mod.Args.Length==1&&mod.Receiver!=null&&ctors.Count==1&&ctors[0].Receiver!=null&&mod.Args[0].Same(ctors[0].Receiver)
+                &&triangle!=null&&triangle.M.Desc=="(DD)D"&&triangle.ResultOrigin()!=null&&ctors[0].Args.Length==3&&IsStaticField(ctors[0].Args[0],Mob,"RANDOM_SPAWN_BONUS_ID")
+                &&ctors[0].Args[1].Origin==triangle.ResultOrigin()&&IsStaticField(ctors[0].Args[2],Modifier+"$Operation","ADD_MULTIPLIED_BASE")
+                &&attributes.Count==1&&attributes[0].ResultOrigin()!=null&&mod.Receiver.Origin==attributes[0].ResultOrigin()&&mob.Before(triangle,ctors[0])&&mob.Before(ctors[0],mod))
                 r.Known("follow_range_modifier","permanent_random_spawn_bonus_add_multiplied_base");
         }
         Flow tri=Get(Random,"triangle",D("double","double","double"));
@@ -746,9 +751,9 @@ internal sealed class Evidence {
     internal static bool HandedBranch(Flow f,Call draw,Call set){
         if(f==null||!f.Complete||draw==null||draw.M.Desc!="()F"||set==null||set.M.Desc!="(Z)V"||set.Args.Length!=1)return false;
         foreach(var group in f.Compares.GroupBy(c=>c.Item4)){
-            if(!group.All(c=>c.Item1==150&&Has(c.Item2,"call:"+Random+".nextFloat@")&&Numeric(c.Item3,(double)0.05f)))continue;
-            var c=group.First();
-            Ins cmp=f.Instructions[c.Item4],branch=f.Instructions[cmp.Next];
+            if(draw.ResultOrigin()==null||!group.All(item=>item.Item1==150&&item.Item2.Origin==draw.ResultOrigin()&&Numeric(item.Item3,(double)0.05f)))continue;
+            var comparison=group.First();
+            Ins cmp=f.Instructions[comparison.Item4],branch=f.Instructions[cmp.Next];
             if(branch.Op!=156||branch.Branch==null||branch.Branch.Length!=1)continue;
             Ins yes=f.Instructions[branch.Next],no=f.Instructions[branch.Branch[0]];
             if(yes.Op!=4||no.Op!=3)continue;Ins go=f.Instructions[yes.Next];
@@ -773,7 +778,7 @@ internal sealed class Evidence {
         Flow f=Get(Random,"create",D("net.minecraft.util.RandomSource"));if(f==null||!f.Complete||f.Returns.Count==0)return null;
         if(f.Returns.All(x=>x.Origin.StartsWith("new:net/minecraft/world/level/levelgen/LegacyRandomSource#",StringComparison.Ordinal))){
             var c=f.Find("net/minecraft/world/level/levelgen/LegacyRandomSource","<init>");
-            if(c.Count==1&&c[0].Args.Length==1&&Has(c[0].Args[0],"call:net/minecraft/world/level/levelgen/RandomSupport.generateUniqueSeed@static"))return "legacy_random_unique_seed_provider";
+            if(c.Count==1&&c[0].Args.Length==1&&c[0].Args[0].Origin=="call:net/minecraft/world/level/levelgen/RandomSupport.generateUniqueSeed@static")return "legacy_random_unique_seed_provider";
         }return null;
     }
     private string FollowRange(string owner,string method,HashSet<string> seen){
@@ -795,12 +800,40 @@ internal sealed class Evidence {
         return FollowRange(parents[0].M.Owner,parents[0].M.Name,seen);
     }
     private string Registry(){
-        Flow f=Literal(DefaultAttrs,"<clinit>","()V");if(f==null||!f.Complete)return null;
+        Flow f=Literal(DefaultAttrs,"<clinit>","()V");if(f==null||!f.Complete||!f.ResolvedAll)return null;
         var puts=f.Calls.Values.Where(x=>x.M!=null&&x.M.Name=="put"&&
             (x.M.Owner=="java/util/Map"||x.M.Owner=="com/google/common/collect/ImmutableMap$Builder")&&x.Args.Length==2).ToList();
         if(puts.Any(x=>x.Args[0].Origin=="?"||x.Args[0].Origin.Contains("?")||!x.Args[0].Origin.StartsWith("field:"+EntityType+".",StringComparison.Ordinal)))return null;
         var rows=puts.Where(x=>IsStaticField(x.Args[0],EntityType,"COW")).ToList();
-        return rows.Count==1&&Has(rows[0].Args[1],"call:"+Cow+".createAttributes@static")&&f.AllNormalExitsAfter(rows[0].PC)?"cow_registered_own_attribute_builder":null;
+        var cow=f.Find(Cow,"createAttributes");
+        if(rows.Count!=1||cow.Count!=1||rows[0].Receiver==null||cow[0].ResultOrigin()==null||!f.AllNormalExitsAfter(rows[0].PC))return null;
+        var built=f.Find(Builder,"build").Where(x=>x.Receiver!=null&&x.Receiver.Origin==cow[0].ResultOrigin()).ToList();
+        if(built.Count!=1||built[0].ResultOrigin()==null||rows[0].Args[1].Origin!=built[0].ResultOrigin()||!f.Before(cow[0],built[0])||!f.Before(built[0],rows[0]))return null;
+        string fieldPrefix="field:"+DefaultAttrs+".",field=null,recv=rows[0].Receiver.Origin;
+        if(recv.StartsWith(fieldPrefix,StringComparison.Ordinal)&&recv.EndsWith("@static",StringComparison.Ordinal))
+            field=recv.Substring(fieldPrefix.Length,recv.Length-fieldPrefix.Length-7);
+        else{
+            var tableBuild=f.Find("com/google/common/collect/ImmutableMap$Builder","build").Where(x=>x.Receiver!=null&&x.Receiver.Origin==recv).ToList();
+            if(tableBuild.Count!=1||tableBuild[0].ResultOrigin()==null||!f.Before(rows[0],tableBuild[0]))return null;
+            var stores=f.Writes.Where(x=>x.Item1!=null&&x.Item1.Owner==DefaultAttrs&&x.Item2.Origin=="static"&&x.Item3.Origin==tableBuild[0].ResultOrigin()).ToList();
+            if(stores.Count!=1||!f.AllNormalExitsAfter(stores[0].Item4))return null;
+            field=stores[0].Item1.Name;
+        }
+        if(field==null||!cat.FinalField(DefaultAttrs,field))return null;
+        // Prove lookup reads this same actual stored registry field;
+        // direct put on a temporary map is not a registration proof.
+        Flow lookup=Get(DefaultAttrs,"getSupplier",D("net.minecraft.world.entity.ai.attributes.AttributeSupplier","net.minecraft.world.entity.EntityType"));
+        if(lookup==null||!lookup.Complete||!lookup.ResolvedAll||lookup.Returns.Count==0)return null;
+        var gets=lookup.Calls.Values.Where(x=>x.M!=null&&x.M.Name=="get"&&x.Receiver!=null&&x.Receiver.Origin==fieldPrefix+field+"@static"
+            &&x.Args.Length==1&&x.Args[0].Origin=="arg0").ToList();
+        if(gets.Count!=1||gets[0].ResultOrigin()==null||!lookup.AllNormalExitsAfter(gets[0].PC)||!lookup.Returns.All(x=>x.Origin==gets[0].ResultOrigin()))return null;
+        // No unclassified calls may mutate the same stored table in the
+        // inspected initializer. Other source implementations stay unknown.
+        if(f.Calls.Values.Any(x=>x.M==null||!((x.M.Owner=="java/util/HashMap"&&x.M.Name=="<init>")||(x.M.Owner=="java/util/Map"&&x.M.Name=="put")
+            ||(x.M.Owner=="com/google/common/collect/ImmutableMap$Builder"&&(x.M.Name=="put"||x.M.Name=="build"))
+            ||(x.M.Owner=="com/google/common/collect/ImmutableMap"&&x.M.Name=="builder")||(x.M.Owner==Builder&&x.M.Name=="build")
+            ||(x.M.Owner==Cow&&x.M.Name=="createAttributes"&&x.Receiver==null))))return null;
+        return "cow_registered_own_attribute_builder";
     }
     private string Handed(){
         string d=D("void","net.minecraft.nbt.CompoundTag");
@@ -814,10 +847,17 @@ internal sealed class Evidence {
         string d=D("void","net.minecraft.nbt.CompoundTag");
         Flow w=Get(Living,"addAdditionalSaveData",d),r=Get(Living,"readAdditionalSaveData",d);
         if(w==null||r==null||!w.Complete||!r.Complete)return null;
+        var wg=w.Find(Living,"getAttributes").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==0).ToList();
+        var rg=r.Find(Living,"getAttributes").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==0).ToList();
+        if(wg.Count!=1||rg.Count!=1||wg[0].ResultOrigin()==null||rg[0].ResultOrigin()==null)return null;
+        var saves=w.Find(AttrMap,"save").Where(x=>x.Receiver!=null&&x.Receiver.Origin==wg[0].ResultOrigin()&&x.Args.Length==0).ToList();
+        if(saves.Count!=1||saves[0].ResultOrigin()==null)return null;
         var ww=w.Find(Tag,"put").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="arg0"&&x.Args.Length==2&&
-            (x.Args[0].Origin=="str:attributes"||x.Args[0].Origin=="str:Attributes")&&Has(x.Args[1],"call:"+AttrMap+".save@")&&Has(x.Args[1],"call:"+Living+".getAttributes@this")).ToList();
+            (x.Args[0].Origin=="str:attributes"||x.Args[0].Origin=="str:Attributes")&&x.Args[1].Origin==saves[0].ResultOrigin()).ToList();
         if(ww.Count!=1)return null;string key=ww[0].Args[0].Origin;
-        var rr=r.Find(AttrMap,"load").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="call:"+Living+".getAttributes@this"&&x.Args.Length==1&&Has(x.Args[0],"call:"+Tag+".getList@arg0("+key)).ToList();
+        var reads=r.Find(Tag,"getList").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="arg0"&&x.Args.Length>0&&x.Args[0].Origin==key).ToList();
+        if(reads.Count!=1||reads[0].ResultOrigin()==null)return null;
+        var rr=r.Find(AttrMap,"load").Where(x=>x.Receiver!=null&&x.Receiver.Origin==rg[0].ResultOrigin()&&x.Args.Length==1&&x.Args[0].Origin==reads[0].ResultOrigin()).ToList();
         return rr.Count==1?"LivingEntity_AttributeMap_save_read_if_reached_"+(key=="str:attributes"?"lowercase":"uppercase"):null;
     }
     private string PermanentIo(){
@@ -825,9 +865,15 @@ internal sealed class Evidence {
         // class/member names. Complex iteration may remain unresolved.
         Flow w=Get(Instance,"save",D("net.minecraft.nbt.CompoundTag")),r=Get(Instance,"load",D("void","net.minecraft.nbt.CompoundTag"));
         if(w==null||r==null||!w.Complete||!r.Complete||!w.ResolvedAll||!r.ResolvedAll)return null;
-        var ws=w.Find(Tag,"put").Where(x=>x.Args.Length==2&&x.Args[0].Origin.StartsWith("str:",StringComparison.Ordinal)&&Has(x.Args[1],"call:"+Modifier+".save@")&&Has(x.Args[1],"field:"+Instance+".permanentModifiers@this")).ToList();
+        var ms=w.Find(Modifier,"save").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="field:"+Instance+".permanentModifiers@this"&&x.Args.Length==0).ToList();
+        if(ms.Count!=1||ms[0].ResultOrigin()==null)return null;
+        var ws=w.Find(Tag,"put").Where(x=>x.Args.Length==2&&x.Args[0].Origin.StartsWith("str:",StringComparison.Ordinal)&&x.Args[1].Origin==ms[0].ResultOrigin()).ToList();
         if(ws.Count!=1)return null;string key=ws[0].Args[0].Origin;
-        var rs=r.Find(Instance,"addPermanentModifier").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==1&&Has(x.Args[0],"call:"+Modifier+".load@")&&Has(x.Args[0],"call:"+Tag+".getCompound@arg0("+key)).ToList();
+        var reads=r.Find(Tag,"getCompound").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="arg0"&&x.Args.Length==1&&x.Args[0].Origin==key).ToList();
+        if(reads.Count!=1||reads[0].ResultOrigin()==null)return null;
+        var ml=r.Find(Modifier,"load").Where(x=>x.Receiver==null&&x.Args.Length==1&&x.Args[0].Origin==reads[0].ResultOrigin()).ToList();
+        if(ml.Count!=1||ml[0].ResultOrigin()==null)return null;
+        var rs=r.Find(Instance,"addPermanentModifier").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==1&&x.Args[0].Origin==ml[0].ResultOrigin()).ToList();
         if(rs.Count!=1)return null;
         Flow install=Get(Instance,"addPermanentModifier",D("void","net.minecraft.world.entity.ai.attributes.AttributeModifier"));
         if(install==null||!install.Complete||!install.ResolvedAll)return null;

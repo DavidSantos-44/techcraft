@@ -39,7 +39,7 @@ internal static class SyntheticEvidenceTests {
         Class(b,AT+"Attribute","Key");
         Class(b,AT+"Attributes","Attributes",Field(AT+"Attribute","FOLLOW_RANGE"),Field(AT+"Attribute","MAX_HEALTH"));
         Class(b,AT+"AttributeSupplier","Supplier");
-        Class(b,AT+"AttributeSupplier$Builder","Supplier$Builder",Method(AT+"AttributeSupplier$Builder","add","add",AT+"Attribute","double"));
+        Class(b,AT+"AttributeSupplier$Builder","Supplier$Builder",Method(AT+"AttributeSupplier$Builder","add","add",AT+"Attribute","double"),Method(AT+"AttributeSupplier","build","build"));
         Class(b,AT+"AttributeModifier","Modifier",Method(TAG,"save","save"),Method(AT+"AttributeModifier","load","load",TAG));
         Class(b,AT+"AttributeModifier$Operation","Modifier$Operation",Field(AT+"AttributeModifier$Operation","ADD_MULTIPLIED_BASE"));
         Class(b,AT+"AttributeInstance","Instance",Field(AT+"AttributeModifier","permanentModifiers"),Method("boolean","hasModifier","hasModifier","java.lang.Object"),
@@ -65,10 +65,10 @@ internal static class SyntheticEvidenceTests {
         else Class(b,A+"Cow",cowAlias,Method(AT+"AttributeSupplier$Builder","createAttributes","createAttributes"));
         Class(b,E+"EntityType","EntityType",Field(E+"EntityType","COW"),Method(E+"Entity","create","create",L+"Level"),
             Method(E+"Entity","create","create",SL,"java.util.function.Consumer","net.minecraft.core.BlockPos",E+"MobSpawnType","boolean","boolean"));
-        Class(b,AT+"DefaultAttributes","DefaultAttrs",Field("java.util.Map","ROWS"));
+        Class(b,AT+"DefaultAttributes","DefaultAttrs",Field("java.util.Map","ROWS"),Method(AT+"AttributeSupplier","getSupplier","getSupplier",E+"EntityType"));
         Class(b,"tc.probe.Probe","Probe",Method("float","same","same",R,"boolean"),Method("float","mixed","mixed",R,R,"boolean"),
             Method("double","category2","category2",R),Method("float","sample","sample",R),Method("double","sample","sample",R,"double"),
-            Method("void","conditionalHand","conditionalHand",E+"Mob",R,"boolean"),Method("java.lang.Runnable","unsupported","unsupported"));
+            Method("void","conditionalHand","conditionalHand",E+"Mob",R,"boolean"),Method("float","transformFloat","transformFloat","float"),Method("void","transformedHand","transformedHand",E+"Mob",R),Method("java.lang.Runnable","unsupported","unsupported"));
         return b.ToString();
     }
     private static string Hash(string path,bool sha1){using(var f=File.OpenRead(path))return Guard.Hash(f,sha1);}
@@ -97,6 +97,8 @@ internal static class SyntheticEvidenceTests {
             Check(c.FinalField(Evidence.Entity,"random"),"actual final RNG field");
             var bypass=MethodFlow(c,"conditionalHand","("+n.Type(E+"Mob")+d+"Z)V");
             Check(bypass.Complete&&!Evidence.HandedBranch(bypass,bypass.One(Evidence.Random,"nextFloat"),bypass.One(Evidence.Mob,"setLeftHanded")),"alternate branch must not claim handed predicate");
+            var transformed=MethodFlow(c,"transformedHand","("+n.Type(E+"Mob")+d+")V");
+            Check(transformed.Complete&&!Evidence.HandedBranch(transformed,transformed.One(Evidence.Random,"nextFloat"),transformed.One(Evidence.Mob,"setLeftHanded")),"transformed comparison operand must stay unknown");
         }
         using(var fs=Guard.Open(jar,Collector.JarLimit))using(var z=new LocalZip(fs)){
             var c=new Catalog(Names.Read(Bytes(Mapping("OverrideCow"))),z);string chain=new Evidence(c).Declarations();
@@ -127,6 +129,28 @@ internal static class SyntheticEvidenceTests {
             Check(r.Facts["permanent_modifier_persistence"]==null,"no owner store no persistence claim");
         }
     }
+    private static void TransformedTests(string jar){
+        using(var fs=Guard.Open(jar,Collector.JarLimit))using(var z=new LocalZip(fs)){
+            string m=Mapping("Cow").Replace(AT+"DefaultAttributes -> "+ALIAS+"DefaultAttrs:",AT+"DefaultAttributes -> "+ALIAS+"TemporaryDefaultAttrs:");
+            var c=new Catalog(Names.Read(Bytes(m)),z);var r=new Report();new Evidence(c).Inspect(r);
+            Check(r.Facts["cow_attribute_registry"]==null,"temporary map put not stored registry lookup");
+        }
+        using(var fs=Guard.Open(jar,Collector.JarLimit))using(var z=new LocalZip(fs)){
+            string m=Mapping("Cow").Replace(E+"Mob -> "+ALIAS+"Mob:\n",E+"Mob -> "+ALIAS+"TransformedMob:\n    "+Method("double","transform","transform","double")+"\n");
+            var c=new Catalog(Names.Read(Bytes(m)),z);var r=new Report();new Evidence(c).Inspect(r);
+            Check(r.Facts["triangle_spread"]=="0.11485"&&r.Facts["follow_range_modifier"]==null,"transformed triangle cannot prove actual modifier");
+        }
+        using(var fs=Guard.Open(jar,Collector.JarLimit))using(var z=new LocalZip(fs)){
+            string m=Mapping("Cow").Replace(E+"LivingEntity -> "+ALIAS+"Living:\n",E+"LivingEntity -> "+ALIAS+"TransformedLiving:\n    "+Method("java.lang.Object","transform","transform","java.lang.Object")+"\n");
+            var c=new Catalog(Names.Read(Bytes(m)),z);var r=new Report();new Evidence(c).Inspect(r);
+            Check(r.Facts["attribute_save_read"]==null,"transformed attribute carrier must stay unknown");
+        }
+        using(var fs=Guard.Open(jar,Collector.JarLimit))using(var z=new LocalZip(fs)){
+            string m=Mapping("Cow").Replace(AT+"AttributeInstance -> "+ALIAS+"Instance:\n",AT+"AttributeInstance -> "+ALIAS+"TransformedInstance:\n    "+Method("java.lang.Object","transform","transform","java.lang.Object")+"\n");
+            var c=new Catalog(Names.Read(Bytes(m)),z);var r=new Report();new Evidence(c).Inspect(r);
+            Check(r.Facts["permanent_modifier_persistence"]==null,"transformed permanent carrier must stay unknown");
+        }
+    }
     private static void BadZip(string path,string first,string second){
         using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write))using(var z=new ZipArchive(f,ZipArchiveMode.Create)){
             foreach(string n in new[]{first,second}){var e=z.CreateEntry(n);using(var s=e.Open())s.WriteByte(5);}
@@ -139,7 +163,7 @@ internal static class SyntheticEvidenceTests {
         string jar=Path.Combine(dir,"1.21.1.jar"),map=Path.Combine(dir,"client_mappings.txt"),manifest=Path.Combine(dir,"1.21.1.json");
         File.Copy(originalJar,jar);Write(map,Mapping("Cow"));ManifestFile(manifest,jar,map);
         string jhash=Hash(jar,false),mhash=Hash(map,false),vhash=Hash(manifest,false);
-        EvidenceTests(jar,map);PrecisionTests(jar);
+        EvidenceTests(jar,map);PrecisionTests(jar);TransformedTests(jar);
         Report r=Collector.Collect(root,map);
         Fact(r,"cow_finalize_declarations","Cow:inherited>Animal:inherited>AgeableMob:declared>PathfinderMob:inherited>Mob:declared");
         Fact(r,"yaw_rng_receiver","spawned_entity_field_rng");
@@ -193,7 +217,7 @@ internal static class SyntheticEvidenceTests {
         // Workflow creates only this synthetic junction/symlink, never
         // touches an actual local installation.
         Throws(()=>Guard.NoLinks(link),"reparse_path");
-        Console.WriteLine("LOCAL_EGG_EVIDENCE_SYNTHETIC_OK owner_order_overload_override_alias_cfg=1 attributes_handed_native_signatures=1 final_rng_branch_dominance_conditional_registry_store_negatives=1");
+        Console.WriteLine("LOCAL_EGG_EVIDENCE_SYNTHETIC_OK owner_order_overload_override_alias_cfg=1 attributes_handed_native_signatures=1 final_rng_branch_dominance_conditional_registry_store_negatives=1 exact_transformed_values_and_temporary_registry_refused=1");
         Console.WriteLine("LOCAL_EGG_EVIDENCE_REFUSALS_OK no_mapping_guess=1 version_hash_namespace=1 duplicate_traversal_size_path=1 bounded_create_new_readonly=1");
         return 0;
     }

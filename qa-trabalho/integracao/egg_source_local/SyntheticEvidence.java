@@ -38,6 +38,7 @@ public final class SyntheticEvidence {
     public static class Supplier {
         public static class Builder {
             public Builder add(Key k,double d){return this;}
+            public Supplier build(){return new Supplier();}
         }
     }
     public static class Modifier {
@@ -130,12 +131,46 @@ public final class SyntheticEvidence {
         }
     }
     public static class DefaultAttrs {
-        static final Map<EntityType,Supplier.Builder> ROWS=new HashMap<EntityType,Supplier.Builder>();
-        static{ROWS.put(EntityType.COW,Cow.createAttributes());}
+        static final Map<EntityType,Supplier> ROWS=new HashMap<EntityType,Supplier>();
+        static{ROWS.put(EntityType.COW,Cow.createAttributes().build());}
+        public static Supplier getSupplier(EntityType t){return ROWS.get(t);}
     }
     public static class BadDefaultAttrs {
-        static final Map<EntityType,Supplier.Builder> ROWS=new HashMap<EntityType,Supplier.Builder>();
-        static{ROWS.put(EntityType.COW,Cow.createAttributes());ROWS.put(EntityType.COW,new Supplier.Builder());}
+        static final Map<EntityType,Supplier> ROWS=new HashMap<EntityType,Supplier>();
+        static{ROWS.put(EntityType.COW,Cow.createAttributes().build());ROWS.put(EntityType.COW,new Supplier.Builder().build());}
+        public static Supplier getSupplier(EntityType t){return ROWS.get(t);}
+    }
+    public static class TemporaryDefaultAttrs {
+        static final Map<EntityType,Supplier> ROWS=new HashMap<EntityType,Supplier>();
+        static{Map<EntityType,Supplier> tmp=new HashMap<EntityType,Supplier>();tmp.put(EntityType.COW,Cow.createAttributes().build());}
+        public static Supplier getSupplier(EntityType t){return ROWS.get(t);}
+    }
+    public static class TransformedMob extends Living {
+        static Object RANDOM_SPAWN_BONUS_ID=new Object();Instance instance=new Instance();boolean left;
+        public Instance getAttribute(Key k){return instance;}
+        public void setLeftHanded(boolean b){left=b;}public boolean isLeftHanded(){return left;}
+        public static double transform(double d){return d+1;}
+        public GroupData finalizeSpawn(Access a,Difficulty d,Reason reason,GroupData data){
+            Instance i=getAttribute(Attributes.FOLLOW_RANGE);
+            if(!i.hasModifier(RANDOM_SPAWN_BONUS_ID))
+                i.addPermanentModifier(new Modifier(RANDOM_SPAWN_BONUS_ID,transform(random.triangle(0.0,0.11485000000000001)),Modifier.Operation.ADD_MULTIPLIED_BASE));
+            setLeftHanded(random.nextFloat()<0.05f);return data;
+        }
+    }
+    public static class TransformedLiving extends Entity {
+        final AttrMap attributes=new AttrMap();
+        public AttrMap getAttributes(){return attributes;}
+        static Object transform(Object v){return v;}
+        public void addAdditionalSaveData(Tag t){t.put("attributes",transform(getAttributes().save()));}
+        public void readAdditionalSaveData(Tag t){getAttributes().load(t.getList("attributes",10));}
+    }
+    public static class TransformedInstance {
+        Modifier permanentModifiers=new Modifier(null,0,Modifier.Operation.ADD_MULTIPLIED_BASE);
+        public boolean hasModifier(Object k){return false;}
+        public void addPermanentModifier(Modifier m){permanentModifiers=m;}
+        static Object transform(Object v){return v;}
+        public Tag save(){Tag t=new Tag();t.put("mods",transform(permanentModifiers.save()));return t;}
+        public void load(Tag t){addPermanentModifier(Modifier.load(t.getCompound("mods")));}
     }
     public static class BadInstance {
         Modifier permanentModifiers=new Modifier(null,0,Modifier.Operation.ADD_MULTIPLIED_BASE);
@@ -151,6 +186,8 @@ public final class SyntheticEvidence {
         public float sample(Rnd a){return a.nextFloat();}
         public double sample(Rnd a,double b){return a.nextDouble()+b;}
         public void conditionalHand(Mob m,Rnd r,boolean b){boolean left;if(b)left=r.nextFloat()<0.05f;else left=true;m.setLeftHanded(left);}
+        private float transformFloat(float v){return v;}
+        public void transformedHand(Mob m,Rnd r){m.setLeftHanded(transformFloat(r.nextFloat())<0.05f);}
         public Runnable unsupported(){return () -> {};}
     }
 }
