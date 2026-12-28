@@ -1,7 +1,7 @@
 name: G81 ordinary food-born goat juvenile feed plus inherited proof
 on:
   push:
-    branches: ['dot/qa-goat-ordinary-juvenile-feed']
+    branches: ['dot/qa-goat-ordinary-juvenile-feed-r2']
   workflow_dispatch:
 permissions:
   contents: read

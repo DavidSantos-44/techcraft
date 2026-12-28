@@ -184,6 +184,7 @@ pub(crate) fn feed_goat_juvenile_ordinary(mob:&mut Mob,item:ItemId,now:u64)->boo
 #[test]
 fn ordinary_goat_juvenile_whole_second_boundaries(){
     let mut m=Mob::new(MobKind::Goat,Vec3::new(5.5,160.,5.5),(1u64<<63)|9);
+    m.id=(1u64<<63)|9; // same namespace assignment as birth_at_contact
     m.farm_kept=true;
     for (left,expected) in [(199,199),(200,180),(24000,21600),(21600,19440)]{
         m.breeding=AnimalAge::Juvenile{until:400+left};
