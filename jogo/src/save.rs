@@ -9882,3 +9882,174 @@ fn equine_egg_feature_off_refuses_actual_and_stripped(){
     assert!(game_from_bytes(&actual).is_err()&&game_from_bytes(&stripped).is_err());
     println!("EQUINE_EGG_FEATURE_OFF_OK actual_EGE1=1 stripped_EQE1=1 unknown_versions=2");
 }
+
+#[cfg(all(test,feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g51_brasa_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"HPC1");
+    let n=u64::from_le_bytes(bytes[ftr..ftr+8].try_into().unwrap()) as usize;
+    let hpc=&bytes[..n];assert_eq!(&hpc[hpc.len()-8..hpc.len()-4],b"HPCF");
+    assert_eq!(&hpc[hpc.len()-12..hpc.len()-8],b"CMP1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,brasa::VERSION);
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G51_BRASA_MIXED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G51_BRASA_HPC1_CMP1_MIXED_OK versions=3 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
+
+#[cfg(all(test,not(feature="qa-common-hopper-native"),feature="visual-creeper-astra"))]
+#[test]
+fn approved_g51_brasa_native_inner_old_reader_refuses(){
+    if let Some(path)=std::env::var_os("TECHCRAFT_G51_BRASA_MIXED_WITNESS"){
+        let bytes=std::fs::read(path).unwrap();
+        assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+        assert!(game_from_bytes(&bytes).is_err());
+        println!("G51_BRASA_MIXED_OLD_READER_REFUSED");
+    }
+}
+
+#[cfg(all(test,feature="qa-hut-cat-native",feature="qa-native-world-clock",feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g55_brasa_clock_cat_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let cats=crate::hut_cat_native::snapshot(&[Mob::new(MobKind::Cat,Vec3::new(-30.,170.,18.),73)]);
+    assert!(w.set_hut_cat_records(&cats));
+    let clock=crate::native_world_clock::Clock::from_parts(73_000,192,500_000_000,true).unwrap();
+    w.native_clock=Some(clock);
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(brasa::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"NWC1");
+    let n=u64::from_le_bytes(bytes[ftr..ftr+8].try_into().unwrap()) as usize;
+    let nwc=&bytes[..n];assert_eq!(&nwc[nwc.len()-8..nwc.len()-4],b"NWCF");
+    assert_eq!(&nwc[nwc.len()-12..nwc.len()-8],b"HCT1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,brasa::VERSION);
+    assert_eq!(game.world.native_clock,Some(clock));
+    assert_eq!(game.world.hut_cat_records(),cats.as_slice());
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G55_BRASA_MIXED_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=5 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
+
+#[cfg(all(test,feature="qa-horse-life-native",feature="qa-hut-cat-native",feature="qa-native-world-clock",feature="qa-common-hopper-oriented-block",feature="visual-creeper-astra"))]
+#[test]
+fn approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive(){
+    use crate::{block::{oriented_hopper,COMPOSTER},common_hopper::HopperFacing,
+        composter::PlayerUse,item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE,ITEM_SEEDS},
+        tech::TechState};
+    let items=ItemRegistry::new();
+    let mut w=World::new(73);
+    let p=IVec3::new(-33,169,18);
+    let c=p+IVec3::new(1,0,0);
+    w.set_block_quiet(p,oriented_hopper(HopperFacing::East));
+    w.set_block_quiet(c,COMPOSTER);
+    let mut feed=Some(ItemStack::new(&items,ITEM_PUMPKIN_PIE,1));
+    assert!(matches!(w.common_composter_use(c,&mut feed,&items,false,||panic!("first valid item")),PlayerUse::Success{raised:Some(true),..}));
+    assert!(feed.is_none());
+    let mut tech=TechState::new();tech.ensure_kinetic(p);
+    let node=tech.kinetic.nodes.get_mut(&p).unwrap();
+    assert!(node.claim_common_hopper(&items));
+    let slots=[None,None,None,None,Some(ItemStack::new(&items,ITEM_SEEDS,9))];
+    assert!(node.replace_common_hopper_slots(slots,&items));
+    node.hopper_cooldown=6;
+    let f=HashMap::new();let ch=HashMap::new();let buttons=HashMap::new();
+    let ench=HashMap::new();let anv=HashMap::new();
+    let village=crate::village::VillageState::default();
+    let mut mob=Mob::new(MobKind::Creeper,Vec3::new(-32.,170.,18.),99);
+    mob.creeper_charged=true;mob.health=7.;mob.vel.x=1.;
+    let extras=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&ench,
+        anvils:&anv,tech:Some(&tech),village:Some(VillageSave{state:&village,mobs:std::slice::from_ref(&mob)}),
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let cats=crate::hut_cat_native::snapshot(&[Mob::new(MobKind::Cat,Vec3::new(-30.,170.,18.),73)]);
+    assert!(w.set_hut_cat_records(&cats));
+    let clock=crate::native_world_clock::Clock::from_parts(73_000,192,500_000_000,true).unwrap();
+    w.native_clock=Some(clock);
+    use crate::{horse::HorseRecord,horse_breeding::{Archive,Record,Life,Phenotype,Attributes}};
+    let horse=HorseRecord{id:1,pos:Vec3::new(-30.,170.,18.),yaw:0.,temper:3,tamed:false,saddled:false,health:20.,armor:None};
+    assert!(w.set_horse_records(&[horse]));
+    let row=Record{id:1,life:Life::baby(),phenotype:Phenotype{color:4,markings:3},attributes:Attributes{health:24.,jump_strength:0.71,movement_speed:0.21}};
+    let archive=Archive{records:vec![row],phase:0.021};assert!(w.set_horse_life_archive(Some(archive.clone())));
+    let bytes=game_to_bytes_extras(&w,None,&extras);
+    assert_eq!(save_version_of(&bytes),Some(horse_life_profile::VERSION));
+    let end=bytes.len()-4;let ftr=end-12;assert_eq!(&bytes[ftr+8..end],b"HLFF");
+    assert_eq!(&bytes[ftr+4..ftr+8],b"BRS1");
+    let game=game_from_bytes(&bytes).unwrap();
+    assert_eq!(game.versao,horse_life_profile::VERSION);
+    assert_eq!(game.world.horse_life_archive(),Some(&archive));
+    assert_eq!(game.world.native_clock,Some(clock));
+    assert_eq!(game.world.hut_cat_records(),cats.as_slice());
+    assert_eq!(game.world.get_block(p),oriented_hopper(HopperFacing::East));
+    assert_eq!(game.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+    assert_eq!(game.tech.kinetic.nodes[&p].hopper_cooldown,6);
+    assert_eq!(game.world.common_composter_state(c).unwrap().level(),1);
+    assert_eq!(game.village_mobs.iter().filter(|m|m.id==mob.id&&m.creeper_charged&&m.health==7.&&m.vel.x==1.).count(),1);
+    let again=SaveExtras{tech:Some(&game.tech),village:Some(VillageSave{state:&village,mobs:&game.village_mobs}),..extras};
+    assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
+    if let Some(path)=std::env::var_os("TECHCRAFT_G56_SIX_ENVELOPE_WITNESS"){std::fs::write(path,&bytes).unwrap();}
+    println!("G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=6 horse=1 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
