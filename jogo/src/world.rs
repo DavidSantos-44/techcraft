@@ -1103,6 +1103,8 @@ impl World {
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
         -> Result<(), crate::farm_save::FarmCodecError> {
+        #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+        if crate::farm_save::finalized_header(&self.farm_archive){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){
             let anchor=if crate::farm_save::normal_header(&self.farm_archive){crate::farm_save::decode_normal(&self.farm_archive)?.1}else{None};
@@ -1120,8 +1122,17 @@ impl World {
 
     #[cfg(feature="qa-normal-egg-owner-schema")]
     pub(crate) fn set_normal_egg_farm_schema(&mut self,rows:&[crate::farm_save::FarmRecord],anchor:Option<u128>)->Result<(),crate::farm_save::FarmCodecError>{
+        #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+        if crate::farm_save::finalized_header(&self.farm_archive)||crate::save::normal_egg_profile::finalized::scope_instance().is_some(){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
         if !crate::save::normal_egg_profile::fixture_access(){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
         self.farm_archive=crate::farm_save::encode_normal(rows,anchor)?;Ok(())
+    }
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    pub(crate) fn set_finalized_cow_farm_schema(&mut self,rows:&[crate::farm_save::FarmRecord],anchor:u128)->Result<(),crate::farm_save::FarmCodecError>{
+        if self.dimension!=Dimension::Overworld||crate::farm_save::normal_header(&self.farm_archive)||crate::save::normal_egg_profile::finalized::scope_instance()!=Some(anchor){
+            return Err(crate::farm_save::FarmCodecError::InvalidRecord)
+        }
+        self.farm_archive=crate::farm_save::encode_finalized(rows,anchor)?;Ok(())
     }
     pub fn farm_records(&self) -> Vec<crate::farm_save::FarmRecord> {
         if self.farm_archive.is_empty() { return Vec::new(); }

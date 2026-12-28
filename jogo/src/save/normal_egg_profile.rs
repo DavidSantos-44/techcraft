@@ -161,6 +161,8 @@ fn raw_wrap(base:&[u8],ledger:&Ledger)->Result<Vec<u8>,SaveError>{
     let check=crc32(&out);out.extend(check.to_le_bytes());Ok(out)
 }
 fn read_owned(data:&[u8])->Result<(SaveGame,Ledger),SaveError>{
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if finalized::scope_instance().is_some(){return Err(SaveError::CorruptChunk)}
     if !fixture_access()||decoding_inner(){return Err(SaveError::CorruptChunk)}
     let (base,ledger)=split(data)?;
     let _inner=begin(&INNER)?;
@@ -502,3 +504,6 @@ include!("../../qa/normal_egg_holder_legacy_control.rs");
 
 #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
 pub(crate) use holder::{B3bPlace,B3bWitness,B3bScope,B3bCommit,b3b_scope,b3b_read,b3b_strip,b3b_refusal_controls,b3b_persist_actual};
+
+#[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+pub(crate) use holder::finalized;

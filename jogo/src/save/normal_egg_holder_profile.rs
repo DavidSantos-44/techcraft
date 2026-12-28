@@ -245,10 +245,15 @@ fn expect(key:&'static std::thread::LocalKey<RefCell<Option<HolderLedger>>>,l:&H
     l.valid()?;key.with(|v|*v.borrow_mut()=Some(l.clone()));Ok(Expected(key))
 }
 pub(in crate::save) fn exact_inner(g:&SaveGame)->bool{
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if finalized::scope_instance().is_some(){return finalized::exact_inner(g)}
     if !decoding_inner(){return false}
     READ.with(|v|v.borrow().as_ref().is_some_and(|l|scoped(l.body.instance)&&validate(g,l).is_ok()))
 }
 pub(in crate::save) fn inner_write(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Option<bool>{
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if finalized::scope_instance().is_some(){return Some(finalized::write_exact(p,w,e,others,packed))}
+
     WRITE.with(|v|v.borrow().as_ref().map(|l|{
         #[cfg(feature="qa-normal-egg-holder-clock")]
         if !exact_clock_worlds(std::iter::once(w).chain(others.iter().map(|(w,_)|*w))){return false}
@@ -316,6 +321,8 @@ fn raw_wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{
     out.extend(&p);out.extend((p.len()as u32).to_le_bytes());out.extend(v.to_le_bytes());out.extend(FOOT);let crc=crc32(&out);out.extend(crc.to_le_bytes());Ok(out)
 }
 fn read_owned(raw:&[u8])->Result<(SaveGame,HolderLedger),SaveError>{
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if finalized::scope_instance().is_some(){return Err(fail())}
     if decoding_inner()||SCOPE.with(|v|v.get().is_none()){return Err(fail())}
     let (base,l)=split(raw)?;if !scoped(l.body.instance){return Err(fail())}
     let _inner=begin(&INNER)?;let _expected=expect(&READ,&l)?;
@@ -778,3 +785,6 @@ mod b3b_stock {
 }
 #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
 pub(crate) use b3b_stock::{B3bPlace,B3bWitness,B3bScope,B3bCommit,b3b_scope,b3b_read,b3b_strip,b3b_refusal_controls,b3b_projected_farm,b3b_persist_actual};
+
+#[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+#[path="normal_egg_finalized_profile.rs"] pub(crate) mod finalized;

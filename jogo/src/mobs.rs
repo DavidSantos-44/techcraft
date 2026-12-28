@@ -858,6 +858,20 @@ pub enum MobState {
     Courtship,
 }
 
+#[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct CowFinalizedTraits{modifier_bits:u64,left_handed:bool}
+#[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+impl CowFinalizedTraits{
+    pub(crate) fn from_bits(modifier_bits:u64,left_handed:bool)->Option<Self>{
+        let value=f64::from_bits(modifier_bits);
+        (value.is_finite()&&value.abs()<=0.11485000000000001&&modifier_bits!=(-0.0f64).to_bits())
+            .then_some(Self{modifier_bits,left_handed})
+    }
+    pub(crate) fn modifier_bits(self)->u64{self.modifier_bits}
+    pub(crate) fn left_handed(self)->bool{self.left_handed}
+    pub(crate) fn valid(self)->bool{Self::from_bits(self.modifier_bits,self.left_handed)==Some(self)}
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Mob {
     #[cfg(feature="qa-mooshroom-stew-app")] pub(crate) mooshroom_stew:Option<crate::item::ItemId>,
@@ -871,6 +885,7 @@ pub struct Mob {
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
     #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:bool,
     #[cfg(feature="qa-normal-egg-cow-fixture")] normal_cow_lifetime:[u64;3],
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))] normal_cow_finalized_traits:Option<CowFinalizedTraits>,
     #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:Option<crate::spawn_egg_farm::RabbitVariant>,
     #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:bool,
     #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
@@ -1114,6 +1129,7 @@ impl Mob {
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:false,
             #[cfg(feature="qa-normal-egg-cow-fixture")] normal_cow_lifetime:[0;3],
+            #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))] normal_cow_finalized_traits:None,
             #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:None,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
@@ -1406,6 +1422,19 @@ impl Mob {
             ||self.egg_spawned!=from_detached||!self.select_source_farm_dimensions(){return false}
         let raw=marker.instance.raw();self.normal_cow_lifetime=[raw as u64,(raw>>64) as u64,marker.token];self.egg_spawned=false;true
     }
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    pub(crate) fn normal_cow_finalized_traits(&self)->Option<CowFinalizedTraits>{self.normal_cow_finalized_traits}
+    /// Private raw metadata carrier only; the actual Cow attribute base,
+    /// AI and source-world RNG owner are deliberately not selected.
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    pub(crate) fn mark_normal_cow_finalized(&mut self,marker:crate::normal_egg_origin_core::Marker,
+        from_detached:bool,traits:CowFinalizedTraits)->bool{
+        if crate::save::normal_egg_profile::finalized::scope_instance()!=Some(marker.instance.raw())
+            ||self.normal_cow_finalized_traits.is_some()||!traits.valid(){return false}
+        if !self.mark_normal_cow(marker,from_detached){return false}
+        self.normal_cow_finalized_traits=Some(traits);true
+    }
+
     #[cfg(feature="qa-spawn-egg-goat-native")]
     pub(crate) fn mark_goat_source(&mut self,t:crate::goat_egg_traits::Traits)->bool{
         if self.kind!=MobKind::Goat||!t.valid()||t.baby!=self.is_juvenile()||!self.select_source_farm_dimensions()||!self.select_goat_source_horn_qa(){return false;}

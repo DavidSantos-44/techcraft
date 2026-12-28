@@ -1573,6 +1573,9 @@ fn game_to_bytes_with_discoveries_inner(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave, packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if normal_egg_profile::finalized::has_worlds(world,others)
+        &&!normal_egg_profile::finalized::write_exact(Some(player),world,extras,others,packed){return Err(SaveError::CorruptChunk)}
     #[cfg(feature="qa-item-components-live")]
     if !typed_claims(Some(player),world,extras,others).is_empty(){return Err(SaveError::CorruptChunk);}
     validate_live_hives_mode(packed,Some(player),world,extras,others)?;
@@ -1616,6 +1619,9 @@ fn game_to_bytes_body(
     base_seed:u64, world:&World, player:Option<&PlayerSave>, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>, packed:bool,
 ) -> Vec<u8> {
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if normal_egg_profile::finalized::has_worlds(world,others)
+        &&!normal_egg_profile::finalized::write_exact(player,world,extras,others,packed){return Vec::new()}
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     let offhand = player.and_then(|player| player.survival.offhand());
@@ -2326,6 +2332,13 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
         let dim=Dimension::from_id(id).ok_or(SaveError::CorruptChunk)?;
         let (records,size)=crate::farm_save::decode(&r.data[r.at..])
             .map_err(|_|SaveError::CorruptChunk)?;
+        #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+        let finalized=if crate::farm_save::finalized_header(&r.data[r.at..]){
+            let(_,anchor,exact)=crate::farm_save::decode_finalized(&r.data[r.at..]).map_err(|_|SaveError::CorruptChunk)?;
+            if exact!=size||dim!=Dimension::Overworld||!normal_egg_profile::finalized::read_anchor_allowed(anchor){return Err(SaveError::CorruptChunk)}
+            Some(anchor)
+        }else{None};
+
         #[cfg(feature="qa-normal-egg-owner-schema")]
         let normal_schema=if crate::farm_save::normal_header(&r.data[r.at..]){
             if !normal_egg_profile::decoding_inner(){return Err(SaveError::CorruptChunk)}
@@ -2334,7 +2347,12 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
             Some(anchor)
         }else{None};
         #[cfg(feature="qa-normal-egg-owner-schema")]
-        if records.is_empty()&&normal_schema.flatten().is_none(){return Err(SaveError::CorruptChunk)}
+        let empty_anchor=normal_schema.flatten().is_some();
+        #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+        let empty_anchor=empty_anchor||finalized.is_some();
+        #[cfg(feature="qa-normal-egg-owner-schema")]
+        if records.is_empty()&&!empty_anchor{return Err(SaveError::CorruptChunk)}
+
         #[cfg(not(feature="qa-normal-egg-owner-schema"))]
         if records.is_empty() { return Err(SaveError::CorruptChunk); }
         r.take(size)?;
@@ -2343,6 +2361,11 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
         } else {
             &mut others.iter_mut().find(|s|s.dimension==dim).ok_or(SaveError::CorruptChunk)?.world
         };
+        #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+        if let Some(anchor)=finalized{
+            dest.set_finalized_cow_farm_schema(&records,anchor).map_err(|_|SaveError::CorruptChunk)?;
+            continue
+        }
         #[cfg(feature="qa-normal-egg-owner-schema")]
         if let Some(anchor)=normal_schema{
             dest.set_normal_egg_farm_schema(&records,anchor).map_err(|_|SaveError::CorruptChunk)?;
@@ -3912,11 +3935,16 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-skeleton-egg-app")] pub(crate) mod equine_egg_profile;
 #[cfg(feature="qa-normal-egg-owner-schema")] pub(crate) mod normal_egg_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if save_version_of(data)==Some(normal_egg_profile::finalized::VERSION){return normal_egg_profile::finalized::decode(data)}
+
     #[cfg(feature="qa-normal-egg-owner-schema")]
     if save_version_of(data)==Some(normal_egg_profile::VERSION){return normal_egg_profile::decode(data)}
     #[cfg(feature="qa-normal-egg-holder-schema")]
     if save_version_of(data)==Some(normal_egg_profile::holder::VERSION){return normal_egg_profile::holder::decode(data)}
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if normal_egg_profile::finalized::has_game(&game)&&!normal_egg_profile::finalized::reading(){return Err(SaveError::CorruptChunk)}
     #[cfg(feature="qa-normal-egg-owner-schema")]
     if !normal_egg_profile::decoding_inner()&&normal_egg_profile::has_schema(&game){return Err(SaveError::CorruptChunk)}
     #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)!=Some(equine_egg_profile::VERSION)&&!equine_egg_profile::decoding_inner()&&equine_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
@@ -6757,6 +6785,9 @@ pub fn save_game_with_discoveries(
     if normal_egg_profile::app_fixture_active(){return normal_egg_profile::app_fixture_persist(path,&bytes)}
     #[cfg(feature="qa-normal-egg-owner-schema")]
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|crate::farm_save::normal_header(w.farm_archive())){return Err(SaveError::CorruptChunk)}
+    #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
+    if normal_egg_profile::finalized::has_worlds(world,others){return Err(SaveError::CorruptChunk)}
+
     checked_save_write(path,&bytes)
 }
 
