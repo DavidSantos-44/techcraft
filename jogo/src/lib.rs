@@ -516,3 +516,5 @@ pub(crate) mod spawn_egg_farm;
 #[cfg(feature="qa-spawn-egg-spawner-clock")] pub(crate) mod egg_spawner_clock;
 
 #[cfg(feature="qa-spawn-egg-goat-traits")] pub(crate) mod goat_egg_traits;
+
+#[cfg(feature="qa-normal-egg-origin-core")] pub(crate) mod normal_egg_origin_core;
