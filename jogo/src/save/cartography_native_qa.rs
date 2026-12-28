@@ -19,10 +19,10 @@ pub(crate) const APP_MARK:[(IVec3,crate::block::BlockId);3]=[
     (IVec3::new(2,149,1),crate::block::SAND),
     (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction,#[cfg(feature="qa-cartography-app-craft")] GraphicsCraft,#[cfg(feature="qa-cartography-app-exploration")] GraphicsExploration}
+enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction,#[cfg(feature="qa-cartography-app-craft")] GraphicsCraft,#[cfg(feature="qa-cartography-app-exploration")] GraphicsExploration,#[cfg(feature="qa-cartography-app-live")] GraphicsLive}
 impl Scope{
-    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED,#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>MC_SEED,#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>ME_SEED}}
-    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w),#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>mc_world_scope(w),#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>me_world_scope(w)}}
+    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED,#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>MC_SEED,#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>ME_SEED,#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ML_SEED}}
+    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w),#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>mc_world_scope(w),#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>me_world_scope(w),#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ml_world_scope(w)}}
 }
 pub(crate) fn app_world_scope(w:&World)->bool{
     w.seed==APP_SEED&&w.dimension==Dimension::Overworld&&APP_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
@@ -156,6 +156,8 @@ fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registr
     if expected==Scope::GraphicsCraft{mc_validate(native,maps,rows,total_drops,registry,ids)?;}
     #[cfg(feature="qa-cartography-app-exploration")]
     if expected==Scope::GraphicsExploration{me_validate(native,maps,rows,total_drops,registry,ids)?;}
+    #[cfg(feature="qa-cartography-app-live")]
+    if expected==Scope::GraphicsLive{ml_validate(&g,maps,rows,total_drops,registry,ids)?;}
     if g.base_seed!=expected.seed()||!expected.world(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
     let mut private_drops=BTreeMap::new();
     for(&key,row) in rows{
@@ -320,7 +322,7 @@ pub(crate) fn app_room_path(root:&Path)->Option<PathBuf>{
 struct Session{root:PathBuf,path:PathBuf,old_hash:String,scope:Scope}
 impl Session{
     fn path(root:&Path,scope:Scope)->Option<PathBuf>{
-        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None,#[cfg(feature="qa-cartography-app-craft")]Scope::GraphicsCraft=>None,#[cfg(feature="qa-cartography-app-exploration")]Scope::GraphicsExploration=>None}
+        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None,#[cfg(feature="qa-cartography-app-craft")]Scope::GraphicsCraft=>None,#[cfg(feature="qa-cartography-app-exploration")]Scope::GraphicsExploration=>None,#[cfg(feature="qa-cartography-app-live")]Scope::GraphicsLive=>None}
     }
     fn read(path:&Path)->Result<Vec<u8>,SaveError>{
         if !real(path,false)||fs::metadata(path)?.len()>MAX_FILE as u64{return Err(invalid());}
@@ -705,4 +707,158 @@ fn mge_exact_known_resident_fixture_independent_vector(){
     assert_eq!(changed,992);assert!(unknown>0&&unloaded>0);assert_eq!(maps.encode(),me_expected_maps(true).unwrap().encode());
     assert_eq!(w.chunk_count(),4);assert_eq!(game_to_bytes(w,game.player.as_ref(),&HashMap::new()),native);
     println!("MGE_INDEPENDENT_VECTOR_OK packed_pixels=16384 changed=992 logical_steps=16 inactive=1 client=1 water=1 glass=1 unknown_refused={unknown} nonresident={unloaded} native_chunks=4 native_bytes_exact=1");
+}
+
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) const ML_SEED:u64=815430;
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) const ML_UNKNOWN:IVec3=IVec3::new(-58,150,11);
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_positions()->Vec<crate::chunk::ChunkPos>{(-4..=4).map(|x|crate::chunk::ChunkPos::new(x,0)).collect()}
+#[cfg(feature="qa-cartography-app-live")]
+fn ml_spawn()->crate::math::Vec3{crate::math::Vec3::new(-62.5,150.,2.5)}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_player_in_room(p:crate::math::Vec3)->bool{
+    p.x.is_finite()&&p.y.is_finite()&&p.z.is_finite()&&(-63.0..79.0).contains(&p.x)&&(149.9..155.0).contains(&p.y)&&(1.0..15.0).contains(&p.z)
+}
+#[cfg(feature="qa-cartography-app-live")]
+fn ml_floor(x:i32)->BlockId{if (-32..0).contains(&x){crate::block::DEEPSLATE}else{crate::block::STONE}}
+#[cfg(feature="qa-cartography-app-live")]
+fn ml_block(x:i32,y:i32,z:i32)->BlockId{
+    use crate::block::{AIR,STONE,CRAFTING_TABLE};
+    if y==148{return STONE;}if y==149{return ml_floor(x);}
+    if (150..=153).contains(&y)&&(x==-64||x==79||z==0||z==15){return STONE;}
+    if IVec3::new(x,y,z)==ML_UNKNOWN{return CRAFTING_TABLE;}AIR
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_resident_scope(w:&World)->bool{
+    w.seed==ML_SEED&&w.dimension==Dimension::Overworld&&w.chunk_count()==9
+        &&ml_positions().into_iter().all(|p|w.chunk(p).is_some())
+        &&w.get_block(ML_UNKNOWN)==crate::block::CRAFTING_TABLE
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_world_scope(w:&World)->bool{
+    if !ml_resident_scope(w){return false;}
+    for cp in ml_positions(){
+        let Some(c)=w.chunk(cp)else{return false;};if !c.edited{return false;}
+        for y in 0..crate::chunk::WORLD_HEIGHT{for lz in 0..16{for lx in 0..16{
+            if c.get(lx,y,lz)!=ml_block(cp.x*16+lx,y,lz){return false;}
+        }}}
+    }true
+}
+#[cfg(feature="qa-cartography-app-live")]
+fn ml_base_maps()->Result<MapStore,SaveError>{
+    let mut maps=MapStore::default();let id=maps.create_empty_map_at(4,4,Dimension::Overworld).map_err(|_|invalid())?;
+    if id.value()!=0{return Err(invalid());}Ok(maps)
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_expected_pixel(x:usize,z:usize)->u8{
+    let wx=x as i32-64;let wz=z as i32-64;
+    if !(-64..64).contains(&wx)||!(0..16).contains(&wz)||wx==ML_UNKNOWN.x{return 0;}
+    // Independent resident geometry and source shade thresholds. First valid
+    // row follows absent-height zero, perimeter top is153 vs floor149.
+    if wx==-64{return 44+if wz==0{2}else{1};}
+    if wz==0||wz==15{return 46;}
+    let base=if ml_floor(wx)==crate::block::DEEPSLATE{59}else{11};
+    base*4+if wz==1{0}else{1}
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_maps_valid(maps:&MapStore)->bool{
+    let Ok(mut check)=ml_base_maps()else{return false;};let Some(id)=maps.id_from_value(0)else{return false;};
+    if maps.len()!=1{return false;}let Some(state)=maps.get(id)else{return false;};
+    let mut written=Vec::new();
+    for z in 0..128{for x in 0..128{
+        let value=state.color(x,z).unwrap_or(0);if value==0{continue;}
+        if value!=ml_expected_pixel(x,z){return false;}written.push((x,z,value));
+    }}
+    if check.update_pixel_batch(id,Dimension::Overworld,&written).ok()!=Some(written.len()){return false;}
+    check.encode()==maps.encode()
+}
+#[cfg(feature="qa-cartography-app-live")]
+fn ml_validate(g:&SaveGame,maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds)->Result<(),SaveError>{
+    if total!=0||!ml_world_scope(&g.world)||!ml_maps_valid(maps)||rows.len()!=1||g.world.native_clock.is_none()
+        ||!g.furnaces.is_empty()||!g.chests.is_empty()||!g.button_timers.is_empty()||!g.enchanting.is_empty()||!g.anvils.is_empty()
+        ||!g.brewing.is_empty()||!g.village_mobs.is_empty()||g.wither.is_some()||!g.beacons.is_empty()||g.ecossistema.is_some()
+        ||g.others.len()!=2{return Err(invalid());}
+    let p=g.player.as_ref().ok_or_else(invalid)?;
+    if !ml_player_in_room(p.pos)||p.spawn!=ml_spawn()||!p.yaw.is_finite()||!p.pitch.is_finite()
+        ||p.survival.mode!=crate::survival::GameMode::Survival||p.survival.is_dead()||p.survival.inventory.selected>1
+        ||p.survival.offhand().is_some(){return Err(invalid());}
+    let normal=ItemRegistry::new();for(i,slot)in p.survival.inventory.slots.iter().enumerate(){
+        if *slot!=if i==1{Some(ItemStack::new(&normal,crate::item::ITEM_STONE,1))}else{None}{return Err(invalid());}
+    }
+    let row=rows.get(&Key::Inventory(0)).ok_or_else(invalid)?;let id=maps.id_from_value(0).ok_or_else(invalid)?;
+    if row.drop.is_some()||row.stack!=ids.filled_stack(id,NonZeroU8::new(1).unwrap(),maps,registry).map_err(|_|invalid())?{return Err(invalid());}
+    let empty=TechState::default();
+    for(d,dim)in g.others.iter().zip([Dimension::Infernal,Dimension::Final]){
+        if d.dimension!=dim||d.world.dimension!=dim||d.world.seed!=dim.seed_for(ML_SEED)||d.world.chunk_count()!=0
+            ||!d.furnaces.is_empty()||!d.chests.is_empty()||!d.button_timers.is_empty()||!d.enchanting.is_empty()||!d.anvils.is_empty()
+            ||!d.brewing.is_empty()||!d.village_mobs.is_empty()||d.wither.is_some()||!d.beacons.is_empty()||!d.world.drop_records().is_empty()
+            ||!d.tech.machines.is_empty()||!d.tech.conduits.is_empty()||d.tech.digital!=empty.digital||d.tech.kinetic!=empty.kinetic{return Err(invalid());}
+    }Ok(())
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_open(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,_permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<AppLoaded,SaveError>{
+    if !bytes.starts_with(MAGIC)||decode_for(bytes,registry,ids,Scope::App).is_ok(){return Err(invalid());}
+    let loaded=decode_for(bytes,registry,ids,Scope::GraphicsLive)?;
+    if game_from_bytes(bytes).is_ok()||game_from_bytes(&stripped_projection(bytes)?).is_ok(){return Err(invalid());}
+    Ok(AppLoaded{game:loaded.game,maps:loaded.maps,live_drops:loaded.live_drops})
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_project(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,live:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
+    if !ml_world_scope(world)||!chests.is_empty()||!live.is_empty()||!ml_maps_valid(maps){return Err(invalid());}
+    project_claims(world,player,chests,live,maps,registry,ids,Scope::GraphicsLive)
+}
+#[cfg(feature="qa-cartography-app-live")]
+impl AppProjection{
+    pub(crate) fn encode_live(&self,native:&[u8],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+        let out=encode_for(native,maps,&self.rows,self.source_drops.len(),registry,ids,Scope::GraphicsLive)?;
+        let loaded=decode_for(&out,registry,ids,Scope::GraphicsLive)?;
+        if loaded.native!=native||!self.matches_live(loaded.game.player.as_ref().ok_or_else(invalid)?,&loaded.game.chests,&loaded.live_drops)||loaded.maps!=*maps{return Err(invalid());}Ok(out)
+    }
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_witnesses(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,_permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<(Vec<u8>,Vec<u8>),SaveError>{
+    let loaded=decode_for(bytes,registry,ids,Scope::GraphicsLive)?;Ok((loaded.native,stripped_projection(bytes)?))
+}
+#[cfg(feature="qa-cartography-app-live")]
+pub(crate) fn ml_author_fixture(registry:&ItemRegistry,ids:MapItemIds,permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<(Vec<u8>,Vec<u8>,Vec<u8>,Vec<u8>),SaveError>{
+    let mut w=World::new(ML_SEED);
+    for cp in ml_positions(){
+        let mut c=crate::chunk::Chunk::new(cp);
+        for y in 148..=153{for z in 0..16{for x in 0..16{c.set(x,y,z,ml_block(cp.x*16+x,y,z));}}}
+        c.edited=true;w.insert_chunk(c);
+    }
+    let normal=ItemRegistry::new();let mut state=crate::survival::SurvivalState::new();
+    state.inventory.slots[1]=Some(ItemStack::new(&normal,crate::item::ITEM_STONE,1));
+    let p=ml_spawn();let player=PlayerSave::new(p,-std::f32::consts::FRAC_PI_2,0.,p,state);
+    let plain=game_to_bytes(&w,Some(&player),&HashMap::new());
+    w.native_clock=Some(crate::native_world_clock::Clock::from_parts(6000,0,0,true).map_err(|_|invalid())?);
+    let native=game_to_bytes(&w,Some(&player),&HashMap::new());
+    let g=game_from_bytes(&native)?;let maps=ml_base_maps()?;
+    let mut live=g.player.clone().ok_or_else(invalid)?;
+    live.survival.inventory.slots[0]=Some(ids.filled_stack(maps.id_from_value(0).unwrap(),NonZeroU8::new(1).unwrap(),&maps,registry).map_err(|_|invalid())?);
+    let projection=ml_project(&g.world,&live,&HashMap::new(),&[],&maps,registry,ids)?;
+    let outer=projection.encode_live(&native,&maps,registry,ids)?;
+    let loaded=ml_open(&outer,registry,ids,permit)?;
+    if loaded.maps!=maps||loaded.game.player.as_ref()!=Some(&live){return Err(invalid());}
+    let stripped=stripped_projection(&outer)?;Ok((plain,native,outer,stripped))
+}
+
+#[cfg(all(test,feature="qa-cartography-app-live"))]
+#[test]
+fn mgl_native_corridor_independent_motion_and_unknown(){
+    let (reg,ids,permit)=crate::launch_root::map_runtime::app_live::author_registry().unwrap();
+    let(_,native,outer,_)=ml_author_fixture(&reg,ids,&permit).unwrap();
+    let loaded=ml_open(&outer,&reg,ids,&permit).unwrap();let w=&loaded.game.world;assert!(ml_world_scope(w));
+    let mut maps=loaded.maps;let id=maps.id_from_value(0).unwrap();let mut raster=crate::cartography_raster_tick::RasterSteps::default();
+    let mut unknown=0;let mut unloaded=0;
+    for _ in 0..16{let report=raster.tick(&mut maps,id,w,-62.5,2.5,true,true).unwrap();unknown+=report.unresolved_columns;unloaded+=report.unloaded_pixels;}
+    assert!(unknown>0&&unloaded>0);assert!(ml_maps_valid(&maps));assert_eq!(maps.get(id).unwrap().color(127,79),Some(0));
+    for _ in 0..16{raster.tick(&mut maps,id,w,-60.5,2.5,true,true).unwrap();}
+    assert!(ml_maps_valid(&maps));assert_eq!(maps.get(id).unwrap().color(127,79),Some(46));
+    assert_eq!(maps.get(id).unwrap().color(6,75),Some(0));
+    let before=maps.encode();assert!(!raster.tick(&mut maps,id,w,-60.5,2.5,false,true).unwrap().stepped);assert_eq!(raster.step(id),32);assert_eq!(maps.encode(),before);
+    assert_eq!(ml_witnesses(&outer,&reg,ids,&permit).unwrap().0,native);assert_eq!(w.chunk_count(),9);
+    println!("MGL_CORRIDOR_REFERENCE_OK resident=9 far_before=0 far_after=46 unknown_refused={unknown} nonresident={unloaded} inactive=1 native_exact=1");
 }

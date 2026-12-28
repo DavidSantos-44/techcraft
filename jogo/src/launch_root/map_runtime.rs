@@ -235,3 +235,7 @@ pub mod app_craft;
 #[cfg(feature="qa-cartography-app-exploration")]
 #[path="map_app_exploration.rs"]
 pub mod app_exploration;
+
+#[cfg(feature="qa-cartography-app-live")]
+#[path="map_app_live.rs"]
+pub mod app_live;

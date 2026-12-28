@@ -2186,5 +2186,5 @@ fn g47_end_java_only_signed_focus_scope(){
 #[cfg(feature="qa-cartography-graphics-capability")]
 pub mod map_graphics;
 
-#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration"))]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live"))]
 pub mod map_runtime;
