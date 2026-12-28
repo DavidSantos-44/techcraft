@@ -29,6 +29,7 @@ with (root/"g82-render.stdout").open("wb") as out:
         else:start_linux_input(p)
         wait("SHULKER_GEODO_MAIN_PROFILE_LIVE_BODY_OK",120)
         wait("SHULKER_GEODO_MAIN_PROFILE_DRAW_PRESENT_OK",120)
+        # After real world surface, wait for the genuine pause surface before touching its controls.
         time.sleep(2)
         if os.name=="nt":
             import ctypes
@@ -38,14 +39,36 @@ with (root/"g82-render.stdout").open("wb") as out:
             u.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
             active=u.GetForegroundWindow();pid=wintypes.DWORD();u.GetWindowThreadProcessId(active,ctypes.byref(pid))
             assert pid.value==p.pid,"game focus lost"
-            for code in [27,40,40,13]:
-                u.keybd_event(code,0,0,0);time.sleep(.08);u.keybd_event(code,0,2,0);time.sleep(.7)
+            scan=u.MapVirtualKeyW(27,0);assert scan
+            u.keybd_event(27,scan,0,0);time.sleep(.35);u.keybd_event(27,scan,2,0)
         else:
             windows=subprocess.check_output(["xdotool","search","--onlyvisible","--pid",str(p.pid)],encoding="utf-8").split()
             assert windows
             subprocess.check_call(["xdotool","windowfocus","--sync",windows[-1]])
-            for code in ["Escape","Down","Down","Return"]:
-                subprocess.check_call(["xdotool","key",code]);time.sleep(.7)
+            subprocess.check_call(["xdotool","key","Escape"])
+        wait("G82_GEODO_PAUSE_PRESENT_OK",120)
+        # Exact legacy pause-button coordinates: top=.10, third center=-.245 NDC, y=.6225.
+        if os.name=="nt":
+            assert u.GetForegroundWindow()==active
+            u.GetClientRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+            u.ClientToScreen.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.POINT)]
+            r=wintypes.RECT();origin=wintypes.POINT()
+            assert u.GetClientRect(active,ctypes.byref(r)) and u.ClientToScreen(active,ctypes.byref(origin))
+            x=origin.x+(r.right-r.left)//2;y=origin.y+int((r.bottom-r.top)*.6225)
+            assert 0<=x<u.GetSystemMetrics(0) and 0<=y<u.GetSystemMetrics(1)
+            assert u.SetCursorPos(x,y)
+        else:
+            rect=dict(v.split("=",1) for v in subprocess.check_output(["xdotool","getwindowgeometry","--shell",windows[-1]],encoding="utf-8").splitlines() if "=" in v)
+            subprocess.check_call(["xdotool","mousemove","--window",windows[-1],str(int(rect["WIDTH"])//2),str(int(int(rect["HEIGHT"])*.6225))])
+        wait("G82_GEODO_SAVE_TITLE_HOVER_PRESENT_OK",120)
+        save=list((root/"mundos").glob("*/mundo.dvxl"))[0]
+        before=save.stat().st_mtime_ns
+        if os.name=="nt":
+            assert u.GetForegroundWindow()==active
+            u.mouse_event(2,0,0,0,0);time.sleep(.35);u.mouse_event(4,0,0,0,0)
+        else:subprocess.check_call(["xdotool","click", "1"])
+        wait("G82_GEODO_SAVE_TITLE_WRITE_OK",120)
+        assert save.is_file() and save.stat().st_mtime_ns>before
         wait("G82_GEODO_TITLE_ZERO_PRESENT_OK",120)
         s=contents();print(s)
         assert "gpu: erro nao capturado" not in s and "gpu: device perdido" not in s

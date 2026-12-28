@@ -20645,6 +20645,7 @@ impl ApplicationHandler for App {
                     ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
+                        #[cfg(feature="qa-shulker-geodo-render-proof")] let proof_before=gfx.frames_presented;
                         self.last_draw = gfx.draw(
                             &uniforms,
                             shadow_enabled,
@@ -20698,6 +20699,20 @@ impl ApplicationHandler for App {
                             #[cfg(feature="qa-end-panorama")]
                             if self.screen==ShellScreen::Playing&&self.world.dimension==Dimension::Final{&self.scenic_targets}else{&[]},
                         );
+                        #[cfg(feature="qa-shulker-geodo-render-proof")]
+                        if gfx.frames_presented>proof_before&&self.current_world.is_some()&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
+                            if self.screen==ShellScreen::Paused{
+                                static PAUSE:std::sync::Once=std::sync::Once::new();
+                                PAUSE.call_once(||crate::diag::info("G82_GEODO_PAUSE_PRESENT_OK"));
+                                if crate::shell::pause_buttons(aspect).iter().any(|b|b.id==crate::shell::ButtonId::SaveAndTitle&&b.enabled&&b.rect.contains(self.mouse_ndc)){
+                                    static HOVER:std::sync::Once=std::sync::Once::new();
+                                    HOVER.call_once(||crate::diag::info("G82_GEODO_SAVE_TITLE_HOVER_PRESENT_OK"));
+                                }
+                            }else if self.screen==ShellScreen::Error{
+                                static ERROR:std::sync::Once=std::sync::Once::new();
+                                ERROR.call_once(||crate::diag::info(&format!("G82_GEODO_ERROR_PRESENT trace={}:{}",self.error_title,self.error_message)));
+                            }
+                        }
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;

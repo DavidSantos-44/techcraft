@@ -1153,6 +1153,10 @@ impl App {
             self.apply_respawn_position();
         }
         if !self.save_game() { return; }
+        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        if self.screen==ShellScreen::Paused&&self.current_world.as_ref().is_some_and(|e|e.save_path.is_file())&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
+            crate::diag::info("G82_GEODO_SAVE_TITLE_WRITE_OK");
+        }
         #[cfg(feature="qa-golem-creation-app")]
         {self.golem_creation_session=None;}
         #[cfg(feature="qa-bat-native")]
