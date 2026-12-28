@@ -32,6 +32,12 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    // A separate authenticated private Cow executable owns these identities.
+    // This disposable normal/T package never borrows them or falls into a menu.
+    #[cfg(feature="qa-general82-package")]
+    if args.iter().any(|a|a=="--techcraft-qa-normal-cow-room"||a=="--techcraft-qa-normal-cow-prepare"||a=="--techcraft-qa-normal-cow-process-proof"){
+        eprintln!("GENERAL82_PRIVATE_COW_WRONG_EXE_REFUSED");std::process::exit(1);
+    }
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);

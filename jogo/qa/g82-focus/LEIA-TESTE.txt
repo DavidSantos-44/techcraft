@@ -1,0 +1,20 @@
+TECHCRAFT - PREVIA GERAL 82
+Extraia tudo numa pasta NOVA. O atualizador continua desligado.
+Coloque o seu textures.zip ao lado de TechCraft.exe. Nao substitua seus mundos pessoais.
+
+1. Jogar-Geral.cmd / Shulker - cor e concha
+   Confira cor/concha/abertura e movimento. Use os corantes da barra; mesmo cor nao deve gastar outro.
+   O piso e uma bancada nativa curta. Fique na pista ao testar o combate/relocacao.
+   Salve e saia, reabra uma vez: cor/identidade devem persistir. A arena foi preparada para testar o Shulker, nao a geracao de cidades.
+
+2. Jogar-Geral.cmd / Papagaio - domar e seguir
+   Veja modelo, cores, voo, domar/seguir/sentar e ombro. Teste o movimento e aparência adaptados.
+   Papagaio - poleiros e festa: observe poleiros e o movimento perto da jukebox.
+   Os discos so tocam com os seus arquivos locais autorizados. Nao ha audio de terceiros no pacote.
+
+3. Jogar-Morcego.cmd (modo nativo T separado)
+   Abra Morcego nativo, veja repouso, acordar e voo. Salve/reabra uma vez.
+   Usa a sua instalacao/ZIP original local com as folhas de morcego e endermite. Se nao localizar, selecione o arquivo local.
+   O mundo Endermite nativo e o executavel recovery-identity.exe sao apenas as identidades exigidas do escopo; nao precisa repetir testes.
+
+Os testes anteriores so entram abaixo se ainda estiverem pendentes no momento da entrega.

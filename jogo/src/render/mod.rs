@@ -2472,16 +2472,17 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
-        #[cfg(all(feature="visual-shulker-astra",not(feature="qa-shulker-geodo-render-proof")))]
+        #[cfg(all(feature="visual-shulker-astra",not(any(feature="qa-shulker-geodo-render-proof",feature="qa-general82-package"))))]
         {stats.entity_vertices+=self.geodo.upload(&self.queue,shell_frame);}
-        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        #[cfg(all(feature="visual-shulker-astra",any(feature="qa-shulker-geodo-render-proof",feature="qa-general82-package")))]
         let geodo_vertex_count=self.geodo.upload(&self.queue,shell_frame);
-        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        #[cfg(all(feature="visual-shulker-astra",any(feature="qa-shulker-geodo-render-proof",feature="qa-general82-package")))]
         {stats.entity_vertices+=geodo_vertex_count;}
         #[cfg(feature="visual-morcego-astra")]
         let vesper_indices=match (&mut self.vesper,bat_frame){(Some(rig),Some(frame))=>rig.upload(&self.queue,frame),_=>0};
         #[cfg(feature="visual-morcego-astra")]{stats.entity_vertices+=vesper_indices;}
-        #[cfg(feature="qa-irisara-native-visual")]{stats.entity_vertices+=self.irisara.upload(&self.queue,bird_frame);}
+        #[cfg(feature="qa-irisara-native-visual")]let irisara_vertices=self.irisara.upload(&self.queue,bird_frame);
+        #[cfg(feature="qa-irisara-native-visual")]{stats.entity_vertices+=irisara_vertices;}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
@@ -2494,7 +2495,8 @@ impl Gfx {
         #[cfg(feature="visual-blaze-astra")]{stats.entity_vertices+=self.faisca.upload(&self.queue,blaze_frame);}
         #[cfg(feature="visual-ghast-astra")]{stats.entity_vertices+=self.lamento.upload(&self.queue,ghast_frame);}
         #[cfg(feature="visual-slime-astra")]{stats.entity_vertices+=self.gel.upload(&self.queue,slime_frame);}
-        #[cfg(feature="visual-endermite-astra")]{stats.entity_vertices+=self.fenda.upload(&self.queue,mites);}
+        #[cfg(feature="visual-endermite-astra")]let fenda_indices=self.fenda.upload(&self.queue,mites);
+        #[cfg(feature="visual-endermite-astra")]{stats.entity_vertices+=fenda_indices;}
         #[cfg(feature="visual-magma-astra")]{stats.entity_vertices+=self.basalto.upload(&self.queue,lava_frame);}
         #[cfg(feature="visual-silverfish-astra")]{stats.entity_vertices+=self.argento.upload(&self.queue,silvers);}
         #[cfg(feature="visual-piglin-astra")]{stats.entity_vertices+=self.aurum.upload(&self.queue,guards);}
@@ -2868,6 +2870,26 @@ impl Gfx {
             assert_eq!(stats.entity_vertices,0,"old entity counts survived actual title");
             static TITLE:std::sync::Once=std::sync::Once::new();
             TITLE.call_once(||crate::diag::info("G82_GEODO_TITLE_ZERO_PRESENT_OK geodo=0 all_entities=0"));
+        }
+        #[cfg(all(feature="qa-general82-package",feature="qa-general81-ordinary-composite",feature="visual-shulker-astra"))]
+        if geodo_vertex_count>0{
+            static GEODO:std::sync::Once=std::sync::Once::new();
+            GEODO.call_once(||if shell_ui::general82_package_root(Path::new("mundos")){crate::diag::info(&format!("GENERAL82_GEODO_PRESENT_OK vertices={geodo_vertex_count}"))});
+        }
+        #[cfg(all(feature="qa-general82-package",feature="qa-general81-ordinary-composite",feature="qa-irisara-native-visual"))]
+        if irisara_vertices>0{
+            static LORO:std::sync::Once=std::sync::Once::new();
+            LORO.call_once(||if shell_ui::general82_package_root(Path::new("mundos")){crate::diag::info(&format!("GENERAL82_IRISARA_PRESENT_OK vertices={irisara_vertices}"))});
+        }
+        #[cfg(all(feature="qa-general82-package",feature="visual-morcego-astra"))]
+        if vesper_indices>0&&crate::launch_root::authenticated_bat_root().is_some(){
+            static VESPER:std::sync::Once=std::sync::Once::new();
+            VESPER.call_once(||crate::diag::info(&format!("GENERAL82_VESPER_T_PRESENT_OK indices={vesper_indices}")));
+        }
+        #[cfg(all(feature="qa-general82-package",feature="visual-endermite-astra"))]
+        if fenda_indices>0&&self.endermite_tile.is_some()&&crate::launch_root::authenticated_endermite_root().is_some(){
+            static FENDA:std::sync::Once=std::sync::Once::new();
+            FENDA.call_once(||crate::diag::info(&format!("GENERAL82_FENDA_T_PRESENT_OK indices={fenda_indices} local_tile=1")));
         }
         self.frames_presented += 1;
         #[cfg(feature="qa-vesper-app-proof")]
@@ -24178,6 +24200,57 @@ mod dot_shulker_app {
         (app, marker)
     }
 
+    #[cfg(all(feature="visual-shulker-astra",feature="qa-general82-package"))]
+    #[test]
+    fn shulker_geodo_author_preinteraction_preview(){
+        let Some(root)=std::env::var_os("TECHCRAFT_G82_SHULKER_AUTHOR_ROOT")else{return;};
+        let root=std::path::PathBuf::from(root).canonicalize().unwrap();
+        let binding=crate::launch_root::select_process().expect("normal binding");
+        assert_eq!(binding.mode(),"normal");
+        assert_eq!(binding.root().canonicalize().unwrap(),root);
+        assert_eq!(std::env::current_dir().unwrap().canonicalize().unwrap(),root);
+        crate::launch_root::install_process_binding(&binding).unwrap();
+        let worlds=root.join("mundos");std::fs::create_dir(&worlds).unwrap();
+        let (mut stage,marker)=reward_arena(true);
+        let entry=crate::shell::create_world_entry(&worlds,"Shulker - cor e concha",stage.base_seed,GameMode::Survival.name()).unwrap();
+        let dye=crate::dye_palette::DyeColor::Cyan;
+        let second=crate::dye_palette::DyeColor::Red;
+        stage.survival.inventory.slots[0]=Some(ItemStack::new(&stage.items,dye.dye(),2));
+        stage.survival.inventory.slots[1]=Some(ItemStack::new(&stage.items,second.dye(),2));
+        stage.survival.inventory.slots[2]=Some(ItemStack::new(&stage.items,crate::item::ITEM_DIAMOND_PICKAXE,1));
+        stage.survival.inventory.slots[3]=Some(ItemStack::new(&stage.items,crate::item::ITEM_DIAMOND_SWORD,1));
+        stage.survival.inventory.slots[4]=Some(ItemStack::new(&stage.items,crate::item::ITEM_SHIELD,1));
+        stage.survival.inventory.slots[5]=Some(ItemStack::new(&stage.items,crate::item::ITEM_BREAD,8));
+        let guard=&stage.endgame.shulkers.guards[0];
+        assert_eq!(guard.pos,marker);assert_eq!(guard.tint,10);assert_eq!(guard.health,30.);
+        let d=guard.center()-stage.player.eye();
+        stage.player.yaw=(-d.x).atan2(-d.z);stage.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        assert!(stage.endgame.shulkers.extensions().is_empty());
+        assert!(stage.drops.is_empty()&&stage.endgame.projectiles.is_empty());
+        stage.current_world=Some(entry.clone());assert!(stage.save_game(),"{}",stage.error_message);drop(stage);
+        let bytes=std::fs::read(&entry.save_path).unwrap();
+        assert!(bytes.windows(4).any(|b|b==b"SHK1"));
+        assert!(!bytes.windows(4).any(|b|b==b"SHK2"));
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+        assert_eq!(a.screen,ShellScreen::Title);assert!(a.current_world.is_none());
+        assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+        let row=a.worlds.iter().position(|e|e.name==entry.name).unwrap();assert_eq!(row,0);
+        a.mouse_ndc=crate::shell::world_row_rects(16./9.)[row].center();assert!(!a.shell_click());
+        assert_eq!(a.screen,ShellScreen::Loading);assert!(a.current_world.is_none());
+        for _ in 0..5{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        assert_eq!(a.world.dimension,Dimension::Final);assert!(!a.survival.mode.is_creative());
+        assert_eq!(a.endgame.shulkers.guards.len(),1);
+        assert_eq!(a.endgame.shulkers.guards[0].pos,marker);
+        assert_eq!(a.endgame.shulkers.guards[0].tint,10);
+        assert!(a.endgame.shulkers.extensions().is_empty());
+        assert_eq!(a.survival.inventory.slots[0].unwrap().count,2);
+        assert_eq!(a.survival.inventory.slots[1].unwrap().count,2);
+        assert_eq!(a.survival.inventory.slots[2].unwrap().item,crate::item::ITEM_DIAMOND_PICKAXE);
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes,"author fixture must remain preinteraction");
+        println!("G82_SHULKER_PREINTERACTION_STAGE_OK ordinary=1 actual_visible_row=1 after_open_bytes_exact=1 default_tint=1 one_native_guard=1 old_SHK1=1 no_extensions=1");
+    }
+    
     #[test]
     #[cfg(feature="visual-shulker-astra")]
     fn shulker_geodo_interacao(){

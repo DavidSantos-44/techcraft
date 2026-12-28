@@ -1,0 +1,166 @@
+name: "TechCraft Geral 82 exact independent preview package"
+on:
+  push:
+    branches: ['dot/qa-general82-package-r6']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  NORMAL: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra,qa-general82-package'
+  T_SCOPE: 'visual-morcego-astra,visual-endermite-astra,qa-camaras,qa-cidade-ancestral,qa-endermite-native,qa-end-normal-world,qa-general82-package'
+  COW_BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact complete source tree and prior dual source jobs, harness-only correction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python qa-trabalho/integracao/g82_package_provenance.py
+          python qa-trabalho/integracao/g82_package_dependencies.py
+  windows-package:
+    needs: source
+    runs-on: windows-latest
+    timeout-minutes: 140
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact prerequisites and selection again on artifact job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python qa-trabalho/integracao/g82_package_provenance.py
+          if($LASTEXITCODE){throw 'source package provenance'}
+          python qa-trabalho/integracao/g82_package_dependencies.py
+          if($LASTEXITCODE){throw 'exact dependency gates'}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g82-package
+      - name: Reuse exact R5 compiled quarantine bytes and verify pristine extraction
+        id: zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $download=Join-Path $env:RUNNER_TEMP 'g82-quarantine-raw.zip'
+          $prereq=Join-Path $env:RUNNER_TEMP 'G82 quarantine exact bytes'
+          $extracted=Join-Path $env:RUNNER_TEMP 'G82 exact extraction'
+          python qa-trabalho/integracao/g82_quarantine_extract.py $download $prereq $extracted
+          if($LASTEXITCODE){throw 'exact R5 quarantine/ZIP/pristine extraction'}
+          $root=Join-Path $extracted 'TechCraft-Geral-82'
+          "G82_EXTRACTED=$root" >> $env:GITHUB_ENV
+          "G82_STAGES=$prereq" >> $env:GITHUB_ENV
+          "G82_EXES=$prereq" >> $env:GITHUB_ENV
+          "file=$(Join-Path $prereq 'TechCraft-Geral-82.zip')" >> $env:GITHUB_OUTPUT
+      - name: Actual extracted normal and signed T launcher visible rows and local atlas
+        run: |
+          python qa-trabalho/integracao/g82_package_windows_ui.py $env:G82_EXTRACTED
+          if($LASTEXITCODE){throw 'actual extracted GUI/atlas'}
+      - name: Exact extracted menu handlers, scoped rows and cold native Geodo/equine/livestock
+        run: |
+          $model=Join-Path $env:RUNNER_TEMP 'G82 menu model'
+          Copy-Item -LiteralPath $env:G82_EXTRACTED -Destination $model -Recurse
+          Copy-Item -LiteralPath (Join-Path $env:G82_EXES 'MenuAuditRunner.exe') (Join-Path $model 'MenuAuditRunner.exe')
+          Get-ChildItem Env:|Where-Object Name -like 'TECHCRAFT_*'|ForEach-Object{Remove-Item "Env:$($_.Name)"}
+          $env:G82_MENU_AUDIT_FIXTURE='1';$env:TECHCRAFT_UPDATE_URL='off';$env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:MINECRAFT_HOME=Join-Path $model 'empty-java';$env:APPDATA=Join-Path $model 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA|Out-Null
+          Push-Location $model
+          try{
+            & .\MenuAuditRunner.exe --exact render::shell_ui::general82_exact_package_ordinary_rows_and_native_cold --nocapture --test-threads=1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'g82-menu.log')
+            if($LASTEXITCODE){throw 'exact selected real menu'}
+            foreach($m in @('G82_MENU_EXACT_PAGE_OK','G82_EXTRACTED_GEODO_COLD_OK','G82_MENU_ALL_ORDINARY_OPEN_OK')){if(!(Select-String -LiteralPath (Join-Path $env:RUNNER_TEMP 'g82-menu.log') -Pattern $m -Quiet)){throw "Missing $m"}}
+          }finally{Pop-Location;Remove-Item Env:G82_MENU_AUDIT_FIXTURE}
+      - name: Actual extracted release parrot and signed T native cold, private Cow scope if selected
+        run: |
+          python qa-trabalho/integracao/g82_extracted_native_process.py $env:G82_EXTRACTED (Join-Path $env:G82_STAGES 'endermite-expiry')
+          if($LASTEXITCODE){throw 'extracted release cold scopes'}
+      - name: Extracted exact private Cow launcher and real GUI on separate copy
+        run: |
+          if(Test-Path (Join-Path $env:G82_EXTRACTED 'Vaca-QA')){
+            $copy=Join-Path $env:RUNNER_TEMP 'G82 private cow GUI'
+            Copy-Item -LiteralPath $env:G82_EXTRACTED -Destination $copy -Recurse
+            $env:TC_COW_GUI_ROOT=Join-Path $copy 'Vaca-QA'
+            $evidence=Join-Path $env:RUNNER_TEMP 'g82-cow-extracted-gui.log'
+            & ./qa-trabalho/integracao/g82_cow_extracted_launcher_gui.ps1 | Tee-Object -FilePath $evidence
+            foreach($marker in @('G82_COW_EXTRACTED_SELECTOR_OK','NORMAL_COW_PLAYABLE_GUI_OK','G82_COW_GUI_CLEANUP_OK')){
+              if(!(Select-String -LiteralPath $evidence -Pattern $marker -Quiet)){throw "Missing actual Cow GUI/cleanup $marker"}
+            }
+            foreach($name in @('cow-gui-pending.dvxl','cow-gui-spent.dvxl')){
+              $file=Join-Path $env:RUNNER_TEMP $name
+              if(!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0){throw "Missing actual GUI checkpoint $name"}
+            }
+          }
+      - name: Current combined normal reader refuses actual private extracted saves
+        run: |
+          if(Test-Path (Join-Path $env:G82_EXTRACTED 'Vaca-QA')){
+            $env:TC_NORMAL_COW_PLAYABLE_EXPORT=Join-Path $env:RUNNER_TEMP 'cow-playable-proof-export'
+            Push-Location jogo
+            try{
+              cargo test --locked --features $env:NORMAL --test g82_private_cow_current_reader -- --nocapture | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'g82-cow-current.log')
+              if($LASTEXITCODE -or !(Select-String -LiteralPath (Join-Path $env:RUNNER_TEMP 'g82-cow-current.log') -Pattern 'G82_NORMAL_COW_CURRENT_READER_REFUSED' -Quiet)){throw 'current normal archive boundary'}
+            }finally{Pop-Location}
+          }
+      - uses: actions/checkout@v4
+        with:
+          ref: 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          path: cow-reader-harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: eb09979653313ebf723f681e10736d68fe6b898f
+          path: cow-prior-neo
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: cow-prior-g81
+          persist-credentials: false
+      - name: Exact private Cow extracted full/stripped earlier readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          extracted="$(cygpath -u "$G82_EXTRACTED")"
+          if [[ -d "$extracted/Vaca-QA" ]];then
+            test "$(git -C cow-reader-harness rev-parse HEAD)" = 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+            test "$(git -C cow-prior-neo rev-parse HEAD)" = eb09979653313ebf723f681e10736d68fe6b898f
+            test "$(git -C cow-prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+            cat cow-reader-harness/jogo/qa/normal_cow_playable_prior_neo.rs >> cow-prior-neo/jogo/src/save/normal_egg_profile.rs
+            cp cow-reader-harness/jogo/tests/qa_normal_cow_playable_prior_g81.rs cow-prior-g81/jogo/tests/
+            export TC_NORMAL_COW_PLAYABLE_EXPORT="$RUNNER_TEMP/cow-playable-proof-export"
+            export CARGO_TARGET_DIR="$(pwd)/jogo/target"
+            cargo test --locked --manifest-path cow-prior-neo/jogo/Cargo.toml --features "$COW_BASE,qa-normal-egg-pending-stock" --lib normal_cow_prior_playable_neo_proof -- --nocapture | tee "$RUNNER_TEMP/g82-cow-neo.log"
+            grep -q NORMAL_COW_PLAYABLE_PRIOR_NEO_OK "$RUNNER_TEMP/g82-cow-neo.log"
+            cargo test --locked --manifest-path cow-prior-g81/jogo/Cargo.toml --features "$COW_BASE" --test qa_normal_cow_playable_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/g82-cow-g81.log"
+            grep -q NORMAL_COW_PLAYABLE_PRIOR_G81_OK "$RUNNER_TEMP/g82-cow-g81.log"
+          fi
+      - name: Reverify pristine exact extracted hashes before upload
+        run: |
+          python -c "import sys;from pathlib import Path;sys.path.insert(0,'qa-trabalho/integracao');from g82_zip_verify import verify;verify(Path(r'$env:G82_EXTRACTED'));print('G82_PRISTINE_EXTRACTED_FINAL_OK')"
+          if($LASTEXITCODE){throw 'pristine extraction changed'}
+          $archive=Join-Path $env:G82_EXES 'TechCraft-Geral-82.zip'
+          if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c4f523f0a0a71801e2ba28329955b59f4a5b666adbd4007285c365a024acf765'){throw 'original R5 archive bytes changed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Geral-82
+          path: ${{ steps.zip.outputs.file }}
+          if-no-files-found: error
+          retention-days: 14
