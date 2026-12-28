@@ -870,6 +870,7 @@ pub struct Mob {
     // generic body does not acquire the candidate dimensions.
     #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:bool,
     #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:bool,
+    #[cfg(feature="qa-normal-egg-cow-fixture")] normal_cow_lifetime:[u64;3],
     #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:Option<crate::spawn_egg_farm::RabbitVariant>,
     #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:bool,
     #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:bool,
@@ -1112,6 +1113,7 @@ impl Mob {
             #[cfg(feature="qa-skeleton-trap-credit")] trap_player_credit:0,
             #[cfg(feature="qa-farm-source-dimensions")] source_farm_dimensions_selected:false,
             #[cfg(feature="qa-spawn-egg-farm")] egg_spawned:false,
+            #[cfg(feature="qa-normal-egg-cow-fixture")] normal_cow_lifetime:[0;3],
             #[cfg(feature="qa-spawn-egg-farm")] egg_rabbit_variant:None,
             #[cfg(feature="qa-armadillo-threat-contract")] armadillo_source_threat_selected:false,
             #[cfg(feature="qa-contact-hostile-archive")] contact_hostile_archive:false,
@@ -1375,6 +1377,8 @@ impl Mob {
     }
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn mark_egg_spawned(&mut self)->bool{
+        #[cfg(feature="qa-normal-egg-cow-fixture")]
+        if self.normal_cow_marker().is_some(){return false}
         let supported=matches!(self.kind,MobKind::Chicken|MobKind::Cow|MobKind::Pig|MobKind::Sheep);
         #[cfg(feature="qa-spawn-egg-mooshroom")] let supported=supported||self.kind.is_mooshroom();
         #[cfg(feature="qa-spawn-egg-polar-bear")] let supported=supported||self.kind==MobKind::PolarBear;
@@ -1387,6 +1391,21 @@ impl Mob {
     pub(crate) fn egg_rabbit_variant(&self)->Option<crate::spawn_egg_farm::RabbitVariant>{self.egg_rabbit_variant}
     #[cfg(feature="qa-spawn-egg-farm")]
     pub(crate) fn egg_spawned(&self)->bool{self.egg_spawned}
+    #[cfg(feature="qa-normal-egg-cow-fixture")]
+    pub(crate) fn normal_cow_marker(&self)->Option<crate::normal_egg_origin_core::Marker>{
+        let [lo,hi,token]=self.normal_cow_lifetime;
+        let instance=crate::normal_egg_origin_core::Instance::from_observed(u128::from(lo)|(u128::from(hi)<<64))?;
+        (token!=0).then_some(crate::normal_egg_origin_core::Marker{instance,token})
+    }
+    /// Only selected adult Cow in the explicit app fixture. The normal
+    /// lifetime stamp is independent of the signed QA origin bit.
+    #[cfg(feature="qa-normal-egg-cow-fixture")]
+    pub(crate) fn mark_normal_cow(&mut self,marker:crate::normal_egg_origin_core::Marker,from_detached:bool)->bool{
+        if !crate::save::normal_egg_profile::fixture_access()||self.kind!=MobKind::Cow||self.id==0||self.id&1==0||self.id>u64::MAX>>1
+            ||!self.farm_kept||self.eco_id.is_some()||self.is_juvenile()||self.normal_cow_lifetime!=[0;3]||marker.token==0
+            ||self.egg_spawned!=from_detached||!self.select_source_farm_dimensions(){return false}
+        let raw=marker.instance.raw();self.normal_cow_lifetime=[raw as u64,(raw>>64) as u64,marker.token];self.egg_spawned=false;true
+    }
     #[cfg(feature="qa-spawn-egg-goat-native")]
     pub(crate) fn mark_goat_source(&mut self,t:crate::goat_egg_traits::Traits)->bool{
         if self.kind!=MobKind::Goat||!t.valid()||t.baby!=self.is_juvenile()||!self.select_source_farm_dimensions()||!self.select_goat_source_horn_qa(){return false;}

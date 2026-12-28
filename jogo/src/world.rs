@@ -1103,6 +1103,15 @@ impl World {
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
         -> Result<(), crate::farm_save::FarmCodecError> {
+        #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+        if crate::save::normal_egg_profile::app_fixture_active(){
+            let anchor=if crate::farm_save::normal_header(&self.farm_archive){crate::farm_save::decode_normal(&self.farm_archive)?.1}else{None};
+            let normal=records.iter().any(|r|matches!(r.extra,Some(crate::farm_save::FarmExtra::NormalEggCow{..})));
+            if anchor.is_some()||normal{return self.set_normal_egg_farm_schema(records,anchor)}
+            // A non-anchor dimension that lost its final marked body
+            // reverts to canonical native payload only within the fixture.
+            self.farm_archive=crate::farm_save::encode(records)?;return Ok(())
+        }
         #[cfg(feature="qa-normal-egg-owner-schema")]
         if crate::farm_save::normal_header(&self.farm_archive){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
         self.farm_archive = crate::farm_save::encode(records)?;

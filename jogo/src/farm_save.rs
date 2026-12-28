@@ -804,6 +804,11 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 wool_color: mob.wool_color(),
                 egg_seconds_left: mob.egg_remaining_secs(),
                 extra: match mob.kind {
+                    #[cfg(feature="qa-normal-egg-cow-fixture")]
+                    MobKind::Cow if mob.normal_cow_marker().is_some()=>{
+                        let m=mob.normal_cow_marker().unwrap();
+                        Some(FarmExtra::NormalEggCow{instance:m.instance.raw(),token:m.token})
+                    },
                     #[cfg(feature="qa-mooshroom-egg-stew")]
                     MobKind::MooshroomBrown if mob.mooshroom_stew.is_some()&&mob.egg_spawned()=>Some(FarmExtra::MooshroomEggStew{item:mob.mooshroom_stew.unwrap()}),
                     #[cfg(feature="qa-mooshroom-stew-app")]
@@ -885,7 +890,12 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
             // Schema phase only: no native runtime marker/binder exists.
             // Never turn an ordinary-egg claim into a legacy live cow.
             #[cfg(feature="qa-normal-egg-owner-schema")]
-            Some(FarmExtra::NormalEggCow{..})=>continue,
+            Some(FarmExtra::NormalEggCow{instance,..})=>{
+                #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+                if crate::save::normal_egg_profile::app_fixture_instance()==Some(instance){}else{continue}
+                #[cfg(not(all(test,feature="qa-normal-egg-cow-fixture")))]
+                {let _=instance;continue}
+            },
             #[cfg(feature="qa-spawn-egg-goat-native")]
             Some(FarmExtra::GoatSource{..})=>{},
             Some(FarmExtra::Goat { horns, screaming }) => {
@@ -920,6 +930,11 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         };
         #[cfg(feature="qa-spawn-egg-farm")]
         match r.extra{
+            #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+            Some(FarmExtra::NormalEggCow{instance,token})=>{
+                let Some(instance)=crate::normal_egg_origin_core::Instance::from_observed(instance)else{continue};
+                if !mob.mark_normal_cow(crate::normal_egg_origin_core::Marker{instance,token},false){continue}
+            },
             Some(FarmExtra::SpawnEgg)=>assert!(mob.mark_egg_spawned()),
             #[cfg(feature="qa-mooshroom-egg-stew")]
             Some(FarmExtra::MooshroomEggStew{..})=>assert!(mob.mark_egg_spawned()),

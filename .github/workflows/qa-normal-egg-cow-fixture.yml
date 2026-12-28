@@ -1,0 +1,61 @@
+name: Normal egg Cow-only actual ordinary crosshair transaction fixture
+on:
+  push:
+    branches: [dot/qa-normal-egg-cow-fixture]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-egg-cow-fixture'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual App ordinary click/debit, native death and same-key new token after checkpoint
+        run: |
+          set -o pipefail
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/normal-cow-transaction"
+          cargo test --locked --features "$FEATURES" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/cow-app.log"
+          grep -q NORMAL_COW_FIXTURE_APP_OK "$RUNNER_TEMP/cow-app.log"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_farm:: -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_origin_core_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_lifecycle_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_detached_ -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES" --lib
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior
+          persist-credentials: false
+      - name: Exact prior G81 reader accepts ordinary, refuses actual App full/stripped four checkpoints
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_cow_fixture_prior_reader.rs ../prior/jogo/tests/qa_normal_cow_fixture_prior_reader.rs
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/normal-cow-transaction"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-egg-cow-fixture}" --test qa_normal_cow_fixture_prior_reader -- --nocapture | tee "$RUNNER_TEMP/prior-cow.log"
+          grep -q NORMAL_COW_FIXTURE_PRIOR_OK "$RUNNER_TEMP/prior-cow.log"

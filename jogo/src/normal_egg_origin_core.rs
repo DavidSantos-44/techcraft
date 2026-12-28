@@ -8,7 +8,8 @@ use crate::{dimension::Dimension,equine_cargo::Species as HorseSpecies,mobs::Mob
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash)]
 pub(crate) struct Instance(u128);
-impl Instance{pub(crate) fn from_observed(value:u128)->Option<Self>{(value!=0).then_some(Self(value))}}
+impl Instance{pub(crate) fn from_observed(value:u128)->Option<Self>{(value!=0).then_some(Self(value))}
+    pub(crate) fn raw(self)->u128{self.0}}
 /// Explicit observation by the future trusted ordinary-world authority.
 /// A seed, path, catalog item or arbitrary saved claim cannot create it.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -137,6 +138,7 @@ pub(crate) struct Snapshot{
 pub(crate) struct Authority{
     instance:Instance,limits:Limits,highwater:u64,revision:u64,
     issued:BTreeMap<u64,Key>,used:BTreeSet<Key>,live:BTreeMap<u64,Claim>,
+    compact:bool,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct Prepared{
@@ -153,14 +155,29 @@ impl Authority{
         Self::restore(scope,limits,c,Snapshot{instance,highwater:0,issued:vec![],live:vec![],items:vec![]},items,coverage,[])
     }
     pub(crate) fn restore(scope:Scope,limits:Limits,c:&Census,s:Snapshot,items:&ItemRegistry,coverage:Coverage,stacks:impl IntoIterator<Item=ItemStack>)->Result<Self,Rejected>{
+        Self::restore_policy(scope,limits,c,s,items,coverage,stacks,false)
+    }
+    /// Compact durable policy: retired tokens remain unavailable through
+    /// highwater; only current live native keys are retained. Raw keys
+    /// may be reused only after the current owner census is truly free.
+    pub(crate) fn fresh_compact(scope:Scope,limits:Limits,c:&Census,items:&ItemRegistry)->Result<Self,Rejected>{
+        let instance=scope.instance()?;
+        Self::restore_compact(scope,limits,c,Snapshot{instance,highwater:0,issued:vec![],live:vec![],items:vec![]},items,Coverage::AllOwners,[])
+    }
+    pub(crate) fn restore_compact(scope:Scope,limits:Limits,c:&Census,s:Snapshot,items:&ItemRegistry,coverage:Coverage,stacks:impl IntoIterator<Item=ItemStack>)->Result<Self,Rejected>{
+        Self::restore_policy(scope,limits,c,s,items,coverage,stacks,true)
+    }
+    fn restore_policy(scope:Scope,limits:Limits,c:&Census,s:Snapshot,items:&ItemRegistry,coverage:Coverage,stacks:impl IntoIterator<Item=ItemStack>,compact:bool)->Result<Self,Rejected>{
         let instance=scope.instance()?;
         if instance!=s.instance||instance!=c.instance{return Err(Rejected::Scope)}
         if !limits.valid()||!limits.fits(c)||s.highwater>limits.token_limit||s.issued.len()>limits.history_limit||s.live.len()>limits.live_limit{return Err(Rejected::Capacity)}
-        if u64::try_from(s.issued.len()).ok()!=Some(s.highwater){return Err(Rejected::Claim)}
+        if (!compact&&u64::try_from(s.issued.len()).ok()!=Some(s.highwater))||(compact&&s.issued.len()!=s.live.len()){return Err(Rejected::Claim)}
         if s.items!=stack_claims(coverage,items,stacks,limits.stack_limit)?{return Err(Rejected::Stack)}
         let mut issued=BTreeMap::new();let mut used=BTreeSet::new();
+        let mut prior=0;
         for (i,r) in s.issued.into_iter().enumerate(){
-            if r.token!=i as u64+1||!r.key.valid()||!matches!(r.key,Key::Mob(_)){return Err(Rejected::Claim)}
+            if ((!compact&&r.token!=i as u64+1)||(compact&&(r.token<=prior||r.token>s.highwater)))||!r.key.valid()||!matches!(r.key,Key::Mob(_)){return Err(Rejected::Claim)}
+            prior=r.token;
             if !used.insert(r.key){return Err(Rejected::Duplicate)}
             issued.insert(r.token,r.key);
         }
@@ -169,7 +186,7 @@ impl Authority{
             if r.token<=prev||issued.get(&r.token)!=Some(&r.key)||!r.kind.common()||!r.kind.fits(r.key){return Err(Rejected::Claim)}
             prev=r.token;live.insert(r.token,r);
         }
-        let a=Self{instance,limits,highwater:s.highwater,revision:0,issued,used,live};
+        let a=Self{instance,limits,highwater:s.highwater,revision:0,issued,used,live,compact};
         a.check(c,None)?;Ok(a)
     }
     /// Check canonical marker/body ownership, including no extra claims.
@@ -235,7 +252,9 @@ impl Authority{
         if b.alive{return Err(Rejected::NotDead)}
         self.check(c,Some(token))?;
         let rev=self.revision.checked_add(1).ok_or(Rejected::Exhausted)?;
-        self.live.remove(&token);self.revision=rev; // highwater + history preserved
+        self.live.remove(&token);
+        if self.compact{self.issued.remove(&token);self.used.remove(&claim.key);}
+        self.revision=rev; // highwater always preserved; full policy retains history
         Ok(claim)
     }
 }

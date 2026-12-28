@@ -86,8 +86,14 @@ fn scan_dimension(report:&mut Survey,w:&World,mobs:&[Mob],horses:&HorseFleet,cod
     let current_farm=crate::farm_save::snapshot(mobs,now);
     let farm_keys:BTreeSet<_>=current_farm.iter().map(|r|r.id).collect();
     for m in mobs{
+        #[cfg(feature="qa-normal-egg-cow-fixture")]
+        let marker=m.normal_cow_marker();
+        #[cfg(not(feature="qa-normal-egg-cow-fixture"))]
+        let marker=None;
+        #[cfg(feature="qa-normal-egg-cow-fixture")]
+        if marker.is_some()&&!crate::save::normal_egg_profile::fixture_access(){report.issue("normal-cow-unbound",d,Some(Key::Mob(m.id)),Why::Scope)}
         report.body("live-mob",Body{key:Key::Mob(m.id),dimension:d,kind:Kind::Mob(m.kind),alive:m.health>0.,
-            farm_row:farm_keys.contains(&m.id),marker:None},m.health.is_finite()&&crate::vehicle::finite(m.pos));
+            farm_row:farm_keys.contains(&m.id),marker},m.health.is_finite()&&crate::vehicle::finite(m.pos));
         if m.egg_spawned(){report.issue("signed-mob-origin",d,Some(Key::Mob(m.id)),Why::Scope);}
         #[cfg(feature="qa-creeper-egg-direct")] if m.creeper_egg_body(){report.issue("signed-creeper-origin",d,Some(Key::Mob(m.id)),Why::Scope);}
         // These private Mob target references have no complete read-only
@@ -387,3 +393,6 @@ mod tests{
 
 #[cfg(test)]
 #[path="normal_egg_owner_lifecycle.rs"] mod normal_egg_owner_lifecycle;
+
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[path="normal_egg_cow_fixture.rs"] pub(super) mod normal_egg_cow_fixture;

@@ -6728,6 +6728,10 @@ pub fn save_game_with_discoveries(
     path:&Path,
 ) -> Result<(),SaveError> {
     let bytes=game_to_bytes_with_discoveries(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
+    #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+    if normal_egg_profile::app_fixture_active(){return normal_egg_profile::app_fixture_persist(path,&bytes)}
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|crate::farm_save::normal_header(w.farm_archive())){return Err(SaveError::CorruptChunk)}
     checked_save_write(path,&bytes)
 }
 

@@ -111,7 +111,12 @@ fn read_owned(data:&[u8])->Result<(SaveGame,Ledger),SaveError>{
     if raw_wrap(&base,&ledger)?!=data{return Err(SaveError::CorruptChunk)}
     g.versao=VERSION;Ok((g,ledger))
 }
-pub(crate) fn decode(data:&[u8])->Result<SaveGame,SaveError>{Ok(read_owned(data)?.0)}
+pub(crate) fn decode(data:&[u8])->Result<SaveGame,SaveError>{
+    let (g,l)=read_owned(data)?;
+    #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+    if app_fixture_active()&&app_fixture_instance()!=Some(l.instance){return Err(SaveError::CorruptChunk)}
+    Ok(g)
+}
 #[cfg(test)]
 fn wrap(base:&[u8],ledger:&Ledger)->Result<Vec<u8>,SaveError>{
     let out=raw_wrap(base,ledger)?;read_owned(&out)?;Ok(out)
@@ -121,6 +126,71 @@ fn persist(path:&Path,base:&[u8],ledger:&Ledger)->Result<(),SaveError>{
     let bytes=wrap(base,ledger)?;
     checked_save_write_in_scope(path,&bytes,&[VERSION])
 }
+
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+use crate::normal_egg_origin_core as origin;
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+struct AppFixture{path:std::path::PathBuf,instance:u128,ledger:Option<Ledger>}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+thread_local!{static APP_FIXTURE:std::cell::RefCell<Option<AppFixture>>=const{std::cell::RefCell::new(None)};}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) struct AppFixtureGuard{_flag:Flag}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+impl Drop for AppFixtureGuard{fn drop(&mut self){APP_FIXTURE.with(|v|*v.borrow_mut()=None);}}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn begin_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{
+    let _flag=fixture()?;
+    if instance==0||!path.is_absolute()||!path.is_file(){return Err(SaveError::CorruptChunk)}
+    let path=path.canonicalize()?;
+    APP_FIXTURE.with(|v|*v.borrow_mut()=Some(AppFixture{path,instance,ledger:None}));
+    Ok(AppFixtureGuard{_flag})
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_active()->bool{fixture_access()&&APP_FIXTURE.with(|v|v.borrow().is_some())}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_instance()->Option<u128>{APP_FIXTURE.with(|v|v.borrow().as_ref().map(|s|s.instance))}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_owns(path:&Path)->bool{
+    app_fixture_active()&&path.canonicalize().ok().is_some_and(|path|APP_FIXTURE.with(|v|v.borrow().as_ref().is_some_and(|s|s.path==path)))
+}
+pub(crate) fn header(path:&Path)->bool{
+    let Ok(mut f)=std::fs::File::open(path)else{return false};let mut raw=[0u8;8];
+    std::io::Read::read_exact(&mut f,&mut raw).is_ok()&&save_version_of(&raw)==Some(VERSION)
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_read(path:&Path)->Result<origin::Snapshot,SaveError>{
+    if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
+    let (_,l)=read_owned(&std::fs::read(path)?)?;
+    if app_fixture_instance()!=Some(l.instance){return Err(SaveError::CorruptChunk)}
+    let instance=origin::Instance::from_observed(l.instance).ok_or(SaveError::CorruptChunk)?;
+    let claims:Vec<_>=l.claims.iter().map(|c|origin::Claim{token:c.token,key:origin::Key::Mob(c.id),dimension:Dimension::from_id(c.dimension).unwrap(),kind:origin::Kind::Mob(MobKind::Cow)}).collect();
+    let issued=claims.iter().map(|c|origin::Issued{token:c.token,key:c.key}).collect();
+    Ok(origin::Snapshot{instance,highwater:l.highwater,issued,live:claims,items:Vec::new()})
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_set_snapshot(path:&Path,s:&origin::Snapshot)->Result<(),SaveError>{
+    if !app_fixture_owns(path)||app_fixture_instance()!=Some(s.instance.raw())||!s.items.is_empty()||s.issued.len()!=s.live.len(){return Err(SaveError::CorruptChunk)}
+    let mut claims=Vec::with_capacity(s.live.len());
+    for (c,i) in s.live.iter().zip(&s.issued){
+        let origin::Key::Mob(id)=c.key else{return Err(SaveError::CorruptChunk)};
+        if c.kind!=origin::Kind::Mob(MobKind::Cow)||c.token!=i.token||c.key!=i.key{return Err(SaveError::CorruptChunk)}
+        claims.push(Claim{token:c.token,dimension:c.dimension.id(),id});
+    }
+    let ledger=Ledger{instance:s.instance.raw(),highwater:s.highwater,claims};ledger.validate()?;
+    APP_FIXTURE.with(|v|v.borrow_mut().as_mut().unwrap().ledger=Some(ledger));Ok(())
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_persist(path:&Path,base:&[u8])->Result<(),SaveError>{
+    if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
+    let ledger=APP_FIXTURE.with(|v|v.borrow().as_ref().and_then(|s|s.ledger.clone())).ok_or(SaveError::CorruptChunk)?;
+    persist(path,base,&ledger)
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn app_fixture_stripped(path:&Path)->Result<Vec<u8>,SaveError>{
+    if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
+    Ok(split(&std::fs::read(path)?)?.0)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;

@@ -28,6 +28,13 @@ pub(super) fn signed(path:&Path)->bool{
 }
 pub(super) fn visual_root_authenticated()->bool{crate::launch_root::ordinary_end_root().is_some_and(|r|marker(&r.join(ROOT),ROOT_SIGN))}
 pub(super) fn prepare_open(path:&Path)->Result<bool,String>{
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if crate::save::normal_egg_profile::header(path){
+        #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+        {return crate::save::normal_egg_profile::app_fixture_read(path).map(|_|false).map_err(|e|e.to_string());}
+        #[cfg(not(all(test,feature="qa-normal-egg-cow-fixture")))]
+        {return Err("Origem de ovo normal ainda exige fixture explícita".into());}
+    }
     #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path){return equine_egg_app::prepare_open(path);}
     if !claims(path){return Ok(false)}
     if !signed(path){return Err("SEG1 fora da bancada descartável assinada".into())}
@@ -93,6 +100,11 @@ impl App{
         Ok(())
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
+        #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+        if crate::save::normal_egg_profile::app_fixture_active(){return self.normal_cow_fixture_can_save()}
+        #[cfg(feature="qa-normal-egg-cow-fixture")]
+        if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(|m|m.normal_cow_marker().is_some()){return false}
+
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
         if owned{
             #[cfg(feature="qa-skeleton-egg-app")] if self.equine_egg_active(){return self.current_world.as_ref().is_some_and(|e|equine_egg_app::signed(&e.save_path))}
@@ -120,6 +132,9 @@ impl App{
         if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
     }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
+        #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+        if crate::save::normal_egg_profile::app_fixture_active(){self.normal_cow_fixture_click();return;}
+
         #[cfg(feature="qa-skeleton-egg-app")] if self.held_stack().is_some_and(|s|s.item==spawn_egg::SKELETON_HORSE){if self.equine_egg_active(){self.use_equine_egg_crosshair();}return}
         if !self.spawn_egg_active(){return}
         let Ok(site)=spawn_egg_farm::ray_site(&self.world,&self.mobs,self.survival.mode,self.player.eye(),self.player.look_dir())else{return};
