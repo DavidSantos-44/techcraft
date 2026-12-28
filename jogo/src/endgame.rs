@@ -847,6 +847,8 @@ pub enum ProjectileOrigin {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
+    #[cfg(feature="qa-ordinary-plain-bow-room")] pub(crate) ordinary_plain_arrow:Option<OrdinaryPlainArrow>,
+    #[cfg(feature="qa-ordinary-plain-bow-room")] pub(crate) ordinary_plain_pending:bool,
     #[cfg(feature="qa-skeleton-trap-arrows")] pub(crate) trap_arrow:Option<crate::horse::skeleton_arrow::TrapArrow>,
     #[cfg(feature="qa-skeleton-trap-player-bow")] pub(crate) player_gear_arrow:Option<crate::horse::player_gear_arrow::PlayerGearArrow>,
     #[cfg(feature="qa-skeleton-trap-embedded-arrow")] pub(crate) player_gear_ground:Option<crate::horse::embedded_arrow::EmbeddedArrow>,
@@ -870,6 +872,13 @@ pub struct Projectile {
     pub creative_owner: bool,
 }
 
+#[cfg(feature="qa-ordinary-plain-bow-room")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct OrdinaryPlainArrow {
+    pub flight:crate::horse::player_gear_arrow::PlayerGearArrow,
+    pub ground:Option<crate::horse::embedded_arrow::EmbeddedArrow>,
+}
+
 impl Projectile {
     pub fn new(kind: ProjectileKind, pos: Vec3, vel: Vec3, damage: f32) -> Self {
         let lifetime = match kind {
@@ -877,7 +886,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { #[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,#[cfg(feature="qa-skeleton-trap-embedded-arrow")] player_gear_ground:None,kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { #[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,#[cfg(feature="qa-skeleton-trap-embedded-arrow")] player_gear_ground:None,#[cfg(feature="qa-ordinary-plain-bow-room")] ordinary_plain_arrow:None,#[cfg(feature="qa-ordinary-plain-bow-room")] ordinary_plain_pending:false,kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, arrow_pickup:None, arrow_effect:None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}

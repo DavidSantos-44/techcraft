@@ -95,7 +95,10 @@ fn valid_projectile(p:Projectile)->bool{
         &&if p.kind==K::SplashPotion{p.item.is_some_and(|item|crate::alchemy::potion_spec(item).is_some_and(|s|s.splash)||(p.origin==O::Player&&crate::lingering::definition(item).is_some()))}else{p.item.is_none()}
 }
 fn put_projectile(out:&mut Vec<u8>,p:Projectile){
-    out.push(kind_code(p.kind));out.push(u8::from(p.recoverable)|u8::from(p.creative_owner)<<1);
+    out.push(kind_code(p.kind));
+    let flags=u8::from(p.recoverable)|u8::from(p.creative_owner)<<1;
+    #[cfg(feature="qa-ordinary-plain-bow-room")] let flags=flags|if p.ordinary_plain_arrow.is_some()||p.ordinary_plain_pending{0x80}else{0};
+    out.push(flags);
     put_vec(out,p.pos);put_vec(out,p.vel);
     for v in [p.damage,p.age,p.lifetime]{out.extend_from_slice(&v.to_le_bytes());}
     out.extend_from_slice(&p.item.map_or(u16::MAX,|i|i.0).to_le_bytes());out.extend_from_slice(&p.egg_roll.to_le_bytes());
@@ -121,14 +124,16 @@ impl<'a> Reader<'a>{
     fn i32(&mut self)->Result<i32,SaveError>{Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))}
     fn vec(&mut self)->Result<Vec3,SaveError>{Ok(Vec3::new(self.f32()?,self.f32()?,self.f32()?))}
     fn pos(&mut self)->Result<IVec3,SaveError>{Ok(IVec3::new(self.i32()?,self.i32()?,self.i32()?))}
-    fn projectile(&mut self)->Result<Projectile,SaveError>{
+    fn projectile(&mut self,marked:bool)->Result<Projectile,SaveError>{
         let kind=kind_from(self.u8()?).ok_or(SaveError::CorruptChunk)?;
-        let flags=self.u8()?;if flags&!3!=0{return Err(SaveError::CorruptChunk);}
+        let flags=self.u8()?;
+        let allowed=if cfg!(feature="qa-ordinary-plain-bow-room")&&marked{0x83}else{3};
+        if flags&!allowed!=0{return Err(SaveError::CorruptChunk);}
         let pos=self.vec()?;let vel=self.vec()?;let damage=self.f32()?;let age=self.f32()?;let lifetime=self.f32()?;
         let item=self.u16()?;let item=(item!=u16::MAX).then_some(ItemId(item));
         let egg_roll=self.u64()?;let tag=self.u8()?;let id=self.u64()?;let anchor=self.pos()?;
         let origin=origin_from(tag,id,anchor).ok_or(SaveError::CorruptChunk)?;
-        let p=Projectile{#[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,#[cfg(feature="qa-skeleton-trap-embedded-arrow")] player_gear_ground:None,kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,arrow_effect:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
+        let p=Projectile{#[cfg(feature="qa-skeleton-trap-arrows")] trap_arrow:None,#[cfg(feature="qa-skeleton-trap-player-bow")] player_gear_arrow:None,#[cfg(feature="qa-skeleton-trap-embedded-arrow")] player_gear_ground:None,#[cfg(feature="qa-ordinary-plain-bow-room")] ordinary_plain_arrow:None,#[cfg(feature="qa-ordinary-plain-bow-room")] ordinary_plain_pending:flags&0x80!=0,kind,origin,pos,vel,damage,age,lifetime,item,arrow_pickup:None,arrow_effect:None,egg_roll,recoverable:flags&1!=0,creative_owner:flags&2!=0};
         valid_projectile(p).then_some(p).ok_or(SaveError::CorruptChunk)
     }
     fn bolt(&mut self)->Result<Bolt,SaveError>{
@@ -140,11 +145,22 @@ impl<'a> Reader<'a>{
 }
 /// Direct serialization is infallible (historical API), but invalid
 /// flight records are rejected by the reader before the atomic file write.
-pub(crate) fn wrap_game<'a>(mut base:Vec<u8>,states:impl IntoIterator<Item=(Dimension,&'a EndgameState)>)->Vec<u8>{
+pub(crate) fn wrap_game<'a>(base:Vec<u8>,states:impl IntoIterator<Item=(Dimension,&'a EndgameState)>)->Vec<u8>{
+    wrap_game_inner(base,states,false)
+}
+#[cfg(feature="qa-ordinary-plain-bow-room")]
+pub(crate) fn wrap_plain_bow<'a>(base:Vec<u8>,states:impl IntoIterator<Item=(Dimension,&'a EndgameState)>)->Vec<u8>{
+    wrap_game_inner(base,states,true)
+}
+#[cfg(feature="qa-ordinary-plain-bow-room")]
+pub(crate) fn plain_bow_row(p:Projectile)->Vec<u8>{let mut raw=Vec::with_capacity(PROJECTILE_BYTES);put_projectile(&mut raw,p);raw}
+fn wrap_game_inner<'a>(mut base:Vec<u8>,states:impl IntoIterator<Item=(Dimension,&'a EndgameState)>,marked:bool)->Vec<u8>{
     let mut rows:Vec<_>=states.into_iter().filter(|(_,s)|!s.projectiles.is_empty()||!s.shulkers.bolts.is_empty()).collect();
-    if rows.is_empty(){return base;}
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if rows.iter().any(|(_,s)|s.projectiles.iter().any(|p|p.ordinary_plain_pending||(!marked&&p.ordinary_plain_arrow.is_some()))){return Vec::new()}
+    if rows.is_empty()&&!marked{return base;}
+    if marked&&(!cfg!(feature="qa-ordinary-plain-bow-room")||rows.iter().any(|(d,s)|*d!=Dimension::Overworld||s.projectiles.len()>64||!s.shulkers.bolts.is_empty())){return Vec::new()}
     rows.sort_by_key(|(d,_)|d.id());
-    let mut payload=MAGIC.to_vec();payload.push(rows.len()as u8);
+    let mut payload=MAGIC.to_vec();payload.push(rows.len()as u8|if marked{0x80}else{0});
     for (dim,state) in rows{
         payload.push(dim.id());payload.extend_from_slice(&(state.projectiles.len()as u32).to_le_bytes());
         for &p in &state.projectiles{put_projectile(&mut payload,p);}
@@ -174,15 +190,30 @@ pub(crate) fn split_game(data:&[u8])->Result<(Vec<u8>,&[u8]),SaveError>{
 }
 pub(crate) fn restore_game(game:&mut SaveGame,payload:&[u8])->Result<(),SaveError>{
     let mut r=Reader{bytes:payload,at:0};if r.take(4)?!=MAGIC{return Err(SaveError::CorruptChunk);}
-    let dims=r.u8()?;if !(1..=3).contains(&dims){return Err(SaveError::CorruptChunk);}
+    let raw_dims=r.u8()?;
+    let marked=raw_dims&0x80!=0;
+    if marked {
+        #[cfg(not(feature="qa-ordinary-plain-bow-room"))] return Err(SaveError::CorruptChunk);
+        #[cfg(feature="qa-ordinary-plain-bow-room")] {
+            if raw_dims&0x7f>1||game.base_seed!=crate::save::ordinary_plain_bow_profile::SEED||game.dimension!=Dimension::Overworld||game.world.seed!=crate::save::ordinary_plain_bow_profile::SEED||game.world.ordinary_plain_bow_owner||!crate::save::ordinary_plain_bow_profile::claim_inner(){return Err(SaveError::CorruptChunk);}
+            game.world.ordinary_plain_bow_owner=true;
+        }
+    }
+    let dims=raw_dims&0x7f;if !marked&&!(1..=3).contains(&dims){return Err(SaveError::CorruptChunk);}
     let mut last=None;
     for _ in 0..dims{
         let id=r.u8()?;if last.is_some_and(|old|old>=id){return Err(SaveError::CorruptChunk);}last=Some(id);
         let dim=Dimension::from_id(id).ok_or(SaveError::CorruptChunk)?;
-        let n=r.u32()?as usize;if n>MAX_PROJECTILES||n>(payload.len()-r.at)/PROJECTILE_BYTES{return Err(SaveError::CorruptChunk);}
-        let mut shots=Vec::with_capacity(n);for _ in 0..n{shots.push(r.projectile()?);}
+        if marked&&dim!=Dimension::Overworld{return Err(SaveError::CorruptChunk)}
+        let n=r.u32()?as usize;if marked&&n>64{return Err(SaveError::CorruptChunk)}if n>MAX_PROJECTILES||n>(payload.len()-r.at)/PROJECTILE_BYTES{return Err(SaveError::CorruptChunk);}
+        let mut shots=Vec::with_capacity(n);for _ in 0..n{
+            #[cfg(feature="qa-ordinary-plain-bow-room")] let start=r.at;
+            let p=r.projectile(marked)?;
+            #[cfg(feature="qa-ordinary-plain-bow-room")] if marked&&plain_bow_row(p).as_slice()!=&payload[start..r.at]{return Err(SaveError::CorruptChunk)}
+            shots.push(p);
+        }
         let time=r.f32()?;let count=r.u32()?as usize;
-        if count>crate::shulker::CAP||count>(payload.len()-r.at)/BOLT_BYTES||n==0&&count==0{return Err(SaveError::CorruptChunk);}
+        if (marked&&count!=0)||count>crate::shulker::CAP||count>(payload.len()-r.at)/BOLT_BYTES||n==0&&count==0{return Err(SaveError::CorruptChunk);}
         let mut bolts=Vec::with_capacity(count);for _ in 0..count{bolts.push(r.bolt()?);}
         let end=if dim==game.dimension{&mut game.endgame}else{
             &mut game.others.iter_mut().find(|w|w.dimension==dim).ok_or(SaveError::CorruptChunk)?.endgame

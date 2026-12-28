@@ -1,0 +1,73 @@
+name: "Private plain bow OBP1: native carrier and old-reader isolation"
+on:
+  push:
+    branches: ['dot/qa-ordinary-plain-bow-codec']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  codec:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual serializer and exact cold native ordinary carrier
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/new.spb"
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/new.pge"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-room" --lib ordinary_plain_bow_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/obp.log"
+          grep -q ORDINARY_PLAIN_BOW_CODEC_OK "$RUNNER_TEMP/obp.log"
+          grep -q ORDINARY_PLAIN_BOW_CLOCK_CHAIN_OK "$RUNNER_TEMP/obp.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-room" --lib skeleton_trap_player_gear_arrow_profile_exact_ammo_and_flight -- --nocapture | tee "$RUNNER_TEMP/spb.log"
+          grep -q SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK "$RUNNER_TEMP/spb.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-room" --lib skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner -- --nocapture | tee "$RUNNER_TEMP/pge.log"
+          grep -q SKELETON_TRAP_EMBEDDED_PROFILE_OK "$RUNNER_TEMP/pge.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-room" --lib all_thirteen_projectiles_and_bolt_persist_order_origin_and_exact_inner -- --nocapture
+      - name: Feature-on ordinary unscoped and current feature-off readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          for features in "$FEATURES,qa-ordinary-plain-bow-room" "$FEATURES"; do
+            cargo test --locked --manifest-path jogo/Cargo.toml --features "$features" --lib ordinary_plain_bow_unscoped_reader_refuses_actual_witnesses -- --nocapture | tee "$RUNNER_TEMP/obp-off.log"
+            grep -q ORDINARY_PLAIN_BOW_UNSCOPED_REFUSES_OK "$RUNNER_TEMP/obp-off.log"
+          done
+      - name: Exact previous G82 runtime actual reader and typed archive byte equality
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/obp-prior"
+          git worktree add --detach "$prior" 5221573605ecaed7bea28852e49616f0ee2867bf
+          test "$(git -C "$prior" rev-parse HEAD)" = 5221573605ecaed7bea28852e49616f0ee2867bf
+          cat jogo/qa/ordinary_plain_bow_prior_reader.rs >> "$prior/jogo/src/save.rs"
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/old.spb"
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/old.pge"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib ordinary_plain_bow_unscoped_reader_refuses_actual_witnesses -- --nocapture | tee "$RUNNER_TEMP/obp-prior.log"
+          grep -q ORDINARY_PLAIN_BOW_UNSCOPED_REFUSES_OK "$RUNNER_TEMP/obp-prior.log"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib skeleton_trap_player_gear_arrow_profile_exact_ammo_and_flight -- --nocapture
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner -- --nocapture
+          test -s "$RUNNER_TEMP/new.spb" && test -s "$RUNNER_TEMP/new.pge"
+          cmp "$RUNNER_TEMP/new.spb" "$RUNNER_TEMP/old.spb"
+          cmp "$RUNNER_TEMP/new.pge" "$RUNNER_TEMP/old.pge"
+          echo ORDINARY_PLAIN_BOW_PREVIOUS_READER_OK four_refusals=4 legacy_exact=1 SPB1_byte_exact=1 PGE1_byte_exact=1

@@ -384,6 +384,7 @@ mod brasa;
 #[cfg(feature="qa-skeleton-trap-gear-profile")] mod skeleton_gear_profile;
 #[cfg(feature="qa-skeleton-trap-arrow-profile")] mod skeleton_arrow_profile;
 #[cfg(feature="qa-skeleton-trap-embedded-arrow")] mod embedded_arrow_profile;
+#[cfg(feature="qa-ordinary-plain-bow-room")] pub(crate) mod ordinary_plain_bow_profile;
 #[cfg(feature="qa-skeleton-trap-items")] pub(crate) mod skeleton_item_profile;
 #[cfg(feature="qa-spawn-egg-profile")] pub(crate) mod spawn_egg_profile;
 #[cfg(feature="qa-spawn-egg-spawner-profile")] pub(crate) mod egg_spawner_profile;
@@ -1260,6 +1261,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 ) -> Vec<u8> {
     #[cfg(feature="qa-item-components-live")]
     if !typed_claims(player,world,extras,others).is_empty(){return Vec::new();}
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if !ordinary_plain_bow_profile::valid_write(base_seed,world,player,extras,others){return Vec::new()}
     let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None,false);
     wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,player,extras,others), world,player,extras,others),world,player,extras,others),world,player,extras,others),world,player,extras,others,false)
 }
@@ -1405,6 +1407,7 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-mycelium-native")] let out=mycelium_profile::wrap(out,world,player,extras,others,packed);
     #[cfg(feature="qa-skeleton-egg-app")] drop(equine_egg_guard);
     #[cfg(feature="qa-skeleton-egg-app")] let out=equine_egg_profile::wrap(out,world,player,extras,others,packed);
+    #[cfg(feature="qa-ordinary-plain-bow-room")] let out=ordinary_plain_bow_profile::wrap(out,world,extras);
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1422,6 +1425,10 @@ fn wrap_arrow_metadata(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&
 fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
     let states:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
         .filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s))).collect();
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if world.ordinary_plain_bow_owner {
+        let flight=crate::projectile_archive::wrap_plain_bow(base,states.iter().copied());
+        return arrow_pickup_profile::wrap_game(flight,states);
+    }
     let flight=crate::projectile_archive::wrap_game(base,states.iter().copied());
     arrow_pickup_profile::wrap_game(flight,states)
 }
@@ -1565,6 +1572,7 @@ fn game_to_bytes_with_discoveries_mode(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if !ordinary_plain_bow_profile::valid_write(base_seed,world,Some(player),extras,others){return Err(SaveError::CorruptChunk)}
     let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
     Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others,packed))
 }
@@ -3899,7 +3907,9 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 #[cfg(feature="qa-skeleton-egg-app")] pub(crate) mod equine_egg_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if save_version_of(data)==Some(ordinary_plain_bow_profile::VERSION){return Err(SaveError::UnsupportedVersion(ordinary_plain_bow_profile::VERSION));}
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-ordinary-plain-bow-room")] if game.world.ordinary_plain_bow_owner&&!ordinary_plain_bow_profile::decoding_inner(){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)!=Some(equine_egg_profile::VERSION)&&!equine_egg_profile::decoding_inner()&&equine_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-spawn-egg-profile")]
     let egg_outer=save_version_of(data)==Some(spawn_egg_profile::VERSION);
@@ -10124,4 +10134,20 @@ fn approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive(){
     assert_eq!(game_to_bytes_extras(&game.world,None,&again),bytes);
     if let Some(path)=std::env::var_os("TECHCRAFT_G56_SIX_ENVELOPE_WITNESS"){std::fs::write(path,&bytes).unwrap();}
     println!("G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=6 horse=1 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
+}
+
+#[cfg(test)]
+#[test]
+fn ordinary_plain_bow_unscoped_reader_refuses_actual_witnesses(){
+    let Some(dir)=std::env::var_os("TECHCRAFT_OBP_WITNESS") else{return};
+    for file in ["zero.obp","zero.inner","marked.obp","marked.inner"] {
+        let bytes=std::fs::read(std::path::Path::new(&dir).join(file)).unwrap();
+        assert!(game_from_bytes(&bytes).is_err(),"{file} admitted without private scope");
+    }
+    let bytes=std::fs::read(std::path::Path::new(&dir).join("legacy.dvxl")).unwrap();
+    let g=game_from_bytes(&bytes).unwrap();assert_eq!(g.base_seed,82820602);
+    let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+    let ex=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:Some(&g.endgame),structures:None,brewing:None,wither:None,beacons:None};
+    assert_eq!(game_to_bytes_dimensions(g.base_seed,&g.world,g.player.as_ref(),&ex,&[]),bytes);
+    println!("ORDINARY_PLAIN_BOW_UNSCOPED_REFUSES_OK four_real_witnesses=4 legacy_exact=1");
 }

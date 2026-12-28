@@ -73,6 +73,7 @@ fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
 }
 
 pub struct World {
+    #[cfg(feature="qa-ordinary-plain-bow-room")] pub(crate) ordinary_plain_bow_owner:bool,
     #[cfg(feature="qa-composter-common-native")]
     pub(crate) common_composters:crate::composter_common::Book,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -207,6 +208,7 @@ impl World {
     /// Mundo de uma dimensão, com a seed derivada da seed base.
     pub fn new_dimension(base_seed: u64, dimension: Dimension) -> Self {
         Self {
+            #[cfg(feature="qa-ordinary-plain-bow-room")] ordinary_plain_bow_owner:false,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             qa_composter:None,
             #[cfg(feature="qa-composter-common-native")]
