@@ -244,6 +244,7 @@ mod ocaso;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
+#[cfg(feature="qa-cat-arena")]mod felpa;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -881,8 +882,6 @@ struct Gfx {
     phantom_tile: Option<u32>,
     #[cfg(feature="qa-bat-native")] bat_tile:Option<u32>,
     #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
-    #[cfg(feature = "qa-cat-arena")]
-    cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
@@ -930,6 +929,7 @@ struct Gfx {
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
+    #[cfg(feature="qa-cat-arena")]felpa:felpa::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1305,25 +1305,6 @@ impl Gfx {
         let banner_layers = if want_banners {
             city_banner::MAX_TILES.min(device.limits().max_texture_array_layers.saturating_sub(total_layers))
         } else { 0 };
-        #[cfg(feature = "qa-cat-arena")]
-        let (total_layers, cat_atlas) = {
-            let opted_in = std::env::var_os(crate::cat_arena::ROOT_ENV).is_some_and(|root| {
-                let root = Path::new(&root);
-                let path = root.join("mundos").join(crate::cat_arena::SLUG).join(crate::shell::WORLD_SAVE_FILE);
-                crate::cat_arena::scoped(&path, root)
-            });
-            let source = std::env::var_os("TECHCRAFT_JAVA_REF");
-            let atlas = match crate::cat_qa::visual::atlas::CatAtlas::append(
-                &mut atlas_data, max_layers, banner_layers, opted_in, source.as_deref().map(Path::new),
-            ) {
-                Ok(atlas) => atlas,
-                Err(error) => {
-                    crate::diag::warn(&format!("gato QA sem folha local: {error}"));
-                    None
-                }
-            };
-            (total_layers + u32::from(atlas.is_some()), atlas)
-        };
         #[cfg(feature="qa-bat-native")]
         let (total_layers,bat_tile)={
             let mut tile=None;
@@ -1857,6 +1838,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="qa-cat-arena")]let felpa=felpa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1909,8 +1891,6 @@ impl Gfx {
             phantom_tile,
             #[cfg(feature="qa-bat-native")] bat_tile,
             #[cfg(feature="qa-endermite-native")] endermite_tile,
-            #[cfg(feature = "qa-cat-arena")]
-            cat_atlas,
             shadow_view,
             shadow_resolution,
             depth_view,
@@ -1954,6 +1934,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
             #[cfg(feature="visual-coelho-astra")]lebre,
+            #[cfg(feature="qa-cat-arena")]felpa,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2277,6 +2258,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
+        #[cfg(feature="qa-cat-arena")]cat_frame:&felpa::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2361,6 +2343,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
+        #[cfg(feature="qa-cat-arena")]{stats.entity_vertices+=self.felpa.upload(&self.queue,cat_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2572,6 +2555,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="qa-cat-arena")]self.felpa.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -3108,6 +3092,7 @@ struct App {
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
+    #[cfg(feature="qa-cat-arena")]felpa:std::cell::RefCell<felpa::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3535,6 +3520,7 @@ impl App {
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
+            #[cfg(feature="qa-cat-arena")]felpa:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -6745,7 +6731,7 @@ impl App {
         #[cfg(feature="qa-lily-pad")]
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_LILY_PAD){if initial_click{self.use_lily_pad(eye,dir);}return;}
         #[cfg(feature = "qa-cat-arena")]
-        if initial_click && self.use_cat_qa(eye, dir) { return; }
+        if initial_click && (self.felpa_click(eye,dir)||self.use_cat_qa(eye, dir)) { return; }
         #[cfg(feature="qa-aldeia")] if self.usar_aldeia(eye,dir,initial_click){return;}
         if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
@@ -16526,6 +16512,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        #[cfg(feature="qa-cat-arena")]{*self.felpa.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
     }
@@ -16546,6 +16533,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+        #[cfg(feature="qa-cat-arena")]self.felpa.get_mut().clear();
     }
 
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
@@ -16723,6 +16711,7 @@ impl App {
             let mut frame=self.boreal.borrow_mut();
             frame.clear();
         }
+        #[cfg(feature="qa-cat-arena")]self.felpa.borrow_mut().clear();
         #[cfg(feature="visual-coelho-astra")]{
             let mut frame=self.lebre.borrow_mut();
             frame.clear();
@@ -16771,6 +16760,7 @@ impl App {
         self.append_phantom_qa_vertices(&mut out,time);
         #[cfg(feature = "qa-cat-arena")]
         self.append_cat_qa_vertices(&mut out);
+        #[cfg(feature="qa-cat-arena")]self.felpa_gallery(time);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -16837,6 +16827,12 @@ impl App {
             if (mob.kind.is_village_mob() || (cfg!(feature="qa-aldeia") && mob.villager.is_some()))
                 && (mob.pos - self.player.pos).length() > 80.0
             {
+                continue;
+            }
+            #[cfg(feature="qa-cat-arena")]
+            if mob.kind==MobKind::Cat && self.gfx.is_some(){
+                let m=felpa::Motion{t:time+(mob.id%43)as f32,phase:mob.walk_phase,walk:(mob.vel.length()*1.6).min(1.),coat:1,..Default::default()};
+                self.felpa.borrow_mut().add(mob.id as u32,mob.pos,self.player.eye(),mob.yaw,self.light_at(mob.pos),m);
                 continue;
             }
             if mob.kind==MobKind::Villager && self.gfx.is_some(){
@@ -19917,6 +19913,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
+                            #[cfg(feature="qa-cat-arena")]&self.felpa.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),

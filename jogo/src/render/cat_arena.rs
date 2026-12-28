@@ -42,7 +42,7 @@ impl App {
             return open(path, world, Some((root.as_path(), *visible)));
         }
         let scope = std::env::var_os(arena::ROOT_ENV);
-        let visible = self.gfx.as_ref().is_some_and(|g| g.cat_atlas.is_some());
+        let visible = self.gfx.is_some(); // Felpa has a built-in procedural palette.
         open(
             path,
             world,
@@ -63,6 +63,19 @@ impl App {
         let Some(mut cat) = self.visible_cat_qa() else {
             return false;
         };
+        if cat.pet().is_some() {
+            if let Some(dye)=self.held_stack().and_then(|item|crate::dye_palette::DyeColor::from_dye(item.item)){
+                if crate::vehicle::target(&self.world,eye,direction,REACH,std::iter::once((cat.id().get(),cat.pos(),cat.bounds()))).is_none(){return false}
+                let marker=crate::math::IVec3::new(6,arena::FLOOR_Y-3,4);
+                let old=crate::dye_palette::DyeColor::from_block(self.world.get_block(marker)).unwrap_or(crate::dye_palette::DyeColor::Red);
+                let inv=&mut self.survival.inventory;
+                if old!=dye && (self.survival.mode.is_creative()||inv.consume_from(inv.selected,1)){
+                    self.world.set_block(marker,dye.block());
+                    self.queue_affected(marker);
+                }
+                return true
+            }
+        }
         let result = use_cat(
             &self.world,
             std::slice::from_mut(&mut cat),
@@ -114,13 +127,17 @@ impl App {
         }));
     }
 
-    pub(super) fn append_cat_qa_vertices(&self, out: &mut Vec<GpuVertex>) {
-        if self.cat_qa.is_none() {
-            return;
-        }
-        if let Some(atlas) = self.gfx.as_ref().and_then(|g| g.cat_atlas.as_ref()) {
-            self.cat_vertices_qa(atlas, out);
-        }
+    pub(super) fn append_cat_qa_vertices(&self, _out: &mut Vec<GpuVertex>) {
+        let Some(cat)=self.visible_cat_qa() else{return};
+        let marker=crate::math::IVec3::new(6,arena::FLOOR_Y-3,4);
+        let color=crate::dye_palette::DyeColor::from_block(self.world.get_block(marker)).unwrap_or(crate::dye_palette::DyeColor::Red);
+        let m=super::felpa::Motion{
+            t:self.start.elapsed().as_secs_f32(),
+            sit:cat.pet().is_some_and(|a|a.ordered_sit) as u8 as f32,
+            collar:cat.pet().map(|_|color as u8),
+            ..Default::default()
+        };
+        self.felpa.borrow_mut().add(1,cat.pos(),self.player.eye(),std::f32::consts::PI,self.light_at(cat.pos()),m);
     }
 }
 
