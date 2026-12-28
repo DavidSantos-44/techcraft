@@ -62,3 +62,6 @@ Pior quadro de 35,315 ms com 50 pandas. Esse grupo ficou abaixo de 180 FPS nas t
 ## Verificação
 
 `cargo test --locked --features visual-panda-astra --lib -- panda bambu` teve 13 aprovados, 0 falhas e 1 ignorado por padrão. O benchmark ignorado foi executado à parte. Inclui contagens por variante, histerese, espirro com susto, fuga durante tempestade e 260 amostras de contato do giro e descanso nas duas idades. O teste de save compara os registros de curral e abre uma cópia do mundo pelo menu, salva, volta ao título, reabre e verifica os genes e a condição de filhote de cada panda.
+
+Suíte consolidada com `RUST_MIN_STACK=16777216 TECHCRAFT_PERF_VISIBLE_QUEUE=1 cargo test --locked --no-default-features --features main-consolidada --lib -- --test-threads=3` no commit `29a1141`. Dos 1.649 testes, 1.555 passaram, 93 foram ignorados e `ambience::testes::invalidar_copas_custo_linear_no_pior_caso` excedeu o limite de 2 ms com 2,485043 ms por chamada. Com o mesmo binário em três execuções isoladas, passou em 0,417609, 0,519447 e 0,308229 ms. Contando cada teste uma vez após a repetição, 1.556 passaram e 93 foram ignorados. A execução conjunta teve a falha de tempo descrita acima. Nenhum teste existente foi alterado.
+
