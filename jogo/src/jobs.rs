@@ -228,6 +228,8 @@ impl MeshPool {
                             Ok(MeshRequest::Full(job)) => {
                                 #[cfg(feature="qa-live-stream-telemetry")]
                                 let live_start=crate::live_stream_telemetry::worker_start();
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                let cost_start=crate::live_stream_telemetry::mesh_cost_start();
                                 #[cfg(feature = "qa-mesh-sections")]
                                 let began=std::time::Instant::now();
                                 #[cfg(all(test,not(feature="qa-mesh-ordered-bitset")))]
@@ -260,6 +262,8 @@ impl MeshPool {
                                 };
                                 #[cfg(feature="qa-live-stream-telemetry")]
                                 crate::live_stream_telemetry::worker_finish(true,live_start);
+                                #[cfg(feature="qa-live-stream-telemetry")]
+                                crate::live_stream_telemetry::mesh_cost_finish((result.epoch,result.seq,result.pos),cost_start);
                                 if res_tx.send(result).is_err() {
                                     break;
                                 }

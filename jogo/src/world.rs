@@ -1630,6 +1630,8 @@ impl World {
         crate::live_stream_telemetry::light_set(positions.len(),&set);
         let group: HashSet<ChunkPos> = set.iter().copied().collect();
         let mut phase1 = HashMap::new();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let phase1_cost=crate::live_stream_telemetry::mark(15);
         for &pos in &set {
             self.bump_external_light_revision(pos);
             self.relight_chunk_inner(pos, Some(&group), None);
@@ -1639,6 +1641,10 @@ impl World {
         }
         #[cfg(feature="qa-light-boundary-closure")]
         self.mark_light_repair_touched(&set);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(phase1_cost);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _phase2_cost=crate::live_stream_telemetry::mark(16);
         for pos in set {
             self.relight_chunk_inner(pos, None, Some(FirstPass::Borders(&phase1)));
         }

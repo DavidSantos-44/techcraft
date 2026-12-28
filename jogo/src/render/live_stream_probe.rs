@@ -156,8 +156,8 @@ impl Probe{
             }
             for (i,name) in met::LABELS.into_iter().enumerate(){
                 let all:Vec<_>=self.samples[p][1].iter().map(|s|s.extra[i]).collect();
-                let active:Vec<_>=all.iter().copied().filter(|&s|s>0.).collect();let n=active.len();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
-                crate::diag::info(&format!("LIVE_STREAM_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n}",NAMES[p]));
+                let active:Vec<_>=all.iter().copied().filter(|&s|s>0.).collect();let n=active.len();let total=all.iter().sum::<f64>();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
+                crate::diag::info(&format!("LIVE_STREAM_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n} sum_us={total:.3}",NAMES[p]));
             }
             for(i,name)in met::UL.into_iter().enumerate(){
                 let all:Vec<_>=self.samples[p][1].iter().map(|s|s.updates[i]).collect();

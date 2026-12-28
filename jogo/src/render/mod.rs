@@ -3514,6 +3514,8 @@ impl App {
     fn queue_mesh(&mut self, pos: ChunkPos) {
         #[cfg(feature="qa-live-stream-telemetry")]
         crate::live_stream_telemetry::queue_request(pos,self.streamer.is_active(pos),self.mesh_queued.contains(&pos));
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let mut cost=crate::live_stream_telemetry::mark(14);
         if !self.streamer.is_active(pos) {
             return;
         }
@@ -3525,6 +3527,11 @@ impl App {
         }
         if self.mesh_queued.insert(pos) {
             self.mesh_queue.push_back(pos);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            cost.classify(12);
+        }else{
+            #[cfg(feature="qa-live-stream-telemetry")]
+            cost.classify(13);
         }
     }
 
@@ -3901,6 +3908,8 @@ impl App {
             };
             let measured = self.snapshot_probe.as_ref().map(|_|t.elapsed().as_secs_f32()*1000.0);
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
+            #[cfg(feature="qa-live-stream-telemetry")]
+            crate::live_stream_telemetry::snapshot_cost((self.stream_epoch,seq,pos),t.elapsed().as_secs_f64()*1e6);
             #[cfg(feature = "experimental-mesh-sections-app")]
             let snapshot=if self.mesh_partial.is_some() {
                 let ticket=gpu_ticket(self,pos);
