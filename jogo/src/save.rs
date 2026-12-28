@@ -1267,6 +1267,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 }
 #[allow(unused_variables,unused_mut)]
 fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,extras:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("before_outer_profiles",&out);}
     #[cfg(feature="qa-mycelium-native")]
     let mycelium_guard=match mycelium_profile::begin_writer_inner(world,player,extras,others,packed){Ok(v)=>v,Err(_)=>return Vec::new()};
     #[cfg(feature="qa-creeper-egg-direct")]
@@ -1357,8 +1358,11 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-composter-common-native")] let out=composter_common_profile::wrap(out,world,others);
     #[cfg(feature="qa-common-hopper-native")] let out=common_hopper_profile::wrap(out,world,extras,others);
     #[cfg(feature="qa-hut-cat-native")] let out=hut_cat_profile::wrap(out,world,others);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("pre_NWC1",&out);}
     #[cfg(feature="qa-native-world-clock")] let out=native_clock_profile::wrap(out,world,others);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("post_NWC1",&out);}
     #[cfg(feature="qa-slime-occupation-native")] let out=occupation_profile::wrap(out,world,others);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("post_OCC1",&out);}
     #[cfg(feature="qa-slime-origin-native")] let out=slime_origin_profile::wrap(out,world,others);
     let out=brasa::wrap(out,world,extras,others);
     #[cfg(feature="qa-creeper-archive-native")] let out=creeper_native_profile::wrap(out,world,extras,others);
@@ -1407,7 +1411,9 @@ fn wrap_beacon_effects(mut out:Vec<u8>,world:&World,player:Option<&PlayerSave>,e
     #[cfg(feature="qa-mycelium-native")] let out=mycelium_profile::wrap(out,world,player,extras,others,packed);
     #[cfg(feature="qa-skeleton-egg-app")] drop(equine_egg_guard);
     #[cfg(feature="qa-skeleton-egg-app")] let out=equine_egg_profile::wrap(out,world,player,extras,others,packed);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("before_OBP1",&out);}
     #[cfg(feature="qa-ordinary-plain-bow-room")] let out=ordinary_plain_bow_profile::wrap(out,world,extras);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_bytes("after_OBP1",&out);}
     out
 }
 fn wrap_slime_witch(base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras<'_>)])->Vec<u8>{
@@ -1426,8 +1432,15 @@ fn wrap_projectiles(base:Vec<u8>,world:&World,extras:&SaveExtras<'_>,others:&[(&
     let states:Vec<_>=std::iter::once((world,extras)).chain(others.iter().copied())
         .filter_map(|(w,e)|e.endgame.map(|s|(w.dimension,s))).collect();
     #[cfg(feature="qa-ordinary-plain-bow-room")] if world.ordinary_plain_bow_owner {
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] ordinary_plain_bow_profile::trace_bytes("pre_PRJ1",&base);
         let flight=crate::projectile_archive::wrap_plain_bow(base,states.iter().copied());
-        return arrow_pickup_profile::wrap_game(flight,states);
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] {
+            ordinary_plain_bow_profile::trace_bytes("post_PRJ1",&flight);
+            if let Ok((_,raw))=crate::projectile_archive::split_game(&flight){eprintln!("OBP_TRACE PRJ1 payload={} dims={:?}",raw.len(),raw.get(4));}
+        }
+        let flight=arrow_pickup_profile::wrap_game(flight,states);
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] ordinary_plain_bow_profile::trace_bytes("post_pickup",&flight);
+        return flight;
     }
     let flight=crate::projectile_archive::wrap_game(base,states.iter().copied());
     arrow_pickup_profile::wrap_game(flight,states)
@@ -1572,8 +1585,14 @@ fn game_to_bytes_with_discoveries_mode(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,packed:bool,
 ) -> Result<Vec<u8>,SaveError> {
-    #[cfg(feature="qa-ordinary-plain-bow-room")] if !ordinary_plain_bow_profile::valid_write(base_seed,world,Some(player),extras,others){return Err(SaveError::CorruptChunk)}
-    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed)?;
+    #[cfg(feature="qa-ordinary-plain-bow-room")] {
+        let valid=ordinary_plain_bow_profile::valid_write(base_seed,world,Some(player),extras,others);
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{ordinary_plain_bow_profile::trace_write(base_seed,world,extras,others,valid);}
+        if !valid{return Err(SaveError::CorruptChunk)}
+    }
+    let base=game_to_bytes_with_discoveries_inner(base_seed,world,player,extras,others,weather,ecossistema,progress,packed);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] if world.ordinary_plain_bow_owner{match &base{Ok(bytes)=>ordinary_plain_bow_profile::trace_bytes("discovery_inner",bytes),Err(err)=>eprintln!("OBP_TRACE discovery_inner_error {err:?}")}}
+    let base=base?;
     Ok(wrap_beacon_effects(tropical_profile::wrap_game(puffer_profile::wrap_game(fish_species_profile::wrap_game(fish_bucket_profile::wrap_game(wrap_lingering(wrap_arrow_metadata(wrap_slime_witch(wrap_villager_inventory(wrap_projectiles(base,world,extras,others),world,others),world,others),world,extras,others),world,extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others),world,Some(player),extras,others,packed))
 }
 #[allow(clippy::too_many_arguments)]

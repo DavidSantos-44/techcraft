@@ -12,6 +12,17 @@ const FOOT:&[u8;4]=b"OBPF";
 const MAX:usize=64;
 const MAX_PAYLOAD:usize=14+MAX*400;
 fn err()->SaveError{SaveError::CorruptChunk}
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+pub(super) fn trace_bytes(stage:&str,bytes:&[u8]){
+    let version=save_version_of(bytes);
+    eprintln!("OBP_TRACE {stage} len={} version={version:?} le={:?}",bytes.len(),version.map(u32::to_le_bytes));
+}
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+pub(super) fn trace_write(seed:u64,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],valid:bool){
+    let items=ItemRegistry::new();
+    eprintln!("OBP_TRACE valid_write={valid} seed={seed} owner={} world_seed={} dim={:?} rows={} others={}",w.ordinary_plain_bow_owner,w.seed,w.dimension,slots(e).len(),others.len());
+    for(i,p)in slots(e).iter().enumerate(){eprintln!("OBP_TRACE row={i} owner={} pending={} typed={} age={} life={} fits={:?}",p.ordinary_plain_arrow.is_some(),p.ordinary_plain_pending,typed(p),p.age,p.lifetime,p.ordinary_plain_arrow.map(|m|fits(p,m,w,&items)));}
+}
 thread_local!{static READ:std::cell::Cell<u8>=const{std::cell::Cell::new(0)};}
 pub(crate) fn decoding_inner()->bool{READ.with(|v|v.get()!=0)}
 pub(crate) fn claim_inner()->bool{READ.with(|v|{if v.get()!=1{return false}v.set(2);true})}
@@ -65,23 +76,29 @@ fn peel<'a>(bytes:&'a [u8],version:u32,footer:&[u8;4],limit:usize)->Result<(Vec<
     Ok((base,&bytes[start..f]))
 }
 fn marked_chain(mut base:Vec<u8>)->Result<(),SaveError>{
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_start",&base);
     // At most OCC1 -> NWC1 -> PRJ1; no signed envelope can be hidden here.
     #[cfg(feature="qa-slime-occupation-native")]
     if save_version_of(&base)==Some(occupation_profile::VERSION){
         let (next,_)=peel(&base,occupation_profile::VERSION,b"OCCF",17+16*crate::slime_population::MAX_OCCUPIED_ROWS)?;
-        if save_version_of(&next)!=Some(native_clock_profile::VERSION){return Err(err())}base=next;
+        if save_version_of(&next)!=Some(native_clock_profile::VERSION){#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_OCC1_wrong_inner",&next);return Err(err())}base=next;
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_after_OCC1",&base);
     }
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(&base)==Some(native_clock_profile::VERSION){
         let (next,_)=peel(&base,native_clock_profile::VERSION,b"NWCF",21)?;base=next;
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_after_NWC1",&base);
     }
     let (inner,payload)=crate::projectile_archive::split_game(&base)?;
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] {trace_bytes("chain_PRJ1_primitive",&inner);eprintln!("OBP_TRACE chain_PRJ1_payload={} dims={:?}",payload.len(),payload.get(4));}
     if !native_save_version(save_version_of(&inner).ok_or_else(err)?)||payload.get(..4)!=Some(b"PRJ1")||!matches!(payload.get(4),Some(&0x80)|Some(&0x81)){return Err(err())}
     Ok(())
 }
 pub(super) fn wrap(mut base:Vec<u8>,w:&World,e:&SaveExtras<'_>)->Vec<u8>{
     if !w.ordinary_plain_bow_owner{return base}
-    if marked_chain(base.clone()).is_err(){return Vec::new()}
+    let chain=marked_chain(base.clone());
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE writer_marked_chain={chain:?}");
+    if chain.is_err(){return Vec::new()}
     let rows:Vec<_>=slots(e).iter().enumerate().filter_map(|(i,p)|p.ordinary_plain_arrow.map(|m|(i,*p,m))).collect();
     let mut out=Vec::new();out.push(1);out.extend(SEED.to_le_bytes());out.push(Dimension::Overworld.id());out.extend((rows.len()as u32).to_le_bytes());
     for(i,p,m)in rows{
@@ -97,7 +114,9 @@ pub(super) fn wrap(mut base:Vec<u8>,w:&World,e:&SaveExtras<'_>)->Vec<u8>{
     let Some(inner)=save_version_of(&base)else{return Vec::new()};
     base.truncate(base.len()-4);base.extend(&out);base.extend((out.len()as u32).to_le_bytes());base.extend(inner.to_le_bytes());base.extend(FOOT);
     base[4..8].copy_from_slice(&VERSION.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
-    if open_scoped(&base).is_err(){return Vec::new()}base
+    let reopened=open_scoped(&base);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE writer_open_scoped={:?}",reopened.as_ref().map(|g|(g.endgame.projectiles.len(),g.world.ordinary_plain_bow_owner)));
+    if reopened.is_err(){return Vec::new()}base
 }
 // Only the separate scoped entry may use this decoder; generic dispatch
 // remains refused even with the private room feature.
@@ -113,7 +132,9 @@ pub(crate) fn open_scoped(bytes:&[u8])->Result<SaveGame,SaveError>{
     let (inner,payload)=peel(bytes,VERSION,FOOT,MAX_PAYLOAD)?;
     marked_chain(inner.clone())?;
     READ.with(|v|v.set(1));let _reset=Reset;
-    let mut game=game_from_bytes(&inner)?;
+    let game=game_from_bytes(&inner);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE inner_generic={:?}",game.as_ref().map(|g|(g.endgame.projectiles.len(),g.world.ordinary_plain_bow_owner)));
+    let mut game=game?;
     if READ.with(|v|v.get())!=2||!game.world.ordinary_plain_bow_owner||game.base_seed!=SEED||!scope(&game.world)||game.dimension!=Dimension::Overworld||game.player.is_none()
         ||game.endgame.projectiles.len()>MAX||game.others.iter().any(|o|o.world.ordinary_plain_bow_owner||!o.endgame.projectiles.is_empty()||!o.endgame.shulkers.bolts.is_empty())
         ||!game.endgame.shulkers.bolts.is_empty(){return Err(err())}
@@ -133,6 +154,7 @@ pub(crate) fn open_scoped(bytes:&[u8])->Result<SaveGame,SaveError>{
             0=>None,1=>Some(EmbeddedArrow{block:IVec3::new(r.i32()?,r.i32()?,r.i32()?),state:BlockId(r.u16()?),life:r.u16()?,shake:r.u8()?,potion_ticks:0}),_=>return Err(err())};
         let p=game.endgame.projectiles.get_mut(i).ok_or_else(err)?;
         let m=OrdinaryPlainArrow{flight:PlayerGearArrow{power:0,punch:0,fire_ticks:0,critical,intangible:false,phase,rng,ammo},ground};
+        #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE row_decode i={i} pending={} hash_exact={} carrier_fits={}",p.ordinary_plain_pending,hash==row_hash(*p),fits(p,m,&game.world,&items));
         if !p.ordinary_plain_pending||p.ordinary_plain_arrow.is_some()||hash!=row_hash(*p)||!fits(p,m,&game.world,&items){return Err(err())}
         p.ordinary_plain_pending=false;p.ordinary_plain_arrow=Some(m);
     }

@@ -85,12 +85,20 @@ pub(crate) fn read_game(path:&Path)->Result<save::SaveGame,String>{
     Ok(g)
 }
 pub(crate) fn persist(path:&Path,bytes:&[u8])->Result<(),String>{
-    let p=check_path(path)?;
+    let checked=check_path(path);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE persist_path_ok={}",checked.is_ok());
+    let p=checked?;
     // Validate both actual prior and proposed private owner before any write.
-    let _old=read_game(&p)?;
-    let g=profile::open_scoped(bytes).map_err(io)?;
+    let old=read_game(&p);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE persist_old_ok={}",old.is_ok());
+    let _old=old?;
+    let decoded=profile::open_scoped(bytes);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE persist_new len={} version={:?} result={:?}",bytes.len(),save::save_version_of(bytes),decoded.as_ref().map(|g|g.endgame.projectiles.len()));
+    let g=decoded.map_err(io)?;
     if g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival){return Err("survival room required".into())}
-    profile::persist_scoped(&p,bytes).map_err(io)
+    let persisted=profile::persist_scoped(&p,bytes);
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE persist_atomic={persisted:?}");
+    persisted.map_err(io)
 }
 fn env_ok()->bool{
     ["TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT","TECHCRAFT_UPDATE_URL"].into_iter().all(|k|std::env::var(k).as_deref()==Ok("off"))
