@@ -94,6 +94,7 @@ fn update_threats_inner(
     mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
     extra:impl IntoIterator<Item=Vec3>,ordinary_leash_guard:impl Fn(&Mob)->bool,ordinary_undead_guard:impl Fn(&Mob)->bool
 ){
+    if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
     // No additional scan without an eligible target. Keep legacy list and
     // all numeric threat/cadence code intact.
     #[cfg(feature="qa-armadillo-ordinary-undead")]
@@ -102,7 +103,6 @@ fn update_threats_inner(
     }else{Vec::new()};
     #[cfg(not(feature="qa-armadillo-ordinary-undead"))]
     let _=&ordinary_undead_guard;
-    if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
     #[cfg(not(feature="qa-armadillo-threat-contract"))]
     let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&legacy_undead(m.kind)).map(|m|m.pos).chain(extra).collect();
     #[cfg(feature="qa-armadillo-threat-contract")]

@@ -118,7 +118,7 @@ jobs:
           import subprocess,tomllib
           old=tomllib.loads(subprocess.check_output(['git','show','65dd249a421121c8c3240deead8d79303cc58ba4:jogo/Cargo.toml']).decode())['features']
           import pathlib
-          new=tomllib.loads(pathlib.Path('jogo/Cargo.toml').read_text())['features']
+          new=tomllib.loads(pathlib.Path('jogo/Cargo.toml').read_text(encoding='utf-8'))['features']
           assert all(new.get(k)==v for k,v in old.items())
           print('G81_ORDINARY_BASE_FEATURES_UNCHANGED')
           PY

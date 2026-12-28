@@ -6839,13 +6839,6 @@ fn update_mobs_full_impl(
             &&crate::mobs_restantes::source_horn_contact(world,before,mob.vel).is_some();
         #[cfg(not(feature="qa-goat-source-horn"))]
         let source_goat_snap=false;
-        let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
-        #[cfg(not(feature="qa-skeleton-trap-links"))]
-        let (pos, vel, on_ground, hit_wall) = move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
-        #[cfg(feature="qa-skeleton-trap-links")]
-        let (pos, vel, on_ground, hit_wall) = if mob.trap_mount.is_some(){(mob.pos,Vec3::ZERO,false,false)}else{move_aabb(world,mob.pos,mob.vel,def.half_width,def.height,dt,step_height)};
-        mob.pos = pos;
-        mob.vel = vel;
         #[cfg(feature="qa-goat-ordinary-horn")]
         let ordinary_horn=goat_scope.as_ref().filter(|scope|{
             #[cfg(feature="qa-goat-source-horn")] if mob.goat_source_horn_selected{return false;}
@@ -6859,6 +6852,13 @@ fn update_mobs_full_impl(
         let ordinary_goat_snap=ordinary_horn.is_some()&&crate::mobs_restantes::ordinary_source_horn_contact(world,before,mob.vel).is_some();
         #[cfg(not(feature="qa-goat-ordinary-horn"))]
         let ordinary_goat_snap=false;
+        let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
+        #[cfg(not(feature="qa-skeleton-trap-links"))]
+        let (pos, vel, on_ground, hit_wall) = move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
+        #[cfg(feature="qa-skeleton-trap-links")]
+        let (pos, vel, on_ground, hit_wall) = if mob.trap_mount.is_some(){(mob.pos,Vec3::ZERO,false,false)}else{move_aabb(world,mob.pos,mob.vel,def.half_width,def.height,dt,step_height)};
+        mob.pos = pos;
+        mob.vel = vel;
         if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&(hit_wall||source_goat_snap||ordinary_goat_snap){
             // Investida bateu em bloco sólido: pode arrancar um
             // chifre (item cai onde bateu).

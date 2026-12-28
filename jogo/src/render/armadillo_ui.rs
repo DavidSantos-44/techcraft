@@ -30,7 +30,7 @@ impl App{
         if entry.save_path.parent()!=Some(entry.dir.as_path())||!java_end_runtime::ordinary_path(&entry.save_path){return false;}
         if !matches!(entry.dir.join("qa-end-java-world.txt").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound){return false;}
         if !std::fs::read_dir(&entry.dir).is_ok_and(|mut rows|rows.all(|r|r.is_ok_and(|e|
-            e.file_name().to_str().is_some_and(|n|!n.ends_with("-cena.cfg")&&!n.starts_with("qa-"))))){return false;}
+            e.file_name().to_str().is_some_and(|n|{let n=n.to_ascii_lowercase();!n.ends_with("-cena.cfg")&&!n.starts_with("qa-")})))){return false;}
         #[cfg(feature="qa-spawn-egg-app")] if spawn_egg_app::claims(&entry.save_path){return false;}
         #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(&entry.save_path){return false;}
         true
