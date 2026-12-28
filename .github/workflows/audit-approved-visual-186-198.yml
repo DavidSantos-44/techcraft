@@ -1,7 +1,7 @@
 name: Validate approved G57 main and ten isolated Astra visual drafts 186-198
 on:
   push:
-    branches: ['dot/qa-approved-visual-186-198-candidate']
+    branches: ['dot/qa-approved-visual-186-198-candidate-r2']
   workflow_dispatch:
 permissions:
   contents: read

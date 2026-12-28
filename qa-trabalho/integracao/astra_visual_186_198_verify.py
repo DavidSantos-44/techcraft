@@ -17,13 +17,17 @@ def apply(lines,rows):
     for pos,new in sorted(rows,key=lambda x:x[0],reverse=True):
         lines[pos:pos]=new
     return "\n".join(lines).encode()
-assert git("rev-parse","HEAD^")==m["base"]
+assert git("rev-parse","HEAD^")==m["repair_parent"]
+assert git("rev-parse",m["repair_parent"]+"^")==m["base"]
+assert set(git("diff","--name-only",m["repair_parent"],"HEAD").splitlines())==set(m["repair_paths"])
 assert [x["n"] for x in m["approved"]]==[187,188,189,190,191,192,193,194,195,197]
 assert [x["n"] for x in m["excluded"]]==[186,196,198]
-expected=set(m["exact"])|set(m["merged"])|set(m["proof_files"])
+expected=set(m["exact"])|set(m["merged"])|set(m["proof_files"])|set(m["harness_modified"])
 changed=set(git("diff","--name-only",m["base"],"HEAD").splitlines())
 assert changed==expected,(changed-expected,expected-changed)
-assert set(git("diff","--name-only","--diff-filter=M",m["base"],"HEAD").splitlines())==set(m["merged"])
+assert set(git("diff","--name-only","--diff-filter=M",m["base"],"HEAD").splitlines())==set(m["merged"])|set(m["harness_modified"])
+for p,e in m["harness_modified"].items():
+    identity(m["repair_parent"],p,e["before"]);identity("HEAD",p,e["after"])
 assert len(m["exact"])==84
 assert len([p for p in m["exact"] if p.endswith(".png")])==7
 assert len([p for p in m["exact"] if p.endswith(".jpg")])==13
@@ -31,7 +35,7 @@ for entry in m["approved"]:
     assert entry["base"]==m["source_base"]
     for p,f in entry["files"].items():identity(entry["head"],p,f["sha"])
 for p,e in m["exact"].items():
-    identity(e["source"],p,e["sha"]);identity("HEAD",p,e["sha"])
+    identity(e["source"],p,e["sha"]);identity(m["repair_parent"],p,e["sha"]);identity("HEAD",p,e["sha"])
     assert git("ls-tree",m["base"],"--",p)==""
 # Verify shared PR hunks reconstruct every original source blob exactly,
 # then replay the same lines at the reviewed additive boundaries on G57.
@@ -46,7 +50,8 @@ for p,entries in m["insertions"].items():
     merged=apply(before,inserted)
     if p==m["proof_suffix"]["path"]:merged+=m["proof_suffix"]["text"].encode()
     assert merged==raw("HEAD",p)
-for p,sha in m["merged"].items():identity("HEAD",p,sha)
+for p,sha in m["merged"].items():
+    identity(m["repair_parent"],p,sha);identity("HEAD",p,sha)
 old=tomllib.loads(raw(m["base"],"jogo/Cargo.toml").decode("utf-8"))["features"]
 new=tomllib.loads(raw("HEAD","jogo/Cargo.toml").decode("utf-8"))["features"]
 assert all(new.get(k)==v for k,v in old.items() if k!="main-consolidada")

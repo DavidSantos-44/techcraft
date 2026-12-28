@@ -2167,5 +2167,19 @@
     "qa-trabalho/integracao/astra_visual_186_198_verify.json",
     "qa-trabalho/integracao/astra_visual_186_198_verify.py",
     ".github/workflows/audit-approved-visual-186-198.yml"
-  ]
+  ],
+  "repair_parent": "f80072e18e597772a7820e5a18c00154d5d341f3",
+  "repair_paths": [
+    "qa-trabalho/integracao/recovery_native_death_process.py",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.json",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.py",
+    ".github/workflows/audit-approved-visual-186-198.yml"
+  ],
+  "harness_modified": {
+    "qa-trabalho/integracao/recovery_native_death_process.py": {
+      "before": "c34cec28ea591290069422e63650c89d71437ea0",
+      "after": "317ce0c30907109b2ba4b7594a331fd754b0713a",
+      "reason": "Windows R1 actual recovery success marker followed only by WinError32 temp executable sharing violation. Explicit wait/close and bounded cleanup retry, no assertion changes."
+    }
+  }
 }
