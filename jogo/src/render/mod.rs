@@ -239,6 +239,10 @@ pub use armadillo_ui::armadillo_ordinary_undead_process_proof;
 mod goat_ordinary_horn_app;
 #[cfg(feature="qa-goat-ordinary-horn-proof")]
 pub use goat_ordinary_horn_app::goat_ordinary_horn_process_proof;
+#[cfg(any(test,feature="qa-goat-ordinary-juvenile-feed-proof"))]
+mod goat_ordinary_feed_app;
+#[cfg(feature="qa-goat-ordinary-juvenile-feed-proof")]
+pub use goat_ordinary_feed_app::goat_ordinary_feed_process_proof;
 #[cfg(feature="qa-armadillo-natural-app")] mod armadillo_natural_app;
 #[cfg(feature="qa-armadillo-natural-app")] pub use armadillo_natural_app::armadillo_natural_process_proof;
 #[cfg(feature="qa-armadillo-scute-app")] mod armadillo_scute_app;
@@ -7310,6 +7314,23 @@ impl App {
                 }
                 if !block_closer && self.eco.is_none() {
                     if let Some(stack) = self.held_stack() {
+                        #[cfg(feature="qa-goat-ordinary-juvenile-feed")]
+                        if stack.item==crate::item::ITEM_WHEAT&&self.mobs[index].ordinary_bred_goat_juvenile(){
+                            // An actual ordinary birth is already retained in FARM.
+                            // Select no signed body or new trait; preflight before
+                            // the only possible Survival debit.
+                            let p=self.mobs[index].pos.block_pos();
+                            if self.ordinary_armadillo_world()&&self.world.is_resident(p)
+                                &&self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
+                                &&crate::item::persistable_stack(stack,&self.items){
+                                let mut staged=self.mobs[index];
+                                if crate::breeding::feed_goat_juvenile_ordinary(&mut staged,stack.item,self.farm_clock)
+                                    &&(self.survival.mode.is_creative()||self.survival.inventory.consume_from(self.survival.inventory.selected,1)){
+                                    self.mobs[index]=staged;self.farm_active=true;
+                                }
+                            }
+                            return;
+                        }
                         let mob = &self.mobs[index];
                         if crate::breeding::accepts_food(mob.kind, stack.item) {
                             #[cfg(feature="qa-goat-egg-juvenile-feed")]

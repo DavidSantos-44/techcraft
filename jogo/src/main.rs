@@ -271,6 +271,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-horse-ordinary-shift-proof"{
         if let Err(e)=jogo_voxel::render::horse_ordinary_shift_process_proof(){eprintln!("HORSE_ORDINARY_SHIFT_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-goat-ordinary-juvenile-feed-proof")]
+    if args.len()==1&&args[0]=="--techcraft-goat-ordinary-feed-proof"{
+        if let Err(e)=jogo_voxel::render::goat_ordinary_feed_process_proof(){eprintln!("GOAT_ORDINARY_FEED_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-goat-ordinary-horn-proof")]
     if args.len()==1&&args[0]=="--techcraft-goat-ordinary-horn-proof"{
         if let Err(e)=jogo_voxel::render::goat_ordinary_horn_process_proof(){eprintln!("GOAT_ORDINARY_HORN_REFUSED {e}");std::process::exit(1);}return;

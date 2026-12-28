@@ -1930,6 +1930,16 @@ impl Mob {
         if wall{return finish(self,r,Reason::Blocked,&mut bounded);}
         Event::Running
     }
+    // The high odd namespace is minted by the existing livestock birth
+    // transaction, not by a spawn egg. Keep all selected traits/owners out.
+    #[cfg(feature="qa-goat-ordinary-juvenile-feed")]
+    pub(crate) fn ordinary_bred_goat_juvenile(&self)->bool{
+        self.kind==MobKind::Goat&&self.eco_id.is_none()&&self.farm_kept
+            &&self.id&(1u64<<63)!=0&&self.id&1!=0&&self.is_juvenile()
+            &&!self.egg_spawned&&!self.source_farm_dimensions_selected
+            &&self.goat_source_traits.is_none()&&!self.goat_source_horn_selected
+            &&!self.goat_native_owned
+    }
     pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
     pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}

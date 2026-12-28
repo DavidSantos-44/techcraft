@@ -169,6 +169,38 @@ pub(crate) fn feed_armadillo_juvenile_ordinary(mob:&mut Mob,item:ItemId,now:u64)
     true
 }
 
+/// Ordinary food-born goat only; the actual ray owns admission and debit.
+/// Retain the existing FARM age and legacy horn/trait semantics unchanged.
+#[cfg(feature="qa-goat-ordinary-juvenile-feed")]
+pub(crate) fn feed_goat_juvenile_ordinary(mob:&mut Mob,item:ItemId,now:u64)->bool{
+    if !mob.ordinary_bred_goat_juvenile()||!live_livestock(mob)||!accepts_food(mob.kind,item){return false;}
+    let AnimalAge::Juvenile{until}=age(mob,now)else{return false;};
+    let seconds_left=(until-now)/20;
+    let seconds_grown=((seconds_left as f32)*0.1_f32) as u64;
+    mob.breeding=AnimalAge::Juvenile{until:until.saturating_sub(seconds_grown*20)};
+    true
+}
+#[cfg(all(test,feature="qa-goat-ordinary-juvenile-feed"))]
+#[test]
+fn ordinary_goat_juvenile_whole_second_boundaries(){
+    let mut m=Mob::new(MobKind::Goat,Vec3::new(5.5,160.,5.5),(1u64<<63)|9);
+    m.farm_kept=true;
+    for (left,expected) in [(199,199),(200,180),(24000,21600),(21600,19440)]{
+        m.breeding=AnimalAge::Juvenile{until:400+left};
+        let horns=m.goat_horns();let dmg=m.def().damage;
+        assert!(feed_goat_juvenile_ordinary(&mut m,ITEM_WHEAT,400));
+        assert_eq!(m.breeding,AnimalAge::Juvenile{until:400+expected});
+        assert_eq!(m.goat_horns(),horns);assert_eq!(m.def().damage,dmg);
+    }
+    m.breeding=AnimalAge::Juvenile{until:400};
+    assert!(!feed_goat_juvenile_ordinary(&mut m,ITEM_WHEAT,400));
+    let mut low=Mob::new(MobKind::Goat,m.pos,9);low.farm_kept=true;
+    low.breeding=AnimalAge::Juvenile{until:24400};
+    assert!(!feed_goat_juvenile_ordinary(&mut low,ITEM_WHEAT,400));
+    assert_eq!(low.breeding,AnimalAge::Juvenile{until:24400});
+    println!("GOAT_ORDINARY_FEED_QUANTIZATION_OK 199_200=1 expired_refused=1 low_id_refused=1 legacy_traits_unchanged=1");
+}
+
 /// Feed com o mundo à mão: panda só entra em amor com bambu
 /// plantado por perto (clássico: 8+ bambus num raio de 5);
 /// sem moita, recusa sem consumir. Filhote de panda come e
