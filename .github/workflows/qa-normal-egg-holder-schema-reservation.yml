@@ -1,0 +1,49 @@
+name: B2 candidate NEO3 NEO4 exact namespace reservation read only
+on:
+  push:
+    branches: [dot/qa-normal-egg-holder-schema]
+permissions:
+  contents: read
+jobs:
+  reserve:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 42021c4dc3f588af4bce06acbfac8bc2d8a03a02
+          - 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          - a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          - c1a911cecaddf2100b9d3c090b7474e89445091d
+          - 5221573605ecaed7bea28852e49616f0ee2867bf
+          - b65f876fb90a85bae6ab2ccf4e1716278d3928fb
+          - 05e468ede24994dd2aa14b5b7dc1f0e46456075b
+          - 8dae35d0e3dda2d7560693d2716fce3e4eede894
+          - 5f9719910f9f98005784a4f859b26be1c5fd8454
+          - b0acfe1b263bace9bc50a2d92c2cc9f7f574dfa1
+          - d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd
+          - aa04f5cc93558a966f4e920042676a10c9ab7e86
+          - 52d59346d1f6f0a7699a077e6b38e6295f943029
+          - 23168d6829458569aadad53ca7e7df1d1ccf689e
+          - 736a5ce7bacfdcf4b7074d6ffd857d50606eda1d
+          - a109a22ea0074367978fc73b44a282cd06c210a6
+          - 5513adb7cdf95895710973d65f3281f5261a5f42
+          - de1e8ed3b84948fcacb3a1475ca7c7c82efc1e6e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Exact complete tracked tree disjoint prefix/version/source path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if git grep -InEi 'NEO3|NEO4|860_?833_?102|877_?610_?318|0x334f_?454e|0x344f_?454e|0x4e45_?4f33|0x4e45_?4f34|qa-normal-egg-holder-schema|normal_egg_holder_profile' -- .; then
+            echo "Collision or pre-existing reservation"; exit 1
+          else test "$?" = 1; fi
+          if git grep -InE '78[[:space:]]*,[[:space:]]*69[[:space:]]*,[[:space:]]*79[[:space:]]*,[[:space:]]*(51|52)|0[xX]4[eE][[:space:]]*,[[:space:]]*0[xX]45[[:space:]]*,[[:space:]]*0[xX]4[fF][[:space:]]*,[[:space:]]*0[xX]3[12]' -- jogo/src; then
+            echo "Possible encoded byte-array alias"; exit 1
+          else test "$?" = 1; fi
+          test ! -e jogo/src/save/normal_egg_holder_profile.rs
+          echo "NORMAL_EGG_HOLDER_B2_NAMESPACE_OK ref=${{ matrix.ref }} NEO3_LE=860833102 NEO4_LE=877610318 no_new_item=1 FAR7_tag13_unchanged=1"
