@@ -1,11 +1,11 @@
 //! QA-only read-only main-thread and worker timers. No scheduler changes.
 use std::{cell::{Cell,RefCell},collections::{HashMap,HashSet},sync::{atomic::{AtomicBool,Ordering},Mutex},time::Instant};
-pub const N:usize=17;
+pub const N:usize=45;
 pub const U:usize=20;
 pub const UL:[&str;U]=["pre_input","player_physics","weather_spawn","village_scan","native_farm_pre_ai","mob_ai","mob_outcome","boss_projectiles","environment_survival","interaction_stations","tech_redstone","falling_fluid","random_tick_group","native_clock_eco","audio_portal","ambient_scan","eco_poll","random_tick_kernel","eyeblossom_scan","turtle_egg_scan"];
 pub const C:usize=13;
 pub const CL:[&str;C]=["completed_update","farm20_ticks","native_clock_ticks","pressure_plate_ticks","random_tick_batches","village_batches","ambient_batches","eco_poll_batches","light_calls","light_requested","light_unique_set","arrival_light_unique","arrival_repeated_members"];
-pub const LABELS:[&str;N]=["stream_plan","mesh_collect","insert_main","upload_main","snapshot_submit","fluid_relight","light_positions","arrival_light","surface_acquire","queue_submit_finish","present","script_edit","queue_new","queue_duplicate","queue_inactive","relight_phase1","relight_phase2"];
+pub const LABELS:[&str;N]=["stream_plan","mesh_collect","insert_main","upload_main","snapshot_submit","fluid_relight","light_positions","arrival_light","surface_acquire","queue_submit_finish","present","script_edit","queue_new","queue_duplicate","queue_inactive","relight_phase1","relight_phase2","p1_reset","p1_sky_seed","p1_emissive_seed","p1_border_seed","p1_sky_bfs","p1_block_bfs","p2_reset","p2_sky_seed","p2_emissive_seed","p2_border_seed","p2_sky_bfs","p2_block_bfs","other_reset","other_sky_seed","other_emissive_seed","other_border_seed","other_sky_bfs","other_block_bfs","arrival_draft_reset","arrival_draft_sky_seed","arrival_draft_emissive_seed","arrival_draft_border_seed","arrival_draft_sky_bfs","arrival_draft_block_bfs","p1_face_capture","arrival_pair_scan","arrival_draft_loop","arrival_pair_setup"];
 pub const PLAN:usize=0;pub const COLLECT:usize=1;pub const INSERT:usize=2;pub const UPLOAD:usize=3;pub const SNAPSHOT:usize=4;pub const FLUID:usize=5;pub const LIGHT:usize=6;pub const ARRIVAL:usize=7;pub const ACQUIRE:usize=8;pub const SUBMIT:usize=9;pub const PRESENT:usize=10;pub const EDIT:usize=11;
 static ENABLED:AtomicBool=AtomicBool::new(false);
 static ACTIVE:AtomicBool=AtomicBool::new(false);
@@ -15,6 +15,9 @@ thread_local!{
     static COUNTS:Cell<[u64;C]> = Cell::new([0;C]);
     static ARRIVAL_SCOPE:Cell<bool> = Cell::new(false);
     static ARRIVAL_SET:RefCell<HashSet<crate::chunk::ChunkPos>> = RefCell::new(HashSet::new());
+    static RELIGHT_SCOPE:Cell<usize> = Cell::new(0);
+    static RELIGHT_VOLUME:Cell<[[u64;14];4]> = Cell::new([[0;14];4]);
+    static ARRIVAL_VOLUME:Cell<[u64;6]> = Cell::new([0;6]);
     static LEDGER:RefCell<Ledger> = RefCell::new(Ledger::default());
 }
 static GEN:Mutex<Vec<f64>> = Mutex::new(Vec::new());
@@ -109,6 +112,7 @@ pub fn arrival_remesh(input:usize,targets:usize){if active(){LEDGER.with(|l|{let
 pub fn budget(queue:usize,eligible:bool,allow:bool){if active(){LEDGER.with(|l|{let mut l=l.borrow_mut();if !eligible{l.budget_ineligible[queue]+=1;}else if allow{l.budget_allowed[queue]+=1;}else{l.budget_denied[queue]+=1;}});}}
 pub fn estimates(est:[f32;3]){if active(){LEDGER.with(|l|{let mut l=l.borrow_mut();for(i,e)in est.into_iter().enumerate(){l.est_max[i]=l.est_max[i].max(e);if l.est_samples[i].len()<10000{l.est_samples[i].push(f64::from(e));}}});}}
 pub fn report_ledger(){
+    report_light_volume();
     LEDGER.with(|l|{let mut l=l.borrow_mut();
         assert!(l.states.is_empty(),"unfinished known jobs {}",l.states.len());assert_eq!(l.submitted,l.completed);
         assert_eq!(l.completed,l.accepted+l.obsolete_collect);assert_eq!(l.accepted,l.published+l.obsolete_ready);
@@ -120,4 +124,20 @@ pub fn report_ledger(){
             crate::diag::info(&format!("LIVE_BUDGET_LEDGER queue={i} allowed={a} denied={d} ineligible={x} est_p50_ms={p50:.3} est_p95_ms={p95:.3} est_max_ms={max:.3}"));
         }
     });ACTIVE.store(false,Ordering::Relaxed);
+}
+
+pub struct LightScope{old:usize}
+pub fn light_scope(kind:usize)->LightScope{let old=RELIGHT_SCOPE.with(|c|c.replace(kind));LightScope{old}}
+impl Drop for LightScope{fn drop(&mut self){RELIGHT_SCOPE.with(|c|c.set(self.old));}}
+pub fn light_observed()->bool{enabled()&&RELIGHT_SCOPE.with(|c|c.get()>0)}
+pub fn light_mark(stage:usize)->Mark{
+    let scope=RELIGHT_SCOPE.with(|c|c.get());
+    Mark{kind:17+scope.saturating_sub(1)*6+stage,start:(enabled()&&scope>0).then(Instant::now)}
+}
+pub fn light_volume(i:usize,n:u64){if light_observed(){let k=RELIGHT_SCOPE.with(|c|c.get())-1;RELIGHT_VOLUME.with(|v|{let mut a=v.get();a[k][i]+=n;v.set(a);});}}
+pub fn arrival_volume(a:[u64;6]){if enabled(){ARRIVAL_VOLUME.with(|v|{let mut x=v.get();for i in 0..6{x[i]+=a[i];}v.set(x);});}}
+pub fn report_light_volume(){
+    let labels=["solve_calls","mixed_sections","nonopaque_sections","emissive_sections","sky_seed_count","emissive_seed_count","border_sky_added","border_block_added","sky_bfs_pops","sky_bfs_raises","block_bfs_pops","block_bfs_raises","reset_bytes","border_candidate_cells"];
+    let rows=RELIGHT_VOLUME.with(|v|v.get());for(k,a)in rows.into_iter().enumerate(){if k<3{assert_eq!(a[8],a[4]+a[6]+a[9]);}assert_eq!(a[10],a[5]+a[7]+a[11]);crate::diag::info(&format!("LIVE_RELIGHT_VOLUME route={} {:?}",["phase1","phase2","other","arrival_draft"][k],labels.into_iter().zip(a).collect::<Vec<_>>()));}
+    crate::diag::info(&format!("LIVE_RELIGHT_ARRIVAL_VOLUME {:?}",["pairs","scanned_cells","nonzero_cells","draft_calls","draft_changed","changed_faces"].into_iter().zip(ARRIVAL_VOLUME.with(|v|v.get())).collect::<Vec<_>>()));
 }

@@ -90,10 +90,28 @@ pub(crate) fn draft_block_light<F:Fn(IVec3)->(BlockId,u8,u8)>(chunk:&Chunk,borde
     let mut target=LightTarget{blocks,sky:&mut sky,block:&mut block};
     let mut sky_queue=Vec::<(i32,i32,i32)>::new();let mut block_queue=Vec::<(i32,i32,i32)>::new();
     let (ox,oz)=chunk.pos.origin();
+    #[cfg(feature="qa-live-stream-telemetry")]
+    {use crate::live_stream_telemetry as met;met::light_volume(0,1);let summaries=chunk.section_summaries();
+    met::light_volume(1,summaries.iter().filter(|s|!s.all_opaque()&&!s.all_non_opaque()).count()as u64);
+    let non=summaries.iter().filter(|s|!s.all_opaque()).count()as u64;
+    met::light_volume(2,non);met::light_volume(3,summaries.iter().filter(|s|s.emissive>0).count()as u64);
+    met::light_volume(13,non*16*60);}
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let emit_timer=crate::live_stream_telemetry::light_mark(2);
     seed_emissives(&mut target,chunk.section_summaries(),&mut block_queue);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    drop(emit_timer);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let block_initial=block_queue.len();
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let border_timer=crate::live_stream_telemetry::light_mark(3);
     seed_border(&mut target,chunk.section_summaries(),ox,oz,&|p|{
         let(id,_,b)=border(p);(id,0,b)
     },&mut sky_queue,&mut block_queue);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    {drop(border_timer);crate::live_stream_telemetry::light_volume(5,block_initial as u64);crate::live_stream_telemetry::light_volume(7,block_queue.len().saturating_sub(block_initial)as u64);}
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let _block_bfs=crate::live_stream_telemetry::light_mark(5);
     block_queue.relax(&mut target,false);
     block
 }
@@ -133,12 +151,17 @@ impl LightTarget<'_> {
 // Both stacks use identical seed order and LIFO semantics. The
 // baseline retains its tuple propagator verbatim.
 trait LightStack: Default {
+    #[cfg(feature="qa-live-stream-telemetry")] fn qa_len(&self)->usize;
     fn push_cell(&mut self, cell: (i32,i32,i32));
     fn relax(&mut self, chunk: &mut LightTarget<'_>, sky: bool);
 }
 impl LightStack for Vec<(i32,i32,i32)> {
+    #[cfg(feature="qa-live-stream-telemetry")] fn qa_len(&self)->usize{self.len()}
     #[inline] fn push_cell(&mut self, cell: (i32,i32,i32)){self.push(cell);}
-    #[inline] fn relax(&mut self, chunk: &mut LightTarget<'_>, sky: bool){propagate(chunk,self,sky);}
+    #[inline] fn relax(&mut self, chunk: &mut LightTarget<'_>, sky: bool){
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if crate::live_stream_telemetry::light_observed(){return propagate_counted(chunk,self,sky);}
+        propagate(chunk,self,sky);}
 }
 #[cfg(any(test,feature="qa-light-hybrid-stack"))]
 const _: () = assert!(CHUNK_SIZE==16 && WORLD_HEIGHT==256);
@@ -161,6 +184,7 @@ fn packed_neighbor(i:usize,dir:usize)->Option<usize>{
 }
 #[cfg(any(test,feature="qa-light-hybrid-stack"))]
 impl LightStack for PackedLightStack {
+    #[cfg(feature="qa-live-stream-telemetry")] fn qa_len(&self)->usize{self.0.len()}
     #[inline] fn push_cell(&mut self,(x,y,z):(i32,i32,i32)){
         debug_assert!(Chunk::in_bounds(x,y,z));
         self.0.push(Chunk::cell_index(x,y,z) as u16);
@@ -258,6 +282,18 @@ fn compute_light_into_with<F: Fn(IVec3) -> (BlockId, u8, u8),Q:LightStack>(
     ambient_sky: Option<u8>,
     reset: bool,
 ) {
+    #[cfg(feature="qa-live-stream-telemetry")]
+    {if crate::live_stream_telemetry::light_observed(){
+        use crate::live_stream_telemetry as met;
+        met::light_volume(0,1);
+        met::light_volume(1,summaries.iter().filter(|s|!s.all_opaque()&&!s.all_non_opaque()).count()as u64);
+        let non=summaries.iter().filter(|s|!s.all_opaque()).count()as u64;
+        met::light_volume(2,non);met::light_volume(3,summaries.iter().filter(|s|s.emissive>0).count()as u64);
+        met::light_volume(13,non*16*60);
+        if reset{met::light_volume(12,(chunk.blocks.len()*2)as u64);}
+    }}
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let reset_timer=crate::live_stream_telemetry::light_mark(0);
     if reset {
         chunk.sky_light_mut().fill(0);
         chunk.block_light_mut().fill(0);
@@ -268,7 +304,10 @@ fn compute_light_into_with<F: Fn(IVec3) -> (BlockId, u8, u8),Q:LightStack>(
     // da ordem, e Vec como pilha é o caminho mais barato.
     let mut sky_queue=Q::default();
     let mut block_queue=Q::default();
-
+    #[cfg(feature="qa-live-stream-telemetry")]
+    drop(reset_timer);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let sky_timer=crate::live_stream_telemetry::light_mark(1);
     if let Some(ambient) = ambient_sky {
         seed_ambient(&mut chunk, summaries, ambient);
     } else {
@@ -282,10 +321,29 @@ fn compute_light_into_with<F: Fn(IVec3) -> (BlockId, u8, u8),Q:LightStack>(
         seed_sky(&mut chunk, summaries, &mut sky_queue);
     }
 
+    #[cfg(feature="qa-live-stream-telemetry")]
+    drop(sky_timer);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let sky_initial=sky_queue.qa_len();
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let emit_timer=crate::live_stream_telemetry::light_mark(2);
     seed_emissives(&mut chunk, summaries, &mut block_queue);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    drop(emit_timer);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let block_initial=block_queue.qa_len();
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let border_timer=crate::live_stream_telemetry::light_mark(3);
     seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
-
+    #[cfg(feature="qa-live-stream-telemetry")]
+    {drop(border_timer);use crate::live_stream_telemetry as met;met::light_volume(4,sky_initial as u64);met::light_volume(5,block_initial as u64);met::light_volume(6,sky_queue.qa_len().saturating_sub(sky_initial)as u64);met::light_volume(7,block_queue.qa_len().saturating_sub(block_initial)as u64);}
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let sky_bfs=crate::live_stream_telemetry::light_mark(4);
     sky_queue.relax(&mut chunk,true);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    drop(sky_bfs);
+    #[cfg(feature="qa-live-stream-telemetry")]
+    let _block_bfs=crate::live_stream_telemetry::light_mark(5);
     block_queue.relax(&mut chunk,false);
 }
 
@@ -619,6 +677,46 @@ fn propagate(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky:
             }
         }
     }
+}
+
+#[cfg(feature="qa-live-stream-telemetry")]
+fn propagate_counted(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
+    let mut pops=0u64;let mut raises=0u64;
+    let table = class_table();
+    let (blocks, light) = chunk.blocks_and_light_mut(sky);
+    while let Some((x, y, z)) = queue.pop() {
+        pops+=1;
+        let i = Chunk::cell_index(x, y, z);
+        let level = light[i];
+        if level <= 1 {
+            continue;
+        }
+        for (dx, dy, dz) in DIRS {
+            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+            if !Chunk::in_bounds(nx, ny, nz) {
+                continue;
+            }
+            let nclass = classify(table, blocks[Chunk::cell_index(nx, ny, nz)]);
+            if nclass.opaque {
+                continue;
+            }
+            // Luz do céu descendo com 15 não perde nível (regra clássica);
+            // todo o resto perde a atenuação do bloco de destino.
+            let next = if sky && dy == -1 && level == MAX_LIGHT {
+                MAX_LIGHT
+            } else {
+                level.saturating_sub(nclass.light_attenuation.max(1))
+            };
+            let ni = Chunk::cell_index(nx, ny, nz);
+            if next > light[ni] {
+                raises+=1;
+                light[ni] = next;
+                queue.push((nx, ny, nz));
+            }
+        }
+    }
+    crate::live_stream_telemetry::light_volume(if sky{8}else{10},pops);
+    crate::live_stream_telemetry::light_volume(if sky{9}else{11},raises);
 }
 
 /// Brilho final de uma face a partir dos níveis de luz da célula em frente

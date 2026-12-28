@@ -1277,12 +1277,20 @@ impl World {
         #[cfg(feature="qa-live-stream-telemetry")]
         let _live_arrival=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::ARRIVAL);
         use std::collections::BTreeSet;
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let pair_setup=crate::live_stream_telemetry::mark(44);
         let mut pairs=BTreeSet::new();
         for &p in positions {if !self.chunks.contains_key(&p){continue;}
             for (dx,dz) in LIGHT_SIDES {let q=p.offset(dx,dz);if self.chunks.contains_key(&q){
                 pairs.insert(if p<q{(p,q)}else{(q,p)});
             }}
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(pair_setup);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let pair_scan=crate::live_stream_telemetry::mark(42);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let mut av=[pairs.len()as u64,0,0,0,0,0];
         let mut pending=BTreeSet::new();
         let table=crate::chunk::class_table();
         let needs=|w:&World,c:&Chunk,x:i32,y:i32,z:i32,level:u8|->bool{
@@ -1307,26 +1315,40 @@ impl World {
             let ca=&self.chunks[&a];let cb=&self.chunks[&b];
             let dx=b.x-a.x;let dz=b.z-a.z;
             let mut sides=[false;2];
+            #[cfg(feature="qa-live-stream-telemetry")]
+            let mut visited=(WORLD_HEIGHT*CHUNK_SIZE)as u64;
             for y in 0..WORLD_HEIGHT{for t in 0..CHUNK_SIZE{
                 let (ax,az,bx,bz)=if dx==1{(15,t,0,t)}else if dx== -1{(0,t,15,t)}
                     else if dz==1{(t,15,t,0)}else{(t,0,t,15)};
                 let la=ca.block_light()[Chunk::cell_index(ax,y,az)];
                 let lb=cb.block_light()[Chunk::cell_index(bx,y,bz)];
                 if la==0&&lb==0{continue;}
+                #[cfg(feature="qa-live-stream-telemetry")] {av[2]+=1;}
                 if !sides[0]&&needs(self,ca,ax,y,az,la){sides[0]=true;}
                 if !sides[1]&&needs(self,cb,bx,y,bz,lb){sides[1]=true;}
-                if sides[0]&&sides[1]{break;}
+                if sides[0]&&sides[1]{
+                    #[cfg(feature="qa-live-stream-telemetry")] {visited=(y*CHUNK_SIZE+t+1)as u64;}
+                    break;}
             }if sides[0]&&sides[1]{break;}}
+            #[cfg(feature="qa-live-stream-telemetry")] {av[1]+=visited;}
             if sides[0]{pending.insert(a);}
             if sides[1]{pending.insert(b);}
         }
         // Block light attenuates by at least one at every step. Solving
         // residuals from current adjacent faces converges without a
         // perpetual self-supporting light cycle, including decreases.
+        #[cfg(feature="qa-live-stream-telemetry")]
+        drop(pair_scan);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let draft_loop=crate::live_stream_telemetry::mark(43);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _draft_scope=crate::live_stream_telemetry::light_scope(4);
         while let Some(p)=pending.pop_first(){
             let Some(c)=self.chunks.get(&p)else{continue;};
+            #[cfg(feature="qa-live-stream-telemetry")] {av[3]+=1;}
             let next=light::draft_block_light(c,self.relight_border(p,None,None,self.dimension.ambient_sky_light()));
             if c.block_light()==next.as_slice(){continue;}
+            #[cfg(feature="qa-live-stream-telemetry")] {av[4]+=1;}
             let mut changed_faces=[false;4];
             for (side,_) in LIGHT_SIDES.into_iter().enumerate(){
                 let (start,stride)=match side{0=>(15,16),1=>(0,16),2=>(240,1),_=>(0,1)};
@@ -1334,6 +1356,7 @@ impl World {
                     let i=y*256+start+t*stride;c.block_light()[i]!=next[i]
                 }));
             }
+            #[cfg(feature="qa-live-stream-telemetry")] {av[5]+=changed_faces.iter().filter(|&&v|v).count()as u64;}
             self.chunks.get_mut(&p).unwrap().block_light_mut().copy_from_slice(&next);
             self.bump_external_light_revision(p);
             self.arrival_light_remesh.insert(p);
@@ -1342,6 +1365,8 @@ impl World {
                 if changed_faces[side]&&self.chunks.contains_key(&q){pending.insert(q);}
             }
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        { drop(draft_loop);crate::live_stream_telemetry::arrival_volume(av); }
     }
 
     pub(crate) fn take_arrival_light_remesh(&mut self)->std::collections::BTreeSet<ChunkPos>{
@@ -1382,6 +1407,8 @@ impl World {
         pos: ChunkPos,
         group: &HashSet<ChunkPos>,
     ) -> Option<(Vec<u8>, Vec<u8>)> {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _light_scope=crate::live_stream_telemetry::light_scope(1);
         let chunk = self.chunks.get(&pos)?;
         let ambient = self.dimension.ambient_sky_light();
         Some(light::draft_chunk_light(
@@ -1410,6 +1437,8 @@ impl World {
         phase1: &HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
         draft: &mut (Vec<u8>, Vec<u8>),
     ) -> bool {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _light_scope=crate::live_stream_telemetry::light_scope(2);
         let Some(chunk) = self.chunks.get(&pos) else { return true; };
         let ambient = self.dimension.ambient_sky_light();
         light::recompute_draft(chunk, draft, self.relight_border(pos, None, Some(FirstPass::Complete(phase1)), ambient), ambient);
@@ -1531,6 +1560,8 @@ impl World {
         excluded: Option<&HashSet<ChunkPos>>,
         phase1: Option<FirstPass<'_>>,
     ) {
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _light_scope=crate::live_stream_telemetry::light_scope(if excluded.is_some(){1}else if phase1.is_some(){2}else{3});
         let Some(mut chunk) = self.chunks.remove(&pos) else { return };
         let ambient = self.dimension.ambient_sky_light();
         light::compute_chunk_light_ambient(
@@ -1636,6 +1667,8 @@ impl World {
             self.bump_external_light_revision(pos);
             self.relight_chunk_inner(pos, Some(&group), None);
             if let Some(chunk) = self.chunks.get(&pos) {
+                #[cfg(feature="qa-live-stream-telemetry")]
+                let _faces=crate::live_stream_telemetry::mark(41);
                 phase1.insert(pos, light_faces(chunk, &group));
             }
         }
