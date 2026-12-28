@@ -1,0 +1,29 @@
+{
+  "parent": "5221573605ecaed7bea28852e49616f0ee2867bf",
+  "changed": {
+    "jogo/src/render/mod.rs": "5e52f033162bf67f73a1f17ddfccb70ba4398e22",
+    "jogo/Cargo.toml": "299d4674a9de1eab73104e4e6cd32fca6f87cdb7",
+    "qa-trabalho/integracao/g82_native_draw_process.py": "bde1ad3cf09a166ec1008edfc2296ad53327b2f1",
+    ".github/workflows/gate-g82-native-draw-proofs.yml": "98e57091c9693961529edd845b7d3add35979acc",
+    "qa-trabalho/integracao/g82_native_draw_proof_verify.py": "cc086dba59c5c9ef3c0bc90dc58bcdd53a325bec"
+  },
+  "unchanged": [
+    "jogo/src/save.rs",
+    "jogo/src/mobs.rs",
+    "jogo/src/launch_root.rs",
+    "jogo/src/render/endermite_native_app.rs",
+    "jogo/src/render/skeleton_trap_app.rs",
+    "jogo/src/render/skeleton_trap_visual.rs",
+    "jogo/src/render/fenda/mod.rs",
+    "jogo/src/render/fenda/gpu.rs",
+    "jogo/src/render/fenda/sculpt.rs",
+    "jogo/src/render/fenda/skin.wgsl",
+    "jogo/src/render/marfim/mod.rs",
+    "jogo/src/render/marfim/gpu.rs",
+    "jogo/src/render/marfim/sculpt.rs",
+    "jogo/src/render/marfim/skin.wgsl",
+    "jogo/src/mob_model.rs",
+    "jogo/src/render/entity_atlas.rs"
+  ],
+  "scope": "Fenda isolated signed T genuine G46 root/two rows and strict local sheet; trap full combined normal signed native stage with actual gear. No extra user worlds or package."
+}

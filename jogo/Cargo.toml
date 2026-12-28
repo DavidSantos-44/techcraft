@@ -139,6 +139,8 @@ visual-cavalo-astra = ["render"]
 # Isolated adapted #186; never included in default.
 visual-shulker-astra = ["render"]
 qa-shulker-geodo-render-proof = ["visual-shulker-astra"]
+qa-g82-fenda-proof = ["visual-endermite-astra"]
+qa-g82-trap-proof = ["visual-esqueleto-astra","qa-skeleton-trap-visual"]
 visual-morcego-astra = ["render","qa-bat-native"]
 qa-vesper-app-proof = ["visual-morcego-astra"]
 visual-esqueleto-astra = ["render"]

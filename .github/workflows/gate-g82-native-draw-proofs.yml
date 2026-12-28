@@ -1,0 +1,75 @@
+name: G82 exact source native admitted Fenda and mounted trap graphical fallback
+on:
+  push:
+    branches: ['dot/qa-g82-native-draw-proofs-r2']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        stage: [fenda, trap]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact source parent, proof-only overlays and immutable native owners
+        run: python ../qa-trabalho/integracao/g82_native_draw_proof_verify.py
+      - name: Native Linux graphics and input dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g82-native-draw
+      - name: Actual signed T isolated Fenda admission, rejection and native cold probe
+        if: matrix.stage == 'fenda'
+        run: |
+          set -euo pipefail
+          cargo build --locked --no-default-features --features qa-recovery-compass-runtime --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david; suffix=""; if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          recovery="$RUNNER_TEMP/recovery-fenda$suffix"
+          cp "$exe$suffix" "$recovery"
+          cargo build --locked --no-default-features --features qa-g82-fenda-proof,qa-bat-native,qa-camaras,qa-cidade-ancestral,qa-end-normal-world --bin jogo-voxel-david --example qa_bat_native_stage --example qa_endermite_native_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python ../qa-trabalho/integracao/g82_native_draw_process.py fenda "$exe$suffix" "target/debug/examples/qa_bat_native_stage$suffix" "target/debug/examples/qa_endermite_native_stage$suffix" "$recovery" | tee "$RUNNER_TEMP/fenda-gfx.log"
+          else
+            xvfb-run -a -s '-screen 0 1280x900x24' python ../qa-trabalho/integracao/g82_native_draw_process.py fenda "$exe" target/debug/examples/qa_bat_native_stage target/debug/examples/qa_endermite_native_stage "$recovery" | tee "$RUNNER_TEMP/fenda-gfx.log"
+          fi
+          grep -q G82_FENDA_SIGNED_NATIVE_GFX_OK "$RUNNER_TEMP/fenda-gfx.log"
+      - name: Actual combined ordinary native trap mounted gear visible row
+        if: matrix.stage == 'trap'
+        run: |
+          set -euo pipefail
+          features="$FEATURES,qa-g82-trap-proof"
+          cargo test --locked --features "$features" --lib skeleton_trap_visual_native_head_bow_and_mounted_pose -- --nocapture | tee "$RUNNER_TEMP/trap-core.log"
+          grep -q SKELETON_TRAP_VISUAL_CORE_OK "$RUNNER_TEMP/trap-core.log"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; stage=target/debug/examples/qa_skeleton_trap_stage
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python ../qa-trabalho/integracao/g82_native_draw_process.py trap "$exe.exe" "$stage.exe" | tee "$RUNNER_TEMP/trap-gfx.log"
+          else
+            xvfb-run -a -s '-screen 0 1280x900x24' python ../qa-trabalho/integracao/g82_native_draw_process.py trap "$exe" "$stage" | tee "$RUNNER_TEMP/trap-gfx.log"
+          fi
+          grep -q G82_TRAP_NATIVE_GUI_FALLBACK_OK "$RUNNER_TEMP/trap-gfx.log"
