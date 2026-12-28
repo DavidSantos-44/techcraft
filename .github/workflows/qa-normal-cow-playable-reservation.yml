@@ -1,0 +1,35 @@
+name: Cow playable room namespace reservation (read only)
+on:
+  push:
+    branches: [dot/qa-normal-cow-playable-room]
+permissions:
+  contents: read
+jobs:
+  exact-refs:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - eb09979653313ebf723f681e10736d68fe6b898f
+          - a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          - b0acfe1b263bace9bc50a2d92c2cc9f7f574dfa1
+          - d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd
+          - f80072e18e597772a7820e5a18c00154d5d341f3
+          - 23168d6829458569aadad53ca7e7df1d1ccf689e
+          - 6809ae04e3f911dbb71dff62e7e331b3cf29ee47
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Exact tree reserved names, no source writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if git grep -InE 'qa-normal-cow-playable-room|qa-normal-cow-manifest\.txt|qa-normal-cow-room\.txt|qa-vaca-normal|normal-cow-process-proof|normal-cow-prepare|NORMAL COW FIXTURE MANIFEST|NORMAL COW FIXTURE ROOM' -- .; then
+            echo "Collision or pre-existing reservation"; exit 1
+          else test "$?" = 1; fi
+          test ! -e jogo/src/render/normal_cow_playable.rs
+          echo "NORMAL_COW_PLAYABLE_NAMESPACE_OK ref=${{ matrix.ref }} no_new_schema_or_item=1"
