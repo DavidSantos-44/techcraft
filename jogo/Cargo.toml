@@ -327,6 +327,7 @@ qa-horse-ordinary-shift-proof = ["qa-horse-ordinary-shift-atomic","qa-horse-spaw
 qa-horse-ordinary-saddle-atomic = ["qa-horse-ordinary-shift-atomic"]
 qa-horse-ordinary-saddle-proof = ["qa-horse-ordinary-saddle-atomic","qa-horse-spawn-native","qa-hay-native","qa-slime-scheduler-native"]
 qa-general81-ordinary-composite = ["qa-general81-common-egg-feed","qa-armadillo-ordinary-undead","qa-armadillo-ordinary-shell-melee","qa-goat-ordinary-horn","qa-horse-ordinary-saddle-atomic"]
+qa-general81-package-fixture = ["qa-general81-ordinary-composite"]
 qa-goat-ram-timing = ["qa-goat-source-horn"]
 qa-goat-cooldown-archive = ["qa-goat-ram-timing"]
 qa-goat-cooldown-profile = ["qa-goat-cooldown-archive","qa-native-world-clock"]
@@ -830,3 +831,11 @@ required-features = ["main-consolidada","qa-general77-stage"]
 [[example]]
 name = "qa_equine_egg_stage"
 required-features = ["qa-skeleton-egg-app"]
+
+[[example]]
+name = "qa_general81_horse_stage"
+required-features = ["qa-general81-package-fixture"]
+
+[[example]]
+name = "qa_general80_livestock_stage"
+required-features = ["qa-general80-equine-combined","qa-common-juvenile-feed","qa-mooshroom-egg-stew"]

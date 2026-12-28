@@ -1,0 +1,12 @@
+TECHCRAFT - PRÉVIA GERAL 81
+Extraia a pasta inteira. Abra Jogar-Geral.cmd. Se quiser texturas do seu Minecraft original, coloque seu textures.zip ao lado de TechCraft.exe. Atualizador desligado. Na lista, a roda/setas mostram as demais linhas.
+NOVOS TESTES (duas salas):
+1. Cavalos - sela e equipamentos: leia CAVALOS-NOVO-TESTE.txt. Mundo comum preparado. Sela direta no cavalo domesticado, Ctrl + botão direito abre equipamentos; Shift + clique transfere, slot vazio não cria item, itens nomeados não perdem nome. Teste em sobrevivência, salve e reabra.
+2. Ovos de geração - animais: parte nova do teste. Ovos de porco, ovelha, galinha e vaca no inventário e cabra na barra (slot 9). Clique no chão, depois no adulto com o mesmo ovo para criar filhote. Alimente com cenoura (porco), sementes (galinha), trigo (ovelha/vaca/cabra). Em sobrevivência gasta um alimento por uso, criativo não gasta; crescimento antecipado, não instantâneo. Cabra filhote sem chifres, adulta com dois. Salve/reabra; sem duplicação. É uma bancada de testes, não ovos em mundos comuns. Leia ESTACOES-NOVAS.txt, item 6.
+PENDÊNCIAS DA G80 R2 (somente se ainda não aprovadas):
+3. Ovos de geração - cavalo-esqueleto; Curral - crescimento dos filhotes (CURRAL-NOVO-TESTE.txt).
+4. Ovos de geração - animais: apenas pendências restantes dos geradores, micélio e ovos diretos já entregues.
+5. Papagaio - domar e seguir; Jaguatirica - confianca e fuga.
+6. Cavalo esqueleto - tempestade natural; Cavalo esqueleto - armadilha e cavaleiros.
+7. Slimes naturais; Papagaio - geracao natural; Papagaio - poleiros e festa; Jaguatiricas - filhote e crescimento; Jaguatirica - geracao natural.
+Não reteste o que já aprovou. Os 13 mundos deste pacote são descartáveis, não há mídia do Minecraft no pacote. Use apenas os mundos da prévia para estes testes.

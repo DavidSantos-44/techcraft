@@ -522,3 +522,126 @@ impl App{
         }
     }
 }
+
+#[cfg(all(test,feature="qa-general81-ordinary-composite"))]
+#[test]
+fn g81_ordinary_horse_package_visible_row_cold(){
+    // This test is invoked only on a fresh copied/extracted disposable
+    // stage. It never changes launch permissions or normal-world scope.
+    if std::env::var("G81_HORSE_MENU_FIXTURE").as_deref()!=Ok("1"){return;}
+    let expected=std::env::var_os("G81_HORSE_MENU_EXPECTED_ROOT").expect("fresh disposable root required");
+    let expected=std::path::PathBuf::from(expected).canonicalize().unwrap();
+    let binding=crate::launch_root::select_process().expect("normal launch binding");
+    assert_eq!(binding.mode(),"normal");
+    assert_eq!(binding.root().canonicalize().unwrap(),expected);
+    assert_eq!(std::env::current_dir().unwrap().canonicalize().unwrap(),expected);
+    crate::launch_root::install_process_binding(&binding).unwrap();
+    // The route test compiles with the actual RELEASE feature graph,
+    // without enabling the debug fixture builder.
+    const NAME:&str="Cavalos - sela e equipamentos";
+    const ID:u32=901;const OTHER:u32=903;const SEED:u64=207;
+    let slug=crate::shell::sanitize_world_name(NAME);
+    let all=crate::shell::list_worlds(&expected.join("mundos"));
+    let entry=all.iter().find(|e|e.name==NAME&&e.slug==slug&&e.seed==Some(SEED)).expect("authored horse world absent").clone();
+    let before:Vec<_>=all.iter().map(|e|(e.save_path.clone(),crate::updater::sha256_hex(&std::fs::read(&e.save_path).unwrap()))).collect();
+    let untouched=|include_target:bool|for(p,h)in &before{
+        if include_target||p!=&entry.save_path{assert_eq!(crate::updater::sha256_hex(&std::fs::read(p).unwrap()),*h,"save changed unexpectedly");}
+    };
+    assert!(entry.dir.read_dir().unwrap().all(|r|r.is_ok_and(|e|e.file_name().to_str().is_some_and(|n|!n.starts_with("qa-")&&!n.ends_with("-cena.cfg")))));
+    let initial=crate::save::load_game(&entry.save_path).unwrap();
+    assert_eq!(initial.world.horse_records().len(),2);
+    let native_initial=initial.world.horse_life_archive().unwrap().clone();assert_eq!(native_initial.records.len(),2);
+    drop(initial);
+    let start=||{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.init_shell();assert_eq!(a.screen,ShellScreen::Title);assert!(a.current_world.is_none());
+        assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+        let n=a.worlds.iter().position(|e|e.name==NAME&&e.slug==slug&&e.save_path.canonicalize().ok()==entry.save_path.canonicalize().ok()).unwrap();
+        for _ in 0..a.worlds.len(){
+            if a.world_selected==n{break}
+            a.shell_wheel(if a.world_selected<n{1}else{-1});
+        }
+        assert_eq!(a.world_selected,n);
+        let row=n-a.worlds_scroll;assert!(row<crate::shell::WORLD_ROWS_VISIBLE);
+        a.mouse_ndc=crate::shell::world_row_rects(16./9.)[row].center();
+        assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Loading);
+        assert!(a.current_world.is_none()&&a.loading.is_some());
+        for _ in 0..5{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        assert_eq!(a.current_world.as_ref().unwrap().name,NAME);assert_eq!(a.base_seed,SEED);
+        assert!(a.grabbed&&a.loading.is_none()&&!a.ui_open);
+        assert!(a.ordinary_armadillo_world());
+        assert!(!a.spawn_egg_active()&&!a.equine_egg_active());
+        assert!(a.horses.native_record(ID).is_some()&&a.horses.native_record(OTHER).is_some());
+        assert!(a.ordinary_native_horse_shift_scope(ID)||a.ordinary_native_horse_shift_scope(OTHER),"no native streamed horse after ordinary row");
+        a
+    };
+    let get=|a:&App,id:u32|*a.horses.records().iter().find(|h|h.id==id).expect("native horse missing");
+    let aim=|a:&mut App,id:u32|{
+        let pos=get(a,id).pos;
+        // Ray setup is only a player camera position in the same region;
+        // no session, stream, entity, archive or game mode is modified.
+        a.player=Player::new(pos+Vec3::new(0.,0.,2.5));
+        a.player.on_ground=true;
+        let d=pos+Vec3::new(0.,0.8,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        assert!(a.ordinary_native_horse_shift_scope(id));
+        assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(id));
+    };
+    let mut a=start();untouched(true);
+    use crate::item::{ItemName,ITEM_SADDLE,ITEM_GOLDEN_HORSE_ARMOR};
+    let saddle=ItemStack::new(&a.items,ITEM_SADDLE,1);
+    let armor=ItemStack::new(&a.items,ITEM_GOLDEN_HORSE_ARMOR,1);
+    let named_saddle=ItemStack{name:ItemName::new("Sela com nome"),..saddle};
+    let named_armor=ItemStack{name:ItemName::new("Armadura com nome"),..armor};
+    assert_eq!(get(&a,ID).saddled,false);assert_eq!(get(&a,OTHER).armor,Some(HorseArmor::Gold));
+    assert!(!a.survival.mode.is_creative());
+    assert_eq!(a.survival.inventory.slots[0],Some(saddle));assert_eq!(a.survival.inventory.slots[1],Some(saddle));
+    assert_eq!(a.survival.inventory.slots[2],Some(named_saddle));assert_eq!(a.survival.inventory.slots[3],Some(named_armor));
+    // Direct ground-level stage starting ray (without repositioning).
+    assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(ID));
+    assert!(a.ordinary_native_horse_shift_scope(ID));
+    a.survival.inventory.set_selected(2);let inv=a.survival.inventory.slots;
+    a.use_right(true);assert_eq!(a.survival.inventory.slots,inv);assert!(!get(&a,ID).saddled);assert!(a.horses.ridden().is_none());
+    a.survival.inventory.set_selected(0);a.use_right(true);
+    assert!(get(&a,ID).saddled);assert!(a.survival.inventory.slots[0].is_none());
+    a.survival.inventory.set_selected(1);a.use_right(true);assert_eq!(a.survival.inventory.slots[1],Some(saddle));assert!(get(&a,ID).saddled);
+    // Actual right-click with crouch opens the OTHER native horse UI;
+    // no direct use of open_horse_equipment or exchange helpers.
+    aim(&mut a,OTHER);a.keys.insert(KeyCode::ControlLeft);a.use_right(true);a.keys.remove(&KeyCode::ControlLeft);
+    assert_eq!(a.horse_equipment_open,Some(OTHER));assert!(a.horses.ridden().is_none());
+    assert!(a.cursor_stack.is_none());a.keys.insert(KeyCode::ShiftLeft);
+    let layout=a.horse_equipment_layout();
+    let click=|a:&mut App,r:(f32,f32,f32,f32)|{
+        a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.ui_click(false);
+    };
+    let free_before=a.survival.inventory.slots;
+    click(&mut a,layout.chest[0]);click(&mut a,layout.chest[1]);
+    assert!(!get(&a,OTHER).saddled&&get(&a,OTHER).armor.is_none());
+    assert!(a.drops.is_empty()&&a.cursor_stack.is_none());
+    let out=a.survival.inventory.slots;
+    let find=|stack:ItemStack|out.iter().enumerate().find(|(i,s)|free_before[*i].is_none()&&**s==Some(stack)).map(|(i,_)|i).expect("new canonical equipment slot");
+    let saddle_ix=find(saddle);let armor_ix=find(armor);
+    click(&mut a,layout.chest[0]);click(&mut a,layout.chest[1]);assert_eq!(a.survival.inventory.slots,out);
+    click(&mut a,layout.inventory[2]);click(&mut a,layout.inventory[3]);
+    assert_eq!(a.survival.inventory.slots,out);assert!(!get(&a,OTHER).saddled&&get(&a,OTHER).armor.is_none());
+    click(&mut a,layout.inventory[saddle_ix]);click(&mut a,layout.inventory[armor_ix]);
+    assert!(get(&a,OTHER).saddled&&get(&a,OTHER).armor==Some(HorseArmor::Gold));
+    assert_eq!(a.survival.inventory.slots,free_before);
+    a.keys.remove(&KeyCode::ShiftLeft);assert!(a.close_ui_key(KeyCode::Escape));
+    let rows=[get(&a,ID),get(&a,OTHER)];let inv=a.survival.inventory.slots;
+    let native=a.horses.native_archive().unwrap();
+    assert_eq!(native.records.iter().filter(|r|r.id==ID||r.id==OTHER).cloned().collect::<Vec<_>>(),native_initial.records);
+    untouched(true); // interactions are memory only until actual save
+    super::equine_egg_app::menu_save_title(&mut a).unwrap();drop(a);
+    untouched(false);
+    let mut cold=start();
+    assert_eq!([get(&cold,ID),get(&cold,OTHER)],rows);
+    assert_eq!(cold.survival.inventory.slots,inv);
+    assert_eq!(cold.horses.native_archive().unwrap().records.iter().filter(|r|r.id==ID||r.id==OTHER).cloned().collect::<Vec<_>>(),native_initial.records);
+    for id in [ID,OTHER]{assert_eq!(cold.horses.records().iter().filter(|h|h.id==id).count(),1);}
+    aim(&mut cold,ID);cold.survival.inventory.set_selected(1);cold.use_right(true);
+    assert_eq!(cold.survival.inventory.slots[1],Some(saddle));assert!(get(&cold,ID).saddled);
+    assert!(cold.drops.is_empty());untouched(false);
+    println!("G81_ORDINARY_HORSE_MENU_COLD_OK actual_visible_row=2 current_unset=2 ordinary_scope=1 direct_debit_once=1 named_refused=3 actual_ctrl_shift_ui=1 empty_no_mint=1 native_HLF1_cold=2 no_dup=1 unrelated_saves_unchanged=1");
+}
