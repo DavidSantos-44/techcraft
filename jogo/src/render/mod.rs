@@ -289,6 +289,8 @@ pub use jukebox_ui::local_discovery_probe;
 mod beacon_session_ui;
 mod snapshot_probe;
 mod terrain_probe;
+#[cfg(feature="qa-dense-draw-profile")]
+mod dense_draw_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -856,6 +858,8 @@ struct DrawStats {
     shadow_quads: usize,
     hud_vertices: usize,
     entity_vertices: usize,
+    #[cfg(feature="qa-dense-draw-profile")]
+    dense_draw:crate::perf::DenseDrawCpu,
 }
 
 struct Gfx {
@@ -1161,6 +1165,8 @@ impl Gfx {
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
+        #[cfg(feature="qa-dense-draw-profile")]
+        let present_mode=dense_draw_probe::choose_present(present_mode,&caps.present_modes);
         #[cfg(feature="qa-end-panorama")]
         let scenic_capture=end_sky::scenic_capture_path().is_some()&&caps.usages.contains(wgpu::TextureUsages::COPY_SRC)
             &&matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -2421,6 +2427,8 @@ impl Gfx {
         viewmodel_uniforms: &Uniforms,
         #[cfg(feature="qa-end-panorama")] scenic_targets:&[ChunkPos],
     ) -> DrawStats {
+        #[cfg(feature="qa-dense-draw-profile")]
+        let mut dense_clock=crate::dense_draw_scope::scope().map(|_|crate::perf::DenseDrawClock::new());
         let mut stats = DrawStats {
             sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
             ..Default::default()
@@ -2539,6 +2547,8 @@ impl Gfx {
                 bytemuck::bytes_of(viewmodel_uniforms),
             );
         }
+        #[cfg(feature="qa-dense-draw-profile")]
+        if let Some(c)=&mut dense_clock{c.mark(0);}
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -2550,6 +2560,8 @@ impl Gfx {
                 return stats;
             }
         };
+        #[cfg(feature="qa-dense-draw-profile")]
+        if let Some(c)=&mut dense_clock{c.mark(1);}
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self
             .device
@@ -2851,12 +2863,18 @@ impl Gfx {
                 end_sky::capture_scene(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height)
             }else{None}
         };
+        #[cfg(feature="qa-dense-draw-profile")]
+        if let Some(c)=&mut dense_clock{c.mark(2);}
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-dense-draw-profile")]
+        if let Some(c)=&mut dense_clock{c.mark(3);}
         #[cfg(feature="qa-end-panorama")]
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
         }
         frame.present();
+        #[cfg(feature="qa-dense-draw-profile")]
+        if let Some(mut c)=dense_clock{c.mark(4);c.result.presented=true;stats.dense_draw=c.result;}
         #[cfg(feature="qa-shulker-geodo-render-proof")]
         if geodo_vertex_count>0&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
             static PRESENTED:std::sync::Once=std::sync::Once::new();
@@ -2987,6 +3005,8 @@ struct App {
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     terrain_probe: Option<Box<terrain_probe::Probe>>,
+    #[cfg(feature="qa-dense-draw-profile")]
+    dense_draw_probe:Option<Box<dense_draw_probe::Probe>>,
     orbs: Vec<XpOrb>,
     stone_plates: crate::pressure_plate::StonePlates,
     stone_plate_acc: f32,
@@ -3495,6 +3515,8 @@ impl App {
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
             terrain_probe: terrain_probe::Mode::from_env().map(|mode| Box::new(terrain_probe::Probe::new(mode))),
+            #[cfg(feature="qa-dense-draw-profile")]
+            dense_draw_probe:crate::dense_draw_scope::scope().map(|_|Box::new(dense_draw_probe::Probe::new())),
             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
@@ -12410,6 +12432,11 @@ impl App {
     }
 
     fn save_game(&mut self) -> bool {
+        #[cfg(feature="qa-dense-draw-profile")]
+        if crate::dense_draw_scope::scope().is_some(){
+            crate::diag::info("DENSE_DRAW_SAVE_REFUSED pristine=1");
+            self.show_error("BANCADA SOMENTE LEITURA","O mundo de desempenho não é salvo. Feche a janela para sair.".into(),ShellScreen::Paused);return false;
+        }
         self.save_game_with_new_city(None)
     }
 
@@ -19197,6 +19224,12 @@ impl ApplicationHandler for App {
         crate::diag::info(&format!(
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
+        #[cfg(feature="qa-dense-draw-profile")]
+        if crate::dense_draw_scope::scope().is_some_and(|s|s.mode==crate::dense_draw_scope::Mode::B)&&gfx.config.present_mode!=wgpu::PresentMode::Immediate{
+            let report=format!("DENSE_DRAW_UNSUPPORTED mode=B reason=Immediate_not_supported configured={:?} no_comparison=1\n",gfx.config.present_mode);
+            if let Err(e)=dense_draw_probe::finish_report(&report){self.startup_error=Some(e);}
+            event_loop.exit();return;
+        }
         self.gfx = Some(gfx);
         #[cfg(feature="qa-connectivity-map-retention")]
         if crate::launch_root::authenticated_connectivity_map_scope(){self.visible_cache.invalidate();}
@@ -19221,6 +19254,8 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
+                #[cfg(feature="qa-dense-draw-profile")]
+                if crate::dense_draw_scope::scope().is_some(){crate::diag::info("DENSE_DRAW_EARLY_CLOSE_NO_SAVE");event_loop.exit();return;}
                 // Fechar no meio do jogo salva o mundo atual antes.
                 if matches!(
                     self.screen,
@@ -19620,6 +19655,11 @@ impl ApplicationHandler for App {
                         && self.settings_from_pause);
                 // Tempos de CPU por etapa (F3): é o que separa gargalo
                 // de CPU de gargalo de GPU numa foto do David.
+                #[cfg(feature="qa-dense-draw-profile")]
+                if let Some(mut probe)=self.dense_draw_probe.take(){
+                    probe.checkpoint(self);
+                    self.dense_draw_probe=Some(probe);
+                }
                 let t_update = Instant::now();
                 if self.update_world_if_playing(dt) {
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
@@ -20723,6 +20763,14 @@ impl ApplicationHandler for App {
                         draw_ms: cpu_draw_ms,
                     };
                     self.cpu_stages.record(cpu_sample);
+                    #[cfg(feature="qa-dense-draw-profile")]
+                    if let Some(mut probe)=self.dense_draw_probe.take(){
+                        if let Some(report)=probe.frame(self,dt*1000.,cpu_sample){
+                            if let Err(e)=dense_draw_probe::finish_report(&report){self.startup_error=Some(e);}
+                            event_loop.exit();return;
+                        }
+                        self.dense_draw_probe=Some(probe);
+                    }
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
                             let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height),gfx.config.present_mode);
