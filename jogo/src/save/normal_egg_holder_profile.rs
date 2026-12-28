@@ -109,6 +109,13 @@ fn no_hidden_egg(t:&TechState)->bool{
                 ||j.steps.iter().any(|s|item_is_egg(s.output)||s.inputs.iter().chain(&s.reserved).any(|(id,_)|item_is_egg(*id))||s.output_buffer.is_some_and(|(id,_)|item_is_egg(id))){return false}
         }
     }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    for node in t.kinetic.nodes.values(){
+        // HPC1 slots 1..4 do not appear in the legacy generic collector.
+        // Slot0 mirrors hopper_buffer; any egg in any native slot is
+        // refused, never projected into the owned physical table twice.
+        if node.common_hopper_slots().is_some_and(|slots|slots.into_iter().flatten().any(egg)){return false}
+    }
     true
 }
 fn collect(p:Option<&PlayerSave>,dims:&[DimView<'_>])->Result<Vec<OwnedRow>,SaveError>{
@@ -177,6 +184,34 @@ thread_local!{
     static WRITE:RefCell<Option<HolderLedger>>=const{RefCell::new(None)};
 }
 fn scoped(i:u128)->bool{fixture_access()&&SCOPE.with(|v|v.get()==Some(i))}
+#[cfg(feature="qa-normal-egg-holder-clock")]
+thread_local!{static CLOCK_SCOPE:Cell<bool>=const{Cell::new(false)};}
+#[cfg(feature="qa-normal-egg-holder-clock")]
+fn clock_required()->bool{CLOCK_SCOPE.with(Cell::get)}
+#[cfg(not(feature="qa-normal-egg-holder-clock"))]
+fn clock_required()->bool{false}
+#[cfg(all(test,feature="qa-normal-egg-holder-clock"))]
+struct ClockScopeGuard{_base:ScopeGuard}
+#[cfg(all(test,feature="qa-normal-egg-holder-clock"))]
+impl Drop for ClockScopeGuard{fn drop(&mut self){CLOCK_SCOPE.with(|v|v.set(false));}}
+#[cfg(all(test,feature="qa-normal-egg-holder-clock"))]
+fn begin_clock_scope(instance:u128)->Result<ClockScopeGuard,SaveError>{
+    if clock_required(){return Err(fail())}let base=begin_scope(instance)?;
+    CLOCK_SCOPE.with(|v|v.set(true));Ok(ClockScopeGuard{_base:base})
+}
+#[cfg(feature="qa-normal-egg-holder-clock")]
+fn exact_clock_worlds<'a>(worlds:impl IntoIterator<Item=&'a World>)->bool{
+    if !clock_required(){return true}
+    let mut found=0;
+    for w in worlds{
+        if let Some(c)=w.native_clock{
+            if w.dimension!=Dimension::Overworld||crate::native_world_clock::Clock::from_parts(c.day_ticks(),c.simulated_ticks(),c.remainder(),c.daylight()).is_err(){return false}
+            found+=1;
+        }
+    }
+    found==1
+}
+
 #[cfg(test)]
 struct ScopeGuard{_base:Flag}
 #[cfg(test)]
@@ -197,25 +232,58 @@ pub(in crate::save) fn exact_inner(g:&SaveGame)->bool{
     READ.with(|v|v.borrow().as_ref().is_some_and(|l|scoped(l.body.instance)&&validate(g,l).is_ok()))
 }
 pub(in crate::save) fn inner_write(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Option<bool>{
-    WRITE.with(|v|v.borrow().as_ref().map(|l|scoped(l.body.instance)&&!packed&&live_rows(p,w,e,others).is_ok_and(|r|r==l.rows)))
+    WRITE.with(|v|v.borrow().as_ref().map(|l|{
+        #[cfg(feature="qa-normal-egg-holder-clock")]
+        if !exact_clock_worlds(std::iter::once(w).chain(others.iter().map(|(w,_)|*w))){return false}
+        scoped(l.body.instance)&&!packed&&live_rows(p,w,e,others).is_ok_and(|r|r==l.rows)
+    }))
 }
 // Only the existing supported numeric ordinary inner layout is within
 // this codec fixture. No signed/private ASCII-version wrapper chains
 // (including NEO1/SEG1/SHK) or new normal-world enrollment.
 fn ordinary_inner(v:u32)->bool{matches!(v,SAVE_VERSION|SAVE_VERSION_ECO|SAVE_VERSION_OFFHAND|SAVE_VERSION_CHEST_POSE|SAVE_VERSION_DISCOVERY|SAVE_VERSION_ENDER_STORAGE|SAVE_VERSION_BARREL|SAVE_VERSION_NEW_MOBS)&&supported_disk_version(v)}
+// Inspect only length/footer/CRC/version chain. The existing NWC1 and
+// HPC1 parsers still own semantic validation and restoration. No generic
+// supported wrapper transit and no reverse/private nested chain.
+#[cfg(feature="qa-normal-egg-holder-clock")]
+fn strip_native(raw:&[u8],version:u32,footer:&[u8;4],min:usize,max:usize)->Result<Vec<u8>,SaveError>{
+    if raw.len()<8+16+min||save_version_of(raw)!=Some(version){return Err(fail())}
+    let end=raw.len()-4;if crc32(&raw[..end]).to_le_bytes()!=raw[end..]{return Err(SaveError::ChecksumMismatch)}
+    let f=end-12;if &raw[f+8..end]!=footer{return Err(fail())}
+    let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
+    let inner=u32::from_le_bytes(raw[f+4..f+8].try_into().unwrap());
+    if !(min..=max).contains(&n)||inner==version||!supported_disk_version(inner){return Err(fail())}
+    let start=f.checked_sub(n).filter(|&i|i>=8).ok_or_else(fail)?;
+    let mut base=raw[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());let crc=crc32(&base);base.extend(crc.to_le_bytes());Ok(base)
+}
+fn owned_inner(raw:&[u8])->bool{
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    if clock_required(){
+        let Ok(inner)=strip_native(raw,native_clock_profile::VERSION,b"NWCF",21,21)else{return false};
+        if save_version_of(&inner)==Some(common_hopper_profile::VERSION){
+            // HPC1 existing CAP 65,536, 13-byte address + 4 native slots,
+            // each bounded by its real decoder, 4-byte row count.
+            let Ok(base)=strip_native(&inner,common_hopper_profile::VERSION,b"HPCF",4+13+40,65_536*(13+4*50)+4)else{return false};
+            return save_version_of(&base).is_some_and(ordinary_inner)
+        }
+        return save_version_of(&inner).is_some_and(ordinary_inner)
+    }
+    save_version_of(raw).is_some_and(ordinary_inner)
+}
+
 fn split(raw:&[u8])->Result<(Vec<u8>,HolderLedger),SaveError>{
     if save_version_of(raw)!=Some(VERSION)||raw.len()<8+4+12+28{return Err(fail())}
     let end=raw.len()-4;if crc32(&raw[..end]).to_le_bytes()!=raw[end..]{return Err(SaveError::ChecksumMismatch)}
     let foot=end-12;if &raw[foot+8..end]!=FOOT{return Err(fail())}
     let n=u32::from_le_bytes(raw[foot..foot+4].try_into().unwrap())as usize;
     let v=u32::from_le_bytes(raw[foot+4..foot+8].try_into().unwrap());
-    if n>MAX_PAYLOAD||!ordinary_inner(v){return Err(fail())}
+    if n>MAX_PAYLOAD{return Err(fail())}
     let start=foot.checked_sub(n).filter(|&x|x>=8).ok_or_else(fail)?;
     let l=HolderLedger::parse(&raw[start..foot])?;
-    let mut base=raw[..start].to_vec();base[4..8].copy_from_slice(&v.to_le_bytes());let crc=crc32(&base);base.extend(crc.to_le_bytes());Ok((base,l))
+    let mut base=raw[..start].to_vec();base[4..8].copy_from_slice(&v.to_le_bytes());let crc=crc32(&base);base.extend(crc.to_le_bytes());if !owned_inner(&base){return Err(fail())}Ok((base,l))
 }
 fn raw_wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{
-    let v=save_version_of(base).filter(|&v|ordinary_inner(v)).ok_or_else(fail)?;
+    let v=save_version_of(base).ok_or_else(fail)?;if !owned_inner(base){return Err(fail())}
     if base.len()<12||crc32(&base[..base.len()-4]).to_le_bytes()!=base[base.len()-4..]{return Err(fail())}
     let p=l.bytes()?;let mut out=base[..base.len()-4].to_vec();out[4..8].copy_from_slice(&VERSION.to_le_bytes());
     out.extend(&p);out.extend((p.len()as u32).to_le_bytes());out.extend(v.to_le_bytes());out.extend(FOOT);let crc=crc32(&out);out.extend(crc.to_le_bytes());Ok(out)
@@ -225,11 +293,13 @@ fn read_owned(raw:&[u8])->Result<(SaveGame,HolderLedger),SaveError>{
     let (base,l)=split(raw)?;if !scoped(l.body.instance){return Err(fail())}
     let _inner=begin(&INNER)?;let _expected=expect(&READ,&l)?;
     let mut g=game_from_bytes(&base).map_err(|e|{#[cfg(test)] eprintln!("B2_DIAG native dispatch header={:?} error={e:?}",save_version_of(&base));e})?;validate(&g,&l)?;
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    if !exact_clock_worlds(std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world))){return Err(fail())}
     if raw_wrap(&base,&l)?.as_slice()!=raw{return Err(fail())}g.versao=VERSION;Ok((g,l))
 }
 pub(in crate::save) fn decode(raw:&[u8])->Result<SaveGame,SaveError>{read_owned(raw).map(|v|v.0)}
 #[cfg(test)]
-fn wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{eprintln!("B2_DIAG base header={:?} len={} supported_numeric={}",save_version_of(base),base.len(),save_version_of(base).is_some_and(ordinary_inner));let bytes=raw_wrap(base,l).map_err(|e|{eprintln!("B2_DIAG raw wrap error={e:?}");e})?;read_owned(&bytes)?;Ok(bytes)}
+fn wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{eprintln!("B2_DIAG base header={:?} len={} supported_numeric={}",save_version_of(base),base.len(),owned_inner(base));let bytes=raw_wrap(base,l).map_err(|e|{eprintln!("B2_DIAG raw wrap error={e:?}");e})?;read_owned(&bytes)?;Ok(bytes)}
 #[cfg(test)]
 fn persist(path:&Path,base:&[u8],l:&HolderLedger)->Result<(),SaveError>{
     let bytes=wrap(base,l)?;checked_save_write_in_scope(path,&bytes,&[VERSION])
@@ -407,4 +477,136 @@ mod tests{
         assert!(raw_wrap(&full,&l).is_err());assert_eq!(std::fs::read(&path).unwrap(),full);
         println!("NORMAL_EGG_HOLDER_B2_REFUSALS_OK actual_writer_reader9=1 foreign_body_anchor_dim=3 duplicate_order_unknown_temp_trailing=1 relocated_same_total=1 stale_drop=1 digital_aggregate=1 actual_SHK_positive_B2_inner_refused=1 native_raw_positive=1 crc=1 prior_file_unchanged=1");
     }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn clock_value()->crate::native_world_clock::Clock{
+        crate::native_world_clock::Clock::from_parts(96_008,24_077,321_234_567,false).unwrap()
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn hopper_pos()->IVec3{xy(11,8)}
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn hopper_stock(reg:&ItemRegistry)->[Option<ItemStack>;5]{
+        [Some(ItemStack::new(reg,crate::item::ITEM_STONE,2)),Some(ItemStack::new(reg,crate::item::ITEM_SEEDS,5)),
+         Some(ItemStack::new(reg,crate::item::ITEM_BONE_MEAL,13)),Some(ItemStack::new(reg,crate::item::ITEM_WHEAT,4)),
+         Some(ItemStack::new(reg,crate::item::ITEM_COAL,1))]
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    impl Material{
+        fn with_clock(&mut self,hpc:bool,egg_slot:Option<usize>){
+            self.ow.native_clock=Some(clock_value());
+            if hpc{
+                let p=hopper_pos();self.ow.set_block_quiet(p,block::HOPPER);self.tech.ensure_kinetic(p);
+                let reg=ItemRegistry::new();let mut slots=hopper_stock(&reg);
+                if let Some(i)=egg_slot{slots[i]=Some(stack(3));}
+                let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+                assert!(node.claim_common_hopper(&reg));assert!(node.replace_common_hopper_slots(slots,&reg));node.hopper_cooldown=6;
+            }
+        }
+        fn clock_bytes(&self,l:&HolderLedger,active:Dimension,writer:bool,reverse:bool)->Result<Vec<u8>,SaveError>{
+            let(f,t,e,empty,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+            let ex=SaveExtras{furnaces:&f,chests:&self.chest,button_timers:&t,enchanting:&e,anvils:&self.anvils,tech:Some(&self.tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            let other=SaveExtras{furnaces:&f,chests:&self.foreign,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            let clean=SaveExtras{furnaces:&f,chests:&empty,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            let (w,x,others)=if active==Dimension::Overworld{(&self.ow,&ex,[(&self.nether,&other),(&self.end,&clean)])}
+                else{assert_eq!(active,Dimension::Infernal);(&self.nether,&other,[(&self.ow,&ex),(&self.end,&clean)])};
+            if writer{
+                let _expect=expect(&WRITE,l)?;
+                game_to_bytes_with_discoveries(197,w,&self.player,x,&others,&Weather::new(197),None,&Default::default())
+            }else{
+                // Negative fixture native body + the two real existing
+                // wrappers, not a production route or validation bypass.
+                let numeric=game_to_bytes_body(197,w,Some(&self.player),x,&others,&Weather::new(197),None,None,true);
+                if reverse{Ok(common_hopper_profile::wrap(native_clock_profile::wrap(numeric,w,&others),w,x,&others))}
+                else{Ok(native_clock_profile::wrap(common_hopper_profile::wrap(numeric,w,x,&others),w,&others))}
+            }
+        }
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn assert_clock_game(g:&SaveGame,l:&HolderLedger,hpc:bool){
+        assert_eq!(loaded_rows(g).unwrap(),l.rows);
+        let (w,t)=if g.dimension==Dimension::Overworld{(&g.world,&g.tech)}else{
+            assert!(g.world.native_clock.is_none());let o=g.others.iter().find(|o|o.dimension==Dimension::Overworld).unwrap();(&o.world,&o.tech)};
+        assert_eq!(w.native_clock,Some(clock_value()));
+        if hpc{
+            let node=&t.kinetic.nodes[&hopper_pos()];assert_eq!(node.common_hopper_slots(),Some(hopper_stock(&ItemRegistry::new())));assert_eq!(node.hopper_cooldown,6);
+        }else{assert!(t.kinetic.nodes.values().all(|n|n.common_hopper_slots().is_none()));}
+        assert_eq!(farm_save::decode_normal(w.farm_archive()).unwrap().1,Some(INSTANCE));
+        assert_eq!(t.digital.drives[&xy(8,8)].cells[0].count(crate::item::ITEM_STONE),29);
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn export_clock(name:&str,b:&[u8]){
+        if let Some(root)=std::env::var_os("TC_NORMAL_EGG_HOLDER_CLOCK_EXPORT"){
+            let p=std::path::PathBuf::from(root);std::fs::create_dir_all(&p).unwrap();std::fs::write(p.join(name),b).unwrap();
+        }
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    fn forge_base(base:&[u8],l:&HolderLedger)->Vec<u8>{
+        // Test-only CRC-valid malformed outer. Actual native bytes and
+        // exact ledger are preserved; the incorrect inner shape is the
+        // only thing bypassing the constructor in this negative proof.
+        let v=save_version_of(base).unwrap();let p=l.bytes().unwrap();let mut out=base[..base.len()-4].to_vec();
+        out[4..8].copy_from_slice(&VERSION.to_le_bytes());out.extend(&p);out.extend((p.len()as u32).to_le_bytes());out.extend(v.to_le_bytes());out.extend(FOOT);
+        let crc=crc32(&out);out.extend(crc.to_le_bytes());out
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    #[test]
+    fn normal_egg_holder_b2c_clock_hpc_actual_active_inactive_and_zero(){
+        let scope=begin_clock_scope(INSTANCE).unwrap();let mut m=Material::new(Case::Exact);m.with_clock(false,None);let l=m.ledger(true,9);
+        let base=m.clock_bytes(&l,Dimension::Overworld,true,false).unwrap();assert_eq!(save_version_of(&base),Some(native_clock_profile::VERSION));
+        let numeric=strip_native(&base,native_clock_profile::VERSION,b"NWCF",21,21).unwrap();assert!(save_version_of(&numeric).is_some_and(ordinary_inner));
+        let full=wrap(&base,&l).unwrap();let g=read_owned(&full).unwrap().0;assert_eq!(g.dimension,Dimension::Overworld);assert_clock_game(&g,&l,false);
+        assert!(game_from_bytes(&base).is_err());assert!(game_from_bytes(&forge_base(&numeric,&l)).is_err());assert!(raw_wrap(&numeric,&l).is_err());
+        let root=temp();let path=root.0.join("mundo.dvxl");persist(&path,&base,&l).unwrap();assert_clock_game(&load_game(&path).unwrap(),&l,false);
+        export_clock("clock-outer-active.dvxl",&full);export_clock("clock-stripped-active.dvxl",&base);
+        let mut mixed=Material::new(Case::Exact);mixed.with_clock(true,None);let ml=mixed.ledger(true,9);assert_eq!(ml,l);
+        let base_mixed=mixed.clock_bytes(&ml,Dimension::Infernal,true,false).unwrap();assert_eq!(save_version_of(&base_mixed),Some(native_clock_profile::VERSION));
+        let hpc=strip_native(&base_mixed,native_clock_profile::VERSION,b"NWCF",21,21).unwrap();assert_eq!(save_version_of(&hpc),Some(common_hopper_profile::VERSION));
+        let numeric_hpc=strip_native(&hpc,common_hopper_profile::VERSION,b"HPCF",4+13+40,65_536*(13+4*50)+4).unwrap();assert!(save_version_of(&numeric_hpc).is_some_and(ordinary_inner));
+        let full_mixed=wrap(&base_mixed,&ml).unwrap();persist(&path,&base_mixed,&ml).unwrap();
+        let g=load_game(&path).unwrap();assert_eq!(g.dimension,Dimension::Infernal);assert_clock_game(&g,&ml,true);
+        assert!(g.world.farm_records().iter().any(|r|r.extra==Some(FarmExtra::NormalEggCow{instance:INSTANCE,token:9})));
+        assert!(raw_wrap(&hpc,&ml).is_err());assert!(game_from_bytes(&forge_base(&hpc,&ml)).is_err());
+        export_clock("clock-outer-inactive.dvxl",&full_mixed);export_clock("clock-stripped-inactive.dvxl",&base_mixed);
+        let mut z=Material::new(Case::Zero);z.with_clock(true,None);let zl=z.ledger(false,0);
+        let base_zero=z.clock_bytes(&zl,Dimension::Infernal,true,false).unwrap();let full_zero=wrap(&base_zero,&zl).unwrap();persist(&path,&base_zero,&zl).unwrap();
+        let gz=load_game(&path).unwrap();assert_clock_game(&gz,&zl,true);assert!(loaded_rows(&gz).unwrap().is_empty());assert_eq!(read_owned(&full_zero).unwrap().1.body.highwater,0);
+        assert!(game_from_bytes(&base_zero).is_err());
+        export_clock("clock-outer-zero.dvxl",&full_zero);export_clock("clock-stripped-zero.dvxl",&base_zero);
+        std::mem::drop(scope);assert!(game_from_bytes(&full).is_err());
+        let _legacy_scope=begin_scope(INSTANCE).unwrap();assert!(game_from_bytes(&full).is_err());assert!(game_from_bytes(&full_mixed).is_err());assert!(game_from_bytes(&full_zero).is_err());
+        println!("NORMAL_EGG_HOLDER_B2C_CLOCK_OK active_NWC1=1 inactive_NWC1_HPC1=1 exact_clock_remainder=1 all_hopper_slots5_cooldown=1 holder9_total43=1 body_dim=1 actual_atomic_cold=3 zero_anchor=1 stripped_clock_regenerated_refused=2 old_numeric_scope_refused=3");
+    }
+    #[cfg(feature="qa-normal-egg-holder-clock")]
+    #[test]
+    fn normal_egg_holder_b2c_hidden_hopper_and_reversed_chain_refusal(){
+        let _scope=begin_clock_scope(INSTANCE).unwrap();let mut good=Material::new(Case::Exact);good.with_clock(true,None);let l=good.ledger(true,9);
+        let base=good.clock_bytes(&l,Dimension::Overworld,true,false).unwrap();let full=wrap(&base,&l).unwrap();let root=temp();let path=root.0.join("mundo.dvxl");persist(&path,&base,&l).unwrap();
+        let native_positive=good.clock_bytes(&l,Dimension::Overworld,false,false).unwrap();assert!(wrap(&native_positive,&l).is_ok(),"same native wrapper path must pass");
+        for slot in 0..5{
+            let mut bad=Material::new(Case::Exact);bad.with_clock(true,Some(slot));
+            assert!(bad.clock_bytes(&l,Dimension::Overworld,true,false).map_or(true,|b|b.is_empty()),"writer accepted egg HPC slot {slot}");
+            let native=bad.clock_bytes(&l,Dimension::Overworld,false,false).unwrap();
+            assert!(owned_inner(&native),"actual native NWC/HPC wrapper must exist");
+            let forged=raw_wrap(&native,&l).unwrap();assert!(game_from_bytes(&forged).is_err(),"reader accepted egg HPC slot {slot}");
+            assert!(persist(&path,&native,&l).is_err());assert_eq!(std::fs::read(&path).unwrap(),full);
+        }
+        let reversed=good.clock_bytes(&l,Dimension::Overworld,false,true).unwrap();
+        assert_eq!(save_version_of(&reversed),Some(common_hopper_profile::VERSION));assert!(raw_wrap(&reversed,&l).is_err());
+        assert!(game_from_bytes(&forge_base(&reversed,&l)).is_err());
+        let mut invalid=base.clone();let at=invalid.len()-16-21+16;invalid[at..at+4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let n=invalid.len();let crc=crc32(&invalid[..n-4]);invalid[n-4..].copy_from_slice(&crc.to_le_bytes());
+        assert!(owned_inner(&invalid));assert!(game_from_bytes(&raw_wrap(&invalid,&l).unwrap()).is_err());
+        // Existing valid signed SEG1 hidden under an actual NWC1 wrapper
+        // is not an owned ordinary chain even with correct outer CRC.
+        let mut p=PlayerSave::new(POS,0.,0.,POS,SurvivalState::new());p.survival.inventory.slots[0]=Some(stack(1));
+        let sw=World::new(eggs::SEED);let signed=game_to_bytes(&sw,Some(&p),&HashMap::new());assert_eq!(save_version_of(&signed),Some(eggs::VERSION));assert!(game_from_bytes(&signed).is_ok());
+        let private=native_clock_profile::wrap(signed,&good.ow,&[]);assert_eq!(save_version_of(&private),Some(native_clock_profile::VERSION));
+        assert!(raw_wrap(&private,&l).is_err());assert!(game_from_bytes(&forge_base(&private,&l)).is_err());
+        let no_clock=Material::new(Case::Exact);assert!(no_clock.clock_bytes(&l,Dimension::Overworld,true,false).map_or(true,|b|b.is_empty()));
+        assert_eq!(std::fs::read(&path).unwrap(),full);
+        println!("NORMAL_EGG_HOLDER_B2C_REFUSALS_OK all_hopper_egg_slots5_writer_reader=1 same_native_positive_control=1 reversed_HPC_NWC_refused=1 invalid_native_remainder=1 NWC_SEG1_private_refused=1 missing_clock_writer_refused=1 prior_file_unchanged=1");
+    }
+
 }
+
+#[cfg(all(test,feature="qa-normal-egg-holder-clock"))]
+include!("../../qa/normal_egg_holder_clock_prior.rs");

@@ -1,0 +1,124 @@
+name: B2C private egg clock and native five-slot hopper codec
+on:
+  push:
+    branches: [dot/qa-normal-egg-holder-clock]
+    paths:
+      - jogo/src/save/normal_egg_holder_profile.rs
+      - jogo/Cargo.toml
+      - jogo/qa/normal_egg_holder_clock_prior.rs
+      - jogo/tests/qa_normal_egg_holder_clock_prior_g81.rs
+      - .github/workflows/qa-normal-egg-holder-clock.yml
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  codec:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact actual clock/HPC chain and current older controls
+        run: |
+          set -o pipefail
+          export TC_NORMAL_EGG_HOLDER_CLOCK_EXPORT="$RUNNER_TEMP/holder-clock"
+          export TC_NORMAL_EGG_HOLDER_CLOCK_LEGACY_OUT="$RUNNER_TEMP/holder-clock-legacy-current"
+          export TC_NORMAL_EGG_HOLDER_B2_EXPORT="$RUNNER_TEMP/holder-b2-current"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/holder-legacy-current"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder-clock.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_CLOCK_OK "$RUNNER_TEMP/holder-clock.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_REFUSALS_OK "$RUNNER_TEMP/holder-clock.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_LEGACY_CLOCK_OK "$RUNNER_TEMP/holder-clock.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_holder_b2_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_pending_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib native_world_clock_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib common_hopper_native_archive_five_slots_two_dimensions -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-holder-clock" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: b05d83c5bc65b9e093e86524bb87e8163d791e76
+          path: prior-b2
+          persist-credentials: false
+      - name: Exact prior B2 numeric scope refuses clock chain, ordinary bytes and prior B2 valid controls
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b2 rev-parse HEAD)" = b05d83c5bc65b9e093e86524bb87e8163d791e76
+          cat qa/normal_egg_holder_clock_prior.rs >> ../prior-b2/jogo/src/save/normal_egg_holder_profile.rs
+          export TC_NORMAL_EGG_HOLDER_CLOCK_PRIOR="$RUNNER_TEMP/holder-clock"
+          export TC_NORMAL_EGG_HOLDER_B2_EXPORT="$RUNNER_TEMP/holder-b2-current"
+          export TC_NORMAL_EGG_HOLDER_CLOCK_LEGACY_OUT="$RUNNER_TEMP/holder-clock-legacy-b2"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-b2/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder-clock-prior-b2.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_PRIOR_CLOCK_OK "$RUNNER_TEMP/holder-clock-prior-b2.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_PRIOR_NUMERIC_OK "$RUNNER_TEMP/holder-clock-prior-b2.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_LEGACY_CLOCK_OK "$RUNNER_TEMP/holder-clock-prior-b2.log"
+          for n in legacy-nwc.dvxl legacy-nwc-hpc.dvxl; do
+            cmp "$RUNNER_TEMP/holder-clock-legacy-current/$n" "$RUNNER_TEMP/holder-clock-legacy-b2/$n"
+          done
+          echo NORMAL_EGG_HOLDER_B2C_PRIOR_B2_LEGACY_BYTE_EXACT files=2
+      - uses: actions/checkout@v4
+        with:
+          ref: 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          path: prior-neo
+          persist-credentials: false
+      - name: Exact prior Cow NEO1 refuses entire clock chain and stripped anchor
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-neo rev-parse HEAD)" = 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          cat qa/normal_egg_holder_clock_prior.rs >> ../prior-neo/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_EGG_HOLDER_CLOCK_PRIOR="$RUNNER_TEMP/holder-clock"
+          export TC_NORMAL_EGG_HOLDER_CLOCK_LEGACY_OUT="$RUNNER_TEMP/holder-clock-legacy-neo"
+          export TC_NORMAL_EGG_HOLDER_B2_PRIOR="$RUNNER_TEMP/holder-b2-current"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/holder-legacy-prior"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_holder_legacy_control.rs >> ../prior-neo/jogo/src/save/normal_egg_profile.rs
+          cd ../prior-neo/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder-clock-prior-neo.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_PRIOR_CLOCK_OK "$RUNNER_TEMP/holder-clock-prior-neo.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_LEGACY_CLOCK_OK "$RUNNER_TEMP/holder-clock-prior-neo.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_holder_legacy_ -- --nocapture --test-threads=1
+          for n in legacy-nwc.dvxl legacy-nwc-hpc.dvxl; do
+            cmp "$RUNNER_TEMP/holder-clock-legacy-current/$n" "$RUNNER_TEMP/holder-clock-legacy-neo/$n"
+          done
+          for n in neo1-zero.dvxl neo1-pending.dvxl signed-seg1.dvxl ordinary-mixed-eco.dvxl; do
+            cmp "$RUNNER_TEMP/holder-legacy-current/$n" "$RUNNER_TEMP/holder-legacy-prior/$n"
+          done
+          echo NORMAL_EGG_HOLDER_B2C_PRIOR_NEO_LEGACY_BYTE_EXACT files=6
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 full/stripped refusal and actual native ordinary positive
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_holder_clock_prior_g81.rs ../prior-g81/jogo/tests/qa_normal_egg_holder_clock_prior_g81.rs
+          export TC_NORMAL_EGG_HOLDER_CLOCK_PRIOR="$RUNNER_TEMP/holder-clock"
+          export TC_NORMAL_EGG_HOLDER_CLOCK_LEGACY_OUT="$RUNNER_TEMP/holder-clock-legacy-current"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_holder_clock_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/holder-clock-prior-g81.log"
+          grep -q NORMAL_EGG_HOLDER_B2C_PRIOR_G81_OK "$RUNNER_TEMP/holder-clock-prior-g81.log"
