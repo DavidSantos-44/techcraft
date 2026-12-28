@@ -65,18 +65,54 @@ pub fn light_set(raw:usize,set:&[crate::chunk::ChunkPos]){
     }
 }
 type Key=(u64,u64,crate::chunk::ChunkPos);
-static COST_WORKER:Mutex<Vec<(Key,f64)>>=Mutex::new(Vec::new());
+#[derive(Clone,Copy)]struct Span{start:Instant,end:Instant}
+impl Span{fn us(self)->f64{self.end.duration_since(self.start).as_secs_f64()*1e6}}
+static COST_WORKER:Mutex<Vec<(Key,Span)>>=Mutex::new(Vec::new());
 pub fn mesh_cost_start()->Option<Instant>{active().then(Instant::now)}
-pub fn mesh_cost_finish(key:Key,t:Option<Instant>){if let Some(t)=t{let us=t.elapsed().as_secs_f64()*1e6;COST_WORKER.lock().unwrap().push((key,us));}}
+pub fn mesh_cost_finish(key:Key,t:Option<Instant>){if let Some(t)=t{let end=Instant::now();COST_WORKER.lock().unwrap().push((key,Span{start:t,end}));}}
 pub fn snapshot_cost(key:Key,us:f64){if active(){LEDGER.with(|l|{let mut l=l.borrow_mut();assert!(l.snapshot_us.insert(key,us).is_none());});}}
 fn report_cost(kind:&str,mut a:Vec<[f64;2]>){let n=a.len();let totals=[a.iter().map(|x|x[0]).sum::<f64>(),a.iter().map(|x|x[1]).sum::<f64>()];for i in 0..2{a.sort_by(|x,y|x[i].total_cmp(&y[i]));let(p50,p95)=if n>0{(a[n/2][i],a[n*95/100][i])}else{(0.,0.)};crate::diag::info(&format!("LIVE_MESH_COST kind={kind} cost={} samples={n} sum_us={:.3} p50_us={p50:.3} p95_us={p95:.3}",["snapshot","worker"][i],totals[i]));}}
 #[derive(Default)]
 struct Ledger{
-    states:HashMap<Key,u8>,snapshot_us:HashMap<Key,f64>,finished_cost:HashMap<Key,[f64;2]>,costs:[Vec<[f64;2]>;3],pending_by_pos:HashMap<crate::chunk::ChunkPos,[u64;2]>,
+    states:HashMap<Key,u8>,snapshot_us:HashMap<Key,f64>,finished_cost:HashMap<Key,(f64,Span)>,costs:[Vec<[f64;2]>;3],first_stale:HashMap<Key,Span>,stale_costs:[Vec<[f64;2]>;5],pending_by_pos:HashMap<crate::chunk::ChunkPos,[u64;2]>,
     submitted:u64,completed:u64,accepted:u64,obsolete_collect:u64,obsolete_ready:u64,published:u64,orphan:u64,
     requests:u64,queued_dup:u64,inflight_invalidated:u64,ready_invalidated:u64,inactive_requests:u64,
     light_remesh_input:u64,light_remesh_targets:u64,arrival_sets:u64,arrival_members:u64,arrival_repeated:u64,arrival_hist:[u64;9],arrival_overlap_previous:u64,last_arrival_set:HashSet<crate::chunk::ChunkPos>,arrival_seen:HashSet<crate::chunk::ChunkPos>,
     budget_allowed:[u64;3],budget_denied:[u64;3],budget_ineligible:[u64;3],est_max:[f32;3],est_samples:[Vec<f64>;3],
+}
+impl Ledger{
+    fn classify_stale(&mut self,key:Key,snapshot:f64,worker:Span){
+        let kind=match self.first_stale.remove(&key){
+            Some(t) if t.end<=worker.start=>0,
+            Some(t) if t.start>=worker.end=>2,
+            Some(t) if t.start>=worker.start&&t.end<=worker.end=>1,
+            Some(_)=>3,
+            None=>4,
+        };
+        self.stale_costs[kind].push([snapshot,worker.us()]);
+    }
+}
+pub fn pending_version_start(pos:crate::chunk::ChunkPos)->Option<Instant>{
+    if !active(){return None;}
+    let pending=LEDGER.with(|l|l.borrow().pending_by_pos.get(&pos).is_some_and(|p|p[0]>0||p[1]>0));
+    pending.then(Instant::now)
+}
+pub fn version_mutated(epoch:u64,pos:crate::chunk::ChunkPos,new_seq:u64,t:Option<Instant>){
+    let Some(start)=t else{return;};let end=Instant::now();
+    stale_range(start,end,|key|key.0==epoch&&key.2==pos&&key.1!=new_seq);
+}
+fn stale_range(start:Instant,end:Instant, matches:impl Fn(&Key)->bool){
+    if !active(){return;}
+    LEDGER.with(|l|{let mut l=l.borrow_mut();let keys:Vec<_>=l.states.keys().copied().filter(matches).collect();
+        for key in keys{l.first_stale.entry(key).or_insert(Span{start,end});}
+    });
+}
+pub fn lifecycle_start()->Option<Instant>{active().then(Instant::now)}
+pub fn unloaded(epoch:u64,positions:&[crate::chunk::ChunkPos],t:Option<Instant>){
+    let Some(start)=t else{return;};let end=Instant::now();if !positions.is_empty(){stale_range(start,end,|key|key.0==epoch&&positions.contains(&key.2));}
+}
+pub fn epoch_mutated(epoch:u64,t:Option<Instant>){
+    let Some(start)=t else{return;};let end=Instant::now();stale_range(start,end,|key|key.0!=epoch);
 }
 pub fn mesh_submit(epoch:u64,seq:u64,pos:crate::chunk::ChunkPos){
     if active(){LEDGER.with(|l|{let mut l=l.borrow_mut();assert!(l.states.insert((epoch,seq,pos),0).is_none());l.submitted+=1;l.pending_by_pos.entry(pos).or_default()[0]+=1;});}
@@ -86,7 +122,7 @@ pub fn mesh_collect(epoch:u64,seq:u64,pos:crate::chunk::ChunkPos,accepted:bool){
         let Some(state)=l.states.remove(&key)else{l.orphan+=1;return;};assert_eq!(state,0);
         let snapshot=l.snapshot_us.remove(&key).expect("snapshot cost for every known submitted job");
         let worker={let mut rows=COST_WORKER.lock().unwrap();let i=rows.iter().position(|r|r.0==key).expect("worker cost for every known submitted job");rows.swap_remove(i).1};
-        if accepted{l.finished_cost.insert(key,[snapshot,worker]);}else{l.costs[0].push([snapshot,worker]);}
+        if accepted{l.finished_cost.insert(key,(snapshot,worker));}else{l.costs[0].push([snapshot,worker.us()]);l.classify_stale(key,snapshot,worker);}
         l.completed+=1;l.pending_by_pos.get_mut(&pos).unwrap()[0]-=1;
         if accepted{l.accepted+=1;l.states.insert(key,1);l.pending_by_pos.get_mut(&pos).unwrap()[1]+=1;}
         else{l.obsolete_collect+=1;}
@@ -95,7 +131,7 @@ pub fn mesh_collect(epoch:u64,seq:u64,pos:crate::chunk::ChunkPos,accepted:bool){
 pub fn mesh_final(epoch:u64,seq:u64,pos:crate::chunk::ChunkPos,published:bool){
     if active(){LEDGER.with(|l|{let mut l=l.borrow_mut();let key=(epoch,seq,pos);
         let Some(state)=l.states.remove(&key)else{return;};assert_eq!(state,1);l.pending_by_pos.get_mut(&pos).unwrap()[1]-=1;
-        let cost=l.finished_cost.remove(&key).expect("accepted cost");l.costs[if published{2}else{1}].push(cost);
+        let (snap,work)=l.finished_cost.remove(&key).expect("accepted cost");l.costs[if published{2}else{1}].push([snap,work.us()]);if published{assert!(l.first_stale.remove(&key).is_none(),"published job was invalidated");}else{l.classify_stale(key,snap,work);}
         if published{l.published+=1;}else{l.obsolete_ready+=1;}
     });}
 }
@@ -113,6 +149,14 @@ pub fn report_ledger(){
         assert!(l.states.is_empty(),"unfinished known jobs {}",l.states.len());assert_eq!(l.submitted,l.completed);
         assert_eq!(l.completed,l.accepted+l.obsolete_collect);assert_eq!(l.accepted,l.published+l.obsolete_ready);
         assert!(l.snapshot_us.is_empty()&&l.finished_cost.is_empty());
+        assert!(l.first_stale.is_empty());
+        let total: f64=l.costs.iter().flatten().map(|x|x[1]).sum();
+        let obsolete: f64=l.stale_costs.iter().flatten().map(|x|x[1]).sum();
+        let early:f64=l.stale_costs[0].iter().map(|x|x[1]).sum();
+        assert_eq!(l.stale_costs.iter().map(|x|x.len()).sum::<usize>(),(l.obsolete_collect+l.obsolete_ready)as usize);
+        let material=early>=0.05*total&&early>=0.15*obsolete&&early>0.;
+        crate::diag::info(&format!("LIVE_STALE_OPPORTUNITY early_us={early:.3} obsolete_us={obsolete:.3} all_worker_us={total:.3} fraction_all={:.6} fraction_obsolete={:.6} material={material} cancellation=0",early/total,early/obsolete.max(1.)));
+        for(i,kind)in ["before_worker","during_worker","after_worker","ambiguous_boundary","unknown"].into_iter().enumerate(){report_cost(kind,std::mem::take(&mut l.stale_costs[i]));}
         for(i,kind)in ["obsolete_collect","obsolete_ready","published"].into_iter().enumerate(){report_cost(kind,std::mem::take(&mut l.costs[i]));}
         crate::diag::info(&format!("LIVE_MESH_LEDGER submitted={} completed={} accepted={} obsolete_collect={} obsolete_ready={} published={} orphan={} requests={} duplicate_queued={} invalidated_inflight={} invalidated_ready={} inactive_requests={}",l.submitted,l.completed,l.accepted,l.obsolete_collect,l.obsolete_ready,l.published,l.orphan,l.requests,l.queued_dup,l.inflight_invalidated,l.ready_invalidated,l.inactive_requests));
         crate::diag::info(&format!("LIVE_ARRIVAL_LEDGER calls={} unique_members_sum={} repeated_same_frame={} repeated_previous_arrival={} distinct_chunks={} set_hist={:?} dirty_seeds={} remesh_targets={}",l.arrival_sets,l.arrival_members,l.arrival_repeated,l.arrival_overlap_previous,l.arrival_seen.len(),l.arrival_hist,l.light_remesh_input,l.light_remesh_targets));

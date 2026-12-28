@@ -3519,8 +3519,12 @@ impl App {
         if !self.streamer.is_active(pos) {
             return;
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let stale_start=crate::live_stream_telemetry::pending_version_start(pos);
         self.mesh_next_seq += 1;
         self.mesh_version.insert(pos, self.mesh_next_seq);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::version_mutated(self.stream_epoch,pos,self.mesh_next_seq,stale_start);
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {
             state.gate.track_request(pos,self.stream_epoch,self.mesh_next_seq);
@@ -3598,7 +3602,11 @@ impl App {
         #[cfg(feature="qa-end-java-runtime")]
         let room=if self.java_end_active(){room.min(16usize.saturating_sub(in_flight))}else{room};
         #[cfg(feature="qa-pearl-stream-tickets")] self.ordinary_pearl_tickets();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let unload_start=crate::live_stream_telemetry::lifecycle_start();
         let plan = self.streamer.plan(&mut self.world, center, room);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::unloaded(self.stream_epoch,&plan.unloaded,unload_start);
         #[cfg(feature="qa-end-java-runtime")]
         let java_changed=!plan.unloaded.is_empty()||!plan.loaded.is_empty();
         if !plan.unloaded.is_empty() {
@@ -11075,7 +11083,11 @@ impl App {
         self.fishing_use_elapsed = None;
         self.campfire_view.clear();
         self.falling.suspend_all();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let epoch_start=crate::live_stream_telemetry::lifecycle_start();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        crate::live_stream_telemetry::epoch_mutated(self.stream_epoch,epoch_start);
         #[cfg(feature = "experimental-mesh-sections-app")]
         if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
         self.streamer = ChunkStreamer::new(StreamConfig {
