@@ -57,10 +57,24 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
-          if git grep -InEi 'qa-normal-egg-cow-traits-carrier|normal_egg_finalized_profile|NORMAL_EGG_B4B_|TC_NORMAL_EGG_B4B_|FAR8|NEO5|NEO6|944_?914_?758|894_?387_?534|911_?164_?750|0x38524146|0x354f454e|0x364f454e' -- .; then echo 'Candidate namespace collision';exit 1;else test "$?" = 1;fi
           test ! -e jogo/src/save/normal_egg_finalized_profile.rs
           python - <<'PY'
           import pathlib,re,subprocess
+          broad=r'qa-normal-egg-cow-traits-carrier|normal_egg_finalized_profile|NORMAL_EGG_B4B_|TC_NORMAL_EGG_B4B_|FAR8|NEO5|NEO6|944_?914_?758|894_?387_?534|911_?164_?750|0x38524146|0x354f454e|0x364f454e'
+          hits=subprocess.run(['git','grep','-InEi',broad,'--','.'],text=True,capture_output=True)
+          assert hits.returncode in (0,1),hits.stderr
+          for line in hits.stdout.splitlines():
+              print('B4B_BROAD_NAMESPACE_HIT',line)
+              path,number,content=line.split(':',2)
+              # Proven false positive from R1 main job161710163338:
+              # Portuguese prose 'dano instantâneo6', not magic NEO6.
+              allowed=(path=='jogo/TESTE-INSTANT-PENDING-QA.md' and number=='5'
+                       and 'dano instantâneo6 no tick seguinte' in content
+                       and re.search(broad,content.replace('dano instantâneo6','dano instantâneo[prose]'),re.I) is None)
+              if not allowed: raise AssertionError('Unclassified candidate namespace hit: '+line)
+              print('B4B_PROSE_FALSE_POSITIVE_ONLY',path,number)
+          exact=subprocess.run(['git','grep','-InE','(^|[^A-Za-z0-9_])(FAR8|NEO5|NEO6)([^A-Za-z0-9_]|$)','--','.'],text=True,capture_output=True)
+          assert exact.returncode==1,exact.stdout+exact.stderr
           paths=subprocess.check_output(['git','grep','-Il','ALG1','--','jogo/src'],text=True).splitlines()
           assert 'jogo/src/farm_save.rs' in paths, paths
           for name in paths:
