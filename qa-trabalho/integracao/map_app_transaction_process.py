@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual MGT App/Gfx OS input and two-state MCQ2 replacement. Disposable QA."""
-import ctypes as C,hashlib,os,pathlib,shutil,struct,subprocess,sys,tempfile,time
+import ctypes as C,hashlib,os,pathlib,shutil,struct,subprocess,sys,tempfile,time,zlib
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def files(root):return {str(p.relative_to(root)):sha(p.read_bytes()) for p in root.rglob("*") if p.is_file()}
 def wait(p,pred,seconds=180):
@@ -185,11 +185,47 @@ def run():
             assert k["slots"]=="M1x1,P7,E,E,E,E" and k["done"]=="1" and k["maps"]=="2" and k["save_sha"]==sha(final) and k["input_writes"]=="0"
             ui.close();assert proc.wait(20)==0 and files(p)==final_files
         session(cold);session(cold)
+        # Old capability in its own otherwise-valid immutable root/mode:
+        # each receives both actual MGT envelopes and refuses without writes.
+        legacy=0
+        for mode,leaf,binary,package in [("MG","qa-map-graphics",mgexe,dirs[1]),("MGR","qa-map-runtime",mgrexe,dirs[2]),("MGA","qa-map-app-readonly",mgaexe,dirs[3])]:
+            r=package/leaf;rr=r/"mundos"/leaf;rr.mkdir(parents=True);sv=rr/"mundo.dvxl"
+            es=sha(binary.read_bytes())
+            for foreign in [initial,final]:
+                sv.write_bytes(foreign)
+                if mode=="MG":
+                    sh=sha(foreign);(rr/(leaf+"-room.txt")).write_bytes(b"TECHCRAFT MAP GRAPHICS PREFLIGHT ROOM 1\nseed=815425\nno map runtime\n")
+                    (package/"map-graphics-manifest.txt").write_bytes(f"TECHCRAFT MAP GRAPHICS MANIFEST 1\nsource={source}\nexe_sha256={es}\nnative_sha256={sh}\nseed=815425\nupdater=off\n".encode())
+                    (r/(leaf+"-root.txt")).write_bytes(f"TECHCRAFT MAP GRAPHICS ROOT 1\nmode=MG\nsource={source}\nexe_sha256={es}\nnative_sha256={sh}\nrelative={leaf}\n".encode())
+                    flag="TECHCRAFT_QA_MAP_GRAPHICS";arg0="--techcraft-map-graphics";refusal=b"MAP_GRAPHICS_REFUSED"
+                elif mode=="MGR":
+                    (rr/(leaf+"-room.txt")).write_bytes(b"TECHCRAFT MAP RUNTIME ROOM 1\nseed=815426\nread-only native map carrier\n")
+                    (package/"map-runtime-manifest.txt").write_bytes(f"TECHCRAFT MAP RUNTIME MANIFEST 1\nsource={source}\nexe_sha256={es}\nseed=815426\nupdater=off\n".encode())
+                    (r/(leaf+"-root.txt")).write_bytes(f"TECHCRAFT MAP RUNTIME ROOT 1\nmode=MGR\nsource={source}\nexe_sha256={es}\nseed=815426\nrelative={leaf}\n".encode())
+                    flag="TECHCRAFT_QA_MAP_RUNTIME";arg0="--techcraft-map-runtime";refusal=b"MGR_REFUSED"
+                else:
+                    sh=sha(mgr_outer);(rr/(leaf+"-room.txt")).write_bytes(b"TECHCRAFT MAP APP READONLY ROOM 1\nseed=815426\nexact MGR import\n")
+                    (package/"map-app-readonly-manifest.txt").write_bytes(f"TECHCRAFT MAP APP READONLY MANIFEST 1\nsource={source}\nexe_sha256={es}\nimport_sha256={sh}\nseed=815426\nupdater=off\n".encode())
+                    (r/(leaf+"-root.txt")).write_bytes(f"TECHCRAFT MAP APP READONLY ROOT 1\nmode=MGA\nsource={source}\nexe_sha256={es}\nimport_sha256={sh}\nseed=815426\nrelative={leaf}\n".encode())
+                    flag="TECHCRAFT_QA_MAP_APP_READONLY";arg0="--techcraft-map-app-readonly";refusal=b"MGA_REFUSED"
+                e=dict(base,TECHCRAFT_GERAL_LAUNCH_MODE=mode,TECHCRAFT_GERAL_LAUNCH_ROOT=str(r));e[flag]="1"
+                b=files(tmp);r0=subprocess.run([str(binary),arg0],cwd=r,env=e,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=30)
+                assert r0.returncode!=0 and refusal in r0.stdout,(mode,r0.returncode,r0.stdout[-2000:])
+                assert files(tmp)==b;legacy+=1
+        assert legacy==6
         # Export exact actual final witness outside all launch roots for old readers.
         dest=pathlib.Path(published);dest.mkdir(parents=True,exist_ok=True)
-        (dest/"outer.mcq2").write_bytes(final);(dest/"positive-native.dvxl").write_bytes(native)
-        n=struct.unpack_from("<I",final,4)[0];head=288
-        stripped_final=final[head:head+n];assert stripped_final[:8]==b"DVXLMQO2"
+        (dest/"outer.mcq2").write_bytes(final)
+        def unseal(envelope):
+            n=struct.unpack_from("<I",envelope,4)[0];head=288
+            stripped=envelope[head:head+n];assert stripped[:8]==b"DVXLMQO2"
+            native=bytearray(stripped)
+            native[4:8]=envelope[28:32]
+            native[-4:]=struct.pack("<I",zlib.crc32(native[:-4]))
+            return bytes(native),stripped
+        assert unseal(initial)==(native,stripped)
+        native_final,stripped_final=unseal(final);assert native_final!=native
+        (dest/"positive-native.dvxl").write_bytes(native_final)
         (dest/"stripped.dvxl").write_bytes(stripped_final)
-        print(f"MGT_PROCESS_OK rejected={rejected} actual_os_click=1 table_ray=1 shared_layout=1 surface_exact=1 no_prospective_id=1 cancel_esc_close=2 wrong_slot_cursor=2 stale_temp=2 commit=1 cold_final=2 repeated_refused=2 atomic_replace=1 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1 final_sha={sha(final)} full_game=0")
+        print(f"MGT_PROCESS_OK rejected={rejected} actual_os_click=1 table_ray=1 shared_layout=1 surface_exact=1 no_prospective_id=1 cancel_esc_close=2 wrong_slot_cursor=2 stale_temp=2 commit=1 cold_final=2 repeated_refused=2 legacy_scope_refused=6 atomic_replace=1 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1 final_sha={sha(final)} full_game=0")
 if __name__=="__main__":run()

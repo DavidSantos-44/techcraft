@@ -273,7 +273,7 @@ jobs:
           else
             python qa-trabalho/integracao/map_app_transaction_process.py "$(cygpath -w "$g/ordinary")" "$(cygpath -w "$g/graphics")" "$(cygpath -w "$m/runtime")" "$(cygpath -w "$a/app")" "$(cygpath -w "$t/app")" "$(cygpath -w "$t/outer.mcq2")" "$(cygpath -w "$t/positive-native.dvxl")" "$(cygpath -w "$t/stripped.dvxl")" "$(cygpath -w "$m/outer.mcq2")" "$(cygpath -w "$old")" "$(cygpath -w "$final")" "$GITHUB_SHA" | tee "$RUNNER_TEMP/mgt.log"
           fi
-          grep -Fq 'MGT_PROCESS_OK rejected=25 actual_os_click=1 table_ray=1 shared_layout=1 surface_exact=1 no_prospective_id=1 cancel_esc_close=2 wrong_slot_cursor=2 stale_temp=2 commit=1 cold_final=2 repeated_refused=2 atomic_replace=1 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1' "$RUNNER_TEMP/mgt.log"
+          grep -Fq 'MGT_PROCESS_OK rejected=25 actual_os_click=1 table_ray=1 shared_layout=1 surface_exact=1 no_prospective_id=1 cancel_esc_close=2 wrong_slot_cursor=2 stale_temp=2 commit=1 cold_final=2 repeated_refused=2 legacy_scope_refused=6 atomic_replace=1 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1' "$RUNNER_TEMP/mgt.log"
           test -s "$final/outer.mcq2" && test -s "$final/stripped.dvxl"
       - name: Exact G81 previous reader on actual MGT initial and committed final envelopes
         shell: bash

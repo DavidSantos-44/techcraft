@@ -182,7 +182,7 @@ impl State{
     fn redraw(&self){if let Some(gfx)=self.app.gfx.as_ref(){gfx.window.request_redraw();}}
     fn refuse(&self,reason:&str){println!("MGT_INPUT_REFUSED reason={} digest={} maps={} commits={}",reason,self.cap.digest(),self.app.map_app_readonly.as_ref().unwrap().maps.len(),self.commits);}
     fn cancel(&mut self)->Result<(),String>{
-        self.check()?;if self.work.take().is_some(){self.shown=None;println!("MGT_CANCEL_OK digest={} maps=1 writes=0",self.cap.digest());}self.check()
+        self.check()?;if self.work.take().is_some(){self.shown=None;self.presented=false;println!("MGT_CANCEL_OK digest={} maps=1 writes=0",self.cap.digest());}self.check()
     }
     fn click(&mut self,right:bool)->Result<(),String>{
         self.check()?;
@@ -191,7 +191,7 @@ impl State{
             if self.work.is_some()||self.cap.done(){self.refuse("right_not_openable");return Ok(());}
             let hit=raycast(&self.app.world,self.app.player.eye(),self.app.player.look_dir(),6.).ok_or("MGT actual table ray lost")?;
             if hit.block!=carrier::TX_TABLE||hit.id!=crate::block::CRAFTING_TABLE{self.refuse("wrong_ray");return Ok(());}
-            self.work=Some(Work::new(&self.app)?);self.shown=None;
+            self.work=Some(Work::new(&self.app)?);self.shown=None;self.presented=false;
             println!("MGT_RAY_TABLE_OPEN_OK block={:?} native_maps=1",hit.block);return self.check();
         }
         let Some((x,y))=self.pointer else{self.refuse("no_pointer");return Ok(())};
@@ -204,7 +204,7 @@ impl State{
         let rows=self.app.map_app_readonly.as_ref().unwrap();
         let mut planned=self.work.as_ref().unwrap().clone();
         match planned.click(slot,&rows.maps){
-            Ok(true)=>{self.work=Some(planned);self.shown=None;},
+            Ok(true)=>{self.work=Some(planned);self.shown=None;self.presented=false;},
             Ok(false)=>self.refuse("empty_click"),
             Err(_)=>self.refuse("wrong_input"),
         }self.check()
@@ -234,7 +234,7 @@ impl State{
         self.check()?;self.cap.commit(&candidate)?;
         // Only after actual atomic disk replacement and native reread.
         self.app.survival=survival;self.app.map_app_readonly.as_mut().unwrap().maps=maps;
-        self.work=None;self.shown=None;self.commits+=1;self.check()?;
+        self.work=None;self.shown=None;self.presented=false;self.commits+=1;self.check()?;
         println!("MGT_COMMIT_OK source_id=0 zoom_id=1 maps=2 paper=7 atomic_replace=1 cold_native_read=1 digest={} commits=1",self.cap.digest());
         Ok(())
     }
@@ -335,6 +335,6 @@ pub(crate) fn run(cap:Capability)->Result<(),String>{
     let event=EventLoop::new().map_err(|e|e.to_string())?;
     let mut state=State::new(cap)?;event.run_app(&mut state).map_err(|e|e.to_string())?;
     if let Some(error)=state.error{return Err(error);}
-    if !state.presented{return Err("MGT closed before actual App frame".into());}
+    if state.last_frame.is_empty(){return Err("MGT closed before actual App frame".into());}
     Ok(())
 }
