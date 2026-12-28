@@ -188,6 +188,7 @@ qa-general81-goat-feed = ["qa-general80-equine-combined","qa-goat-egg-juvenile-f
 qa-normal-cow-playable-room = ["qa-normal-egg-pending-stock","qa-end-normal-world","render"]
 qa-normal-egg-pending-stock = ["qa-normal-egg-cow-fixture"]
 qa-normal-egg-holder-census = ["qa-normal-egg-pending-stock","qa-spawn-egg-app"]
+qa-normal-egg-holder-schema = ["qa-normal-egg-holder-census","qa-normal-egg-owner-schema"]
 qa-normal-egg-cow-fixture = ["qa-normal-egg-owner-schema"]
 qa-normal-egg-owner-schema = ["qa-normal-egg-detached-candidate"]
 qa-normal-egg-detached-candidate = ["qa-normal-egg-origin-census"]

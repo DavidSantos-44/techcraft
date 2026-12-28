@@ -3901,6 +3901,8 @@ mod endermite_ordinary_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-normal-egg-owner-schema")]
     if save_version_of(data)==Some(normal_egg_profile::VERSION){return normal_egg_profile::decode(data)}
+    #[cfg(feature="qa-normal-egg-holder-schema")]
+    if save_version_of(data)==Some(normal_egg_profile::holder::VERSION){return normal_egg_profile::holder::decode(data)}
     let game=game_from_bytes_dispatch(data)?;
     #[cfg(feature="qa-normal-egg-owner-schema")]
     if !normal_egg_profile::decoding_inner()&&normal_egg_profile::has_schema(&game){return Err(SaveError::CorruptChunk)}
@@ -3919,9 +3921,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     #[cfg(feature="qa-spawn-egg-profile")]
     if !egg_outer&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){
         #[cfg(feature="qa-normal-egg-pending-stock")]
-        if !normal_egg_profile::exact_pending_inner(&game){return Err(SaveError::CorruptChunk);}
+        let owned=normal_egg_profile::exact_pending_inner(&game);
         #[cfg(not(feature="qa-normal-egg-pending-stock"))]
-        return Err(SaveError::CorruptChunk);
+        let owned=false;
+        #[cfg(feature="qa-normal-egg-holder-schema")]
+        let owned=owned||normal_egg_profile::holder::exact_inner(&game);
+        if !owned{return Err(SaveError::CorruptChunk);}
     }
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
     if !egg_station_outer(data)&&!composite_cage_outer(data)&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}

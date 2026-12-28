@@ -40,7 +40,7 @@ fn live_dim(w:&World,e:&SaveExtras<'_>,out:&mut Vec<ItemStack>){
 fn loaded_dim(w:&World,slots:VanillaSavedSlots<'_>,t:&TechState,mobs:&[Mob],end:&EndgameState,out:&mut Vec<ItemStack>){
     collect_dim(w,&slots,Some(t),mobs,Some(end),out,egg);
 }
-fn rows(w:&World)->Vec<FarmRecord>{w.farm_records().into_iter().filter(selected).collect()}
+pub(super) fn rows(w:&World)->Vec<FarmRecord>{w.farm_records().into_iter().filter(selected).collect()}
 pub(super) fn stack_bytes(claims:&[ItemStack])->Result<Vec<u8>,SaveError>{
     if claims.len()>MAX_STACKS{return Err(err())}
     let registry=ItemRegistry::new();
@@ -170,6 +170,8 @@ pub(super) fn has_claims(g:&SaveGame)->bool{let(i,r,f)=loaded(g);f||!i.is_empty(
 fn scope(g:&SaveGame)->bool{g.base_seed==SEED&&g.dimension==Dimension::Overworld&&g.world.seed==SEED}
 pub(super) fn wrap(mut base:Vec<u8>,w:&World,p:Option<&PlayerSave>,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
     if base.is_empty(){return base}
+    #[cfg(feature="qa-normal-egg-holder-schema")]
+    if let Some(ok)=super::normal_egg_profile::holder::inner_write(p,w,e,others,packed){return if ok{base}else{Vec::new()};}
     let(items,native,foreign)=live(p,w,e,others);
     #[cfg(feature="qa-normal-egg-pending-stock")]
     if let Some(instance)=super::normal_egg_profile::pending_write_instance(){

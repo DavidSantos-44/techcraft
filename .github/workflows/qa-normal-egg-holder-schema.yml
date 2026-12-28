@@ -1,0 +1,93 @@
+name: B2 private normal egg holder schema actual codec and prior readers
+on:
+  push:
+    branches: [dot/qa-normal-egg-holder-schema]
+    paths:
+      - jogo/src/save/**
+      - jogo/src/save.rs
+      - jogo/Cargo.toml
+      - jogo/qa/normal_egg_holder_legacy_control.rs
+      - jogo/tests/qa_normal_egg_holder_b2_prior_g81.rs
+      - .github/workflows/qa-normal-egg-holder-schema.yml
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  codec:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Private B2 actual serializer/cold, malformed ownership and exact legacy regressions
+        run: |
+          set -o pipefail
+          export TC_NORMAL_EGG_HOLDER_B2_EXPORT="$RUNNER_TEMP/holder-b2-export"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/holder-legacy-current"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_holder_b2_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder-b2.log"
+          grep -q NORMAL_EGG_HOLDER_B2_CODEC_OK "$RUNNER_TEMP/holder-b2.log"
+          grep -q NORMAL_EGG_HOLDER_B2_REFUSALS_OK "$RUNNER_TEMP/holder-b2.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_pending_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib normal_egg_holder_b1_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-schema" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-holder-schema" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          path: prior-neo
+          persist-credentials: false
+      - name: Exact prior scoped NEO1 refuses B2 including zero anchor; byte-identical legacy controls
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-neo rev-parse HEAD)" = 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          cat qa/normal_egg_holder_legacy_control.rs >> ../prior-neo/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_EGG_HOLDER_B2_PRIOR="$RUNNER_TEMP/holder-b2-export"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/holder-legacy-prior"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-neo/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_holder_legacy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder-b2-prior-neo.log"
+          grep -q NORMAL_EGG_HOLDER_B2_PRIOR_NEO1_OK "$RUNNER_TEMP/holder-b2-prior-neo.log"
+          grep -q NORMAL_EGG_HOLDER_B2_LEGACY_CONTROL_OK "$RUNNER_TEMP/holder-b2-prior-neo.log"
+          for n in neo1-zero.dvxl neo1-pending.dvxl signed-seg1.dvxl ordinary-mixed-eco.dvxl; do
+            cmp "$RUNNER_TEMP/holder-legacy-current/$n" "$RUNNER_TEMP/holder-legacy-prior/$n"
+          done
+          echo NORMAL_EGG_HOLDER_B2_LEGACY_BYTE_EXACT files=4
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 refuses full and stripped B2 even zero anchor, preserves ordinary mixed and SEG1
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_holder_b2_prior_g81.rs ../prior-g81/jogo/tests/qa_normal_egg_holder_b2_prior_g81.rs
+          export TC_NORMAL_EGG_HOLDER_B2_PRIOR="$RUNNER_TEMP/holder-b2-export"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/holder-legacy-current"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_holder_b2_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/holder-b2-prior-g81.log"
+          grep -q NORMAL_EGG_HOLDER_B2_PRIOR_G81_OK "$RUNNER_TEMP/holder-b2-prior-g81.log"

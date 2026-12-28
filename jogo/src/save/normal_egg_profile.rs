@@ -107,6 +107,11 @@ fn validate(g:&SaveGame,ledger:&Ledger)->Result<(),SaveError>{
     if ledger.pending.is_some()&&!super::spawn_egg_profile::exact_pending_stock(g,PendingStock::stack()){return Err(SaveError::CorruptChunk)}
     #[cfg(feature="qa-normal-egg-pending-stock")]
     if ledger.pending.is_none()&&super::spawn_egg_profile::has_claims(g){return Err(SaveError::CorruptChunk)}
+    validate_body_rows(g,ledger)
+}
+// Shared exact native body projection; no change to existing NEO1
+// pending-stock rules or FARM format.
+fn validate_body_rows(g:&SaveGame,ledger:&Ledger)->Result<(),SaveError>{
     let mut dimensions=std::collections::BTreeSet::new();
     let mut native_ids=std::collections::BTreeSet::new();let mut found=Vec::new();
     let mut anchor_count=0;
@@ -489,3 +494,8 @@ mod tests{
     }
 
 }
+
+#[cfg(feature="qa-normal-egg-holder-schema")]
+#[path="normal_egg_holder_profile.rs"] pub(super) mod holder;
+#[cfg(all(test,feature="qa-normal-egg-holder-schema"))]
+include!("../../qa/normal_egg_holder_legacy_control.rs");
