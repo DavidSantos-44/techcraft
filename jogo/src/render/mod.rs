@@ -215,6 +215,7 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-shulker-astra")]mod geodo;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 // Keep the exact accepted #172 legacy rig and opt into G56 native phenotype rig only with its actual body profile.
@@ -894,6 +895,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-shulker-astra")]geodo:geodo::Renderer,
     #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
     #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
@@ -1811,6 +1813,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-shulker-astra")]let geodo=geodo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1898,6 +1901,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-shulker-astra")]geodo,
             #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-aranha-astra")]trama,
             #[cfg(feature="visual-cavalo-astra")]alazao,
@@ -2211,6 +2215,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-shulker-astra")]shell_frame:&geodo::Frame,
         #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
         #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
@@ -2285,6 +2290,7 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-shulker-astra")]{stats.entity_vertices+=self.geodo.upload(&self.queue,shell_frame);}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
@@ -2486,6 +2492,7 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-shulker-astra")]self.geodo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
@@ -3003,6 +3010,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-shulker-astra")]geodo:std::cell::RefCell<geodo::Frame>,
     #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
     #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
@@ -3418,6 +3426,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-shulker-astra")]geodo:Default::default(),
             #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
             #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
@@ -5580,6 +5589,14 @@ impl App {
         let target=(targetable && self.settings.difficulty!=crate::shell::Difficulty::Peaceful)
             .then(||self.player.aabb());
         let hits=self.endgame.shulkers.advance(&self.world,target,dt);
+        #[cfg(feature="visual-shulker-astra")]
+        for guard in &mut self.endgame.shulkers.guards{
+            if let Some(old)=guard.burst.take(){
+                for p in [old,guard.center()]{
+                    self.particles.spawn_burst_tinted(p,crate::texture::TILE_SNOW,[0.8,0.25,1.],16,0.05,1.,0.5);
+                }
+            }
+        }
         for _ in 0..hits {
             let raw=self.hostile_damage(crate::shulker::HIT_DAMAGE);
             let (applied,_)=self.survival.damage_reduced(raw,&self.items);
@@ -5597,7 +5614,18 @@ impl App {
     }
     fn apply_shulker_hit(&mut self,i:usize,damage:f32,arrow:bool,by_player:bool,advancement_player:bool){
         let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
-        if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
+        if !guard.hurt(damage,arrow){return}
+        #[cfg(feature="visual-shulker-astra")]{
+            let old=guard.center();
+            if guard.health<=0.{guard.death=self.start.elapsed().as_secs_f32();}
+            if guard.health>0.{
+                if !guard.is_closed(){self.endgame.shulkers.relocate(i,&self.world);}
+                return
+            }else{
+                self.particles.spawn_burst_tinted(old,crate::texture::TILE_SNOW,[0.8,0.25,1.],16,0.05,1.,0.5);
+            }
+        }
+        #[cfg(not(feature="visual-shulker-astra"))] if guard.health>0.{return}
         let pos = guard.center();
         let loot_seed=guard.loot_seed(self.world.seed);
         if advancement_player&&by_player{self.observe_qa_player_kill("minecraft:shulker");}
@@ -6928,6 +6956,19 @@ impl App {
         if initial_click && !sneaking {
             let regular = nearest_mob_hit(&self.mobs, eye, dir, 4.0);
             let obstruction = hit.map_or(4.0, |h| h.distance.min(4.0));
+            #[cfg(feature="visual-shulker-astra")]
+            if let Some(dye)=self.held_stack().and_then(|s|crate::dye_palette::DyeColor::from_dye(s.item)){
+                let limit=regular.map_or(obstruction,|(_,d)|d.min(obstruction));
+                if let Some((i,_))=self.endgame.shulkers.guards.iter().enumerate()
+                    .filter(|(_,g)|g.health>0.&&self.world.is_resident(g.pos))
+                    .filter_map(|(i,g)|ray_hit_aabb(g.bounds(),eye,dir,limit).map(|d|(i,d)))
+                    .min_by(|a,b|a.1.total_cmp(&b.1)){
+                    let g=&mut self.endgame.shulkers.guards[i];
+                    let inv=&mut self.survival.inventory;
+                    if g.tint!=dye as u8&&(self.survival.mode.is_creative()||inv.consume_from(inv.selected,1)){g.tint=dye as u8}
+                    return
+                }
+            }
             let target = if regular.is_some_and(|(_, d)| d <= obstruction)
                 || !self.held_stack().is_some_and(|st| {
                     matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT | crate::item::ITEM_BOWL | crate::item::ITEM_SHEARS)
@@ -16306,6 +16347,16 @@ impl App {
         let purpur=crate::texture::TILE_PURPUR;
         for guard in &self.endgame.shulkers.guards {
             let p=guard.center();
+            #[cfg(feature="visual-shulker-astra")]
+            if self.gfx.is_some(){
+                let t=self.start.elapsed().as_secs_f32();
+                let dead=guard.health<=0.;
+                let age=(t-guard.death)/0.55;
+                if dead&&(guard.death==0.||age>=1.)||(p-self.player.pos).length()>48.||!self.world.is_resident(guard.pos){continue}
+                let (o,a)=if dead{(1.,1.)}else{guard.display()};
+                self.geodo.borrow_mut().add(p,self.player.eye(),t,self.light_at(p),guard.outward(),o,a,guard.tint,if dead{age}else{0.});
+                continue
+            }
             if guard.health<=0. || (p-self.player.pos).length()>48. || !self.world.is_resident(guard.pos) {continue;}
             let n=guard.outward();
             let light=self.light_at(p);
@@ -16320,6 +16371,11 @@ impl App {
         }
         for bolt in &self.endgame.shulkers.bolts {
             let p=bolt.pos;
+            #[cfg(feature="visual-shulker-astra")]
+            if self.gfx.is_some(){
+                self.geodo.borrow_mut().bolt(p,bolt.velocity,self.player.eye(),self.start.elapsed().as_secs_f32());
+                continue
+            }
             let half=Vec3::new(0.12,0.12,0.12);
             push_box(out,p,half*-1.,half,0.,crate::texture::TILE_XP_ORB,crate::texture::TILE_XP_ORB,[1.,0.78,1.],[0.6,1.]);
         }
@@ -16440,6 +16496,7 @@ impl App {
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
         }
+        #[cfg(feature="visual-shulker-astra")]{self.geodo.borrow_mut().clear();}
         #[cfg(feature="visual-creeper-astra")]{
             let mut frame=self.brasa.borrow_mut();
             frame.clear();
@@ -19630,6 +19687,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-shulker-astra")]&self.geodo.borrow(),
                             #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
                             #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
@@ -23132,6 +23190,93 @@ mod dot_shulker_app {
         app.fall_peak_y = 160.;
         app.survival.mode = GameMode::Survival;
         (app, marker)
+    }
+
+    #[test]
+    #[cfg(feature="visual-shulker-astra")]
+    fn shulker_geodo_interacao(){
+        let (mut app,marker)=reward_arena(true);
+        let dye=crate::dye_palette::DyeColor::Cyan;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,dye.dye(),2));
+        let d=app.endgame.shulkers.guards[0].center()-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);
+        app.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());
+        app.use_right(true);
+        assert_eq!(app.endgame.shulkers.guards[0].tint,dye as u8);
+        assert_eq!(app.held_stack().unwrap().count,1);
+        let target=app.player.aabb();
+        app.endgame.shulkers.advance(&app.world,Some(target),0.1);
+        app.apply_shulker_player_hit(0,1.,false);
+        let guards=&app.endgame.shulkers;
+        assert_ne!(guards.guards[0].pos,marker);
+        let copy=crate::shulker::Sentries::restore_extended(guards.records(),&guards.extensions()).unwrap();
+        assert_eq!(copy.guards[0].pos,guards.guards[0].pos);
+        assert_eq!(copy.guards[0].tint,dye as u8);
+    }
+
+    #[cfg(feature="visual-shulker-astra")]
+    #[test]
+    fn shulker_geodo_normal_menu_dye_relocate_cold(){
+        let Some(root)=std::env::var_os("TECHCRAFT_SHULKER_MENU_ROOT")else{return;};
+        let root=std::path::PathBuf::from(root).canonicalize().unwrap();
+        let binding=crate::launch_root::select_process().expect("normal binding");
+        assert_eq!(binding.mode(),"normal");assert_eq!(binding.root().canonicalize().unwrap(),root);assert_eq!(std::env::current_dir().unwrap().canonicalize().unwrap(),root);
+        crate::launch_root::install_process_binding(&binding).unwrap();
+        let worlds=root.join("mundos");std::fs::create_dir(&worlds).unwrap();
+        // Author a disposable ordinary fixture before testing. No
+        // current_world pre-seeding is used on either real menu open.
+        let (mut stage,marker)=reward_arena(true);
+        let entry=crate::shell::create_world_entry(&worlds,"Shulker Geodo teste",stage.base_seed,GameMode::Survival.name()).unwrap();
+        let dye=crate::dye_palette::DyeColor::Cyan;
+        let second=crate::dye_palette::DyeColor::Red;
+        stage.survival.inventory.slots[0]=Some(ItemStack::new(&stage.items,dye.dye(),2));
+        stage.survival.inventory.slots[1]=Some(ItemStack::new(&stage.items,second.dye(),2));
+        let d=stage.endgame.shulkers.guards[0].center()-stage.player.eye();
+        stage.player.yaw=(-d.x).atan2(-d.z);stage.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        stage.current_world=Some(entry.clone());assert!(stage.save_game(),"{}",stage.error_message);drop(stage);
+        let bytes=std::fs::read(&entry.save_path).unwrap();
+        let open=||{
+            let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+            assert_eq!(a.screen,ShellScreen::Title);assert!(a.current_world.is_none());
+            assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Worlds);
+            let row=a.worlds.iter().position(|e|e.name==entry.name).unwrap();assert_eq!(row,0);
+            a.mouse_ndc=crate::shell::world_row_rects(16./9.)[row].center();assert!(!a.shell_click());
+            assert_eq!(a.screen,ShellScreen::Loading);assert!(a.current_world.is_none());
+            for _ in 0..5{a.shell_after_draw();}
+            assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+            assert_eq!(a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap(),entry.save_path.canonicalize().unwrap());
+            assert_eq!(a.world.dimension,Dimension::Final);assert!(!a.survival.mode.is_creative());
+            assert_eq!(a.endgame.shulkers.guards.len(),1);
+            a
+        };
+        let mut a=open();assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
+        assert_eq!(a.endgame.shulkers.guards[0].tint,10);let owner=a.endgame.shulkers.records().next().unwrap();
+        a.use_right(true);assert_eq!(a.endgame.shulkers.guards[0].tint,dye as u8);assert_eq!(a.held_stack().unwrap().count,1);
+        a.use_right(true);assert_eq!(a.held_stack().unwrap().count,1);
+        // A solid obstruction before the guard must consume no dye.
+        a.survival.inventory.set_selected(1);
+        let wall=IVec3::new(8,160,7);let above=wall+IVec3::new(0,1,0);
+        a.world.set_block_quiet(wall,crate::block::PURPUR_BLOCK);a.world.set_block_quiet(above,crate::block::PURPUR_BLOCK);
+        a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(a.endgame.shulkers.guards[0].tint,dye as u8);
+        a.world.set_block_quiet(wall,crate::block::AIR);a.world.set_block_quiet(above,crate::block::AIR);
+        a.toggle_mode();assert!(a.survival.mode.is_creative());
+        a.use_right(true);assert_eq!(a.held_stack().unwrap().count,2);assert_eq!(a.endgame.shulkers.guards[0].tint,second as u8);
+        a.toggle_mode();assert!(!a.survival.mode.is_creative());
+        let target=a.player.aabb();a.endgame.shulkers.advance(&a.world,Some(target),0.1);
+        assert!(!a.endgame.shulkers.guards[0].is_closed());
+        let eye=a.player.eye();let aim=(a.endgame.shulkers.guards[0].center()-eye).normalized();
+        assert!(a.attack_shulker(eye,aim));assert_ne!(a.endgame.shulkers.guards[0].pos,marker);
+        let row=a.endgame.shulkers.records().next().unwrap();assert_eq!((row.marker,row.dy,row.side),(owner.marker,owner.dy,owner.side));assert!(row.health<owner.health);
+        let ext=a.endgame.shulkers.extensions();assert_eq!(ext.len(),1);let position=a.endgame.shulkers.guards[0].pos;
+        // Real pause-save button, then brand-new ordinary visible row.
+        a.set_grab(false);a.goto(ShellScreen::Paused);
+        let buttons=crate::shell::pause_buttons(16./9.);
+        let button=buttons.iter().find(|b|b.id==crate::shell::ButtonId::SaveAndTitle&&b.enabled).unwrap();
+        a.mouse_ndc=button.rect.center();assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);drop(a);
+        let cold=open();assert_eq!(cold.endgame.shulkers.records().collect::<Vec<_>>(),[row]);assert_eq!(cold.endgame.shulkers.extensions(),ext);
+        assert_eq!(cold.endgame.shulkers.guards[0].pos,position);assert_eq!(cold.endgame.shulkers.guards[0].tint,second as u8);
+        assert_eq!(cold.survival.inventory.slots[0].unwrap().count,1);assert_eq!(cold.survival.inventory.slots[1].unwrap().count,2);
+        println!("SHULKER_GEODO_NORMAL_MENU_OK real_visible_open=2 no_preseed=2 survival_once=1 same_tint_refused=1 obstruction_refused=1 creative_no_debit=1 actual_attack_relocated=1 canonical_owner=1 cold_SHK2=1 no_duplicate=1");
     }
 
     #[test]

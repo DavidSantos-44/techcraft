@@ -2156,6 +2156,7 @@ const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
 const GENERAL_ITEM_FRAME_ARCHIVE:&[u8;4]=b"FRM2";
 const SHULKER_ARCHIVE: &[u8; 4] = b"SHK1";
+#[cfg(feature="visual-shulker-astra")] const SHULKER_EXTENSION_ARCHIVE:&[u8;4]=b"SHK2";
 const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
@@ -2614,7 +2615,10 @@ fn read_fall_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimen
 // Um arquivo opcional só para o End, 24 bytes por sentinela.
 fn write_shulkers(out: &mut Vec<u8>, sentries: &crate::shulker::Sentries) {
     let rows = sentries.records();
-    out.extend_from_slice(SHULKER_ARCHIVE);
+    #[cfg(feature="visual-shulker-astra")] let extensions=sentries.extensions();
+    #[cfg(feature="visual-shulker-astra")]
+    out.extend_from_slice(if extensions.is_empty(){SHULKER_ARCHIVE}else{SHULKER_EXTENSION_ARCHIVE});
+    #[cfg(not(feature="visual-shulker-astra"))] out.extend_from_slice(SHULKER_ARCHIVE);
     out.push(rows.len() as u8);
     for row in rows {
         for v in [row.marker.x, row.marker.y, row.marker.z] {
@@ -2625,9 +2629,10 @@ fn write_shulkers(out: &mut Vec<u8>, sentries: &crate::shulker::Sentries) {
         out.extend_from_slice(&row.cooldown.to_le_bytes());
         out.extend_from_slice(&row.sequence.to_le_bytes());
     }
+    #[cfg(feature="visual-shulker-astra")] if !extensions.is_empty(){out.push(extensions.len() as u8);for e in extensions{e.write(out);}}
 }
 
-fn read_shulkers(r: &mut Reader<'_>) -> Result<crate::shulker::Sentries, SaveError> {
+fn read_shulkers(r: &mut Reader<'_>,extended:bool) -> Result<crate::shulker::Sentries, SaveError> {
     use crate::shulker::{Sentries, SentryRecord, CAP};
     r.take(SHULKER_ARCHIVE.len())?;
     let count = usize::from(r.u8()?);
@@ -2644,6 +2649,17 @@ fn read_shulkers(r: &mut Reader<'_>) -> Result<crate::shulker::Sentries, SaveErr
             cooldown: r.u16()?,
             sequence: r.u32()?,
         });
+    }
+    if extended{
+        #[cfg(feature="visual-shulker-astra")] {
+            use crate::shulker::SentryExtension;
+            let n=usize::from(r.u8()?);
+            if !(1..=count).contains(&n){return Err(SaveError::CorruptChunk);}
+            let mut ext=Vec::with_capacity(n);
+            for _ in 0..n{ext.push(SentryExtension::read(r.take(SentryExtension::WIDTH)?).ok_or(SaveError::CorruptChunk)?);}
+            return Sentries::restore_extended(rows,&ext).ok_or(SaveError::CorruptChunk);
+        }
+        #[cfg(not(feature="visual-shulker-astra"))] return Err(SaveError::CorruptChunk);
     }
     Sentries::restore(rows).ok_or(SaveError::CorruptChunk)
 }
@@ -4849,14 +4865,14 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
                 read_fall_archives(&mut r,&mut world,&mut others)?;
                 falling=true;
-            } else if tail.starts_with(SHULKER_ARCHIVE) {
+            } else if tail.starts_with(SHULKER_ARCHIVE) || (cfg!(feature="visual-shulker-astra")&&tail.starts_with(b"SHK2")) {
                 if version < SAVE_VERSION_SHULKER || shulkers { return Err(SaveError::CorruptChunk); }
                 let mut ends = std::iter::once((&world, &mut endgame))
                     .chain(others.iter_mut().map(|d| (&d.world, &mut d.endgame)))
                     .filter_map(|(w, state)| (w.dimension == Dimension::Final).then_some(state));
                 let end = ends.next().ok_or(SaveError::CorruptChunk)?;
                 if ends.next().is_some() { return Err(SaveError::CorruptChunk); }
-                end.shulkers = read_shulkers(&mut r)?;
+                end.shulkers = read_shulkers(&mut r,tail.starts_with(b"SHK2"))?;
                 shulkers = true;
             } else if tail.starts_with(SHIP_TREASURE_ARCHIVE) {
                 if version < SAVE_VERSION_SHIP_TREASURE || ship_treasures { return Err(SaveError::CorruptChunk); }
@@ -4888,7 +4904,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || HORSE_ARMOR_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || GENERAL_ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || GENERAL_ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) || (cfg!(feature="visual-shulker-astra")&&b"SHK2".starts_with(tail)) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -6503,6 +6519,62 @@ mod shulker_save_tests {
         SentryRecord {
             marker: IVec3::new(2, 162, 3), dy: -2, side: 0, health, cooldown: 7, sequence: 9,
         }
+    }
+
+    #[cfg(feature="visual-shulker-astra")]
+    #[test]
+    fn shulker_shk2_exact_legacy_and_extension_cold(){
+        use crate::shulker::SentryExtension;
+        let base=[row(11.5),SentryRecord{marker:IVec3::new(2,162,4),..row(0.)}];
+        let legacy=Sentries::restore(base).unwrap();
+        let legacy_bytes=snapshot(Dimension::Final,&EndgameState{shulkers:legacy,..Default::default()},false);
+        assert!(legacy_bytes.windows(4).any(|p|p==b"SHK1")&&!legacy_bytes.windows(4).any(|p|p==b"SHK2"));
+        let ext=[SentryExtension{marker:base[0].marker,offset:64,side:5,tint:15},
+                 SentryExtension{marker:base[1].marker,offset:-2,side:0,tint:1}];
+        let sentries=Sentries::restore_extended(base,&ext).unwrap();
+        assert_eq!(sentries.records().collect::<Vec<_>>(),base);
+        for dim in [Dimension::Final,Dimension::Overworld]{
+            let bytes=snapshot(dim,&EndgameState{shulkers:sentries.clone(),..Default::default()},true);
+            let cold=game_from_bytes(&bytes).unwrap();
+            let recovered=if dim==Dimension::Final{&cold.endgame.shulkers}else{&cold.others.iter().find(|d|d.dimension==Dimension::Final).unwrap().endgame.shulkers};
+            assert_eq!(recovered.records().collect::<Vec<_>>(),base);assert_eq!(recovered.extensions(),ext);
+            assert_eq!(recovered.guards[0].tint,15);assert_eq!(recovered.guards[0].pos,IVec3::new(3,162,3));
+            assert_eq!(recovered.guards[1].health,0.);
+            assert_eq!(snapshot(dim,&EndgameState{shulkers:recovered.clone(),..Default::default()},true),bytes);
+        }
+        let positive=snapshot(Dimension::Final,&EndgameState{shulkers:sentries,..Default::default()},false);
+        let at=positive.windows(4).rposition(|p|p==b"SHK2").unwrap();
+        let body=&positive[..positive.len()-4];let extension_at=at+5+base.len()*24;
+        let crc=|mut b:Vec<u8>|{b.extend_from_slice(&crc32(&b).to_le_bytes());b};
+        let stripped=crc(body[..extension_at].to_vec());
+        assert!(game_from_bytes(&stripped).is_err());
+        let mut zero=body.to_vec();zero[extension_at]=0;assert!(game_from_bytes(&crc(zero)).is_err());
+        for (off,val) in [(12,35),(13,6),(14,16),(15,1)]{
+            let mut bad=body.to_vec();bad[extension_at+1+off]=val;assert!(game_from_bytes(&crc(bad)).is_err());
+        }
+        let mut wrong=body.to_vec();wrong[extension_at+1]^=1;assert!(game_from_bytes(&crc(wrong)).is_err());
+        let mut duplicate=body.to_vec();let first=duplicate[extension_at+1..extension_at+17].to_vec();duplicate[extension_at+17..extension_at+33].copy_from_slice(&first);assert!(game_from_bytes(&crc(duplicate)).is_err());
+        let mut foreign=body.to_vec();foreign[16]=Dimension::Overworld.id();assert!(game_from_bytes(&crc(foreign)).is_err());
+        if let Some(p)=std::env::var_os("TECHCRAFT_SHULKER_EXT_WITNESS"){
+            let root=std::path::PathBuf::from(p);
+            std::fs::write(root.join("legacy-shk1.dvxl"),legacy_bytes).unwrap();
+            std::fs::write(root.join("positive-shk2.dvxl"),positive).unwrap();
+            std::fs::write(root.join("stripped-shk2.dvxl"),stripped).unwrap();
+        }
+        println!("SHULKER_SHK2_COLD_OK legacy=1 active_inactive=2 canonical_owner=2 dead=1 stripped=1 malformed=6 foreign_dimension=1 exact_reencode=2");
+    }
+
+    #[cfg(not(feature="visual-shulker-astra"))]
+    #[test]
+    fn shulker_shk2_previous_reader_exact(){
+        let Some(p)=std::env::var_os("TECHCRAFT_SHULKER_EXT_WITNESS")else{return;};
+        let root=std::path::PathBuf::from(p);
+        let bytes=std::fs::read(root.join("legacy-shk1.dvxl")).unwrap();
+        let g=game_from_bytes(&bytes).unwrap();
+        assert_eq!(g.endgame.shulkers.records().collect::<Vec<_>>(),[row(11.5),SentryRecord{marker:IVec3::new(2,162,4),..row(0.)}]);
+        assert_eq!(snapshot(Dimension::Final,&g.endgame,false),bytes);
+        for name in ["positive-shk2.dvxl","stripped-shk2.dvxl"]{assert!(game_from_bytes(&std::fs::read(root.join(name)).unwrap()).is_err());}
+        println!("SHULKER_SHK2_PREVIOUS_READER_OK legacy_exact=1 positive_refused=1 stripped_refused=1");
     }
 
     #[test]

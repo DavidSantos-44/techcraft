@@ -1,0 +1,101 @@
+name: Draft 186 Shulker versioned optional carrier and exact old reader
+on:
+  push:
+    branches: ['dot/qa-shulker-186-compat']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,visual-shulker-astra'
+jobs:
+  shulker:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: shulker-186-compat
+      - name: Exact main parent, exact approved rig, no default changes
+        run: |
+          git merge-base --is-ancestor bac744faca21d2b6dad26695746893fbd62adbf9 HEAD
+          python - <<'PY'
+          import subprocess,tomllib,pathlib
+          main='bac744faca21d2b6dad26695746893fbd62adbf9'
+          old=tomllib.loads(subprocess.check_output(['git','show',main+':jogo/Cargo.toml']).decode())['features']
+          new=tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['features']
+          assert set(new)-set(old)=={'visual-shulker-astra'} and all(new[k]==v for k,v in old.items())
+          expected={'gpu.rs':'1c8d15dfc028ea4028e18a593665d0cd1470ebb7','mod.rs':'1e5d5c2b6b893a76e8a9015cddba3d7185b52af4','sculpt.rs':'f2ecb8b9e31387edd1601aae84f6e3d301b4635a','skin.wgsl':'434c557d146deeeef255f7da7dd5122efc40b618','benchmark.rs':'1e39c62cc8c5ab21c62cdf08c805ed96b91c002e','atlas.png':'288eccff329af93185898935175c0c11093b7b9b'}
+          for path,h in expected.items():assert subprocess.check_output(['git','rev-parse','HEAD:jogo/src/render/geodo/'+path],text=True).strip()==h,path
+          print('SHULKER_APPROVED_RIG_EXACT_OK no_default_changes=1')
+          PY
+      - name: Native Shulker and actual current codecs
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SHULKER_EXT_WITNESS="$RUNNER_TEMP/shulker-extended"
+          mkdir "$TECHCRAFT_SHULKER_EXT_WITNESS"
+          cargo test --locked --features "$FEATURES" --lib shulker_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/shulker.log"
+          for m in SHULKER_SHK2_COLD_OK SHULKER_ESL2_DORMANT_OK SHULKER_GEODO_RELOCATE_OK; do grep -q "$m" "$RUNNER_TEMP/shulker.log"; done
+      - name: Actual procedural generated source owner, archive and active boundary
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SHULKER_EXT_WITNESS="$RUNNER_TEMP/shulker-extended"
+          cargo test --locked --features "$FEATURES" --lib end_city_java_native_session_synthetic_many_sentries -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/shulker-source.log"
+          grep -q SHULKER_ESL2_GENERATED_OWNER_OK "$RUNNER_TEMP/shulker-source.log"
+          cargo test --locked --features "$FEATURES" --lib end_city_java_native_session_stream_and_reopen -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/shulker-baseline.log"
+          grep -q END_CITY_JAVA_SESSION_STREAM_OK "$RUNNER_TEMP/shulker-baseline.log"
+      - name: Exact approved rig unit and normal real App menu entry
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib geodo:: -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib --no-run --message-format=json > "$RUNNER_TEMP/shulker-runner.jsonl"
+          python ../qa-trabalho/integracao/shulker_186_menu_process.py "$RUNNER_TEMP/shulker-runner.jsonl" "$RUNNER_TEMP/shulker-menu" | tee "$RUNNER_TEMP/shulker-menu.log"
+          grep -q SHULKER_GEODO_NORMAL_MENU_OK "$RUNNER_TEMP/shulker-menu.log"
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
+      - name: Approved exact rig offscreen software graphics
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: cargo test --locked --features "$FEATURES" --lib geodo_offscreen -- --ignored --nocapture --test-threads=1
+      - name: Actual feature-off readers
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SHULKER_EXT_WITNESS="$RUNNER_TEMP/shulker-extended"
+          cargo test --locked --features main-consolidada --lib shulker_shk2_previous_reader_exact -- --nocapture | tee "$RUNNER_TEMP/shulker-old.log"
+          grep -q SHULKER_SHK2_PREVIOUS_READER_OK "$RUNNER_TEMP/shulker-old.log"
+          cargo test --locked --features main-consolidada --lib shulker_esl2_previous_reader_exact -- --nocapture | tee "$RUNNER_TEMP/esl-old.log"
+          grep -q SHULKER_ESL2_PREVIOUS_READER_OK "$RUNNER_TEMP/esl-old.log"
+      - name: Exact unmodified previous decoder checkout (test-only harness)
+        run: |
+          set -o pipefail
+          export TECHCRAFT_SHULKER_EXT_WITNESS="$RUNNER_TEMP/shulker-extended"
+          git worktree add --detach "$RUNNER_TEMP/shulker-prev" bac744faca21d2b6dad26695746893fbd62adbf9
+          python ../qa-trabalho/integracao/shulker_186_previous_reader.py "$RUNNER_TEMP/shulker-prev"
+          export CARGO_TARGET_DIR="$(python -c 'from pathlib import Path; print(Path("target").resolve())')"
+          cargo test --locked --manifest-path "$RUNNER_TEMP/shulker-prev/jogo/Cargo.toml" --features main-consolidada --lib shulker_previous_checkout -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/shulker-prev.log"
+          grep -q SHULKER_PREVIOUS_CHECKOUT_SHK2_OK "$RUNNER_TEMP/shulker-prev.log"
+          grep -q SHULKER_PREVIOUS_CHECKOUT_ESL2_OK "$RUNNER_TEMP/shulker-prev.log"
