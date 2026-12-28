@@ -114,6 +114,16 @@ pub fn endermite_native_process_probe()->Result<(),String>{
         a.mobs.retain(|m|m.id!=enemy_id); // disposable target witness only
         let target=body(&a).pos+Vec3::new(0.,0.15,0.);a.player.pos=target+Vec3::new(0.,-0.15,2.);
         let dir=target-a.player.eye();a.player.yaw=(-dir.x).atan2(-dir.z);a.player.pitch=dir.y.atan2(dir.x.hypot(dir.z));
+        #[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+        {
+            // Same real EMQ1 body and attack; the new ordinary tint must
+            // not alter the signed Fenda appearance.
+            a.survival.mode=GameMode::Survival;a.attack_cooldown=0.;
+            assert!(a.attack_tick());let hit=body(&a);assert!(hit.health>0.&&hit.hurt_timer>0.);
+            a.fenda.get_mut().clear();assert!(a.fenda_visual_body(&hit,0.21));
+            assert_eq!(a.fenda.borrow().witness_counts(),(18,0));
+            println!("FENDA_EMQ1_HURT_REFUSED_OK actual_signed_hit=1 ordinary_tag=0 positive_geometry=18");
+        }
         a.survival.mode=GameMode::Creative;a.attack_cooldown=0.;
         let drops=a.drops.len();assert!(a.attack_tick());a.survival.mode=GameMode::Survival;
         assert!(a.mobs.iter().all(|m|m.kind!=MobKind::Endermite));assert_eq!(a.drops.len(),drops);
@@ -175,7 +185,47 @@ pub fn endermite_ordinary_process_proof()->Result<(),String>{
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Endermite).count(),1);
     assert_eq!(a.mobs.iter().find(|m|m.id==named_id).unwrap().endermite_lifetime,named.endermite_lifetime);
-    a.swap_to_dimension(Dimension::Infernal);assert_eq!(a.world.dimension,Dimension::Infernal);
+    #[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+    {
+        // Only the disposable actual proof gets a clear test position.
+        // The body is the exact named ordinary native survivor from EMD1.
+        let initial_body=a.mobs.iter().find(|m|m.id==named_id).copied().unwrap();
+        let pos=Vec3::new(initial_body.pos.x.floor()+0.5,220.,initial_body.pos.z.floor()+0.5);
+        let q=pos.block_pos();
+        for x in -2..=2{for z in -2..=4{for dy in -1..=3{
+            a.world.set_block_quiet(q+IVec3::new(x,dy,z),if dy==-1{crate::block::STONE}else{crate::block::AIR});
+        }}}
+        let i=a.mobs.iter().position(|m|m.id==named_id).unwrap();
+        a.mobs[i].pos=pos;a.mobs[i].vel=Vec3::ZERO;
+        a.player.pos=pos+Vec3::new(0.,0.,2.);a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+        let d=pos+Vec3::new(0.,0.15,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let calm=a.mobs[i];assert_eq!(calm.hurt_timer,0.);
+        assert!(a.ordinary_endermite_scope()&&a.endermite_session.is_none());
+        a.fenda.get_mut().clear();assert!(a.fenda_visual_body(&calm,0.21));assert_eq!(a.fenda.borrow().witness_counts(),(18,0));
+        assert!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),3.8).is_some_and(|(i,_)|a.mobs[i].id==named_id));
+        a.survival.mode=GameMode::Survival;a.attack_cooldown=0.;
+        assert!(a.attack_tick());let hit=a.mobs.iter().find(|m|m.id==named_id).copied().unwrap();
+        assert!(hit.health<calm.health&&hit.health>0.&&hit.hurt_timer>0.);
+        a.fenda.get_mut().clear();assert!(a.fenda_visual_body(&hit,0.21));assert_eq!(a.fenda.borrow().witness_counts(),(18,18));
+        let mut fallback=Vec::new();a.mob_vertices(&mut fallback,&hit);
+        assert!(!fallback.is_empty()&&fallback.iter().all(|v|(v.color[1]-v.color[0]*0.35).abs()<1e-6&&(v.color[2]-v.color[0]*0.35).abs()<1e-6));
+        let hit_row=n::snapshot(&a.mobs);assert!(a.save_game(),"{}",a.error_message);
+        if let Some(path)=std::env::var_os("TECHCRAFT_FENDA_HURT_WITNESS"){std::fs::write(path,std::fs::read(&entry.save_path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;}
+        // Save/title uses actual App lifecycle; the old frame must be
+        // discarded before any title draw. Cold restore still owns body.
+        a.save_and_title();assert_eq!(a.screen,ShellScreen::Title);
+        let title=a.take_entity_frame_with_view(0.21,None);assert!(title.is_empty());assert_eq!(a.fenda.borrow().witness_counts(),(0,0));
+        drop(a);a=open()?;assert_eq!(n::snapshot(&a.mobs),hit_row);
+        let loaded=a.mobs.iter().find(|m|m.id==named_id).copied().unwrap();assert_eq!(loaded.hurt_timer,hit.hurt_timer);
+        assert!(a.fenda_visual_body(&loaded,0.21));assert_eq!(a.fenda.borrow().witness_counts(),(18,18));
+        for _ in 0..8{a.update(0.05);}
+        let expired=a.mobs.iter().find(|m|m.id==named_id).copied().unwrap();assert_eq!(expired.hurt_timer,0.);
+        a.fenda.get_mut().clear();assert!(a.fenda_visual_body(&expired,0.21));assert_eq!(a.fenda.borrow().witness_counts(),(18,0));
+        println!("FENDA_ORDINARY_HURT_APP_OK actual_melee_ray=1 prior_fallback_red=1 actual_hurt_flag=18 cold_EMD1=1 expiry_no_replay=1 title_zero=1");
+    }
+    a.swap_to_dimension(Dimension::Infernal);
+    #[cfg(feature="qa-fenda-ordinary-hurt-visual")] {assert_eq!(a.fenda.borrow().witness_counts(),(0,0));println!("FENDA_WORLD_SWITCH_CLEAR_OK empty_destination=1 zero_stale_parts=1");}
+assert_eq!(a.world.dimension,Dimension::Infernal);
     assert!(a.mobs.iter().all(|m|m.id!=named_id));assert!(a.inactive.iter().any(|d|d.mobs.iter().any(|m|m.id==named_id)));
     assert!(a.save_game(),"{}",a.error_message);drop(a);let mut a=open()?;
     assert_eq!(a.world.dimension,Dimension::Infernal);assert!(a.inactive.iter().any(|d|d.mobs.iter().any(|m|m.id==named_id&&m.endermite_lifetime==named.endermite_lifetime)));
@@ -185,4 +235,19 @@ pub fn endermite_ordinary_process_proof()->Result<(),String>{
     assert_ne!(save::save_version_of(&after),Some(u32::from_le_bytes(*b"EMD1")));
     if let Some(path)=std::env::var_os("TECHCRAFT_ENDERMITE_NATIVE_WITNESS"){std::fs::write(path,witness).map_err(|e|e.to_string())?;}
     println!("ENDERMITE_ORDINARY_ACTUAL_OK ordinary=1 bodies=2 fallback_vertices={} fractional=1 expired=1 named=1 cold_reopens=3 dimension=1 zero_legacy=1 no_spawn_claim=1",vertices.len());Ok(())
+}
+
+
+#[cfg(all(test,feature="qa-endermite-ordinary",not(feature="qa-fenda-ordinary-hurt-visual")))]
+#[test]
+fn fenda_visual_off_existing_reader_actual_hurt(){
+    let Some(path)=std::env::var_os("TECHCRAFT_FENDA_HURT_WITNESS")else{return};
+    let raw=std::fs::read(path).unwrap();assert_eq!(save::save_version_of(&raw),Some(u32::from_le_bytes(*b"EMD1")));
+    let g=save::game_from_bytes(&raw).unwrap();
+    let rows=g.world.ordinary_endermite_records();
+    assert_eq!(rows.len(),1);let mut out=Vec::new();
+    assert!(crate::endermite_ordinary::restore(g.world.dimension,&mut out,rows));
+    assert_eq!(out.len(),1);assert_eq!(out[0].kind,MobKind::Endermite);assert!(out[0].hurt_timer>0.);
+    assert_eq!(crate::endermite_ordinary::snapshot(&out),rows);
+    println!("FENDA_VISUAL_OFF_READER_OK actual_hurt=1 exact_EMD1=1 same_schema=1");
 }

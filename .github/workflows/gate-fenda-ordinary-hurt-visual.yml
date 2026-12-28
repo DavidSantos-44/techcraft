@@ -1,0 +1,77 @@
+name: Fenda ordinary native hurt visual parity
+on:
+  push:
+    branches: ['dot/qa-fenda-ordinary-hurt-visual']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Approved resource bytes and exact native projection
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD:jogo/src/render/fenda/atlas.png)" = 0eef8b5a5a21475c2bfe813a5a9a9e802b786809
+          test "$(git rev-parse HEAD:jogo/src/render/fenda/sculpt.rs)" = 68635551985144603867a62025c43e5dd772c9b8
+          test "$(git rev-parse HEAD:jogo/src/render/fenda/skin.wgsl)" = 74de81f3826f8d9a01e8dd68c0ae416b737b7f82
+          cargo test --locked --features main-consolidada,qa-fenda-ordinary-hurt-visual --lib fenda_native_hurt_projection -- --nocapture | tee "$RUNNER_TEMP/fenda-projection.log"
+          grep -q FENDA_NATIVE_HURT_PROJECTION_OK "$RUNNER_TEMP/fenda-projection.log"
+          cargo test --locked --features main-consolidada,qa-fenda-ordinary-hurt-visual --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/fenda-atlas.log"
+          grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/fenda-atlas.log"
+      - name: Established Linux software Vulkan
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Real GPU native hurt colors, signed pixels and empty frame
+        run: |
+          set -o pipefail
+          cargo test --locked --features main-consolidada,qa-fenda-ordinary-hurt-visual --lib fenda_native_hurt_actual_gpu_pixels -- --ignored --nocapture | tee "$RUNNER_TEMP/fenda-gpu.log"
+          grep -q FENDA_ORDINARY_HURT_GPU_OK "$RUNNER_TEMP/fenda-gpu.log"
+      - name: Actual ordinary native hit and cold title/world clear
+        run: |
+          set -o pipefail
+          cargo build --locked --features main-consolidada,qa-fenda-ordinary-hurt-visual --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david; if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          TECHCRAFT_ENDERMITE_NATIVE_WITNESS="$RUNNER_TEMP/fenda-native.dvxl" TECHCRAFT_FENDA_HURT_WITNESS="$RUNNER_TEMP/fenda-hurt.dvxl" python ../qa-trabalho/integracao/fenda_ordinary_hurt_process.py "$exe" | tee "$RUNNER_TEMP/fenda-app.log"
+          grep -q FENDA_ORDINARY_HURT_APP_OK "$RUNNER_TEMP/fenda-app.log"
+          grep -q FENDA_WORLD_SWITCH_CLEAR_OK "$RUNNER_TEMP/fenda-app.log"
+      - name: Actual existing and older reader on native hurt witness
+        run: |
+          set -o pipefail
+          TECHCRAFT_FENDA_HURT_WITNESS="$RUNNER_TEMP/fenda-hurt.dvxl" cargo test --locked --features main-consolidada --lib fenda_visual_off_existing_reader_actual_hurt -- --nocapture | tee "$RUNNER_TEMP/fenda-reader.log"
+          grep -q FENDA_VISUAL_OFF_READER_OK "$RUNNER_TEMP/fenda-reader.log"
+          TECHCRAFT_ENDERMITE_NATIVE_WITNESS="$RUNNER_TEMP/fenda-hurt.dvxl" cargo test --locked --features main-consolidada-g56-reference --lib endermite_ordinary_old_reader_refuses_actual_witness -- --nocapture | tee "$RUNNER_TEMP/fenda-old.log"
+          grep -q ENDERMITE_ORDINARY_OLD_READER_REFUSED "$RUNNER_TEMP/fenda-old.log"
+      - name: Existing authenticated signed G39 native process
+        run: |
+          set -o pipefail
+          features="$(sed -n 's/^  FEATURES: //p' ../.github/workflows/previa-geral39.yml),qa-bat-native,qa-endermite-native,qa-fenda-ordinary-hurt-visual"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_endermite_native_stage --example qa_bat_native_stage --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
+          exe=target/debug/jogo-voxel-david; if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/fenda_signed_hurt_process.py --exe "$exe" --examples target/debug/examples --source "$GITHUB_SHA" | tee "$RUNNER_TEMP/fenda-signed.log"
+          grep -q FENDA_EMQ1_HURT_REFUSED_OK "$RUNNER_TEMP/fenda-signed.log"
+          grep -q ENDERMITE_G39_PROCESS_GATE_OK "$RUNNER_TEMP/fenda-signed.log"

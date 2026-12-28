@@ -105,7 +105,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Fenda"),
-            source: ShaderSource::Wgsl(include_str!("skin.wgsl").into()),
+            source: ShaderSource::Wgsl(if cfg!(feature="qa-fenda-ordinary-hurt-visual"){include_str!("ordinary_hurt.wgsl")}else{include_str!("skin.wgsl")}.into()),
         });
         let pipeline=device.create_render_pipeline(&RenderPipelineDescriptor{
  label:Some("Fenda instances"),layout:Some(layout),

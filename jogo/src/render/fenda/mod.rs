@@ -125,6 +125,17 @@ impl Frame {
         self.counts = [[0; N]; 3];
     }
     pub(super) fn add(&mut self, h: &Mob, eye: Vec3, t: f32, light: [f32; 2]) -> bool {
+        self.add_scoped(h,eye,t,light,false)
+    }
+    // The ordinary fallback already applies [1,.35,.35] on a positive
+    // native hurt_timer. The signed EMQ1 approved visual stays unchanged.
+    #[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+    pub(super) fn add_ordinary(&mut self,h:&Mob,eye:Vec3,t:f32,light:[f32;2])->bool{
+        self.add_scoped(h,eye,t,light,h.hurt_timer>0.)
+    }
+    fn add_scoped(&mut self,h:&Mob,eye:Vec3,t:f32,light:[f32;2],_ordinary_hurt:bool)->bool{
+        #[cfg(feature="qa-fenda-ordinary-hurt-visual")] let tag=if _ordinary_hurt{-1.}else{t.max(0.)};
+        #[cfg(not(feature="qa-fenda-ordinary-hurt-visual"))] let tag=t;
         let l = lod((eye - h.pos).length());
         if self.counts[l][0] >= CAP {
             return false;
@@ -138,11 +149,31 @@ impl Frame {
             let n = &mut self.counts[l][i];
             self.items[(l * N + i) * CAP + *n] = Instance {
                 basis: [row(b.0, i as f32), row(b.1, light[0]), row(b.2, light[1])],
-                origin: row(h.pos + root.map(p.offset * SCALE), t),
+                origin: row(h.pos + root.map(p.offset * SCALE), tag),
             };
             *n += 1;
         }
         true
+    }
+    #[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+    pub(super) fn witness_counts(&self)->(usize,usize){
+        let mut all=0;let mut hurt=0;
+        for l in 0..3{for i in 0..N{let n=self.counts[l][i];all+=n;
+            let start=(l*N+i)*CAP;hurt+=self.items[start..start+n].iter().filter(|v|v.origin[3]<0.).count();
+        }}
+        (all,hurt)
+    }
+}
+#[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+impl super::App{
+    pub(super) fn fenda_visual_body(&self,m:&Mob,time:f32)->bool{
+        let eye=self.player.eye();let light=self.light_at(m.pos+V(0.,0.1,0.));
+        let mut frame=self.fenda.borrow_mut();
+        // Exact prior fallback discriminator. Real ownership has already
+        // been validated at load/save; never scan disk per rendered body.
+        #[cfg(feature="qa-endermite-ordinary")]
+        if self.endermite_session.is_none(){return frame.add_ordinary(m,eye,time,light);}
+        frame.add(m,eye,time,light)
     }
 }
 pub(super) fn emit(pool: &mut crate::anim::ParticleSystem, m: &Mob, eye: Vec3, dt: f32) {
@@ -168,6 +199,8 @@ pub(super) fn emit(pool: &mut crate::anim::ParticleSystem, m: &Mob, eye: Vec3, d
 }
 #[cfg(all(test, not(feature = "qa-wolf-entity-atlas")))]
 mod benchmark;
+#[cfg(all(test,feature="qa-fenda-ordinary-hurt-visual"))]
+mod ordinary_hurt_proof;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11150,6 +11150,7 @@ impl App {
         #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
         #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
         #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
+        #[cfg(feature="qa-fenda-ordinary-hurt-visual")]self.fenda.get_mut().clear();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
@@ -13063,6 +13064,7 @@ impl App {
                 #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
                 #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
                 #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
+        #[cfg(feature="qa-fenda-ordinary-hurt-visual")]self.fenda.get_mut().clear();
                 self.wither = loaded.wither;
                 self.beacons = loaded.beacons;
                 self.player.gliding = false;
@@ -16404,6 +16406,7 @@ impl App {
             #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
             #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
             #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
+        #[cfg(feature="qa-fenda-ordinary-hurt-visual")]self.fenda.get_mut().clear();
             #[cfg(feature="visual-enderman-astra")]
             self.umbra.get_mut().clear();
             // A vista do menu não usa entidades do mundo que ficou para trás.
@@ -16718,6 +16721,9 @@ impl App {
             #[cfg(feature="visual-endermite-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Endermite{
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),0.55)){continue;}
+                #[cfg(feature="qa-fenda-ordinary-hurt-visual")]
+                if self.fenda_visual_body(mob,time){continue;}
+                #[cfg(not(feature="qa-fenda-ordinary-hurt-visual"))]
                 if self.fenda.borrow_mut().add(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.1,0.))){continue;}
             }
             #[cfg(feature="visual-magma-astra")]
