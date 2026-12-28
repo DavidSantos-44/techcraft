@@ -1,0 +1,2171 @@
+{
+  "base": "bac744faca21d2b6dad26695746893fbd62adbf9",
+  "source_base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+  "approved": [
+    {
+      "n": 187,
+      "head": "7f5239c17848ed41d582984ceae73e9e46a3b960",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/tartaruga-visual",
+      "title": "[astra] Tartaruga visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "451506cd46f9362fba7a7aea8c46d7ff34f4d983",
+          "status": "modified"
+        },
+        "jogo/TESTE-TARTARUGA-CORAL.md": {
+          "sha": "941801a17c7c3c93cf8a2832d4922059bca50726",
+          "status": "added"
+        },
+        "jogo/docs/coral.jpg": {
+          "sha": "b3673d751287236a9a6c21edd874062130ddb1fb",
+          "status": "added"
+        },
+        "jogo/src/mobs.rs": {
+          "sha": "d4fa9d96cc8bd1994559d0469c76a0d4f0011884",
+          "status": "modified"
+        },
+        "jogo/src/render/coral/atlas.png": {
+          "sha": "2007dd49bd74b31d34114482f4d475ba1440dc70",
+          "status": "added"
+        },
+        "jogo/src/render/coral/benchmark.rs": {
+          "sha": "4d3179dbd7ca185dd20403f3da9b025867ac390d",
+          "status": "added"
+        },
+        "jogo/src/render/coral/gpu.rs": {
+          "sha": "b4bfae5989d35bd5edd3b4c911e401052631d5b3",
+          "status": "added"
+        },
+        "jogo/src/render/coral/mod.rs": {
+          "sha": "54c007607162cd47a624c1ce92a6d26ecef0f0b9",
+          "status": "added"
+        },
+        "jogo/src/render/coral/sculpt.rs": {
+          "sha": "6128fe6c541e0c38bbdf99b71e09d687e849ec36",
+          "status": "added"
+        },
+        "jogo/src/render/coral/skin.wgsl": {
+          "sha": "aff68f268ee41d212f0e1279aebfba13f9d787db",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "54629ccccd760afafc375b383e63a799842e5e32",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 188,
+      "head": "d7c6a36b903bd379c856fc2dc82b9dde429a0321",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/allay-visual",
+      "title": "[astra] Allay visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "1c510f4cf2b70e7b3c8609619d6a01e6c105d5aa",
+          "status": "modified"
+        },
+        "jogo/TESTE-ALLAY-LUME.md": {
+          "sha": "5ff862361845fcd343c21191e01c66da36c9fb79",
+          "status": "added"
+        },
+        "jogo/docs/lume.jpg": {
+          "sha": "1c3aae7cb34fad9a93840de923c1fc2987d5e052",
+          "status": "added"
+        },
+        "jogo/src/render/lume/atlas.png": {
+          "sha": "b990a7d3424d8399e952bde2092d858a0bd6a73c",
+          "status": "added"
+        },
+        "jogo/src/render/lume/benchmark.rs": {
+          "sha": "7f0ae0e3b3a51f2d67563dce5d84df4f73863530",
+          "status": "added"
+        },
+        "jogo/src/render/lume/gpu.rs": {
+          "sha": "4f8ce00af6415479de96f5c3870d8f309cd81490",
+          "status": "added"
+        },
+        "jogo/src/render/lume/mod.rs": {
+          "sha": "f57b02305f40aa40188f16be0f4d45e2f30cfbf1",
+          "status": "added"
+        },
+        "jogo/src/render/lume/sculpt.rs": {
+          "sha": "ede9ff7ebd8921064c46307b20ffb84891674e73",
+          "status": "added"
+        },
+        "jogo/src/render/lume/skin.wgsl": {
+          "sha": "0043fdb68f6070b0a6c0e8216643fb2dd83f30ac",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "218345349f4fe34691d1dd9088db2ea78573f8c5",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 189,
+      "head": "ed5094e0d0f7b913f6e4c9032c776e21682adb39",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/axolotl-visual",
+      "title": "[astra] Axolotl visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "a0c60bcc914fbbc1050b84dd31cd6e7c1868784d",
+          "status": "modified"
+        },
+        "jogo/TESTE-AXOLOTL-IRIS.md": {
+          "sha": "51f548b1863410fd14acf0317b17d976aca23fe1",
+          "status": "added"
+        },
+        "jogo/docs/iris.jpg": {
+          "sha": "5d0cb6af60bd1f86b04386e5e19a8f535a1339f3",
+          "status": "added"
+        },
+        "jogo/src/mobs.rs": {
+          "sha": "0ee2f61de023111cab4893c44f8e31b017fa11ab",
+          "status": "modified"
+        },
+        "jogo/src/render/iris/atlas.png": {
+          "sha": "f3eea3ef237676b014956b9a59a81e8879f4d588",
+          "status": "added"
+        },
+        "jogo/src/render/iris/benchmark.rs": {
+          "sha": "bd89e4c7f27db3a2497528ca5b7ee7b130eb6bf0",
+          "status": "added"
+        },
+        "jogo/src/render/iris/gpu.rs": {
+          "sha": "f521b08337836627f52ad59897c1d1bf1f78a598",
+          "status": "added"
+        },
+        "jogo/src/render/iris/mod.rs": {
+          "sha": "a924b71a40929a370e56fa5aba387c8b1aa378ad",
+          "status": "added"
+        },
+        "jogo/src/render/iris/sculpt.rs": {
+          "sha": "1a446f22958fced2edaab9d9565fe54f09771cc5",
+          "status": "added"
+        },
+        "jogo/src/render/iris/skin.wgsl": {
+          "sha": "e7eac9003e403be3f5093a8de38002ae8b66e349",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "8026f0a76da98f4b84663a2f8b589eb656bcfbe7",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 190,
+      "head": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/lula-visual",
+      "title": "[astra] Lula visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "4ba0d5a31ea7ad23ca89fae61985faeac7be5a9e",
+          "status": "modified"
+        },
+        "jogo/TESTE-LULA-MARE.md": {
+          "sha": "2b3d8413744d58ef013c81fa5e8ca99981f2a796",
+          "status": "added"
+        },
+        "jogo/docs/mare.jpg": {
+          "sha": "9b15e9fea1eb14e2727de0df0b38cccab70955ff",
+          "status": "added"
+        },
+        "jogo/src/render/mare/atlas.png": {
+          "sha": "5303556f507f018e7216842a5a1dd2895fd69650",
+          "status": "added"
+        },
+        "jogo/src/render/mare/benchmark.rs": {
+          "sha": "27b5e13180c0a9eae9047938954c717312ca3e36",
+          "status": "added"
+        },
+        "jogo/src/render/mare/gpu.rs": {
+          "sha": "bd90cb65648e4771a59db96f464c5a5e5e43bb9f",
+          "status": "added"
+        },
+        "jogo/src/render/mare/mod.rs": {
+          "sha": "f58185dcbd407e23ae7830f8269e253aa4e1ea77",
+          "status": "added"
+        },
+        "jogo/src/render/mare/sculpt.rs": {
+          "sha": "ef28868459f4bb1488a25f5b6ad28c3398c1cc70",
+          "status": "added"
+        },
+        "jogo/src/render/mare/skin.wgsl": {
+          "sha": "e46c9165fe6cdf43a7888a43fdfd3b61462022c1",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "33de3a75d535fc61eb95b8eae2726530a7762c23",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 191,
+      "head": "af05c74f0fa9c857a93220ebfbd32e891f64e150",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/sapo-visual",
+      "title": "[astra] Sapo visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "b6a44194354bf5144a3b4b7a90cdf1cd93bf8486",
+          "status": "modified"
+        },
+        "jogo/TESTE-SAPO-BREJO.md": {
+          "sha": "a7e8fbd8653fdc2e882f91c750b2387a11670219",
+          "status": "added"
+        },
+        "jogo/docs/brejo.jpg": {
+          "sha": "7c160960ec9bdcd70de88ea16940cc4fc38d169b",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/atlas.png": {
+          "sha": "13831ef70c694445aca9b847b10c2ff473f0ed3b",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/benchmark.rs": {
+          "sha": "549394a0fd4643cb2e52f87120afa6e1348ea763",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/gpu.rs": {
+          "sha": "c4463825db10887be17a97204280233766d8be6a",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/mod.rs": {
+          "sha": "833fb8a548c084d65031c1fff4af086797ff12b0",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/poses.rs": {
+          "sha": "b534f07440f529bd36dfe143736308888b93effd",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/sculpt.rs": {
+          "sha": "84d3e8eed688327efdda7b59faba15dbaac4ca13",
+          "status": "added"
+        },
+        "jogo/src/render/brejo/skin.wgsl": {
+          "sha": "e87ba08ffbfed503c44ee6dd4edb2a8211219448",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "367752826254eaa64fd77f195bb4583947b20543",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 192,
+      "head": "6e7823b4598c07113c2f260c29f0999f89c2a120",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/golfinho-visual",
+      "title": "[astra] Golfinho visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "933de956dcf7147b1d23c98e34f43c4aca85856a",
+          "status": "modified"
+        },
+        "jogo/TESTE-GOLFINHO-ESTEIRA.md": {
+          "sha": "38212c4b8ad32ae2353b431e904e3603e25b2c15",
+          "status": "added"
+        },
+        "jogo/docs/esteira.jpg": {
+          "sha": "7dd078e249d8843f5a07da23503473885ceca98b",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/atlas.png": {
+          "sha": "32d1bd739f7fb9fd1b997bd8da1d5e9ac307f0b0",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/benchmark.rs": {
+          "sha": "26ec0c31e630fa08c317579a2eee2f8ec05d33d8",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/gpu.rs": {
+          "sha": "ec86d7094bf2e7391b02b720a4d71756e95bea96",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/mod.rs": {
+          "sha": "02ea954c91b1afebafb898735c304da5f3115641",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/poses.rs": {
+          "sha": "1c4e28b50df403f16550bd82570d9fbdae208f72",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/sculpt.rs": {
+          "sha": "5545f73d7c3917bbca4adb34c45bb4b6fe265d4f",
+          "status": "added"
+        },
+        "jogo/src/render/esteira/skin.wgsl": {
+          "sha": "08cc73abacbe61049ef434a6ebdf04b315910179",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "4f109eba1f426ffc069bcc2fa7735b4a89ea1dc6",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 193,
+      "head": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/abelha-visual",
+      "title": "[astra] Abelha visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "403e120e44ec32dc928c70521150cd110805da24",
+          "status": "modified"
+        },
+        "jogo/TESTE-ABELHA-AMBAR.md": {
+          "sha": "01139ba71437876e7b07569e08de5d723e3f65d6",
+          "status": "added"
+        },
+        "jogo/docs/ambar.jpg": {
+          "sha": "f801c0b069a739ba6b6c34bcc72ad14b84a1ac73",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/atlas.png": {
+          "sha": "9e41bb852768f524e369b5d3e1c5624dd1c50c9c",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/benchmark.rs": {
+          "sha": "c286971219f4d969ee568716adbea58a23e168d3",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/gpu.rs": {
+          "sha": "0bca738f358284c1ce306839058ca9b04d2ce557",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/mod.rs": {
+          "sha": "045ca1a5493af645b128d3adcc8ddb6a80d120c5",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/poses.rs": {
+          "sha": "a3541f37db139534ff087336a1b3ab399f7cdb8b",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/sculpt.rs": {
+          "sha": "485c1ade4d3ef62425977993e06a5309eb55e644",
+          "status": "added"
+        },
+        "jogo/src/render/ambar/skin.wgsl": {
+          "sha": "462b2bd5decff858bc127b882860bedacc8ccc44",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "6f56317169cbb25883966e88709c89f56db8fed2",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 194,
+      "head": "3cec7e412950918f553110c90ec4ad3e6e62e863",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/raposa-visual",
+      "title": "[astra] Raposa visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "d4ab0e27d3cf5f77c3bc9e4ae9bb54fa59e8f419",
+          "status": "modified"
+        },
+        "jogo/TESTE-RAPOSA-RUBRA.md": {
+          "sha": "2c4051d81b8333142a4f6a9b8e403401136be065",
+          "status": "added"
+        },
+        "jogo/docs/rubra.jpg": {
+          "sha": "5c2c908bd81b8b7993d5001328655159632bbbe2",
+          "status": "added"
+        },
+        "jogo/src/mobs.rs": {
+          "sha": "9c09f4b3e3dab24b5d78130cae8ffa5be88d0ad7",
+          "status": "modified"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "6f9060623a9e641f4ad7289aebfb109c8bd4174b",
+          "status": "modified"
+        },
+        "jogo/src/render/rubra/benchmark.rs": {
+          "sha": "4ffa8ff4e0f256b9052a65f4f01ccfd4ed8c41dd",
+          "status": "added"
+        },
+        "jogo/src/render/rubra/gpu.rs": {
+          "sha": "b656ec8ae214b4f2061ebb078f70974f0e6f8eed",
+          "status": "added"
+        },
+        "jogo/src/render/rubra/mod.rs": {
+          "sha": "80dbadb2b5257a3bf6e8bfb4f227164a6efe76c7",
+          "status": "added"
+        },
+        "jogo/src/render/rubra/poses.rs": {
+          "sha": "60b4abca2c9ee677b1ad8dd6dc00cf79e84298d2",
+          "status": "added"
+        },
+        "jogo/src/render/rubra/sculpt.rs": {
+          "sha": "d6f7cff144a435e79fbbd5821c0e592f2a27fade",
+          "status": "added"
+        },
+        "jogo/src/render/rubra/skin.wgsl": {
+          "sha": "cd6163e397951210b594d77587826fcf56314c25",
+          "status": "added"
+        }
+      }
+    },
+    {
+      "n": 195,
+      "head": "57b42ce50a9800091d400744f0ac6ad7228cb289",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/urso-polar-visual",
+      "title": "[astra] Urso polar visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "273c43b311394934595c5a449ef75cbf707b8669",
+          "status": "modified"
+        },
+        "jogo/TESTE-URSO-BOREAL.md": {
+          "sha": "4d3f30f998595e928e963742044aeb41fe8596eb",
+          "status": "added"
+        },
+        "jogo/docs/boreal.jpg": {
+          "sha": "1f617c1ab77e132955024a6996476ad546f0413b",
+          "status": "added"
+        },
+        "jogo/src/render/boreal/benchmark.rs": {
+          "sha": "0f1a0e809efd4a99fdc8d7d577fd0363e27c913f",
+          "status": "added"
+        },
+        "jogo/src/render/boreal/gpu.rs": {
+          "sha": "bf01bdbc74bffe3a46cf8dbc3af8492ba9a4729b",
+          "status": "added"
+        },
+        "jogo/src/render/boreal/mod.rs": {
+          "sha": "9006c426446f3bb0538ab33aa434eecc19787cf1",
+          "status": "added"
+        },
+        "jogo/src/render/boreal/sculpt.rs": {
+          "sha": "9be7e1276f85f1142dbc654b924ae71ab164f639",
+          "status": "added"
+        },
+        "jogo/src/render/boreal/skin.wgsl": {
+          "sha": "107d36216985b4432a9126dac954b61372934545",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "21ac7194e31795bc1a1e7fd963dec3f6e2769edf",
+          "status": "modified"
+        }
+      }
+    },
+    {
+      "n": 197,
+      "head": "013df3a2df6889b46a5b65002e620da785eb5349",
+      "base": "12f2ee9defb3e89b49f7d6f904ba24a2b62c0551",
+      "branch": "astra/coelho-visual",
+      "title": "[astra] Coelho visual",
+      "files": {
+        "jogo/Cargo.toml": {
+          "sha": "5f27458066fd1dbf1d4d5d3f60cfb0c94d1b50a3",
+          "status": "modified"
+        },
+        "jogo/TESTE-COELHO.md": {
+          "sha": "0edd12c2d41eb2f435a391c731cecce84f70958b",
+          "status": "added"
+        },
+        "jogo/docs/lebre-cores.jpg": {
+          "sha": "1cd5d635c15164ff96cab76fec48ad4c897f22d7",
+          "status": "added"
+        },
+        "jogo/docs/lebre-familia.jpg": {
+          "sha": "da4dbee775734732a72991819dbedc81fabbd0b4",
+          "status": "added"
+        },
+        "jogo/docs/lebre-salto.jpg": {
+          "sha": "fca81628c248ce4ea1286be3b7575d285dafdc96",
+          "status": "added"
+        },
+        "jogo/docs/lebre-vistas.jpg": {
+          "sha": "15685a1c0463575e7472285b74620b9f81a230b9",
+          "status": "added"
+        },
+        "jogo/src/render/lebre/benchmark.rs": {
+          "sha": "37e73a25e21c6ca188353b704d8c3d1abefb3aa3",
+          "status": "added"
+        },
+        "jogo/src/render/lebre/gpu.rs": {
+          "sha": "a093fc8ede7b4a18ea9bad721cf027a154eb7568",
+          "status": "added"
+        },
+        "jogo/src/render/lebre/mod.rs": {
+          "sha": "1704ef31de73566ee752882027caeef6eb482f1c",
+          "status": "added"
+        },
+        "jogo/src/render/lebre/sculpt.rs": {
+          "sha": "f7d60f4d217628c9c2ea1d6a54c23672c3edfc89",
+          "status": "added"
+        },
+        "jogo/src/render/lebre/skin.wgsl": {
+          "sha": "ff1ee521cf8e51f5e0559abda76106e4a6d0ca92",
+          "status": "added"
+        },
+        "jogo/src/render/mod.rs": {
+          "sha": "8d662521bec0ae7e5a4f85022e0e8c3f7fc6e6c1",
+          "status": "modified"
+        }
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "n": 186,
+      "reason": "Existing SentryRecord extension dye/relocation/owner rejects prior reader; appearance adaptation needs separate authorization and test"
+    },
+    {
+      "n": 196,
+      "reason": "Separate Arara native identity/ordinary Flock overlaps active native parrot route"
+    },
+    {
+      "n": 198,
+      "reason": "Bat movement/yaw changes not visual-only; renderer-only split changes approved behavior and needs retest"
+    }
+  ],
+  "exact": {
+    "jogo/TESTE-URSO-BOREAL.md": {
+      "n": 195,
+      "sha": "4d3f30f998595e928e963742044aeb41fe8596eb",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/docs/boreal.jpg": {
+      "n": 195,
+      "sha": "1f617c1ab77e132955024a6996476ad546f0413b",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/src/render/boreal/benchmark.rs": {
+      "n": 195,
+      "sha": "0f1a0e809efd4a99fdc8d7d577fd0363e27c913f",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/src/render/boreal/gpu.rs": {
+      "n": 195,
+      "sha": "bf01bdbc74bffe3a46cf8dbc3af8492ba9a4729b",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/src/render/boreal/mod.rs": {
+      "n": 195,
+      "sha": "9006c426446f3bb0538ab33aa434eecc19787cf1",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/src/render/boreal/sculpt.rs": {
+      "n": 195,
+      "sha": "9be7e1276f85f1142dbc654b924ae71ab164f639",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/src/render/boreal/skin.wgsl": {
+      "n": 195,
+      "sha": "107d36216985b4432a9126dac954b61372934545",
+      "mode": "100644",
+      "source": "57b42ce50a9800091d400744f0ac6ad7228cb289"
+    },
+    "jogo/TESTE-RAPOSA-RUBRA.md": {
+      "n": 194,
+      "sha": "2c4051d81b8333142a4f6a9b8e403401136be065",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/docs/rubra.jpg": {
+      "n": 194,
+      "sha": "5c2c908bd81b8b7993d5001328655159632bbbe2",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/benchmark.rs": {
+      "n": 194,
+      "sha": "4ffa8ff4e0f256b9052a65f4f01ccfd4ed8c41dd",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/gpu.rs": {
+      "n": 194,
+      "sha": "b656ec8ae214b4f2061ebb078f70974f0e6f8eed",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/mod.rs": {
+      "n": 194,
+      "sha": "80dbadb2b5257a3bf6e8bfb4f227164a6efe76c7",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/poses.rs": {
+      "n": 194,
+      "sha": "60b4abca2c9ee677b1ad8dd6dc00cf79e84298d2",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/sculpt.rs": {
+      "n": 194,
+      "sha": "d6f7cff144a435e79fbbd5821c0e592f2a27fade",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/src/render/rubra/skin.wgsl": {
+      "n": 194,
+      "sha": "cd6163e397951210b594d77587826fcf56314c25",
+      "mode": "100644",
+      "source": "3cec7e412950918f553110c90ec4ad3e6e62e863"
+    },
+    "jogo/TESTE-LULA-MARE.md": {
+      "n": 190,
+      "sha": "2b3d8413744d58ef013c81fa5e8ca99981f2a796",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/docs/mare.jpg": {
+      "n": 190,
+      "sha": "9b15e9fea1eb14e2727de0df0b38cccab70955ff",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/atlas.png": {
+      "n": 190,
+      "sha": "5303556f507f018e7216842a5a1dd2895fd69650",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/benchmark.rs": {
+      "n": 190,
+      "sha": "27b5e13180c0a9eae9047938954c717312ca3e36",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/gpu.rs": {
+      "n": 190,
+      "sha": "bd90cb65648e4771a59db96f464c5a5e5e43bb9f",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/mod.rs": {
+      "n": 190,
+      "sha": "f58185dcbd407e23ae7830f8269e253aa4e1ea77",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/sculpt.rs": {
+      "n": 190,
+      "sha": "ef28868459f4bb1488a25f5b6ad28c3398c1cc70",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/src/render/mare/skin.wgsl": {
+      "n": 190,
+      "sha": "e46c9165fe6cdf43a7888a43fdfd3b61462022c1",
+      "mode": "100644",
+      "source": "50d942f36d2bf2d1e8749b3a30a1151f32da2b0d"
+    },
+    "jogo/TESTE-COELHO.md": {
+      "n": 197,
+      "sha": "0edd12c2d41eb2f435a391c731cecce84f70958b",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/docs/lebre-cores.jpg": {
+      "n": 197,
+      "sha": "1cd5d635c15164ff96cab76fec48ad4c897f22d7",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/docs/lebre-familia.jpg": {
+      "n": 197,
+      "sha": "da4dbee775734732a72991819dbedc81fabbd0b4",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/docs/lebre-salto.jpg": {
+      "n": 197,
+      "sha": "fca81628c248ce4ea1286be3b7575d285dafdc96",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/docs/lebre-vistas.jpg": {
+      "n": 197,
+      "sha": "15685a1c0463575e7472285b74620b9f81a230b9",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/src/render/lebre/benchmark.rs": {
+      "n": 197,
+      "sha": "37e73a25e21c6ca188353b704d8c3d1abefb3aa3",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/src/render/lebre/gpu.rs": {
+      "n": 197,
+      "sha": "a093fc8ede7b4a18ea9bad721cf027a154eb7568",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/src/render/lebre/mod.rs": {
+      "n": 197,
+      "sha": "1704ef31de73566ee752882027caeef6eb482f1c",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/src/render/lebre/sculpt.rs": {
+      "n": 197,
+      "sha": "f7d60f4d217628c9c2ea1d6a54c23672c3edfc89",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/src/render/lebre/skin.wgsl": {
+      "n": 197,
+      "sha": "ff1ee521cf8e51f5e0559abda76106e4a6d0ca92",
+      "mode": "100644",
+      "source": "013df3a2df6889b46a5b65002e620da785eb5349"
+    },
+    "jogo/TESTE-ALLAY-LUME.md": {
+      "n": 188,
+      "sha": "5ff862361845fcd343c21191e01c66da36c9fb79",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/docs/lume.jpg": {
+      "n": 188,
+      "sha": "1c3aae7cb34fad9a93840de923c1fc2987d5e052",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/atlas.png": {
+      "n": 188,
+      "sha": "b990a7d3424d8399e952bde2092d858a0bd6a73c",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/benchmark.rs": {
+      "n": 188,
+      "sha": "7f0ae0e3b3a51f2d67563dce5d84df4f73863530",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/gpu.rs": {
+      "n": 188,
+      "sha": "4f8ce00af6415479de96f5c3870d8f309cd81490",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/mod.rs": {
+      "n": 188,
+      "sha": "f57b02305f40aa40188f16be0f4d45e2f30cfbf1",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/sculpt.rs": {
+      "n": 188,
+      "sha": "ede9ff7ebd8921064c46307b20ffb84891674e73",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/src/render/lume/skin.wgsl": {
+      "n": 188,
+      "sha": "0043fdb68f6070b0a6c0e8216643fb2dd83f30ac",
+      "mode": "100644",
+      "source": "d7c6a36b903bd379c856fc2dc82b9dde429a0321"
+    },
+    "jogo/TESTE-SAPO-BREJO.md": {
+      "n": 191,
+      "sha": "a7e8fbd8653fdc2e882f91c750b2387a11670219",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/docs/brejo.jpg": {
+      "n": 191,
+      "sha": "7c160960ec9bdcd70de88ea16940cc4fc38d169b",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/atlas.png": {
+      "n": 191,
+      "sha": "13831ef70c694445aca9b847b10c2ff473f0ed3b",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/benchmark.rs": {
+      "n": 191,
+      "sha": "549394a0fd4643cb2e52f87120afa6e1348ea763",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/gpu.rs": {
+      "n": 191,
+      "sha": "c4463825db10887be17a97204280233766d8be6a",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/mod.rs": {
+      "n": 191,
+      "sha": "833fb8a548c084d65031c1fff4af086797ff12b0",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/poses.rs": {
+      "n": 191,
+      "sha": "b534f07440f529bd36dfe143736308888b93effd",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/sculpt.rs": {
+      "n": 191,
+      "sha": "84d3e8eed688327efdda7b59faba15dbaac4ca13",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/src/render/brejo/skin.wgsl": {
+      "n": 191,
+      "sha": "e87ba08ffbfed503c44ee6dd4edb2a8211219448",
+      "mode": "100644",
+      "source": "af05c74f0fa9c857a93220ebfbd32e891f64e150"
+    },
+    "jogo/TESTE-ABELHA-AMBAR.md": {
+      "n": 193,
+      "sha": "01139ba71437876e7b07569e08de5d723e3f65d6",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/docs/ambar.jpg": {
+      "n": 193,
+      "sha": "f801c0b069a739ba6b6c34bcc72ad14b84a1ac73",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/atlas.png": {
+      "n": 193,
+      "sha": "9e41bb852768f524e369b5d3e1c5624dd1c50c9c",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/benchmark.rs": {
+      "n": 193,
+      "sha": "c286971219f4d969ee568716adbea58a23e168d3",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/gpu.rs": {
+      "n": 193,
+      "sha": "0bca738f358284c1ce306839058ca9b04d2ce557",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/mod.rs": {
+      "n": 193,
+      "sha": "045ca1a5493af645b128d3adcc8ddb6a80d120c5",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/poses.rs": {
+      "n": 193,
+      "sha": "a3541f37db139534ff087336a1b3ab399f7cdb8b",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/sculpt.rs": {
+      "n": 193,
+      "sha": "485c1ade4d3ef62425977993e06a5309eb55e644",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/src/render/ambar/skin.wgsl": {
+      "n": 193,
+      "sha": "462b2bd5decff858bc127b882860bedacc8ccc44",
+      "mode": "100644",
+      "source": "ddef565ebbde7f0b05357ad4c7f0b41160a1180e"
+    },
+    "jogo/TESTE-AXOLOTL-IRIS.md": {
+      "n": 189,
+      "sha": "51f548b1863410fd14acf0317b17d976aca23fe1",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/docs/iris.jpg": {
+      "n": 189,
+      "sha": "5d0cb6af60bd1f86b04386e5e19a8f535a1339f3",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/atlas.png": {
+      "n": 189,
+      "sha": "f3eea3ef237676b014956b9a59a81e8879f4d588",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/benchmark.rs": {
+      "n": 189,
+      "sha": "bd89e4c7f27db3a2497528ca5b7ee7b130eb6bf0",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/gpu.rs": {
+      "n": 189,
+      "sha": "f521b08337836627f52ad59897c1d1bf1f78a598",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/mod.rs": {
+      "n": 189,
+      "sha": "a924b71a40929a370e56fa5aba387c8b1aa378ad",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/sculpt.rs": {
+      "n": 189,
+      "sha": "1a446f22958fced2edaab9d9565fe54f09771cc5",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/src/render/iris/skin.wgsl": {
+      "n": 189,
+      "sha": "e7eac9003e403be3f5093a8de38002ae8b66e349",
+      "mode": "100644",
+      "source": "ed5094e0d0f7b913f6e4c9032c776e21682adb39"
+    },
+    "jogo/TESTE-TARTARUGA-CORAL.md": {
+      "n": 187,
+      "sha": "941801a17c7c3c93cf8a2832d4922059bca50726",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/docs/coral.jpg": {
+      "n": 187,
+      "sha": "b3673d751287236a9a6c21edd874062130ddb1fb",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/atlas.png": {
+      "n": 187,
+      "sha": "2007dd49bd74b31d34114482f4d475ba1440dc70",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/benchmark.rs": {
+      "n": 187,
+      "sha": "4d3179dbd7ca185dd20403f3da9b025867ac390d",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/gpu.rs": {
+      "n": 187,
+      "sha": "b4bfae5989d35bd5edd3b4c911e401052631d5b3",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/mod.rs": {
+      "n": 187,
+      "sha": "54c007607162cd47a624c1ce92a6d26ecef0f0b9",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/sculpt.rs": {
+      "n": 187,
+      "sha": "6128fe6c541e0c38bbdf99b71e09d687e849ec36",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/src/render/coral/skin.wgsl": {
+      "n": 187,
+      "sha": "aff68f268ee41d212f0e1279aebfba13f9d787db",
+      "mode": "100644",
+      "source": "7f5239c17848ed41d582984ceae73e9e46a3b960"
+    },
+    "jogo/TESTE-GOLFINHO-ESTEIRA.md": {
+      "n": 192,
+      "sha": "38212c4b8ad32ae2353b431e904e3603e25b2c15",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/docs/esteira.jpg": {
+      "n": 192,
+      "sha": "7dd078e249d8843f5a07da23503473885ceca98b",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/atlas.png": {
+      "n": 192,
+      "sha": "32d1bd739f7fb9fd1b997bd8da1d5e9ac307f0b0",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/benchmark.rs": {
+      "n": 192,
+      "sha": "26ec0c31e630fa08c317579a2eee2f8ec05d33d8",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/gpu.rs": {
+      "n": 192,
+      "sha": "ec86d7094bf2e7391b02b720a4d71756e95bea96",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/mod.rs": {
+      "n": 192,
+      "sha": "02ea954c91b1afebafb898735c304da5f3115641",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/poses.rs": {
+      "n": 192,
+      "sha": "1c4e28b50df403f16550bd82570d9fbdae208f72",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/sculpt.rs": {
+      "n": 192,
+      "sha": "5545f73d7c3917bbca4adb34c45bb4b6fe265d4f",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    },
+    "jogo/src/render/esteira/skin.wgsl": {
+      "n": 192,
+      "sha": "08cc73abacbe61049ef434a6ebdf04b315910179",
+      "mode": "100644",
+      "source": "6e7823b4598c07113c2f260c29f0999f89c2a120"
+    }
+  },
+  "merged": {
+    "jogo/src/render/mod.rs": "f7ed7cbf98d7e7183909e89cac04aacb4040f1c3",
+    "jogo/src/mobs.rs": "01f0fcf698589eee5055cded56d2ec3c2d3207b7",
+    "jogo/Cargo.toml": "1b4b23f1f19d5fe1418e8cfebce9551c60d24a9b"
+  },
+  "insertions": {
+    "jogo/src/render/mod.rs": [
+      {
+        "base_pos": 214,
+        "parent_pos": 236,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "#[cfg(feature=\"visual-tartaruga-astra\")]mod coral;"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "#[cfg(feature=\"visual-allay-astra\")]mod lume;"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "#[cfg(feature=\"visual-axolotl-astra\")]mod iris;"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "#[cfg(feature=\"visual-lula-astra\")]mod mare;"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "#[cfg(feature=\"visual-sapo-astra\")]mod brejo;"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "#[cfg(feature=\"visual-golfinho-astra\")]mod esteira;"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "#[cfg(feature=\"visual-abelha-astra\")]mod ambar;"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "#[cfg(feature=\"visual-raposa-astra\")]mod rubra;"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "#[cfg(feature=\"visual-urso-polar-astra\")]mod boreal;"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "#[cfg(feature=\"visual-coelho-astra\")]mod lebre;"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 874,
+        "parent_pos": 912,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "    #[cfg(feature=\"visual-tartaruga-astra\")]coral:coral::Renderer,"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "    #[cfg(feature=\"visual-allay-astra\")]lume:lume::Renderer,"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "    #[cfg(feature=\"visual-axolotl-astra\")]iris:iris::Renderer,"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "    #[cfg(feature=\"visual-lula-astra\")]mare:mare::Renderer,"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "    #[cfg(feature=\"visual-sapo-astra\")]brejo:brejo::Renderer,"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "    #[cfg(feature=\"visual-golfinho-astra\")]esteira:esteira::Renderer,"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "    #[cfg(feature=\"visual-abelha-astra\")]ambar:ambar::Renderer,"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "    #[cfg(feature=\"visual-raposa-astra\")]rubra:rubra::Renderer,"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "    #[cfg(feature=\"visual-urso-polar-astra\")]boreal:boreal::Renderer,"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "    #[cfg(feature=\"visual-coelho-astra\")]lebre:lebre::Renderer,"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 1766,
+        "parent_pos": 1829,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")]let coral=coral::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")]let lume=lume::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "        #[cfg(feature=\"visual-axolotl-astra\")]let iris=iris::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "        #[cfg(feature=\"visual-lula-astra\")]let mare=mare::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "        #[cfg(feature=\"visual-sapo-astra\")]let brejo=brejo::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "        #[cfg(feature=\"visual-golfinho-astra\")]let esteira=esteira::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")]let ambar=ambar::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "        #[cfg(feature=\"visual-raposa-astra\")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "        #[cfg(feature=\"visual-urso-polar-astra\")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "        #[cfg(feature=\"visual-coelho-astra\")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 1837,
+        "parent_pos": 1916,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "            #[cfg(feature=\"visual-tartaruga-astra\")]coral,"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "            #[cfg(feature=\"visual-allay-astra\")]lume,"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "            #[cfg(feature=\"visual-axolotl-astra\")]iris,"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "            #[cfg(feature=\"visual-lula-astra\")]mare,"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "            #[cfg(feature=\"visual-sapo-astra\")]brejo,"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "            #[cfg(feature=\"visual-golfinho-astra\")]esteira,"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "            #[cfg(feature=\"visual-abelha-astra\")]ambar,"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "            #[cfg(feature=\"visual-raposa-astra\")]rubra,"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "            #[cfg(feature=\"visual-urso-polar-astra\")]boreal,"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "            #[cfg(feature=\"visual-coelho-astra\")]lebre,"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 2134,
+        "parent_pos": 2229,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")]turtle_frame:&coral::Frame,"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")]wisp_frame:&lume::Frame,"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "        #[cfg(feature=\"visual-axolotl-astra\")]ax_frame:&iris::Frame,"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "        #[cfg(feature=\"visual-lula-astra\")]squid_frame:&mare::Frame,"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "        #[cfg(feature=\"visual-sapo-astra\")]frog_frame:&brejo::Frame,"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "        #[cfg(feature=\"visual-golfinho-astra\")]dolphin_frame:&esteira::Frame,"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")]bee_frame:&ambar::Frame,"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "        #[cfg(feature=\"visual-raposa-astra\")]fox_frame:&rubra::Frame,"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "        #[cfg(feature=\"visual-urso-polar-astra\")]bear_frame:&boreal::Frame,"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "        #[cfg(feature=\"visual-coelho-astra\")]rabbit_frame:&lebre::Frame,"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 2192,
+        "parent_pos": 2303,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")]{stats.entity_vertices+=self.coral.upload(&self.queue,turtle_frame);}"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")]{stats.entity_vertices+=self.lume.upload(&self.queue,wisp_frame);}"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "        #[cfg(feature=\"visual-axolotl-astra\")]{stats.entity_vertices+=self.iris.upload(&self.queue,ax_frame);}"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "        #[cfg(feature=\"visual-lula-astra\")]{stats.entity_vertices+=self.mare.upload(&self.queue,squid_frame);}"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "        #[cfg(feature=\"visual-sapo-astra\")]{stats.entity_vertices+=self.brejo.upload(&self.queue,frog_frame);}"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "        #[cfg(feature=\"visual-golfinho-astra\")]{stats.entity_vertices+=self.esteira.upload(&self.queue,dolphin_frame);}"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")]{stats.entity_vertices+=self.ambar.upload(&self.queue,bee_frame);}"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "        #[cfg(feature=\"visual-raposa-astra\")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "        #[cfg(feature=\"visual-urso-polar-astra\")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "        #[cfg(feature=\"visual-coelho-astra\")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 2377,
+        "parent_pos": 2504,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "            #[cfg(feature=\"visual-tartaruga-astra\")]self.coral.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "            #[cfg(feature=\"visual-allay-astra\")]self.lume.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "            #[cfg(feature=\"visual-axolotl-astra\")]self.iris.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "            #[cfg(feature=\"visual-lula-astra\")]self.mare.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "            #[cfg(feature=\"visual-sapo-astra\")]self.brejo.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "            #[cfg(feature=\"visual-golfinho-astra\")]self.esteira.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "            #[cfg(feature=\"visual-abelha-astra\")]self.ambar.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "            #[cfg(feature=\"visual-raposa-astra\")]self.rubra.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "            #[cfg(feature=\"visual-urso-polar-astra\")]self.boreal.draw(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "            #[cfg(feature=\"visual-coelho-astra\")]self.lebre.draw(&mut pass,&self.bind_group);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 2404,
+        "parent_pos": 2532,
+        "parts": [
+          {
+            "n": 188,
+            "lines": [
+              "            #[cfg(feature=\"visual-allay-astra\")]",
+              "            self.lume.wings(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "            #[cfg(feature=\"visual-axolotl-astra\")]",
+              "            self.iris.fins(&mut pass,&self.bind_group);"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "            #[cfg(feature=\"visual-abelha-astra\")]self.ambar.wings(&mut pass,&self.bind_group);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 2872,
+        "parent_pos": 3021,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "    #[cfg(feature=\"visual-tartaruga-astra\")]coral:std::cell::RefCell<coral::Frame>,"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "    #[cfg(feature=\"visual-allay-astra\")]lume:std::cell::RefCell<lume::Frame>,"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "    #[cfg(feature=\"visual-axolotl-astra\")]iris:std::cell::RefCell<iris::Frame>,"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "    #[cfg(feature=\"visual-lula-astra\")]mare:std::cell::RefCell<mare::Frame>,"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "    #[cfg(feature=\"visual-sapo-astra\")]brejo:std::cell::RefCell<brejo::Frame>,"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "    #[cfg(feature=\"visual-golfinho-astra\")]esteira:std::cell::RefCell<esteira::Frame>,"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "    #[cfg(feature=\"visual-abelha-astra\")]ambar:std::cell::RefCell<ambar::Frame>,"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "    #[cfg(feature=\"visual-raposa-astra\")]rubra:std::cell::RefCell<rubra::Frame>,"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "    #[cfg(feature=\"visual-urso-polar-astra\")]boreal:std::cell::RefCell<boreal::Frame>,"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "    #[cfg(feature=\"visual-coelho-astra\")]lebre:std::cell::RefCell<lebre::Frame>,"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 3264,
+        "parent_pos": 3436,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "            #[cfg(feature=\"visual-tartaruga-astra\")]coral:Default::default(),"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "            #[cfg(feature=\"visual-allay-astra\")]lume:Default::default(),"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "            #[cfg(feature=\"visual-axolotl-astra\")]iris:Default::default(),"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "            #[cfg(feature=\"visual-lula-astra\")]mare:Default::default(),"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "            #[cfg(feature=\"visual-sapo-astra\")]brejo:Default::default(),"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "            #[cfg(feature=\"visual-golfinho-astra\")]esteira:Default::default(),"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "            #[cfg(feature=\"visual-abelha-astra\")]ambar:Default::default(),"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "            #[cfg(feature=\"visual-raposa-astra\")]rubra:Default::default(),"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "            #[cfg(feature=\"visual-urso-polar-astra\")]boreal:Default::default(),"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "            #[cfg(feature=\"visual-coelho-astra\")]lebre:Default::default(),"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 3994,
+        "parent_pos": 4173,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")] if kind==MobKind::Turtle{self.coral.get_mut().die(pos,mob.as_ref(),self.start.elapsed().as_secs_f32());}"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")] if kind==MobKind::Allay{",
+              "            self.particles.spawn_burst_tinted(pos+Vec3::new(0.,0.6,0.),crate::texture::TILE_SNOW,[0.2,0.75,1.],14,0.05,0.5,0.4);",
+              "            self.lume.get_mut().die(pos,mob.as_ref(),self.start.elapsed().as_secs_f32());}"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 13482,
+        "parent_pos": 13974,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")] self.coral.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")] self.lume.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "        #[cfg(feature=\"visual-axolotl-astra\")] self.iris.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "        #[cfg(feature=\"visual-lula-astra\")] self.mare.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "        #[cfg(feature=\"visual-sapo-astra\")] self.brejo.get_mut().emit(&mut self.particles,self.start.elapsed().as_secs_f32());"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "        #[cfg(feature=\"visual-golfinho-astra\")] self.esteira.get_mut().emit(&mut self.particles);"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")] self.ambar.get_mut().emit(&mut self.particles);"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "        #[cfg(feature=\"visual-raposa-astra\")] self.rubra.get_mut().emit(&mut self.particles);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 14069,
+        "parent_pos": 14582,
+        "parts": [
+          {
+            "n": 190,
+            "lines": [
+              "            #[cfg(feature=\"visual-lula-astra\")] self.particles.spawn_burst_tinted(pos+Vec3::new(0.,0.2,0.),crate::texture::TILE_SNOW,if glow{[0.01,0.14,0.17]}else{[0.008,0.012,0.03]},22,0.16,1.2,0.85);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 14218,
+        "parent_pos": 14747,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "                #[cfg(feature=\"visual-tartaruga-astra\")] self.particles.spawn_burst_tinted(Vec3::new(cell.x as f32+0.5,cell.y as f32,cell.z as f32+0.5),crate::texture::TILE_SAND,[1.,0.95,0.8],12,0.05,1.,0.3);"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 15574,
+        "parent_pos": 16135,
+        "parts": [
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")]",
+              "        self.ambar.get_mut().hit(*b,self.start.elapsed().as_secs_f32());"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 15629,
+        "parent_pos": 16190,
+        "parts": [
+          {
+            "n": 193,
+            "lines": [
+              "            #[cfg(feature=\"visual-abelha-astra\")]",
+              "            if self.gfx.is_some() && self.ambar.borrow_mut().add(b,self.player.eye(),self.start.elapsed().as_secs_f32(),light,scale){continue;}"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 15869,
+        "parent_pos": 16522,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "        #[cfg(feature=\"visual-tartaruga-astra\")]{",
+              "            let mut frame=self.coral.borrow_mut();",
+              "            frame.clear();",
+              "            frame.fallen(self.player.eye(),time);",
+              "        }"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "        #[cfg(feature=\"visual-allay-astra\")]{",
+              "            let mut frame=self.lume.borrow_mut();",
+              "            frame.clear();",
+              "            frame.fallen(self.player.eye(),time);",
+              "        }"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "        #[cfg(feature=\"visual-axolotl-astra\")]{",
+              "            let mut frame=self.iris.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "        #[cfg(feature=\"visual-lula-astra\")]{",
+              "            let mut frame=self.mare.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "        #[cfg(feature=\"visual-sapo-astra\")]{",
+              "            self.brejo.borrow_mut().scene(&self.world,self.player.eye(),time);",
+              "        }"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "        #[cfg(feature=\"visual-golfinho-astra\")]{",
+              "            let mut frame=self.esteira.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "        #[cfg(feature=\"visual-abelha-astra\")]{",
+              "            self.ambar.borrow_mut().begin(self.player.eye(),self.start.elapsed().as_secs_f32());",
+              "        }"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "        #[cfg(feature=\"visual-raposa-astra\")]{",
+              "            let mut frame=self.rubra.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "        #[cfg(feature=\"visual-urso-polar-astra\")]{",
+              "            let mut frame=self.boreal.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "        #[cfg(feature=\"visual-coelho-astra\")]{",
+              "            let mut frame=self.lebre.borrow_mut();",
+              "            frame.clear();",
+              "        }"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 15989,
+        "parent_pos": 16732,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "            #[cfg(feature=\"visual-tartaruga-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Turtle{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),1.3)){continue;}",
+              "                if self.coral.borrow_mut().add(mob,&self.world,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.1,0.))){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "            #[cfg(feature=\"visual-allay-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Allay{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),1.3)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if let Some(hand)=self.lume.borrow_mut().add(mob,self.player.eye(),time,light){",
+              "                    if let Some(stack)=mob.allay_given().or(mob.allay_carry()){",
+              "                        push_dropped_item_bounded(&mut out,self.items.get(stack.item),&self.world.registry,",
+              "                            crate::vanilla_data::global().map(|data|&data.models),hand,mob.yaw,light,drop_layer_limit);",
+              "                    }",
+              "                    continue;",
+              "                }",
+              "            }"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "            #[cfg(feature=\"visual-axolotl-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Axolotl{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),1.3)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.iris.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "            #[cfg(feature=\"visual-lula-astra\")]",
+              "            if self.gfx.is_some() && mob.kind.is_squid(){",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.mare.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              ""
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "            #[cfg(feature=\"visual-golfinho-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Dolphin{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.esteira.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "            #[cfg(feature=\"visual-raposa-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Fox{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.rubra.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "            #[cfg(feature=\"visual-urso-polar-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::PolarBear{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.boreal.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "            #[cfg(feature=\"visual-coelho-astra\")]",
+              "            if self.gfx.is_some() && mob.kind==MobKind::Rabbit{",
+              "                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}",
+              "                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));",
+              "                if self.lebre.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}",
+              "            }"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 18844,
+        "parent_pos": 19648,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "                            #[cfg(feature=\"visual-tartaruga-astra\")]&self.coral.borrow(),"
+            ]
+          },
+          {
+            "n": 188,
+            "lines": [
+              "                            #[cfg(feature=\"visual-allay-astra\")]&self.lume.borrow(),"
+            ]
+          },
+          {
+            "n": 189,
+            "lines": [
+              "                            #[cfg(feature=\"visual-axolotl-astra\")]&self.iris.borrow(),"
+            ]
+          },
+          {
+            "n": 190,
+            "lines": [
+              "                            #[cfg(feature=\"visual-lula-astra\")]&self.mare.borrow(),"
+            ]
+          },
+          {
+            "n": 191,
+            "lines": [
+              "                            #[cfg(feature=\"visual-sapo-astra\")]&self.brejo.borrow(),"
+            ]
+          },
+          {
+            "n": 192,
+            "lines": [
+              "                            #[cfg(feature=\"visual-golfinho-astra\")]&self.esteira.borrow(),"
+            ]
+          },
+          {
+            "n": 193,
+            "lines": [
+              "                            #[cfg(feature=\"visual-abelha-astra\")]&self.ambar.borrow(),"
+            ]
+          },
+          {
+            "n": 194,
+            "lines": [
+              "                            #[cfg(feature=\"visual-raposa-astra\")]&self.rubra.borrow(),"
+            ]
+          },
+          {
+            "n": 195,
+            "lines": [
+              "                            #[cfg(feature=\"visual-urso-polar-astra\")]&self.boreal.borrow(),"
+            ]
+          },
+          {
+            "n": 197,
+            "lines": [
+              "                            #[cfg(feature=\"visual-coelho-astra\")]&self.lebre.borrow(),"
+            ]
+          }
+        ]
+      }
+    ],
+    "jogo/src/mobs.rs": [
+      {
+        "base_pos": 1321,
+        "parent_pos": 1358,
+        "parts": [
+          {
+            "n": 189,
+            "lines": [
+              "    #[cfg(feature=\"visual-axolotl-astra\")] pub(crate) fn axolotl_remaining(&self)->f32{self.axolotl_play_dead}"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 1341,
+        "parent_pos": 1378,
+        "parts": [
+          {
+            "n": 187,
+            "lines": [
+              "    #[cfg(feature=\"visual-tartaruga-astra\")] pub(crate) fn turtle_digging(&self)->bool{self.turtle_pregnant()&&self.turtle_lay_left>0.}"
+            ]
+          }
+        ]
+      },
+      {
+        "base_pos": 1386,
+        "parent_pos": 1423,
+        "parts": [
+          {
+            "n": 194,
+            "lines": [
+              "    #[cfg(feature=\"visual-raposa-astra\")]",
+              "    pub(crate) fn fox_pounce_age(&self)->f32{crate::raposa::POUNCE_COOLDOWN_SECS-self.fox_pounce_cooldown}"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "featureRows": [
+    {
+      "n": 187,
+      "listing": "    \"visual-tartaruga-astra\",",
+      "definition": "visual-tartaruga-astra = [\"render\"]"
+    },
+    {
+      "n": 188,
+      "listing": "    \"visual-allay-astra\",",
+      "definition": "visual-allay-astra = [\"render\"]"
+    },
+    {
+      "n": 189,
+      "listing": "    \"visual-axolotl-astra\",",
+      "definition": "visual-axolotl-astra = [\"render\"]"
+    },
+    {
+      "n": 190,
+      "listing": "    \"visual-lula-astra\",",
+      "definition": "visual-lula-astra = [\"render\"]"
+    },
+    {
+      "n": 191,
+      "listing": "    \"visual-sapo-astra\",",
+      "definition": "visual-sapo-astra = [\"render\"]"
+    },
+    {
+      "n": 192,
+      "listing": "    \"visual-golfinho-astra\",",
+      "definition": "visual-golfinho-astra = [\"render\"]"
+    },
+    {
+      "n": 193,
+      "listing": "    \"visual-abelha-astra\",",
+      "definition": "visual-abelha-astra = [\"render\"]"
+    },
+    {
+      "n": 194,
+      "listing": "    \"visual-raposa-astra\",",
+      "definition": "visual-raposa-astra = [\"render\"]"
+    },
+    {
+      "n": 195,
+      "listing": "    \"visual-urso-polar-astra\",",
+      "definition": "visual-urso-polar-astra = [\"render\"]"
+    },
+    {
+      "n": 197,
+      "listing": "    \"visual-coelho-astra\",",
+      "definition": "visual-coelho-astra = [\"render\"]"
+    }
+  ],
+  "assets": {
+    "pngs": 7,
+    "jpgs": 13,
+    "provenance": "User-approved existing supplied-package custom RGBA atlases per owner-authored PR docs and generated rig captures, exact Git blob identity; no external retrieval or legal authorship claim"
+  },
+  "proof_suffix": {
+    "path": "jogo/src/render/mod.rs",
+    "text": "\n#[cfg(all(test,feature=\"visual-tartaruga-astra\",feature=\"visual-allay-astra\",feature=\"visual-axolotl-astra\",feature=\"visual-lula-astra\",feature=\"visual-sapo-astra\",feature=\"visual-golfinho-astra\",feature=\"visual-abelha-astra\",feature=\"visual-raposa-astra\",feature=\"visual-urso-polar-astra\",feature=\"visual-coelho-astra\"))]\nmod approved_visual_186_198;\n"
+  },
+  "proof_files": [
+    "jogo/src/render/approved_visual_186_198.rs",
+    "jogo/tests/approved_visual_186_198_prior_reader.rs",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.json",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.py",
+    ".github/workflows/audit-approved-visual-186-198.yml"
+  ]
+}
