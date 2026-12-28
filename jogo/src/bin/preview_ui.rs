@@ -505,10 +505,10 @@ fn main() {
     let catalog = creative_catalog(&registry);
     let slot_of = |item: jogo_voxel::item::ItemId| {
         let def = registry.get(item).expect("item do catálogo");
-        SlotView {
-            color: Some([def.color[0], def.color[1], def.color[2], 1.0]),
-            count: def.max_stack,
-            icon: classify_icon(IconHints {
+        let mut v=SlotView::default();
+        v.color=Some([def.color[0], def.color[1], def.color[2], 1.0]);
+        v.count=def.max_stack;
+        v.icon=classify_icon(IconHints {
                 name: def.name,
                 places_block: def.places.is_some(),
                 tool: def.tool.map(|t| match t.kind {
@@ -527,11 +527,10 @@ fn main() {
                 }),
                 is_food: def.food.is_some(),
                 tile: def.tile,
-            }),
-            tile: def.tile,
-            name: Some(def.name),
-            ..Default::default()
-        }
+            });
+        v.tile=def.tile;
+        v.name=Some(def.name);
+        v
     };
     let page_views = |items: &[jogo_voxel::item::ItemId]| -> Vec<SlotView> {
         items.iter().map(|item| slot_of(*item)).collect()

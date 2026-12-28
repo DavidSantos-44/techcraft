@@ -373,19 +373,18 @@ fn criativo(dir: &std::path::Path) {
         .iter()
         .map(|nome| {
             let def = registry.all().iter().find(|d| d.name == *nome).expect("item");
-            SlotView {
-                color: Some([def.color[0], def.color[1], def.color[2], 1.0]),
-                count: 64,
-                icon: jogo_voxel::hud::classify_icon(jogo_voxel::hud::IconHints {
+            let mut v=SlotView::default();
+            v.color=Some([def.color[0], def.color[1], def.color[2], 1.0]);
+            v.count=64;
+            v.icon=jogo_voxel::hud::classify_icon(jogo_voxel::hud::IconHints {
                     name: def.name,
                     places_block: def.places.is_some(),
                     tile: def.tile,
                     ..Default::default()
-                }),
-                tile: def.tile,
-                name: Some(def.name),
-                ..Default::default()
-            }
+                });
+            v.tile=def.tile;
+            v.name=Some(def.name);
+            v
         })
         .collect();
     let aspect = 1280.0 / 720.0;
