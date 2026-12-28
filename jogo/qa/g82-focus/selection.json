@@ -1,0 +1,20 @@
+{
+  "source": "5221573605ecaed7bea28852e49616f0ee2867bf",
+  "pending_g81": [
+    "cavalos-sela-e-equipamentos",
+    "ovos-de-geracao-animais",
+    "ovos-de-geracao-cavalo-esqueleto",
+    "curral-crescimento-dos-filhotes",
+    "papagaio-domar-e-seguir",
+    "jaguatirica-confianca-e-fuga",
+    "cavalo-esqueleto-tempestade-natural",
+    "cavalo-esqueleto-armadilha-e-cavaleiros",
+    "slimes-naturais",
+    "papagaio-geracao-natural",
+    "papagaio-poleiros-e-festa",
+    "jaguatiricas-filhote-e-crescimento",
+    "jaguatirica-geracao-natural"
+  ],
+  "include_cow": true,
+  "feedback_confirmed": true
+}

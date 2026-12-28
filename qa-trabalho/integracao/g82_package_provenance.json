@@ -1,0 +1,24 @@
+{
+  "parent": "5221573605ecaed7bea28852e49616f0ee2867bf",
+  "changed": {
+    "jogo/Cargo.toml": "d0ee5b728b7202720d4ed91deadd1f56767770b9",
+    "jogo/src/render/shell_ui.rs": "859eabebddc23bb9db31a0cd2ac49c0798675915",
+    "jogo/src/render/mod.rs": "a570ff796c399d68788b8d4726c3b8f071456828",
+    "qa-trabalho/integracao/g82_package_stage.py": "23942cc0b0879e94c6ed4093220bdef835907341",
+    "jogo/qa/g82-focus/Jogar-Geral.cmd": "d635813c229bad1069ea48d612cbc36b4aa0201d",
+    "jogo/qa/g82-focus/Jogar-Morcego.cmd": "378a8216f9eed44bbdcb610840e38d1f4df0948a",
+    "jogo/qa/g82-focus/Jogar-Vaca-QA.cmd": "e6aad8b09d44cf67460e2e5864e906504a89cbfb",
+    "jogo/qa/g82-focus/Jogar-Morcego.ps1": "2e0d4e82d96cea8774300023fa02b0b13a02018e",
+    "jogo/qa/g82-focus/LEIA-TESTE.txt": "9b7e7af3ef7cc3ee464c58fc0794f02c1fe097b9",
+    "qa-trabalho/integracao/g82_package_windows_ui.py": "dd13c8a7344e8228817f9f2bf0ee2a8f21f3658f",
+    "qa-trabalho/integracao/g82_cow_extracted_launcher_gui.ps1": "39961479e7895467e6f4842b1ecff2243dbb914d",
+    "qa-trabalho/integracao/g82_extracted_native_process.py": "7bcf3678e518f515ab36d2334817320813b8b430",
+    "jogo/src/main.rs": "d1d2a5c339a35d4359ebc8370871c8aec3847bac",
+    "qa-trabalho/integracao/g82_package_dependencies.py": "c95f79417aa6b9283e17fb52f747aa4f78f23794",
+    "qa-trabalho/integracao/g82_zip_verify.py": "9773e2900a1293dd047aac27c565e08bc0ef8c5f",
+    ".github/workflows/package-general82.yml": "e4bfb8c3abf426ba154099e00de10f360e50fbb2",
+    "jogo/qa/g82-focus/selection.json": "9ed39b7f07fbf3bcc18f6a43ca8371c4715ca20f",
+    "qa-trabalho/integracao/g82_package_provenance.py": "d42cc10d381f92a5c69216e028e75fd9e0a1d9d3",
+    "jogo/tests/g82_private_cow_current_reader.rs": "9591be7dfdaa71c4088644a2de5f9ed903fa2f36"
+  }
+}

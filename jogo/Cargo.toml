@@ -358,6 +358,7 @@ qa-horse-ordinary-saddle-atomic = ["qa-horse-ordinary-shift-atomic"]
 qa-horse-ordinary-saddle-proof = ["qa-horse-ordinary-saddle-atomic","qa-horse-spawn-native","qa-hay-native","qa-slime-scheduler-native"]
 qa-general81-ordinary-composite = ["qa-general81-common-egg-feed","qa-armadillo-ordinary-undead","qa-armadillo-ordinary-shell-melee","qa-goat-ordinary-horn","qa-horse-ordinary-saddle-atomic"]
 qa-general81-package-fixture = ["qa-general81-ordinary-composite"]
+qa-general82-package = [] # disposable package order/present diagnostics only
 qa-goat-ram-timing = ["qa-goat-source-horn"]
 qa-goat-cooldown-archive = ["qa-goat-ram-timing"]
 qa-goat-cooldown-profile = ["qa-goat-cooldown-archive","qa-native-world-clock"]
