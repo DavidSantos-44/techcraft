@@ -83,7 +83,7 @@ def run():
             assert len(lines)==1;line=lines[0];print(line)
             assert "native_id=0 item=65000 slot=0 chunks=1" in line and "panel_pixels=16384" in line
             assert f"rgba_sha={RGBA} store_sha={STORE} save_sha={EXPECTED} source={source}" in line
-            assert "actual_surface_copy=1 state_exact=1 workers=0 inflight=0 submissions=0 input_commit=0 save_write=0 ordinary_handlers=0 full_game=0" in line
+            assert "actual_surface_copy=1 state_exact=1 empty_companions=2 workers=0 inflight=0 submissions=0 input_commit=0 save_write=0 ordinary_handlers=0 full_game=0" in line
             kv=dict(v.split("=",1) for v in line.split()[1:]);assert int(kv["quads"])>0 and int(kv["slot_pixels"])>0
             evidence.append(line);assert files(p)==before
         assert evidence[0]==evidence[1]

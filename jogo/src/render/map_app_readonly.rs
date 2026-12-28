@@ -19,7 +19,7 @@ fn selected(app:&App)->Result<Selected,String>{
     Ok(Selected{pixels:pixels.into_boxed_slice(),id:row.id.value(),store_sha:crate::updater::sha256_hex(&before)})
 }
 fn frozen(app:&App,cap:&Capability)->Result<(),String>{
-    if app.current_world.is_some()||app.world.chunk_count()!=1||app.base_seed!=815426||app.streamer.active_count()!=0
+    if app.current_world.is_some()||!app.inactive.is_empty()||app.world.chunk_count()!=1||app.base_seed!=815426||app.streamer.active_count()!=0
         ||!app.generation.is_dormant_map_readonly()||!app.meshing.is_dormant_map_readonly()
         ||!app.mesh_queue.is_empty()||!app.mesh_ready.is_empty()||!app.mesh_queued.is_empty()||!app.recipes.is_empty()
         ||!app.keys.is_empty()||app.mouse_left||app.mouse_right||app.grabbed||!app.furnaces.is_empty()||!app.chests.is_empty()||!app.drops.is_empty(){
@@ -123,12 +123,25 @@ impl Capture{
 
 use std::time::Duration;
 use winit::{application::ApplicationHandler,event::WindowEvent,event_loop::{ActiveEventLoop,ControlFlow,EventLoop},window::{Window,WindowId}};
-struct State{app:App,cap:Capability,source_store_sha:String,source_rgba_sha:String,error:Option<String>,presented:bool,next:Instant}
+fn companions_exact(others:&[save::DimensionSave])->bool{
+    // game_to_bytes_extras (save.rs916–950) authors both inactive worlds
+    // implicitly and its native reader restores them. They are not absent.
+    if others.len()!=2{return false;}
+    let empty=crate::tech::TechState::default();
+    others.iter().zip([Dimension::Infernal,Dimension::Final]).all(|(d,dim)|
+        d.dimension==dim&&d.world.dimension==dim&&d.world.seed==dim.seed_for(815426)&&d.world.chunk_count()==0
+        &&d.furnaces.is_empty()&&d.chests.is_empty()&&d.button_timers.is_empty()&&d.enchanting.is_empty()
+        &&d.anvils.is_empty()&&d.brewing.is_empty()&&d.village_mobs.is_empty()&&d.wither.is_none()&&d.beacons.is_empty()
+        &&d.world.drop_records().is_empty()&&d.tech.machines.is_empty()&&d.tech.conduits.is_empty()
+        &&d.tech.digital==empty.digital&&d.tech.kinetic==empty.kinetic)
+}
+struct State{app:App,cap:Capability,companions:Vec<save::DimensionSave>,source_store_sha:String,source_rgba_sha:String,error:Option<String>,presented:bool,next:Instant}
 impl State{
     fn new(cap:Capability)->Result<Self,String>{
         let loaded=cap.load().map_err(|e|format!("{e:?}"))?;
         let mut game=loaded.game;
-        if game.dimension!=Dimension::Overworld||game.world.chunk_count()!=1||!game.furnaces.is_empty()||!game.chests.is_empty()||!game.others.is_empty(){return Err("MGA exact fixed native shell required".into());}
+        if game.dimension!=Dimension::Overworld||game.world.chunk_count()!=1||!game.furnaces.is_empty()||!game.chests.is_empty()||!companions_exact(&game.others){return Err("MGA exact native shell and two canonical empty inactive companions required".into());}
+        let companions=std::mem::take(&mut game.others);
         let player=game.player.take().ok_or("No native PlayerSave")?;
         let initial=Initial{world:game.world,player,registry:loaded.registry,maps:loaded.maps,ids:loaded.ids,seed:game.base_seed};
         // Constructor uses native world from the outset and dormant pools,
@@ -137,11 +150,17 @@ impl State{
         app.screen=ShellScreen::Playing;
         frozen(&app,&cap)?;
         let source=selected(&app)?;let source_rgba_sha=crate::updater::sha256_hex(&source.pixels);
-        Ok(Self{app,cap,source_store_sha:source.store_sha,source_rgba_sha,error:None,presented:false,next:Instant::now()+Duration::from_millis(400)})
+        Ok(Self{app,cap,companions,source_store_sha:source.store_sha,source_rgba_sha,error:None,presented:false,next:Instant::now()+Duration::from_millis(400)})
+    }
+    fn check(&self)->Result<(),String>{
+        if !companions_exact(&self.companions){return Err("MGA immutable inactive companions changed".into());}
+        // Full envelope re-encode in frozen() includes the same implicit
+        // canonical companions. The actual loaded companion values remain owned here, never streamed.
+        frozen(&self.app,&self.cap)
     }
     fn stop(&mut self,e:&ActiveEventLoop,err:String){self.error=Some(err);e.exit();}
     fn init_gfx(&mut self,window:std::sync::Arc<Window>)->Result<(),String>{
-        frozen(&self.app,&self.cap)?;
+        self.check()?;
         let source=selected(&self.app)?;
         if source.store_sha!=self.source_store_sha||crate::updater::sha256_hex(&source.pixels)!=self.source_rgba_sha{return Err("MGA native source changed before GPU".into());}
         let mut gfx=Gfx::new(window)?;
@@ -157,10 +176,10 @@ impl State{
         let overlay=Overlay::new(&gfx.device,&gfx.queue,gfx.config.format,source);
         gfx.map_app_overlay=Some(overlay);
         self.app.gfx=Some(gfx);
-        frozen(&self.app,&self.cap)?;Ok(())
+        self.check()?;Ok(())
     }
     fn frame(&mut self)->Result<(),String>{
-        frozen(&self.app,&self.cap)?;
+        self.check()?;
         let source=selected(&self.app)?;
         if source.id!=0||source.store_sha!=self.source_store_sha||crate::updater::sha256_hex(&source.pixels)!=self.source_rgba_sha{return Err("MGA visible held map changed".into());}
         let app=&mut self.app;
@@ -190,10 +209,10 @@ impl State{
         if let Some(error)=&overlay.failure{return Err(error.clone());}
         if !overlay.proven||overlay.rgba_sha!=self.source_rgba_sha||gfx.frames_presented!=before+1||stats.chunks_drawn!=1||stats.quads_drawn==0{return Err("MGA real surface/native geometry gate failed".into());}
         let slot_pixels=overlay.slot_pixels;
-        frozen(&self.app,&self.cap)?;
+        self.check()?;
         if !self.presented{
             self.presented=true;
-            println!("MGA_ACTUAL_APP_VISIBLE_OK native_id=0 item=65000 slot=0 chunks={} quads={} panel_pixels=16384 slot_pixels={} rgba_sha={} store_sha={} save_sha={} source={} actual_surface_copy=1 state_exact=1 workers=0 inflight=0 submissions=0 input_commit=0 save_write=0 ordinary_handlers=0 full_game=0",stats.chunks_drawn,stats.quads_drawn,slot_pixels,self.source_rgba_sha,self.source_store_sha,crate::launch_root::map_runtime::app_readonly::IMPORT_SHA,self.cap.source());
+            println!("MGA_ACTUAL_APP_VISIBLE_OK native_id=0 item=65000 slot=0 chunks={} quads={} panel_pixels=16384 slot_pixels={} rgba_sha={} store_sha={} save_sha={} source={} actual_surface_copy=1 state_exact=1 empty_companions=2 workers=0 inflight=0 submissions=0 input_commit=0 save_write=0 ordinary_handlers=0 full_game=0",stats.chunks_drawn,stats.quads_drawn,slot_pixels,self.source_rgba_sha,self.source_store_sha,crate::launch_root::map_runtime::app_readonly::IMPORT_SHA,self.cap.source());
         }
         Ok(())
     }
