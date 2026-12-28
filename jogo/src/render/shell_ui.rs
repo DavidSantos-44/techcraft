@@ -819,6 +819,10 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if crate::save::normal_egg_profile::app_fixture_playable()&&!crate::save::normal_egg_profile::app_fixture_owns(&entry.save_path){
+            self.show_error("MUNDO NÃO AUTORIZADO","Use só a sala vaca normal deste pacote descartável.".into(),ShellScreen::Worlds);return;
+        }
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some()&&!crate::end_city_scene::session_java_qa::scope::matches(&entry.save_path){
             self.show_error("MUNDO NÃO AUTORIZADO","Use apenas a sala End procedural deste pacote.".into(),ShellScreen::Worlds);return;
@@ -839,6 +843,9 @@ impl App {
                     let mut entry = entry;
                     entry.seed = Some(self.base_seed);
                     entry.mode = Some(self.survival.mode.name().to_string());
+                    #[cfg(feature="qa-normal-cow-playable-room")]
+                    if !crate::save::normal_egg_profile::app_fixture_playable(){let _=write_world_meta(&entry);}
+                    #[cfg(not(feature="qa-normal-cow-playable-room"))]
                     let _ = write_world_meta(&entry);
                     #[cfg(feature="visual-wolf-astra")]
                     self.wolf_motion.clear();
@@ -909,6 +916,10 @@ impl App {
                     }
                     self.current_world = Some(entry);
                     self.goto(ShellScreen::Playing);
+                    #[cfg(feature="qa-normal-cow-playable-room")]
+                    if crate::save::normal_egg_profile::app_fixture_playable(){
+                        if let Err(e)=self.normal_cow_bind_playable(){self.show_error("SALA VACA QA RECUSADA",e,ShellScreen::Worlds);return}
+                    }
                     #[cfg(feature="qa-end-panorama")]
                     if crate::launch_root::authenticated_java_end_scope().is_some()&&self.java_end_active()&&self.survival.mode.is_creative(){
                         if self.player.pos.x.hypot(self.player.pos.z)<768.&&!self.java_city_panorama_active(){
@@ -1125,6 +1136,9 @@ impl App {
     }
 
     pub(super) fn create_world(&mut self) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if crate::save::normal_egg_profile::app_fixture_playable(){self.show_error("SALA EXCLUSIVA","Esta prévia só abre o mundo vaca QA preparado.".into(),ShellScreen::Worlds);return}
+
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active(){self.show_error("CRIAÇÃO BLOQUEADA","A bancada Bússola R usa somente o mundo preparado.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -1214,6 +1228,11 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){
+            self.show_error("ESTOQUE QA PRESERVADO","Morte inesperada antes do clique. Nenhum item caiu e o checkpoint anterior está intacto; volte à lista e reabra a sala.".into(),ShellScreen::Worlds);
+            return
+        }
         #[cfg(feature="qa-pearl-ordinary-runtime")] self.ordinary_pearl_owner_dead();
         #[cfg(feature="qa-llama-player-lead")] self.release_all_paid_llama_leads();
         #[cfg(feature="qa-pearl-runtime")]
@@ -1270,8 +1289,32 @@ impl App {
         self.goto(ShellScreen::Death);
     }
 
+
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    pub(super) fn normal_cow_process_menu_open(&mut self)->Result<(),String>{
+        if !crate::save::normal_egg_profile::app_fixture_playable(){return Err("prova fora do escopo".into())}
+        self.goto(ShellScreen::Title);
+        self.activate(ButtonId::Play);
+        if self.screen!=ShellScreen::Worlds||self.worlds.len()!=1||!crate::save::normal_egg_profile::app_fixture_owns(&self.worlds[0].save_path){return Err("lista exclusiva não encontrada".into())}
+        self.world_selected=0;
+        self.activate(ButtonId::OpenWorld);
+        if self.screen!=ShellScreen::Loading{return Err("menu não iniciou loading".into())}
+        for _ in 0..5{self.shell_after_draw();}
+        if self.screen!=ShellScreen::Playing||!self.normal_cow_playable_active(){return Err(format!("entrada: {}",self.error_message))}
+        Ok(())
+    }
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    pub(super) fn normal_cow_process_save_title(&mut self)->Result<(),String>{
+        if !self.normal_cow_playable_active(){return Err("prova fora do escopo".into())}
+        self.goto(ShellScreen::Paused);self.activate(ButtonId::SaveAndTitle);
+        if self.screen!=ShellScreen::Title{return Err(format!("salvar/sair: {}",self.error_message))}
+        Ok(())
+    }
+
     /// Ativa um botão da casca. Devolve true se é para sair do jogo.
     fn activate(&mut self, id: ButtonId) -> bool {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if crate::save::normal_egg_profile::app_fixture_playable()&&matches!(&id,ButtonId::NewWorld|ButtonId::DeleteWorld|ButtonId::ConfirmDelete|ButtonId::CreateWorld|ButtonId::ModeToggle){return false}
         self.audio.play(Sound::UiClick, 0.8);
         match id {
             ButtonId::Play => {

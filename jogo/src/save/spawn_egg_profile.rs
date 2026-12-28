@@ -123,7 +123,7 @@ pub(super) fn pending_world_empty(w:&World)->bool{
 fn exact_pending_live(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],instance:u128)->bool{
     let Some(p)=p else{return false};let s=&p.survival;
     let expected=ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,1);
-    if s.mode!=GameMode::Survival||s.inventory.slots[0]!=Some(expected)||s.inventory.slots[1..].iter().any(Option::is_some)
+    if s.mode!=GameMode::Survival||s.is_dead()||s.inventory.slots[0]!=Some(expected)||s.inventory.slots[1..].iter().any(Option::is_some)
         ||s.offhand().is_some()||s.armor.iter().any(Option::is_some)||s.ender_storage().is_some()||s.hive_bundles.has_archive()
         ||w.dimension!=Dimension::Overworld||others.len()!=2{return false}
     let Ok((rows,anchor,used))=crate::farm_save::decode_normal(w.farm_archive())else{return false};
@@ -144,7 +144,7 @@ fn exact_pending_live(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[
 pub(super) fn exact_pending_stock(g:&SaveGame,expected:ItemStack)->bool{
     let Some(p)=&g.player else{return false};let s=&p.survival;
     let canonical=ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,1);
-    if expected!=canonical||g.dimension!=Dimension::Overworld||s.mode!=GameMode::Survival||s.inventory.slots[0]!=Some(canonical)
+    if expected!=canonical||g.dimension!=Dimension::Overworld||s.mode!=GameMode::Survival||s.is_dead()||s.inventory.slots[0]!=Some(canonical)
         ||s.inventory.slots[1..].iter().any(Option::is_some)||s.offhand().is_some()
         ||s.armor.iter().any(Option::is_some)||s.ender_storage().is_some()
         ||s.hive_bundles.has_archive()||g.ecossistema.is_some(){return false}

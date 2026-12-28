@@ -1,0 +1,179 @@
+name: Cow playable room actual executable, scoped GUI and prior read gates
+on:
+  push:
+    branches: [dot/qa-normal-cow-playable-room]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-cow-playable-room'
+jobs:
+  executable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Current runtime compiles and private pending/signed regressions
+        run: |
+          set -o pipefail
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
+          cargo test --locked --features "$FEATURES" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_pending_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+      - name: Build actual release executable, authenticated fresh room and exact scope refusals
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --features "$FEATURES" --bin jogo-voxel-david
+          root="$RUNNER_TEMP/normal-cow-delivery"
+          mkdir "$root"
+          if [ "$RUNNER_OS" = Windows ]; then
+            exe=techcraft-cow-qa.exe
+            cp target/release/jogo-voxel-david.exe "$root/$exe"
+          else
+            exe=techcraft-cow-qa
+            cp target/release/jogo-voxel-david "$root/$exe"
+          fi
+          hash=$(sha256sum "$root/$exe" | cut -d' ' -f1)
+          printf 'off\n' > "$root/atualizador.txt"
+          printf 'TECHCRAFT NORMAL COW FIXTURE MANIFEST 1\nexe=%s\nsha256=%s\nroom=qa-vaca-normal\nseed=197\ninstance=1fd9f6423ac779f299734fb11d46cab5\nupdater=off\n' "$exe" "$hash" > "$root/qa-normal-cow-manifest.txt"
+          printf '@echo off\r\ncd /d "%%~dp0"\r\nset "JOGO_SEM_PAUSA=1"\r\ntechcraft-cow-qa.exe --techcraft-qa-normal-cow-room\r\nif errorlevel 1 pause\r\n' > "$root/Jogar-Vaca-QA.cmd"
+          printf 'Sala descartavel: uma vaca, modo sobrevivencia fixo. Use Jogar-Vaca-QA.cmd; nao abra seus mundos. Slot 1 contem um ovo persistido antes do clique. Enquanto pendente, Q, H/F, mover/arrastar no inventario, alternar modo e quebrar estao bloqueados; visualizar inventario, selecionar hotbar, salvar/sair e F9 funcionam. Olhe para o chao inteiro e clique direito. A laje deve recusar. Depois do clique o ovo some, a vaca permanece ao salvar/reabrir. Sem reposicao ou criativo. Sala isolada sem geracao natural; nao e teste FPS. Texturas locais opcionais em textures.zip ao lado do exe.\n' > "$root/LEIA-TESTE.txt"
+          export JOGO_SEM_PAUSA=1
+          (cd "$root" && "./$exe" --techcraft-qa-normal-cow-prepare) | tee "$RUNNER_TEMP/cow-prepare.log"
+          grep -q NORMAL_COW_PLAYABLE_PREPARED "$RUNNER_TEMP/cow-prepare.log"
+          save="$root/mundos/qa-vaca-normal/mundo.dvxl"
+          before=$(sha256sum "$save"|cut -d' ' -f1)
+          refuse() {
+            local dir="$1";shift
+            if (cd "$dir" && "./$exe" "$@") > "$RUNNER_TEMP/cow-refuse.log" 2>&1; then
+              cat "$RUNNER_TEMP/cow-refuse.log";echo 'unexpected accepted action';exit 1
+            fi
+            grep -Eq 'NORMAL_COW_PLAYABLE_REFUSED|TECHCRAFT_LAUNCH_ROOT_REFUSED' "$RUNNER_TEMP/cow-refuse.log"
+          }
+          refuse "$root"
+          refuse "$root" --techcraft-qa-normal-cow-prepare
+          refuse "$root" --techcraft-qa-normal-cow-process-proof
+          refuse "$root" --techcraft-qa-normal-cow-room --extra
+          test "$(sha256sum "$save"|cut -d' ' -f1)" = "$before"
+          bad="$RUNNER_TEMP/normal-cow-bad-root"
+          cp -R "$root" "$bad"
+          mv "$bad/qa-normal-cow-manifest.txt" "$bad/manifest.hidden"
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          mv "$bad/manifest.hidden" "$bad/qa-normal-cow-manifest.txt"
+          sed -i 's/^sha256=.*/sha256=bad/' "$bad/qa-normal-cow-manifest.txt"
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          cp "$root/qa-normal-cow-manifest.txt" "$bad/qa-normal-cow-manifest.txt"
+          mv "$bad/mundos/qa-vaca-normal/qa-normal-cow-room.txt" "$bad/scene.hidden"
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          mv "$bad/scene.hidden" "$bad/mundos/qa-vaca-normal/qa-normal-cow-room.txt"
+          mkdir "$bad/mundos/foreign"
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          test "$(sha256sum "$bad/mundos/qa-vaca-normal/mundo.dvxl"|cut -d' ' -f1)" = "$before"
+          if (cd "$RUNNER_TEMP" && "$root/$exe" --techcraft-qa-normal-cow-room) > "$RUNNER_TEMP/cow-cwd-refuse.log" 2>&1; then exit 1; fi
+          grep -q NORMAL_COW_PLAYABLE_REFUSED "$RUNNER_TEMP/cow-cwd-refuse.log"
+          proof="$RUNNER_TEMP/normal-cow-process-proof"
+          cp -R "$root" "$proof"
+          printf 'TECHCRAFT NORMAL COW DISPOSABLE PROCESS PROOF 1\n' > "$proof/qa-normal-cow-process-proof.txt"
+          export TC_NORMAL_COW_PLAYABLE_EXPORT="$RUNNER_TEMP/cow-playable-proof-export"
+          (cd "$proof" && "./$exe" --techcraft-qa-normal-cow-process-proof) | tee "$RUNNER_TEMP/cow-process.log"
+          grep -q NORMAL_COW_PLAYABLE_PROCESS_OK "$RUNNER_TEMP/cow-process.log"
+          test "$(sha256sum "$save"|cut -d' ' -f1)" = "$before"
+          echo "NORMAL_COW_PLAYABLE_BINARY_SCOPE_OK prep=1 noargs=1 extra=1 duplicate_prep=1 no_proof_marker=1 manifest_missing_hash_scene_otherworld_cwd=5 delivery_unchanged=1"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gui="$RUNNER_TEMP/normal-cow-gui-proof"
+            cp -R "$root" "$gui"
+            echo "TC_COW_GUI_ROOT=$(cygpath -w "$gui")" >> "$GITHUB_ENV"
+          fi
+      - name: Windows actual first frame, world menu, real GUI key and right-click, save and F9
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\qa\normal_cow_gui_proof.ps1
+      - uses: actions/checkout@v4
+        with:
+          ref: eb09979653313ebf723f681e10736d68fe6b898f
+          path: prior-neo
+          persist-credentials: false
+      - name: Prior exact pending-aware NEO parser reads owned room checkpoints
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-neo rev-parse HEAD)" = eb09979653313ebf723f681e10736d68fe6b898f
+          cat qa/normal_cow_playable_prior_neo.rs >> ../prior-neo/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_COW_PLAYABLE_EXPORT="$RUNNER_TEMP/cow-playable-proof-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-neo/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-cow-playable-room},qa-normal-egg-pending-stock" --lib normal_cow_prior_playable_neo_proof -- --nocapture | tee "$RUNNER_TEMP/cow-prior-neo.log"
+          grep -q NORMAL_COW_PLAYABLE_PRIOR_NEO_OK "$RUNNER_TEMP/cow-prior-neo.log"
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact earlier G81 rejects playable pending/spent/retired full and stripped saves
+        run: |
+          set -o pipefail
+          cp tests/qa_normal_cow_playable_prior_g81.rs ../prior-g81/jogo/tests/qa_normal_cow_playable_prior_g81.rs
+          export TC_NORMAL_COW_PLAYABLE_EXPORT="$RUNNER_TEMP/cow-playable-proof-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-cow-playable-room}" --test qa_normal_cow_playable_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/cow-prior-g81.log"
+          grep -q NORMAL_COW_PLAYABLE_PRIOR_G81_OK "$RUNNER_TEMP/cow-prior-g81.log"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: techcraft-cow-qa-disposable-private
+          path: ${{ runner.temp }}/normal-cow-delivery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cow-proof-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/cow-*.log
+            ${{ runner.temp }}/cow-gui-*.png
+  ordinary-refusal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Real unscoped ordinary executable refuses private launcher argument
+        run: |
+          set -euo pipefail
+          cargo build --locked --features "${FEATURES%,qa-normal-cow-playable-room}" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          if "$exe" --techcraft-qa-normal-cow-room > "$RUNNER_TEMP/cow-ordinary-refuse.log" 2>&1; then exit 1; fi
+          grep -q NORMAL_COW_PLAYABLE_REFUSED "$RUNNER_TEMP/cow-ordinary-refuse.log"
+          echo NORMAL_COW_UNSCOPED_BINARY_REFUSED

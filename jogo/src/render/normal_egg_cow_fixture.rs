@@ -11,6 +11,7 @@ const DRAW_SEED:u64=73;
 struct Session{
     scope:Scope,epoch:u64,authority:Authority,
     bound:BTreeMap<Key,(Dimension,FarmRecord)>,retired:BTreeSet<Key>,
+    #[cfg(feature="qa-normal-cow-playable-room")] created:BTreeMap<Key,Marker>,
     #[cfg(feature="qa-normal-egg-pending-stock")] pending:bool,
     #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:bool,
 }
@@ -22,6 +23,14 @@ fn limits()->Limits{Limits{token_limit:20,history_limit:8,live_limit:8,stack_lim
 fn path(a:&App)->Option<std::path::PathBuf>{
     let p=a.current_world.as_ref()?.save_path.clone();
     (profile::app_fixture_owns(&p)&&a.screen==ShellScreen::Playing&&a.loading.is_none()&&a.spawn_egg_room.is_none()).then_some(p)
+}
+fn checkpoint_path(a:&App)->Option<std::path::PathBuf>{
+    if let Some(p)=path(a){return Some(p)}
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    if profile::app_fixture_playable()&&a.screen==ShellScreen::Paused&&a.loading.is_none()&&a.spawn_egg_room.is_none(){
+        let p=a.current_world.as_ref()?.save_path.clone();if profile::app_fixture_owns(&p){return Some(p)}
+    }
+    None
 }
 fn marker(row:&FarmRecord)->Option<Marker>{
     let Some(FarmExtra::NormalEggCow{instance,token})=row.extra else{return None};
@@ -54,13 +63,21 @@ fn checkpoint_survey(a:&App,s:&Session)->Survey{
         }
     }
     r.blockers.retain(|b|!(b.owner=="FARM"&&matches!(b.why,Why::StaleMirror|Why::MissingMirror)&&b.key.is_some_and(|k|allowed.contains(&k))));
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    for (key,stamp) in &s.created{
+        // Unsaved lifetime is bound by the actual successful click.
+        // It may die before first checkpoint; never infer from raw id.
+        if let Some(b)=r.bodies.get_mut(key){
+            if !b.alive&&b.marker==Some(*stamp)&&b.kind==Kind::Mob(MobKind::Cow)&&!s.bound.contains_key(key){b.farm_row=true;}
+        }
+    }
     r
 }
 
 #[cfg(feature="qa-normal-egg-pending-stock")]
 fn pending_live_exact(a:&App)->bool{
     let expected=ItemStack::new(&a.items,spawn_egg::COW,1);
-    if a.survival.mode!=GameMode::Survival||a.survival.inventory.slots[0]!=Some(expected)
+    if a.survival.mode!=GameMode::Survival||a.survival.is_dead()||a.survival.inventory.slots[0]!=Some(expected)
         ||a.survival.inventory.slots[1..].iter().any(Option::is_some)||a.survival.offhand().is_some()
         ||a.survival.armor.iter().any(Option::is_some)||a.survival.ender_storage().is_some()||a.survival.hive_bundles.has_archive()
         ||a.world.dimension!=Dimension::Overworld||a.eco.is_some()||a.eco_texto.is_some(){return false}
@@ -88,7 +105,7 @@ fn snapshot(a:&App,s:&Session,for_checkpoint:bool)->Result<Snapshot,origin::Reje
     s.authority.checkpoint(&c,&a.items,Coverage::AllOwners,[])
 }
 fn bind_after_actual_checkpoint(a:&App)->Result<(),String>{
-    let p=path(a).ok_or("not fixture App")?;
+    let p=checkpoint_path(a).ok_or("not fixture App")?;
     let saved=profile::app_fixture_read(&p).map_err(|e|e.to_string())?;
     let scope=Scope::Ordinary(saved.instance);
     let epoch=session().map_or(1,|s|s.epoch.saturating_add(1));
@@ -104,12 +121,14 @@ fn bind_after_actual_checkpoint(a:&App)->Result<(),String>{
     let stacks=Vec::<ItemStack>::new();
     let authority=Authority::restore_compact(scope,limits(),&c,saved.clone(),&a.items,Coverage::AllOwners,stacks).map_err(|e|format!("cold authority {e:?}"))?;
     let s=Session{scope,epoch,authority,bound:archived(a),retired:BTreeSet::new(),
+        #[cfg(feature="qa-normal-cow-playable-room")] created:BTreeMap::new(),
         #[cfg(feature="qa-normal-egg-pending-stock")] pending,
         #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:profile::app_fixture_pending_mode(),
     };
     if snapshot(a,&s,false).map_err(|e|format!("cold projection {e:?}"))?!=saved{return Err("cold snapshot mismatch".into())}
     replace(s);Ok(())
 }
+#[cfg(test)]
 fn initialize(a:&mut App,instance:Instance)->Result<(),String>{
     let p=path(a).ok_or("not fixture App")?;
     if profile::app_fixture_instance()!=Some(instance.raw())||session().is_some()||a.world.dimension!=Dimension::Overworld
@@ -118,6 +137,7 @@ fn initialize(a:&mut App,instance:Instance)->Result<(),String>{
     let c=r.census(scope,1).map_err(|e|format!("initial census {e:?}: {:?}",r.blockers))?;
     let authority=Authority::fresh_compact(scope,limits(),&c,&a.items).map_err(|e|format!("{e:?}"))?;
     let s=Session{scope,epoch:1,authority,bound:BTreeMap::new(),retired:BTreeSet::new(),
+        #[cfg(feature="qa-normal-cow-playable-room")] created:BTreeMap::new(),
         #[cfg(feature="qa-normal-egg-pending-stock")] pending:profile::app_fixture_pending_mode(),
         #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:profile::app_fixture_pending_mode(),
     };
@@ -136,7 +156,7 @@ fn initialize(a:&mut App,instance:Instance)->Result<(),String>{
 }
 impl App{
     pub(crate) fn normal_cow_fixture_can_save(&self)->bool{
-        let Some(path)=path(self)else{return false};let Some(s)=session()else{return false};
+        let Some(path)=checkpoint_path(self)else{return false};let Some(s)=session()else{return false};
         if self.survival.mode!=GameMode::Survival{return false}
         #[cfg(feature="qa-normal-egg-pending-stock")]
         if s.pending{if !s.pending_mode||!pending_live_exact(self){return false}}
@@ -166,7 +186,11 @@ impl App{
         // debit, one token. The ordinary QA use_counter is untouched.
         #[cfg(feature="qa-normal-egg-pending-stock")]
         if s.pending_mode{s.pending=false;}
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        {s.created.insert(Key::Mob(candidate.body.id),stamp);}
         self.mobs.push(candidate.body);self.survival.inventory=candidate.next_inventory;replace(s);
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_playable_active(){crate::diag::info("NORMAL_COW_PLAYABLE_COW_CLICK_OK");}
     }
 }
 fn retire_dead_fixture(a:&App)->Result<(),String>{
@@ -178,6 +202,33 @@ fn retire_dead_fixture(a:&App)->Result<(),String>{
     s.authority.retire(&c,stamp.token).map_err(|e|format!("retire {e:?}"))?;
     s.retired.insert(b.key);s.epoch+=1;replace(s);Ok(())
 }
+
+#[cfg(feature="qa-normal-cow-playable-room")]
+impl App{
+    pub(crate) fn normal_cow_playable_active(&self)->bool{
+        profile::app_fixture_playable()&&self.current_world.as_ref().is_some_and(|e|profile::app_fixture_owns(&e.save_path))
+    }
+    pub(crate) fn normal_cow_pending_locked(&self)->bool{self.normal_cow_playable_active()&&session().is_none_or(|s|s.pending)}
+    pub(crate) fn normal_cow_bind_playable(&mut self)->Result<(),String>{
+        if !self.normal_cow_playable_active()||self.base_seed!=crate::render::normal_cow_playable::SEED||self.world.dimension!=Dimension::Overworld
+            ||self.survival.mode!=GameMode::Survival||self.survival.is_dead()||self.eco.is_some()||self.eco_texto.is_some(){return Err("Escopo de vaca QA inválido".into())}
+        #[cfg(feature="qa-native-world-clock")]
+        if self.native_clock.is_some(){return Err("Relógio comum não autorizado na sala vaca QA".into())}
+        // This inert disposable room owns one body only, not normal spawning.
+        #[cfg(feature="qa-slime-scheduler-native")] {self.slime_scheduler=None;}
+        bind_after_actual_checkpoint(self)?;
+        if self.normal_cow_pending_locked(){crate::diag::info("NORMAL_COW_PLAYABLE_OPEN_PENDING");}
+        else{crate::diag::info("NORMAL_COW_PLAYABLE_OPEN_SPENT");}
+        Ok(())
+    }
+    pub(crate) fn normal_cow_retire_before_native_update(&self)->Result<(),String>{
+        if self.normal_cow_playable_active()&&self.mobs.iter().any(|m|m.normal_cow_marker().is_some()&&m.health<=0.){
+            retire_dead_fixture(self)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;

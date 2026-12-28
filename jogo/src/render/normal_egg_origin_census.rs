@@ -203,7 +203,11 @@ impl App{
         #[cfg(feature="qa-ocelot-natural-app")] {scoped|=self.ocelot_natural_session.is_some();}
         #[cfg(feature="qa-goat-native-ram-app")] {scoped|=self.goat_native_session.is_some();}
         #[cfg(feature="qa-armadillo-scute-app")] {scoped|=self.armadillo_scute_room.is_some();}
-        if scoped||self.current_world.is_none()||self.screen!=ShellScreen::Playing||self.loading.is_some(){
+        let screen_ok=self.screen==ShellScreen::Playing;
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        let screen_ok=screen_ok||(self.screen==ShellScreen::Paused&&crate::save::normal_egg_profile::app_fixture_playable()
+            &&self.current_world.as_ref().is_some_and(|e|crate::save::normal_egg_profile::app_fixture_owns(&e.save_path)));
+        if scoped||self.current_world.is_none()||!screen_ok||self.loading.is_some(){
             r.issue("App-scope",d,None,Why::Scope);
         }
         if let Some(e)=&self.current_world{
@@ -394,5 +398,5 @@ mod tests{
 #[cfg(test)]
 #[path="normal_egg_owner_lifecycle.rs"] mod normal_egg_owner_lifecycle;
 
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 #[path="normal_egg_cow_fixture.rs"] pub(super) mod normal_egg_cow_fixture;

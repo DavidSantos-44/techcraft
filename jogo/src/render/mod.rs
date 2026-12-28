@@ -4062,6 +4062,8 @@ impl App {
     /// The extra End horizon is confined to the isolated procedural
     /// session. The user's stored setting and other dimensions stay intact.
     fn effective_stream_radius(&self)->i32 {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if crate::save::normal_egg_profile::app_fixture_playable(){return normal_cow_playable::ROOM_RADIUS}
         #[cfg(feature="qa-end-long-view")]
         if self.java_end_active(){return crate::perf::end_view_radius(self.config.radius);}
         self.config.radius
@@ -4197,6 +4199,8 @@ impl App {
     }
 
     fn swap_secondary(&mut self) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){return}
         #[cfg(feature="qa-stonecutter-runtime")]
         if crate::stonecutter_station_qa::runtime_active()&&self.held_stack().is_some_and(|s|s.item==crate::stonecutter_station_qa::ITEM){return;}
         if self.survival.swap_offhand(&self.items) {
@@ -5759,6 +5763,8 @@ impl App {
     }
 
     fn break_tick(&mut self, dt: f32) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){self.breaking.reset();return}
         #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
         if self.world.qa_composter.is_some(){
             #[cfg(feature="qa-composter-lifecycle")]
@@ -6603,6 +6609,8 @@ impl App {
     }
 
     fn pick_look_block(&mut self) -> bool {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){return false}
         if self.screen!=ShellScreen::Playing || self.ui_open || self.survival.is_dead() {
             return false;
         }
@@ -6692,6 +6700,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked()&&(!initial_click||!self.held_stack().is_some_and(|s|s.item==crate::spawn_egg::COW)){return}
         #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
         if self.world.qa_shelves_multi.is_some(){self.shelf_multi_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -9954,6 +9964,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){return}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -10045,6 +10057,8 @@ impl App {
     }
 
     fn drop_selected(&mut self, all: bool) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){return}
         let slot = self.survival.inventory.selected;
         let Some(stack) = self.survival.inventory.slots[slot] else { return };
         let count = if all { stack.count } else { 1 };
@@ -10856,6 +10870,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_pending_locked(){return}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -11055,6 +11071,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if self.normal_cow_playable_active(){return}
         #[cfg(feature="qa-stonecutter-native")]
         if self.stonecutter_qa.as_ref().is_some_and(|s|s.owner.is_some()){self.close_ui();}
         #[cfg(feature="qa-grindstone-runtime")]
@@ -12683,6 +12701,10 @@ impl App {
         drop(other_extras);
         match result {
             Ok(()) => {
+                #[cfg(feature="qa-normal-cow-playable-room")]
+                if self.normal_cow_playable_active(){
+                    if let Err(e)=self.normal_cow_bind_playable(){self.show_error("REABRA A SALA VACA QA",format!("Checkpoint gravado; sessão não revalidou: {e}"),ShellScreen::Worlds);return false}
+                }
                 #[cfg(feature="qa-regional-clock-prototype")]
                 if let Some(previous)=regional_previous{
                     let result=self.regional_clock_session.as_mut().expect("sessão QA validada").after_native(previous);
@@ -12730,6 +12752,11 @@ impl App {
                 ShellScreen::Paused,
             );
             self.settings_from_pause = true;
+        } else {
+            #[cfg(feature="qa-normal-cow-playable-room")]
+            if self.normal_cow_playable_active(){
+                if let Err(e)=self.normal_cow_bind_playable(){self.show_error("REABRA A SALA VACA QA",e,ShellScreen::Worlds);}
+            }
         }
     }
 
@@ -14560,6 +14587,7 @@ impl App {
         #[cfg(feature="qa-ocelot-natural-app")] let stage_ocelot_isolated=stage_ocelot_isolated||self.ocelot_natural_active();
         let egg_stage_isolated=false;
         #[cfg(feature="qa-spawn-egg-app")] let egg_stage_isolated=self.spawn_egg_active();
+        #[cfg(feature="qa-normal-cow-playable-room")] let egg_stage_isolated=egg_stage_isolated||self.normal_cow_playable_active();
         let equine_stage_isolated=false;
         #[cfg(feature="qa-equine-cargo-app")] let equine_stage_isolated=self.horses.equine_stage_active();
         #[cfg(feature="qa-general66-stage")] let stage_slime_isolated=self.feedback_slime_room&&self.world.dimension==Dimension::Overworld;
@@ -14812,10 +14840,21 @@ impl App {
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
         #[cfg(feature="qa-masmorra")]
-        self.tick_masmorra(dt,targetable);
+        {
+            #[cfg(feature="qa-normal-cow-playable-room")]
+            if !self.normal_cow_playable_active(){self.tick_masmorra(dt,targetable);}
+            #[cfg(not(feature="qa-normal-cow-playable-room"))]
+            self.tick_masmorra(dt,targetable);
+        }
         #[cfg(feature="qa-tridente")]
         self.tick_tridente(dt);
-        #[cfg(feature="qa-aldeia")] self.tick_aldeia(dt);
+        #[cfg(feature="qa-aldeia")]
+        {
+            #[cfg(feature="qa-normal-cow-playable-room")]
+            if !self.normal_cow_playable_active(){self.tick_aldeia(dt);}
+            #[cfg(not(feature="qa-normal-cow-playable-room"))]
+            self.tick_aldeia(dt);
+        }
         self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
@@ -14875,6 +14914,8 @@ impl App {
         let golem_live_tick=self.begin_golem_live_tick();
         #[cfg(feature="qa-goat-ordinary-horn")]
         let ordinary_goat_scope=self.ordinary_armadillo_leash_allowed();
+        #[cfg(feature="qa-normal-cow-playable-room")]
+        if let Err(e)=self.normal_cow_retire_before_native_update(){self.show_error("REABRA A SALA VACA QA",e,ShellScreen::Worlds);return}
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         // Toca-discos tocando mais perto (allay dança/duplica);
         // sem a bancada de jukebox não há registro tocando.
@@ -15413,14 +15454,16 @@ impl App {
         }
 
         self.expire_shulker_drops(dt);
-        update_drops(
+        let pickup_allowed=true;
+        #[cfg(feature="qa-normal-cow-playable-room")] let pickup_allowed=!self.normal_cow_pending_locked();
+        if pickup_allowed{update_drops(
             &mut self.drops,
             &self.world,
             self.player.pos,
             &mut self.survival.inventory,
             &self.items,
             dt,
-        );
+        );}
         self.observe_qa_inventory_advancements(dt,false);
         self.tick_villager_farm(dt,sun>0.02);
         // Orbes de XP coletados somam pontos (e nível).
@@ -29499,6 +29542,7 @@ fn goat_source_horn_app_actual_drop_cold(){
 #[cfg(feature="qa-skeleton-trap-visual")] mod skeleton_trap_visual;
 
 #[cfg(feature="qa-spawn-egg-app")] mod spawn_egg_app;
+#[cfg(feature="qa-normal-cow-playable-room")] pub mod normal_cow_playable;
 #[cfg(feature="qa-skeleton-egg-app")] mod equine_egg_app;
 #[cfg(feature="qa-skeleton-egg-app")] pub use equine_egg_app::{prepare_equine_egg_stage,equine_egg_open_proof};
 #[cfg(feature="qa-general80-equine-combined")] pub use equine_egg_app::general80_combined_open_proof;

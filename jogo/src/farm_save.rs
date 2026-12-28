@@ -891,9 +891,9 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
             // Never turn an ordinary-egg claim into a legacy live cow.
             #[cfg(feature="qa-normal-egg-owner-schema")]
             Some(FarmExtra::NormalEggCow{instance,..})=>{
-                #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+                #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
                 if crate::save::normal_egg_profile::app_fixture_instance()==Some(instance){}else{continue}
-                #[cfg(not(all(test,feature="qa-normal-egg-cow-fixture")))]
+                #[cfg(not(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture")))]
                 {let _=instance;continue}
             },
             #[cfg(feature="qa-spawn-egg-goat-native")]
@@ -930,7 +930,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         };
         #[cfg(feature="qa-spawn-egg-farm")]
         match r.extra{
-            #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+            #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
             Some(FarmExtra::NormalEggCow{instance,token})=>{
                 let Some(instance)=crate::normal_egg_origin_core::Instance::from_observed(instance)else{continue};
                 if !mob.mark_normal_cow(crate::normal_egg_origin_core::Marker{instance,token},false){continue}

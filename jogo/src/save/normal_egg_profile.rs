@@ -13,7 +13,7 @@ impl Drop for Flag{fn drop(&mut self){self.0.with(|v|v.set(false));}}
 fn begin(key:&'static std::thread::LocalKey<Cell<bool>>)->Result<Flag,SaveError>{
     if key.with(|v|v.replace(true)){return Err(SaveError::CorruptChunk)}Ok(Flag(key))
 }
-#[cfg(test)]
+#[cfg(any(test,feature="qa-normal-cow-playable-room"))]
 fn fixture()->Result<Flag,SaveError>{begin(&FIXTURE)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 struct Claim{token:u64,dimension:u8,id:u64}
@@ -167,47 +167,51 @@ fn read_owned(data:&[u8])->Result<(SaveGame,Ledger),SaveError>{
 }
 pub(crate) fn decode(data:&[u8])->Result<SaveGame,SaveError>{
     let (g,l)=read_owned(data)?;
-    #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+    #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
     if app_fixture_active()&&app_fixture_instance()!=Some(l.instance){return Err(SaveError::CorruptChunk)}
-    #[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+    #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-pending-stock"))]
     if app_fixture_active()&&app_fixture_pending_mode()&&l.highwater==0&&l.pending.is_none(){return Err(SaveError::CorruptChunk)}
     Ok(g)
 }
-#[cfg(test)]
+#[cfg(any(test,feature="qa-normal-cow-playable-room"))]
 fn wrap(base:&[u8],ledger:&Ledger)->Result<Vec<u8>,SaveError>{
     let out=raw_wrap(base,ledger)?;read_owned(&out)?;Ok(out)
 }
-#[cfg(test)]
+#[cfg(any(test,feature="qa-normal-cow-playable-room"))]
 fn persist(path:&Path,base:&[u8],ledger:&Ledger)->Result<(),SaveError>{
     let bytes=wrap(base,ledger)?;
     checked_save_write_in_scope(path,&bytes,&[VERSION])
 }
 
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 use crate::normal_egg_origin_core as origin;
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 struct AppFixture{path:std::path::PathBuf,instance:u128,ledger:Option<Ledger>,
     #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:bool,
+    #[cfg(feature="qa-normal-cow-playable-room")] playable:bool,
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 thread_local!{static APP_FIXTURE:std::cell::RefCell<Option<AppFixture>>=const{std::cell::RefCell::new(None)};}
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) struct AppFixtureGuard{_flag:Flag}
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 impl Drop for AppFixtureGuard{fn drop(&mut self){APP_FIXTURE.with(|v|*v.borrow_mut()=None);}}
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
-pub(crate) fn begin_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
+fn begin_app_fixture_internal(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{
     let _flag=fixture()?;
     if instance==0||!path.is_absolute()||!path.is_file(){return Err(SaveError::CorruptChunk)}
     let path=path.canonicalize()?;
-    APP_FIXTURE.with(|v|*v.borrow_mut()=Some(AppFixture{path,instance,ledger:None,#[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:false}));
+    APP_FIXTURE.with(|v|*v.borrow_mut()=Some(AppFixture{path,instance,ledger:None,#[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:false,
+        #[cfg(feature="qa-normal-cow-playable-room")] playable:false}));
     Ok(AppFixtureGuard{_flag})
 }
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+pub(crate) fn begin_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{begin_app_fixture_internal(path,instance)}
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_active()->bool{fixture_access()&&APP_FIXTURE.with(|v|v.borrow().is_some())}
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_instance()->Option<u128>{APP_FIXTURE.with(|v|v.borrow().as_ref().map(|s|s.instance))}
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_owns(path:&Path)->bool{
     app_fixture_active()&&path.canonicalize().ok().is_some_and(|path|APP_FIXTURE.with(|v|v.borrow().as_ref().is_some_and(|s|s.path==path)))
 }
@@ -215,22 +219,21 @@ pub(crate) fn header(path:&Path)->bool{
     let Ok(mut f)=std::fs::File::open(path)else{return false};let mut raw=[0u8;8];
     std::io::Read::read_exact(&mut f,&mut raw).is_ok()&&save_version_of(&raw)==Some(VERSION)
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
-#[cfg(feature="qa-normal-egg-pending-stock")]
+#[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
 pub(crate) fn begin_pending_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{
     let scope=begin_app_fixture(path,instance)?;
     APP_FIXTURE.with(|v|v.borrow_mut().as_mut().unwrap().pending_mode=true);Ok(scope)
 }
-#[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-pending-stock"))]
 pub(crate) fn app_fixture_pending_mode()->bool{APP_FIXTURE.with(|v|v.borrow().as_ref().is_some_and(|s|s.pending_mode))}
-#[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-pending-stock"))]
 pub(super) fn app_fixture_pending_writer(path:&Path)->Result<Option<PendingGuard>,SaveError>{
     if !app_fixture_active(){return Ok(None)}
     if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
     let instance=APP_FIXTURE.with(|v|v.borrow().as_ref().and_then(|s|s.ledger.as_ref()).and_then(|l|l.pending.map(|_|l.instance)));
     instance.map(|i|begin_pending(&PENDING_WRITE,i)).transpose()
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_read(path:&Path)->Result<origin::Snapshot,SaveError>{
     if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
     let (_,l)=read_owned(&std::fs::read(path)?)?;
@@ -250,7 +253,7 @@ pub(crate) fn app_fixture_read(path:&Path)->Result<origin::Snapshot,SaveError>{
     let items=Vec::new();
     Ok(origin::Snapshot{instance,highwater:l.highwater,issued,live:claims,items})
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_set_snapshot(path:&Path,s:&origin::Snapshot)->Result<(),SaveError>{
     if !app_fixture_owns(path)||app_fixture_instance()!=Some(s.instance.raw())||s.issued.len()!=s.live.len(){return Err(SaveError::CorruptChunk)}
     #[cfg(not(feature="qa-normal-egg-pending-stock"))]
@@ -271,16 +274,44 @@ pub(crate) fn app_fixture_set_snapshot(path:&Path,s:&origin::Snapshot)->Result<(
     let ledger=Ledger{instance:s.instance.raw(),highwater:s.highwater,claims,#[cfg(feature="qa-normal-egg-pending-stock")] pending};ledger.validate()?;
     APP_FIXTURE.with(|v|v.borrow_mut().as_mut().unwrap().ledger=Some(ledger));Ok(())
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_persist(path:&Path,base:&[u8])->Result<(),SaveError>{
     if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
     let ledger=APP_FIXTURE.with(|v|v.borrow().as_ref().and_then(|s|s.ledger.clone())).ok_or(SaveError::CorruptChunk)?;
     persist(path,base,&ledger)
 }
-#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_stripped(path:&Path)->Result<Vec<u8>,SaveError>{
     if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
     Ok(split(&std::fs::read(path)?)?.0)
+}
+
+
+#[cfg(feature="qa-normal-cow-playable-room")]
+pub(crate) fn app_fixture_playable()->bool{app_fixture_active()&&APP_FIXTURE.with(|v|v.borrow().as_ref().is_some_and(|s|s.playable))}
+#[cfg(feature="qa-normal-cow-playable-room")]
+pub(crate) fn begin_playable_app_fixture(cap:&crate::render::normal_cow_playable::RoomCapability)->Result<AppFixtureGuard,SaveError>{
+    if cap.preparing(){return Err(SaveError::CorruptChunk)}
+    let guard=begin_app_fixture_internal(cap.path(),cap.instance())?;
+    APP_FIXTURE.with(|v|{let mut v=v.borrow_mut();let s=v.as_mut().unwrap();s.pending_mode=true;s.playable=true;});
+    let (g,l)=read_owned(&std::fs::read(cap.path())?)?;
+    if g.base_seed!=cap.seed()||g.dimension!=Dimension::Overworld||l.instance!=cap.instance()
+        ||g.player.as_ref().is_none_or(|p|p.survival.mode!=GameMode::Survival||p.survival.is_dead())
+        ||g.ecossistema.is_some()||(l.highwater==0&&l.pending.is_none()){return Err(SaveError::CorruptChunk)}
+    // Actual room must not import a regional/native world clock.
+    #[cfg(feature="qa-native-world-clock")]
+    if std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world)).any(|w|w.native_clock.is_some()){return Err(SaveError::CorruptChunk)}
+    Ok(guard)
+}
+#[cfg(feature="qa-normal-cow-playable-room")]
+pub(crate) fn prepare_playable_pending(cap:&crate::render::normal_cow_playable::RoomCapability,world:&mut World,player:&PlayerSave,others:&[(&World,&SaveExtras<'_>)],extras:&SaveExtras<'_>)->Result<Vec<u8>,SaveError>{
+    if !cap.preparing()||cap.path().exists()||world.seed!=cap.seed()||world.dimension!=Dimension::Overworld||!world.farm_records().is_empty(){return Err(SaveError::CorruptChunk)}
+    let _scope=fixture()?;
+    world.set_normal_egg_farm_schema(&[],Some(cap.instance())).map_err(|_|SaveError::CorruptChunk)?;
+    let ledger=Ledger{instance:cap.instance(),highwater:0,claims:Vec::new(),pending:Some(PendingStock::ONE)};
+    let _writer=begin_pending(&PENDING_WRITE,cap.instance())?;
+    let base=game_to_bytes_with_discoveries(cap.seed(),world,player,extras,others,&Weather::new(cap.seed()),None,&Default::default())?;
+    wrap(&base,&ledger)
 }
 
 #[cfg(test)]

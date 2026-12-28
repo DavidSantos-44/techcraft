@@ -32,6 +32,18 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    let cow_reserved=args.iter().any(|a|a.to_string_lossy().starts_with("--techcraft-qa-normal-cow-"));
+    #[cfg(not(feature="qa-normal-cow-playable-room"))]
+    if cow_reserved{eprintln!("NORMAL_COW_PLAYABLE_REFUSED binary without private room feature");std::process::exit(1);}
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    let cow_mode=if args.len()==1&&cow_reserved{
+        match args[0].to_str(){
+            Some("--techcraft-qa-normal-cow-room")=>1,
+            Some("--techcraft-qa-normal-cow-prepare")=>2,
+            Some("--techcraft-qa-normal-cow-process-proof")=>3,
+            _=>{eprintln!("NORMAL_COW_PLAYABLE_REFUSED exact argument required");std::process::exit(1);}
+        }
+    }else{eprintln!("NORMAL_COW_PLAYABLE_REFUSED explicit private launcher argument required");std::process::exit(1);};
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
@@ -67,6 +79,14 @@ fn main() {
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
     }
+    #[cfg(feature="qa-normal-cow-playable-room")]
+    let _cow_room_guard=match cow_mode{
+        2=>{if let Err(e)=jogo_voxel::render::normal_cow_playable::prepare_room(){eprintln!("NORMAL_COW_PLAYABLE_REFUSED {e}");std::process::exit(1)}return;}
+        3=>{if let Err(e)=jogo_voxel::render::normal_cow_playable::process_proof(){eprintln!("NORMAL_COW_PLAYABLE_REFUSED {e}");std::process::exit(1)}return;}
+        _=>match jogo_voxel::render::normal_cow_playable::initialize_room(){
+            Ok(g)=>g,Err(e)=>{eprintln!("NORMAL_COW_PLAYABLE_REFUSED {e}");std::process::exit(1)}
+        }
+    };
     #[cfg(all(feature="qa-end-normal-world",feature="render"))]
     if args.len()==1&&["--techcraft-end-normal-process-proof","--techcraft-end-normal-refusal-proof","--techcraft-end-normal-fallback-proof"].iter().any(|&arg|args[0]==arg){
         let refuse=args[0]=="--techcraft-end-normal-refusal-proof";let fallback=args[0]=="--techcraft-end-normal-fallback-proof";
