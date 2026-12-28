@@ -259,20 +259,21 @@ impl App{
 mod tests{
     use super::*;
     use crate::{normal_egg_origin_core::{Instance,Limits},chunk::{Chunk,ChunkPos},math::Vec3,save::PlayerSave,ecossistema::{EcoWorld,ClienteEco,ECO_MOB_ID_BASE}};
-    fn scope()->Scope{Scope::Ordinary(Instance::from_observed(91).unwrap())}
-    fn limits()->Limits{Limits{token_limit:20,history_limit:20,live_limit:8,stack_limit:8,
+    pub(super) fn scope()->Scope{Scope::Ordinary(Instance::from_observed(91).unwrap())}
+    pub(super) fn limits()->Limits{Limits{token_limit:20,history_limit:20,live_limit:8,stack_limit:8,
         mob_per_dim:[64;3],farm_per_dim:[32;3],horse_per_dim:[0;3]}}
     fn body(kind:MobKind,id:u64,pos:Vec3)->Mob{Mob::new(kind,pos,id)}
-    fn current(a:&App)->[(u8,usize);3]{
+    pub(super) fn current(a:&App)->[(u8,usize);3]{
         let mut v=vec![(a.world.dimension.id(),a.world.chunk_count())];
         v.extend(a.inactive.iter().map(|s|(s.dimension.id(),s.world.chunk_count())));v.sort_unstable();v.try_into().unwrap()
     }
-    struct Scratch(std::path::PathBuf);impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
-    fn normal_fixture()->(Scratch,Box<App>){
+    pub(super) struct Scratch(std::path::PathBuf);impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    fn normal_fixture()->(Scratch,Box<App>){normal_fixture_with_seed(197)}
+    pub(super) fn normal_fixture_with_seed(seed:u64)->(Scratch,Box<App>){
         let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root=std::env::temp_dir().join(format!("tc-normal-owner-census-{}-{nonce}",std::process::id()));
         std::fs::create_dir(&root).unwrap();
-        let seed=197;let pos=Vec3::new(8.5,220.,8.5);
+        let pos=Vec3::new(8.5,220.,8.5);
         let mut world=World::new(seed);world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
         let mut nether=World::new_dimension(seed,Dimension::Infernal);nether.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
         let end=World::new_dimension(seed,Dimension::Final);
@@ -380,3 +381,6 @@ mod tests{
         println!("NORMAL_EGG_CENSUS_ECO_OK projectile_owner_reserved=1 dormant_ECO_ids=1 actual_worker_cached=1 even_projection_id=1 async_refused=1 no_poll_no_chunk_load=1");
     }
 }
+
+#[cfg(feature="qa-normal-egg-detached-candidate")]
+#[path="normal_egg_detached_candidate.rs"] mod normal_egg_detached_candidate;

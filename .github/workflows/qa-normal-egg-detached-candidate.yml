@@ -1,0 +1,45 @@
+name: Normal egg Phase A detached real ray and body-slot candidate
+on:
+  push:
+    branches: [dot/qa-normal-egg-detached-candidate-r7]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-egg-detached-candidate'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual ordinary fixture ray and detached five-body/slot preparation
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib normal_egg_detached_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/normal-egg-detached.log"
+          grep -q NORMAL_EGG_DETACHED_FIVE_OK "$RUNNER_TEMP/normal-egg-detached.log"
+          grep -q NORMAL_EGG_DETACHED_REFUSALS_OK "$RUNNER_TEMP/normal-egg-detached.log"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_origin_census_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/normal-egg-census.log"
+          grep -q NORMAL_EGG_CENSUS_APP_OK "$RUNNER_TEMP/normal-egg-census.log"
+          grep -q NORMAL_EGG_CENSUS_ECO_OK "$RUNNER_TEMP/normal-egg-census.log"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_origin_core_ -- --nocapture --test-threads=1
+      - name: Non-test candidate compiles without App input route or save changes
+        run: cargo check --locked --features "$FEATURES" --lib
