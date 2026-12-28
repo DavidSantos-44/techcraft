@@ -1150,3 +1150,109 @@ fn monster_shared_ceiling_real_surface_and_fallback(){
     a.slime_scheduler=None;assert!(a.legacy_shared_ceiling().is_none());
     println!("MONSTER_SHARED_CAP_OK source_cap=6 old_creepers={} old_other={} old_count={} new_creepers={} new_other={} new_count={} old_cap_retained=12 dead_persistent_cached_excluded=3 unknown_fallback=1 no_history_fallback=1 no_catalog_fallback=1 no_load=1",old.0,old.1,old.2,new.0,new.1,new.2);
 }
+
+
+#[cfg(all(test,feature="qa-monster-mix-covered-caves",feature="qa-monster-mix-shared-cap",feature="qa-slime-factual-fallback"))]
+#[test]
+fn g82_monster_producer_baseline_ordinary_order_and_fallback(){
+    use crate::{block::{AIR,STONE},slime_population::EngineOccupation,shell::Difficulty};
+    // The rows are the exact previous authored A/B rows, not an inferred
+    // Java data table. Actual local catalogue availability is a separate axis.
+    const ROWS:&[u8]=br#"{"spawners":{"monster":[{"type":"minecraft:creeper","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:zombie","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:skeleton","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:spider","weight":1,"minCount":4,"maxCount":4},{"type":"minecraft:enderman","weight":1,"minCount":4,"maxCount":4}]},"spawn_costs":{}}"#;
+    let keys=["plains","forest","desert","snowy_taiga","jungle","savanna","ocean","deep_ocean","beach","river","dark_forest","swamp","lush_caves","dripstone_caves","deep_dark"];
+    let version=br#"{"id":"1.21.1"}"#;
+    let cases=[
+        (73,4,"open",Difficulty::Normal,false,false),
+        (73,4,"open",Difficulty::Normal,false,true),
+        (73,4,"roof",Difficulty::Normal,false,false),
+        (73,4,"roof",Difficulty::Normal,false,true),
+        (73,2,"open",Difficulty::Normal,false,false),
+        (98765,2,"roof",Difficulty::Easy,false,false),
+        (98765,4,"natural",Difficulty::Normal,false,false),
+        (73,6,"natural",Difficulty::Hard,false,false),
+        (98765,2,"roof",Difficulty::Peaceful,false,false),
+        (73,4,"roof",Difficulty::Normal,true,false),
+        (98765,4,"natural",Difficulty::Normal,true,false),
+    ];
+    let species=|m:&Mob|match m.kind{
+        MobKind::Creeper=>if m.native_creeper_traits().is_some(){0}else{1},
+        MobKind::Slime=>2,MobKind::Zombie=>3,MobKind::Skeleton=>4,
+        MobKind::Spider=>5,MobKind::Enderman=>6,_=>7
+    };
+    for (seed,radius,layout,difficulty,factual,native_first) in cases{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.world=World::new(seed);a.mobs.clear();a.screen=ShellScreen::Playing;
+        a.settings.difficulty=difficulty;a.survival.mode=GameMode::Survival;
+        a.streamer=ChunkStreamer::new(StreamConfig::default());
+        a.streamer.prime(&mut a.world,ChunkPos::new(0,0),radius);
+        let positions:Vec<_>=a.streamer.active_positions().into_iter().collect();
+        let chunks=a.world.chunk_count();
+        assert_eq!(positions.len(),((2*radius+1)*(2*radius+1))as usize);
+        if layout!="natural"{
+            for cp in &positions{let(x,z)=cp.origin();for dx in 0..16{for dz in 0..16{
+                a.world.set_block_quiet(IVec3::new(x+dx,230,z+dz),STONE);
+                if layout=="roof"{a.world.set_block_quiet(IVec3::new(x+dx,234,z+dz),STONE);}
+            }}}
+            a.world.relight_positions(&positions);
+            a.player=Player::new(Vec3::new(8.5,231.,8.5));
+        }else{
+            // Locate real generated resident cave floor, no geometry edits.
+            let cave=(0..16).flat_map(|x|(0..16).map(move|z|(x,z)))
+                .flat_map(|(x,z)|(12..96).rev().map(move|y|IVec3::new(x,y,z)))
+                .find(|&at|a.world.get_block(at)==AIR&&a.world.get_block(at+IVec3::new(0,1,0))==AIR&&
+                    a.world.is_solid(at+IVec3::new(0,-1,0))&&resident_creeper_roof(&a.world,at))
+                .expect("fixed generated seed must offer resident cave floor");
+            a.player=Player::new(Vec3::new(cave.x as f32+0.5,cave.y as f32,cave.z as f32+0.5));
+        }
+        a.world_spawn=Vec3::new(1000.5,a.player.pos.y,1000.5);a.spawner=Spawner::new(seed);
+        let clock=Clock::from_parts(18_000,0,0,false).unwrap();
+        a.native_clock=Some(clock);a.world.engine_occupation=EngineOccupation::restore(clock,true,0,&[]);
+        a.slime_scheduler=Some(if factual{Runtime::factual(0)}else{
+            Runtime::ordinary(Catalog::bake(version,keys.into_iter().map(|k|(format!("data/minecraft/worldgen/biome/{k}.json"),ROWS.to_vec()))).unwrap(),
+                StructureCatalog::bake(version,[]).unwrap(),0)
+        });
+        let eligible=pop::engine_eligible(&a.world,&a.streamer,a.player.pos).unwrap();
+        let cap=pop::scaled_cap(70,eligible.count()).unwrap();
+        let mut first=[0usize;8];let mut count=[0usize;8];let mut burst=[0usize;8];
+        let mut max_global=0;let mut max_local=0;let mut max_tick=0usize;let mut legacy_suppressed=0;
+        let mut unknown_census=0;let mut cap_over=0;let mut policy_fallback=0;let mut near_legacy=0;
+        let mut times=Vec::with_capacity(600);
+        for tick in 1..=600{
+            let before=a.mobs.len();let start=std::time::Instant::now();
+            // Production App calls legacy before advancing native clock
+            // (render/mod.rs). Reverse order is the historical fixture.
+            if native_first{a.advance_native_world_clock(0.05);}
+            if a.spawner.ordinary_surface_due(0.05)&&a.legacy_shared_ceiling().is_none(){policy_fallback+=1;}
+            if let Some(m)=a.tick_partitioned_legacy_spawner(-1.,0.05,false){
+                if a.native_creeper_owns_legacy(&m){legacy_suppressed+=1;}else{
+                    if m.kind==MobKind::Creeper&&!slime_spawn::scheduled_distance(m.pos.block_pos(),a.player.pos,a.world_spawn){near_legacy+=1;}
+                    a.mobs.push(m);
+                }
+            }
+            if !native_first{a.advance_native_world_clock(0.05);}
+            times.push(start.elapsed().as_secs_f64()*1000.);
+            let born=&a.mobs[before..];max_tick=max_tick.max(born.len());let mut this=[0usize;8];
+            for m in born{
+                let i=species(m);count[i]+=1;this[i]+=1;
+                if tick<=150{first[i]+=1;}
+                if i==0{assert!(resident_creeper_roof(&a.world,m.pos.block_pos()));}
+            }
+            for i in 0..8{burst[i]=burst[i].max(this[i]);}
+            if let Some(c)=a.ordinary_monster_counts(){
+                max_global=max_global.max(c.global);max_local=max_local.max(c.local);
+                if !factual&&c.global>cap{cap_over+=1;}
+            }else{unknown_census+=1;}
+        }
+        let r=a.slime_scheduler.as_ref().unwrap();
+        assert_eq!(r.completed,600);assert_eq!(a.world.chunk_count(),chunks);
+        assert_eq!(count.iter().sum::<usize>(),a.mobs.len());
+        assert_eq!(count[0]+count[2],r.admitted as usize);
+        assert_eq!(legacy_suppressed,0);
+        if factual{assert_eq!(count[0],0);}
+        if difficulty==Difficulty::Peaceful{assert!(a.mobs.is_empty());}
+        times.sort_by(f64::total_cmp);
+        println!("G82_MONSTER_BASELINE_ROW seed={seed} radius={radius} layout={layout} difficulty={} factual={} native_first={} player={:?} eligible={} cap={} births_order_native_creeper_legacy_creeper_slime_zombie_skeleton_spider_enderman_other={count:?} first150={first:?} max_tick_species={burst:?} max_live={} max_tick={max_tick} max_global={max_global} max_local={max_local} unknown_census_ticks={unknown_census} cap_over_ticks={cap_over} policy_fallback={policy_fallback} near_legacy={near_legacy} native_samples={} native_admitted={} p95_ms={:.6} no_load=1 no_ai_despawn=1 authored_not_vanilla=1",
+            difficulty.name(),factual,native_first,a.player.pos,eligible.count(),cap,a.mobs.len(),r.sampled,r.admitted,times[569]);
+    }
+    println!("G82_MONSTER_BASELINE_DONE cases=11 runtime_unchanged=1 no_acer_claim=1");
+}

@@ -1,0 +1,64 @@
+name: "G82 proof: actual monster producer baseline"
+on:
+  push:
+    branches: ['dot/qa-g82-monster-baseline']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  producer-baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact production prefix and proof-only changes
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess
+          base='5221573605ecaed7bea28852e49616f0ee2867bf'
+          src='jogo/src/render/slime_schedule_app.rs'
+          wf='.github/workflows/gate-g82-monster-baseline.yml'
+          old=subprocess.check_output(['git','show',base+':'+src])
+          current=subprocess.check_output(['git','show','HEAD:'+src])
+          assert current.startswith(old+b'\n'), 'production source differs'
+          assert subprocess.check_output(['git','rev-parse','HEAD^']).decode().strip()==base
+          paths=subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines()
+          assert set(paths)=={src,wf}, paths
+          assert current[len(old):].count(b'#[test]')==1
+          print('G82_MONSTER_PROOF_PREFIX_OK production_exact=1 changed_paths=2')
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Historical mixed producer and cap witnesses then production order audit
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib monster_mix_actual_producers_authored_ab -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-old.log"
+          grep -q MONSTER_MIX_PARTITION_AB_OK "$RUNNER_TEMP/monster-old.log"
+          grep -q MONSTER_SHARED_FREQUENCY_OK "$RUNNER_TEMP/monster-old.log"
+          cargo test --locked --features "$FEATURES" --lib monster_shared_ceiling_real_surface_and_fallback -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-cap.log"
+          grep -q MONSTER_SHARED_CAP_OK "$RUNNER_TEMP/monster-cap.log"
+          cargo test --locked --features "$FEATURES" --lib g82_monster_producer_baseline_ordinary_order_and_fallback -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/monster-baseline.log"
+          test "$(grep -c G82_MONSTER_BASELINE_ROW "$RUNNER_TEMP/monster-baseline.log")" = 11
+          grep -q 'G82_MONSTER_BASELINE_DONE cases=11 runtime_unchanged=1' "$RUNNER_TEMP/monster-baseline.log"
