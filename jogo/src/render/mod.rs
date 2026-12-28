@@ -218,6 +218,10 @@ mod ocaso;
 #[cfg(feature="visual-shulker-astra")]mod geodo;
 #[cfg(feature="qa-shulker-geodo-render-proof")]
 static G82_GEODO_TITLE_ZERO:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature="qa-g82-fenda-proof")]
+static G82_FENDA_DRAW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature="qa-g82-trap-proof")]
+static G82_TRAP_DRAW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature="visual-morcego-astra")]mod vesper;
 #[cfg(all(test,feature="qa-bat-native"))] mod vesper_native_compat_test;
 #[cfg(feature="qa-irisara-native-visual")]mod irisara;
@@ -2494,7 +2498,10 @@ impl Gfx {
         #[cfg(feature="visual-blaze-astra")]{stats.entity_vertices+=self.faisca.upload(&self.queue,blaze_frame);}
         #[cfg(feature="visual-ghast-astra")]{stats.entity_vertices+=self.lamento.upload(&self.queue,ghast_frame);}
         #[cfg(feature="visual-slime-astra")]{stats.entity_vertices+=self.gel.upload(&self.queue,slime_frame);}
-        #[cfg(feature="visual-endermite-astra")]{stats.entity_vertices+=self.fenda.upload(&self.queue,mites);}
+        #[cfg(all(feature="visual-endermite-astra",not(feature="qa-g82-fenda-proof")))]{stats.entity_vertices+=self.fenda.upload(&self.queue,mites);}
+        #[cfg(feature="qa-g82-fenda-proof")]
+        let fenda_indices=self.fenda.upload(&self.queue,mites);
+        #[cfg(feature="qa-g82-fenda-proof")]{stats.entity_vertices+=fenda_indices;}
         #[cfg(feature="visual-magma-astra")]{stats.entity_vertices+=self.basalto.upload(&self.queue,lava_frame);}
         #[cfg(feature="visual-silverfish-astra")]{stats.entity_vertices+=self.argento.upload(&self.queue,silvers);}
         #[cfg(feature="visual-piglin-astra")]{stats.entity_vertices+=self.aurum.upload(&self.queue,guards);}
@@ -2868,6 +2875,16 @@ impl Gfx {
             assert_eq!(stats.entity_vertices,0,"old entity counts survived actual title");
             static TITLE:std::sync::Once=std::sync::Once::new();
             TITLE.call_once(||crate::diag::info("G82_GEODO_TITLE_ZERO_PRESENT_OK geodo=0 all_entities=0"));
+        }
+        #[cfg(feature="qa-g82-fenda-proof")]
+        if G82_FENDA_DRAW.swap(false,std::sync::atomic::Ordering::Relaxed)&&fenda_indices>0{
+            static OBS:std::sync::Once=std::sync::Once::new();
+            OBS.call_once(||crate::diag::info(&format!("G82_FENDA_EMQ1_ACTUAL_PRESENT_OK admitted=1 local_tile=1 indices={fenda_indices}")));
+        }
+        #[cfg(feature="qa-g82-trap-proof")]
+        if G82_TRAP_DRAW.swap(false,std::sync::atomic::Ordering::Relaxed)&&entity_count>0{
+            static OBS:std::sync::Once=std::sync::Once::new();
+            OBS.call_once(||crate::diag::info("G82_TRAP_NATIVE_MOUNT_GEAR_PRESENT_OK native_mount=1 helmet=1 bow=1 actual_surface=1"));
         }
         self.frames_presented += 1;
         #[cfg(feature="qa-vesper-app-proof")]
@@ -17235,6 +17252,11 @@ impl App {
         if self.in_title_background() {
             self.reset_boundary_visual_scene();
             self.clear_boundary_visual_counts();
+            #[cfg(feature="qa-g82-fenda-proof")]
+            if self.screen==ShellScreen::Error&&self.error_message.contains("EMQ1 precisa da folha local do endermite e espaço no atlas")&&std::env::var_os("G82_NATIVE_DRAW_PROOF").is_some_and(|v|v=="1"){
+                static OBS:std::sync::Once=std::sync::Once::new();
+                OBS.call_once(||crate::diag::info("G82_FENDA_EMQ1_LOCAL_SHEET_REFUSED_OK"));
+            }
             #[cfg(feature="qa-shulker-geodo-render-proof")]
             if self.screen==ShellScreen::Title&&self.current_world.is_some()&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
                 G82_GEODO_TITLE_ZERO.store(true,std::sync::atomic::Ordering::Relaxed);
@@ -17264,6 +17286,22 @@ impl App {
             Vec::new()
         } else {
             self.visual_scene_dirty=true;
+            #[cfg(feature="qa-g82-trap-proof")]
+            if std::env::var_os("G82_NATIVE_DRAW_PROOF").is_some_and(|v|v=="1")&&self.screen==ShellScreen::Playing&&self.skeleton_trap.is_some(){
+                static ROW:std::sync::Once=std::sync::Once::new();
+                ROW.call_once(||crate::diag::info("G82_TRAP_NATIVE_ARMED_REAL_ROW_OK"));
+                static FRAME:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                let n=FRAME.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                if n<4||n%8==0{
+                    let (distance,active,resident)=self.horses.records().iter().find(|h|h.id==956101).map_or((f32::NAN,false,false),|h|{
+                        let b=h.pos.block_pos();((h.pos-self.player.pos).length(),self.streamer.is_active(ChunkPos::from_world(b.x,b.z)),self.world.is_resident(b))
+                    });
+                    let mounted=self.mobs.iter().filter(|m|m.trap_rider&&m.trap_mount.is_some()).count();
+                    let equipped=self.mobs.iter().filter(|m|m.trap_rider&&m.trap_equipment.is_some()).count();
+                    let tick=self.native_clock.map_or(0,|c|c.simulated_ticks());
+                    crate::diag::info(&format!("G82_TRAP_MOTION_TRACE frame={n} tick={tick} player={:?} yaw={} w={} grabbed={} distance={} active={} resident={} mounted={} equipped={}",self.player.pos,self.player.yaw,self.keys.contains(&KeyCode::KeyW),self.grabbed,distance,active,resident,mounted,equipped));
+                }
+            }
             self.entity_vertices_with_view(time, scratch, view)
         }
     }
@@ -17578,7 +17616,22 @@ impl App {
             if self.gfx.is_some() && marfim::variant(mob.kind).is_some(){
                 // Preserve signed native trap rider attachment and exact owned gear draw.
                 #[cfg(feature="qa-skeleton-trap-links")]
-                if mob.trap_rider||mob.trap_mount.is_some(){self.mob_vertices(&mut out,mob);continue;}
+                if mob.trap_rider||mob.trap_mount.is_some(){
+                    #[cfg(feature="qa-g82-trap-proof")]let start=out.len();
+                    self.mob_vertices(&mut out,mob);
+                    #[cfg(feature="qa-g82-trap-proof")]
+                    if std::env::var_os("G82_NATIVE_DRAW_PROOF").is_some_and(|v|v=="1")&&mob.trap_rider&&mob.trap_mount.is_some()&&mob.trap_equipment.as_ref().is_some_and(|g|g.helmet().is_some()&&g.bow().0.item==crate::item::ITEM_BOW){
+                        let g=self.gfx.as_ref().unwrap();
+                        let helmet=g.skeleton_helmet_tile.expect("local iron helmet atlas not admitted");
+                        let bow=crate::viewmodel::sprite_atlas().itens.get(&crate::item::ITEM_BOW).filter(|s|s.camada<g.drop_layer_limit).expect("native bow sprite not admitted").camada;
+                        let added=&out[start..];
+                        assert!(added.iter().filter(|v|v.tile==helmet&&(0.0..=0.5).contains(&v.uv[1])).count()>=36);
+                        assert!(added.iter().filter(|v|v.tile==bow).count()>=6);
+                        assert!(out.len()<=ENTITY_CAPACITY,"native gear outside actual draw capacity");
+                        G82_TRAP_DRAW.store(true,std::sync::atomic::Ordering::Relaxed);
+                    }
+                    continue;
+                }
                 #[cfg(feature="qa-skeleton-trap-gear-native")]
                 if mob.trap_equipment.is_some(){self.mob_vertices(&mut out,mob);continue;}
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.2,0.),1.8)){continue;}
@@ -17651,7 +17704,14 @@ impl App {
             #[cfg(feature="visual-endermite-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Endermite{
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),0.55)){continue;}
-                if self.fenda.borrow_mut().add(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.1,0.))){continue;}
+                if self.fenda.borrow_mut().add(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.1,0.))){
+                    #[cfg(feature="qa-g82-fenda-proof")]
+                    if std::env::var_os("G82_NATIVE_DRAW_PROOF").is_some_and(|v|v=="1")&&self.endermite_session.is_some()&&mob.id==crate::endermite_native::ID{
+                        assert!(self.gfx.as_ref().is_some_and(|g|g.endermite_tile.is_some()),"EMQ1 lost local atlas admission");
+                        G82_FENDA_DRAW.store(true,std::sync::atomic::Ordering::Relaxed);
+                    }
+                    continue;
+                }
             }
             #[cfg(feature="visual-magma-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::MagmaCube{
@@ -18477,6 +18537,8 @@ impl App {
             attack,
         );
         #[cfg(feature="qa-skeleton-trap-visual")] if mob.trap_mount.is_some(){skeleton_trap_visual::mounted_pose(&mut pose);}
+        #[cfg(feature="qa-g82-trap-proof")]
+        if std::env::var_os("G82_NATIVE_DRAW_PROOF").is_some_and(|v|v=="1")&&mob.trap_mount.is_some(){assert!(pose.leg_l>1.4&&pose.leg_r>1.4&&pose.body_y==0.);}
         let params = crate::mob_model::MobModelParams {
             pose,
             swing: mob.walk_phase.sin() * 0.14,
