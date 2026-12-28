@@ -502,6 +502,27 @@ impl CpuStages {
     }
 }
 
+// Only the separate authenticated diagnostic profile compiles these timings.
+// No timer, field, branch or sampling allocation in the normal build.
+#[cfg(feature="qa-dense-draw-profile")]
+#[derive(Clone,Copy,Debug,Default)]
+pub struct DenseDrawCpu{
+    pub ms:[f32;5], // upload, acquire, encode, submit, present
+    pub presented:bool,
+}
+#[cfg(feature="qa-dense-draw-profile")]
+pub struct DenseDrawClock{
+    last:std::time::Instant,
+    pub result:DenseDrawCpu,
+}
+#[cfg(feature="qa-dense-draw-profile")]
+impl DenseDrawClock{
+    pub fn new()->Self{Self{last:std::time::Instant::now(),result:DenseDrawCpu::default()}}
+    pub fn mark(&mut self,stage:usize){
+        let now=std::time::Instant::now();self.result.ms[stage]=now.duration_since(self.last).as_secs_f32()*1000.;self.last=now;
+    }
+}
+
 /// Números de um frame para a tela de debug (F3). Quem desenha preenche
 /// os contadores de desenho; o resto vem do estado do jogo.
 #[derive(Clone, Debug, Default)]
