@@ -307,6 +307,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::Silence=>&[],
         #[cfg(feature="qa-aldeia")]
         Sound::WanderingTraderYes|Sound::LlamaSpit=>&[],
+        #[cfg(feature="visual-cavalo-astra")] Sound::PackBray=>&[],
         Sound::WaterSplash => &["liquid/splash"],
         Sound::SwimStroke => &["liquid/swim"],
         Sound::UnderwaterEnter => &["ambient/underwater/enter"],
@@ -500,6 +501,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::WanderingTraderYes=>&["entity.wandering_trader.yes"],
         #[cfg(feature="qa-aldeia")]
         Sound::LlamaSpit=>&["entity.llama.spit"],
+        #[cfg(feature="visual-cavalo-astra")] Sound::PackBray=>&[],
         Sound::WitchDrink=>&["entity.witch.drink"],
         Sound::WitchThrow=>&["entity.witch.throw"],
         Sound::WitchHurt=>&["entity.witch.hurt"],
@@ -664,6 +666,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::WanderingTraderYes=>"ambulante troca confirmada".into(),
         #[cfg(feature="qa-aldeia")]
         Sound::LlamaSpit=>"lhama cuspindo".into(),
+        #[cfg(feature="visual-cavalo-astra")] Sound::PackBray=>"zurro".into(),
         Sound::WitchDrink=>"bruxa bebendo".into(),
         Sound::WitchThrow=>"bruxa arremessando".into(),
         Sound::WitchHurt=>"bruxa ferida".into(),

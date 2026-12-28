@@ -244,6 +244,7 @@ mod ocaso;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
+#[cfg(feature="visual-cavalo-astra")]mod cangalha;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -930,6 +931,7 @@ struct Gfx {
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
+    #[cfg(feature="visual-cavalo-astra")]cangalha:cangalha::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1857,6 +1859,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-cavalo-astra")]let cangalha=cangalha::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1954,6 +1957,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
             #[cfg(feature="visual-coelho-astra")]lebre,
+            #[cfg(feature="visual-cavalo-astra")]cangalha,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2277,6 +2281,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
+        #[cfg(feature="visual-cavalo-astra")]pack_frame:&cangalha::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2361,6 +2366,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.cangalha.upload(&self.queue,pack_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2572,6 +2578,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]self.cangalha.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -3108,6 +3115,7 @@ struct App {
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
+    #[cfg(feature="visual-cavalo-astra")]cangalha:std::cell::RefCell<cangalha::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3535,6 +3543,7 @@ impl App {
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
+            #[cfg(feature="visual-cavalo-astra")]cangalha:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -16526,6 +16535,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        #[cfg(feature="visual-cavalo-astra")]{*self.cangalha.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
     }
@@ -16546,6 +16556,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+        #[cfg(feature="visual-cavalo-astra")]self.cangalha.get_mut().clear();
     }
 
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
@@ -16723,6 +16734,7 @@ impl App {
             let mut frame=self.boreal.borrow_mut();
             frame.clear();
         }
+        #[cfg(feature="visual-cavalo-astra")]self.cangalha.borrow_mut().clear();
         #[cfg(feature="visual-coelho-astra")]{
             let mut frame=self.lebre.borrow_mut();
             frame.clear();
@@ -19917,6 +19929,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.cangalha.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
