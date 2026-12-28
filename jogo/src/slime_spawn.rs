@@ -265,7 +265,7 @@ impl SchedulerRandom{
         let a=u64::from(self.0.next(26));let b=u64::from(self.0.next(27));
         ((a<<27)|b)as f64/9_007_199_254_740_992.0
     }
-    #[cfg(all(test,feature="qa-creeper-finalize-native"))]
+    #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-creeper-finalize-native"))]
     pub(crate) fn direct_reference_seed(seed:u64)->Self{Self(JavaRandom::new(seed))}
     pub(crate) fn for_chunk(seed:u64,tick:u64,cp:crate::chunk::ChunkPos)->Self{
         let key=seed^tick.wrapping_mul(0x9e3779b97f4a7c15)^
