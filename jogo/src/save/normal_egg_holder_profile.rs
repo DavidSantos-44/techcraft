@@ -202,7 +202,7 @@ pub(in crate::save) fn inner_write(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<
 // Only the existing supported numeric ordinary inner layout is within
 // this codec fixture. No signed/private ASCII-version wrapper chains
 // (including NEO1/SEG1/SHK) or new normal-world enrollment.
-fn ordinary_inner(v:u32)->bool{matches!(v,SAVE_VERSION|SAVE_VERSION_ECO|SAVE_VERSION_OFFHAND|SAVE_VERSION_CHEST_POSE|SAVE_VERSION_DISCOVERY|SAVE_VERSION_ENDER_STORAGE|SAVE_VERSION_BARREL)&&supported_disk_version(v)}
+fn ordinary_inner(v:u32)->bool{matches!(v,SAVE_VERSION|SAVE_VERSION_ECO|SAVE_VERSION_OFFHAND|SAVE_VERSION_CHEST_POSE|SAVE_VERSION_DISCOVERY|SAVE_VERSION_ENDER_STORAGE|SAVE_VERSION_BARREL|SAVE_VERSION_NEW_MOBS)&&supported_disk_version(v)}
 fn split(raw:&[u8])->Result<(Vec<u8>,HolderLedger),SaveError>{
     if save_version_of(raw)!=Some(VERSION)||raw.len()<8+4+12+28{return Err(fail())}
     let end=raw.len()-4;if crc32(&raw[..end]).to_le_bytes()!=raw[end..]{return Err(SaveError::ChecksumMismatch)}
