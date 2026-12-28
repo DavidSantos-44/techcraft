@@ -7,8 +7,8 @@ use crate::{dimension::Dimension,equine_cargo::Species as HorseSpecies,mobs::Mob
     item::{ItemId,ItemRegistry,ItemStack},spawn_egg};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash)]
-pub(crate) struct Instance(u64);
-impl Instance{pub(crate) fn from_observed(value:u64)->Option<Self>{(value!=0).then_some(Self(value))}}
+pub(crate) struct Instance(u128);
+impl Instance{pub(crate) fn from_observed(value:u128)->Option<Self>{(value!=0).then_some(Self(value))}}
 /// Explicit observation by the future trusted ordinary-world authority.
 /// A seed, path, catalog item or arbitrary saved claim cannot create it.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -244,7 +244,7 @@ impl Authority{
 mod tests{
     use super::*;
     use crate::{math::Vec3,mobs::Mob,horse::HorseRecord};
-    fn scope(n:u64)->Scope{Scope::Ordinary(Instance::from_observed(n).unwrap())}
+    fn scope(n:u64)->Scope{Scope::Ordinary(Instance::from_observed(u128::from(n)).unwrap())}
     fn limits()->Limits{Limits{token_limit:8,history_limit:8,live_limit:4,stack_limit:8,mob_per_dim:[8;3],farm_per_dim:[4;3],horse_per_dim:[4;3]}}
     fn observed(s:Scope,e:u64,b:impl IntoIterator<Item=Body>)->Census{Census::observed(s,Coverage::AllOwners,e,b).unwrap()}
     fn mb(m:&Mob,dimension:Dimension,farm_row:bool,marker:Option<Marker>)->Body{

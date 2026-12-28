@@ -15,7 +15,13 @@ pub(crate) const MAGIC_MOOSHROOM: &[u8;4]=b"FAR4";
 /// comporta espécies novas); só é usado se houver um deles.
 pub(crate) const MAGIC_NEW_MOBS: &[u8;4]=b"FAR5";
 #[cfg(feature="qa-mooshroom-stew-app")] const MAGIC_MOOSHROOM_STEW:&[u8;4]=b"FAR6";
+pub(crate) fn legacy_payload(data:&[u8])->&[u8]{
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if normal_header(data){return normal_parts(data).map_or(&[][..],|(_,payload,_)|payload)}
+    data
+}
 pub(crate) fn new_mobs_format(data:&[u8])->bool{
+    let data=legacy_payload(data);
     #[cfg(feature="qa-mooshroom-stew-app")] if data.starts_with(MAGIC_MOOSHROOM_STEW){return true;}
     data.starts_with(MAGIC_NEW_MOBS)
 }
@@ -24,6 +30,7 @@ const ROW_BYTES_NEW: usize = 34;
 /// Consulta no payload já validado: FAR4 pode conter lã colorida junto
 /// das duas espécies novas. Não muda o significado do envelope v58.
 pub(crate) fn has_sheep_color(data:&[u8])->bool{
+    let data=legacy_payload(data);
     if data.starts_with(MAGIC_COLOR){return true;}
     let Some(count)=data.get(4..6).map(|v|u16::from_le_bytes(v.try_into().unwrap())as usize)else{return false;};
     if new_mobs_format(data){
@@ -72,6 +79,8 @@ pub enum FarmExtra {
     SpawnEgg,
     #[cfg(feature="qa-spawn-egg-farm")]
     SpawnEggRabbit{variant:u8},
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    NormalEggCow{instance:u128,token:u64},
     #[cfg(feature="qa-spawn-egg-goat-native")]
     GoatSource{traits:crate::goat_egg_traits::Traits},
     Goat { horns: u8, screaming: bool },
@@ -202,6 +211,8 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             // extra: aceitar None perderia identidade/estado essencial.
             (MobKind::Fox | MobKind::Turtle, None) => !require_extra,
             (_, None) => true,
+            #[cfg(feature="qa-normal-egg-owner-schema")]
+            (MobKind::Cow,Some(FarmExtra::NormalEggCow{instance,token}))=>instance!=0&&token!=0&&r.id&1!=0&&r.id<=u64::MAX>>1&&r.juvenile_ticks==0,
             #[cfg(feature="qa-mooshroom-stew-app")]
             (MobKind::MooshroomBrown,Some(FarmExtra::MooshroomStew{item,origin_conflict}))=>!origin_conflict&&r.juvenile_ticks==0&&crate::mooshroom_stew_native::valid_stew(item),
             #[cfg(feature="qa-mooshroom-egg-stew")]
@@ -256,7 +267,11 @@ pub enum FarmCodecError {
     Duplicate,
 }
 
-pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
+pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {encode_payload(rows,false)}
+fn encode_payload(rows: &[FarmRecord], allow_normal:bool) -> Result<Vec<u8>, FarmCodecError> {
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if !allow_normal&&rows.iter().any(normal_row){return Err(FarmCodecError::InvalidRecord)}
+    #[cfg(not(feature="qa-normal-egg-owner-schema"))] let _=allow_normal;
     if rows.len() > CAP {
         return Err(FarmCodecError::TooMany);
     }
@@ -269,6 +284,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         return Err(FarmCodecError::Duplicate);
     }
     let new_mobs=ordered.iter().any(|r|r.kind.is_new_farm_mob());
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    let new_mobs=new_mobs||ordered.iter().any(normal_row);
     #[cfg(feature="qa-spawn-egg-farm")]
     let new_mobs=new_mobs||ordered.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
     #[cfg(feature="qa-mooshroom-stew-app")]
@@ -332,6 +349,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
                 FarmExtra::SpawnEgg=>out.push(8),
                 #[cfg(feature="qa-spawn-egg-farm")]
                 FarmExtra::SpawnEggRabbit{variant}=>{out.push(9);out.push(variant);},
+                #[cfg(feature="qa-normal-egg-owner-schema")]
+                FarmExtra::NormalEggCow{instance,token}=>{out.push(13);out.extend(instance.to_le_bytes());out.extend(token.to_le_bytes());},
                 #[cfg(feature="qa-spawn-egg-goat-native")]
                 FarmExtra::GoatSource{traits}=>{out.push(10);out.extend_from_slice(&traits.bytes().ok_or(FarmCodecError::InvalidRecord)?);},
                 FarmExtra::Goat { horns, screaming } => {
@@ -417,6 +436,7 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
 /// O payload FAR5 contém cabra/axolote/allay (kinds 10..=12)?
 /// O save usa isto p/ marcar a versão 113.
 pub(crate) fn has_restantes(data: &[u8]) -> bool {
+    let data=legacy_payload(data);
     if !new_mobs_format(data) {
         return false;
     }
@@ -434,6 +454,7 @@ pub(crate) fn has_restantes(data: &[u8]) -> bool {
 /// O payload FAR5 contém tartaruga (kind 13)? O save usa isto
 /// p/ marcar o envelope condicional v116.
 pub(crate) fn has_tartaruga(data: &[u8]) -> bool {
+    let data=legacy_payload(data);
     if !new_mobs_format(data) {
         return false;
     }
@@ -451,6 +472,12 @@ pub(crate) fn has_tartaruga(data: &[u8]) -> bool {
 /// Devolve a quantidade consumida para o save continuar lendo seções
 /// irmãs, como os metadados de correnteza RIV1.
 pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if normal_header(data){let (rows,_,used)=decode_normal(data)?;return Ok((rows,used))}
+    decode_payload(data,false)
+}
+fn decode_payload(data: &[u8],allow_normal:bool) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
+    #[cfg(not(feature="qa-normal-egg-owner-schema"))] let _=allow_normal;
     let (fur_format,color_format,mooshroom_format) = match data.get(..4) {
         Some(magic) if magic == MAGIC => (false,false,false),
         Some(magic) if magic == MAGIC_FUR => (true,false,false),
@@ -587,6 +614,9 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
                 8=>FarmExtra::SpawnEgg,
                 #[cfg(feature="qa-spawn-egg-farm")]
                 9=>FarmExtra::SpawnEggRabbit{variant:take(suffix,&mut pos,1)?[0]},
+                #[cfg(feature="qa-normal-egg-owner-schema")]
+                13 if allow_normal=>{let raw=take(suffix,&mut pos,24)?;
+                    FarmExtra::NormalEggCow{instance:u128::from_le_bytes(raw[..16].try_into().unwrap()),token:u64::from_le_bytes(raw[16..].try_into().unwrap())}},
                 #[cfg(feature="qa-spawn-egg-goat-native")]
                 10=>FarmExtra::GoatSource{traits:crate::goat_egg_traits::Traits::decode(take(suffix,&mut pos,11)?).ok_or(FarmCodecError::InvalidRecord)?},
                 1 => {
@@ -694,6 +724,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     // FAR5 is canonical for native new kinds or a positive selected egg
     // record. A stripped egg-only suffix must not decode as a legacy mob.
     let has_native=out.iter().any(|r|r.kind.is_new_farm_mob());
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    let has_native=has_native||(allow_normal&&out.iter().any(normal_row));
     #[cfg(feature="qa-spawn-egg-farm")]
     let has_native=has_native||out.iter().any(|r|matches!(r.extra,Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})));
     #[cfg(feature="qa-mooshroom-stew-app")]
@@ -704,6 +736,46 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     if new_mobs_format&&!has_native{return Err(FarmCodecError::InvalidRecord);}
     if out.iter().any(|r|!valid(*r)){return Err(FarmCodecError::InvalidRecord);}
     Ok((out, at))
+}
+
+
+#[cfg(feature="qa-normal-egg-owner-schema")]
+const NORMAL_MAGIC:&[u8;4]=b"FAR7";
+#[cfg(feature="qa-normal-egg-owner-schema")]
+pub(crate) fn normal_header(data:&[u8])->bool{data.starts_with(NORMAL_MAGIC)}
+#[cfg(feature="qa-normal-egg-owner-schema")]
+fn normal_row(row:&FarmRecord)->bool{matches!(row.extra,Some(FarmExtra::NormalEggCow{..}))}
+#[cfg(feature="qa-normal-egg-owner-schema")]
+fn normal_parts(data:&[u8])->Option<(Option<u128>,&[u8],usize)>{
+    if !normal_header(data){return None}
+    let instance=u128::from_le_bytes(data.get(4..20)?.try_into().ok()?);
+    let len=u32::from_le_bytes(data.get(20..24)?.try_into().ok()?) as usize;
+    let end=24usize.checked_add(len)?;
+    Some(((instance!=0).then_some(instance),data.get(24..end)?,end))
+}
+#[cfg(feature="qa-normal-egg-owner-schema")]
+pub(crate) fn encode_normal(rows:&[FarmRecord],anchor:Option<u128>)->Result<Vec<u8>,FarmCodecError>{
+    if !crate::save::normal_egg_profile::fixture_access(){return Err(FarmCodecError::InvalidRecord)}
+    encode_normal_canonical(rows,anchor)
+}
+#[cfg(feature="qa-normal-egg-owner-schema")]
+fn encode_normal_canonical(rows:&[FarmRecord],anchor:Option<u128>)->Result<Vec<u8>,FarmCodecError>{
+    if anchor==Some(0)||(anchor.is_none()&&!rows.iter().any(normal_row)){return Err(FarmCodecError::InvalidRecord)}
+    let payload=encode_payload(rows,true)?;
+    let length=u32::try_from(payload.len()).map_err(|_|FarmCodecError::TooMany)?;
+    let mut out=Vec::with_capacity(24+payload.len());
+    out.extend_from_slice(NORMAL_MAGIC);out.extend(anchor.unwrap_or(0).to_le_bytes());out.extend(length.to_le_bytes());out.extend(payload);
+    Ok(out)
+}
+#[cfg(feature="qa-normal-egg-owner-schema")]
+pub(crate) fn decode_normal(data:&[u8])->Result<(Vec<FarmRecord>,Option<u128>,usize),FarmCodecError>{
+    let (anchor,payload,used)=normal_parts(data).ok_or(FarmCodecError::Truncated)?;
+    let rows=if payload.is_empty(){Vec::new()}else{
+        let (rows,size)=decode_payload(payload,true)?;
+        if size!=payload.len(){return Err(FarmCodecError::InvalidRecord)}rows
+    };
+    if encode_normal_canonical(&rows,anchor)?.as_slice()!=&data[..used]{return Err(FarmCodecError::InvalidRecord)}
+    Ok((rows,anchor,used))
 }
 
 pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
@@ -810,6 +882,10 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
             Some(FarmExtra::MooshroomEggStew{item})=>mob.mooshroom_stew=Some(item),
             #[cfg(feature="qa-spawn-egg-farm")]
             Some(FarmExtra::SpawnEgg|FarmExtra::SpawnEggRabbit{..})=>{}, // applied after actual age restoration below
+            // Schema phase only: no native runtime marker/binder exists.
+            // Never turn an ordinary-egg claim into a legacy live cow.
+            #[cfg(feature="qa-normal-egg-owner-schema")]
+            Some(FarmExtra::NormalEggCow{..})=>continue,
             #[cfg(feature="qa-spawn-egg-goat-native")]
             Some(FarmExtra::GoatSource{..})=>{},
             Some(FarmExtra::Goat { horns, screaming }) => {

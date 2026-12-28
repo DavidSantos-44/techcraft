@@ -1103,10 +1103,17 @@ impl World {
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
         -> Result<(), crate::farm_save::FarmCodecError> {
+        #[cfg(feature="qa-normal-egg-owner-schema")]
+        if crate::farm_save::normal_header(&self.farm_archive){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
         self.farm_archive = crate::farm_save::encode(records)?;
         Ok(())
     }
 
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    pub(crate) fn set_normal_egg_farm_schema(&mut self,rows:&[crate::farm_save::FarmRecord],anchor:Option<u128>)->Result<(),crate::farm_save::FarmCodecError>{
+        if !crate::save::normal_egg_profile::fixture_access(){return Err(crate::farm_save::FarmCodecError::InvalidRecord)}
+        self.farm_archive=crate::farm_save::encode_normal(rows,anchor)?;Ok(())
+    }
     pub fn farm_records(&self) -> Vec<crate::farm_save::FarmRecord> {
         if self.farm_archive.is_empty() { return Vec::new(); }
         crate::farm_save::decode(&self.farm_archive)

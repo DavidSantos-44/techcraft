@@ -2104,7 +2104,7 @@ fn game_to_bytes_body(
         ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(world_references_clay_pots);
     if clay_refs{let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"POT1");out[4..8].copy_from_slice(&SAVE_VERSION_CLAY_POTS.to_le_bytes());}
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|w.farm_archive().starts_with(crate::farm_save::MAGIC_MOOSHROOM)){
+        .any(|w|crate::farm_save::legacy_payload(w.farm_archive()).starts_with(crate::farm_save::MAGIC_MOOSHROOM)){
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);out.extend_from_slice(MOOSHROOM_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_MOOSHROOM.to_le_bytes());
@@ -2313,6 +2313,16 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
         let dim=Dimension::from_id(id).ok_or(SaveError::CorruptChunk)?;
         let (records,size)=crate::farm_save::decode(&r.data[r.at..])
             .map_err(|_|SaveError::CorruptChunk)?;
+        #[cfg(feature="qa-normal-egg-owner-schema")]
+        let normal_schema=if crate::farm_save::normal_header(&r.data[r.at..]){
+            if !normal_egg_profile::decoding_inner(){return Err(SaveError::CorruptChunk)}
+            let (_,anchor,exact)=crate::farm_save::decode_normal(&r.data[r.at..]).map_err(|_|SaveError::CorruptChunk)?;
+            if exact!=size{return Err(SaveError::CorruptChunk)}
+            Some(anchor)
+        }else{None};
+        #[cfg(feature="qa-normal-egg-owner-schema")]
+        if records.is_empty()&&normal_schema.flatten().is_none(){return Err(SaveError::CorruptChunk)}
+        #[cfg(not(feature="qa-normal-egg-owner-schema"))]
         if records.is_empty() { return Err(SaveError::CorruptChunk); }
         r.take(size)?;
         let dest=if dim==world.dimension {
@@ -2320,6 +2330,11 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
         } else {
             &mut others.iter_mut().find(|s|s.dimension==dim).ok_or(SaveError::CorruptChunk)?.world
         };
+        #[cfg(feature="qa-normal-egg-owner-schema")]
+        if let Some(anchor)=normal_schema{
+            dest.set_normal_egg_farm_schema(&records,anchor).map_err(|_|SaveError::CorruptChunk)?;
+            continue
+        }
         dest.set_farm_records(&records).map_err(|_|SaveError::CorruptChunk)?;
     }
     Ok(())
@@ -3882,8 +3897,13 @@ mod endermite_ordinary_profile;
 #[cfg(feature="qa-pearl-ordinary-archive")] mod pearl_ordinary_profile;
 #[cfg(feature="qa-pearl-end-transit-native")] mod pearl_transit_profile;
 #[cfg(feature="qa-skeleton-egg-app")] pub(crate) mod equine_egg_profile;
+#[cfg(feature="qa-normal-egg-owner-schema")] pub(crate) mod normal_egg_profile;
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if save_version_of(data)==Some(normal_egg_profile::VERSION){return normal_egg_profile::decode(data)}
     let game=game_from_bytes_dispatch(data)?;
+    #[cfg(feature="qa-normal-egg-owner-schema")]
+    if !normal_egg_profile::decoding_inner()&&normal_egg_profile::has_schema(&game){return Err(SaveError::CorruptChunk)}
     #[cfg(feature="qa-skeleton-egg-app")] if save_version_of(data)!=Some(equine_egg_profile::VERSION)&&!equine_egg_profile::decoding_inner()&&equine_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-spawn-egg-profile")]
     let egg_outer=save_version_of(data)==Some(spawn_egg_profile::VERSION);
@@ -5394,7 +5414,7 @@ fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
         .any(|w|crate::farm_save::has_sheep_color(w.farm_archive()));
     if sheep_version!=has_color_data{return Err(SaveError::CorruptChunk);}
     let mooshroom_data=std::iter::once(&world).chain(others.iter().map(|d|&d.world))
-        .any(|w|w.farm_archive().starts_with(crate::farm_save::MAGIC_MOOSHROOM));
+        .any(|w|crate::farm_save::legacy_payload(w.farm_archive()).starts_with(crate::farm_save::MAGIC_MOOSHROOM));
     if mooshroom_version!=mooshroom_data{return Err(SaveError::CorruptChunk);}
     let frame_item=crate::item::ITEM_ITEM_FRAME;
     let active_frame_slots=VanillaSavedSlots { furnaces:&furnaces,chests:&chests,enchanting:&enchanting,

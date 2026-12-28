@@ -1,0 +1,231 @@
+//! Cow-only authority schema probe. No App route; private fixture gate.
+use super::*;
+use crate::{farm_save::{self,FarmExtra,FarmRecord},mobs::MobKind};
+use std::cell::Cell;
+thread_local!{static FIXTURE:Cell<bool>=const{Cell::new(false)};static INNER:Cell<bool>=const{Cell::new(false)};}
+pub(crate) const VERSION:u32=u32::from_le_bytes(*b"NEO1");
+const FOOTER:&[u8;4]=b"NEO2";
+const MAX_CLAIMS:usize=3*farm_save::CAP;
+pub(crate) fn fixture_access()->bool{FIXTURE.with(Cell::get)}
+pub(crate) fn decoding_inner()->bool{INNER.with(Cell::get)}
+struct Flag(&'static std::thread::LocalKey<Cell<bool>>);
+impl Drop for Flag{fn drop(&mut self){self.0.with(|v|v.set(false));}}
+fn begin(key:&'static std::thread::LocalKey<Cell<bool>>)->Result<Flag,SaveError>{
+    if key.with(|v|v.replace(true)){return Err(SaveError::CorruptChunk)}Ok(Flag(key))
+}
+#[cfg(test)]
+fn fixture()->Result<Flag,SaveError>{begin(&FIXTURE)}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
+struct Claim{token:u64,dimension:u8,id:u64}
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct Ledger{instance:u128,highwater:u64,claims:Vec<Claim>}
+impl Ledger{
+    fn validate(&self)->Result<(),SaveError>{
+        if crate::normal_egg_origin_core::Instance::from_observed(self.instance).is_none()||self.claims.len()>MAX_CLAIMS{return Err(SaveError::CorruptChunk)}
+        let mut ids=std::collections::BTreeSet::new();let mut prior=0;
+        for c in &self.claims{
+            if c.token<=prior||c.token>self.highwater||c.id==0||c.id&1==0||c.id>u64::MAX>>1
+                ||Dimension::from_id(c.dimension).is_none()||!ids.insert(c.id){return Err(SaveError::CorruptChunk)}
+            prior=c.token;
+        }
+        Ok(())
+    }
+    fn bytes(&self)->Result<Vec<u8>,SaveError>{
+        self.validate()?;
+        let mut out=Vec::with_capacity(26+17*self.claims.len());
+        out.extend(self.instance.to_le_bytes());out.extend(self.highwater.to_le_bytes());
+        out.extend((self.claims.len() as u16).to_le_bytes());
+        for c in &self.claims{out.extend(c.token.to_le_bytes());out.push(c.dimension);out.extend(c.id.to_le_bytes());}
+        Ok(out)
+    }
+    fn from_bytes(data:&[u8])->Result<Self,SaveError>{
+        let mut r=Reader{data,at:0};
+        let instance=u128::from_le_bytes(r.take(16)?.try_into().unwrap());
+        let highwater=u64::from_le_bytes(r.take(8)?.try_into().unwrap());
+        let n=r.u16()? as usize;if n>MAX_CLAIMS||data.len()!=26+17*n{return Err(SaveError::CorruptChunk)}
+        let mut claims=Vec::with_capacity(n);
+        for _ in 0..n{let token=u64::from_le_bytes(r.take(8)?.try_into().unwrap());let dimension=r.u8()?;let id=u64::from_le_bytes(r.take(8)?.try_into().unwrap());
+            claims.push(Claim{token,dimension,id})}
+        let v=Self{instance,highwater,claims};v.validate()?;Ok(v)
+    }
+}
+pub(crate) fn has_schema(g:&SaveGame)->bool{
+    std::iter::once(&g.world).chain(g.others.iter().map(|s|&s.world)).any(|w|farm_save::normal_header(w.farm_archive()))
+}
+fn validate(g:&SaveGame,ledger:&Ledger)->Result<(),SaveError>{
+    ledger.validate()?;
+    if g.player.is_none()||g.ecossistema.is_some(){return Err(SaveError::CorruptChunk)}
+    let mut dimensions=std::collections::BTreeSet::new();
+    let mut native_ids=std::collections::BTreeSet::new();let mut found=Vec::new();
+    let mut anchor_count=0;
+    for w in std::iter::once(&g.world).chain(g.others.iter().map(|s|&s.world)){
+        if !dimensions.insert(w.dimension.id())||w.seed!=w.dimension.seed_for(g.base_seed){return Err(SaveError::CorruptChunk)}
+        if farm_save::normal_header(w.farm_archive()){
+            let (rows,anchor,size)=farm_save::decode_normal(w.farm_archive()).map_err(|_|SaveError::CorruptChunk)?;
+            if size!=w.farm_archive().len(){return Err(SaveError::CorruptChunk)}
+            if let Some(instance)=anchor{
+                if w.dimension!=Dimension::Overworld||instance!=ledger.instance{return Err(SaveError::CorruptChunk)}
+                anchor_count+=1
+            }
+            for row in rows{
+                if !native_ids.insert(row.id){return Err(SaveError::CorruptChunk)}
+                if let Some(FarmExtra::NormalEggCow{instance,token})=row.extra{
+                    if instance!=ledger.instance||row.kind!=MobKind::Cow{return Err(SaveError::CorruptChunk)}
+                    found.push(Claim{token,dimension:w.dimension.id(),id:row.id});
+                }
+            }
+        }else{
+            for row in w.farm_records(){if !native_ids.insert(row.id){return Err(SaveError::CorruptChunk)}}
+        }
+    }
+    found.sort_unstable();
+    if anchor_count!=1||dimensions.len()!=3||found!=ledger.claims{return Err(SaveError::CorruptChunk)}
+    Ok(())
+}
+fn split(data:&[u8])->Result<(Vec<u8>,Ledger),SaveError>{
+    if save_version_of(data)!=Some(VERSION)||data.len()<8+4+12+26{return Err(SaveError::CorruptChunk)}
+    let (body,check)=data.split_at(data.len()-4);
+    if crc32(body)!=u32::from_le_bytes(check.try_into().unwrap()){return Err(SaveError::ChecksumMismatch)}
+    let foot=body.len()-12;if &body[foot+8..]!=FOOTER{return Err(SaveError::CorruptChunk)}
+    let len=u32::from_le_bytes(body[foot..foot+4].try_into().unwrap())as usize;
+    let version=u32::from_le_bytes(body[foot+4..foot+8].try_into().unwrap());
+    if version==VERSION||!(26..=26+17*MAX_CLAIMS).contains(&len){return Err(SaveError::CorruptChunk)}
+    let start=foot.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
+    let ledger=Ledger::from_bytes(&body[start..foot])?;
+    let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&version.to_le_bytes());
+    let check=crc32(&base);base.extend(check.to_le_bytes());Ok((base,ledger))
+}
+fn raw_wrap(base:&[u8],ledger:&Ledger)->Result<Vec<u8>,SaveError>{
+    let old=save_version_of(base).filter(|&v|v!=VERSION).ok_or(SaveError::CorruptChunk)?;
+    if base.len()<12||crc32(&base[..base.len()-4])!=u32::from_le_bytes(base[base.len()-4..].try_into().unwrap()){return Err(SaveError::CorruptChunk)}
+    let payload=ledger.bytes()?;
+    let mut out=base[..base.len()-4].to_vec();out[4..8].copy_from_slice(&VERSION.to_le_bytes());
+    out.extend(&payload);out.extend((payload.len() as u32).to_le_bytes());out.extend(old.to_le_bytes());out.extend(FOOTER);
+    let check=crc32(&out);out.extend(check.to_le_bytes());Ok(out)
+}
+fn read_owned(data:&[u8])->Result<(SaveGame,Ledger),SaveError>{
+    if !fixture_access()||decoding_inner(){return Err(SaveError::CorruptChunk)}
+    let (base,ledger)=split(data)?;
+    let _inner=begin(&INNER)?;
+    let mut g=game_from_bytes(&base)?;validate(&g,&ledger)?;
+    if raw_wrap(&base,&ledger)?!=data{return Err(SaveError::CorruptChunk)}
+    g.versao=VERSION;Ok((g,ledger))
+}
+pub(crate) fn decode(data:&[u8])->Result<SaveGame,SaveError>{Ok(read_owned(data)?.0)}
+#[cfg(test)]
+fn wrap(base:&[u8],ledger:&Ledger)->Result<Vec<u8>,SaveError>{
+    let out=raw_wrap(base,ledger)?;read_owned(&out)?;Ok(out)
+}
+#[cfg(test)]
+fn persist(path:&Path,base:&[u8],ledger:&Ledger)->Result<(),SaveError>{
+    let bytes=wrap(base,ledger)?;
+    checked_save_write_in_scope(path,&bytes,&[VERSION])
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    const INSTANCE:u128=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5;
+    fn cow(id:u64,marker:Option<(u128,u64)>)->FarmRecord{
+        FarmRecord{id,kind:MobKind::Cow,pos:Vec3::new(4.5,220.,4.5),yaw:0.,health:7.,juvenile_ticks:0,cooldown_ticks:0,
+            sheared:false,wool_color:crate::dye_palette::DyeColor::White,egg_seconds_left:None,
+            extra:marker.map(|(instance,token)|FarmExtra::NormalEggCow{instance,token})}
+    }
+    fn base(anchor:Option<u128>,live:Option<(u128,u64)>,dim:Dimension)->Vec<u8>{
+        let seed=197;let mut ow=World::new(seed);let mut nether=World::new_dimension(seed,Dimension::Infernal);let end=World::new_dimension(seed,Dimension::Final);
+        let mut rows=vec![cow(81,None)];
+        if dim==Dimension::Overworld{if let Some(m)=live{rows.push(cow(313,Some(m)));}}
+        if anchor.is_some()||dim==Dimension::Overworld&&live.is_some(){ow.set_normal_egg_farm_schema(&rows,anchor).unwrap();}
+        else{ow.set_farm_records(&rows).unwrap();}
+        if dim==Dimension::Infernal{if let Some(m)=live{nether.set_normal_egg_farm_schema(&[cow(313,Some(m))],None).unwrap();}}
+        let p=PlayerSave::new(Vec3::new(4.5,220.,4.5),0.,0.,Vec3::new(4.5,220.,4.5),SurvivalState::new());
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        game_to_bytes_with_discoveries(seed,&ow,&p,&extras,&[(&nether,&extras),(&end,&extras)],&Weather::new(seed),None,&Default::default()).unwrap()
+    }
+    fn empty_base()->Vec<u8>{
+        let seed=197;let mut ow=World::new(seed);let nether=World::new_dimension(seed,Dimension::Infernal);let end=World::new_dimension(seed,Dimension::Final);
+        ow.set_normal_egg_farm_schema(&[],Some(INSTANCE)).unwrap();
+        let p=PlayerSave::new(Vec3::new(4.5,220.,4.5),0.,0.,Vec3::new(4.5,220.,4.5),SurvivalState::new());
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        game_to_bytes_with_discoveries(seed,&ow,&p,&extras,&[(&nether,&extras),(&end,&extras)],&Weather::new(seed),None,&Default::default()).unwrap()
+    }
+    fn ledger(token:Option<u64>,dim:Dimension)->Ledger{
+        Ledger{instance:INSTANCE,highwater:9,claims:token.into_iter().map(|token|Claim{token,dimension:dim.id(),id:313}).collect()}
+    }
+    fn export(name:&str,data:&[u8]){
+        if let Some(root)=std::env::var_os("TC_NORMAL_EGG_SCHEMA_EXPORT"){
+            let root=std::path::PathBuf::from(root);std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join(name),data).unwrap()
+        }
+    }
+    #[test]
+    fn normal_egg_schema_actual_save_cold_and_zero_claim(){
+        let scope=fixture().unwrap();
+        let old=base(None,None,Dimension::Overworld);assert!(game_from_bytes(&old).is_ok());
+        let bare=base(Some(INSTANCE),Some((INSTANCE,9)),Dimension::Overworld);
+        let l=ledger(Some(9),Dimension::Overworld);
+        let full=wrap(&bare,&l).unwrap();
+        assert!(game_from_bytes(&bare).is_err()); // fixture alone not inner authority
+        let (g,loaded)=read_owned(&full).unwrap();assert_eq!(loaded,l);
+        assert!(g.world.farm_records().iter().any(|r|r.extra==Some(FarmExtra::NormalEggCow{instance:INSTANCE,token:9})));
+        let mut restored=Vec::new();farm_save::restore(&mut restored,&g.world.farm_records(),0);
+        assert!(restored.iter().all(|m|m.id!=313));assert!(restored.iter().any(|m|m.id==81)); // no fake normal body
+        // Actual save writer and cold reader. Schema-only record transfer
+        // and retirement, not an active App body or gameplay transition.
+        let root=std::env::temp_dir().join(format!("tc-neo-schema-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+        struct Clean(std::path::PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}let _clean=Clean(root);
+        persist(&path,&bare,&l).unwrap();assert_eq!(std::fs::read(&path).unwrap(),full);
+        assert_eq!(load_game(&path).unwrap().world.farm_records().iter().filter(|r|r.id==313).count(),1);
+        let moved=base(Some(INSTANCE),Some((INSTANCE,9)),Dimension::Infernal);let lm=ledger(Some(9),Dimension::Infernal);
+        persist(&path,&moved,&lm).unwrap();
+        let gm=load_game(&path).unwrap();assert!(!gm.world.farm_records().iter().any(|r|r.id==313));
+        assert!(gm.others.iter().find(|d|d.dimension==Dimension::Infernal).unwrap().world.farm_records().iter().any(|r|r.id==313));
+        let zero=base(Some(INSTANCE),None,Dimension::Overworld);let z=ledger(None,Dimension::Overworld);
+        assert_eq!(z.highwater,9);let wrapped_zero=wrap(&zero,&z).unwrap();
+        persist(&path,&zero,&z).unwrap();
+        let (gz,back)=read_owned(&std::fs::read(&path).unwrap()).unwrap();assert_eq!(back,z);
+        assert!(has_schema(&gz));assert!(!gz.world.farm_records().iter().any(|r|r.id==313));
+        assert!(game_from_bytes(&zero).is_err());
+        let mut empty=World::new(197);empty.set_normal_egg_farm_schema(&[],Some(INSTANCE)).unwrap();
+        let (rows,anchor,_)=farm_save::decode_normal(empty.farm_archive()).unwrap();assert!(rows.is_empty());assert_eq!(anchor,Some(INSTANCE));
+        assert!(empty.set_farm_records(&[]).is_err()); // no destructive ordinary rewrite
+        let empty_bare=empty_base();let empty_full=wrap(&empty_bare,&z).unwrap();
+        let empty_cold=read_owned(&empty_full).unwrap().0;assert!(empty_cold.world.farm_records().is_empty());
+        assert!(game_from_bytes(&empty_bare).is_err());
+        export("outer-empty.dvxl",&empty_full);export("stripped-empty.dvxl",&empty_bare);
+        export("old-positive.dvxl",&old);export("outer-live.dvxl",&full);export("stripped-live.dvxl",&bare);
+        export("outer-zero.dvxl",&wrapped_zero);export("stripped-zero.dvxl",&zero);
+        drop(scope);assert!(game_from_bytes(&full).is_err());assert!(game_from_bytes(&wrapped_zero).is_err());
+        assert!(game_from_bytes(&old).is_ok());
+        println!("NORMAL_EGG_SCHEMA_COLD_OK actual_serializer=1 actual_atomic_writer=3 actual_cold_reader=3 native_row=1 moved_dimension_record=1 zero_claim_highwater=1 empty_anchor_no_fake_body=1 bare_refused=3 unscoped_outer_refused=2 old_positive=1");
+    }
+    #[test]
+    fn normal_egg_schema_invalid_ledger_and_stripped_tag_atomic(){
+        let _scope=fixture().unwrap();
+        let bare=base(Some(INSTANCE),Some((INSTANCE,9)),Dimension::Overworld);let l=ledger(Some(9),Dimension::Overworld);
+        let mut bad=l.clone();bad.instance+=1;assert!(wrap(&bare,&bad).is_err());
+        let mut bad=l.clone();bad.highwater=8;assert!(wrap(&bare,&bad).is_err());
+        let mut bad=l.clone();bad.claims[0].dimension=Dimension::Infernal.id();assert!(wrap(&bare,&bad).is_err());
+        let mut bad=l.clone();bad.claims[0].id=315;assert!(wrap(&bare,&bad).is_err());
+        let mut bad=l.clone();bad.claims.push(bad.claims[0]);assert!(wrap(&bare,&bad).is_err());
+        assert!(wrap(&bare,&ledger(None,Dimension::Overworld)).is_err());
+        assert!(wrap(&base(None,Some((INSTANCE,9)),Dimension::Overworld),&l).is_err());
+        assert!(wrap(&base(Some(INSTANCE),Some((INSTANCE+1,9)),Dimension::Overworld),&l).is_err());
+        let row=cow(313,Some((INSTANCE,9)));
+        assert!(farm_save::encode(&[row]).is_err());
+        let marked=farm_save::encode_normal(&[row],None).unwrap();
+        assert!(farm_save::decode(&marked[24..]).is_err()); // tag13 without FAR7
+        assert!(farm_save::encode_normal(&[],None).is_err());
+        assert!(farm_save::encode_normal(&[],Some(0)).is_err());
+        let full=wrap(&bare,&l).unwrap();let mut broken=full.clone();let n=broken.len();broken[n-5]^=1;
+        assert!(read_owned(&broken).is_err());
+        let root=std::env::temp_dir().join(format!("tc-neo-schema-negative-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&root);std::fs::create_dir(&root).unwrap();let path=root.join("mundo.dvxl");
+        persist(&path,&bare,&l).unwrap();let prior=std::fs::read(&path).unwrap();
+        assert!(persist(&path,&bare,&bad).is_err());assert_eq!(std::fs::read(&path).unwrap(),prior);
+        std::fs::remove_dir_all(&root).unwrap();
+        export("tag13-only.bin",&marked[24..]);
+        println!("NORMAL_EGG_SCHEMA_REFUSALS_OK foreign_missing_wrong_duplicate_highwater=8 bare_tag13=1 empty_no_anchor=1 zero_instance=1 crc=1 prior_file_unchanged=1");
+    }
+}

@@ -1,0 +1,59 @@
+name: Normal egg Cow-only private authority schema actual codecs and prior reader
+on:
+  push:
+    branches: [dot/qa-normal-egg-owner-schema]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-egg-owner-schema'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual serializer, checked writer, cold scoped reader, zero anchor and refusal
+        run: |
+          set -o pipefail
+          export TC_NORMAL_EGG_SCHEMA_EXPORT="$RUNNER_TEMP/normal-egg-owner-schema"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_schema_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/schema.log"
+          grep -q NORMAL_EGG_SCHEMA_COLD_OK "$RUNNER_TEMP/schema.log"
+          grep -q NORMAL_EGG_SCHEMA_REFUSALS_OK "$RUNNER_TEMP/schema.log"
+          cargo test --locked --features "$FEATURES" --lib farm_save:: -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_origin_core_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_detached_ -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES" --lib
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior
+          persist-credentials: false
+      - name: Exact prior package reader refuses outer and stripped live/zero/empty anchor while ordinary still opens
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_schema_prior_reader.rs ../prior/jogo/tests/qa_normal_egg_schema_prior_reader.rs
+          export TC_NORMAL_EGG_SCHEMA_EXPORT="$RUNNER_TEMP/normal-egg-owner-schema"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-egg-owner-schema}" --test qa_normal_egg_schema_prior_reader -- --nocapture | tee "$RUNNER_TEMP/prior-schema.log"
+          grep -q NORMAL_EGG_SCHEMA_PRIOR_OK "$RUNNER_TEMP/prior-schema.log"
