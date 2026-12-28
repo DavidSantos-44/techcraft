@@ -9,7 +9,7 @@ fn setup(a:&mut App)->Net{
     let at=a.player.pos.block_pos()+IVec3::new(0,2,0);
     let gen=at;let controller=at+IVec3::new(2,0,0);let drive=at+IVec3::new(4,0,0);let terminal=at+IVec3::new(5,0,0);
     let interface=drive+IVec3::new(0,0,1);let cpu=terminal+IVec3::new(1,0,0);
-    let cow_chest=interface+IVec3::new(1,0,0);let stone_chest=interface+IVec3::new(-1,0,0);
+    let cow_chest=interface+IVec3::new(1,0,0);let stone_chest=interface+IVec3::new(0,0,1); // no adjacency to the independent physical conduit
     for p in [gen,controller,drive,terminal,interface,cpu,cow_chest,stone_chest,at+IVec3::new(1,0,0),at+IVec3::new(3,0,0)]{
         assert!(a.world.is_resident(p));
     }
@@ -117,8 +117,9 @@ fn normal_egg_digital_ingress_b3a_actual_process(){
     let stone=item_slot(&a,ITEM_STONE,64);store_chest(&mut a,n.stone_chest,stone);
     assert_eq!(a.tech.digital.interfaces[&n.interface].mode,InterfaceMode::Import);
     assert_eq!(a.tech.digital.interfaces[&n.interface].cooldown,0);
+    assert!(a.tech.conduits.values().all(|c|c.item_buffer.is_none()));
     let source=a.chests[&n.cow_chest].slots;let r=tick(&mut a);
-    assert!(r.digital_networks_powered>0);assert_eq!(a.chests[&n.cow_chest].slots,source);
+    assert!(r.digital_networks_powered>0);assert_eq!(r.items_moved,8);assert!(a.tech.conduits.values().all(|c|c.item_buffer.is_none()));assert_eq!(a.chests[&n.cow_chest].slots,source);
     assert_eq!(a.chests[&n.stone_chest].slots[0].unwrap().count,56);assert_eq!(stack_count(&a,&n,ITEM_STONE),8);
     assert_eq!(stack_count(&a,&n,spawn_egg::COW),0);assert!(a.tech.digital.interfaces[&n.interface].buffer.is_none());
     assert_eq!(guard.stats().import,1);total(&a,65);
