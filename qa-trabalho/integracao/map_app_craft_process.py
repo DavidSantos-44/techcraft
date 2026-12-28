@@ -91,9 +91,19 @@ class OSInput:
         # Physical ArrowRight must carry the real E0 4D scan rather than
         # virtual-only VK39 with scan zero (which did not reach winit).
         raw=self.u.MapVirtualKeyW(key,4) # MAPVK_VK_TO_VSC_EX
-        expected={0x27:0xe04d,0x1b:0x0001}[key]
-        assert raw==expected,("native physical scan mismatch",key,hex(raw),hex(expected))
-        scan=raw&0xff;ext=1 if raw&0xff00==0xe000 else 0;flags=0x8|ext
+        if key==0x27:
+            # This runner reports base 004D in the forward direction.
+            # Prove the extended physical scan independently by its native
+            # reverse mapping, never infer ArrowRight from base alone.
+            reverse=self.u.MapVirtualKeyW(0xe04d,3) # MAPVK_VSC_TO_VK_EX
+            base_reverse=self.u.MapVirtualKeyW(0x004d,3)
+            assert raw in (0x004d,0xe04d) and reverse==0x27,("native extended ArrowRight roundtrip refused",hex(raw),hex(reverse),hex(base_reverse))
+            scan=0x4d;ext=1
+        else:
+            reverse=self.u.MapVirtualKeyW(0x0001,3)
+            assert key==0x1b and raw==0x0001 and reverse==0x1b,("native Escape roundtrip refused",key,hex(raw),hex(reverse))
+            scan=0x01;ext=0
+        flags=0x8|ext
         v=self.I();v.kind=1;v.data.ki=self.KI(0,scan,flags,0,0)
         assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
         time.sleep(.20)
@@ -101,7 +111,7 @@ class OSInput:
         finally:
             v.data.ki.flags=flags|2;assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
         time.sleep(.45);assert not self.u.GetAsyncKeyState(key)&0x8000
-        print(f'MGC_OS_PHYSICAL_KEY_OK vk={key} native_scan={raw:04x} wVk=0 flags={flags} foreground=1 queued_down_up=2',flush=True)
+        print(f'MGC_OS_PHYSICAL_KEY_OK vk={key} native_forward={raw:04x} native_reverse={reverse:02x} actual_scan={scan:02x} extended={ext} wVk=0 flags={flags} foreground=1 queued_down_up=2',flush=True)
     def click(self,x,y,right=False):
         if os.name=="nt":
             self.focus();W=self.W;u=self.u
