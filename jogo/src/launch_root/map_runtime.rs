@@ -231,3 +231,7 @@ pub mod app_transaction;
 #[cfg(feature="qa-cartography-app-craft")]
 #[path="map_app_craft.rs"]
 pub mod app_craft;
+
+#[cfg(feature="qa-cartography-app-exploration")]
+#[path="map_app_exploration.rs"]
+pub mod app_exploration;
