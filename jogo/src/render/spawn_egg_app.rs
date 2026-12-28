@@ -75,10 +75,14 @@ pub(super) fn signed_room_item(id:crate::item::ItemId)->bool{
 }
 impl App{
     pub(super) fn qa_room_item_visible(&self,id:crate::item::ItemId)->bool{
+        #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
+        if spawn_egg::catalog_by_item(id).is_some()&&normal_egg_holder_census::acquisition::active(self){return id==spawn_egg::COW}
         #[cfg(feature="qa-skeleton-egg-app")] if id==spawn_egg::SKELETON_HORSE{return self.equine_egg_active()}
         !signed_room_item(id)||self.spawn_egg_active()
     }
     pub(super) fn egg_tab_active(&self)->bool{
+        #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
+        if normal_egg_holder_census::acquisition::active(self){return true}
         #[cfg(feature="qa-skeleton-egg-app")] if self.equine_egg_active(){return true;}
         self.spawn_egg_active()
     }
@@ -104,6 +108,8 @@ impl App{
         Ok(())
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
+        #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
+        if !normal_egg_holder_census::acquisition::can_save(self){return false}
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){return self.normal_cow_fixture_can_save()}
         #[cfg(feature="qa-normal-egg-cow-fixture")]
@@ -136,6 +142,8 @@ impl App{
         if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
     }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
+        #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
+        if normal_egg_holder_census::acquisition::observe_click(self){return}
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){self.normal_cow_fixture_click();return;}
 

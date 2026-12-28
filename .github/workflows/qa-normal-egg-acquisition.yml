@@ -1,0 +1,83 @@
+name: B3 actual ordinary create and temporary Cow acquisition UI
+on:
+  push:
+    branches: [dot/qa-normal-egg-acquisition]
+    paths:
+      - jogo/src/render/spawn_egg_app.rs
+      - jogo/src/render/normal_egg_holder_census.rs
+      - jogo/src/render/normal_egg_acquisition.rs
+      - jogo/Cargo.toml
+      - jogo/tests/qa_normal_egg_acquisition_prior.rs
+      - .github/workflows/qa-normal-egg-acquisition.yml
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  acquisition:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual normal-root libtest binary in pristine disposable process
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib --no-run --message-format=json > "$RUNNER_TEMP/b3-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/b3-ui.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b3-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          root=temp/"b3-fresh-process";root.mkdir()
+          exe=root/("b3-proof.exe" if os.name=="nt" else "b3-proof")
+          shutil.copy2(records[0],exe)
+          (root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ,TC_NORMAL_EGG_B3_ROOT=str(root),TC_NORMAL_EGG_B3_EXPORT=str(temp/"b3-export"))
+          subprocess.run([str(exe),"normal_egg_acquisition_b3_actual_ui_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_B3_UI_OK "$RUNNER_TEMP/b3-ui.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib normal_egg_holder_b1_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib normal_egg_holder_b2_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-acquisition" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-acquisition" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 reads actual fresh and clean ordinary saves
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_acquisition_prior.rs ../prior-g81/jogo/tests/qa_normal_egg_acquisition_prior.rs
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_acquisition_prior -- --nocapture | tee "$RUNNER_TEMP/b3-prior.log"
+          grep -q NORMAL_EGG_B3_PRIOR_G81_OK "$RUNNER_TEMP/b3-prior.log"

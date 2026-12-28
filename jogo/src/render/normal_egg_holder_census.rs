@@ -362,3 +362,6 @@ fn normal_egg_holder_b1_real_digital_collapse_diagnostic(){
     a.survival.inventory.slots[0]=None;assert_eq!(std::fs::read(&e.save_path).unwrap(),old);
     println!("NORMAL_EGG_HOLDER_B1_DIGITAL_OK powered_actual=1 candidate_refused_before_mutation=1 legacy_deposit_collapses_count9=1 aggregate_detected_refused=1 actual_withdraw_conservation9=1 ordinary_file_unchanged=1 no_legacy_runtime_fix_claim=1");
 }
+
+#[cfg(feature="qa-normal-egg-acquisition")]
+#[path="normal_egg_acquisition.rs"] pub(super) mod acquisition;
