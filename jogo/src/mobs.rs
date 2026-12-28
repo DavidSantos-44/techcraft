@@ -1384,6 +1384,8 @@ impl Mob {
     #[cfg(test)]
     pub(crate) fn set_dolphin_moist(&mut self,secs:f32){self.dolphin_moist=secs;}
     // ---- Raposa (raposa.rs) ----
+    #[cfg(feature="visual-raposa-astra")]
+    pub(crate) fn fox_pounce_age(&self)->f32{crate::raposa::POUNCE_COOLDOWN_SECS-self.fox_pounce_cooldown}
     pub fn fox_variant(&self)->crate::raposa::Variante{self.fox_variant}
     pub fn fox_held(&self)->Option<crate::item::ItemStack>{
         (self.kind==MobKind::Fox).then_some(self.fox_held).flatten()
