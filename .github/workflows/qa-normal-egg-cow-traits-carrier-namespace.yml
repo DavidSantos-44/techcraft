@@ -1,0 +1,82 @@
+name: B4B candidate carrier namespace scan read only
+on:
+  push:
+    branches: [dot/qa-normal-egg-cow-traits-carrier]
+permissions:
+  contents: read
+jobs:
+  reserve:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 42021c4dc3f588af4bce06acbfac8bc2d8a03a02
+          - 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          - a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          - c1a911cecaddf2100b9d3c090b7474e89445091d
+          - 5221573605ecaed7bea28852e49616f0ee2867bf
+          - b65f876fb90a85bae6ab2ccf4e1716278d3928fb
+          - 05e468ede24994dd2aa14b5b7dc1f0e46456075b
+          - 8dae35d0e3dda2d7560693d2716fce3e4eede894
+          - 5f9719910f9f98005784a4f859b26be1c5fd8454
+          - b0acfe1b263bace9bc50a2d92c2cc9f7f574dfa1
+          - d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd
+          - aa04f5cc93558a966f4e920042676a10c9ab7e86
+          - 52d59346d1f6f0a7699a077e6b38e6295f943029
+          - 23168d6829458569aadad53ca7e7df1d1ccf689e
+          - 736a5ce7bacfdcf4b7074d6ffd857d50606eda1d
+          - a109a22ea0074367978fc73b44a282cd06c210a6
+          - 5513adb7cdf95895710973d65f3281f5261a5f42
+          - de1e8ed3b84948fcacb3a1475ca7c7c82efc1e6e
+          - 34c8f992a7195e3bf7adac986f42e711a38a9054
+          - 9d2c19dd41ec7bab2ddbb451ebe6e6afbb528e88
+          - b05d83c5bc65b9e093e86524bb87e8163d791e76
+          - c50d4b1571ca55b957a90bd02c6923fb6375874e
+          - ea9afaa9f55acd0613b313f40fa7381f17b30d74
+          - 29c1e3f118b1c849d243c6f0f68e0b5eeafab932
+          - 6d173429ba1b52d05cfa71462a40bc8877e3ef99
+          - d8e1e436d394a1d725d50995da60ac463a1261ea
+          - 3133f90e88db12899b69f91cd8ee162d1eda76ba
+          - 801adbe5eb4376029897fc6e8d7dedafee08d5a8
+          - 17550228b6af43820fb16c22f886198f5f955508
+          - 06e8e9422ce59a408d16851848706db5bbba27b2
+          - 09d29cfb72d3249f16d7d8e4384acd54306c7748
+          - f285ac8559ee714ba547e439588f48739a7a25db
+          - 1c23007e90c0d53fadd116c2ac1431ceb7657f39
+          - 204585eff0979ce1b1696efdac8e26cfbeaa1f44
+          - ba68029b067d20f1da6cff0630dc21eec967b777
+          - 36f6a9ef3dfbba80217b39568345a74a012a8f9f
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Exact candidate feature, outer/anchor magic and ALG1 tag scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if git grep -InEi 'qa-normal-egg-cow-traits-carrier|normal_egg_finalized_profile|NORMAL_EGG_B4B_|TC_NORMAL_EGG_B4B_|FAR8|NEO5|NEO6|944_?914_?758|894_?387_?534|911_?164_?750|0x38524146|0x354f454e|0x364f454e' -- .; then echo 'Candidate namespace collision';exit 1;else test "$?" = 1;fi
+          test ! -e jogo/src/save/normal_egg_finalized_profile.rs
+          python - <<'PY'
+          import pathlib,re,subprocess
+          paths=subprocess.check_output(['git','grep','-Il','ALG1','--','jogo/src'],text=True).splitlines()
+          assert 'jogo/src/farm_save.rs' in paths, paths
+          for name in paths:
+              src=pathlib.Path(name).read_text(encoding='utf-8')
+              if name.endswith('farm_save.rs'):
+                  # The base MobKind row code14=Dolphin is a distinct
+                  # namespace. Only ALG1 encoder/decoder tag domain here.
+                  assert 'let extra = match tag' in src
+                  decoder=src.split('let extra = match tag',1)[1].split('out[index]',1)[0]
+                  assert not re.search(r'(?m)^\s*14\s*(?:if[^=]+)?=>',decoder),name
+                  if re.search(r'out\.push\(\s*14(?:u8)?\s*\)|(?:ALG1[^\n]*tag\s*14)',src,re.I): raise AssertionError(name)
+              else:
+                  # Any other ALG1 owner with candidate tag notation is
+                  # not assumed to be an unrelated carrier.
+                  if re.search(r'ALG1[^\n]*tag\s*14|(?:out|bytes)\.push\(\s*14(?:u8)?\s*\)',src,re.I): raise AssertionError(name)
+          for magic,n in [('FAR8',944914758),('NEO5',894387534),('NEO6',911164750)]:
+              assert int.from_bytes(magic.encode(),'little')==n
+          print('NORMAL_EGG_B4B_NAMESPACE_OK exact_ref=${{ matrix.ref }} far8=944914758 neo5=894387534 neo6=911164750 ALG1_tag14_candidate_clear=1 no_new_item_id=1')
+          PY
