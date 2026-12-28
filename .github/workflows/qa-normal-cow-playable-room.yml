@@ -52,16 +52,31 @@ jobs:
             exe=techcraft-cow-qa
             cp target/release/jogo-voxel-david "$root/$exe"
           fi
-          hash=$(sha256sum "$root/$exe" | cut -d' ' -f1)
-          printf 'off\n' > "$root/atualizador.txt"
-          printf 'TECHCRAFT NORMAL COW FIXTURE MANIFEST 1\nexe=%s\nsha256=%s\nroom=qa-vaca-normal\nseed=197\ninstance=1fd9f6423ac779f299734fb11d46cab5\nupdater=off\n' "$exe" "$hash" > "$root/qa-normal-cow-manifest.txt"
+          old_hash=$(sha256sum "$root/$exe" | cut -d' ' -f1)
+          hash=$(sha256sum -b < "$root/$exe" | cut -d' ' -f1)
+          printf 'TECHCRAFT NORMAL COW FIXTURE MANIFEST 1\nexe=%s\nsha256=%s\nroom=qa-vaca-normal\nseed=197\ninstance=1fd9f6423ac779f299734fb11d46cab5\nupdater=off\n' "$exe" "$old_hash" > "$root/qa-normal-cow-manifest.txt"
+          python - "$root" "$exe" "$old_hash" "$hash" <<'PY'
+          import hashlib, pathlib, os, sys
+          root, exe, old, stdin = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+          actual = hashlib.sha256((root/exe).read_bytes()).hexdigest()
+          assert stdin == actual, (stdin, actual)
+          manifest = root/'qa-normal-cow-manifest.txt'
+          before = manifest.read_bytes()
+          expected = (f'TECHCRAFT NORMAL COW FIXTURE MANIFEST 1\nexe={exe}\nsha256={actual}\nroom=qa-vaca-normal\nseed=197\ninstance=1fd9f6423ac779f299734fb11d46cab5\nupdater=off\n').encode('ascii')
+          print(f'NORMAL_COW_MANIFEST_AUTHOR_DIAGNOSTIC old_hash={old!r} raw_hash={actual} old_bytes={len(before)} canonical_bytes={len(expected)} old_equal={int(before==expected)} cr={before.count(bytes([13]))} bom={int(before.startswith(bytes([239,187,191])))}')
+          if before != expected:
+              assert old != actual or bytes([13]) in before or before.startswith(bytes([239,187,191])), 'unexplained manifest payload'
+          manifest.write_bytes(expected)
+          (root/'atualizador.txt').write_bytes(b'off\n')
+          assert manifest.read_bytes() == expected
+          PY
           printf '@echo off\r\ncd /d "%%~dp0"\r\nset "JOGO_SEM_PAUSA=1"\r\ntechcraft-cow-qa.exe --techcraft-qa-normal-cow-room\r\nif errorlevel 1 pause\r\n' > "$root/Jogar-Vaca-QA.cmd"
           printf 'Sala descartavel: uma vaca, modo sobrevivencia fixo. Use Jogar-Vaca-QA.cmd; nao abra seus mundos. Slot 1 contem um ovo persistido antes do clique. Enquanto pendente, Q, H/F, mover/arrastar no inventario, alternar modo e quebrar estao bloqueados; visualizar inventario, selecionar hotbar, salvar/sair e F9 funcionam. Olhe para o chao inteiro e clique direito. A laje deve recusar. Depois do clique o ovo some, a vaca permanece ao salvar/reabrir. Sem reposicao ou criativo. Sala isolada sem geracao natural; nao e teste FPS. Texturas locais opcionais em textures.zip ao lado do exe.\n' > "$root/LEIA-TESTE.txt"
           export JOGO_SEM_PAUSA=1
           (cd "$root" && "./$exe" --techcraft-qa-normal-cow-prepare) | tee "$RUNNER_TEMP/cow-prepare.log"
           grep -q NORMAL_COW_PLAYABLE_PREPARED "$RUNNER_TEMP/cow-prepare.log"
           save="$root/mundos/qa-vaca-normal/mundo.dvxl"
-          before=$(sha256sum "$save"|cut -d' ' -f1)
+          before=$(sha256sum -b < "$save"|cut -d' ' -f1)
           refuse() {
             local dir="$1";shift
             if (cd "$dir" && "./$exe" "$@") > "$RUNNER_TEMP/cow-refuse.log" 2>&1; then
@@ -73,7 +88,7 @@ jobs:
           refuse "$root" --techcraft-qa-normal-cow-prepare
           refuse "$root" --techcraft-qa-normal-cow-process-proof
           refuse "$root" --techcraft-qa-normal-cow-room --extra
-          test "$(sha256sum "$save"|cut -d' ' -f1)" = "$before"
+          test "$(sha256sum -b < "$save"|cut -d' ' -f1)" = "$before"
           bad="$RUNNER_TEMP/normal-cow-bad-root"
           cp -R "$root" "$bad"
           mv "$bad/qa-normal-cow-manifest.txt" "$bad/manifest.hidden"
@@ -82,12 +97,24 @@ jobs:
           sed -i 's/^sha256=.*/sha256=bad/' "$bad/qa-normal-cow-manifest.txt"
           refuse "$bad" --techcraft-qa-normal-cow-room
           cp "$root/qa-normal-cow-manifest.txt" "$bad/qa-normal-cow-manifest.txt"
+          python - "$bad/qa-normal-cow-manifest.txt" <<'PY'
+          import pathlib, sys
+          p=pathlib.Path(sys.argv[1]);p.write_bytes(p.read_bytes().replace(b'\n',b'\r\n'))
+          PY
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          cp "$root/qa-normal-cow-manifest.txt" "$bad/qa-normal-cow-manifest.txt"
+          python - "$bad/qa-normal-cow-manifest.txt" <<'PY'
+          import pathlib, sys
+          p=pathlib.Path(sys.argv[1]);p.write_bytes(bytes([239,187,191])+p.read_bytes())
+          PY
+          refuse "$bad" --techcraft-qa-normal-cow-room
+          cp "$root/qa-normal-cow-manifest.txt" "$bad/qa-normal-cow-manifest.txt"
           mv "$bad/mundos/qa-vaca-normal/qa-normal-cow-room.txt" "$bad/scene.hidden"
           refuse "$bad" --techcraft-qa-normal-cow-room
           mv "$bad/scene.hidden" "$bad/mundos/qa-vaca-normal/qa-normal-cow-room.txt"
           mkdir "$bad/mundos/foreign"
           refuse "$bad" --techcraft-qa-normal-cow-room
-          test "$(sha256sum "$bad/mundos/qa-vaca-normal/mundo.dvxl"|cut -d' ' -f1)" = "$before"
+          test "$(sha256sum -b < "$bad/mundos/qa-vaca-normal/mundo.dvxl"|cut -d' ' -f1)" = "$before"
           if (cd "$RUNNER_TEMP" && "$root/$exe" --techcraft-qa-normal-cow-room) > "$RUNNER_TEMP/cow-cwd-refuse.log" 2>&1; then exit 1; fi
           grep -q NORMAL_COW_PLAYABLE_REFUSED "$RUNNER_TEMP/cow-cwd-refuse.log"
           proof="$RUNNER_TEMP/normal-cow-process-proof"
@@ -96,8 +123,8 @@ jobs:
           export TC_NORMAL_COW_PLAYABLE_EXPORT="$RUNNER_TEMP/cow-playable-proof-export"
           (cd "$proof" && "./$exe" --techcraft-qa-normal-cow-process-proof) | tee "$RUNNER_TEMP/cow-process.log"
           grep -q NORMAL_COW_PLAYABLE_PROCESS_OK "$RUNNER_TEMP/cow-process.log"
-          test "$(sha256sum "$save"|cut -d' ' -f1)" = "$before"
-          echo "NORMAL_COW_PLAYABLE_BINARY_SCOPE_OK prep=1 noargs=1 extra=1 duplicate_prep=1 no_proof_marker=1 manifest_missing_hash_scene_otherworld_cwd=5 delivery_unchanged=1"
+          test "$(sha256sum -b < "$save"|cut -d' ' -f1)" = "$before"
+          echo "NORMAL_COW_PLAYABLE_BINARY_SCOPE_OK prep=1 noargs=1 extra=1 duplicate_prep=1 no_proof_marker=1 manifest_missing_hash_crlf_bom_scene_otherworld_cwd=7 delivery_unchanged=1"
           if [ "$RUNNER_OS" = Windows ]; then
             gui="$RUNNER_TEMP/normal-cow-gui-proof"
             cp -R "$root" "$gui"
