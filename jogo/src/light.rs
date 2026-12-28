@@ -289,6 +289,52 @@ fn compute_light_into_with<F: Fn(IVec3) -> (BlockId, u8, u8),Q:LightStack>(
     block_queue.relax(&mut chunk,false);
 }
 
+
+// Isolated QA path: exact world-supplied side/local light values. The
+// original world-position closure remains the normal reference.
+#[cfg(feature="qa-live-stream-telemetry")]
+pub(crate) fn compute_chunk_light_direct<F:Fn(usize,i32,i32)->(u8,u8)>(chunk:&mut Chunk,border:F,ambient:Option<u8>){
+    let summaries=*chunk.section_summaries();let(blocks,sky,block)=chunk.light_parts_mut();
+    let mut target=LightTarget{blocks,sky,block};target.sky_light_mut().fill(0);target.block_light_mut().fill(0);
+    let mut sky_queue=Vec::<(i32,i32,i32)>::new();let mut block_queue=Vec::<(i32,i32,i32)>::new();
+    if let Some(a)=ambient{seed_ambient(&mut target,&summaries,a);}else{
+        #[cfg(feature="qa-light-boundary-closure")]
+        if direct_sky_enabled(){seed_sky_impl::<true>(&mut target,&summaries,&mut sky_queue);}else{seed_sky(&mut target,&summaries,&mut sky_queue);}
+        #[cfg(not(feature="qa-light-boundary-closure"))]
+        seed_sky(&mut target,&summaries,&mut sky_queue);
+    }
+    seed_emissives(&mut target,&summaries,&mut block_queue);
+    seed_border_direct(&mut target,&summaries,&border,&mut sky_queue,&mut block_queue);
+    sky_queue.relax(&mut target,true);block_queue.relax(&mut target,false);
+}
+#[cfg(feature="qa-live-stream-telemetry")]
+fn seed_border_direct<F:Fn(usize,i32,i32)->(u8,u8)>(chunk:&mut LightTarget<'_>,summaries:&[SectionSummary;SECTIONS_PER_CHUNK],
+    border:&F,sky_queue:&mut impl LightStack,block_queue:&mut impl LightStack){
+    let table=class_table();
+    for(section,summary)in summaries.iter().enumerate(){if summary.all_opaque(){continue;}let y0=section as i32*SECTION_HEIGHT;
+        for lx in [0,CHUNK_SIZE-1]{for y in y0..y0+SECTION_HEIGHT{for lz in 0..CHUNK_SIZE{
+            seed_border_cell_direct(chunk,table,border,sky_queue,block_queue,lx,y,lz);
+        }}}
+        for lz in [0,CHUNK_SIZE-1]{for y in y0..y0+SECTION_HEIGHT{for lx in 1..CHUNK_SIZE-1{
+            seed_border_cell_direct(chunk,table,border,sky_queue,block_queue,lx,y,lz);
+        }}}
+    }
+}
+#[cfg(feature="qa-live-stream-telemetry")]
+#[allow(clippy::too_many_arguments)]
+fn seed_border_cell_direct<F:Fn(usize,i32,i32)->(u8,u8)>(chunk:&mut LightTarget<'_>,table:&[crate::chunk::BlockClass],
+    border:&F,sky_queue:&mut impl LightStack,block_queue:&mut impl LightStack,lx:i32,y:i32,lz:i32){
+    let i=Chunk::cell_index(lx,y,lz);let class=classify(table,chunk.blocks[i]);if class.opaque{return;}let att=class.light_attenuation.max(1);
+    let mut apply=|side,t|{let(nsky,nblock)=border(side,y,t);
+        let sky_in=nsky.saturating_sub(att);if sky_in>chunk.sky_light_mut()[i]{chunk.sky_light_mut()[i]=sky_in;sky_queue.push_cell((lx,y,lz));}
+        let block_in=nblock.saturating_sub(att);if block_in>chunk.block_light_mut()[i]{chunk.block_light_mut()[i]=block_in;block_queue.push_cell((lx,y,lz));}
+    };
+    // Exact baseline order: -X,+X,-Z,+Z, then vertical. The authenticated
+    // world reader always returns zero for vertical outside 0..HEIGHT.
+    if lx==0{apply(1,lz);}if lx==CHUNK_SIZE-1{apply(0,lz);}
+    if lz==0{apply(3,lx);}if lz==CHUNK_SIZE-1{apply(2,lx);}
+}
+
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
 /// no índice linear (y é o eixo mais externo).
 fn section_range(section: usize) -> std::ops::Range<usize> {

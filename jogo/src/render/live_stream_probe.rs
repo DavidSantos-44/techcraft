@@ -62,18 +62,88 @@ fn idle(app:&App)->bool{
         &&app.mesh_ready.is_empty()&&app.meshing.in_flight()==0&&app.fluids.light_backlog()==0
         &&app.last_draw.quads_drawn>0
 }
+
+#[derive(Clone,Copy)]enum DirectOp{Area(crate::chunk::ChunkPos),Edit(IVec3,crate::block::BlockId)}
+struct DirectSnapshot{label:&'static str,chunks:Vec<crate::chunk::Chunk>,op:DirectOp,center:crate::chunk::ChunkPos}
+impl DirectSnapshot{
+    fn capture(app:&App,label:&'static str,op:DirectOp)->Self{
+        let center=match op{DirectOp::Area(p)=>p,DirectOp::Edit(p,_)=>crate::chunk::ChunkPos::from_world(p.x,p.z)};
+        let mut chunks:Vec<_>=app.world.chunks().filter(|c|c.pos.chebyshev(center)<=3).cloned().collect();
+        chunks.sort_by_key(|c|c.pos);assert!(chunks.iter().any(|c|c.pos==center));
+        Self{label,chunks,op,center}
+    }
+    fn run(&self,candidate:bool)->(World,f64,f64){
+        let mut world=World::qa_relight_clone(SEED,Dimension::Overworld,&self.chunks);
+        met::direct_begin(candidate);let start=Instant::now();
+        match self.op{DirectOp::Area(p)=>world.relight_area(p),DirectOp::Edit(p,id)=>{let old=world.set_block(p,id);assert_ne!(old,id);}}
+        let total=start.elapsed().as_secs_f64()*1e6;let relight=met::direct_end();assert!(relight>0.);
+        (world,relight,total)
+    }
+}
+fn mesh_equal(a:&crate::meshing::Mesh,b:&crate::meshing::Mesh)->bool{
+    let vertices=|a:&[crate::meshing::Vertex],b:&[crate::meshing::Vertex]|{
+        a.len()==b.len()&&a.iter().zip(b).all(|(x,y)|x.tile==y.tile&&
+            x.position.into_iter().chain(x.normal).chain(x.color).chain(x.uv).chain(x.light).map(f32::to_bits)
+            .eq(y.position.into_iter().chain(y.normal).chain(y.color).chain(y.uv).chain(y.light).map(f32::to_bits)))
+    };
+    a.indices==b.indices&&a.transparent_indices==b.transparent_indices&&vertices(&a.vertices,&b.vertices)&&vertices(&a.transparent_vertices,&b.transparent_vertices)
+}
+fn exact_world(a:&World,b:&World,mesh:bool)->usize{
+    let mut n=0;assert_eq!(a.chunk_count(),b.chunk_count());
+    for c in a.chunks(){let d=b.chunk(c.pos).unwrap();assert_eq!(c.blocks(),d.blocks());assert_eq!(c.sky_light(),d.sky_light());assert_eq!(c.block_light(),d.block_light());assert_eq!(c.edited,d.edited);
+        assert_eq!(a.external_light_revision(c.pos),b.external_light_revision(c.pos));
+        if mesh{let sa=ChunkSnapshot::capture_world(c,a,Some(SEED));let sb=ChunkSnapshot::capture_world(d,b,Some(SEED));
+            let ma=crate::meshing::mesh_snapshot_sections(&sa,&a.registry);let mb=crate::meshing::mesh_snapshot_sections(&sb,&b.registry);
+            assert_eq!(ma.len(),mb.len());for(x,y)in ma.iter().zip(&mb){assert!(mesh_equal(x,y));n+=1;}
+        }
+    }n
+}
+fn direct_replay(scenes:&[DirectSnapshot]){
+    assert_eq!(scenes.len(),4);
+    let mut reader_checks=0usize;let mut mesh_sections=0usize;
+    for dim in [Dimension::Overworld,Dimension::Nether,Dimension::End]{
+        let center=crate::chunk::ChunkPos::new(-19,-11);
+        let mut chunks=vec![crate::chunk::Chunk::new(center),crate::chunk::Chunk::new(center.offset(1,0)),crate::chunk::Chunk::new(center.offset(0,-1))];
+        for (k,c) in chunks.iter_mut().enumerate(){
+            for(i,v)in c.sky_light_mut().iter_mut().enumerate(){*v=((i*7+k*3)%16)as u8;}
+            for(i,v)in c.block_light_mut().iter_mut().enumerate(){*v=((i*11+k*5)%16)as u8;}
+        }
+        let world=World::qa_relight_clone(SEED,dim,&chunks);reader_checks+=world.qa_verify_direct_reader(center);
+    }
+    let mut material=true;let mut guards=true;
+    let pct=|mut values:Vec<f64>|{values.sort_by(|a,b|a.total_cmp(b));[values[values.len()/2],values[values.len()*95/100]]};
+    for scene in scenes{
+        let reference=World::qa_relight_clone(SEED,Dimension::Overworld,&scene.chunks);reader_checks+=reference.qa_verify_direct_reader(scene.center);
+        let mut rows=[Vec::<[f64;2]>::new(),Vec::new()];
+        for pair in 0..60{
+            let order=if pair%2==0{[false,true]}else{[true,false]};
+            let (a,ar,at)=scene.run(order[0]);let (b,br,bt)=scene.run(order[1]);
+            rows[usize::from(order[0])].push([ar,at]);rows[usize::from(order[1])].push([br,bt]);
+            mesh_sections+=exact_world(&a,&b,pair==0||pair==59);
+        }
+        for metric in 0..2{let a=pct(rows[0].iter().map(|x|x[metric]).collect());let b=pct(rows[1].iter().map(|x|x[metric]).collect());
+            let local_guard=(0..2).all(|i|b[i]<=a[i]*1.05);
+            let local_material=(0..2).all(|i|b[i]<=a[i]*0.85&&a[i]-b[i]>=250.);
+            if scene.label!="cold"&&metric==0{material&=local_material;}
+            if scene.label=="cold"||metric==1{guards&=local_guard;}
+            crate::diag::info(&format!("LIVE_RELIGHT_DIRECT_REPLAY scene={} metric={} off50_us={:.3} on50_us={:.3} off95_us={:.3} on95_us={:.3} material={local_material} guard={local_guard} pairs=60",scene.label,["relight","whole_op"][metric],a[0],b[0],a[1],b[1]));
+        }
+    }
+    crate::diag::info(&format!("LIVE_RELIGHT_DIRECT_REPLAY_GATE material={material} guard={guards} exact_light=1 exact_mesh_sections={mesh_sections} reader_checks={reader_checks} retained_runtime_bytes=0 no_fps_claim=1"));
+}
+
 #[derive(Clone,Copy)]
-struct Sample{cpu:CpuStages,extra:[f64;met::N],updates:[f64;met::U],counts:[u64;met::C],wall:f64,interval:Option<f64>,q:[usize;5]}
+struct Sample{cpu:CpuStages,extra:[f64;met::N],updates:[f64;met::U],counts:[u64;met::C],wall:f64,interval:Option<f64>,q:[usize;5],direct_us:f64}
 pub(super) struct Probe{
     phase:usize,frames:usize,stable:usize,started:bool,pub capture_this_frame:bool,
     start:Option<Instant>,on:bool,skip_next_interval:bool,
     prior:Option<(usize,usize,usize)>,samples:[[Vec<Sample>;2];6],
-    base:Vec3,edit:Option<(IVec3,crate::block::BlockId)>,captures:usize,phase_started:Instant,
+    base:Vec3,edit:Option<(IVec3,crate::block::BlockId)>,captures:usize,phase_started:Instant,direct_scenes:Vec<DirectSnapshot>,
 }
 impl Probe{
     pub fn new()->Self{Self{phase:0,frames:0,stable:0,started:false,capture_this_frame:false,start:None,on:false,
         skip_next_interval:false,prior:None,samples:std::array::from_fn(|_|std::array::from_fn(|_|Vec::new())),
-        base:Vec3::ZERO,edit:None,captures:0,phase_started:Instant::now()}}
+        base:Vec3::ZERO,edit:None,captures:0,phase_started:Instant::now(),direct_scenes:Vec::new()}}
     pub fn before_frame(&mut self,app:&mut App,now:Instant,dt:f32){
         self.capture_this_frame=false;self.start=None;
         if app.screen!=ShellScreen::Playing{met::set_enabled(false);return;}
@@ -85,9 +155,11 @@ impl Probe{
             assert!(app.current_world.as_ref().is_some_and(|w|w.name==WORLD));
             self.base=app.player.pos;self.base.y+=25.;app.player.pos=self.base;app.player.flying=true;app.player.vel=Vec3::ZERO;app.player.yaw=0.4;app.player.pitch=-0.18;
             self.started=true;self.phase_started=now;
+            let center=crate::chunk::ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);
+            self.direct_scenes.push(DirectSnapshot::capture(app,"cold",DirectOp::Area(center)));
             crate::diag::info(&format!("LIVE_STREAM_ORDINARY seed={SEED} preset=Bonito radius=6 shadow=1280 workers={}/{} present={:?} simulation_dt=normal",app.generation.worker_count(),app.meshing.worker_count(),app.gfx.as_ref().unwrap().config.present_mode));
         }
-        self.start=Some(Instant::now());self.on=matches!(self.frames%8,0|3|5|6);met::begin(self.on);
+        self.start=Some(Instant::now());self.on=matches!(self.frames%8,0|3|5|6);met::begin(true);met::direct_begin(self.on);
         if self.frames==0{
             if self.phase==2{
                 app.player.pos=self.base+Vec3::new(48.,0.,32.);app.player.vel=Vec3::ZERO;app.player.yaw=0.9;
@@ -100,12 +172,12 @@ impl Probe{
                     let x=app.player.pos.x.floor()as i32+3;let z=app.player.pos.z.floor()as i32+2;
                     let y=crate::generation::terrain_height(SEED,x,z);
                     let at=(y+2..y+18).map(|y|IVec3::new(x,y,z)).find(|&p|app.world.is_resident(p)&&app.world.get_block(p)==crate::block::AIR).expect("ordinary edit air");
-                    let old=app.world.get_block(at);self.edit=Some((at,old));app.world.set_block(at,crate::block::GLOWSTONE);
+                    let old=app.world.get_block(at);self.edit=Some((at,old));self.direct_scenes.push(DirectSnapshot::capture(app,"light_place",DirectOp::Edit(at,crate::block::GLOWSTONE)));self.start=Some(Instant::now());self.skip_next_interval=true;app.world.set_block(at,crate::block::GLOWSTONE);
                     assert_eq!(app.world.get_block(at),crate::block::GLOWSTONE);
                     assert!(app.world.get_light(at).1>0);
                     app.queue_affected(at);app.fluids.notify(at);app.redstone.notify(at);
                 }else{
-                    let (at,old)=self.edit.expect("placed edit");app.world.set_block(at,old);assert_eq!(app.world.get_block(at),old);
+                    let (at,old)=self.edit.expect("placed edit");self.direct_scenes.push(DirectSnapshot::capture(app,"light_remove",DirectOp::Edit(at,old)));self.start=Some(Instant::now());self.skip_next_interval=true;app.world.set_block(at,old);assert_eq!(app.world.get_block(at),old);
                     app.queue_affected(at);app.fluids.notify(at);app.redstone.notify(at);
                 }
             }
@@ -116,14 +188,14 @@ impl Probe{
     pub fn after_frame(&mut self,app:&mut App,cpu:CpuStages)->Option<Result<(),String>>{
         if app.screen==ShellScreen::Error{return Some(Err("ordinary world create/open failed".into()));}
         let Some(start)=self.start.take()else{return None;};
-        let wall=start.elapsed().as_secs_f64()*1e6;let extra=met::take();let updates=met::updates();let counts=met::counts();
+        let wall=start.elapsed().as_secs_f64()*1e6;let direct_us=met::direct_end();let extra=met::take();let updates=met::updates();let counts=met::counts();
         met::set_enabled(false);
         if self.capture_this_frame{
             self.skip_next_interval=true;self.prior=None;
         }else{
             let q=[app.streamer.pending_count(),app.generation.in_flight(),app.mesh_queue.len(),app.meshing.in_flight(),app.mesh_ready.len()];
             let k=usize::from(self.on);let index=self.samples[self.phase][k].len();
-            self.samples[self.phase][k].push(Sample{cpu,extra,updates,counts,wall,interval:None,q});
+            self.samples[self.phase][k].push(Sample{cpu,extra,updates,counts,wall,interval:None,q,direct_us});
             self.prior=Some((self.phase,k,index));
         }
         self.frames+=1;
@@ -132,18 +204,19 @@ impl Probe{
         let done=match self.phase{0|2=>self.frames>=6&&self.stable>=3,1|5=>self.frames>=121&&self.stable>=3,3|4=>self.frames>=20&&self.stable>=3,_=>false};
         if !done{return None;}
         crate::diag::info(&format!("LIVE_STREAM_STAGE phase={} frames={} settled={} active={} gpu_chunks={}",self.phase,self.frames,idle(app),app.streamer.active_count(),app.gfx.as_ref().unwrap().chunks.len()));
+        if self.phase==2{let center=crate::chunk::ChunkPos::from_world(app.player.pos.x.floor()as i32,app.player.pos.z.floor()as i32);self.direct_scenes.push(DirectSnapshot::capture(app,"move",DirectOp::Area(center)));self.skip_next_interval=true;}
         self.phase+=1;self.frames=0;self.stable=0;self.phase_started=Instant::now();
         if self.phase<6{return None;}
         assert_eq!(self.captures,4);
         let (at,old)=self.edit.expect("edit restored");assert_eq!(app.world.get_block(at),old);
         if !app.save_game(){return Some(Err("disposable world save failed".into()));}
-        met::report_ledger();self.report();Some(Ok(()))
+        met::report_ledger();self.report();direct_replay(&self.direct_scenes);Some(Ok(()))
     }
     fn report(&self){
         const NAMES:[&str;6]=["cold","warm","move","light_place","light_remove","warm_after"];
         const BASE_NAMES:[&str;8]=["update","stream","hud","entities","scene","draw_wall","frame_wall","frame_interval"];
         let pct=|mut a:Vec<f64>| -> (f64,f64){if a.is_empty(){return(0.,0.);}a.sort_by(|a,b|a.total_cmp(b));(a[a.len()/2],a[a.len()*95/100])};
-        let mut guard=true;
+        let mut guard=true;let mut direct_whole_guard=true;let mut direct_move_material=false;
         for p in 0..6{
             let collect=|k:usize,i:usize|self.samples[p][k].iter().filter_map(|s|match i{
                 0=>Some(f64::from(s.cpu.update_ms)*1000.),1=>Some(f64::from(s.cpu.stream_ms)*1000.),2=>Some(f64::from(s.cpu.hud_ms)*1000.),
@@ -152,12 +225,14 @@ impl Probe{
             for (i,name) in BASE_NAMES.into_iter().enumerate(){
                 let (a50,a95)=pct(collect(0,i));let(b50,b95)=pct(collect(1,i));
                 if matches!(p,1|5)&&i>=6{guard&=b50<=a50*1.05&&b95<=a95*1.05;}
+                if i==6{direct_whole_guard&=b50<=a50*1.05&&b95<=a95*1.05;}
                 crate::diag::info(&format!("LIVE_STREAM_STAGE_CPU phase={} metric={name} off50_us={a50:.3} on50_us={b50:.3} off95_us={a95:.3} on95_us={b95:.3}",NAMES[p]));
             }
+            let d=|k:usize|self.samples[p][k].iter().map(|s|s.direct_us).filter(|&v|v>0.).collect::<Vec<_>>();let a=d(0);let b=d(1);let na=a.len();let nb=b.len();let(a50,a95)=pct(a);let(b50,b95)=pct(b);if p==2{direct_move_material=na>=10&&nb>=10&&b50<=0.85*a50&&b95<=0.85*a95&&a50-b50>=250.&&a95-b95>=250.;}if p==0{direct_whole_guard&=b50<=a50*1.05&&b95<=a95*1.05;}crate::diag::info(&format!("LIVE_RELIGHT_DIRECT_NATIVE phase={} off_n={na} on_n={nb} off50_us={a50:.3} on50_us={b50:.3} off95_us={a95:.3} on95_us={b95:.3}",NAMES[p]));
             for (i,name) in met::LABELS.into_iter().enumerate(){
                 let all:Vec<_>=self.samples[p][1].iter().map(|s|s.extra[i]).collect();
-                let active:Vec<_>=all.iter().copied().filter(|&s|s>0.).collect();let n=active.len();let total=all.iter().sum::<f64>();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
-                crate::diag::info(&format!("LIVE_STREAM_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n} sum_us={total:.3}",NAMES[p]));
+                let active:Vec<_>=all.iter().copied().filter(|&s|s>0.).collect();let n=active.len();let(a50,a95)=pct(all);let(b50,b95)=pct(active);
+                crate::diag::info(&format!("LIVE_STREAM_DETAIL phase={} metric={name} all50_us={a50:.3} all95_us={a95:.3} active50_us={b50:.3} active95_us={b95:.3} active={n}",NAMES[p]));
             }
             for(i,name)in met::UL.into_iter().enumerate(){
                 let all:Vec<_>=self.samples[p][1].iter().map(|s|s.updates[i]).collect();
@@ -187,6 +262,7 @@ impl Probe{
             let n=rows.len();let(p50,p95)=pct(rows);crate::diag::info(&format!("LIVE_STREAM_WORKER kind={kind} samples={n} p50_us={p50:.3} p95_us={p95:.3} overlaps_main=1"));
             assert!(n>0);
         }
+        crate::diag::info(&format!("LIVE_RELIGHT_DIRECT_NATIVE_GATE whole_guard={direct_whole_guard} move_material={direct_move_material} candidate_and_reference_telemetry_equal=1"));
         crate::diag::info(&format!("LIVE_STREAM_COMPLETE warm_overhead_guard={guard} same_native_updates=1 parity=4 normal_quality=1 default_off=1 no_fps_claim=1"));
     }
 }

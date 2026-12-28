@@ -121,3 +121,15 @@ pub fn report_ledger(){
         }
     });ACTIVE.store(false,Ordering::Relaxed);
 }
+
+thread_local!{
+    static DIRECT_SELECTED:Cell<bool>=Cell::new(false);
+    static DIRECT_TIMING:Cell<bool>=Cell::new(false);
+    static DIRECT_GROUP_US:Cell<f64>=Cell::new(0.);
+}
+pub fn direct_selected()->bool{DIRECT_SELECTED.with(|x|x.get())}
+pub fn direct_begin(candidate:bool){DIRECT_SELECTED.with(|x|x.set(candidate));DIRECT_TIMING.with(|x|x.set(true));DIRECT_GROUP_US.with(|x|x.set(0.));}
+pub fn direct_end()->f64{DIRECT_SELECTED.with(|x|x.set(false));DIRECT_TIMING.with(|x|x.set(false));DIRECT_GROUP_US.with(|x|x.get())}
+pub struct DirectGroup(Option<Instant>);
+pub fn direct_group()->DirectGroup{DirectGroup(DIRECT_TIMING.with(|x|x.get()).then(Instant::now))}
+impl Drop for DirectGroup{fn drop(&mut self){if let Some(t)=self.0{DIRECT_GROUP_US.with(|a|a.set(a.get()+t.elapsed().as_secs_f64()*1e6));}}}

@@ -1533,11 +1533,70 @@ impl World {
     ) {
         let Some(mut chunk) = self.chunks.remove(&pos) else { return };
         let ambient = self.dimension.ambient_sky_light();
+        #[cfg(feature="qa-live-stream-telemetry")]
+        if crate::live_stream_telemetry::direct_selected()&&!light::hybrid_runtime_enabled(){
+            light::compute_chunk_light_direct(&mut chunk,self.relight_direct_border(pos,excluded,phase1,ambient),ambient);
+            self.chunks.insert(pos,chunk);return;
+        }
         light::compute_chunk_light_ambient(
             &mut chunk, &self.registry,
             self.relight_border(pos, excluded, phase1, ambient), ambient,
         );
         self.chunks.insert(pos, chunk);
+    }
+
+
+    #[cfg(feature="qa-live-stream-telemetry")]
+    fn relight_direct_border<'a>(&'a self,pos:ChunkPos,excluded:Option<&HashSet<ChunkPos>>,phase1:Option<FirstPass<'a>>,ambient:Option<u8>)->impl Fn(usize,i32,i32)->(u8,u8)+'a {
+        let dirs=LIGHT_SIDES;
+        let neighbors:[Option<&Chunk>;4]=dirs.map(|(dx,dz)|self.chunks.get(&pos.offset(dx,dz)));
+        let neighbor_excluded:[bool;4]=dirs.map(|(dx,dz)|excluded.is_some_and(|g|g.contains(&pos.offset(dx,dz))));
+        let drafts:[BorderDraft<'_>;4]=std::array::from_fn(|d|{let(dx,dz)=dirs[d];let neighbor=pos.offset(dx,dz);
+            match phase1{
+                Some(FirstPass::Complete(map))=>map.get(&neighbor).map_or(BorderDraft::Live,BorderDraft::Complete),
+                Some(FirstPass::Borders(map))=>map.get(&neighbor).map_or(BorderDraft::Live,|faces|BorderDraft::Face(&faces[d])),
+                None=>BorderDraft::Live,
+            }
+        });
+        move |dir,y,t|{
+            if !(0..WORLD_HEIGHT).contains(&y){return (0,0);}
+            if neighbor_excluded[dir]{return (ambient.unwrap_or(0),0);}
+            let Some(c)=neighbors[dir]else{return (ambient.unwrap_or(0),0);};
+            let(lx,lz)=match dir{0=>(0,t),1=>(CHUNK_SIZE-1,t),2=>(t,0),_=>(t,CHUNK_SIZE-1)};
+            match drafts[dir]{
+                BorderDraft::Complete((sky,block))=>{let i=Chunk::cell_index(lx,y,lz);(sky[i],block[i])},
+                BorderDraft::Face(face)=>face[(y*CHUNK_SIZE+t)as usize],
+                BorderDraft::Live=>c.light(lx,y,lz),
+            }
+        }
+    }
+
+    #[cfg(feature="qa-live-stream-telemetry")]
+    pub(crate) fn qa_relight_clone(seed:u64,dimension:Dimension,chunks:&[Chunk])->Self{
+        let mut world=Self::new_dimension(seed,dimension);
+        world.chunks.extend(chunks.iter().map(|c|(c.pos,c.clone())));world
+    }
+
+    #[cfg(feature="qa-live-stream-telemetry")]
+    pub(crate) fn qa_verify_direct_reader(&self,pos:ChunkPos)->usize{
+        let ambient=self.dimension.ambient_sky_light();
+        let group:HashSet<_>=LIGHT_SIDES.into_iter().enumerate().filter_map(|(i,(dx,dz))|(i%2==0).then(||pos.offset(dx,dz))).collect();
+        let mut complete=HashMap::new();let mut faces=HashMap::new();
+        let center:HashSet<_>=[pos].into_iter().collect();
+        for(dx,dz)in LIGHT_SIDES{let nei=pos.offset(dx,dz);if let Some(c)=self.chunks.get(&nei){
+            complete.insert(nei,(c.sky_light().to_vec(),c.block_light().to_vec()));faces.insert(nei,light_faces(c,&center));
+        }}
+        let mut n=0;let(ox,oz)=pos.origin();
+        for mode in 0..4{
+            let(ex,pa)=match mode{0=>(None,None),1=>(Some(&group),None),2=>(None,Some(FirstPass::Complete(&complete))),_=>(None,Some(FirstPass::Borders(&faces)))};
+            let original=self.relight_border(pos,ex,pa,ambient);let direct=self.relight_direct_border(pos,ex,pa,ambient);
+            for side in 0..4{for y in -1..=WORLD_HEIGHT{for t in 0..CHUNK_SIZE{
+                let(x,z)=match side{0=>(ox+CHUNK_SIZE,oz+t),1=>(ox-1,oz+t),2=>(ox+t,oz+CHUNK_SIZE),_=>(ox+t,oz-1)};
+                let(_,a,b)=original(IVec3::new(x,y,z));assert_eq!((a,b),direct(side,y,t));n+=1;
+            }}}
+            for y in [-1,WORLD_HEIGHT]{for x in 0..CHUNK_SIZE{for z in 0..CHUNK_SIZE{let(_,a,b)=original(IVec3::new(ox+x,y,oz+z));assert_eq!((a,b),(0,0));n+=1;}}}
+        }
+        n
     }
 
     fn relight_border<'a>(
@@ -1618,6 +1677,8 @@ impl World {
     pub fn relight_positions(&mut self, positions: &[ChunkPos]) {
         #[cfg(feature="qa-live-stream-telemetry")]
         let _live_light=crate::live_stream_telemetry::mark(crate::live_stream_telemetry::LIGHT);
+        #[cfg(feature="qa-live-stream-telemetry")]
+        let _direct_cost=crate::live_stream_telemetry::direct_group();
         let mut set: Vec<ChunkPos> = Vec::new();
         for &pos in positions {
             if self.chunks.contains_key(&pos) && !set.contains(&pos) {
