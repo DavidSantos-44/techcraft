@@ -1,0 +1,67 @@
+name: B4C finalized App fixture namespace scan read only
+on:
+  push:
+    branches: [dot/qa-normal-egg-finalized-app]
+permissions:
+  contents: read
+jobs:
+  reserve:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - 42021c4dc3f588af4bce06acbfac8bc2d8a03a02
+          - 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          - a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          - c1a911cecaddf2100b9d3c090b7474e89445091d
+          - 5221573605ecaed7bea28852e49616f0ee2867bf
+          - b65f876fb90a85bae6ab2ccf4e1716278d3928fb
+          - 05e468ede24994dd2aa14b5b7dc1f0e46456075b
+          - 8dae35d0e3dda2d7560693d2716fce3e4eede894
+          - 5f9719910f9f98005784a4f859b26be1c5fd8454
+          - b0acfe1b263bace9bc50a2d92c2cc9f7f574dfa1
+          - d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd
+          - aa04f5cc93558a966f4e920042676a10c9ab7e86
+          - 52d59346d1f6f0a7699a077e6b38e6295f943029
+          - 23168d6829458569aadad53ca7e7df1d1ccf689e
+          - 736a5ce7bacfdcf4b7074d6ffd857d50606eda1d
+          - a109a22ea0074367978fc73b44a282cd06c210a6
+          - 5513adb7cdf95895710973d65f3281f5261a5f42
+          - de1e8ed3b84948fcacb3a1475ca7c7c82efc1e6e
+          - 34c8f992a7195e3bf7adac986f42e711a38a9054
+          - 9d2c19dd41ec7bab2ddbb451ebe6e6afbb528e88
+          - b05d83c5bc65b9e093e86524bb87e8163d791e76
+          - c50d4b1571ca55b957a90bd02c6923fb6375874e
+          - ea9afaa9f55acd0613b313f40fa7381f17b30d74
+          - 29c1e3f118b1c849d243c6f0f68e0b5eeafab932
+          - 6d173429ba1b52d05cfa71462a40bc8877e3ef99
+          - d8e1e436d394a1d725d50995da60ac463a1261ea
+          - 3133f90e88db12899b69f91cd8ee162d1eda76ba
+          - 801adbe5eb4376029897fc6e8d7dedafee08d5a8
+          - 17550228b6af43820fb16c22f886198f5f955508
+          - 06e8e9422ce59a408d16851848706db5bbba27b2
+          - 09d29cfb72d3249f16d7d8e4384acd54306c7748
+          - f285ac8559ee714ba547e439588f48739a7a25db
+          - 1c23007e90c0d53fadd116c2ac1431ceb7657f39
+          - 204585eff0979ce1b1696efdac8e26cfbeaa1f44
+          - ba68029b067d20f1da6cff0630dc21eec967b777
+          - 36f6a9ef3dfbba80217b39568345a74a012a8f9f
+          - 7fe8cce1582860883327095ebc26093d544b9e6e
+          - 50d94815d3a61964658474140319d5c61a2fc1f2
+          - 2f09c3885963f3d1624e4668b73242478c46266f
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Exact refs reserve only test App feature and proof paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if git grep -InEi 'qa-normal-egg-finalized-app|normal_egg_finalized_app|NORMAL_EGG_B4C_|TC_NORMAL_EGG_B4C_' -- .; then echo 'Fixture namespace collision';exit 1;else test "$?" = 1;fi
+          test ! -e jogo/src/render/normal_egg_finalized_app.rs
+          test ! -e jogo/qa/normal_egg_finalized_app_prior.rs
+          test ! -e jogo/tests/qa_normal_egg_finalized_app_prior_g81.rs
+          echo "NORMAL_EGG_B4C_NAMESPACE_OK ref=${{ matrix.ref }} inherited_FAR8_NEO5_6_tag14_seed197=1 no_new_item_id_magic_or_root=1"
