@@ -1,0 +1,79 @@
+name: "G82 proof: ordinary dense full redraw profiling"
+on:
+  push:
+    branches: ['dot/qa-g82-dense-draw-profile-r5']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact production parent and additive private instrumentation
+        run: |
+          python - <<'PY'
+          import subprocess
+          base='5221573605ecaed7bea28852e49616f0ee2867bf'
+          assert subprocess.check_output(['git','rev-parse','HEAD^']).decode().strip()==base
+          existing=['jogo/Cargo.toml','jogo/src/lib.rs','jogo/src/main.rs','jogo/src/perf.rs','jogo/src/render/mod.rs']
+          new=['jogo/src/dense_draw_scope.rs','jogo/src/render/dense_draw_probe.rs','jogo/examples/qa_dense_draw_author.rs','qa-trabalho/integracao/g82_dense_draw_process.py','jogo/qa/dense-draw/Jogar-Comparador.cmd','.github/workflows/gate-g82-dense-draw-profile.yml']
+          paths=subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines()
+          assert set(paths)==set(existing+new),paths
+          for p in existing:
+            old=subprocess.check_output(['git','show',base+':'+p]).splitlines()
+            now=subprocess.check_output(['git','show','HEAD:'+p]).splitlines()
+            it=iter(now)
+            assert all(any(b==a for b in it) for a in old),p
+          print('DENSE_DRAW_PROVENANCE_OK production_lines_preserved=1 no_normal_mode_or_terrain_probe_changes=1')
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Compile inactive normal graph and actual normal save with disabled guard
+        run: |
+          cargo check --locked --features "$FEATURES" --bin jogo-voxel-david
+          cargo test --locked --features "$FEATURES,qa-dense-draw-profile" --lib observer_brewing_occupancy_ui_and_save_only_real_changes -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/dense-control.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/dense-control.log"
+          cargo test --locked --features "$FEATURES,qa-dense-draw-profile" --lib dense_draw_sampling_alignment_and_surface_exclusion -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/dense-align.log"
+          grep -q DENSE_DRAW_SAMPLE_ALIGNMENT_OK "$RUNNER_TEMP/dense-align.log"
+      - name: Build debug-scope author and private release companion
+        run: |
+          cargo build --locked --features "$FEATURES,qa-dense-draw-author" --example qa_dense_draw_author
+          cargo build --locked --release --features "$FEATURES,qa-dense-draw-profile" --bin jogo-voxel-david
+      - name: Real X11 input dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool openbox mesa-vulkan-drivers libxkbcommon-x11-0
+      - name: Actual private scope refusal, real ordinary menu, no-save abort and 600 live presents
+        run: |
+          set -o pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python ../qa-trabalho/integracao/g82_dense_draw_process.py target/release/jogo-voxel-david.exe target/debug/examples/qa_dense_draw_author.exe "$RUNNER_TEMP/dense-draw-proof" | tee "$RUNNER_TEMP/dense-process.log"
+          else
+            xvfb-run -a -s '-screen 0 1280x800x24' bash -c 'openbox >/tmp/dense-openbox.log 2>&1 & sleep 1; python ../qa-trabalho/integracao/g82_dense_draw_process.py target/release/jogo-voxel-david target/debug/examples/qa_dense_draw_author "$RUNNER_TEMP/dense-draw-proof"' | tee "$RUNNER_TEMP/dense-process.log"
+          fi
+          grep -q DENSE_DRAW_ACTUAL_SAVE_CLOSE_REFUSED_OK "$RUNNER_TEMP/dense-process.log"
+          grep -q DENSE_DRAW_REAL_APP_ALL_OK "$RUNNER_TEMP/dense-process.log"
