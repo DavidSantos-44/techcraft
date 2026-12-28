@@ -1,0 +1,58 @@
+name: B1 normal egg holder census and detached actual transfer proof
+on:
+  push:
+    branches: [dot/qa-normal-egg-holder-census]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  holders:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Fresh App actual ordinary UI, physical owners, digital aggregate, exact signed control
+        run: |
+          set -o pipefail
+          export TC_NORMAL_EGG_HOLDER_EXPORT="$RUNNER_TEMP/normal-egg-holder-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-census" --lib normal_egg_holder_b1_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/holder.log"
+          grep -q NORMAL_EGG_HOLDER_B1_UI_OK "$RUNNER_TEMP/holder.log"
+          grep -q NORMAL_EGG_HOLDER_B1_TEMP_COLD_OK "$RUNNER_TEMP/holder.log"
+          grep -q NORMAL_EGG_HOLDER_B1_DIGITAL_OK "$RUNNER_TEMP/holder.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-census" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-holder-census" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Actual prior exact G81 ordinary and SEG1 positive, stripped refused
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_holder_prior.rs ../prior-g81/jogo/tests/qa_normal_egg_holder_prior.rs
+          export TC_NORMAL_EGG_HOLDER_EXPORT="$RUNNER_TEMP/normal-egg-holder-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_holder_prior -- --nocapture | tee "$RUNNER_TEMP/holder-prior.log"
+          grep -q NORMAL_EGG_HOLDER_B1_PRIOR_G81_OK "$RUNNER_TEMP/holder-prior.log"

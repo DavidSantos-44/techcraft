@@ -1120,3 +1120,6 @@ fn common_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,Strin
 
 #[cfg(feature="qa-normal-egg-origin-census")]
 #[path="normal_egg_origin_census.rs"] mod normal_egg_origin_census;
+
+#[cfg(all(test,feature="qa-normal-egg-holder-census"))]
+#[path="normal_egg_holder_census.rs"] mod normal_egg_holder_census;
