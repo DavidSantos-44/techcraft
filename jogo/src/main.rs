@@ -32,6 +32,8 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-dense-draw-profile")]
+    if let Err(e)=jogo_voxel::dense_draw_scope::bind(&args){eprintln!("DENSE_DRAW_SCOPE_REFUSED {e}");std::process::exit(1);}
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
