@@ -499,3 +499,6 @@ mod tests{
 #[path="normal_egg_holder_profile.rs"] pub(super) mod holder;
 #[cfg(all(test,feature="qa-normal-egg-holder-schema"))]
 include!("../../qa/normal_egg_holder_legacy_control.rs");
+
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+pub(crate) use holder::{B3bPlace,B3bWitness,B3bScope,B3bCommit,b3b_scope,b3b_read,b3b_strip,b3b_refusal_controls,b3b_persist_actual};

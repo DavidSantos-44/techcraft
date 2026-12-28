@@ -1710,6 +1710,14 @@ fn game_to_bytes_body(
     } else if version >= SAVE_VERSION_OFFHAND {
         out.push(0); // v18 mantém a flag ecológica do layout v17
     }
+    #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+    {
+        let projected=match normal_egg_profile::holder::b3b_projected_farm(world,others){
+            Ok(v)=>v,Err(_)=>return Vec::new(),
+        };
+        write_farm_archives(&mut out,world,others,projected.as_deref());
+    }
+    #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
     write_farm_archives(&mut out, world, others);
     write_ground_archives(&mut out, DROP_ARCHIVES, world, others, World::drop_records, write_drop);
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
@@ -2279,13 +2287,18 @@ const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
 
-fn write_farm_archives(out:&mut Vec<u8>, world:&World, others:&[(&World,&SaveExtras)]) {
+fn write_farm_archives(out:&mut Vec<u8>, world:&World, others:&[(&World,&SaveExtras)],
+    #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))] projected_ow:Option<&[u8]>) {
     // No máximo três dimensões válidas; sem heap se não há currais.
     let mut sections = [None;3];
     for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)) {
-        if !w.farm_archive().is_empty() {
+        #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+        let payload=if w.dimension==Dimension::Overworld{projected_ow.unwrap_or(w.farm_archive())}else{w.farm_archive()};
+        #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
+        let payload=w.farm_archive();
+        if !payload.is_empty() {
             if let Some(slot)=sections.get_mut(w.dimension.id() as usize) {
-                *slot=Some(w.farm_archive());
+                *slot=Some(payload);
             }
         }
     }

@@ -184,6 +184,23 @@ thread_local!{
     static WRITE:RefCell<Option<HolderLedger>>=const{RefCell::new(None)};
 }
 fn scoped(i:u128)->bool{fixture_access()&&SCOPE.with(|v|v.get()==Some(i))}
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+thread_local!{static B3B_OCC_SCOPE:Cell<bool>=const{Cell::new(false)};}
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+fn b3b_occupation_required()->bool{B3B_OCC_SCOPE.with(Cell::get)}
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+fn b3b_exact_occupation<'a>(worlds:impl IntoIterator<Item=&'a World>)->bool{
+    let mut found=0;
+    for w in worlds{
+        if let Some(occ)=&w.engine_occupation{
+            let Some(clock)=w.native_clock else{return false};
+            if w.dimension!=Dimension::Overworld||!occ.known()
+                ||crate::slime_population::EngineOccupation::restore(clock,true,occ.sampled_ticks(),&occ.records()).as_ref()!=Some(occ){return false}
+            found+=1;
+        }
+    }
+    found==1
+}
 #[cfg(feature="qa-normal-egg-holder-clock")]
 thread_local!{static CLOCK_SCOPE:Cell<bool>=const{Cell::new(false)};}
 #[cfg(feature="qa-normal-egg-holder-clock")]
@@ -235,6 +252,8 @@ pub(in crate::save) fn inner_write(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<
     WRITE.with(|v|v.borrow().as_ref().map(|l|{
         #[cfg(feature="qa-normal-egg-holder-clock")]
         if !exact_clock_worlds(std::iter::once(w).chain(others.iter().map(|(w,_)|*w))){return false}
+        #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+        if b3b_occupation_required()&&(!b3b_exact_occupation(std::iter::once(w).chain(others.iter().map(|(w,_)|*w)))||l.body.highwater!=0||!l.body.claims.is_empty()){return false}
         scoped(l.body.instance)&&!packed&&live_rows(p,w,e,others).is_ok_and(|r|r==l.rows)
     }))
 }
@@ -259,6 +278,14 @@ fn strip_native(raw:&[u8],version:u32,footer:&[u8;4],min:usize,max:usize)->Resul
 fn owned_inner(raw:&[u8])->bool{
     #[cfg(feature="qa-normal-egg-holder-clock")]
     if clock_required(){
+        #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+        let occupancy;
+        #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+        let raw=if b3b_occupation_required(){
+            occupancy=match strip_native(raw,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16){Ok(v)=>v,Err(_)=>return false};
+            if save_version_of(&occupancy)!=Some(native_clock_profile::VERSION){return false}
+            occupancy.as_slice()
+        }else{raw};
         let Ok(inner)=strip_native(raw,native_clock_profile::VERSION,b"NWCF",21,21)else{return false};
         if save_version_of(&inner)==Some(common_hopper_profile::VERSION){
             // HPC1 existing CAP 65,536, 13-byte address + 4 native slots,
@@ -295,6 +322,8 @@ fn read_owned(raw:&[u8])->Result<(SaveGame,HolderLedger),SaveError>{
     let mut g=game_from_bytes(&base).map_err(|e|{#[cfg(test)] eprintln!("B2_DIAG native dispatch header={:?} error={e:?}",save_version_of(&base));e})?;validate(&g,&l)?;
     #[cfg(feature="qa-normal-egg-holder-clock")]
     if !exact_clock_worlds(std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world))){return Err(fail())}
+    #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+    if b3b_occupation_required()&&(!b3b_exact_occupation(std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world)))||l.body.highwater!=0||!l.body.claims.is_empty()){return Err(fail())}
     if raw_wrap(&base,&l)?.as_slice()!=raw{return Err(fail())}g.versao=VERSION;Ok((g,l))
 }
 pub(in crate::save) fn decode(raw:&[u8])->Result<SaveGame,SaveError>{read_owned(raw).map(|v|v.0)}
@@ -610,3 +639,142 @@ mod tests{
 
 #[cfg(all(test,feature="qa-normal-egg-holder-clock"))]
 include!("../../qa/normal_egg_holder_clock_prior.rs");
+
+// B3B actual App stock witness/commit, entirely private test feature.
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+mod b3b_stock {
+    use super::*;
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub(crate) enum B3bPlace{Main(u16),Offhand,Chest(u8,[i32;3],u8),Drop(u8,u16)}
+    #[derive(Clone,Debug,PartialEq,Eq)]
+    pub(crate) struct B3bWitness(Vec<OwnedRow>);
+    impl B3bWitness{
+        pub(crate) fn new(rows:Vec<(B3bPlace,ItemStack,Option<[u32;8]>)>)->Result<Self,SaveError>{
+            let mut out=vec![];let items=ItemRegistry::new();
+            for (p,stack,drop) in rows{
+                let loc=match p{B3bPlace::Main(i)=>Locator::Main(i),B3bPlace::Offhand=>Locator::Offhand,
+                    B3bPlace::Chest(d,p,i)=>Locator::Chest(d,p,i),B3bPlace::Drop(d,i)=>Locator::Drop(d,i)};
+                let row=OwnedRow{loc,stack,drop};if !row.valid(&items){return Err(fail())}out.push(row);
+            }
+            out.sort_by_key(|r|r.loc);
+            if out.len()>MAX_ROWS||out.windows(2).any(|w|w[0].loc==w[1].loc){return Err(fail())}
+            Ok(Self(out))
+        }
+        pub(crate) fn total(&self)->u32{self.0.iter().map(|r|u32::from(r.stack.count)).sum()}
+        pub(crate) fn len(&self)->usize{self.0.len()}
+    }
+    pub(crate) struct B3bScope{_clock:ClockScopeGuard}
+    impl Drop for B3bScope{fn drop(&mut self){B3B_OCC_SCOPE.with(|v|v.set(false));}}
+    pub(crate) fn b3b_scope(instance:u128)->Result<B3bScope,SaveError>{
+        if B3B_OCC_SCOPE.with(Cell::get){return Err(fail())}
+        let clock=begin_clock_scope(instance)?;B3B_OCC_SCOPE.with(|v|v.set(true));Ok(B3bScope{_clock:clock})
+    }
+    fn zero(instance:u128,witness:&B3bWitness)->Result<HolderLedger,SaveError>{
+        if !b3b_occupation_required()||!scoped(instance){return Err(fail())}
+        let l=HolderLedger{body:Ledger{instance,highwater:0,claims:vec![],pending:None},rows:witness.0.clone()};l.valid()?;Ok(l)
+    }
+    pub(crate) fn b3b_read(raw:&[u8],instance:u128)->Result<(B3bWitness,Vec<u8>),SaveError>{
+        if !b3b_occupation_required()||!scoped(instance){return Err(fail())}
+        let (g,l)=read_owned(raw)?;if l.body.instance!=instance||g.dimension!=Dimension::Overworld||l.body.highwater!=0||!l.body.claims.is_empty(){return Err(fail())}
+        Ok((B3bWitness(l.rows),g.world.farm_archive().to_vec()))
+    }
+    pub(crate) fn b3b_strip(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
+        b3b_read(raw,instance)?;split(raw).map(|v|v.0)
+    }
+    pub(crate) fn b3b_refusal_controls(raw:&[u8],instance:u128)->Result<(),SaveError>{
+        b3b_read(raw,instance)?;let(base,l)=split(raw)?;
+        let clock=strip_native(&base,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16)?;
+        fn forge(inner:&[u8],l:&HolderLedger)->Vec<u8>{
+            let v=save_version_of(inner).unwrap();let p=l.bytes().unwrap();let mut out=inner[..inner.len()-4].to_vec();
+            out[4..8].copy_from_slice(&VERSION.to_le_bytes());out.extend(&p);out.extend((p.len()as u32).to_le_bytes());out.extend(v.to_le_bytes());out.extend(FOOT);
+            let c=crc32(&out);out.extend(c.to_le_bytes());out
+        }
+        // Exact same native bytes/ledger with mandatory OCC removed,
+        // including valid refabricated outer CRC, must not be legal.
+        assert!(raw_wrap(&clock,&l).is_err());assert!(game_from_bytes(&forge(&clock,&l)).is_err());
+        // Reverse the two genuine native envelope payloads for a
+        // CRC-valid malformed negative; never a production call.
+        fn payload(raw:&[u8])->(&[u8],usize){let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;(&raw[f-n..f],n)}
+        fn envelope(base:&[u8],v:u32,foot:&[u8;4],p:&[u8])->Vec<u8>{
+            let inner=save_version_of(base).unwrap();let mut out=base[..base.len()-4].to_vec();
+            out[4..8].copy_from_slice(&v.to_le_bytes());out.extend(p);out.extend((p.len()as u32).to_le_bytes());out.extend(inner.to_le_bytes());out.extend(foot);
+            let c=crc32(&out);out.extend(c.to_le_bytes());out
+        }
+        let core=strip_native(&clock,native_clock_profile::VERSION,b"NWCF",21,21)?;
+        let reversed=envelope(&envelope(&core,occupation_profile::VERSION,b"OCCF",payload(&base).0),native_clock_profile::VERSION,b"NWCF",payload(&clock).0);
+        assert!(raw_wrap(&reversed,&l).is_err());assert!(game_from_bytes(&forge(&reversed,&l)).is_err());
+        let mut damaged=base.clone();let f=damaged.len()-16;let n=payload(&base).1;damaged[f-n]=2;
+        let end=damaged.len()-4;let c=crc32(&damaged[..end]);damaged[end..].copy_from_slice(&c.to_le_bytes());
+        assert!(game_from_bytes(&raw_wrap(&damaged,&l)?).is_err());
+        let mut foreign=l.clone();foreign.body.instance=instance+1;assert!(game_from_bytes(&raw_wrap(&base,&foreign)?).is_err());
+        if !l.rows.is_empty(){
+            let mut drift=l.clone();let r=&mut drift.rows[0];r.stack.count=if r.stack.count==64{63}else{r.stack.count+1};
+            assert!(game_from_bytes(&raw_wrap(&base,&drift)?).is_err());
+        }
+        println!("NORMAL_EGG_B3B_CHAIN_REFUSALS_OK stripped_regenerated=1 reversed=1 invalid_occupation=1 foreign_instance=1 physical_drift_when_nonzero=1");
+        Ok(())
+    }
+    /// The only projection path. Called from actual serializer under the
+    /// exact B3B WRITE witness, never by an ordinary/older codec path.
+    pub(crate) fn b3b_projected_farm(w:&World,others:&[(&World,&SaveExtras<'_>)])->Result<Option<Vec<u8>>,SaveError>{
+        if !b3b_occupation_required(){return Ok(None)}
+        let l=WRITE.with(|v|v.borrow().clone()).ok_or_else(fail)?;
+        if !scoped(l.body.instance)||l.body.highwater!=0||!l.body.claims.is_empty()||l.body.pending.is_some()
+            ||w.dimension!=Dimension::Overworld||others.len()!=2{return Err(fail())}
+        let mut seen=std::collections::BTreeSet::new();let mut projected=None;
+        for world in std::iter::once(w).chain(others.iter().map(|(w,_)|*w)){
+            if !seen.insert(world.dimension.id()){return Err(fail())}
+            let raw=world.farm_archive();
+            let rows=if raw.is_empty(){vec![]}else if farm_save::normal_header(raw){
+                let (rows,anchor,n)=farm_save::decode_normal(raw).map_err(|_|fail())?;
+                if n!=raw.len()||world.dimension!=Dimension::Overworld||anchor!=Some(l.body.instance){return Err(fail())}rows
+            }else{
+                let (rows,n)=farm_save::decode(raw).map_err(|_|fail())?;if n!=raw.len(){return Err(fail())}rows
+            };
+            if rows.iter().any(|r|matches!(r.extra,Some(FarmExtra::NormalEggCow{..}))){return Err(fail())}
+            if world.dimension==Dimension::Overworld{
+                let bytes=farm_save::encode_normal(&rows,Some(l.body.instance)).map_err(|_|fail())?;
+                if farm_save::legacy_payload(&bytes)!=farm_save::legacy_payload(raw){return Err(fail())}
+                projected=Some(bytes);
+            }
+        }
+        projected.map(Some).ok_or_else(fail)
+    }
+    #[derive(Clone,Debug)]
+    pub(crate) struct B3bCommit{pub bytes:Vec<u8>,pub anchor:Vec<u8>,pub prior_farm:Vec<u8>,pub witness:B3bWitness}
+    fn regular(p:&Path)->bool{
+        let Ok(m)=p.symlink_metadata()else{return false};
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return false}}
+        m.file_type().is_file()
+    }
+    fn unchanged(path:&Path,prior:&[u8])->bool{
+        regular(path)&&std::fs::read(path).is_ok_and(|b|b==prior)
+            &&matches!(path.with_extension("tmp").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn b3b_persist_actual(path:&Path,prior:&[u8],instance:u128,witness:&B3bWitness,
+        base_seed:u64,w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],
+        weather:&Weather,progress:&DiscoverySave)->Result<B3bCommit,SaveError>{
+        let l=zero(instance,witness)?;
+        if !unchanged(path,prior)||base_seed!=197||w.dimension!=Dimension::Overworld
+            ||!live_rows(Some(p),w,e,others).is_ok_and(|rows|rows==l.rows){return Err(fail())}
+        let previous=save_version_of(prior).ok_or_else(fail)?;
+        if previous!=occupation_profile::VERSION&&previous!=VERSION{return Err(fail())}
+        if previous!=VERSION{
+            let backup=version_backup_path(path,previous);
+            if backup.symlink_metadata().is_ok()&&(!regular(&backup)||!std::fs::read(&backup).is_ok_and(|b|b==prior)){return Err(fail())}
+        }
+        let prior_farm=w.farm_archive().to_vec();
+        let _write=expect(&WRITE,&l)?;
+        let anchor=b3b_projected_farm(w,others)?.ok_or_else(fail)?;
+        let native=game_to_bytes_with_discoveries(base_seed,w,p,e,others,weather,None,progress)?;
+        let bytes=wrap(&native,&l)?;
+        let (g,decoded)=read_owned(&bytes)?;
+        if decoded!=l||g.world.farm_archive()!=anchor.as_slice()||g.world.native_clock!=w.native_clock
+            ||g.world.engine_occupation!=w.engine_occupation||w.farm_archive()!=prior_farm.as_slice()||!unchanged(path,prior){return Err(fail())}
+        checked_save_write_in_scope(path,&bytes,&[VERSION])?;
+        Ok(B3bCommit{bytes,anchor,prior_farm,witness:witness.clone()})
+    }
+}
+#[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+pub(crate) use b3b_stock::{B3bPlace,B3bWitness,B3bScope,B3bCommit,b3b_scope,b3b_read,b3b_strip,b3b_refusal_controls,b3b_projected_farm,b3b_persist_actual};

@@ -1,0 +1,168 @@
+name: B3B actual ordinary physical stock checkpoint and cold reader
+on:
+  push:
+    branches: [dot/qa-normal-egg-stock-checkpoint]
+    paths:
+      - jogo/src/save.rs
+      - jogo/src/save/normal_egg_holder_profile.rs
+      - jogo/src/save/normal_egg_profile.rs
+      - jogo/src/render/mod.rs
+      - jogo/src/render/spawn_egg_app.rs
+      - jogo/src/render/normal_egg_stock_checkpoint.rs
+      - jogo/src/render/normal_egg_acquisition.rs
+      - jogo/Cargo.toml
+      - jogo/tests/qa_normal_egg_stock_checkpoint_prior_g81.rs
+      - jogo/qa/normal_egg_stock_checkpoint_prior.rs
+      - .github/workflows/qa-normal-egg-stock-checkpoint.yml
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  acquisition:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual B3, B3A and B3B independent normal-root processes
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib --no-run --message-format=json > "$RUNNER_TEMP/b3-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/b3-ui.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b3-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,filter_name,scope,export in [
+              ("b3-fresh-process","normal_egg_acquisition_b3_actual_ui_process","TC_NORMAL_EGG_B3_ROOT","TC_NORMAL_EGG_B3_EXPORT"),
+              ("b3a-fresh-process","normal_egg_digital_ingress_b3a_actual_process","TC_NORMAL_EGG_B3A_ROOT","TC_NORMAL_EGG_B3A_EXPORT"),
+              ("b3b-fresh-process","normal_egg_stock_checkpoint_b3b_actual_process","TC_NORMAL_EGG_B3B_ROOT","TC_NORMAL_EGG_B3B_EXPORT")]:
+              root=temp/name;root.mkdir()
+              exe=root/("b3-proof.exe" if os.name=="nt" else "b3-proof")
+              shutil.copy2(records[0],exe)
+              (root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ)
+              env[scope]=str(root);env[export]=str(temp/("b3b-export" if "B3B" in export else "b3a-export" if "B3A" in export else "b3-export"))
+              subprocess.run([str(exe),filter_name,"--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_B3_UI_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3A_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3B_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3B_CHAIN_REFUSALS_OK "$RUNNER_TEMP/b3-ui.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_holder_b1_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_holder_b2_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: c50d4b1571ca55b957a90bd02c6923fb6375874e
+          path: prior-b2c
+          persist-credentials: false
+      - name: Exact prior B2C scoped clock reader refuses full and stripped B3B
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b2c rev-parse HEAD)" = c50d4b1571ca55b957a90bd02c6923fb6375874e
+          cat qa/normal_egg_stock_checkpoint_prior.rs >> ../prior-b2c/jogo/src/save/normal_egg_holder_profile.rs
+          export TC_NORMAL_EGG_B3B_EXPORT="$RUNNER_TEMP/b3b-export"
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-b2c/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-holder-clock" --lib normal_egg_stock_checkpoint_b3b_prior_scope -- --nocapture | tee "$RUNNER_TEMP/b3b-prior-b2c.log"
+          grep -q NORMAL_EGG_B3B_PRIOR_SCOPE_OK "$RUNNER_TEMP/b3b-prior-b2c.log"
+      - uses: actions/checkout@v4
+        with:
+          ref: 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          path: prior-neo
+          persist-credentials: false
+      - name: Exact prior Cow NEO1 scoped reader refuses full and stripped B3B
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-neo rev-parse HEAD)" = 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          cat qa/normal_egg_stock_checkpoint_prior.rs >> ../prior-neo/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_EGG_B3B_EXPORT="$RUNNER_TEMP/b3b-export"
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-neo/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_stock_checkpoint_b3b_prior_scope -- --nocapture | tee "$RUNNER_TEMP/b3b-prior-neo.log"
+          grep -q NORMAL_EGG_B3B_PRIOR_SCOPE_OK "$RUNNER_TEMP/b3b-prior-neo.log"
+      - uses: actions/checkout@v4
+        with:
+          ref: 17550228b6af43820fb16c22f886198f5f955508
+          path: prior-b3a
+          persist-credentials: false
+      - name: Exact prior B3A actual ordinary B3 and B3A bytes unchanged
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b3a rev-parse HEAD)" = 17550228b6af43820fb16c22f886198f5f955508
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-b3a/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-digital-ingress" --lib --no-run --message-format=json > "$RUNNER_TEMP/b3b-prior-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/b3b-prior-actual.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b3b-prior-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,filter_name,scope,export,output in [
+              ("b3-prior-process","normal_egg_acquisition_b3_actual_ui_process","TC_NORMAL_EGG_B3_ROOT","TC_NORMAL_EGG_B3_EXPORT","b3-prior-export"),
+              ("b3a-prior-process","normal_egg_digital_ingress_b3a_actual_process","TC_NORMAL_EGG_B3A_ROOT","TC_NORMAL_EGG_B3A_EXPORT","b3a-prior-export")]:
+              root=temp/name;root.mkdir();exe=root/("prior-proof.exe" if os.name=="nt" else "prior-proof")
+              shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ);env[scope]=str(root);env[export]=str(temp/output)
+              subprocess.run([str(exe),filter_name,"--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_B3_UI_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          grep -q NORMAL_EGG_B3A_ACTUAL_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          for n in ordinary-create.dvxl ordinary-clean.dvxl; do
+            cmp "$RUNNER_TEMP/b3-export/$n" "$RUNNER_TEMP/b3-prior-export/$n"
+          done
+          for n in ordinary-create.dvxl ordinary-clean-digital.dvxl; do
+            cmp "$RUNNER_TEMP/b3a-export/$n" "$RUNNER_TEMP/b3a-prior-export/$n"
+          done
+          echo NORMAL_EGG_B3B_PRIOR_ORDINARY_BYTE_EXACT files=4
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 refuses full and stripped B3B including zero and reads ordinary actual files
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_stock_checkpoint_prior_g81.rs ../prior-g81/jogo/tests/qa_normal_egg_stock_checkpoint_prior_g81.rs
+          export TC_NORMAL_EGG_B3B_EXPORT="$RUNNER_TEMP/b3b-export"
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          export TC_NORMAL_EGG_B3A_EXPORT="$RUNNER_TEMP/b3a-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_stock_checkpoint_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/b3b-prior-g81.log"
+          grep -q NORMAL_EGG_B3B_PRIOR_G81_OK "$RUNNER_TEMP/b3b-prior-g81.log"

@@ -109,7 +109,12 @@ impl App{
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
         #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
-        if !normal_egg_holder_census::acquisition::can_save(self){return false}
+        if !normal_egg_holder_census::acquisition::can_save(self){
+            #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+            if !self.b3b_save_attempt_active(){return false}
+            #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
+            return false;
+        }
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){return self.normal_cow_fixture_can_save()}
         #[cfg(feature="qa-normal-egg-cow-fixture")]
@@ -130,8 +135,16 @@ impl App{
         if !crate::save::mycelium_profile::voxels(&self.world).is_some_and(|v|v.is_empty())
             ||self.inactive.iter().any(|d|!crate::save::mycelium_profile::voxels(&d.world).is_some_and(|v|v.is_empty())){return false}
         !self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::egg_spawned)
-            &&!self.survival.inventory.slots.iter().flatten().any(|s|signed_room_item(s.item))
-            &&!self.survival.offhand().is_some_and(|s|signed_room_item(s.item))
+            &&!self.survival.inventory.slots.iter().flatten().any(|s|{
+                #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+                if s.item==spawn_egg::COW&&self.b3b_save_attempt_active(){return false}
+                signed_room_item(s.item)
+            })
+            &&!self.survival.offhand().is_some_and(|s|{
+                #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+                if s.item==spawn_egg::COW&&self.b3b_save_attempt_active(){return false}
+                signed_room_item(s.item)
+            })
     }
     #[cfg(feature="qa-spawn-egg-dispenser")]
     pub(super) fn dispense_spawn_egg(&mut self,p:IVec3,slot:usize,one:ItemStack)->bool{

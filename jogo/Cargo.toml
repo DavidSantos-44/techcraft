@@ -192,6 +192,7 @@ qa-normal-egg-holder-schema = ["qa-normal-egg-holder-census","qa-normal-egg-owne
 qa-normal-egg-holder-clock = ["qa-normal-egg-holder-schema","qa-native-world-clock","qa-common-hopper-native"]
 qa-normal-egg-acquisition = ["qa-normal-egg-holder-clock"]
 qa-normal-egg-digital-ingress = ["qa-normal-egg-acquisition"]
+qa-normal-egg-stock-checkpoint = ["qa-normal-egg-digital-ingress"]
 qa-normal-egg-cow-fixture = ["qa-normal-egg-owner-schema"]
 qa-normal-egg-owner-schema = ["qa-normal-egg-detached-candidate"]
 qa-normal-egg-detached-candidate = ["qa-normal-egg-origin-census"]

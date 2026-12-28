@@ -268,3 +268,6 @@ fn normal_egg_acquisition_b3_actual_ui_process(){
 
 #[cfg(feature="qa-normal-egg-digital-ingress")]
 #[path="normal_egg_digital_ingress.rs"] mod digital_ingress;
+
+#[cfg(feature="qa-normal-egg-stock-checkpoint")]
+#[path="normal_egg_stock_checkpoint.rs"] mod stock_checkpoint;
