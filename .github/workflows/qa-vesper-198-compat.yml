@@ -1,0 +1,151 @@
+name: QA Vesper signed native visual compatibility
+on:
+  push:
+    branches: [dot/qa-vesper-198-compat]
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      RUST_MIN_STACK: '16777216'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Install existing render dependencies and X11 input
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
+      - name: Exact approved rig and unchanged native/source identity
+        shell: python
+        run: |
+          import subprocess
+          base="bac744faca21d2b6dad26695746893fbd62adbf9"
+          approved="bb0ba2694747ffc20101c5947fe4d7b8189604da"
+          def git(*a):
+              return subprocess.check_output(["git",*a],text=True).strip()
+          # Only this isolated candidate changes; preserve native and save owners.
+          assert git("merge-base",base,"HEAD")==base
+          paths={
+              "jogo/Cargo.toml", "jogo/src/render/mod.rs",
+              "jogo/src/render/vesper_native_compat_test.rs",
+              "jogo/TESTE-VESPER-COMPAT.md",
+              "qa-trabalho/integracao/vesper_native_process.py",
+              ".github/workflows/qa-vesper-198-compat.yml",
+              "jogo/src/render/vesper/benchmark.rs",
+              "jogo/src/render/vesper/gpu.rs",
+              "jogo/src/render/vesper/mod.rs",
+              "jogo/src/render/vesper/sculpt.rs",
+              "jogo/src/render/vesper/skin.wgsl",
+          }
+          assert set(git("diff","--name-only",base,"HEAD").splitlines())==paths
+          for p,sha in {
+              "jogo/src/render/vesper/benchmark.rs":"bd03043b7eafc7f3bd3108b39484fe2faa6be48c",
+              "jogo/src/render/vesper/gpu.rs":"2a52f555c17cc662b99c4feebb90d7a9488e139e",
+              "jogo/src/render/vesper/mod.rs":"afaf612eab86c9d2a9a5f628c731aef955db6153",
+              "jogo/src/render/vesper/sculpt.rs":"9ccbbd7c7928834804a978d394090b0f5adc9df0",
+              "jogo/src/render/vesper/skin.wgsl":"8aee98875c92e3f82b0c8c5ee6260227cc0d3031",
+          }.items():
+              assert git("rev-parse","HEAD:"+p)==sha
+              assert git("rev-parse",approved+":"+p)==sha
+          for p in ["jogo/src/bat_native.rs","jogo/src/mobs.rs","jogo/src/render/bat_native_app.rs",
+                    "jogo/src/save.rs","jogo/src/launch_root.rs","jogo/src/texpack.rs","jogo/src/main.rs",
+                    "jogo/src/mob_model.rs","jogo/src/render/carving.rs","jogo/examples/qa_bat_native_stage.rs"]:
+              assert git("rev-parse","HEAD:"+p)==git("rev-parse",base+":"+p)
+          assert git("rev-parse","HEAD:jogo/src/bat_native.rs")=="6845f80a3bb6c4957ca1be4c13f33686c61d268f"
+          from pathlib import Path
+          c=Path("jogo/Cargo.toml").read_text(encoding="utf-8")
+          old=subprocess.check_output(["git","show",base+":jogo/Cargo.toml"]).decode("utf-8")
+          assert c.replace('visual-morcego-astra = ["render","qa-bat-native"]\nqa-vesper-app-proof = ["visual-morcego-astra"]\n','')==old
+          assert "let want_bat=crate::launch_root::authenticated_bat_root().is_some();" in Path("jogo/src/render/mod.rs").read_text(encoding="utf-8")
+          print("VESPER_PROVENANCE_OK approved_rig_blobs=5 native_codec_and_step_unchanged=1 optional_only=1")
+      - uses: actions/checkout@v4
+        with:
+          ref: bac744faca21d2b6dad26695746893fbd62adbf9
+          path: previous-vesper
+      - name: Actual historical BTQ1 reader and native trajectory witness
+        shell: python
+        run: |
+          import os, shutil, subprocess, pathlib
+          root=pathlib.Path.cwd()
+          previous=root/"previous-vesper"/"jogo"
+          proof=root/"jogo"/"src"/"render"/"vesper_native_compat_test.rs"
+          shutil.copyfile(proof,previous/"src"/"render"/proof.name)
+          module=previous/"src"/"render"/"mod.rs"
+          with module.open("a",encoding="utf-8") as f:
+              f.write("\n#[cfg(all(test,feature=\"qa-bat-native\"))] mod vesper_native_compat_test;\n")
+          env=os.environ.copy()
+          env["VESPER_NATIVE_TRACE_OUTPUT"]=str(root/"vesper-old-trace.bin")
+          env["CARGO_TARGET_DIR"]=str(root/"jogo"/"target")
+          cmd=["cargo","test","--locked","--no-default-features","--features","qa-bat-native","--lib","vesper_native_trace_and_cold","--","--nocapture"]
+          out=subprocess.check_output(cmd,cwd=previous,env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          print(out);assert "VESPER_NATIVE_TRACE_OK" in out
+      - name: Current disabled and enabled exact prior native state and BTQ1 bytes
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          root=pathlib.Path.cwd()
+          for features in ["qa-bat-native","visual-morcego-astra"]:
+              env=os.environ.copy()
+              env["VESPER_NATIVE_TRACE_INPUT"]=str(root/"vesper-old-trace.bin")
+              out=subprocess.check_output(["cargo","test","--locked","--no-default-features","--features",features,"--lib","vesper_native_trace_and_cold","--","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              print(out);assert "VESPER_NATIVE_TRACE_OK" in out
+          print("VESPER_OLD_READER_EXACT_OK prior_current_off_on=1")
+      - name: Native-state offscreen GPU readback and exact approved rig tests
+        shell: python
+        run: |
+          import os,pathlib,subprocess
+          root=pathlib.Path.cwd()
+          env=os.environ.copy()
+          env["WGPU_BACKEND"]="dx12" if os.name=="nt" else "vulkan"
+          cargo=["cargo","test","--locked","--no-default-features","--features","visual-morcego-astra","--lib"]
+          out=subprocess.check_output(cargo+["vesper::tests::","--","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          print(out);assert "3 passed" in out
+          out=subprocess.check_output(cargo+["vesper_native_state_gpu","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          print(out);assert "VESPER_NATIVE_STATE_GPU_OK" in out
+          env["ASTRA_PORTRAIT"]="1";env["ASTRA_RGBA"]=str(root/"qa-vesper-flight.rgba")
+          out=subprocess.check_output(cargo+["vesper_offscreen","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          print(out);assert (root/"qa-vesper-flight.rgba").stat().st_size==1152*1152*4
+      - name: Full inherited approved profile with the isolated visual
+        working-directory: jogo
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: cargo test --locked --no-default-features --features main-consolidada,visual-morcego-astra --lib
+      - name: Feature-off original profile and non-test candidate
+        working-directory: jogo
+        run: |
+          cargo check --locked --no-default-features --features main-consolidada
+          cargo check --locked --no-default-features --features main-consolidada,visual-morcego-astra
+      - name: Build actual native signed room and recovery executable identity
+        shell: python
+        run: |
+          import os,pathlib,subprocess,shutil
+          root=pathlib.Path.cwd()
+          jogo=root/"jogo"
+          suffix=".exe" if os.name=="nt" else ""
+          exe=jogo/"target"/"debug"/("jogo-voxel-david"+suffix)
+          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-recovery-compass-runtime","--bin","jogo-voxel-david"],cwd=jogo)
+          recovery=root/("recovery-vesper-identity"+suffix)
+          shutil.copy2(exe,recovery)
+          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-vesper-app-proof,qa-camaras,qa-cidade-ancestral,qa-endermite-native","--bin","jogo-voxel-david","--example","qa_bat_native_stage","--example","qa_endermite_native_stage"],cwd=jogo)
+      - name: Real no-argument signed menu Gfx present and native cold lifecycle
+        shell: python
+        run: |
+          import os,pathlib,subprocess,sys
+          root=pathlib.Path.cwd()
+          suffix=".exe" if os.name=="nt" else ""
+          debug=root/"jogo"/"target"/"debug"
+          cmd=[sys.executable,str(root/"qa-trabalho"/"integracao"/"vesper_native_process.py"),
+               str(debug/("jogo-voxel-david"+suffix)),str(debug/"examples"/("qa_bat_native_stage"+suffix)),
+               str(debug/"examples"/("qa_endermite_native_stage"+suffix)),str(root/("recovery-vesper-identity"+suffix))]
+          if os.name!="nt":
+              cmd=["xvfb-run","-a","-s","-screen 0 1280x900x24"]+cmd
+          subprocess.check_call(cmd)

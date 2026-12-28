@@ -215,6 +215,8 @@ mod linho;
 mod ocaso;
 #[cfg(feature="qa-cidade-ancestral")]mod eco;
 #[cfg(feature="visual-golem-astra")]mod forja;
+#[cfg(feature="visual-morcego-astra")]mod vesper;
+#[cfg(all(test,feature="qa-bat-native"))] mod vesper_native_compat_test;
 #[cfg(feature="visual-creeper-astra")]mod brasa;
 #[cfg(feature="visual-aranha-astra")]mod trama;
 // Keep the exact accepted #172 legacy rig and opt into G56 native phenotype rig only with its actual body profile.
@@ -894,6 +896,7 @@ struct Gfx {
     ocaso:ocaso::Renderer,
     #[cfg(feature="qa-cidade-ancestral")]resonance:eco::Renderer,
     #[cfg(feature="visual-golem-astra")]forja:forja::Renderer,
+    #[cfg(feature="visual-morcego-astra")]vesper:Option<vesper::Renderer>,
     #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
     #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
@@ -1811,6 +1814,7 @@ impl Gfx {
         let ocaso=ocaso::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="qa-cidade-ancestral")]let resonance=eco::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-golem-astra")]let forja=forja::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-morcego-astra")]let vesper=bat_tile.map(|_|vesper::Renderer::new(&device,&queue,format,&bind_layout));
         #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1898,6 +1902,7 @@ impl Gfx {
             ocaso,
             #[cfg(feature="qa-cidade-ancestral")]resonance,
             #[cfg(feature="visual-golem-astra")]forja,
+            #[cfg(feature="visual-morcego-astra")]vesper,
             #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-aranha-astra")]trama,
             #[cfg(feature="visual-cavalo-astra")]alazao,
@@ -2211,6 +2216,7 @@ impl Gfx {
         specter:&ocaso::Frame,
         #[cfg(feature="qa-cidade-ancestral")]echo_frame:&eco::Frame,
         #[cfg(feature="visual-golem-astra")]iron_frame:&forja::Frame,
+        #[cfg(feature="visual-morcego-astra")]bat_frame:&Option<vesper::Frame>,
         #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
         #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
@@ -2285,6 +2291,9 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
+        #[cfg(feature="visual-morcego-astra")]
+        let vesper_indices=match (&mut self.vesper,bat_frame){(Some(rig),Some(frame))=>rig.upload(&self.queue,frame),_=>0};
+        #[cfg(feature="visual-morcego-astra")]{stats.entity_vertices+=vesper_indices;}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
@@ -2486,6 +2495,8 @@ impl Gfx {
             self.ocaso.draw(&mut pass,&self.bind_group);
             #[cfg(feature="qa-cidade-ancestral")]self.resonance.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-golem-astra")]self.forja.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-morcego-astra")]
+            if bat_frame.is_some(){if let Some(rig)=self.vesper.as_ref(){rig.draw(&mut pass,&self.bind_group);}}
             #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
@@ -2632,6 +2643,11 @@ impl Gfx {
         }
         frame.present();
         self.frames_presented += 1;
+        #[cfg(feature="qa-vesper-app-proof")]
+        if vesper_indices>0{
+            static OBSERVED:std::sync::OnceLock<()>=std::sync::OnceLock::new();
+            OBSERVED.get_or_init(||crate::diag::info(&format!("VESPER_SIGNED_PRESENT_OK native_indices={vesper_indices} atlas_admission=1")));
+        }
         if self.frames_presented == 1 {
             crate::diag::info(
                 "gpu: primeiro frame apresentado (a janela desenhou de verdade)",
@@ -3003,6 +3019,7 @@ struct App {
     ocaso:std::cell::RefCell<ocaso::Frame>,
     #[cfg(feature="qa-cidade-ancestral")]resonance:std::cell::RefCell<eco::Frame>,
     #[cfg(feature="visual-golem-astra")]forja:std::cell::RefCell<forja::Frame>,
+    #[cfg(feature="visual-morcego-astra")]vesper:std::cell::RefCell<Option<vesper::Frame>>,
     #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
     #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
@@ -3418,6 +3435,7 @@ impl App {
             ocaso:Default::default(),
             #[cfg(feature="qa-cidade-ancestral")]resonance:Default::default(),
             #[cfg(feature="visual-golem-astra")]forja:Default::default(),
+            #[cfg(feature="visual-morcego-astra")]vesper:Default::default(),
             #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
             #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
@@ -13113,6 +13131,9 @@ impl App {
                 Self::restore_leashes(&mut self.mobs,&mut self.world);
                 #[cfg(feature="qa-bat-native")]
                 {self.bat_session=None;if let Some((session,bat))=loaded_bat.take(){self.bat_session=Some(session);if let Some(m)=bat{self.mobs.push(m);}}}
+                // A reopened BTQ1 uses the same native ID; discard only the old visual interpolation.
+                #[cfg(feature="visual-morcego-astra")]
+                {self.vesper.replace(self.bat_session.as_ref().map(|_|vesper::Frame::default()));}
                 #[cfg(feature="qa-endermite-native")]
                 {self.endermite_session=None;if let Some((session,endermite))=loaded_endermite.take(){self.endermite_session=Some(session);if let Some(m)=endermite{self.mobs.push(m);}}}
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
@@ -16392,6 +16413,7 @@ impl App {
             *self.ocaso.get_mut()=Default::default();
             #[cfg(feature="qa-cidade-ancestral")]{*self.resonance.get_mut()=Default::default();}
             #[cfg(feature="visual-golem-astra")]self.forja.get_mut().reset();
+            #[cfg(feature="visual-morcego-astra")]{*self.vesper.get_mut()=None;}
             #[cfg(feature="visual-creeper-astra")]self.brasa.get_mut().reset();
             #[cfg(feature="visual-aranha-astra")]self.trama.get_mut().reset();
             #[cfg(feature="visual-cavalo-astra")]self.alazao.get_mut().reset();
@@ -16440,6 +16462,8 @@ impl App {
             frame.clear();
             frame.deaths(self.player.eye(),time,&mut out);
         }
+        #[cfg(feature="visual-morcego-astra")]
+        if let Some(frame)=self.vesper.borrow_mut().as_mut(){frame.clear();}
         #[cfg(feature="visual-creeper-astra")]{
             let mut frame=self.brasa.borrow_mut();
             frame.clear();
@@ -16647,6 +16671,14 @@ impl App {
             if mob.kind==MobKind::Golem && self.gfx.is_some() {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,2.,0.),3.)){continue;}
                 if self.forja.borrow_mut().add(mob,self.player.eye(),time,&mut out){continue;}
+            }
+            // Existing signed BTQ1 only, preserving native atlas admission and fallback.
+            #[cfg(feature="visual-morcego-astra")]
+            if self.bat_session.is_some() && self.gfx.as_ref().is_some_and(|g|g.bat_tile.is_some())
+                && mob.kind==MobKind::Bat && mob.id==crate::bat_native::ID {
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}
+                let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));
+                if self.vesper.borrow_mut().as_mut().is_some_and(|f|f.add(mob,&self.world,self.player.eye(),time,light)){continue;}
             }
             #[cfg(feature="visual-creeper-astra")]
             if mob.kind==MobKind::Creeper && self.gfx.is_some() {
@@ -19630,6 +19662,7 @@ impl ApplicationHandler for App {
                             &self.ocaso.borrow(),
                             #[cfg(feature="qa-cidade-ancestral")]&self.resonance.borrow(),
                             #[cfg(feature="visual-golem-astra")]&self.forja.borrow(),
+                            #[cfg(feature="visual-morcego-astra")]&self.vesper.borrow(),
                             #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
                             #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
