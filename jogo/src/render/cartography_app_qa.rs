@@ -363,5 +363,13 @@ fn cartography_map2_table_actual_workspace_and_cold_claims(){
     let mut b=make();Session::authorize(&root,&mut b).unwrap();reopen(&mut b);
     assert_eq!(b.survival.inventory,inventory);assert_eq!(b.map2_session.as_ref().unwrap().maps.encode(),maps);assert!(!b.map2_table_active());assert!(b.drops.is_empty());assert_eq!(b.survival.inventory.count_item(pane),0);
     if let Some(out)=std::env::var_os("TECHCRAFT_QA_MAP2_WITNESSES"){let out=PathBuf::from(out);assert!(out.is_absolute()&&out.is_dir());for(name,bytes)in [("positive-native.dvxl",&plain),("outer.mcq2",&bytes),("stripped.dvxl",&stripped)]{use std::io::Write;let mut f=fs::OpenOptions::new().create_new(true).write(true).open(out.join(name)).unwrap();f.write_all(&bytes).unwrap();}}
+    // Optional separate GPU gate: prior native witnesses were already emitted and no more saves occur.
+    if std::env::var_os("TECHCRAFT_MAP2_GPU_TEST").is_some(){
+        detached_gpu::verify(&mut b,id,lock_id,zoom_id,original,locked,zoomed);
+        assert_eq!(fs::read(&path).unwrap(),bytes);
+    }
     println!("CARTOGRAPHY_MAP2_TABLE_OK title_menu=2 raycast_standin=1 native_ui_click=1 clone_shared=2 unique_locked=1 unique_zoom=1 source_raster_preserved=1 wrong_cursor_refused=1 full_cursor_atomic=1 stale_lease_refused=1 marker_refused=2 repeat_refused=1 full_close_atomic=1 open_save_refused=1 close_return_all=1 q_no_drop=1 transient_pane_save_refused=1 cold_exact=1 current_outer_refused=1 current_stripped_refused=1 normal_registry=0 true_cartography_visual=0 java_close_claim=0");
 }
+
+#[path="cartography_detached_gpu_qa.rs"]
+mod detached_gpu;
