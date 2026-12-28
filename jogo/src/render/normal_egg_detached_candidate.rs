@@ -161,7 +161,12 @@ mod tests{
         assert!(matches!(a.prepare_normal_egg_detached(s,1,&authority,Key::Mob(83),&mut draw),Err(CandidateRejected::Authority(core::Rejected::Duplicate))));
         assert!(matches!(a.prepare_normal_egg_detached(s,1,&authority,Key::Mob(312),&mut draw),Err(CandidateRejected::Authority(core::Rejected::Identity))));
         place_and_aim(&mut a,at,crate::block::STONE_SLAB_BOTTOM);
-        assert!(matches!(a.prepare_normal_egg_detached(s,1,&authority,Key::Mob(313),&mut draw),Err(CandidateRejected::Geometry|CandidateRejected::Site)));
+        // Aim at its actual half-height selection top, not air above
+        // the slab. Prove the clicked shape before the refusal.
+        aim(&mut a,Vec3::new(4.5,220.,6.5),Vec3::new(4.5,219.49,4.5));
+        assert_eq!(spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()),
+            Ok(Site::Block{clicked:at,face:IVec3::new(0,1,0)}));
+        assert!(matches!(a.prepare_normal_egg_detached(s,1,&authority,Key::Mob(313),&mut draw),Err(CandidateRejected::Geometry)));
         place_and_aim(&mut a,at,crate::block::BLAZE_SPAWNER);
         assert!(matches!(a.prepare_normal_egg_detached(s,1,&authority,Key::Mob(313),&mut draw),Err(CandidateRejected::Site)));
         place_and_aim(&mut a,at,crate::block::STONE);
