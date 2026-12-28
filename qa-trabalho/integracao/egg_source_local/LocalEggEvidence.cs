@@ -258,7 +258,7 @@ internal sealed class MethodDef {
     internal string Name,Desc;internal int Flags,MaxStack,MaxLocals,Exceptions;internal byte[] Code;
 }
 internal sealed class ClassDef {
-    internal string Alias,Super;internal string[] Interfaces;internal CP[] Pool;internal readonly List<MethodDef> Methods=new List<MethodDef>();internal readonly HashSet<string> Fields=new HashSet<string>(StringComparer.Ordinal);
+    internal string Alias,Super;internal string[] Interfaces;internal CP[] Pool;internal readonly List<MethodDef> Methods=new List<MethodDef>();internal readonly Dictionary<string,int> Fields=new Dictionary<string,int>(StringComparer.Ordinal);
     internal CP C(int i){Guard.Need(i>0&&i<Pool.Length&&Pool[i]!=null,"class_format");return Pool[i];}
     internal string U(int i){CP p=C(i);Guard.Need(p.Tag==1,"class_format");return p.S;}
     internal string Class(int i){CP p=C(i);Guard.Need(p.Tag==7,"class_format");return U(p.A);}
@@ -287,7 +287,7 @@ internal sealed class ClassDef {
         }
         b.U2();c.Alias=c.Class(b.U2());int sup=b.U2();c.Super=sup==0?null:c.Class(sup);
         int iface=b.U2();c.Interfaces=new string[iface];for(int i=0;i<iface;i++)c.Interfaces[i]=c.Class(b.U2());
-        int fields=b.U2();for(int i=0;i<fields;i++){b.U2();string fn=c.U(b.U2()),fd=c.U(b.U2());Guard.Need(fn!=null&&fd!=null&&c.Fields.Add(fn+"|"+fd),"class_format");SkipAttrs(b,c);}
+        int fields=b.U2();for(int i=0;i<fields;i++){int ff=b.U2();string fn=c.U(b.U2()),fd=c.U(b.U2());Guard.Need(fn!=null&&fd!=null&&!c.Fields.ContainsKey(fn+"|"+fd),"class_format");c.Fields.Add(fn+"|"+fd,ff);SkipAttrs(b,c);}
         int methods=b.U2();var seen=new HashSet<string>(StringComparer.Ordinal);
         for(int i=0;i<methods;i++){
             var m=new MethodDef{Flags=b.U2(),Name=c.U(b.U2()),Desc=c.U(b.U2())};
@@ -332,7 +332,7 @@ internal sealed class Catalog {
                 Member m=Names.ByAlias(a,name,desc);if(m!=null){
                     if(!Allowed(m.Owner))continue;
                     ClassDef actual;try{actual=Load(a);}catch(Refusal){continue;}
-                    if(desc.StartsWith("(",StringComparison.Ordinal)?actual.Exact(name,desc)!=null:actual.Fields.Contains(name+"|"+desc))found.Add(m);
+                    if(desc.StartsWith("(",StringComparison.Ordinal)?actual.Exact(name,desc)!=null:actual.Fields.ContainsKey(name+"|"+desc))found.Add(m);
                     continue;
                 }
                 if(a==alias&&name=="<init>"&&Allowed(Names.Original(a))){ClassDef cc;try{cc=Load(a);}catch(Refusal){continue;}if(cc.Exact(name,desc)!=null){found.Add(new Member{Owner=Names.Original(a),Name=name,Desc=desc,Alias=name});continue;}}
@@ -342,6 +342,12 @@ internal sealed class Catalog {
                 if(c.Super!=null)next.Add(c.Super);next.AddRange(c.Interfaces);
             }if(found.Count>0){return found.Select(x=>x.Key).Distinct().Count()==1?found[0]:null;}level=next;
         }return null;
+    }
+    internal bool FinalField(string owner,string name){
+        var candidates=Names.NamedAll(owner,name).Where(x=>!x.Desc.StartsWith("(",StringComparison.Ordinal)).ToList();
+        if(candidates.Count!=1)return false;
+        try{ClassDef c=LoadOriginal(owner);int flags;return c.Fields.TryGetValue(candidates[0].Alias+"|"+candidates[0].Desc,out flags)&&(flags&0x10)!=0;}
+        catch(Refusal){return false;}
     }
     internal Tuple<ClassDef,MethodDef> Named(string owner,string name,string desc){
         var m=Names.Named(owner,name,desc);if(m==null)return null;
@@ -457,6 +463,13 @@ internal sealed class Flow {
             if(i.Op>=172&&i.Op<=177){normal=true;break;}
             foreach(int x in Successors(i,CodeLength))if(Reach.Contains(x))q.Enqueue(x);}
         return !normal&&Reach.Any(n=>Instructions[n].Op>=172&&Instructions[n].Op<=177&&Path(eventPc,n));
+    }
+    internal bool Dominates(int from,int to){
+        if(!Complete||!Reach.Contains(from)||!Reach.Contains(to))return false;
+        var seen=new HashSet<int>();var q=new Queue<int>();q.Enqueue(0);
+        while(q.Count>0){int n=q.Dequeue();if(n==from||!seen.Add(n))continue;if(n==to)return false;
+            foreach(int x in Successors(Instructions[n],CodeLength))if(Reach.Contains(x))q.Enqueue(x);}
+        return Path(from,to);
     }
     private bool Path(int from,int to){
         var seen=new HashSet<int>();var q=new Queue<int>();q.Enqueue(from);
@@ -659,6 +672,13 @@ internal sealed class Evidence {
     private static bool Has(V v,string token){return v!=null&&v.Origin!="?"&&!v.Origin.Contains("?")&&v.Origin.Contains(token);}
     private static void Add(Report r,string k,string v){if(v!=null)r.Known(k,v);}
     private static bool SameReceiver(Call a,Call b){return a!=null&&b!=null&&a.Receiver!=null&&b.Receiver!=null&&a.Receiver.Origin!="?"&&!a.Receiver.Origin.Contains("?")&&a.Receiver.Same(b.Receiver);}
+    private bool SameInstance(Call a,Call b){
+        if(!SameReceiver(a,b))return false;string o=a.Receiver.Origin;
+        if(o=="this"||Regex.IsMatch(o,@"^arg[0-9]+$"))return true;
+        foreach(string owner in new[]{Entity,Mob,Age})
+            if(o=="field:"+owner+".random@this")return cat.FinalField(owner,"random");
+        return false;
+    }
     private Flow Creation(){
         return Get(EntityType,"create",D("net.minecraft.world.entity.Entity","net.minecraft.server.level.ServerLevel","java.util.function.Consumer","net.minecraft.core.BlockPos","net.minecraft.world.entity.MobSpawnType","boolean","boolean"));
     }
@@ -685,7 +705,8 @@ internal sealed class Evidence {
                 if(cf!=null&&cf.Complete&&cf.ResolvedAll){
                     // Constructor parameter recorded as actual receiver/field write,
                     // not inferred from the presence of a constructor signature.
-                    bool written=cf.Writes.Any(x=>x.Item1!=null&&x.Item1.Owner==Group&&x.Item1.Name=="shouldSpawnBaby"&&x.Item2.Origin=="this"&&x.Item3.Origin=="arg0"&&cf.AllNormalExitsAfter(x.Item4));
+                    var writes=cf.Writes.Where(x=>x.Item1!=null&&x.Item1.Owner==Group&&x.Item1.Name=="shouldSpawnBaby").ToList();
+                    bool written=writes.Count>0&&writes.All(x=>x.Item2.Origin=="this"&&x.Item3.Origin=="arg0")&&writes.Any(x=>cf.AllNormalExitsAfter(x.Item4));
                     if(written)r.Known("age_group_initializer",Numeric(ctor[0].Args[0],1)?"constructor_boolean_true":"constructor_boolean_false");
                 }
             }
@@ -694,11 +715,11 @@ internal sealed class Evidence {
         if(mob!=null&&mob.Complete){
             Call triangle=mob.One(Random,"triangle"),hand=mob.One(Random,"nextFloat"),set=mob.One(Mob,"setLeftHanded");
             if(triangle!=null&&triangle.M.Desc=="(DD)D")Add(r,"mob_triangle_rng_receiver",Receiver(triangle));if(hand!=null&&hand.M.Desc=="()F")Add(r,"mob_handed_rng_receiver",Receiver(hand));
-            if(SameReceiver(triangle,hand)&&mob.Before(triangle,hand)&&mob.Before(hand,set))r.Known("mob_same_rng_order","triangle>hand>setter_if_reached_same_receiver");
+            if(SameInstance(triangle,hand)&&mob.Before(triangle,hand)&&mob.Before(hand,set))r.Known("mob_same_rng_order","triangle>hand>setter_if_reached_same_receiver");
             if(triangle!=null&&triangle.M.Desc=="(DD)D"&&triangle.Args.Length==2&&Numeric(triangle.Args[0],0)&&Numeric(triangle.Args[1],0.11485000000000001))
                 r.Known("triangle_spread","0.11485");
-            if(hand!=null&&mob.Compares.Any(c=>(c.Item1==149||c.Item1==150)&&
-                ((Has(c.Item2,"call:"+Random+".nextFloat@")&&Numeric(c.Item3,(double)0.05f))||(Has(c.Item3,"call:"+Random+".nextFloat@")&&Numeric(c.Item2,(double)0.05f)))))
+            if(hand!=null&&mob.Compares.GroupBy(c=>c.Item4).Any(g=>g.All(c=>(c.Item1==149||c.Item1==150)&&
+                ((Has(c.Item2,"call:"+Random+".nextFloat@")&&Numeric(c.Item3,(double)0.05f))||(Has(c.Item3,"call:"+Random+".nextFloat@")&&Numeric(c.Item2,(double)0.05f))))))
                 r.Known("handed_threshold_compare","0.05f");
             if(HandedBranch(mob,hand,set))r.Known("handed_less_than","draw_lt_0.05_sets_true");
             Call mod=mob.One(Instance,"addPermanentModifier");var ctors=mob.Find(Modifier,"<init>");
@@ -724,13 +745,14 @@ internal sealed class Evidence {
     }
     internal static bool HandedBranch(Flow f,Call draw,Call set){
         if(f==null||!f.Complete||draw==null||draw.M.Desc!="()F"||set==null||set.M.Desc!="(Z)V"||set.Args.Length!=1)return false;
-        foreach(var c in f.Compares){
-            if(c.Item1!=150||!Has(c.Item2,"call:"+Random+".nextFloat@")||!Numeric(c.Item3,(double)0.05f))continue;
+        foreach(var group in f.Compares.GroupBy(c=>c.Item4)){
+            if(!group.All(c=>c.Item1==150&&Has(c.Item2,"call:"+Random+".nextFloat@")&&Numeric(c.Item3,(double)0.05f)))continue;
+            var c=group.First();
             Ins cmp=f.Instructions[c.Item4],branch=f.Instructions[cmp.Next];
             if(branch.Op!=156||branch.Branch==null||branch.Branch.Length!=1)continue;
             Ins yes=f.Instructions[branch.Next],no=f.Instructions[branch.Branch[0]];
             if(yes.Op!=4||no.Op!=3)continue;Ins go=f.Instructions[yes.Next];
-            if(go.Op==167&&go.Branch.Length==1&&go.Branch[0]==set.PC&&no.Next==set.PC&&f.Before(draw,set))return true;
+            if(go.Op==167&&go.Branch.Length==1&&go.Branch[0]==set.PC&&no.Next==set.PC&&f.Dominates(draw.PC,cmp.PC)&&f.Dominates(cmp.PC,set.PC))return true;
         }return false;
     }
     private string EntityRandom(){
@@ -759,6 +781,8 @@ internal sealed class Evidence {
         Flow f=Get(owner,method,D("net.minecraft.world.entity.ai.attributes.AttributeSupplier$Builder"));
         if(f==null||!f.Complete||!f.ResolvedAll||f.Returns.Count==0)return null;
         var adds=f.Find(Builder,"add");
+        if(f.Calls.Values.Any(x=>x.M==null||!((x.M.Owner==Builder&&(x.M.Name=="add"||x.M.Name=="<init>"))||(x.M.Owner==Attr+"AttributeSupplier"&&x.M.Name=="builder")||
+            ((x.M.Owner==Animal||x.M.Owner==Age||x.M.Owner==Pathfinder||x.M.Owner==Mob||x.M.Owner==Living)&&new[]{"createAttributes","createMobAttributes","createLivingAttributes"}.Contains(x.M.Name)))))return null;
         if(adds.Any(x=>x.Args.Length<1||x.Args[0].Origin=="?"||!x.Args[0].Origin.StartsWith("field:"+Attributes+".",StringComparison.Ordinal)))return null;
         var hit=adds.Where(x=>IsStaticField(x.Args[0],Attributes,"FOLLOW_RANGE")).ToList();
         if(hit.Count==1&&hit[0].Args.Length==2&&hit[0].Receiver!=null&&f.AllNormalExitsAfter(hit[0].PC)&&f.Returns.All(x=>x.Same(hit[0].Receiver)))return Number(hit[0].Args[1]);
@@ -772,10 +796,11 @@ internal sealed class Evidence {
     }
     private string Registry(){
         Flow f=Literal(DefaultAttrs,"<clinit>","()V");if(f==null||!f.Complete)return null;
-        var rows=f.Calls.Values.Where(x=>x.M!=null&&x.M.Name=="put"&&
-            (x.M.Owner=="java/util/Map"||x.M.Owner=="com/google/common/collect/ImmutableMap$Builder")&&x.Args.Length==2&&IsStaticField(x.Args[0],EntityType,"COW")
-            &&Has(x.Args[1],"call:"+Cow+".createAttributes@static")).ToList();
-        return rows.Count==1&&f.AllNormalExitsAfter(rows[0].PC)?"cow_registered_own_attribute_builder":null;
+        var puts=f.Calls.Values.Where(x=>x.M!=null&&x.M.Name=="put"&&
+            (x.M.Owner=="java/util/Map"||x.M.Owner=="com/google/common/collect/ImmutableMap$Builder")&&x.Args.Length==2).ToList();
+        if(puts.Any(x=>x.Args[0].Origin=="?"||x.Args[0].Origin.Contains("?")||!x.Args[0].Origin.StartsWith("field:"+EntityType+".",StringComparison.Ordinal)))return null;
+        var rows=puts.Where(x=>IsStaticField(x.Args[0],EntityType,"COW")).ToList();
+        return rows.Count==1&&Has(rows[0].Args[1],"call:"+Cow+".createAttributes@static")&&f.AllNormalExitsAfter(rows[0].PC)?"cow_registered_own_attribute_builder":null;
     }
     private string Handed(){
         string d=D("void","net.minecraft.nbt.CompoundTag");
@@ -803,7 +828,13 @@ internal sealed class Evidence {
         var ws=w.Find(Tag,"put").Where(x=>x.Args.Length==2&&x.Args[0].Origin.StartsWith("str:",StringComparison.Ordinal)&&Has(x.Args[1],"call:"+Modifier+".save@")&&Has(x.Args[1],"field:"+Instance+".permanentModifiers@this")).ToList();
         if(ws.Count!=1)return null;string key=ws[0].Args[0].Origin;
         var rs=r.Find(Instance,"addPermanentModifier").Where(x=>x.Receiver!=null&&x.Receiver.Origin=="this"&&x.Args.Length==1&&Has(x.Args[0],"call:"+Modifier+".load@")&&Has(x.Args[0],"call:"+Tag+".getCompound@arg0("+key)).ToList();
-        return rs.Count==1?"AttributeInstance_permanent_modifier_direct_save_read":null;
+        if(rs.Count!=1)return null;
+        Flow install=Get(Instance,"addPermanentModifier",D("void","net.minecraft.world.entity.ai.attributes.AttributeModifier"));
+        if(install==null||!install.Complete||!install.ResolvedAll)return null;
+        var stores=install.Writes.Where(x=>x.Item1!=null&&x.Item1.Owner==Instance&&x.Item1.Name=="permanentModifiers").ToList();
+        bool direct=stores.Count>0&&stores.All(x=>x.Item2.Origin=="this"&&x.Item3.Origin=="arg0")&&stores.Any(x=>install.AllNormalExitsAfter(x.Item4));
+        var puts=install.Calls.Values.Where(x=>x.M!=null&&x.M.Owner=="java/util/Map"&&x.M.Name=="put"&&x.Receiver!=null&&x.Receiver.Origin=="field:"+Instance+".permanentModifiers@this"&&x.Args.Length==2&&x.Args[1].Origin=="arg0").ToList();
+        return direct||(puts.Count==1&&install.AllNormalExitsAfter(puts[0].PC))?"AttributeInstance_permanent_modifier_direct_save_read":null;
     }
 }
 

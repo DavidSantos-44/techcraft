@@ -69,6 +69,7 @@ public final class SyntheticEvidence {
         public final Rnd random;
         public Entity(){random=Rnd.create();}
     }
+    public static class MutableEntity { public Rnd random=Rnd.create(); }
     public static class Living extends Entity {
         final AttrMap attributes=new AttrMap();
         public AttrMap getAttributes(){return attributes;}
@@ -111,6 +112,10 @@ public final class SyntheticEvidence {
     public static class Cow extends Animal {
         public static Supplier.Builder createAttributes(){return Animal.createLivingAttributes().add(Attributes.MAX_HEALTH,10.0);}
     }
+    public static class ConditionalCow extends Animal {
+        static boolean choice;
+        public static Supplier.Builder createAttributes(){Supplier.Builder b=Animal.createLivingAttributes();if(choice)b.add(Attributes.FOLLOW_RANGE,20.0);return b;}
+    }
     public static class OverrideCow extends Animal {
         public GroupData finalizeSpawn(Access a,Difficulty d,Reason r,GroupData g){return g;}
     }
@@ -128,12 +133,24 @@ public final class SyntheticEvidence {
         static final Map<EntityType,Supplier.Builder> ROWS=new HashMap<EntityType,Supplier.Builder>();
         static{ROWS.put(EntityType.COW,Cow.createAttributes());}
     }
+    public static class BadDefaultAttrs {
+        static final Map<EntityType,Supplier.Builder> ROWS=new HashMap<EntityType,Supplier.Builder>();
+        static{ROWS.put(EntityType.COW,Cow.createAttributes());ROWS.put(EntityType.COW,new Supplier.Builder());}
+    }
+    public static class BadInstance {
+        Modifier permanentModifiers=new Modifier(null,0,Modifier.Operation.ADD_MULTIPLIED_BASE);
+        public boolean hasModifier(Object k){return false;}
+        public void addPermanentModifier(Modifier m){} // no actual native owner store
+        public Tag save(){Tag t=new Tag();t.put("mods",permanentModifiers.save());return t;}
+        public void load(Tag t){addPermanentModifier(Modifier.load(t.getCompound("mods")));}
+    }
     public static class Probe {
         public float same(Rnd a,boolean b){Rnd r;if(b)r=a;else r=a;return r.nextFloat();}
         public float mixed(Rnd a,Rnd b,boolean c){Rnd r;if(c)r=a;else r=b;return r.nextFloat();}
         public double category2(Rnd a){double v=a.nextDouble();long w=3L;return v+(double)w+a.nextDouble();}
         public float sample(Rnd a){return a.nextFloat();}
         public double sample(Rnd a,double b){return a.nextDouble()+b;}
+        public void conditionalHand(Mob m,Rnd r,boolean b){boolean left;if(b)left=r.nextFloat()<0.05f;else left=true;m.setLeftHanded(left);}
         public Runnable unsupported(){return () -> {};}
     }
 }

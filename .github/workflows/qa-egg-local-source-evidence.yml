@@ -156,3 +156,5 @@ jobs:
           if($r.status -ne 'INSUFFICIENT' -or $r.reasons.Count -ne 1 -or $r.reasons[0] -ne 'arguments' -or $r.source.side -ne 'none'){throw 'Unexpected production refusal report'}
           if((Get-Content -Raw $reports[0].FullName).Contains($scratch)){throw 'Local path leaked'}
           Write-Output 'LOCAL_EGG_EVIDENCE_WINDOWS_PROCESS_OK explicit_invalid_refuses_before_read=1 local_CreateNew_report=1 no_network_or_game=1'
+          # Only after exact expected exit2 and bounded refusal report assertions.
+          exit 0
