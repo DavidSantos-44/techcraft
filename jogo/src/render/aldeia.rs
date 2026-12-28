@@ -196,16 +196,8 @@ impl App {
                 // sweep then hits a wall. No flight/AI timing claim.
                 self.audio.play_at(Sound::LlamaSpit,listener,right,boca);
                 let (contact,hit)=spit_contact(&self.world,boca,o,self.player.aabb());
-                for n in 0..7 {
-                    self.particles.spawn_burst(
-                        boca + (contact - boca) * (n as f32 / 7.),
-                        crate::texture::TILE_WOOL,
-                        1,
-                        0.2,
-                        1.,
-                        0.25,
-                    );
-                }
+                self.serra.borrow_mut().spit(k,self.start.elapsed().as_secs_f32(),contact);
+                self.particles.spawn_burst(boca,crate::texture::TILE_WOOL,7,0.2,1.,0.25);
                 if hit&&self.survival.mode == GameMode::Survival {
                     // Existing G38 damage amount and native player damage
                     // carrier, not a claim of exact Java spit damage type.
@@ -296,7 +288,9 @@ impl App {
             push_fishing_line(out,self.player.eye()+f*0.6+r*0.35-Vec3::new(0.,0.3,0.),
                 l.pos+Vec3::new(0.,1.25,0.),r,self.light_at(l.pos));
         }
-        for l in a.lhamas.iter().filter(|l| perto(l.pos)) {
+        for (k,l) in a.lhamas.iter().enumerate().filter(|(_,l)| perto(l.pos)) {
+            let merchant = (a.visita.is_some() && !l.domada) || a.lider==Some(k);
+            if self.gfx.is_some() && self.serra.borrow_mut().add(k,l,self.player.eye(),self.start.elapsed().as_secs_f32(),self.light_at(l.pos),merchant){continue;}
             self.boss_vertices(
                 out,
                 &crate::mob_model::lhama(l),
