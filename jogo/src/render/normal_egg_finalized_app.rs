@@ -1,0 +1,392 @@
+//! B4C private actual App transaction: fresh ordinary test world only.
+//! Explicit fixture observations, not a Java RNG owner or normal mode.
+use super::*;
+use crate::{normal_egg_origin_core as origin,save::normal_egg_profile::{self as profile,finalized,B3bPlace,B3bWitness},
+    farm_save::FarmRecord};
+use crate::render::spawn_egg_app::normal_egg_origin_census::normal_egg_placement_contract::{B4cObservation,B4cPrepared};
+const INSTANCE:u128=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5;
+#[derive(Clone)]
+struct Owner{
+    root:PathBuf,path:PathBuf,prior:Vec<u8>,app:Option<usize>,permit:Option<usize>,
+    committed:Option<finalized::AppCheckpoint>,witness:B3bWitness,authority:origin::Authority,
+    epoch:u64,ready:bool,observation:Option<B4cObservation>,
+}
+#[derive(Clone)]
+struct Attempt{
+    app:usize,path:PathBuf,prior:Vec<u8>,prior_farm:Vec<u8>,rows:Vec<FarmRecord>,
+    witness:B3bWitness,body:origin::Snapshot,archive_verified:bool,epoch:u64,
+}
+thread_local!{
+    static OWNER:RefCell<Option<Owner>>=const{RefCell::new(None)};
+    static ATTEMPT:RefCell<Option<Attempt>>=const{RefCell::new(None)};
+}
+struct SessionGuard;
+impl Drop for SessionGuard{fn drop(&mut self){OWNER.with(|v|*v.borrow_mut()=None);}}
+pub(in crate::render) struct SaveAttempt{_scope:finalized::FinalizedScope}
+impl Drop for SaveAttempt{fn drop(&mut self){ATTEMPT.with(|v|*v.borrow_mut()=None);}}
+fn state()->Option<Owner>{OWNER.with(|v|v.borrow().clone())}
+fn replace(s:Owner){OWNER.with(|v|*v.borrow_mut()=Some(s));}
+fn attempt()->Option<Attempt>{ATTEMPT.with(|v|v.borrow().clone())}
+fn error(e:impl std::fmt::Debug)->String{format!("{e:?}")}
+fn witness(a:&App)->Result<B3bWitness,String>{
+    let r=inspect_app(a);let(rows,bits)=r.frozen().map_err(error)?;
+    let mut out=vec![];
+    for(p,s)in rows{
+        let loc=match p{Place::Main(i)=>B3bPlace::Main(i),Place::Offhand=>B3bPlace::Offhand,
+            Place::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Place::Drop(d,i)=>B3bPlace::Drop(d,i),
+            _=>return Err("unsupported physical owner".into())};
+        out.push((loc,s,bits.get(&p).copied()));
+    }
+    B3bWitness::new(out).map_err(error)
+}
+fn rows(mobs:&[Mob],now:u64)->Vec<FarmRecord>{
+    let mut r=crate::farm_save::snapshot(mobs,now);r.sort_unstable_by_key(|r|r.id);r
+}
+fn closed(a:&App)->bool{
+    !a.ui_open&&a.cursor_stack.is_none()&&a.craft_grid.cells.iter().all(Option::is_none)
+        &&a.cpu_grid.iter().all(Option::is_none)&&a.trade_session.inputs.iter().all(Option::is_none)
+        &&a.smithing.template.is_none()&&a.smithing.base.is_none()&&a.smithing.addition.is_none()
+}
+fn world_ok(a:&App)->bool{
+    if a.base_seed!=197||a.world.dimension!=Dimension::Overworld||a.native_clock.is_none()||a.spawn_egg_room.is_some()
+        ||a.city_profile.is_some()||a.java_end_runtime.is_some()||a.shulker_session.is_some()||a.survival.is_dead()
+        ||a.eco.is_some()||a.eco_texto.is_some()||a.phantom_timing.is_some()||a.advancement_session.is_some()
+        ||profile::app_fixture_active()||a.survival.mode!=GameMode::Survival{return false}
+    let mut mixed=false;
+    #[cfg(feature="qa-golem-creation-app")] {mixed|=a.golem_creation_session.is_some();}
+    #[cfg(feature="qa-bat-native")] {mixed|=a.bat_session.is_some();}
+    #[cfg(feature="qa-endermite-native")] {mixed|=a.endermite_session.is_some();}
+    #[cfg(feature="qa-player-snowball-runtime")] {mixed|=a.snowball_trial.is_some();}
+    #[cfg(any(all(test,feature="qa-pearl-flight-envelope"),feature="qa-pearl-runtime"))] {mixed|=a.pearl_test.is_some();}
+    #[cfg(feature="qa-regional-clock-prototype")] {mixed|=a.regional_clock_session.is_some();}
+    #[cfg(feature="qa-feather-runtime-room")] {mixed|=a.feather_room_active;}
+    #[cfg(feature="qa-skeleton-trap-item-app")] {mixed|=a.skeleton_trap.is_some();}
+    #[cfg(feature="qa-goat-native-ram-app")] {mixed|=a.goat_native_session.is_some();}
+    #[cfg(feature="qa-ocelot-app")] {mixed|=a.ocelot_session.is_some();}
+    #[cfg(feature="qa-parrot-native-app")] {mixed|=a.parrot_room.is_some();}
+    #[cfg(feature="qa-omen-app")] {mixed|=a.omen_app.is_some();}
+    #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))] {mixed|=a.world.qa_composter.is_some();}
+    #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))] {mixed|=a.world.qa_shelf.is_some();}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")] {mixed|=a.world.qa_shelves_multi.is_some();}
+    if mixed{return false}
+    let Some(clock)=a.native_clock else{return false};
+    let Some(occ)=&a.world.engine_occupation else{return false};
+    if a.world.native_clock!=Some(clock)||!occ.known()||crate::slime_population::EngineOccupation::restore(clock,true,occ.sampled_ticks(),&occ.records()).as_ref()!=Some(occ){return false}
+    if a.inactive.len()!=2||a.inactive.iter().any(|d|d.world.native_clock.is_some()||d.world.engine_occupation.is_some()
+        ||crate::farm_save::normal_header(d.world.farm_archive())||crate::farm_save::finalized_header(d.world.farm_archive())){return false}
+    if a.mobs.iter().any(|m|m.egg_spawned()||m.mount_saddled()||m.normal_cow_marker().is_some_and(|s|s.instance.raw()!=INSTANCE||s.token!=1
+        ||m.kind!=MobKind::Cow||m.health<=0.||m.normal_cow_finalized_traits().is_none()))
+        ||a.inactive.iter().flat_map(|d|&d.mobs).any(|m|m.egg_spawned()||m.mount_saddled()||m.normal_cow_marker().is_some()||m.normal_cow_finalized_traits().is_some()){return false}
+    if a.mobs.iter().any(|m|m.normal_cow_marker().is_none()&&m.normal_cow_finalized_traits().is_some()){return false}
+    if std::iter::once(&a.world).chain(a.inactive.iter().map(|d|&d.world)).any(|w|!w.dispensers.orphaned.is_empty()||!w.pig_saddle_ids().is_empty()){return false}
+    true
+}
+fn path_matches(a:&App,s:&Owner)->bool{
+    a.current_world.as_ref().and_then(|e|regular_world(&s.root,&e.save_path)).as_ref()==Some(&s.path)
+        &&std::fs::read(&s.path).is_ok_and(|b|b==s.prior)
+        &&matches!(s.path.with_extension("tmp").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+}
+fn anchor_matches(a:&App,s:&Owner)->bool{
+    let raw=a.world.farm_archive();
+    if crate::farm_save::normal_header(raw){return false}
+    if let Some(c)=&s.committed{
+        raw==c.anchor.as_slice()&&crate::farm_save::finalized_header(raw)
+    }else{!crate::farm_save::finalized_header(raw)}
+}
+fn same_checkpoint(a:&finalized::AppCheckpoint,b:&finalized::AppCheckpoint)->bool{
+    a.bytes==b.bytes&&a.anchor==b.anchor&&a.witness==b.witness&&a.body==b.body&&a.rows==b.rows&&a.clock==b.clock&&a.occupation==b.occupation
+}
+fn bound(s:&Owner)->Option<&FarmRecord>{
+    s.committed.as_ref().and_then(|c|c.rows.iter().find(|r|matches!(r.extra,Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{..}))))
+}
+fn begin_session(a:&App)->Result<SessionGuard,String>{
+    if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok(a)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
+    let stock=witness(a)?;if stock.total()!=65||stock.len()!=4||a.survival.inventory.held().is_none_or(|s|s.item!=spawn_egg::COW||s.count!=31){return Err("four exact physical holders required".into())}
+    let(root,path,prior)=AUTH.with(|v|{let v=v.borrow();let t=v.as_ref().expect("exact B3 ticket");(t.root.clone(),t.path.clone(),t.initial.clone())});
+    let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+    let authority=a.b4c_restore_body_authority(INSTANCE,1,None)?;
+    let s=Owner{root,path,prior,app:Some(identity(a)),permit:None,committed:None,witness:stock,authority,
+        epoch:1,ready:false,observation:None};
+    if !path_matches(a,&s)||!anchor_matches(a,&s){return Err("initial path/anchor changed".into())}
+    replace(s);Ok(SessionGuard)
+}
+impl App{
+    pub(in crate::render) fn b4c_begin_save(&self,new_city:bool)->Result<Option<SaveAttempt>,String>{
+        let Some(s)=state()else{return Ok(None)};
+        if s.app!=Some(identity(self)){
+            if self.current_world.as_ref().and_then(|e|regular_world(&s.root,&e.save_path)).as_ref()==Some(&s.path){return Err("checkpoint belongs to another App".into())}
+            return Ok(None)
+        }
+        if new_city||!matches!(self.screen,ShellScreen::Playing|ShellScreen::Paused)||!world_ok(self)||!closed(self)
+            ||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some(){return Err("stale or incompatible finalized checkpoint".into())}
+        let stock=witness(self)?;if stock!=s.witness{return Err("changed physical stock witness".into())}
+        let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+        let body=self.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,self.screen==ShellScreen::Paused,bound(&s))?;
+        if body.highwater>1||body.live.len()!=body.highwater as usize||stock.total()!=65-body.highwater as u32||stock.len()!=4{
+            return Err("native body/stock conservation mismatch".into())
+        }
+        let farm=rows(&self.mobs,self.farm_clock);
+        crate::farm_save::encode_finalized(&farm,INSTANCE).map_err(error)?;
+        let prior_farm=self.world.farm_archive().to_vec();
+        ATTEMPT.with(|v|*v.borrow_mut()=Some(Attempt{app:identity(self),path:s.path,prior:s.prior,prior_farm,rows:farm,witness:stock,body,archive_verified:false,epoch:s.epoch}));
+        Ok(Some(SaveAttempt{_scope:scope}))
+    }
+    pub(in crate::render) fn b4c_save_attempt_active(&self)->bool{attempt().is_some_and(|a|a.app==identity(self))}
+    pub(in crate::render) fn b4c_archive_farm(world:&World,mobs:&[Mob],now:u64)->Result<bool,crate::farm_save::FarmCodecError>{
+        let Some(a)=attempt()else{return Ok(false)};
+        if world.dimension!=Dimension::Overworld{return Ok(false)}
+        if a.archive_verified||world.farm_archive()!=a.prior_farm.as_slice()||rows(mobs,now)!=a.rows{
+            return Err(crate::farm_save::FarmCodecError::InvalidRecord)
+        }
+        ATTEMPT.with(|v|v.borrow_mut().as_mut().unwrap().archive_verified=true);
+        // Native actual save archive step verified, deliberately no
+        // World mutation before the atomic writer. Inactive unchanged.
+        Ok(true)
+    }
+    pub(in crate::render) fn b4c_write_checkpoint(&self,path:&Path,p:&save::PlayerSave,e:&save::SaveExtras<'_>,others:&[(&World,&save::SaveExtras<'_>)])->Option<Result<finalized::AppCommit,String>>{
+        let a=attempt()?;let Some(s)=state()else{return Some(Err("missing session".into()))};
+        Some((||{
+            if a.app!=identity(self)||s.app!=Some(identity(self))||a.epoch!=s.epoch||!a.archive_verified
+                ||regular_world(&s.root,path).as_ref()!=Some(&a.path)||!path_matches(self,&s)||!anchor_matches(self,&s)
+                ||!closed(self)||!world_ok(self)||witness(self)?!=a.witness||rows(&self.mobs,self.farm_clock)!=a.rows
+                ||self.world.farm_archive()!=a.prior_farm.as_slice(){return Err("projection changed before native writer".into())}
+            let body=self.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,self.screen==ShellScreen::Paused,bound(&s))?;
+            if body!=a.body{return Err("body authority changed before native writer".into())}
+            finalized::app_persist(path,&a.prior,&a.prior_farm,&a.rows,&a.body,&a.witness,&self.world,p,e,others,&self.weather,self.recipe_discovery.archived()).map_err(error)
+        })())
+    }
+    pub(in crate::render) fn b4c_finish_save(&mut self,c:finalized::AppCommit)->Result<(),String>{
+        let a=attempt().ok_or("missing actual save attempt")?;let mut s=state().ok_or("missing owner")?;
+        if a.app!=identity(self)||s.app!=Some(identity(self)){return Err("wrong actual save owner".into())}
+        // File is already durable and independently decoded. Never
+        // roll it back or silently downgrade if adoption surprises.
+        let result=(||{
+            if c.previous_farm!=a.prior_farm||self.world.farm_archive()!=a.prior_farm.as_slice()
+                ||c.checkpoint.rows!=a.rows||c.checkpoint.body!=a.body||c.checkpoint.witness!=a.witness
+                ||std::fs::read(&a.path).map_err(error)?!=c.checkpoint.bytes||witness(self)?!=a.witness
+                ||rows(&self.mobs,self.farm_clock)!=a.rows{return Err("durable checkpoint needs actual reopen".into())}
+            self.world.set_finalized_cow_farm_schema(&a.rows,INSTANCE).map_err(error)?;
+            if self.world.farm_archive()!=c.checkpoint.anchor.as_slice(){return Err("durable anchor needs actual reopen".into())}
+            Ok(())
+        })();
+        s.prior=c.checkpoint.bytes.clone();s.committed=Some(c.checkpoint);
+        if result.is_err(){s.app=None;s.permit=None;s.ready=false;s.observation=None;}
+        replace(s);result
+    }
+    pub(in crate::render) fn b4c_begin_open(&self,path:&Path)->Result<Option<finalized::FinalizedScope>,String>{
+        let raw=std::fs::read(path).ok();let new=raw.as_deref().and_then(save::save_version_of)==Some(finalized::VERSION);
+        let Some(s)=state()else{return if new{Err("private finalized cold permit required".into())}else{Ok(None)}};
+        if s.permit!=Some(identity(self)){return if new{Err("exact finalized App permit required".into())}else{Ok(None)}}
+        if !new||s.app.is_some()||self.current_world.is_some()||self.screen!=ShellScreen::Loading||has_stock(self)
+            ||regular_world(&s.root,path).as_ref()!=Some(&s.path)||raw.as_ref()!=Some(&s.prior){return Err("wrong/stale finalized cold permit".into())}
+        let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+        let actual=finalized::app_read(&s.prior,INSTANCE).map_err(error)?;
+        if s.committed.as_ref().is_none_or(|c|!same_checkpoint(c,&actual)){return Err("cold checkpoint witness mismatch".into())}
+        Ok(Some(scope))
+    }
+    pub(in crate::render) fn b4c_use_click(&mut self)->bool{
+        let Some(mut s)=state()else{return false};
+        if s.app!=Some(identity(self)){return false}
+        // This exact private owner always consumes the event routing,
+        // not the observation or an item, on rejected input.
+        if !s.ready||s.committed.as_ref().is_none_or(|c|c.body.highwater!=0)
+            ||self.screen!=ShellScreen::Playing||!world_ok(self)||!closed(self)||!path_matches(self,&s)||!anchor_matches(self,&s)
+            ||witness(self).ok().as_ref()!=Some(&s.witness)||attempt().is_some(){return true}
+        let Some(input)=s.observation else{return true};
+        let Ok(_scope)=finalized::begin_finalized_scope(INSTANCE)else{return true};
+        let Ok(B4cPrepared{body,next_inventory,original,selected,authority})=self.b4c_prepare_finalized_click(INSTANCE,s.epoch,&s.authority,input)else{return true};
+        let Some(next)=next_inventory.held()else{return true};
+        let Ok(next_witness)=finalized::app_witness_after_debit(&s.witness,selected,original,next)else{return true};
+        let Some(epoch)=s.epoch.checked_add(1)else{return true};
+        if self.survival.inventory.selected!=selected||self.survival.inventory.held()!=Some(original)
+            ||witness(self).ok().as_ref()!=Some(&s.witness)||!path_matches(self,&s)||self.mobs.try_reserve(1).is_err(){return true}
+        // All fallible observations/checks/reservation complete. Same
+        // synchronous App event: one body + one slot debit + one claim.
+        s.authority=authority;s.witness=next_witness;s.epoch=epoch;s.ready=false;s.observation=None;
+        self.mobs.push(body);self.survival.inventory=next_inventory;replace(s);true
+    }
+}
+fn detach(a:&App){
+    let mut s=state().unwrap();assert_eq!(s.app,Some(identity(a)));assert_eq!(a.screen,ShellScreen::Title);
+    assert!(closed(a)&&path_matches(a,&s)&&anchor_matches(a,&s));assert_eq!(witness(a).unwrap(),s.witness);
+    let c=s.committed.as_ref().unwrap();assert_eq!(c.witness,s.witness);assert_eq!(c.bytes,s.prior);
+    s.app=None;s.permit=None;s.ready=false;s.observation=None;replace(s);
+}
+fn cold_open(permit:bool)->Box<App>{
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();assert_eq!(a.screen,ShellScreen::Title);
+    if permit{let mut s=state().unwrap();assert!(s.app.is_none()&&s.permit.is_none()&&s.committed.is_some());assert!(!has_stock(&a));s.permit=Some(identity(&a));replace(s);}
+    menu(&mut a,shell::title_buttons(16./9.,true),ButtonId::Play);assert_eq!(a.screen,ShellScreen::Worlds);assert_eq!(a.worlds.len(),1);
+    assert!(!a.shell_key(KeyCode::Enter));
+    if permit{
+        frames(&mut a);let mut s=state().unwrap();assert_eq!(s.permit,Some(identity(&a)));assert!(path_matches(&a,&s)&&anchor_matches(&a,&s)&&world_ok(&a));
+        let c=s.committed.clone().unwrap();assert_eq!(witness(&a).unwrap(),c.witness);assert_eq!(rows(&a.mobs,a.farm_clock),c.rows);
+        assert_eq!(a.native_clock,Some(c.clock));assert_eq!(a.world.engine_occupation.as_ref(),Some(&c.occupation));
+        let _scope=finalized::begin_finalized_scope(INSTANCE).unwrap();s.epoch+=1;
+        s.authority=a.b4c_restore_body_authority(INSTANCE,s.epoch,Some(c.body.clone())).unwrap();
+        s.app=Some(identity(&a));s.permit=None;s.ready=c.body.highwater==0;s.observation=None;replace(s);
+        assert!(!active(&a)&&!a.spawn_egg_active());
+    }else{
+        for _ in 0..200{if a.screen!=ShellScreen::Loading{break}a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Error);assert!(a.current_world.is_none());no_stock(&a);
+    }
+    a
+}
+fn save_title(a:&mut App){
+    a.goto(ShellScreen::Paused);menu(a,shell::pause_buttons(16./9.),ButtonId::SaveAndTitle);
+    assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+}
+fn export(name:&str,b:&[u8]){
+    let root=PathBuf::from(std::env::var_os("TC_NORMAL_EGG_B4C_EXPORT").expect("isolated export"));std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join(name),b).unwrap();
+}
+fn verify(a:&App,label:&str,highwater:u64,total:u32,hpc:bool){
+    let s=state().unwrap();assert!(path_matches(a,&s)&&anchor_matches(a,&s));
+    let c=s.committed.unwrap();assert_eq!(c.body.highwater,highwater);assert_eq!(c.body.live.len(),highwater as usize);
+    assert_eq!(c.witness.total(),total);assert_eq!(c.witness.len(),4);assert_eq!(witness(a).unwrap(),c.witness);
+    assert_eq!(c.rows,rows(&a.mobs,a.farm_clock));assert_eq!(a.world.farm_archive(),c.anchor.as_slice());
+    assert!(save::game_from_bytes(&c.bytes).is_err());
+    let _scope=finalized::begin_finalized_scope(INSTANCE).unwrap();
+    let loaded=finalized::app_read(&c.bytes,INSTANCE).unwrap();assert!(same_checkpoint(&loaded,&c));
+    let stripped=finalized::app_strip(&c.bytes,INSTANCE).unwrap();let forged=finalized::app_forged_old(&c.bytes,INSTANCE).unwrap();
+    assert!(save::game_from_bytes(&stripped).is_err());assert!(save::game_from_bytes(&forged).is_err());
+    let numeric=finalized::app_numeric(&c.bytes,INSTANCE).unwrap();
+    if highwater==1{assert_eq!(save::save_version_of(&numeric),Some(save::SAVE_VERSION_NEW_MOBS));let n=numeric.len();assert_eq!(&numeric[n-8..n-4],b"MOB1");}
+    else if !crate::farm_save::new_mobs_format(&c.anchor){assert_ne!(save::save_version_of(&numeric),Some(save::SAVE_VERSION_NEW_MOBS));}
+    let f=stripped.len()-16;let n=u32::from_le_bytes(stripped[f..f+4].try_into().unwrap())as usize;let start=f-n;
+    assert_eq!(&stripped[f+4..f+8],b"NWC1");assert_eq!(&stripped[start-4..start],b"NWCF");
+    if hpc{assert_eq!(&stripped[start-8..start-4],b"HPC1");}else{assert_ne!(&stripped[start-8..start-4],b"HPC1");}
+    export(&format!("app-outer-{label}.dvxl"),&c.bytes);export(&format!("app-stripped-{label}.dvxl"),&stripped);export(&format!("app-forged-old-{label}.dvxl"),&forged);
+}
+fn observation(a:&App,value:Option<B4cObservation>){
+    let mut s=state().unwrap();assert_eq!(s.app,Some(identity(a)));assert!(s.ready);
+    s.observation=value;replace(s);
+}
+fn refused_click(a:&mut App){
+    let s=state().unwrap();let before=a.survival.inventory.clone();let counter=a.survival.use_counter;
+    let bodies:Vec<_>=a.mobs.iter().map(|m|(m.id,m.kind,m.pos,m.health,m.normal_cow_marker(),m.normal_cow_finalized_traits())).collect();
+    let farm=a.world.farm_archive().to_vec();let old_file=std::fs::read(&s.path).ok();
+    a.use_right(true);a.use_right(false);let next=state().unwrap();
+    assert_eq!(next.authority,s.authority);assert_eq!(next.epoch,s.epoch);assert_eq!(next.observation,s.observation);assert_eq!(next.witness,s.witness);
+    assert_eq!(a.survival.inventory,before);assert_eq!(a.survival.use_counter,counter);assert_eq!(a.world.farm_archive(),farm.as_slice());
+    assert_eq!(a.mobs.iter().map(|m|(m.id,m.kind,m.pos,m.health,m.normal_cow_marker(),m.normal_cow_finalized_traits())).collect::<Vec<_>>(),bodies);
+    assert_eq!(std::fs::read(&s.path).ok(),old_file);
+}
+fn add_non_egg_hopper(a:&mut App)->IVec3{
+    let p=a.player.pos.block_pos()+IVec3::new(5,3,0);assert!(a.world.is_resident(p));a.world.set_block_quiet(p,crate::block::HOPPER);
+    a.tech.ensure_kinetic(p);let n=a.tech.kinetic.nodes.get_mut(&p).unwrap();assert!(n.claim_common_hopper(&a.items));
+    let s=[Some(ItemStack::new(&a.items,crate::item::ITEM_STONE,2)),Some(ItemStack::new(&a.items,crate::item::ITEM_SEEDS,5)),
+        Some(ItemStack::new(&a.items,crate::item::ITEM_BONE_MEAL,13)),Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,4)),Some(ItemStack::new(&a.items,crate::item::ITEM_COAL,1))];
+    assert!(n.replace_common_hopper_slots(s,&a.items));n.hopper_cooldown=6;p
+}
+fn check_hopper(a:&App,p:IVec3){
+    let n=&a.tech.kinetic.nodes[&p];assert_eq!(n.common_hopper_slots().unwrap().map(|s|s.unwrap().count),[2,5,13,4,1]);assert_eq!(n.hopper_cooldown,6);
+}
+#[test]
+fn normal_egg_finalized_app_b4c_actual_process(){
+    let Some(root)=std::env::var_os("TC_NORMAL_EGG_B4C_ROOT")else{return};
+    let root=PathBuf::from(root).canonicalize().unwrap();let exe=std::env::current_exe().unwrap();
+    assert!(real(&root,true)&&root==std::env::current_dir().unwrap().canonicalize().unwrap()&&real(&exe,false)&&exe.parent().unwrap().canonicalize().unwrap()==root);
+    assert!(!root.join("mundos").exists());let binding=crate::launch_root::select_process().unwrap();
+    assert!(!binding.is_general()&&binding.mode()=="normal"&&binding.root().canonicalize().unwrap()==root);crate::launch_root::install_process_binding(&binding).unwrap();
+    let mut a=create();let path=a.current_world.as_ref().unwrap().save_path.clone();let initial=std::fs::read(&path).unwrap();
+    let meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    export("ordinary-create.dvxl",&initial);normal_hidden(&mut a);let ticket=begin(&mut a,&root).unwrap();
+    a.open_ui(2,2);catalog_tab(&mut a,CreativeTab::SpawnEggs);assert_eq!(a.creative_filtered().as_ref(),&[CreativeOffer::Item(spawn_egg::COW)]);
+    let l=crate::hud::creative_layout(a.aspect());ui(&mut a,l.catalog[0],true);at(&a,Place::Cursor,1);
+    let one=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();ui(&mut a,l.inventory[one],false);
+    a.keys.insert(KeyCode::ShiftLeft);ui(&mut a,l.catalog[0],false);a.keys.remove(&KeyCode::ShiftLeft);total(&a,65);
+    a.close_ui();a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Survival);
+    let full=select_slot(&a,64);assert!(full<9);a.open_ui(2,2);let l=a.personal_inventory_layout();ui(&mut a,l.inventory[full],true);
+    let free=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();assert!(free<9);ui(&mut a,l.inventory[free],false);a.close_ui();
+    a.select_hotbar(free);a.swap_secondary();at(&a,Place::Offhand,32);a.select_hotbar(full);
+    let(left,right,_barrel)=physical_fixture(&mut a);let single=select_slot(&a,1);a.open_chest(left);let(l,_)=a.chest_layout_for(true);
+    ui(&mut a,l.inventory[single],false);ui(&mut a,l.chest[27],false);a.close_ui();at(&a,Place::Chest(0,xyz(right),0),1);
+    a.drop_key();assert_eq!(a.held_stack().unwrap().count,31);let before=witness(&a).unwrap();assert_eq!(before.total(),65);assert_eq!(before.len(),4);
+    let _session=begin_session(&a).unwrap();let farm=a.world.farm_archive().to_vec();
+    // Temporary real UI stock: actual save must not close/settle or
+    // mutate the prior legacy file/FARM anchor.
+    a.open_chest(left);let(l,_)=a.chest_layout_for(true);ui(&mut a,l.chest[27],false);
+    assert!(a.cursor_stack.is_some_and(egg));refuse_save(&mut a,&path,&initial,&meta,false);
+    assert_eq!(a.world.farm_archive(),farm.as_slice());assert!(a.cursor_stack.is_some_and(egg));
+    ui(&mut a,l.chest[27],false);a.close_ui();assert_eq!(witness(&a).unwrap(),before);
+    refused_click(&mut a); // before pre-click cold, no observation/claim
+    save_title(&mut a);assert_eq!(witness(&a).unwrap(),before);verify(&a,"zero",0,65,false);
+    let backups=std::fs::read_dir(path.parent().unwrap()).unwrap().filter_map(Result::ok)
+        .filter(|e|e.path()!=path&&e.file_type().is_ok_and(|t|t.is_file())&&std::fs::read(e.path()).is_ok_and(|b|b==initial)).count();
+    assert_eq!(backups,1);
+    detach(&a);drop(ticket);drop(a);
+    let foreign=cold_open(false);drop(foreign);
+    let foreign_path=root.join("foreign-finalized-copy.dvxl");let raw=state().unwrap().prior;
+    std::fs::write(&foreign_path,&raw).unwrap();let mut wrong=Box::new(App::build(AudioEngine::silent_for_test));wrong.init_shell();
+    menu(&mut wrong,shell::title_buttons(16./9.,true),ButtonId::Play);assert!(!wrong.shell_key(KeyCode::Enter));assert_eq!(wrong.screen,ShellScreen::Loading);
+    let mut s=state().unwrap();s.permit=Some(identity(&wrong));replace(s);
+    assert!(wrong.load_save_from(&foreign_path).is_err());assert!(wrong.current_world.is_none());no_stock(&wrong);assert_eq!(std::fs::read(&foreign_path).unwrap(),raw);
+    let mut s=state().unwrap();s.permit=None;replace(s);std::fs::remove_file(&foreign_path).unwrap();drop(wrong);
+    let mut a=cold_open(true);assert_eq!(witness(&a).unwrap(),before);assert!(state().unwrap().ready);
+    let slot=select_slot(&a,31);a.select_hotbar(slot);
+    let hp=add_non_egg_hopper(&mut a);check_hopper(&a,hp);
+    let at=IVec3::new(a.player.pos.block_pos().x,219,a.player.pos.block_pos().z);aim_site(&mut a,at,crate::block::STONE);
+    refused_click(&mut a); // valid ray, missing explicit observation
+    let invalid=B4cObservation::explicit(0.25,0.75,1.,0.03125);observation(&a,Some(invalid));refused_click(&mut a);
+    let good=B4cObservation::explicit(0.25,0.75,0.125,0.03125);
+    // Explicit test operator withdraws the malformed observation; the
+    // rejected actual click never consumed it.
+    observation(&a,Some(good));
+    aim_site(&mut a,at,crate::block::STONE_SLAB_BOTTOM);refused_click(&mut a);
+    aim_site(&mut a,at,crate::block::STONE);
+    let occupied=Mob::new(MobKind::Cow,Vec3::new(at.x as f32+0.5,220.,at.z as f32+0.5),333);
+    a.mobs.push(occupied);refused_click(&mut a);assert_eq!(a.mobs.pop().unwrap().id,333);
+    a.world.set_block_quiet(at+IVec3::new(0,2,0),crate::block::STONE);refused_click(&mut a);aim_site(&mut a,at,crate::block::STONE);
+    let moved=path.with_extension("b4c-temporary");std::fs::rename(&path,&moved).unwrap();refused_click(&mut a);std::fs::rename(&moved,&path).unwrap();
+    let real=a.survival.inventory.slots[slot].replace(ItemStack::new(&a.items,spawn_egg::PIG,31)).unwrap();refused_click(&mut a);a.survival.inventory.slots[slot]=Some(real);
+    assert!(a.eco.is_none());a.eco=Some(crate::ecossistema::ClienteEco::novo(a.base_seed,None));refused_click(&mut a);drop(a.eco.take());
+    // Physical Cow from actual chest routed through an unsupported
+    // aggregate only in this explicit negative, recovered exactly.
+    let old=a.chests.get_mut(&right).unwrap().slots[0].take().unwrap();
+    let dp=left+IVec3::new(0,0,-2);a.world.set_block_quiet(dp,crate::block::STORAGE_DRIVE);a.tech.ensure_digital_device(dp,crate::block::STORAGE_DRIVE);
+    let drive=a.tech.digital.drives.get_mut(&dp).unwrap();assert!(drive.insert_cell_item(crate::item::ITEM_STORAGE_CELL_1K));assert_eq!(drive.cells[0].insert(old.item,u32::from(old.count)),0);
+    refused_click(&mut a);let current=state().unwrap().prior;let current_meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    refuse_save(&mut a,&path,&current,&current_meta,false);
+    let returned=a.tech.digital.remove_block(dp,&a.items);assert!(returned.iter().any(|s|*s==old));a.world.set_block_quiet(dp,crate::block::AIR);
+    a.chests.get_mut(&right).unwrap().slots[0]=Some(*returned.iter().find(|s|**s==old).unwrap());
+    assert_eq!(witness(&a).unwrap(),before);
+    // Foreign actual App click with the same existing physical stack
+    // temporarily moved, never a raw new grant or persisted stock.
+    let real=a.survival.inventory.slots[slot].take().unwrap();let mut other=Box::new(App::build(AudioEngine::silent_for_test));
+    let os=other.survival.inventory.selected;let old=other.survival.inventory.slots[os].replace(real);
+    let other_count=other.mobs.len();other.use_right(true);assert_eq!(other.survival.inventory.slots[os],Some(real));assert_eq!(other.mobs.len(),other_count);
+    a.survival.inventory.slots[slot]=other.survival.inventory.slots[os].take();other.survival.inventory.slots[os]=old;drop(other);
+    assert_eq!(witness(&a).unwrap(),before);assert_eq!(state().unwrap().observation,Some(good));
+    let old_bytes=state().unwrap().prior;let old_farm=a.world.farm_archive().to_vec();let counter=a.survival.use_counter;let old_count=a.mobs.len();
+    a.use_right(true);
+    let s=state().unwrap();assert!(!s.ready&&s.observation.is_none());assert_eq!(s.witness.total(),64);assert_eq!(witness(&a).unwrap(),s.witness);
+    assert_eq!(a.survival.inventory.held().unwrap().count,30);assert_eq!(a.mobs.len(),old_count+1);assert_eq!(a.survival.use_counter,counter);
+    let body=*a.mobs.last().unwrap();let stamp=body.normal_cow_marker().unwrap();let traits=body.normal_cow_finalized_traits().unwrap();
+    assert_eq!(stamp.instance.raw(),INSTANCE);assert_eq!(stamp.token,1);assert_eq!(traits.modifier_bits(),(0.11485000000000001f64*0.625).to_bits());
+    assert!(traits.left_handed()&&!body.egg_spawned()&&!body.is_juvenile());assert_eq!(body.yaw.to_bits(),std::f32::consts::FRAC_PI_2.to_bits());
+    assert_eq!(a.world.farm_archive(),old_farm.as_slice());assert_eq!(std::fs::read(&path).unwrap(),old_bytes);
+    refused_click(&mut a); // held + second initial click cannot regrant
+    // Actual native body update, not a simulated death or source RNG.
+    let result=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,true,1.,0.05);
+    assert!(!result.deaths.iter().any(|d|d.id==body.id));
+    let live=a.mobs.iter().find(|m|m.id==body.id).unwrap();assert!(live.health>0.);assert_eq!(live.normal_cow_marker(),Some(stamp));assert_eq!(live.normal_cow_finalized_traits(),Some(traits));
+    let actual_aabb=live.aabb();let actual_row=rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==body.id).unwrap();
+    save_title(&mut a);verify(&a,"marked",1,64,true);detach(&a);drop(a);
+    let mut a=cold_open(true);check_hopper(&a,hp);
+    let live=a.mobs.iter().find(|m|m.id==body.id).unwrap();assert_eq!(live.normal_cow_marker(),Some(stamp));assert_eq!(live.normal_cow_finalized_traits(),Some(traits));
+    assert_eq!(rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==body.id).unwrap(),actual_row);assert_eq!(live.aabb(),actual_aabb);
+    let slot=select_slot(&a,30);a.select_hotbar(slot);refused_click(&mut a);
+    let kept=witness(&a).unwrap();a.toggle_mode();assert!(a.survival.mode.is_creative());a.open_ui(2,2);catalog_tab(&mut a,CreativeTab::SpawnEggs);assert_ne!(a.creative_tab,CreativeTab::SpawnEggs);
+    catalog_tab(&mut a,CreativeTab::Search);assert!(!a.creative_filtered().iter().any(|o|matches!(o,CreativeOffer::Item(id) if *id==spawn_egg::COW)));a.close_ui();a.toggle_mode();assert_eq!(witness(&a).unwrap(),kept);
+    // Missing actual owner negative: temporary removal, restored before
+    // any successful save. This is not a death/retirement simulation.
+    let i=a.mobs.iter().position(|m|m.id==body.id).unwrap();let saved_body=a.mobs.remove(i);let current=state().unwrap().prior;
+    let current_meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    refuse_save(&mut a,&path,&current,&current_meta,false);a.mobs.insert(i,saved_body);
+    let result=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,true,1.,0.05);
+    assert!(!result.deaths.iter().any(|d|d.id==body.id));
+    save_title(&mut a);verify(&a,"marked-update",1,64,true);detach(&a);drop(a);
+    let a=cold_open(true);check_hopper(&a,hp);assert_eq!(witness(&a).unwrap().total(),64);
+    assert_eq!(a.mobs.iter().filter(|m|m.normal_cow_marker()==Some(stamp)).count(),1);
+    println!("NORMAL_EGG_B4C_ACTUAL_OK ordinary_create_acquire65_four_holders=1 pre_click_save_cold_zero=1 actual_initial_ray_append_debit31_to30_token1=1 explicit_one_shot_observations=1 raw_traits_native_update2=1 actual_save_title_cold64_claim1=2 no_regrant_no_duplicate=1 no_source_rng_AI_base_or_default=1");
+    println!("NORMAL_EGG_B4C_REFUSALS_OK before_cold_missing_invalid_slab_occupied_blocked_stale_foreign_unsupported_eco_aggregate_temp=1 zero_live_side_effects=1 observation_retained_until_success=1 missing_body_save_refused=1 no_death_or_retirement_claim=1 prior_bytes_anchor_untouched=1");
+}

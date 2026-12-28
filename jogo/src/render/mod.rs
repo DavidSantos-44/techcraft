@@ -12107,6 +12107,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        let _b4c_attempt=match self.b4c_begin_save(new_city.is_some()){
+            Ok(v)=>v,Err(e)=>{self.show_error("QA VACA FINALIZADA",e,ShellScreen::Paused);return false},
+        };
         #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
         let _b3b_attempt=match self.b3b_begin_save(new_city.is_some()){
             Ok(v)=>v,Err(e)=>{self.show_error("QA ESTOQUE VACA",e,ShellScreen::Paused);return false},
@@ -12447,10 +12451,16 @@ impl App {
         #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
         let b3b_instance=self.b3b_attempt_instance();
         let archive = |world: &mut World, mobs: &[Mob]| {
-            #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
-            Self::b3b_archive_farm(world,&crate::farm_save::snapshot(mobs,now),b3b_instance)?;
-            #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
-            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
+            #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+            let projected=Self::b4c_archive_farm(world,mobs,now)?;
+            #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+            let projected=false;
+            if !projected{
+                #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
+                Self::b3b_archive_farm(world,&crate::farm_save::snapshot(mobs,now),b3b_instance)?;
+                #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
+                world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
+            }
             let ids:Vec<_>=mobs.iter().filter(|m|m.health>0.&&m.mount_saddled()).map(|m|m.id).collect();
             if !world.set_pig_saddle_ids(&ids){return Err(crate::farm_save::FarmCodecError::InvalidRecord);}
             Ok(())
@@ -12670,6 +12680,8 @@ impl App {
         });
         #[cfg(not(feature="qa-end-java-runtime"))]
         let java_result:Option<Result<(),String>>=None;
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        let mut b4c_committed=None;
         #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
         let mut b3b_committed=None;
         let result = if let Some(result)=java_result{result} else if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(r)=skeleton_item_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
@@ -12720,7 +12732,11 @@ impl App {
         } else {
             #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
             {
-                if let Some(result)=self.b3b_write_stock_checkpoint(&save_path,&player,&extras,&others){
+                #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+                let b4c_result=self.b4c_write_checkpoint(&save_path,&player,&extras,&others).map(|r|r.map(|commit|b4c_committed=Some(commit)));
+                #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+                let b4c_result:Option<Result<(),String>>=None;
+                if let Some(result)=b4c_result{result}else                 if let Some(result)=self.b3b_write_stock_checkpoint(&save_path,&player,&extras,&others){
                     result.map(|commit|b3b_committed=Some(commit))
                 }else{
                     save::save_game_with_discoveries(self.base_seed,&self.world,&player,&extras,
@@ -12739,6 +12755,10 @@ impl App {
         drop(other_extras);
         match result {
             Ok(()) => {
+                #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+                if let Some(commit)=b4c_committed{
+                    if let Err(e)=self.b4c_finish_save(commit){self.show_error("REABRA O CHECKPOINT QA",e,ShellScreen::Worlds);return false}
+                }
                 #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
                 if let Some(commit)=b3b_committed{
                     if let Err(e)=self.b3b_finish_save(commit){self.show_error("REABRA O CHECKPOINT QA",e,ShellScreen::Worlds);return false}
@@ -12803,6 +12823,8 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        let _b4c_open=self.b4c_begin_open(path)?;
         #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
         let _b3b_open=self.b3b_begin_open(path)?;
         #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}

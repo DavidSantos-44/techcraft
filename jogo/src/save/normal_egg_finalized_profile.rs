@@ -24,6 +24,8 @@ pub(in crate::save) fn reading()->bool{
 }
 pub(in crate::save) fn read_anchor_allowed(anchor:u128)->bool{reading()&&scope_instance()==Some(anchor)}
 pub(in crate::save) fn has_worlds(w:&World,others:&[(&World,&SaveExtras<'_>)])->bool{
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    if FINAL_PROJECTION.with(|v|v.borrow().is_some()){return true}
     std::iter::once(w).chain(others.iter().map(|(w,_)|*w)).any(|w|farm_save::finalized_header(w.farm_archive()))
 }
 pub(in crate::save) fn has_game(g:&SaveGame)->bool{
@@ -35,13 +37,14 @@ fn ledger_valid(l:&HolderLedger)->bool{
         // No ordinary cross-dimensional/admission policy is implied.
         &&l.body.claims.len()<=1&&l.body.claims.iter().all(|c|c.dimension==Dimension::Overworld.id())
 }
-fn validate_worlds<'a>(active:&'a World,others:impl IntoIterator<Item=&'a World>,l:&HolderLedger)->Result<(),SaveError>{
+fn validate_worlds<'a>(active:&'a World,others:impl IntoIterator<Item=&'a World>,l:&HolderLedger)->Result<(),SaveError>{validate_worlds_mode(active,others,l,None)}
+fn validate_worlds_mode<'a>(active:&'a World,others:impl IntoIterator<Item=&'a World>,l:&HolderLedger,projected:Option<&[u8]>)->Result<(),SaveError>{
     if !ledger_valid(l)||active.dimension!=Dimension::Overworld||active.seed!=197{return Err(fail())}
     let mut dims=std::collections::BTreeSet::new();
     let mut ids=std::collections::BTreeSet::new();let mut found=vec![];let mut anchors=0;
     for w in std::iter::once(active).chain(others){
         if !dims.insert(w.dimension.id())||w.seed!=w.dimension.seed_for(197){return Err(fail())}
-        let raw=w.farm_archive();
+        let raw=if w.dimension==Dimension::Overworld{projected.unwrap_or(w.farm_archive())}else{w.farm_archive()};
         if farm_save::normal_header(raw){return Err(fail())}
         let rows=if farm_save::finalized_header(raw){
             let(rows,anchor,n)=farm_save::decode_finalized(raw).map_err(|_|fail())?;
@@ -80,8 +83,16 @@ pub(in crate::save) fn exact_inner(g:&SaveGame)->bool{
 }
 pub(in crate::save) fn write_exact(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->bool{
     if packed||scope_instance().is_none(){return false}
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    let projection=FINAL_PROJECTION.with(|v|v.borrow().clone());
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    if projection.as_ref().is_some_and(|p|p.prior.as_slice()!=w.farm_archive()){return false}
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    let projected=projection.as_ref().map(|p|p.next.as_slice());
+    #[cfg(not(feature="qa-normal-egg-finalized-app"))]
+    let projected=None;
     FINAL_WRITE.with(|v|v.borrow().as_ref().is_some_and(|l|{
-        validate_worlds(w,others.iter().map(|(w,_)|*w),l).is_ok()
+        validate_worlds_mode(w,others.iter().map(|(w,_)|*w),l,projected).is_ok()
             &&native_clock_exact(std::iter::once(w).chain(others.iter().map(|(w,_)|*w)))
             &&live_rows(p,w,e,others).is_ok_and(|r|r==l.rows)
     }))
@@ -128,12 +139,21 @@ fn read_owned(raw:&[u8])->Result<(SaveGame,HolderLedger),SaveError>{
 }
 pub(in crate::save) fn decode(raw:&[u8])->Result<SaveGame,SaveError>{read_owned(raw).map(|v|v.0)}
 fn materialize(w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],l:&HolderLedger)->Result<(Vec<u8>,Vec<u8>),SaveError>{
+    materialize_with(w,p,e,others,l,&Weather::new(197),&Default::default())
+}
+fn materialize_with(w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],l:&HolderLedger,weather:&Weather,progress:&DiscoverySave)->Result<(Vec<u8>,Vec<u8>),SaveError>{
     let _expect=expect(&FINAL_WRITE,l)?;
     if !write_exact(Some(p),w,e,others,false){return Err(fail())}
-    let base=game_to_bytes_with_discoveries(197,w,p,e,others,&Weather::new(197),None,&Default::default())?;
+    let base=game_to_bytes_with_discoveries(197,w,p,e,others,weather,None,progress)?;
     let full=raw_wrap(&base,l)?;
     let(g,decoded)=read_owned(&full)?;
-    if decoded!=*l||g.world.farm_archive()!=w.farm_archive()||g.world.native_clock!=w.native_clock||g.world.engine_occupation!=w.engine_occupation{return Err(fail())}
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    let projection=FINAL_PROJECTION.with(|v|v.borrow().clone());
+    #[cfg(feature="qa-normal-egg-finalized-app")]
+    let expected=projection.as_ref().map(|p|p.next.as_slice()).unwrap_or(w.farm_archive());
+    #[cfg(not(feature="qa-normal-egg-finalized-app"))]
+    let expected=w.farm_archive();
+    if decoded!=*l||g.world.farm_archive()!=expected||g.world.native_clock!=w.native_clock||g.world.engine_occupation!=w.engine_occupation{return Err(fail())}
     Ok((base,full))
 }
 fn regular(path:&Path)->bool{
@@ -150,6 +170,132 @@ fn persist(path:&Path,prior:Option<&[u8]>,raw:&[u8])->Result<(),SaveError>{
     read_owned(raw)?;
     if !unchanged(path,prior){return Err(fail())}
     checked_save_write_in_scope(path,raw,&[VERSION])
+}
+
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[derive(Clone)]
+struct Projection{prior:Vec<u8>,next:Vec<u8>}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+thread_local!{static FINAL_PROJECTION:RefCell<Option<Projection>>=const{RefCell::new(None)};}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+struct ProjectionGuard;
+#[cfg(feature="qa-normal-egg-finalized-app")]
+impl Drop for ProjectionGuard{fn drop(&mut self){FINAL_PROJECTION.with(|v|*v.borrow_mut()=None);}}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn projection(prior:&[u8],next:Vec<u8>)->Result<ProjectionGuard,SaveError>{
+    if scope_instance().is_none()||FINAL_PROJECTION.with(|v|v.borrow().is_some()){return Err(fail())}
+    FINAL_PROJECTION.with(|v|*v.borrow_mut()=Some(Projection{prior:prior.to_vec(),next}));Ok(ProjectionGuard)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(in crate::save) fn projected_farm(w:&World,others:&[(&World,&SaveExtras<'_>)])->Result<Option<Vec<u8>>,SaveError>{
+    let Some(p)=FINAL_PROJECTION.with(|v|v.borrow().clone())else{return Ok(None)};
+    let l=FINAL_WRITE.with(|v|v.borrow().clone()).ok_or_else(fail)?;
+    if p.prior.as_slice()!=w.farm_archive(){return Err(fail())}
+    validate_worlds_mode(w,others.iter().map(|(w,_)|*w),&l,Some(&p.next))?;
+    Ok(Some(p.next))
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn witness_from_rows(rows:&[OwnedRow])->Result<B3bWitness,SaveError>{
+    B3bWitness::new(rows.iter().map(|r|{
+        let place=match r.loc{Locator::Main(i)=>B3bPlace::Main(i),Locator::Offhand=>B3bPlace::Offhand,
+            Locator::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Locator::Drop(d,i)=>B3bPlace::Drop(d,i)};
+        (place,r.stack,r.drop)
+    }).collect())
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_witness_after_debit(before:&B3bWitness,selected:usize,original:ItemStack,next:ItemStack)->Result<B3bWitness,SaveError>{
+    if original.item!=spawn_egg::COW||original.count!=31||next.item!=spawn_egg::COW||next.count!=30
+        ||before.total()!=65||before.len()!=4||selected>=9{return Err(fail())}
+    let mut rows=before.owned_rows().to_vec();
+    let r=rows.iter_mut().find(|r|r.loc==Locator::Main(selected as u16)).ok_or_else(fail)?;
+    if r.stack!=original{return Err(fail())}r.stack=next;
+    let out=witness_from_rows(&rows)?;if out.total()!=64||out.len()!=4{return Err(fail())}Ok(out)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+use crate::normal_egg_origin_core as origin;
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn app_ledger(snapshot:&origin::Snapshot,witness:&B3bWitness)->Result<HolderLedger,SaveError>{
+    if !snapshot.items.is_empty()||snapshot.highwater>1||snapshot.live.len()!=snapshot.highwater as usize
+        ||snapshot.issued.len()!=snapshot.live.len()||witness.len()!=4||witness.total()!=65-snapshot.highwater as u32{return Err(fail())}
+    let claims=snapshot.live.iter().zip(&snapshot.issued).map(|(c,i)|{
+        let origin::Key::Mob(id)=c.key else{return Err(fail())};
+        if c.token!=i.token||c.key!=i.key||c.kind!=origin::Kind::Mob(MobKind::Cow)||c.dimension!=Dimension::Overworld{return Err(fail())}
+        Ok(Claim{token:c.token,dimension:c.dimension.id(),id})
+    }).collect::<Result<Vec<_>,_>>()?;
+    let l=HolderLedger{body:Ledger{instance:snapshot.instance.raw(),highwater:snapshot.highwater,claims,pending:None},rows:witness.owned_rows().to_vec()};
+    if !ledger_valid(&l){return Err(fail())}Ok(l)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[derive(Clone,Debug)]
+pub(crate) struct AppCheckpoint{
+    pub(crate) bytes:Vec<u8>,pub(crate) anchor:Vec<u8>,pub(crate) witness:B3bWitness,pub(crate) body:origin::Snapshot,
+    pub(crate) rows:Vec<FarmRecord>,pub(crate) clock:crate::native_world_clock::Clock,
+    pub(crate) occupation:crate::slime_population::EngineOccupation,
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_read(raw:&[u8],instance:u128)->Result<AppCheckpoint,SaveError>{
+    if scope_instance()!=Some(instance){return Err(fail())}
+    let(g,l)=read_owned(raw)?;
+    let token_instance=origin::Instance::from_observed(instance).ok_or_else(fail)?;
+    let live:Vec<_>=l.body.claims.iter().map(|c|origin::Claim{token:c.token,key:origin::Key::Mob(c.id),
+        dimension:Dimension::Overworld,kind:origin::Kind::Mob(MobKind::Cow)}).collect();
+    let issued=live.iter().map(|c|origin::Issued{token:c.token,key:c.key}).collect();
+    let body=origin::Snapshot{instance:token_instance,highwater:l.body.highwater,issued,live,items:vec![]};
+    let witness=witness_from_rows(&l.rows)?;
+    if app_ledger(&body,&witness)?!=l{return Err(fail())}
+    Ok(AppCheckpoint{bytes:raw.to_vec(),anchor:g.world.farm_archive().to_vec(),rows:g.world.farm_records(),witness,body,
+        clock:g.world.native_clock.ok_or_else(fail)?,occupation:g.world.engine_occupation.clone().ok_or_else(fail)?})
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_strip(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{app_read(raw,instance)?;split(raw).map(|x|x.0)}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_numeric(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
+    let base=app_strip(raw,instance)?;
+    let occ=strip_native(&base,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16)?;
+    let clock=strip_native(&occ,native_clock_profile::VERSION,b"NWCF",21,21)?;
+    if save_version_of(&clock)==Some(common_hopper_profile::VERSION){
+        strip_native(&clock,common_hopper_profile::VERSION,b"HPCF",4+13+40,65_536*(13+4*50)+4)
+    }else{Ok(clock)}
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_forged_old(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
+    app_read(raw,instance)?;let(base,l)=split(raw)?;let p=l.bytes()?;let v=save_version_of(&base).ok_or_else(fail)?;
+    let mut o=base[..base.len()-4].to_vec();o[4..8].copy_from_slice(&super::VERSION.to_le_bytes());o.extend(&p);o.extend((p.len()as u32).to_le_bytes());o.extend(v.to_le_bytes());o.extend(b"NEO4");
+    let crc=crc32(&o);o.extend(crc.to_le_bytes());Ok(o)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) struct AppCommit{pub(crate) checkpoint:AppCheckpoint,pub(crate) previous_farm:Vec<u8>}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn app_persist(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[FarmRecord],body:&origin::Snapshot,witness:&B3bWitness,
+    w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],weather:&Weather,progress:&DiscoverySave)->Result<AppCommit,SaveError>{
+    let l=app_ledger(body,witness)?;
+    if !unchanged(path,Some(prior))||w.farm_archive()!=prior_farm||farm_save::normal_header(prior_farm){return Err(fail())}
+    let previous=save_version_of(prior).ok_or_else(fail)?;
+    if previous==occupation_profile::VERSION{
+        if body.highwater!=0||farm_save::finalized_header(prior_farm){return Err(fail())}
+        let backup=version_backup_path(path,previous);
+        if backup.symlink_metadata().is_ok()&&(!regular(&backup)||!std::fs::read(&backup).is_ok_and(|b|b==prior)){return Err(fail())}
+    }else if previous==VERSION{
+        let saved=app_read(prior,body.instance.raw())?;
+        if saved.anchor.as_slice()!=prior_farm||saved.body.highwater>body.highwater{return Err(fail())}
+        if saved.body.highwater==0&&body.highwater==1{
+            let candidates:Vec<_>=saved.witness.owned_rows().iter().filter_map(|r|match r.loc{
+                Locator::Main(i) if i<9&&r.stack.item==spawn_egg::COW&&r.stack.count==31=>Some((i as usize,r.stack)),_=>None}).collect();
+            if candidates.len()!=1{return Err(fail())}
+            let (slot,original)=candidates[0];let mut next=original;next.count=30;
+            if app_witness_after_debit(&saved.witness,slot,original,next)?!=*witness{return Err(fail())}
+        }else if saved.body!=*body||saved.witness!=*witness{return Err(fail())}
+
+    }else{return Err(fail())}
+    let next=farm_save::encode_finalized(rows,body.instance.raw()).map_err(|_|fail())?;
+    let _projection=projection(prior_farm,next.clone())?;
+    let(_,full)=materialize_with(w,p,e,others,&l,weather,progress)?;
+    let checkpoint=app_read(&full,body.instance.raw())?;
+    if checkpoint.anchor!=next||checkpoint.witness!=*witness||checkpoint.body!=*body||checkpoint.rows!=rows
+        ||w.farm_archive()!=prior_farm||!unchanged(path,Some(prior)){return Err(fail())}
+    checked_save_write_in_scope(path,&full,&[VERSION])?;
+    Ok(AppCommit{checkpoint,previous_farm:prior_farm.to_vec()})
 }
 
 #[cfg(test)]

@@ -1622,6 +1622,10 @@ fn game_to_bytes_body(
     #[cfg(all(test,feature="qa-normal-egg-cow-traits-carrier"))]
     if normal_egg_profile::finalized::has_worlds(world,others)
         &&!normal_egg_profile::finalized::write_exact(player,world,extras,others,packed){return Vec::new()}
+    #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+    let finalized_projection=match normal_egg_profile::finalized::projected_farm(world,others){
+        Ok(v)=>v,Err(_)=>return Vec::new(),
+    };
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     let offhand = player.and_then(|player| player.survival.offhand());
@@ -1721,6 +1725,12 @@ fn game_to_bytes_body(
         let projected=match normal_egg_profile::holder::b3b_projected_farm(world,others){
             Ok(v)=>v,Err(_)=>return Vec::new(),
         };
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        {
+            if projected.is_some()&&finalized_projection.is_some(){return Vec::new()}
+            write_farm_archives(&mut out,world,others,finalized_projection.as_deref().or(projected.as_deref()));
+        }
+        #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
         write_farm_archives(&mut out,world,others,projected.as_deref());
     }
     #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
@@ -1939,7 +1949,13 @@ fn game_to_bytes_body(
         out[4..8].copy_from_slice(&SAVE_VERSION_BEE_AGES.to_le_bytes());
     }
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|crate::farm_save::has_sheep_color(w.farm_archive())) {
+        .any(|w|{
+            #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+            let raw=if w.dimension==Dimension::Overworld{finalized_projection.as_deref().unwrap_or(w.farm_archive())}else{w.farm_archive()};
+            #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+            let raw=w.farm_archive();
+            crate::farm_save::has_sheep_color(raw)
+        }) {
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);
         out.extend_from_slice(SHEEP_COLOR_FOOTER);
@@ -2118,7 +2134,13 @@ fn game_to_bytes_body(
         ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(world_references_clay_pots);
     if clay_refs{let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"POT1");out[4..8].copy_from_slice(&SAVE_VERSION_CLAY_POTS.to_le_bytes());}
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|crate::farm_save::legacy_payload(w.farm_archive()).starts_with(crate::farm_save::MAGIC_MOOSHROOM)){
+        .any(|w|{
+            #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+            let raw=if w.dimension==Dimension::Overworld{finalized_projection.as_deref().unwrap_or(w.farm_archive())}else{w.farm_archive()};
+            #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+            let raw=w.farm_archive();
+            crate::farm_save::legacy_payload(raw).starts_with(crate::farm_save::MAGIC_MOOSHROOM)
+        }){
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);out.extend_from_slice(MOOSHROOM_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_MOOSHROOM.to_le_bytes());
@@ -2246,7 +2268,13 @@ fn game_to_bytes_body(
     // o wrapper marca a versão para build antiga recusar o save
     // em vez de ler o curral errado. Fica fora do dispenser.
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|crate::farm_save::new_mobs_format(w.farm_archive())){
+        .any(|w|{
+            #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+            let raw=if w.dimension==Dimension::Overworld{finalized_projection.as_deref().unwrap_or(w.farm_archive())}else{w.farm_archive()};
+            #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+            let raw=w.farm_archive();
+            crate::farm_save::new_mobs_format(raw)
+        }){
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);out.extend_from_slice(NEW_MOBS_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_NEW_MOBS.to_le_bytes());
@@ -2254,7 +2282,13 @@ fn game_to_bytes_body(
     // Mobs restantes envolvem o v112 (build antiga recusa em vez
     // de tropeçar nos kinds 10..=12 do FAR5).
     if std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
-        .any(|w|crate::farm_save::has_restantes(w.farm_archive())){
+        .any(|w|{
+            #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+            let raw=if w.dimension==Dimension::Overworld{finalized_projection.as_deref().unwrap_or(w.farm_archive())}else{w.farm_archive()};
+            #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+            let raw=w.farm_archive();
+            crate::farm_save::has_restantes(raw)
+        }){
         let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&inner);out.extend_from_slice(RESTANTES_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_RESTANTES.to_le_bytes());

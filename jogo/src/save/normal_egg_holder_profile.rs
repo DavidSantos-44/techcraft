@@ -669,6 +669,8 @@ mod b3b_stock {
         }
         pub(crate) fn total(&self)->u32{self.0.iter().map(|r|u32::from(r.stack.count)).sum()}
         pub(crate) fn len(&self)->usize{self.0.len()}
+        #[cfg(feature="qa-normal-egg-finalized-app")]
+        pub(super) fn owned_rows(&self)->&[OwnedRow]{&self.0}
     }
     pub(crate) struct B3bScope{_clock:ClockScopeGuard}
     impl Drop for B3bScope{fn drop(&mut self){B3B_OCC_SCOPE.with(|v|v.set(false));}}

@@ -271,3 +271,6 @@ fn normal_egg_acquisition_b3_actual_ui_process(){
 
 #[cfg(feature="qa-normal-egg-stock-checkpoint")]
 #[path="normal_egg_stock_checkpoint.rs"] mod stock_checkpoint;
+
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[path="normal_egg_finalized_app.rs"] mod finalized_app;

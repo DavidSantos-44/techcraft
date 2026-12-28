@@ -175,3 +175,119 @@ pub(in crate::render) fn exercise(a:&mut App,at:IVec3,path:&std::path::Path){
     assert_eq!(std::fs::read(path).unwrap(),prior);assert!(matches!(a.b4a_checkpoint_authority(),Some(Ok(_))));
     println!("NORMAL_EGG_B4A_ACTUAL_OK real_cold_ray=1 exact_stock31_to_detached30=1 detached_marker_token1=1 no_source_owner_or_carrier_refused=1 explicit_numeric_arithmetic=1 missing_invalid2=1 slab_occupied_blocked_zero_observations=3 stale_unsupported_eco_foreign=4 no_debit_body_counter_clock_bytes=1 no_live_claim=1 held_repeat=1");
 }
+
+// B4C uses the same actual census/geometry contract with explicitly
+// observed fixture inputs. B4A's refusal path above is unchanged.
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(in crate::render) struct B4cObservation(Observations);
+#[cfg(feature="qa-normal-egg-finalized-app")]
+impl B4cObservation{
+    pub(in crate::render) fn explicit(yaw:f32,a:f64,b:f64,hand:f32)->Self{Self(Observations{yaw,a,b,hand})}
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(in crate::render) struct B4cPrepared{
+    pub(in crate::render) body:Mob,pub(in crate::render) next_inventory:crate::item::Inventory,
+    pub(in crate::render) original:crate::item::ItemStack,pub(in crate::render) selected:usize,
+    pub(in crate::render) authority:Authority,
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn b4c_limits()->core::Limits{
+    // Exact one-lifetime fixture, never a normal gameplay cap. Existing
+    // physical owners remain surveyed; native FARM CAP is not enlarged.
+    core::Limits{token_limit:1,history_limit:1,live_limit:1,stack_limit:0,
+        mob_per_dim:[usize::MAX;3],farm_per_dim:[crate::farm_save::CAP;3],horse_per_dim:[0;3]}
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn b4c_ordinary_census_scope(a:&App)->bool{
+    let mut scoped=a.spawn_egg_room.is_some()||a.shulker_session.is_some()||a.city_profile.is_some();
+    #[cfg(feature="qa-skeleton-trap-app")] {scoped|=a.skeleton_trap.is_some();}
+    #[cfg(feature="qa-bat-native")] {scoped|=a.bat_session.is_some();}
+    #[cfg(feature="qa-endermite-native")] {scoped|=a.endermite_session.is_some();}
+    #[cfg(feature="qa-parrot-native-app")] {scoped|=a.parrot_room.is_some();}
+    #[cfg(feature="qa-ocelot-app")] {scoped|=a.ocelot_session.is_some();}
+    #[cfg(feature="qa-ocelot-breed-app")] {scoped|=a.ocelot_breed_session.is_some();}
+    #[cfg(feature="qa-ocelot-natural-app")] {scoped|=a.ocelot_natural_session.is_some();}
+    #[cfg(feature="qa-goat-native-ram-app")] {scoped|=a.goat_native_session.is_some();}
+    #[cfg(feature="qa-armadillo-scute-app")] {scoped|=a.armadillo_scute_room.is_some();}
+    !scoped&&a.current_world.is_some()&&a.loading.is_none()
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn b4c_survey(a:&App,paused_bound:bool,bound:Option<&crate::farm_save::FarmRecord>)->Survey{
+    let mut survey=a.normal_egg_owner_survey();let dim=a.world.dimension;
+    // Private bound SaveAndTitle, not screen mutation or a global
+    // permission. Recheck every exact original App-scope predicate.
+    if paused_bound&&a.screen==ShellScreen::Paused&&b4c_ordinary_census_scope(a){
+        let screen=Blocker{owner:"App-scope",dim,key:None,why:Why::Scope};
+        if survey.blockers.iter().filter(|b|**b==screen).count()==1{survey.blockers.retain(|b|*b!=screen);}
+    }
+    if let Some(old)=bound{
+        // Active exact bound raw archive was already checked by the
+        // caller. Permit only the stale mirror of the same living
+        // marked Cow/traits, never missing/dead or raw-ID-only.
+        let key=Key::Mob(old.id);
+        let native=a.mobs.iter().find(|m|m.id==old.id&&m.kind==MobKind::Cow&&m.health>0.&&m.farm_kept
+            &&m.eco_id.is_none()&&!m.is_juvenile());
+        let exact=a.world.farm_records().iter().any(|r|r==old);
+        if let Some(m)=native{
+            let current=crate::farm_save::snapshot(&[*m],a.farm_clock);
+            if exact&&current.len()==1&&matches!(old.extra,Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{..}))
+                &&current[0].extra==old.extra&&m.normal_cow_marker().is_some()&&m.normal_cow_finalized_traits().is_some(){
+                let stale=Blocker{owner:"FARM",dim,key:Some(key),why:Why::StaleMirror};
+                if survey.blockers.iter().filter(|b|**b==stale).count()==1{survey.blockers.retain(|b|*b!=stale);}
+            }
+        }
+    }
+    survey
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+impl App{
+    pub(in crate::render) fn b4c_restore_body_authority(&self,instance:u128,epoch:u64,
+        saved:Option<core::Snapshot>)->Result<Authority,String>{
+        if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)||self.screen!=ShellScreen::Playing{return Err("ordinary exact body owner unavailable".into())}
+        let scope=Scope::Ordinary(core::Instance::from_observed(instance).ok_or("invalid instance")?);
+        let survey=b4c_survey(self,false,None);
+        let c=survey.census(scope,epoch).map_err(|e|format!("body census {e:?} {:?}",survey.blockers))?;
+        if let Some(s)=saved{
+            Authority::restore_compact(scope,b4c_limits(),&c,s,&self.items,Coverage::AllOwners,[]).map_err(|e|format!("body restore {e:?}"))
+        }else{Authority::fresh_compact(scope,b4c_limits(),&c,&self.items).map_err(|e|format!("body fresh {e:?}"))}
+    }
+    pub(in crate::render) fn b4c_body_checkpoint(&self,instance:u128,epoch:u64,authority:&Authority,
+        paused_bound:bool,bound:Option<&crate::farm_save::FarmRecord>)->Result<core::Snapshot,String>{
+        if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)
+            ||!(self.screen==ShellScreen::Playing||(paused_bound&&self.screen==ShellScreen::Paused)){
+            return Err("body checkpoint scope".into())
+        }
+        let scope=Scope::Ordinary(core::Instance::from_observed(instance).ok_or("invalid instance")?);
+        let survey=b4c_survey(self,paused_bound,bound);
+        let c=survey.census(scope,epoch).map_err(|e|format!("body census {e:?} {:?}",survey.blockers))?;
+        authority.checkpoint(&c,&self.items,Coverage::AllOwners,[]).map_err(|e|format!("body checkpoint {e:?}"))
+    }
+    pub(in crate::render) fn b4c_prepare_finalized_click(&self,instance:u128,epoch:u64,authority:&Authority,
+        input:B4cObservation)->Result<B4cPrepared,String>{
+        if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)
+            ||self.screen!=ShellScreen::Playing||self.survival.mode!=GameMode::Survival
+            ||self.survival.inventory.held().is_none_or(|s|s.item!=crate::spawn_egg::COW||s.count!=31){
+            return Err("wrong actual source owner/held stack".into())
+        }
+        let scope=Scope::Ordinary(core::Instance::from_observed(instance).ok_or("invalid instance")?);
+        let survey=b4c_survey(self,false,None);
+        let c=survey.census(scope,epoch).map_err(|e|format!("body census {e:?} {:?}",survey.blockers))?;
+        let mut draw=YawOnly{input:Some(input.0),reads:0};
+        let mut candidate=self.prepare_normal_egg_detached(scope,epoch,authority,Key::Mob(KEY),&mut draw).map_err(|e|format!("ray/body candidate {e:?}"))?;
+        let obs=arithmetic(input.0).ok_or("invalid explicit observations")?;
+        let traits=crate::mobs::CowFinalizedTraits::from_bits(obs.modifier_bits,obs.left_handed).ok_or("raw traits invalid")?;
+        let stamp=candidate.plan.marker();
+        if !candidate.body.mark_normal_cow_finalized(stamp,true,traits)||candidate.body.normal_cow_marker()!=Some(stamp)
+            ||candidate.body.normal_cow_finalized_traits()!=Some(traits)||candidate.body.egg_spawned(){return Err("detached Cow marker/traits invalid".into())}
+        candidate.body.yaw=f32::from_bits(obs.yaw_bits);
+        let b=Body{key:Key::Mob(candidate.body.id),dimension:self.world.dimension,kind:Kind::Mob(MobKind::Cow),
+            alive:candidate.body.health>0.,farm_row:candidate.body.farm_kept,marker:Some(stamp)};
+        let mut next_authority=authority.clone();
+        let claim=next_authority.commit(&c,candidate.plan,b).map_err(|e|format!("detached origin {e:?}"))?;
+        let next=candidate.next_inventory.held().ok_or("missing detached slot")?;
+        if claim.token!=1||stamp.token!=1||candidate.receipt.id!=KEY||candidate.body.is_juvenile()||candidate.original.count!=31
+            ||next.count!=30||next.item!=crate::spawn_egg::COW||draw.reads!=1{return Err("detached conservation mismatch".into())}
+        Ok(B4cPrepared{body:candidate.body,next_inventory:candidate.next_inventory,original:candidate.original,selected:candidate.selected,authority:next_authority})
+    }
+}

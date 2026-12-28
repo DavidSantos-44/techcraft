@@ -108,17 +108,21 @@ impl App{
         Ok(())
     }
     pub(super) fn spawn_egg_save_scope(&self)->bool{
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        let finalized_attempt=self.b4c_save_attempt_active();
+        #[cfg(not(all(test,feature="qa-normal-egg-finalized-app")))]
+        let finalized_attempt=false;
         #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
         if !normal_egg_holder_census::acquisition::can_save(self){
             #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
-            if !self.b3b_save_attempt_active(){return false}
+            if !self.b3b_save_attempt_active()&&!finalized_attempt{return false}
             #[cfg(not(all(test,feature="qa-normal-egg-stock-checkpoint")))]
             return false;
         }
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){return self.normal_cow_fixture_can_save()}
         #[cfg(feature="qa-normal-egg-cow-fixture")]
-        if self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(|m|m.normal_cow_marker().is_some()){return false}
+        if !finalized_attempt&&self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(|m|m.normal_cow_marker().is_some()){return false}
 
         let owned=self.spawn_egg_room.as_ref().is_some_and(|path|self.current_world.as_ref().is_some_and(|e|&e.save_path==path));
         if owned{
@@ -137,12 +141,12 @@ impl App{
         !self.mobs.iter().chain(self.inactive.iter().flat_map(|d|&d.mobs)).any(Mob::egg_spawned)
             &&!self.survival.inventory.slots.iter().flatten().any(|s|{
                 #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
-                if s.item==spawn_egg::COW&&self.b3b_save_attempt_active(){return false}
+                if s.item==spawn_egg::COW&&(self.b3b_save_attempt_active()||finalized_attempt){return false}
                 signed_room_item(s.item)
             })
             &&!self.survival.offhand().is_some_and(|s|{
                 #[cfg(all(test,feature="qa-normal-egg-stock-checkpoint"))]
-                if s.item==spawn_egg::COW&&self.b3b_save_attempt_active(){return false}
+                if s.item==spawn_egg::COW&&(self.b3b_save_attempt_active()||finalized_attempt){return false}
                 signed_room_item(s.item)
             })
     }
@@ -155,6 +159,8 @@ impl App{
         if spawn_egg_farm::dispenser_body(&self.world,&mut self.mobs,p,slot,one,id,self.farm_clock,256,&mut draw).is_ok(){self.survival.use_counter=counter;true}else{false}
     }
     pub(super) fn use_spawn_egg_crosshair(&mut self){
+        #[cfg(all(test,feature="qa-normal-egg-finalized-app"))]
+        if self.b4c_use_click(){return}
         #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
         if normal_egg_holder_census::acquisition::observe_click(self){return}
         #[cfg(all(test,feature="qa-normal-egg-placement-contract"))]
