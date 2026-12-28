@@ -2801,6 +2801,10 @@ struct App {
     breaking: Breaking,
     drops: Vec<DroppedItem>,
     entity_scratch: Vec<GpuVertex>,
+    // Render-only scene history ownership. False in the clean title
+    // panorama; true once a gameplay frame/update can populate rigs.
+    visual_scene_dirty: bool,
+    #[cfg(test)] visual_scene_resets: usize,
     #[cfg(feature="qa-hud-scratch")]
     hud_frame_scratch:Vec<HudVertex>,
     falling: crate::falling_blocks::FallingRuntime,
@@ -3264,6 +3268,8 @@ impl App {
             breaking: Breaking::default(),
             drops: Vec::new(),
             entity_scratch: Vec::new(),
+            visual_scene_dirty:false,
+            #[cfg(test)] visual_scene_resets:0,
             #[cfg(feature="qa-hud-scratch")]
             hud_frame_scratch:Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
@@ -11035,6 +11041,7 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        self.reset_boundary_visual_scene();
         self.entity_scratch = Vec::new();
         #[cfg(feature="qa-hud-scratch")]
         {self.hud_frame_scratch=Vec::new();}
@@ -11179,6 +11186,7 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        self.reset_boundary_visual_scene();
         #[cfg(feature="qa-pearl-ordinary-runtime")] self.native_pearl.reset_view();
         // Discharge the local paid tether in its source dimension
         // before native world swap; no claim of Java leash teleport.
@@ -13866,6 +13874,8 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        // A live update may queue visual death/particle history before its first draw.
+        self.visual_scene_dirty=true;
         // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
         // ou progressão enquanto o painel está aberto.
         if self.advancement_screen.is_some(){return;}
@@ -16497,9 +16507,52 @@ impl App {
         None
     }
 
+    /// Clear the newly consolidated rig histories at an actual world or
+    /// title boundary, not on every panorama frame. Exact approved frame
+    /// types stay untouched. Stateless/available resets reuse buffers;
+    /// private-history rigs replace their Frame once per dirty scene.
+    fn reset_boundary_visual_scene(&mut self){
+        if !self.visual_scene_dirty{return;}
+        #[cfg(feature="visual-endermite-astra")]self.fenda.get_mut().clear();
+        #[cfg(feature="visual-silverfish-astra")]self.argento.get_mut().reset();
+        #[cfg(feature="visual-piglin-astra")]self.aurum.get_mut().clear();
+        #[cfg(feature="visual-tartaruga-astra")]{*self.coral.get_mut()=Default::default();}
+        #[cfg(feature="visual-allay-astra")]{*self.lume.get_mut()=Default::default();}
+        #[cfg(feature="visual-axolotl-astra")]{*self.iris.get_mut()=Default::default();}
+        #[cfg(feature="visual-lula-astra")]{*self.mare.get_mut()=Default::default();}
+        #[cfg(feature="visual-sapo-astra")]{*self.brejo.get_mut()=Default::default();}
+        #[cfg(feature="visual-golfinho-astra")]{*self.esteira.get_mut()=Default::default();}
+        #[cfg(feature="visual-abelha-astra")]{*self.ambar.get_mut()=Default::default();}
+        #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
+        #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
+        #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        self.visual_scene_dirty=false;
+        #[cfg(test)] {self.visual_scene_resets+=1;}
+    }
+    /// Gfx uploads/draws rig buffers independently of the generic entity
+    /// count. Always submit empty logical counts on non-world frames.
+    /// No large allocation here; the one-time boundary clears history.
+    fn clear_boundary_visual_counts(&mut self){
+        #[cfg(feature="visual-endermite-astra")]self.fenda.get_mut().clear();
+        #[cfg(feature="visual-silverfish-astra")]self.argento.get_mut().clear();
+        #[cfg(feature="visual-piglin-astra")]self.aurum.get_mut().clear();
+        #[cfg(feature="visual-tartaruga-astra")]self.coral.get_mut().clear();
+        #[cfg(feature="visual-allay-astra")]self.lume.get_mut().clear();
+        #[cfg(feature="visual-axolotl-astra")]self.iris.get_mut().clear();
+        #[cfg(feature="visual-lula-astra")]self.mare.get_mut().clear();
+        #[cfg(feature="visual-sapo-astra")]self.brejo.get_mut().clear();
+        #[cfg(feature="visual-golfinho-astra")]self.esteira.get_mut().clear();
+        #[cfg(feature="visual-abelha-astra")]self.ambar.get_mut().clear();
+        #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
+        #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
+        #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+    }
+
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
+            self.reset_boundary_visual_scene();
+            self.clear_boundary_visual_counts();
             *self.prisma.get_mut()=Default::default();
             self.linen.get_mut().reset();
             *self.ocaso.get_mut()=Default::default();
@@ -16522,6 +16575,7 @@ impl App {
             // A vista do menu não usa entidades do mundo que ficou para trás.
             Vec::new()
         } else {
+            self.visual_scene_dirty=true;
             self.entity_vertices_with_view(time, scratch, view)
         }
     }

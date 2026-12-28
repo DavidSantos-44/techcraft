@@ -1,7 +1,7 @@
 name: Validate approved G57 main and ten isolated Astra visual drafts 186-198
 on:
   push:
-    branches: ['dot/qa-approved-visual-186-198-candidate-r2']
+    branches: ['dot/qa-approved-visual-186-198-candidate-r3']
   workflow_dispatch:
 permissions:
   contents: read
@@ -120,6 +120,13 @@ jobs:
             test -s "$ASTRA_RGBA"
           done
           echo 'ASTRA_26_GPU_OFFSCREEN_OK actual_GPU_draw=1 isolated_legacy_benchmark_atlas=1'
+          export TECHCRAFT_BREJO=1
+          name="render::approved_visual_186_198::boundary_gpu::approved_visual_186_198_actual_gpu_scene_transition"
+          grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+          cargo test --locked --no-default-features --features "$rig_features" --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          grep -q ASTRA_13_SCENE_BOUNDARY_GPU_OK "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          grep -Fq '1 passed; 0 failed' "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          unset TECHCRAFT_BREJO
       - name: Actual End GPU native pipeline in full combined profile
         if: runner.os == 'Linux'
         working-directory: jogo

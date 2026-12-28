@@ -2181,5 +2181,31 @@
       "after": "317ce0c30907109b2ba4b7594a331fd754b0713a",
       "reason": "Windows R1 actual recovery success marker followed only by WinError32 temp executable sharing violation. Explicit wait/close and bounded cleanup retry, no assertion changes."
     }
+  },
+  "boundary_parent": "8631ce171f32c5b3f5060bb8c46123de4f7c2192",
+  "boundary_paths": [
+    "jogo/src/render/mod.rs",
+    "jogo/src/render/shell_ui.rs",
+    "jogo/src/render/approved_visual_186_198.rs",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.json",
+    "qa-trabalho/integracao/astra_visual_186_198_verify.py",
+    ".github/workflows/audit-approved-visual-186-198.yml"
+  ],
+  "boundary_modified": {
+    "jogo/src/render/mod.rs": {
+      "before": "f7ed7cbf98d7e7183909e89cac04aacb4040f1c3",
+      "after": "33c16a7e5950ce3b7e64eb9aad9d066ec1d34c45",
+      "reason": "Visual scene dirty guard, reset/zero logical frames, streaming and dimension boundaries only."
+    },
+    "jogo/src/render/shell_ui.rs": {
+      "before": "bd4a085aec7a9b9fe74547a1bdc3febfadb42374",
+      "after": "a8b3cc376dfbe02684a0036b297d6db39c739bc9",
+      "reason": "Title/menu and new-world visual-only boundary hooks."
+    },
+    "jogo/src/render/approved_visual_186_198.rs": {
+      "before": "2efe8f637892db90382b3e1bd8b535048fefc68c",
+      "after": "6cce1180ec3f492b09e45d5c2f8d6b1a25efb961",
+      "reason": "Proof-only real GPU upload/draw, all13 boundary and save checks."
+    }
   }
 }
