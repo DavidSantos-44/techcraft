@@ -32,7 +32,7 @@ jobs:
           workspaces: jogo -> target
       - name: Install existing render dependencies and X11 input
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
       - name: Exact approved rig and unchanged native/source identity
         shell: python
         run: |
