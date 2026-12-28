@@ -609,3 +609,6 @@ fn creeper_egg_direct_source_transaction(){
     println!("CREEPER_EGG_DIRECT_OK slab_align=1 source_water=1 survival_debit=1 creative_no_debit=1 exact_native_draws=1 no_natural=1 no_farm=1 offspring_cage_dispenser_refused=3 duplicate_refused=1");
 }
 
+
+#[cfg(all(test,feature="qa-endermite-egg-preflight"))]
+#[path="endermite_egg_preflight.rs"] mod endermite_egg_preflight;

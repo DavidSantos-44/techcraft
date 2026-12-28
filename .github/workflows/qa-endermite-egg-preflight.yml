@@ -1,0 +1,49 @@
+name: Endermite direct egg inert source and native archive preflight
+on:
+  push:
+    branches: [dot/qa-endermite-egg-preflight]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general80-equine-combined,qa-common-juvenile-feed,qa-mooshroom-egg-stew,qa-endermite-egg-preflight'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual rays, body, origin blocker and existing held prefix
+        run: |
+          set -o pipefail
+          export TECHCRAFT_ENDERMITE_NATIVE_WITNESS="$RUNNER_TEMP/endermite-ordinary-preflight.dvxl"
+          cargo test --locked --features "$FEATURES" --lib endermite_egg_preflight_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mite.log"
+          grep -q ENDERMITE_EGG_PREFLIGHT_OK "$RUNNER_TEMP/mite.log"
+          grep -q ENDERMITE_EGG_EMD1_SEG1_BLOCKER_OK "$RUNNER_TEMP/mite.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_local_art_two_tints_all_native_views_no_atlas_change -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mite-held.log"
+          grep -q G80_EQUINE_HELD_PREFIX_OK "$RUNNER_TEMP/mite-held.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_catalog_complete_factual_reference_no_unsupported_registration -- --nocapture --test-threads=1
+      - name: Actual old-reader EMD1 refusal
+        run: |
+          set -o pipefail
+          export TECHCRAFT_ENDERMITE_NATIVE_WITNESS="$RUNNER_TEMP/endermite-ordinary-preflight.dvxl"
+          cargo test --locked --features main-consolidada --lib endermite_ordinary_old_reader_refuses_actual_witness -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mite-old.log"
+          grep -q ENDERMITE_ORDINARY_OLD_READER_REFUSED "$RUNNER_TEMP/mite-old.log"
