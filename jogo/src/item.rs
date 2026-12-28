@@ -2164,10 +2164,11 @@ impl ItemRegistry {
 
     /// Test fixture only: not in ItemRegistry::new, not in any executable.
     #[cfg(all(test,feature="qa-cartography-map2-app"))]
-    pub(crate) fn cartography_test_registry()->(Self,crate::cartography_item_carrier::MapItemIds){
+    pub(crate) fn cartography_test_registry(table:bool)->(Self,crate::cartography_item_carrier::MapItemIds){
         let mut r=Self::new();let template=*r.get(ITEM_PAPER).unwrap();
-        let ids=crate::cartography_item_carrier::MapItemIds{filled:ItemId(65000),empty:ItemId(65001)};
+        let ids=crate::cartography_item_carrier::MapItemIds{filled:ItemId(65000),empty:ItemId(65001),glass_pane:table.then_some(ItemId(65002))};
         for(id,name)in [(ids.filled,"TEST filled map"),(ids.empty,"TEST empty map")]{assert!(r.get(id).is_none());r.defs.push(ItemDef{id,name,..template});}
+        if let Some(id)=ids.glass_pane{assert!(r.get(id).is_none());r.defs.push(ItemDef{id,name:"TEST transient pane",..template});}
         (r,ids)
     }
 

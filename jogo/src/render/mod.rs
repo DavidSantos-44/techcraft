@@ -9722,6 +9722,8 @@ impl App {
     /// título/configurações chamam set_grab(false) por cima, e fora
     /// do Playing nem recaptura (mouse livre nos menus).
     fn close_ui(&mut self) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_table_active()&&!self.map2_table_close(){return;}
         if !self.ui_open {
             return;
         }
@@ -9962,6 +9964,8 @@ impl App {
     }
 
     fn drop_key(&mut self) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_table_active(){return;}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_drop();return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -10866,6 +10870,8 @@ impl App {
     fn ui_click(&mut self, right_button: bool) {
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
         if self.map2_session.as_ref().is_some_and(|s|!s.matches(self)){return;}
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_table_active(){self.map2_table_click(right_button);return;}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]

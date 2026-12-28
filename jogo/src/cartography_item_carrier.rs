@@ -1,8 +1,8 @@
 //! Test-only identity adapter for inherited G43 empty map use. No native registration.
-use crate::{cartography_core::{self as core,MapId,MapStore},item::{ItemId,ItemStack,ItemRegistry,ItemComponents,persistable_stack}};
+use crate::{cartography_core::{self as core,MapId,MapStore,MapStack,MaterialStack,Material},cartography_table_session::Stack,item::{ItemId,ItemStack,ItemRegistry,ItemComponents,ITEM_PAPER,persistable_stack}};
 use std::num::NonZeroU8;
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub(crate) struct MapItemIds{pub(crate) filled:ItemId,pub(crate) empty:ItemId}
+pub(crate) struct MapItemIds{pub(crate) filled:ItemId,pub(crate) empty:ItemId,pub(crate) glass_pane:Option<ItemId>}
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum Error{InvalidRegistry,InvalidMap,InvalidMaterial,Core(core::Error)}
 impl From<core::Error> for Error{fn from(e:core::Error)->Self{Self::Core(e)}}
@@ -12,6 +12,28 @@ impl MapItemIds{
     }
     fn empty_canonical(self,stack:ItemStack,reg:&ItemRegistry)->bool{
         stack.item==self.empty&&persistable_stack(stack,reg)&&stack==ItemStack::new(reg,self.empty,stack.count)
+    }
+    /// Live map-table cursor conversion. Non-table ordinary stacks return
+    /// None, not a fictitious map material. Malformed typed or material
+    /// stacks refuse. Fixture pane is transient and not an MCQ2 claim.
+    pub(crate) fn model_stack(self,s:ItemStack,store:&MapStore,reg:&ItemRegistry)->Result<Option<Stack>,Error>{
+        let count=NonZeroU8::new(s.count).ok_or(Error::InvalidMaterial)?;
+        if s.item==self.filled{
+            let p=s.components.map_payload().ok_or(Error::InvalidMap)?;
+            let id=store.id_from_value(u32::from_le_bytes([p[1],p[2],p[3],0])).ok_or(Error::InvalidMap)?;
+            if self.filled_stack(id,count,store,reg)?!=s{return Err(Error::InvalidMap);}
+            return Ok(Some(Stack::Map(MapStack{id,count})));
+        }
+        let kind=if s.item==self.empty{Some(Material::EmptyMap)}else if Some(s.item)==self.glass_pane{Some(Material::GlassPane)}else if s.item==ITEM_PAPER{Some(Material::Paper)}else{None};
+        if !persistable_stack(s,reg){return Err(Error::InvalidMaterial);}
+        if let Some(kind)=kind{if s!=ItemStack::new(reg,s.item,s.count){return Err(Error::InvalidMaterial);}return Ok(Some(Stack::Material(MaterialStack{kind,count})));}
+        Ok(None)
+    }
+    pub(crate) fn native_stack(self,s:Stack,store:&MapStore,reg:&ItemRegistry)->Result<ItemStack,Error>{
+        match s{Stack::Map(m)=>self.filled_stack(m.id,m.count,store,reg),
+            Stack::Material(m)=>{let id=match m.kind{Material::EmptyMap=>self.empty,Material::Paper=>ITEM_PAPER,Material::GlassPane=>self.glass_pane.ok_or(Error::InvalidMaterial)?};
+                let row=ItemStack::new(reg,id,m.count.get());if !persistable_stack(row,reg){return Err(Error::InvalidMaterial);}Ok(row)}
+        }
     }
     pub fn filled_stack(self,id:MapId,count:NonZeroU8,store:&MapStore,reg:&ItemRegistry)->Result<ItemStack,Error>{
         if !self.good(reg){return Err(Error::InvalidRegistry);}
