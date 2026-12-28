@@ -110,7 +110,7 @@ fn frames(a:&mut App){
 }
 fn create()->Box<App>{
     let mut a=Box::new(App::build(AudioEngine::silent_for_test));
-    assert_eq!(a.screen,ShellScreen::Title);
+    a.init_shell();assert_eq!(a.screen,ShellScreen::Title);
     assert!(a.worlds.is_empty());
     // Pristine title intentionally disables Play: the actual first-world
     // entry is its enabled New World button, not the old world picker.
@@ -122,7 +122,7 @@ fn create()->Box<App>{
     assert_eq!(a.base_seed,197);assert!(a.survival.mode.is_creative());assert!(a.native_clock.is_some());a
 }
 fn open()->Box<App>{
-    let mut a=Box::new(App::build(AudioEngine::silent_for_test));assert_eq!(a.screen,ShellScreen::Title);
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();assert_eq!(a.screen,ShellScreen::Title);
     menu(&mut a,shell::title_buttons(16./9.,true),ButtonId::Play);assert_eq!(a.screen,ShellScreen::Worlds);
     assert_eq!(a.worlds.len(),1);assert!(!a.shell_key(KeyCode::Enter));frames(&mut a);a
 }
