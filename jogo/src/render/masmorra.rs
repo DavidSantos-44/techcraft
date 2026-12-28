@@ -57,6 +57,8 @@ impl App {
                     .spawn_burst(c, crate::texture::TILE_LAVA, 4, 1.1, -1.5, 0.45);
             }
         }
+        #[cfg(feature="visual-silverfish-astra")]
+        self.argento.get_mut().step(&e.peixes);
         let (dano, edits) = e.mover(&mut self.world, pos, ativo);
         self.world.masmorra = e;
         if dano > 0. {
@@ -67,7 +69,15 @@ impl App {
     fn ferir_prata(&mut self, i: usize, dano: f32) {
         let mut e = std::mem::take(&mut self.world.masmorra);
         let pos = e.peixes[i].pos;
+        #[cfg(feature="visual-silverfish-astra")]
+        if e.peixes[i].vida <= dano {
+            self.argento.get_mut().remove(i,e.peixes.len()-1);
+        }
         let edits = e.ferir(&mut self.world, i, dano);
+        #[cfg(feature="visual-silverfish-astra")]
+        for slot in e.peixes.len()-edits.len()..e.peixes.len() {
+            self.argento.get_mut().emerge(slot,self.start.elapsed().as_secs_f32());
+        }
         self.world.masmorra = e;
         self.particles
             .burst_hit(pos, crate::texture::TILE_IRON_BLOCK);
@@ -130,9 +140,14 @@ impl App {
             let c = Vec3::new(p.x as f32 + 0.5, p.y as f32 + 0.17, p.z as f32 + 0.5);
             self.boss_vertices(out, &partes, c, time * 2., [1.; 3], [0.1, 0.85]);
         }
-        for g in &e.peixes {
+        for (_slot,g) in e.peixes.iter().enumerate() {
             let v = self.player.pos - g.pos;
             if v.length() < 40. && self.world.is_resident(g.pos.block_pos()) {
+                #[cfg(feature="visual-silverfish-astra")]
+                if self.gfx.is_some() {
+                    self.argento.borrow_mut().render(_slot,g.pos,self.player.eye(),time,e.tempo,self.light_at(g.pos));
+                    continue;
+                }
                 self.boss_vertices(
                     out,
                     &crate::mob_model::peixe_prata(time),

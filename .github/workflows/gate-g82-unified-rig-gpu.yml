@@ -1,0 +1,104 @@
+name: "G82 unified source exact approved rig GPU and R3 transition"
+on:
+  push:
+    branches: ['dot/qa-g82-unified-source-r3']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  rigs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify exact unified source
+        run: python ../qa-trabalho/integracao/g82_unified_source_verify.py
+      - name: Native Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g82-exact-rig
+      - name: Dual OS isolated GPU draws of approved rig cohorts (legacy benchmark atlas ABI)
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Existing benchmark modules intentionally exclude wolf-entity-atlas.
+          # Full combined code (including that atlas) already passed above;
+          # these render tests independently witness each exact approved rig.
+          rig_features="$(python -c 'import subprocess,tomllib; f=tomllib.loads(subprocess.check_output(["git","show","c1a911cecaddf2100b9d3c090b7474e89445091d:jogo/Cargo.toml"],text=True,encoding="utf-8"))["features"]; print(",".join([x for y in f["main-consolidada-g51-reference"] for x in (f[y] if y=="main-consolidada-g50-reference" else [y]) if x!="qa-wolf-entity-atlas"]+[x for x in f["main-consolidada"] if x.startswith("visual-")]))')"
+          export ASTRA_PORTRAIT=1 TEXTURAS_MINECRAFT=off SONS_MINECRAFT=off DADOS_MINECRAFT=off
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export WGPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+            mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          else export WGPU_BACKEND=dx12; fi
+          for species in brasa trama cavalo esqueleto zumbi porco vaca galinha; do
+            cargo run --locked --no-default-features --features "$rig_features" --example "astra_$species" -- "$RUNNER_TEMP/astra-$species"
+          done
+          cargo test --locked --no-default-features --features "$rig_features" --lib -- --list > "$RUNNER_TEMP/astra-rigs-list.txt"
+          for rig in brasa trama alazao marfim limo marcha malha pluma velo faisca lamento gel fenda basalto argento aurum coral lume iris mare brejo esteira ambar rubra boreal lebre; do
+            case "$rig" in
+              brasa) export ASTRA_STAGE="$RUNNER_TEMP/astra-brasa";;
+              trama) export ASTRA_STAGE="$RUNNER_TEMP/astra-trama";;
+              alazao) export ASTRA_STAGE="$RUNNER_TEMP/astra-cavalo";;
+              marfim) export ASTRA_STAGE="$RUNNER_TEMP/astra-esqueleto";;
+              limo) export ASTRA_STAGE="$RUNNER_TEMP/astra-zumbi";;
+              marcha) export ASTRA_STAGE="$RUNNER_TEMP/astra-porco";;
+              malha) export ASTRA_STAGE="$RUNNER_TEMP/astra-vaca";;
+              pluma) export ASTRA_STAGE="$RUNNER_TEMP/astra-galinha";;
+            esac
+            export ASTRA_RGBA="$RUNNER_TEMP/astra-${rig}-front.rgba"
+            name="render::${rig}::benchmark::${rig}_offscreen"
+            grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+            cargo test --locked --no-default-features --features "$rig_features" --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            grep -Fq "1 passed; 0 failed" "$RUNNER_TEMP/astra-${rig}-gpu.log"
+            test -s "$ASTRA_RGBA"
+          done
+          echo 'ASTRA_26_GPU_OFFSCREEN_OK actual_GPU_draw=1 isolated_legacy_benchmark_atlas=1'
+          export TECHCRAFT_BREJO=1
+          name="render::approved_visual_186_198::boundary_gpu::approved_visual_186_198_actual_gpu_scene_transition"
+          grep -Fx "$name: test" "$RUNNER_TEMP/astra-rigs-list.txt"
+          cargo test --locked --no-default-features --features "$rig_features" --lib "$name" -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          grep -q ASTRA_13_SCENE_BOUNDARY_GPU_OK "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          grep -Fq '1 passed; 0 failed' "$RUNNER_TEMP/astra-scene-boundary-gpu.log"
+          unset TECHCRAFT_BREJO
+
+      - name: Full combined End GPU actual depth/texture
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -euo pipefail
+          cargo test --locked --features "$FEATURES" --lib end_sky_actual_gpu_native_texture_and_depth -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g82-end-gpu.log"
+          grep -Fq '1 passed; 0 failed' "$RUNNER_TEMP/g82-end-gpu.log"
+      - name: Exact combined native rabbit and prior native visual fixtures
+        run: |
+          set -euo pipefail
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_rabbit_actual_mesh_variant_isolation -- --nocapture | tee "$RUNNER_TEMP/g82-rabbit.log"
+          grep -Fq '1 passed; 0 failed' "$RUNNER_TEMP/g82-rabbit.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_rabbit_actual_gpu -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g82-rabbit-gpu.log"
+          grep -Fq '1 passed; 0 failed' "$RUNNER_TEMP/g82-rabbit-gpu.log"

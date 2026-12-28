@@ -36,6 +36,12 @@ pub struct Sentry {
     pub peek: f32,
     aimed: bool,
     cooldown: u16,
+    #[cfg(feature="visual-shulker-astra")] pub(crate) tint:u8,
+    #[cfg(feature="visual-shulker-astra")] flash:u8,
+    #[cfg(feature="visual-shulker-astra")] lost_support:bool,
+    #[cfg(feature="visual-shulker-astra")] owner:Option<(i8,u8)>,
+    #[cfg(feature="visual-shulker-astra")] pub(crate) burst:Option<Vec3>,
+    #[cfg(feature="visual-shulker-astra")] pub(crate) death:f32,
     sequence: u32,
 }
 
@@ -56,7 +62,13 @@ impl Sentry {
             peek: 0.,
             aimed: false,
             cooldown: 20,
-            sequence: 0,
+            #[cfg(feature="visual-shulker-astra")] owner:None,
+            #[cfg(feature="visual-shulker-astra")] tint:10,
+            #[cfg(feature="visual-shulker-astra")] flash:0,
+            #[cfg(feature="visual-shulker-astra")] lost_support:false,
+            #[cfg(feature="visual-shulker-astra")] burst:None,
+            #[cfg(feature="visual-shulker-astra")] death:0.,
+            sequence:0,
         })
     }
     #[cfg(feature = "render")]
@@ -97,9 +109,20 @@ impl Sentry {
         self.health = (self.health - amount * (1. - reduction / 25.)).max(0.);
         true
     }
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn display(&self)->(f32,f32){
+        let k=self.flash as f32;
+        let close=if k>5.{(k-5.)/5.}else{1.-k/5.};
+        (self.peek*close,if k>0.{close.min(1.)*(k/5.).min(1.)}else{(1.-self.cooldown as f32/9.).max(0.)})
+    }
     fn step(&mut self, world: &World, player: Option<Aabb>) -> Option<Bolt> {
         if self.health <= 0. || !world.is_resident(self.pos) {
             return None;
+        }
+        #[cfg(feature="visual-shulker-astra")] {
+            // An unloaded dependency is not a destroyed support.
+            self.flash=self.flash.saturating_sub(1);
+            self.lost_support=false;
         }
         let support = self.pos + self.attached;
         let id = world.get_block(support);
@@ -107,6 +130,7 @@ impl Sentry {
             || !world.registry.get(id).solid || !is_full_cube(id) {
             self.aimed = false;
             self.peek = 0.;
+            #[cfg(feature="visual-shulker-astra")] {self.lost_support=world.is_resident(support);}
             return None;
         }
         let center = self.center();
@@ -130,6 +154,7 @@ impl Sentry {
         if self.cooldown != 0 {
             return None;
         }
+        #[cfg(feature="visual-shulker-astra")] {self.flash=10;}
         self.sequence = self.sequence.wrapping_add(1);
         let n = (world.seed
             ^ (self.pos.x as u64).rotate_left(13)
@@ -275,32 +300,150 @@ pub(crate) struct SentryRecord {
     pub sequence: u32,
 }
 
+// Approved search order unchanged; only SHK2/ESL2 know lateral codes.
+#[cfg(feature="visual-shulker-astra")]
+const NEIGHBORS:[(i32,i32);8]=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)];
+#[cfg(feature="visual-shulker-astra")]
+fn offset(code:i8)->Option<IVec3>{
+    if FALLBACK_Y.contains(&(code as i32)){return Some(IVec3::new(0,code as i32,0))}
+    if !(64..112).contains(&code){return None}
+    let n=code as usize-64;let (x,z)=NEIGHBORS[n/6];
+    Some(IVec3::new(x,FALLBACK_Y[n%6],z))
+}
+#[cfg(feature="visual-shulker-astra")]
+fn encode_offset(g:&Sentry)->i8{
+    let p=IVec3::new(g.pos.x-g.marker.x,g.pos.y-g.marker.y,g.pos.z-g.marker.z);
+    if p.x==0&&p.z==0{return p.y as i8}
+    (64..112).find(|&n|offset(n)==Some(p)).expect("destino local")
+}
+#[cfg(feature="visual-shulker-astra")]
+fn key(p:IVec3)->(i32,i32,i32){(p.x,p.y,p.z)}
 impl SentryRecord {
+    pub(crate) fn cells(self)->Option<(IVec3,IVec3)>{
+        SentryPlacement{marker:self.marker,dy:self.dy,side:self.side}.cells()
+    }
     fn restore(self) -> Option<Sentry> {
-        if !valid_pos(self.marker) || !FALLBACK_Y.contains(&i32::from(self.dy))
-            || !(0. ..=HP).contains(&self.health) || !(1..=110).contains(&self.cooldown)
-        {
-            return None;
-        }
-        let pos = self.marker + IVec3::new(0, i32::from(self.dy), 0);
-        let attached = *SIDES.get(self.side as usize)?;
-        if !valid_pos(pos) || !valid_pos(pos + attached) {
-            return None;
-        }
-        Some(Sentry {
-            marker: self.marker, pos, attached, health: self.health, cooldown: self.cooldown,
-            sequence: self.sequence, peek: 0., aimed: false,
+        let (pos,support)=self.cells()?;
+        if !(0. ..=HP).contains(&self.health) || !(1..=110).contains(&self.cooldown){return None;}
+        Some(Sentry{
+            marker:self.marker,pos,attached:IVec3::new(support.x-pos.x,support.y-pos.y,support.z-pos.z),health:self.health,cooldown:self.cooldown,
+            sequence:self.sequence,peek:0.,aimed:false,
+            #[cfg(feature="visual-shulker-astra")] owner:None,
+            #[cfg(feature="visual-shulker-astra")] tint:10,
+            #[cfg(feature="visual-shulker-astra")] flash:0,
+            #[cfg(feature="visual-shulker-astra")] lost_support:false,
+            #[cfg(feature="visual-shulker-astra")] burst:None,
+            #[cfg(feature="visual-shulker-astra")] death:0.,
         })
     }
 }
-
+/// Versioned optional SHK2/ESL2 map. Generation owner and combat
+/// receipt remain the ordinary 24-byte canonical record.
+#[cfg(feature="visual-shulker-astra")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct SentryExtension{
+    pub marker:IVec3,
+    pub offset:i8,
+    pub side:u8,
+    pub tint:u8,
+}
+#[cfg(feature="visual-shulker-astra")]
+impl SentryExtension{
+    pub const WIDTH:usize=16;
+    pub(crate) fn cells(self,row:SentryRecord)->Option<(IVec3,IVec3)>{
+        if self.marker!=row.marker||self.tint>=16{return None;}
+        let (owner_pos,owner_support)=row.cells()?;
+        let pos=self.marker+offset(self.offset)?;
+        let support=pos+*SIDES.get(self.side as usize)?;
+        if !valid_pos(pos)||!valid_pos(support){return None;}
+        if self.tint==10&&pos==owner_pos&&support==owner_support{return None;}
+        Some((pos,support))
+    }
+    pub(crate) fn write(self,out:&mut Vec<u8>){
+        for v in [self.marker.x,self.marker.y,self.marker.z]{out.extend(v.to_le_bytes());}
+        out.extend([self.offset as u8,self.side,self.tint,0]);
+    }
+    pub(crate) fn read(bytes:&[u8])->Option<Self>{
+        if bytes.len()!=Self::WIDTH||bytes[15]!=0{return None;}
+        let coord=|i:usize|i32::from_le_bytes(bytes[i..i+4].try_into().unwrap());
+        Some(Self{marker:IVec3::new(coord(0),coord(4),coord(8)),offset:bytes[12] as i8,side:bytes[13],tint:bytes[14]})
+    }
+    fn apply(self,row:SentryRecord,guard:&mut Sentry)->Option<()>{
+        let (pos,support)=self.cells(row)?;
+        guard.pos=pos;guard.attached=IVec3::new(support.x-pos.x,support.y-pos.y,support.z-pos.z);guard.tint=self.tint;guard.owner=Some((row.dy,row.side));Some(())
+    }
+}
+#[cfg(feature="visual-shulker-astra")]
+impl Sentry{
+    fn owner(&self)->(i8,u8){
+        self.owner.unwrap_or_else(||((self.pos.y-self.marker.y)as i8,SIDES.iter().position(|&s|s==self.attached).expect("âncora cardinal")as u8))
+    }
+    fn extension(&self)->Option<SentryExtension>{
+        let (dy,side)=self.owner();
+        let e=SentryExtension{marker:self.marker,offset:encode_offset(self),side:SIDES.iter().position(|&s|s==self.attached).expect("âncora cardinal")as u8,tint:self.tint};
+        (e.offset!=dy||e.side!=side||e.tint!=10).then_some(e)
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct Sentries {
     pub guards: Vec<Sentry>,
     pub bolts: Vec<Bolt>,
     time: f32,
+    #[cfg(feature="visual-shulker-astra")] dormant:std::collections::BTreeMap<(i32,i32,i32),IVec3>,
 }
 impl Sentries {
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn reset_dormant(&mut self,rows:impl IntoIterator<Item=(IVec3,IVec3)>){
+        self.dormant=rows.into_iter().map(|(marker,pos)|(key(pos),marker)).collect();
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn dormant_owner(&self,pos:IVec3)->Option<IVec3>{self.dormant.get(&key(pos)).copied()}
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn reserve_dormant(&mut self,marker:IVec3,pos:IVec3)->bool{
+        if self.dormant_owner(pos).is_some_and(|old|old!=marker){return false;}
+        self.dormant.insert(key(pos),marker);true
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    fn release_dormant(&mut self,marker:IVec3,pos:IVec3){
+        if self.dormant_owner(pos)==Some(marker){self.dormant.remove(&key(pos));}
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn relocate(&mut self,i:usize,world:&World)->bool{
+        let Some(guard)=self.guards.get(i)else{return false;};
+        if world.dimension!=crate::dimension::Dimension::Final||guard.health<=0.||!world.is_resident(guard.pos)||!world.is_resident(guard.pos+guard.attached){return false;}
+        let marker=guard.marker;let owner=guard.owner();
+        for code in FALLBACK_Y.map(|y|y as i8).into_iter().chain(64..112){
+            let p=marker+offset(code).unwrap();
+            if self.guards.iter().any(|g|g.pos==p)||self.dormant_owner(p).is_some(){continue}
+            if let Some(g)=Sentry::grounded(world,marker,p){
+                let old=&mut self.guards[i];old.owner=Some(owner);old.burst=Some(old.center());
+                old.pos=p;old.attached=g.attached;old.peek=0.;old.aimed=false;old.cooldown=20;old.flash=0;
+                old.lost_support=false;return true
+            }
+        }
+        false
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn extensions(&self)->Vec<SentryExtension>{
+        let mut out=self.guards.iter().filter_map(Sentry::extension).collect::<Vec<_>>();
+        out.sort_by_key(|r|key(r.marker));out
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    pub(crate) fn restore_extended(rows:impl IntoIterator<Item=SentryRecord>,ext:&[SentryExtension])->Option<Self>{
+        if ext.is_empty()||ext.len()>CAP||ext.windows(2).any(|p|key(p[0].marker)>=key(p[1].marker)){return None;}
+        let mut s=Self::default();let mut matched=0;
+        let mut owners=std::collections::BTreeSet::new();
+        for row in rows{
+            let mut guard=row.restore()?;
+            if !owners.insert(key(guard.pos)){return None;}
+            if let Ok(i)=ext.binary_search_by_key(&key(row.marker),|x|key(x.marker)){
+                ext[i].apply(row,&mut guard)?;matched+=1;
+            }
+            if s.guards.len()>=CAP||s.guards.iter().any(|old|old.marker==guard.marker||old.pos==guard.pos){return None;}
+            s.guards.push(guard);
+        }
+        (matched==ext.len()).then_some(s)
+    }
     pub(crate) fn projectile_clock(&self)->f32{self.time}
     pub(crate) fn restore_projectiles(&mut self,time:f32,bolts:Vec<Bolt>)->bool{
         if !time.is_finite()||!(0.0..STEP).contains(&time)||bolts.len()>CAP
@@ -308,11 +451,10 @@ impl Sentries {
         self.time=time;self.bolts=bolts;true
     }
     pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = SentryRecord> + '_ {
-        self.guards.iter().map(|g| SentryRecord {
-            marker: g.marker,
-            dy: (g.pos.y - g.marker.y) as i8,
-            side: SIDES.iter().position(|&side| side == g.attached).expect("âncora cardinal") as u8,
-            health: g.health, cooldown: g.cooldown, sequence: g.sequence,
+        self.guards.iter().map(|g| {
+            #[cfg(feature="visual-shulker-astra")] let (dy,side)=g.owner();
+            #[cfg(not(feature="visual-shulker-astra"))] let (dy,side)=((g.pos.y-g.marker.y)as i8,SIDES.iter().position(|&s|s==g.attached).expect("âncora cardinal")as u8);
+            SentryRecord{marker:g.marker,dy,side,health:g.health,cooldown:g.cooldown,sequence:g.sequence}
         })
     }
 
@@ -335,6 +477,7 @@ impl Sentries {
             return false;
         }
         let Some((pos,support))=placement.cells() else { return false; };
+        #[cfg(feature="visual-shulker-astra")] if self.dormant_owner(pos).is_some(){return false;}
         // Guardas a 0 HP também ocupam sua identidade no save.
         if self.guards.iter().any(|g|g.marker==placement.marker || g.pos==pos)
             || !world.is_resident(pos) || !world.is_resident(support)
@@ -353,13 +496,29 @@ impl Sentries {
     #[cfg(any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime"))]
     pub(crate) fn qa_register_region_record(&mut self,world:&World,row:SentryRecord,limit:usize)->bool{
         if world.dimension!=crate::dimension::Dimension::Final||self.guards.len()>=limit||row.health<=0.0{return false;}
-        let Some(guard)=row.restore()else{return false;};
-        let Some((pos,support))=(SentryPlacement{marker:row.marker,dy:row.dy,side:row.side}).cells()else{return false;};
-        if self.guards.iter().any(|g|g.marker==row.marker||g.pos==pos)
+        #[cfg(feature="visual-shulker-astra")]
+        {return self.qa_register_region_extended(world,row,None,limit);}
+        #[cfg(not(feature="visual-shulker-astra"))] {
+            let Some(guard)=row.restore()else{return false;};
+            let (pos,support)=(guard.pos,guard.pos+guard.attached);
+            if self.guards.iter().any(|g|g.marker==row.marker||g.pos==pos)
+                ||!world.is_resident(pos)||!world.is_resident(support)||!world.get_block(pos).is_air(){return false;}
+            let id=world.get_block(support);
+            if !world.registry.get(id).solid||!is_full_cube(id){return false;}
+            self.guards.push(guard);true
+        }
+    }
+    #[cfg(all(feature="visual-shulker-astra",any(all(test,feature="qa-end-city-region-catalog"),feature="qa-end-java-runtime")))]
+    pub(crate) fn qa_register_region_extended(&mut self,world:&World,row:SentryRecord,ext:Option<SentryExtension>,limit:usize)->bool{
+        if world.dimension!=crate::dimension::Dimension::Final||self.guards.len()>=limit||row.health<=0.0{return false;}
+        let Some(mut guard)=row.restore()else{return false;};
+        if let Some(ext)=ext{if ext.apply(row,&mut guard).is_none(){return false;}}
+        let (pos,support)=(guard.pos,guard.pos+guard.attached);
+        if self.guards.iter().any(|g|g.marker==row.marker||g.pos==pos)||self.dormant_owner(pos).is_some_and(|m|m!=row.marker)
             ||!world.is_resident(pos)||!world.is_resident(support)||!world.get_block(pos).is_air(){return false;}
         let id=world.get_block(support);
         if !world.registry.get(id).solid||!is_full_cube(id){return false;}
-        self.guards.push(guard);true
+        self.release_dormant(row.marker,pos);self.guards.push(guard);true
     }
 
     /// Capture all changed state before removing dormant/dead entries.
@@ -389,6 +548,7 @@ impl Sentries {
         for dy in FALLBACK_Y {
             let at = marker + IVec3::new(0, dy, 0);
             if let Some(s) = Sentry::grounded(world, marker, at) {
+                #[cfg(feature="visual-shulker-astra")] if self.dormant_owner(s.pos).is_some(){return false;}
                 if self.guards.iter().any(|old| old.pos == s.pos) {
                     return false;
                 }
@@ -417,6 +577,10 @@ impl Sentries {
                         self.bolts.push(p);
                     }
                 }
+            }
+            #[cfg(feature="visual-shulker-astra")]
+            for i in 0..self.guards.len(){
+                if self.guards[i].health>0.&&self.guards[i].lost_support{self.relocate(i,world);}
             }
             if let Some(target) = target {
                 self.bolts
@@ -456,6 +620,21 @@ mod tests {
         (w, s, t)
     }
 
+    #[test]
+    #[cfg(feature="visual-shulker-astra")]
+    fn shulker_geodo(){
+        let (mut w,mut r,_)=arena();
+        w.set_block_quiet(IVec3::new(8,161,7),PURPUR_BLOCK);
+        assert!(r.relocate(0,&w));
+        assert_eq!(r.guards[0].attached,IVec3::new(1,0,0));
+        for tint in 0..16{
+            r.guards[0].tint=tint;
+            let row=r.records().next().unwrap();assert_eq!((row.dy,row.side,row.cooldown),(0,0,20));
+            let copy=Sentries::restore_extended(r.records(),&r.extensions()).unwrap();
+            assert_eq!(copy.guards[0].tint,tint);
+            assert_eq!(copy.guards[0].pos,r.guards[0].pos);
+        }
+    }
     #[test]
     fn shulker_so_dispara_aos_vinte_ticks_e_acerta_uma_vez() {
         let (w, mut r, body) = arena();
@@ -546,6 +725,29 @@ mod tests {
             effects.amplifier(crate::alchemy::EffectKind::Levitation),
             Some(0)
         );
+    }
+    #[cfg(feature="visual-shulker-astra")]
+    #[test]
+    fn shulker_geodo_relocation_rejects_dormant_and_unloaded(){
+        let mut w=World::new_dimension(9,Dimension::Final);
+        w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(1,0)));
+        let marker=IVec3::new(15,160,7);let dest=IVec3::new(16,160,7);
+        let floor=marker+IVec3::new(0,-1,0);
+        w.set_block_quiet(floor,PURPUR_BLOCK);let mut r=Sentries::default();assert!(r.register(&w,marker));
+        w.set_block_quiet(floor,AIR);w.set_block_quiet(dest+IVec3::new(1,0,0),PURPUR_BLOCK);
+        let original=r.records().next().unwrap();
+        assert!(r.reserve_dormant(IVec3::new(19,160,7),dest));
+        assert!(!r.relocate(0,&w));assert_eq!(r.guards[0].pos,marker);assert_eq!(r.records().next().unwrap(),original);
+        r.reset_dormant(std::iter::empty());
+        assert!(r.relocate(0,&w));assert_eq!(r.guards[0].pos,dest);
+        assert_eq!(r.records().next().unwrap(),original);assert_eq!(r.extensions()[0].offset,64);
+        // Source is now on the neighboring chunk; removal is not a
+        // support destruction event and must not move the stored body.
+        assert!(w.remove_chunk(ChunkPos::new(1,0)).is_some());
+        r.advance(&w,None,0.05);assert_eq!(r.guards[0].pos,dest);
+        assert!(!r.relocate(0,&w));
+        println!("SHULKER_GEODO_RELOCATE_OK dormant_veto=1 atomic_refusal=1 canonical_owner=1 exact_search=1 unloaded_no_relocation=1");
     }
     #[test]
     fn shulker_bala_se_destroi_com_flecha_e_nao_atravessa_barreira() {

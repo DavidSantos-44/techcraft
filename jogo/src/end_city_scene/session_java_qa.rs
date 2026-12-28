@@ -77,7 +77,9 @@ impl Session{
         }
         self.check_capacity(world,end,owners.iter().map(|(_,p)|p.as_ref()))?;
         if !world.bind_end_city_plan(Arc::clone(&self.profile))||!world.bind_java_sync(Arc::clone(&self.resolver),&self.profile){return Err(Error::WrongWorld);}
+        #[cfg(feature="visual-shulker-astra")] self.ledger.lock().unwrap().bind_dormant(end)?;
         for (at,p) in owners{p.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&p,at)?;}
+        #[cfg(feature="visual-shulker-astra")] for at in world.chunk_positions(){self.ledger.lock().unwrap().reactivate_at(world,end,at)?;}
         Ok(())
     }
     pub(crate) fn flush_sync(&self,world:&mut World,end:&mut EndgameState)->Result<(),Error>{
@@ -102,6 +104,7 @@ impl Session{
             owner.install_markers_on_arrival(at,world);
             self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;
         }
+        #[cfg(feature="visual-shulker-astra")] self.ledger.lock().unwrap().reactivate_at(world,end,at)?;
         Ok(())
     }
     pub(crate) fn prepare(&self,at:ChunkPos)->Result<Prepared,Error>{
@@ -116,6 +119,7 @@ impl Session{
         self.check_capacity(world,end,p.owner.iter().map(Arc::as_ref))?;
         if !world.insert_generated_chunk(p.chunk){return Ok(false);}
         if let Some(owner)=p.owner{owner.install_markers_on_arrival(at,world);self.ledger.lock().unwrap().arrive(world,end,&owner,at)?;}
+        #[cfg(feature="visual-shulker-astra")] self.ledger.lock().unwrap().reactivate_at(world,end,at)?;
         Ok(true)
     }
     pub(crate) fn issue_gateway(&self,world:&mut World,end:&mut EndgameState,first_only:bool)->Result<Option<IVec3>,gateway::GateError>{
@@ -362,13 +366,52 @@ fn verify_session(catalog:Arc<Catalog>,placement:Placement,expect_capacity:bool)
     disk.save(&inner2,&ledger2,&gateway_bytes).unwrap();
     assert_eq!(stale.save(&inner,&ledger_bytes,&gateway_bytes),Err(archive::ArchiveError::Stale));
     let third=Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
-    let (_,mut again)=archive::Archive::open(&dir,Arc::clone(&third)).unwrap();
+    #[allow(unused_mut,unused_variables)] let (mut latest_archive,mut again)=archive::Archive::open(&dir,Arc::clone(&third)).unwrap();
     for &pos in &at{third.ensure(&mut again.world,&mut again.endgame,pos).unwrap();}
     assert_eq!(again.world.get_block(edit),STONE);assert_eq!(again.world.get_block(edit2),STONE);
     assert!(!again.world.take_frame_elytra(frame.at));
     assert_eq!(open_ship_treasure(&mut again.world,&mut again.chests,chest,&items,|_|panic!("loot twice")),Outcome::AlreadyResolved);
     assert_eq!(again.endgame.shulkers.guards.len(),sentries_expected-usize::from(killed.is_some()));
     assert_eq!(third.ledger.lock().unwrap().len(),sentries_expected);
+    #[cfg(feature="visual-shulker-astra")] if sentries_expected>1 {
+        // Generated marker ownership, real archive writer, and actual
+        // fresh-session reactivation; the ordinary ESL1 test above was
+        // left byte-for-byte and ran before this new positive witness.
+        let idx=again.endgame.shulkers.guards.iter().position(|g|g.health>0.).unwrap();
+        let owner=again.endgame.shulkers.records().nth(idx).unwrap();
+        again.endgame.shulkers.guards[idx].tint=3;
+        let ext=again.endgame.shulkers.extensions();assert_eq!(ext.len(),1);
+        let extended=third.snapshot_ledger(&mut again.world,&mut again.endgame).unwrap();
+        assert_eq!(&extended[..4],b"ESL2");
+        let parsed=Ledger::decode(&extended).unwrap();parsed.verify_owners(&third.resolver).unwrap();
+        assert_eq!(parsed.record(owner.marker),Some(owner));assert_eq!(parsed.encode(),extended);
+        // Modify a valid canonical owner face while leaving the tint/current
+        // support map untouched. Structurally valid, but source must refuse.
+        let mut forged=extended.clone();let count=u32::from_le_bytes(forged[4..8].try_into().unwrap())as usize;
+        let mut changed=false;
+        for raw in forged[8..8+count*24].chunks_exact_mut(24){
+            let coord=|n|i32::from_le_bytes(raw[n..n+4].try_into().unwrap());
+            if IVec3::new(coord(0),coord(4),coord(8))==owner.marker{raw[13]=(raw[13]+1)%6;changed=true;break;}
+        }
+        assert!(changed);let n=forged.len()-4;let crc=crate::texpack::crc32(&forged[..n]);forged[n..].copy_from_slice(&crc.to_le_bytes());
+        let parsed=Ledger::decode(&forged).unwrap();assert_eq!(parsed.verify_owners(&third.resolver),Err(Error::ForeignSession));
+        let before=std::fs::read(dir.join(archive::FILE)).unwrap();
+        assert!(latest_archive.save(&inner2,&forged,&gateway_bytes).is_err());assert_eq!(std::fs::read(dir.join(archive::FILE)).unwrap(),before);
+        latest_archive.save(&inner2,&extended,&gateway_bytes).unwrap();
+        let fresh=Arc::new(Session::new(base,placement,Arc::clone(&catalog)).unwrap());
+        let (_,mut cold)=archive::Archive::open(&dir,Arc::clone(&fresh)).unwrap();
+        for &pos in &at{fresh.ensure(&mut cold.world,&mut cold.endgame,pos).unwrap();}
+        assert_eq!(cold.endgame.shulkers.extensions(),ext);
+        assert_eq!(cold.endgame.shulkers.records().filter(|r|r.marker==owner.marker).collect::<Vec<_>>(),[owner]);
+        fresh.retain_active(&cold.world,&mut cold.endgame,|_|false).unwrap();assert!(cold.endgame.shulkers.guards.is_empty());
+        for &pos in &at{fresh.activate_resident(&mut cold.world,&mut cold.endgame,pos).unwrap();}
+        assert_eq!(cold.endgame.shulkers.extensions(),ext);
+        assert_eq!(cold.endgame.shulkers.records().filter(|r|r.marker==owner.marker).collect::<Vec<_>>(),[owner]);
+        if let Some(path)=std::env::var_os("TECHCRAFT_SHULKER_EXT_WITNESS"){
+            std::fs::write(std::path::PathBuf::from(path).join("generated-esl2.bin"),extended).unwrap();
+        }
+        println!("SHULKER_ESL2_GENERATED_OWNER_OK real_source=1 canonical_owner=1 foreign_refused=1 unchanged_after_refusal=1 actual_archive_cold=1 inactive_reactivate=1 no_duplicate=1");
+    }
     println!("END_CITY_JAVA_STREAM_ARCHIVE_OK cities=2 atomic=1 reopens=2 stale=1 old_reader=1 records={sentries_expected} history_loss_refused={} resurrection_refused={} ledger_native_preserved=1",usize::from(killed.is_some()),usize::from(killed.is_some()));
     println!("END_CITY_JAVA_SESSION_STREAM_OK cities={} chunks={} workers=3 max_in_flight={IN_FLIGHT} duplicate_refused=1 late_edit=1 native_reopen=1 old_session_refused=1 wrong_seed_refused=1 loot_once=1 elytra_once=1 unload_reload=1 chests={chests_expected} sentries={sentries_expected} no_sentry_respawn=1 ledger_bytes={} legacy_sentry_cap_unchanged={} dormant_exact={dormant} forged_owner_refused={} inactive_resident_exact={}",plans.len(),at.len(),ledger_bytes.len(),crate::shulker::CAP,usize::from(killed.is_some()),usize::from(sentries_expected>0));
 }
