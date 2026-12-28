@@ -50,6 +50,38 @@ impl BowDraw {
         true
     }
 
+    // Private ordinary room only: the same source-selected offhand wins.
+    // Unsupported or enchanted stacks are intentionally the old route.
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    pub(crate) fn begin_ordinary_plain(&mut self,inventory:&Inventory,mode:GameMode,offhand:Option<ItemStack>)->bool{
+        if mode!=GameMode::Survival||!inventory.held().is_some_and(ordinary_plain_bow)||!selected_ammo(inventory,offhand,false).is_some_and(|(_,s)|ordinary_plain_ammo(s)){
+            return self.begin_with_offhand(inventory,mode,offhand)
+        }
+        if self.0.is_some(){return false}
+        let stack=inventory.held().unwrap();
+        self.0=Some(Draw{slot:inventory.selected,stack,mode,elapsed:0.});true
+    }
+
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    pub(crate) fn release_ordinary_plain(&mut self,inventory:&mut Inventory,offhand:&mut Option<ItemStack>,mode:GameMode,
+        eye:Vec3,look:Vec3,motion:Vec3,on_ground:bool,capacity:usize)->Option<Projectile>{
+        let draw=self.0?;
+        if mode!=GameMode::Survival||!ordinary_plain_bow(draw.stack)||!selected_ammo(inventory,*offhand,false).is_some_and(|(_,s)|ordinary_plain_ammo(s)){
+            return self.release_with_offhand(inventory,offhand,mode,eye,look,motion,on_ground)
+        }
+        self.0=None;
+        if capacity>=64||!still_equipped(&draw,inventory,mode)||draw.elapsed+1e-5<MIN_DRAW_SECS{return None}
+        let mut inv=inventory.clone();let mut off=*offhand;let mut rng=self.1;
+        let mut p=release_typed_bow(draw,&mut inv,&mut off,eye,look,motion,on_ground,Default::default(),&mut rng)?;
+        let flight=p.player_gear_arrow.take()?;
+        if flight.ammo.item!=crate::item::ITEM_ARROW||flight.intangible||flight.power!=0||flight.punch!=0||flight.fire_ticks!=0||!flight.fits(&p)||p.player_gear_ground.is_some() {return None;}
+        p.ordinary_plain_arrow=Some(crate::endgame::OrdinaryPlainArrow{flight,ground:None});
+        *inventory=inv;*offhand=off;self.1=rng;Some(p)
+    }
+
+    #[cfg(feature="qa-ordinary-plain-bow-proof")]
+    pub(crate) fn ordinary_plain_rng(&self)->u64{self.1}
+
     pub fn is_drawing(&self) -> bool {
         self.0.is_some()
     }
@@ -163,6 +195,50 @@ fn release_typed_bow(draw:Draw,inventory:&mut Inventory,offhand:&mut Option<Item
     *rng=next;Some(p)
 }
 
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn ordinary_plain_base(s:ItemStack)->bool{
+    s.enchants.is_empty()&&s.components.is_empty()&&s.trim.is_none()&&s.shulker_box.is_none()
+        &&s.hive_payload.is_none()&&s.fish_bucket_health.is_none()
+}
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn ordinary_plain_bow(s:ItemStack)->bool{
+    s.item==ITEM_BOW&&s.count==1&&s.durability.is_none_or(|d|d>0&&d<=BOW_MAX_DURABILITY)&&ordinary_plain_base(s)
+        &&crate::item::persistable_stack(s,&crate::item::ItemRegistry::new())
+}
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn ordinary_plain_ammo(s:ItemStack)->bool{
+    s.item==crate::item::ITEM_ARROW&&s.count>0&&s.durability.is_none()&&ordinary_plain_base(s)
+        &&crate::item::persistable_stack(s,&crate::item::ItemRegistry::new())
+}
+
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn project_plain(p:&Projectile)->Option<Projectile>{
+    let m=p.ordinary_plain_arrow?;
+    if p.ordinary_plain_pending||p.player_gear_arrow.is_some()||p.player_gear_ground.is_some(){return None}
+    let mut scratch=*p;scratch.ordinary_plain_arrow=None;scratch.player_gear_arrow=Some(m.flight);scratch.player_gear_ground=m.ground;
+    Some(scratch)
+}
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn restore_plain(p:&mut Projectile,mut scratch:Projectile)->bool{
+    let Some(flight)=scratch.player_gear_arrow.take()else{return false};
+    let ground=scratch.player_gear_ground.take();
+    scratch.ordinary_plain_arrow=Some(crate::endgame::OrdinaryPlainArrow{flight,ground});
+    *p=scratch;true
+}
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+pub(crate) fn step_ordinary_plain(p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],dt:f32)->ArrowEvent{
+    let Some(mut scratch)=project_plain(p)else{return ArrowEvent::Flying};
+    let event=step_player_arrow_with_targets(&mut scratch,world,mobs,dragon,sentries,bolts,dt);
+    if !restore_plain(p,scratch){return ArrowEvent::Flying}
+    event
+}
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+pub(crate) fn pickup_ordinary_plain(p:&Projectile,world:&World,aabb:Aabb,mode:GameMode,inventory:&mut Inventory,items:&crate::item::ItemRegistry)->bool{
+    let Some(mut scratch)=project_plain(p)else{return false};
+    crate::horse::embedded_arrow::try_pickup(&mut scratch,world,aabb,mode,inventory,items)
+}
+
 fn still_equipped(draw: &Draw, inventory: &Inventory, mode: GameMode) -> bool {
     draw.mode == mode && draw.slot == inventory.selected
         && inventory.slots.get(draw.slot).copied().flatten() == Some(draw.stack)
@@ -173,6 +249,7 @@ fn ammo_slot(inventory: &Inventory) -> Option<usize> {
 }
 
 pub(crate) fn recovered_arrow_ammo(p:&Projectile,items:&crate::item::ItemRegistry)->ItemStack{
+    #[cfg(feature="qa-ordinary-plain-bow-app")] if let Some(m)=p.ordinary_plain_arrow{return m.flight.ammo}
     #[cfg(feature="qa-skeleton-trap-player-bow")] if let Some(m)=p.player_gear_arrow{return m.ammo}
     p.arrow_pickup.unwrap_or_else(||ItemStack::new(items,p.arrow_effect.and_then(|e|e.item).unwrap_or(crate::item::ITEM_ARROW),1))
 }

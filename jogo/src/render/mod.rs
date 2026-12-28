@@ -182,6 +182,8 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] mod ordinary_plain_bow_app;
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] pub use ordinary_plain_bow_app::ordinary_plain_bow_process_proof;
 #[cfg(feature="qa-recovery-death-native")] pub use shell_ui::recovery_native_death_process_proof;
 #[cfg(feature="qa-recovery-native-items")]pub use shell_ui::{recovery_native_items_process_proof,recovery_native_city_loot_process_proof};
 #[cfg(feature="qa-recovery-compass-runtime")]
@@ -2904,6 +2906,7 @@ pub use composter_app::composter_hopper_runtime_process_probe;
 #[cfg(feature="qa-composter-dual-runtime")]
 pub use composter_app::composter_dual_runtime_process_probe;
 struct App {
+    #[cfg(feature="qa-ordinary-plain-bow-app")] ordinary_plain_last_present:Option<ShellScreen>,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     composter_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
@@ -3367,6 +3370,9 @@ impl App{
 }
 impl App {
     fn new() -> Self {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        let mut app = Self::build(|| if let Some(root)=crate::ordinary_plain_bow_scope::root(){AudioEngine::without_output_for_qa(root.join("audio.cfg"))}else{AudioEngine::new(std::path::PathBuf::from("audio.cfg"))});
+        #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
         // Título primeiro: migra save antigo, carrega configurações e
         // lista mundos. O mundo gerado vira o panorama de fundo.
@@ -3402,6 +3408,7 @@ impl App {
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         let mut app = Self {
+            #[cfg(feature="qa-ordinary-plain-bow-app")] ordinary_plain_last_present:None,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             composter_test_root:{
                 #[cfg(feature="qa-composter-runtime")]
@@ -9019,7 +9026,14 @@ impl App {
         // Interações com blocos e entidades têm prioridade. Na ausência
         // delas, clique inicia a puxada; repetição nunca dispara.
         if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_BOW)
-            && (!initial_click || self.bow_draw.begin_with_offhand(&self.survival.inventory, self.survival.mode,self.survival.offhand()))
+            && (!initial_click || {
+                #[cfg(feature="qa-ordinary-plain-bow-app")] {
+                    if self.ordinary_plain_bow_active(){self.bow_draw.begin_ordinary_plain(&self.survival.inventory,self.survival.mode,self.survival.offhand())}
+                    else{self.bow_draw.begin_with_offhand(&self.survival.inventory,self.survival.mode,self.survival.offhand())}
+                }
+                #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
+                self.bow_draw.begin_with_offhand(&self.survival.inventory,self.survival.mode,self.survival.offhand())
+            })
         {
             return;
         }
@@ -11537,6 +11551,7 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active()&&target!=Dimension::Overworld{return;}
         #[cfg(feature="qa-skeleton-trap-app")] if self.skeleton_trap.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
@@ -12417,6 +12432,10 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if crate::ordinary_plain_bow_scope::active()&&(!self.ordinary_plain_bow_active()||new_city.is_some()||self.survival.mode!=GameMode::Survival||!self.current_world.as_ref().is_some_and(|e|crate::ordinary_plain_bow_scope::matches(&e.save_path))){
+            self.show_error("NÃO DEU PARA SALVAR","Sala arco QA inválida; arquivo mantido.".into(),ShellScreen::Paused);return false;
+        }
         #[cfg(all(feature="qa-goat-native-ram-app",not(feature="qa-goat-native-ram-stage")))]
         if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-goat-repeat-app")]
@@ -12971,7 +12990,14 @@ impl App {
         });
         #[cfg(not(feature="qa-end-java-runtime"))]
         let java_result:Option<Result<(),String>>=None;
-        let result = if let Some(result)=java_result{result} else if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(r)=skeleton_item_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        let plain_bow_result= self.ordinary_plain_bow_active().then(||{
+            let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+            crate::ordinary_plain_bow_scope::persist(&save_path,&bytes)
+        });
+        #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
+        let plain_bow_result:Option<Result<(),String>>=None;
+        let result = if let Some(result)=plain_bow_result{result} else if let Some(result)=java_result{result} else if let Some(result)=bat_result{result} else if let Some(result)=endermite_result{result} else if let Some(result)=golem_result{result} else if let Some(r)=feather_result{r} else if let Some(r)=skeleton_item_result{r} else if let Some(result)=snowball_result{result} else if let Some(result)=pearl_result{result}
         else if let Some(proof) = new_city {
             let Some(entry) = self.current_world.as_ref() else {
                 self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
@@ -13076,6 +13102,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active()&&!crate::ordinary_plain_bow_scope::matches(path){return Err("Arco QA fora da sala autorizada".into());}
         #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}
         #[cfg(feature="qa-spawn-egg-app")] let egg_room=spawn_egg_app::prepare_open(path)?;
         #[cfg(all(feature="qa-armadillo-scute-archive",not(feature="qa-armadillo-scute-app")))]
@@ -13324,7 +13351,9 @@ impl App {
         #[cfg(not(feature="qa-end-java-runtime"))]
         let java_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         if java_loaded.is_some()&&(bat_loaded.is_some()||endermite_loaded.is_some()||compost_clock_loaded.is_some()||compost_loaded.is_some()||shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("Perfil Java incompatível com outra bancada".into());}
-        let loaded=if let Some(r)=java_loaded{r}else if let Some(r)=endermite_loaded{r}else if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        #[cfg(feature="qa-ordinary-plain-bow-app")] let plain_bow_loaded=crate::ordinary_plain_bow_scope::active().then(||crate::ordinary_plain_bow_scope::read_game(path).map(|game|(None,None,game)));
+        #[cfg(not(feature="qa-ordinary-plain-bow-app"))] let plain_bow_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
+        let loaded=if let Some(r)=plain_bow_loaded{r}else if let Some(r)=java_loaded{r}else if let Some(r)=endermite_loaded{r}else if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -13954,9 +13983,19 @@ impl App {
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
             if projectiles.len() > 64 {
+                #[cfg(feature="qa-ordinary-plain-bow-app")] if self.world.ordinary_plain_bow_owner{
+                    let mut excess=projectiles.len()-64;
+                    projectiles.retain(|p|if excess>0&&p.ordinary_plain_arrow.is_none(){excess-=1;false}else{true});
+                    if excess>0{crate::diag::warn("ORDINARY_PLAIN_BOW_INVALID_CAP native owners preserved");}
+                }else{projectiles.drain(..projectiles.len()-64);}
+                #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
                 projectiles.drain(..projectiles.len() - 64);
             }
             for mut projectile in projectiles {
+                #[cfg(feature="qa-ordinary-plain-bow-app")]
+                if projectile.ordinary_plain_arrow.is_some()&&!self.ordinary_plain_bow_projectile_active(&projectile){
+                    self.endgame.projectiles.push(projectile);continue;
+                }
                 if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
                     let player_arrow=projectile.kind==ProjectileKind::PlayerArrow;
                     #[cfg(feature="experimental-jukebox-loot")]
@@ -13972,7 +14011,16 @@ impl App {
                     let inicio_flecha=projectile.pos;
                     #[cfg(feature="qa-masmorra")]
                     let origem_prata=projectile.pos;
+                    #[cfg(feature="qa-ordinary-plain-bow-app")] let plain_ground_before=projectile.ordinary_plain_arrow.and_then(|m|m.ground);
                     let event=if player_arrow{
+                        #[cfg(feature="qa-ordinary-plain-bow-app")] {
+                            if projectile.ordinary_plain_arrow.is_some(){
+                                crate::bow::step_ordinary_plain(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),&self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
+                            }else{
+                                crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),&self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
+                            }
+                        }
+                        #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
                     }else{
@@ -14006,6 +14054,16 @@ impl App {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
                         }
                         ArrowEvent::Flying => {
+                            #[cfg(feature="qa-ordinary-plain-bow-app")]
+                            if let Some(meta)=projectile.ordinary_plain_arrow{
+                                if let Some(g)=meta.ground{
+                                    if plain_ground_before.is_none(){crate::diag::info(&format!("ORDINARY_PLAIN_BOW_EMBED_OK shake={} life={}",g.shake,g.life));}
+                                    if self.ordinary_plain_bow_projectile_active(&projectile)&&crate::bow::pickup_ordinary_plain(&projectile,&self.world,self.player.aabb(),self.survival.mode,&mut self.survival.inventory,&self.items){
+                                        crate::diag::info("ORDINARY_PLAIN_BOW_PICKUP_OK count=1");continue;
+                                    }
+                                }else if plain_ground_before.is_some(){crate::diag::info("ORDINARY_PLAIN_BOW_DETACH_OK");}
+                                self.endgame.projectiles.push(projectile);continue;
+                            }
                             #[cfg(feature="qa-skeleton-trap-embedded-arrow")]
                             if crate::horse::embedded_arrow::try_pickup(&mut projectile,&self.world,self.player.aabb(),self.survival.mode,&mut self.survival.inventory,&self.items){
                                 continue
@@ -14534,7 +14592,9 @@ impl App {
         self.tick_fishing(dt);
         self.compass_time += f64::from(dt);
         if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
+            #[cfg(feature="qa-ordinary-plain-bow-app")] let before=self.bow_draw.progress();
             self.bow_draw.advance(dt, &self.survival.inventory, self.survival.mode);
+            #[cfg(feature="qa-ordinary-plain-bow-app")] if self.ordinary_plain_bow_active()&&before<1.&&self.bow_draw.progress()>=1.{crate::diag::info("ORDINARY_PLAIN_BOW_CHARGED_OK");}
         } else {
             self.bow_draw.cancel();
         }
@@ -16336,7 +16396,39 @@ impl App {
         frame
     }
 
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    fn ordinary_plain_bow_active(&self)->bool{
+        crate::ordinary_plain_bow_scope::active()&&self.world.ordinary_plain_bow_owner&&self.world.dimension==Dimension::Overworld
+            &&self.base_seed==crate::ordinary_plain_bow_scope::SEED&&self.current_world.as_ref().is_some_and(crate::ordinary_plain_bow_scope::owns_entry)
+    }
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    fn ordinary_plain_bow_projectile_active(&self,p:&Projectile)->bool{
+        let at=p.ordinary_plain_arrow.and_then(|m|m.ground.map(|g|g.block)).unwrap_or_else(||p.pos.block_pos());
+        self.ordinary_plain_bow_active()&&self.world.is_resident(at)&&self.streamer.is_active(ChunkPos::from_world(at.x,at.z))
+    }
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    fn ordinary_plain_right_press(&mut self){
+        self.mouse_right=true;self.place_timer=0.25;self.viewmodel.trigger_swing();self.use_right(true);
+    }
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    fn ordinary_plain_right_release(&mut self)->bool{
+        let was_held=std::mem::replace(&mut self.mouse_right,false);
+        self.shield.cancel();if !self.keys.contains(&KeyCode::KeyR){self.eating.cancel();}
+        if was_held&&self.screen==ShellScreen::Playing&&self.grabbed&&!self.ui_open&&!self.survival.is_dead(){
+            if let Some(arrow)=self.release_player_bow(){
+                if arrow.ordinary_plain_arrow.is_some(){crate::diag::info("ORDINARY_PLAIN_BOW_RELEASE_OK native=1 stock_debit=1");}
+                self.endgame.projectiles.push(arrow);self.audio.play(Sound::BowShoot,0.65);return true;
+            }
+        }else{self.bow_draw.cancel();}
+        false
+    }
     fn release_player_bow(&mut self)->Option<Projectile>{
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if self.world.ordinary_plain_bow_owner {
+            if !self.ordinary_plain_bow_active(){self.bow_draw.cancel();return None}
+            let cap=self.endgame.projectiles.len();let mode=self.survival.mode;let(inventory,offhand)=self.survival.selected_bow_ammo_parts();
+            return self.bow_draw.release_ordinary_plain(inventory,offhand,mode,self.player.eye(),self.player.look_dir(),self.player.vel,self.player.on_ground,cap);
+        }
         #[cfg(feature="qa-skeleton-trap-player-bow")]{
             let mode=self.survival.mode;let (inventory,offhand)=self.survival.selected_bow_ammo_parts();
             self.bow_draw.release_with_offhand(inventory,offhand,mode,self.player.eye(),self.player.look_dir(),self.player.vel,self.player.on_ground)
@@ -19557,10 +19649,13 @@ impl ApplicationHandler for App {
                             }
                             MouseButton::Middle => { self.pick_look_block(); }
                             MouseButton::Right => {
-                                self.mouse_right = true;
-                                self.place_timer = 0.25;
-                                self.viewmodel.trigger_swing();
-                                self.use_right(true);
+                                #[cfg(feature="qa-ordinary-plain-bow-app")] self.ordinary_plain_right_press();
+                                #[cfg(not(feature="qa-ordinary-plain-bow-app"))] {
+                                    self.mouse_right = true;
+                                    self.place_timer = 0.25;
+                                    self.viewmodel.trigger_swing();
+                                    self.use_right(true);
+                                }
                             }
                             _ => {}
                         }
@@ -19577,6 +19672,8 @@ impl ApplicationHandler for App {
                         self.breaking.reset();
                     }
                     MouseButton::Right => {
+                        #[cfg(feature="qa-ordinary-plain-bow-app")] {self.ordinary_plain_right_release();}
+                        #[cfg(not(feature="qa-ordinary-plain-bow-app"))] {
                         let was_held = std::mem::replace(&mut self.mouse_right, false);
                         self.shield.cancel();
                         if !self.keys.contains(&KeyCode::KeyR) {
@@ -19591,6 +19688,7 @@ impl ApplicationHandler for App {
                             }
                         } else {
                             self.bow_draw.cancel();
+                        }
                         }
                     }
                     _ => {}
@@ -20645,6 +20743,7 @@ impl ApplicationHandler for App {
                     ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
+                        #[cfg(feature="qa-ordinary-plain-bow-app")] let plain_present_before=gfx.frames_presented;
                         self.last_draw = gfx.draw(
                             &uniforms,
                             shadow_enabled,
@@ -20698,6 +20797,16 @@ impl ApplicationHandler for App {
                             #[cfg(feature="qa-end-panorama")]
                             if self.screen==ShellScreen::Playing&&self.world.dimension==Dimension::Final{&self.scenic_targets}else{&[]},
                         );
+                        #[cfg(feature="qa-ordinary-plain-bow-app")]
+                        if crate::ordinary_plain_bow_scope::active()&&gfx.frames_presented>plain_present_before&&self.ordinary_plain_last_present!=Some(self.screen){
+                            self.ordinary_plain_last_present=Some(self.screen);
+                            match self.screen{
+                                ShellScreen::Paused=>crate::diag::info("ORDINARY_PLAIN_BOW_PAUSE_PRESENT_OK"),
+                                ShellScreen::Title=>crate::diag::info("ORDINARY_PLAIN_BOW_TITLE_PRESENT_OK"),
+                                ShellScreen::Playing=>crate::diag::info("ORDINARY_PLAIN_BOW_PLAY_PRESENT_OK"),
+                                _=>{}
+                            }
+                        }
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;

@@ -138,6 +138,15 @@ impl App {
     /// aplica tudo e lista os mundos. Nunca trava sem save: a tela
     /// inicial abre com "Jogar" desabilitado e "Novo mundo" pronto.
     pub(super) fn init_shell(&mut self) {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if crate::ordinary_plain_bow_scope::active(){
+            self.settings.difficulty=Difficulty::Peaceful;
+            self.apply_settings(false);
+            self.refresh_worlds();
+            self.screen=ShellScreen::Title;
+            self.menu_nav=MenuNav::new(title_buttons(16.0/9.0,!self.worlds.is_empty()).len());
+            return; // no migration, settings load or updater service
+        }
         match ensure_legacy_migrated(Path::new(WORLDS_DIR), Path::new(SAVE_PATH)) {
             Ok(Some(entry)) => println!(
                 "Save antigo migrado (copiado, original preservado): {} em {}",
@@ -180,6 +189,14 @@ impl App {
     }
 
     fn refresh_worlds_at(&mut self, worlds: &Path, trail_deferred: Option<&Path>, ship_deferred: Option<&Path>) {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if let Some(path)=crate::ordinary_plain_bow_scope::world_path(){
+            self.worlds=if crate::ordinary_plain_bow_scope::matches(&path){
+                list_worlds(path.parent().and_then(Path::parent).expect("bound worlds"))
+            }else{Vec::new()};
+            self.world_selected=0;self.worlds_scroll=0;
+            return;
+        }
         self.worlds = list_worlds(worlds);
         #[cfg(feature="qa-general77-stage")]
         if feedback77_root(worlds){feedback77_order(&mut self.worlds);}
@@ -232,6 +249,7 @@ impl App {
                 state.mobs.retain(|m| !m.def().hostile);
             }
         }
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active(){return;}
         if save {
             self.settings.save(Path::new(SETTINGS_PATH));
         }
@@ -278,6 +296,7 @@ impl App {
     /// Depois das teclas rápidas (P, +/-, M, [ ], N): o que mudou no
     /// jogo volta para as configurações e persiste.
     pub(super) fn sync_settings_from_game(&mut self) {
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active(){return;}
         self.settings.preset = self.config.preset;
         self.settings.radius = self.config.radius;
         self.settings.apply_audio(self.audio.config);
@@ -791,6 +810,7 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         proof: Option<VerifiedShipPlan>,
     ) -> Result<bool, String> {
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active(){return Err("A sala arco QA não cria outros mundos".into());}
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some(){return Err("Use somente a sala End procedural preparada pelo lançador.".into());}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -821,6 +841,10 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if crate::ordinary_plain_bow_scope::active()&&(!crate::ordinary_plain_bow_scope::owns_entry(&entry)||!crate::ordinary_plain_bow_scope::matches(&entry.save_path)){
+            self.show_error("MUNDO NÃO AUTORIZADO","Use apenas a sala arco comum QA, arquivo mantido.".into(),ShellScreen::Worlds);return;
+        }
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some()&&!crate::end_city_scene::session_java_qa::scope::matches(&entry.save_path){
             self.show_error("MUNDO NÃO AUTORIZADO","Use apenas a sala End procedural deste pacote.".into(),ShellScreen::Worlds);return;
@@ -920,6 +944,11 @@ impl App {
                         crate::diag::info("G50 END VISTA DIRETA: mundo externo, criativo e camera ativa");
                     }
                     self.set_grab(true);
+                    #[cfg(feature="qa-ordinary-plain-bow-app")]
+                    if self.ordinary_plain_bow_active(){
+                        let owned=self.endgame.projectiles.iter().filter(|p|p.ordinary_plain_arrow.is_some()).count();
+                        crate::diag::info(&format!("ORDINARY_PLAIN_BOW_MENU_OPEN_OK owned={owned} world=1"));
+                    }
                     #[cfg(feature="qa-general79-composite")]
                     if self.screen==ShellScreen::Playing
                         && feedback77_root(Path::new(WORLDS_DIR))
@@ -1166,6 +1195,7 @@ impl App {
         self.refresh_worlds();
         self.set_grab(false);
         self.goto(ShellScreen::Title);
+        #[cfg(feature="qa-ordinary-plain-bow-app")] if crate::ordinary_plain_bow_scope::active(){crate::diag::info("ORDINARY_PLAIN_BOW_SAVE_TITLE_OK");}
     }
 
     fn apply_respawn_position(&mut self) {
@@ -1275,6 +1305,8 @@ impl App {
 
     /// Ativa um botão da casca. Devolve true se é para sair do jogo.
     fn activate(&mut self, id: ButtonId) -> bool {
+        #[cfg(feature="qa-ordinary-plain-bow-app")]
+        if crate::ordinary_plain_bow_scope::active()&&matches!(id,ButtonId::NewWorld|ButtonId::CreateWorld|ButtonId::DeleteWorld|ButtonId::ConfirmDelete|ButtonId::Settings|ButtonId::Update){return false;}
         self.audio.play(Sound::UiClick, 0.8);
         match id {
             ButtonId::Play => {

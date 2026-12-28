@@ -32,6 +32,14 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    let plain_bow_mode=match jogo_voxel::ordinary_plain_bow_scope::preflight(&args){
+        Ok(mode)=>mode,Err(reason)=>{eprintln!("ORDINARY_PLAIN_BOW_ROOT_REFUSED {reason}");std::process::exit(1);}
+    };
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+    if plain_bow_mode==jogo_voxel::ordinary_plain_bow_scope::Mode::Prepare{
+        if let Err(reason)=jogo_voxel::ordinary_plain_bow_scope::prepare(){eprintln!("ORDINARY_PLAIN_BOW_PREPARE_REFUSED {reason}");std::process::exit(1);}return;
+    }
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);
@@ -59,6 +67,10 @@ fn main() {
         Ok(binding)=>binding,
         Err(reason)=>{eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED {reason:?}");std::process::exit(1);}
     };
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    if let Err(reason)=jogo_voxel::ordinary_plain_bow_scope::verify_ordinary_binding(binding.mode(),binding.is_general(),binding.root()){
+        eprintln!("ORDINARY_PLAIN_BOW_ROOT_REFUSED {reason}");std::process::exit(1);
+    }
     if binding.is_general()||check {
         if std::env::set_current_dir(binding.root()).is_err(){
             eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Cwd");std::process::exit(1);
@@ -66,6 +78,10 @@ fn main() {
     }
     if install_process_binding(&binding).is_err(){
         eprintln!("TECHCRAFT_LAUNCH_ROOT_REFUSED Flags");std::process::exit(1);
+    }
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+    if plain_bow_mode==jogo_voxel::ordinary_plain_bow_scope::Mode::Proof{
+        if let Err(reason)=jogo_voxel::render::ordinary_plain_bow_process_proof(){eprintln!("ORDINARY_PLAIN_BOW_PROCESS_REFUSED {reason}");std::process::exit(1);}return;
     }
     #[cfg(all(feature="qa-end-normal-world",feature="render"))]
     if args.len()==1&&["--techcraft-end-normal-process-proof","--techcraft-end-normal-refusal-proof","--techcraft-end-normal-fallback-proof"].iter().any(|&arg|args[0]==arg){
@@ -586,6 +602,9 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature="qa-ordinary-plain-bow-app")]
+    diag::init_for_launch(jogo_voxel::ordinary_plain_bow_scope::root());
+    #[cfg(not(feature="qa-ordinary-plain-bow-app"))]
     diag::init_for_launch(binding.is_general().then(||binding.root()));
     diag::set_stage("main: preparando pasta de trabalho");
     if binding.is_general(){

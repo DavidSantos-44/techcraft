@@ -1,0 +1,136 @@
+name: "Private plain bow ordinary App: input, lifecycle, cold and prior readers"
+on:
+  push:
+    branches: ['dot/qa-ordinary-plain-bow-app']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+jobs:
+  codec:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual serializer and exact cold native ordinary carrier
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/new.spb"
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/new.pge"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib ordinary_plain_bow_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/obp.log"
+          grep -q ORDINARY_PLAIN_BOW_CODEC_OK "$RUNNER_TEMP/obp.log"
+          grep -q ORDINARY_PLAIN_BOW_CLOCK_CHAIN_OK "$RUNNER_TEMP/obp.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib skeleton_trap_player_gear_arrow_profile_exact_ammo_and_flight -- --nocapture | tee "$RUNNER_TEMP/spb.log"
+          grep -q SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK "$RUNNER_TEMP/spb.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner -- --nocapture | tee "$RUNNER_TEMP/pge.log"
+          grep -q SKELETON_TRAP_EMBEDDED_PROFILE_OK "$RUNNER_TEMP/pge.log"
+          cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib all_thirteen_projectiles_and_bolt_persist_order_origin_and_exact_inner -- --nocapture
+      - name: Feature-on ordinary unscoped and current feature-off readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          for features in "$FEATURES,qa-ordinary-plain-bow-proof" "$FEATURES"; do
+            cargo test --locked --manifest-path jogo/Cargo.toml --features "$features" --lib ordinary_plain_bow_unscoped_reader_refuses_actual_witnesses -- --nocapture | tee "$RUNNER_TEMP/obp-off.log"
+            grep -q ORDINARY_PLAIN_BOW_UNSCOPED_REFUSES_OK "$RUNNER_TEMP/obp-off.log"
+          done
+      - name: Exact private executable and pristine root negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off SONS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          unset MINECRAFT_HOME
+          cargo build --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --bin jogo-voxel-david
+          room="$RUNNER_TEMP/obp-pristine/qa-ordinary-plain-bow-room"
+          mkdir -p "$room"
+          exe=jogo-voxel-david; private=techcraft-plain-bow-qa
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; private="$private.exe"; fi
+          cp "jogo/target/debug/$exe" "$room/$private"
+          (cd "$room"; "./$private" --techcraft-qa-ordinary-plain-bow-prepare) | tee "$RUNNER_TEMP/obp-prepare.log"
+          grep -q ORDINARY_PLAIN_BOW_PREPARED_OK "$RUNNER_TEMP/obp-prepare.log"
+          python jogo/qa/ordinary_plain_bow_root_proof.py "$room" "$RUNNER_TEMP/obp-scratch" "$RUNNER_TEMP/obp" | tee "$RUNNER_TEMP/obp-root.log"
+          grep -q ORDINARY_PLAIN_BOW_ROOT_NEGATIVES_OK "$RUNNER_TEMP/obp-root.log"
+      - name: Actual ordinary App menu, native input and completed lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off SONS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          unset MINECRAFT_HOME
+          room="$RUNNER_TEMP/obp-scratch/app/qa-ordinary-plain-bow-room"
+          private=techcraft-plain-bow-qa; if [[ "$RUNNER_OS" == Windows ]]; then private="$private.exe"; fi
+          (cd "$room"; "./$private" --techcraft-qa-ordinary-plain-bow-proof) 2>&1 | tee "$RUNNER_TEMP/obp-app.log"
+          for marker in ORDINARY_PLAIN_BOW_APP_PICKUP_OK ORDINARY_PLAIN_BOW_SUPPORT_OK ORDINARY_PLAIN_BOW_CACHED_OK ORDINARY_PLAIN_BOW_EXPIRY_OK ORDINARY_PLAIN_BOW_CONTROL_OK ORDINARY_PLAIN_BOW_PARTIAL_FALLBACK_OK; do grep -q "$marker" "$RUNNER_TEMP/obp-app.log"; done
+      - name: Install Linux native X11 and software Vulkan test surface
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y xvfb xdotool openbox libxkbcommon-x11-0 mesa-vulkan-drivers
+      - name: Actual Linux GUI ordinary menu, held mouse, save and cold row
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off SONS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          unset MINECRAFT_HOME
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/obp-xdg";mkdir -p "$XDG_RUNTIME_DIR";chmod 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a -s "-screen 0 1280x720x24" bash jogo/qa/ordinary_plain_bow_gui_linux.sh "$RUNNER_TEMP/obp-scratch/gui/qa-ordinary-plain-bow-room" | tee "$RUNNER_TEMP/obp-gui-linux.log"
+          grep -q ORDINARY_PLAIN_BOW_LINUX_GUI_OK "$RUNNER_TEMP/obp-gui-linux.log"
+      - name: Actual Windows GUI ordinary menu, held mouse, save and cold row
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off';$env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          Remove-Item Env:MINECRAFT_HOME -ErrorAction SilentlyContinue
+          $env:OBP_GUI_ROOT=Join-Path $env:RUNNER_TEMP 'obp-scratch\gui\qa-ordinary-plain-bow-room'
+          & ./jogo/qa/ordinary_plain_bow_gui.ps1 | Tee-Object -FilePath "$env:RUNNER_TEMP/obp-gui-win.log"
+          if (!(Select-String -Path "$env:RUNNER_TEMP/obp-gui-win.log" -SimpleMatch 'ORDINARY_PLAIN_BOW_WINDOWS_GUI_OK')) {throw 'GUI witness absent'}
+      - name: Actual GUI saved bytes cold private reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEXTURAS_MINECRAFT=off DADOS_MINECRAFT=off SONS_MINECRAFT=off TECHCRAFT_UPDATE_URL=off JOGO_SEM_PAUSA=1
+          unset MINECRAFT_HOME
+          room="$RUNNER_TEMP/obp-scratch/gui/qa-ordinary-plain-bow-room"
+          private=techcraft-plain-bow-qa; if [[ "$RUNNER_OS" == Windows ]]; then private="$private.exe"; fi
+          (cd "$room"; "./$private" --techcraft-qa-ordinary-plain-bow-proof) 2>&1 | tee "$RUNNER_TEMP/obp-gui-cold.log"
+          grep -q ORDINARY_PLAIN_BOW_GUI_COLD_READ_OK "$RUNNER_TEMP/obp-gui-cold.log"
+      - name: Exact previous G82 runtime actual reader and typed archive byte equality
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/obp-prior"
+          git worktree add --detach "$prior" 5221573605ecaed7bea28852e49616f0ee2867bf
+          test "$(git -C "$prior" rev-parse HEAD)" = 5221573605ecaed7bea28852e49616f0ee2867bf
+          cat jogo/qa/ordinary_plain_bow_prior_reader.rs >> "$prior/jogo/src/save.rs"
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          export TECHCRAFT_SPB_WITNESS="$RUNNER_TEMP/old.spb"
+          export TECHCRAFT_PGE_WITNESS="$RUNNER_TEMP/old.pge"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib ordinary_plain_bow_unscoped_reader_refuses_actual_witnesses -- --nocapture | tee "$RUNNER_TEMP/obp-prior.log"
+          grep -q ORDINARY_PLAIN_BOW_UNSCOPED_REFUSES_OK "$RUNNER_TEMP/obp-prior.log"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib skeleton_trap_player_gear_arrow_profile_exact_ammo_and_flight -- --nocapture
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES" --lib skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner -- --nocapture
+          test -s "$RUNNER_TEMP/new.spb" && test -s "$RUNNER_TEMP/new.pge"
+          cmp "$RUNNER_TEMP/new.spb" "$RUNNER_TEMP/old.spb"
+          cmp "$RUNNER_TEMP/new.pge" "$RUNNER_TEMP/old.pge"
+          echo ORDINARY_PLAIN_BOW_PREVIOUS_READER_OK five_refusals=5 row_only=1 legacy_exact=1 SPB1_byte_exact=1 PGE1_byte_exact=1

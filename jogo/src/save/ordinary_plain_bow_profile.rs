@@ -99,8 +99,15 @@ pub(super) fn wrap(mut base:Vec<u8>,w:&World,e:&SaveExtras<'_>)->Vec<u8>{
     base[4..8].copy_from_slice(&VERSION.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
     if open_scoped(&base).is_err(){return Vec::new()}base
 }
-// Future stage-two authenticated room caller must own the exact filesystem/root.
-// No production caller or generic dispatch in stage one.
+// Only the separate scoped entry may use this decoder; generic dispatch
+// remains refused even with the private room feature.
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+pub(crate) fn persist_scoped(path:&Path,bytes:&[u8])->Result<(),SaveError>{
+    if !crate::ordinary_plain_bow_scope::matches(path){return Err(err())}
+    let old=std::fs::read(path).map_err(SaveError::Io)?;
+    open_scoped(&old)?;open_scoped(bytes)?;
+    checked_save_write_in_scope(path,bytes,&[VERSION])
+}
 pub(crate) fn open_scoped(bytes:&[u8])->Result<SaveGame,SaveError>{
     if decoding_inner(){return Err(err())}
     let (inner,payload)=peel(bytes,VERSION,FOOT,MAX_PAYLOAD)?;
@@ -192,6 +199,12 @@ mod tests{
         for(at,value)in [(0,2),(1,0),(9,1),(10,3),(14,1),(18,payload[18]^1),(50,2),(start2,0)]{
             let mut bad=payload.to_vec();bad[at]=value;assert!(open_scoped(&seal(inner.clone(),&bad)).is_err(),"at {at}");}
         let mut reordered=payload[..14].to_vec();reordered.extend(&payload[start2..]);reordered.extend(&payload[14..start2]);assert!(open_scoped(&seal(inner.clone(),&reordered)).is_err());
+        // Independently exercise the old row-bit rejection, not just the owner
+        // header: CRC-correct inner with ONLY the owner count bit removed.
+        let mut row_only=inner.clone();let re=row_only.len()-4;let rf=re-12;let rs=rf-u32::from_le_bytes(row_only[rf..rf+4].try_into().unwrap())as usize;
+        assert_eq!(row_only[rs+4],0x81);row_only[rs+4]=1;
+        let sum=crc32(&row_only[..re]).to_le_bytes();row_only[re..].copy_from_slice(&sum);
+        assert!(game_from_bytes(&row_only).is_err());assert!(open_scoped(&row_only).is_err());
         let mut forged=inner.clone();let end=forged.len()-4;let f=end-12;let start=f-u32::from_le_bytes(forged[f..f+4].try_into().unwrap())as usize;
         forged[start+11]&=0x7f;let crc=crc32(&forged[..end]).to_le_bytes();forged[end..].copy_from_slice(&crc);assert!(open_scoped(&seal(forged,payload)).is_err());
         let mut badzero=zp.to_vec();badzero[10]=1;assert!(open_scoped(&seal(zero_inner.clone(),&badzero)).is_err());
@@ -214,7 +227,7 @@ mod tests{
         }
         if let Some(dir)=std::env::var_os("TECHCRAFT_OBP_WITNESS"){
             let dir=std::path::Path::new(&dir);std::fs::create_dir_all(dir).unwrap();
-            for(name,bytes)in [("zero.obp",&zero),("zero.inner",&zero_inner),("marked.obp",&marked),("marked.inner",&inner),("legacy.dvxl",&legacy_bytes)]{std::fs::write(dir.join(name),bytes).unwrap();}
+            for(name,bytes)in [("zero.obp",&zero),("zero.inner",&zero_inner),("marked.obp",&marked),("marked.inner",&inner),("marked.rowonly",&row_only),("legacy.dvxl",&legacy_bytes)]{std::fs::write(dir.join(name),bytes).unwrap();}
         }
         println!("ORDINARY_PLAIN_BOW_CODEC_OK zero_anchor=1 flight=1 embedded=1 legacy=1 native_fields_separate=1 raw_marked_sha256=2 exact_cold=2 unscoped_refused=4 malformed=11 foreign=2 mixed=1");
     }
