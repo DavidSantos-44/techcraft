@@ -384,3 +384,6 @@ mod tests{
 
 #[cfg(feature="qa-normal-egg-detached-candidate")]
 #[path="normal_egg_detached_candidate.rs"] mod normal_egg_detached_candidate;
+
+#[cfg(test)]
+#[path="normal_egg_owner_lifecycle.rs"] mod normal_egg_owner_lifecycle;

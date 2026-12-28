@@ -1,0 +1,56 @@
+name: Normal egg owner actual checkpoint lifecycle and exact prior reader
+on:
+  push:
+    branches: [dot/qa-normal-egg-owner-lifecycle]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-egg-detached-candidate'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual save, cold, dimension swap, resident removal and ECO transition
+        run: |
+          set -o pipefail
+          export TC_OWNER_LIFECYCLE_EXPORT="$RUNNER_TEMP/normal-owner-lifecycle"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_lifecycle_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/lifecycle.log"
+          grep -q NORMAL_EGG_LIFECYCLE_OWNER_OK "$RUNNER_TEMP/lifecycle.log"
+          grep -q NORMAL_EGG_LIFECYCLE_ECO_OK "$RUNNER_TEMP/lifecycle.log"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_detached_ -- --nocapture --test-threads=1
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior
+          persist-credentials: false
+      - name: Exact prior package reader accepts ordinary checkpoint without new schema
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_lifecycle_prior_reader.rs ../prior/jogo/tests/qa_normal_egg_lifecycle_prior_reader.rs
+          export TC_OWNER_LIFECYCLE_EXPORT="$RUNNER_TEMP/normal-owner-lifecycle"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-egg-detached-candidate}" --test qa_normal_egg_lifecycle_prior_reader -- --nocapture | tee "$RUNNER_TEMP/prior-lifecycle.log"
+          grep -q NORMAL_EGG_LIFECYCLE_PRIOR_READER_OK "$RUNNER_TEMP/prior-lifecycle.log"
