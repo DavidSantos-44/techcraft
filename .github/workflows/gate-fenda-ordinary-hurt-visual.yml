@@ -69,7 +69,7 @@ jobs:
       - name: Existing authenticated signed G39 native process
         run: |
           set -o pipefail
-          features="$(sed -n 's/^  FEATURES: //p' ../.github/workflows/previa-geral39.yml),qa-bat-native,qa-endermite-native,qa-fenda-ordinary-hurt-visual"
+          features="$(sed -n 's/^  FEATURES: //p' ../.github/workflows/previa-geral39.yml),qa-bat-native,qa-endermite-native,qa-end-normal-world,qa-fenda-ordinary-hurt-visual"
           cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_endermite_native_stage --example qa_bat_native_stage --example astra_camaras --example astra_cidade --example dot_qa_native_end_procedural
           exe=target/debug/jogo-voxel-david; if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
           python ../qa-trabalho/integracao/fenda_signed_hurt_process.py --exe "$exe" --examples target/debug/examples --source "$GITHUB_SHA" | tee "$RUNNER_TEMP/fenda-signed.log"
