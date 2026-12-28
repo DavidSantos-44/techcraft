@@ -18,34 +18,85 @@ def stop(p):
         except subprocess.TimeoutExpired:p.kill();p.wait()
 TITLE="TechCraft MGC QA - craft"
 class OSInput:
-    def __init__(self):
+    def __init__(self,pid):
         if os.name=="nt":
             from ctypes import wintypes as W
-            self.u=C.windll.user32;self.u.SetProcessDPIAware()
-            self.u.FindWindowW.restype=W.HWND;self.u.FindWindowW.argtypes=[W.LPCWSTR,W.LPCWSTR]
-            self.h=self.u.FindWindowW(None,TITLE);assert self.h
-            self.u.SetForegroundWindow(self.h)
+            self.W=W;self.u=C.windll.user32;self.u.SetProcessDPIAware()
+            u=self.u
+            u.FindWindowW.restype=W.HWND;u.FindWindowW.argtypes=[W.LPCWSTR,W.LPCWSTR]
+            u.GetForegroundWindow.restype=W.HWND
+            u.SetForegroundWindow.argtypes=[W.HWND]
+            u.GetWindowThreadProcessId.argtypes=[W.HWND,C.POINTER(W.DWORD)]
+            u.GetClientRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
+            u.ClientToScreen.argtypes=[W.HWND,C.POINTER(W.POINT)]
+            u.GetCursorPos.argtypes=[C.POINTER(W.POINT)]
+            u.WindowFromPoint.argtypes=[W.POINT];u.WindowFromPoint.restype=W.HWND
+            u.GetAncestor.argtypes=[W.HWND,W.UINT];u.GetAncestor.restype=W.HWND
+            u.GetAsyncKeyState.argtypes=[C.c_int];u.GetAsyncKeyState.restype=C.c_short
+            u.PostMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM]
+            self.h=u.FindWindowW(None,TITLE);assert self.h
+            owner=W.DWORD();assert u.GetWindowThreadProcessId(self.h,C.byref(owner)) and owner.value==pid,(owner.value,pid)
+            # The harness uses actual OS mouse/key input; verifies the
+            # foreground window, physical client target and insertion.
+            # No App-event injection and no retry of any ownership click.
+            ULONG_PTR=C.c_size_t
+            class MI(C.Structure):_fields_=[("dx",W.LONG),("dy",W.LONG),("data",W.DWORD),("flags",W.DWORD),("time",W.DWORD),("extra",ULONG_PTR)]
+            class KI(C.Structure):_fields_=[("vk",W.WORD),("scan",W.WORD),("flags",W.DWORD),("time",W.DWORD),("extra",ULONG_PTR)]
+            class HI(C.Structure):_fields_=[("message",W.DWORD),("low",W.WORD),("high",W.WORD)]
+            class U(C.Union):_fields_=[("mi",MI),("ki",KI),("hi",HI)]
+            class I(C.Structure):_fields_=[("kind",W.DWORD),("data",U)]
+            self.MI=MI;self.KI=KI;self.U=U;self.I=I
+            u.SendInput.argtypes=[W.UINT,C.POINTER(I),C.c_int];u.SendInput.restype=W.UINT
+            self.focus()
         else:
             self.h=subprocess.check_output(["xdotool","search","--name","^"+TITLE+"$"],text=True).splitlines()[-1]
             self.x("windowfocus","--sync",self.h)
     def x(self,*args):subprocess.run(["xdotool",*map(str,args)],check=True,timeout=20)
+    def focus(self):
+        if self.u.GetForegroundWindow()!=self.h:self.u.SetForegroundWindow(self.h)
+        until=time.monotonic()+3
+        while self.u.GetForegroundWindow()!=self.h and time.monotonic()<until:time.sleep(.05)
+        assert self.u.GetForegroundWindow()==self.h,"MGC window is not the actual foreground"
+    def send_mouse(self,flag):
+        v=self.I();v.kind=0;v.data.mi=self.MI(0,0,0,flag,0,0)
+        assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1,"OS mouse event not queued"
+    def send_key(self,key):
+        self.focus();assert not self.u.GetAsyncKeyState(key)&0x8000
+        ext=1 if key==0x27 else 0
+        v=self.I();v.kind=1;v.data.ki=self.KI(key,0,ext,0,0)
+        assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
+        time.sleep(.20)
+        try:assert self.u.GetAsyncKeyState(key)&0x8000,"OS key down absent"
+        finally:
+            v.data.ki.flags=ext|2;assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
+        time.sleep(.45);assert not self.u.GetAsyncKeyState(key)&0x8000
+        print(f'MGC_OS_KEY_OK vk={key} foreground=1 queued_down_up=2',flush=True)
     def click(self,x,y,right=False):
         if os.name=="nt":
-            from ctypes import wintypes as W
-            p=W.POINT(int(x),int(y));assert self.u.ClientToScreen(self.h,C.byref(p))
-            assert self.u.SetCursorPos(p.x,p.y);time.sleep(.15)
-            down,up=(8,16) if right else (2,4)
-            self.u.mouse_event(down,0,0,0,0);time.sleep(.12);self.u.mouse_event(up,0,0,0,0)
+            self.focus();W=self.W;u=self.u
+            rect=W.RECT();assert u.GetClientRect(self.h,C.byref(rect))
+            assert rect.left<=int(x)<rect.right and rect.top<=int(y)<rect.bottom,(x,y,rect.right,rect.bottom)
+            p=W.POINT(int(x),int(y));assert u.ClientToScreen(self.h,C.byref(p))
+            assert u.SetCursorPos(p.x,p.y);time.sleep(.35)
+            actual=W.POINT();assert u.GetCursorPos(C.byref(actual)) and (actual.x,actual.y)==(p.x,p.y)
+            target=u.WindowFromPoint(actual);assert target and u.GetAncestor(target,2)==self.h,"OS cursor target not MGC window"
+            self.focus();down,up,vk=(8,16,2) if right else (2,4,1)
+            assert not u.GetAsyncKeyState(vk)&0x8000
+            self.send_mouse(down);time.sleep(.20)
+            try:assert u.GetAsyncKeyState(vk)&0x8000,"OS mouse down absent"
+            finally:self.send_mouse(up)
+            time.sleep(.45);assert not u.GetAsyncKeyState(vk)&0x8000
+            print(f'MGC_OS_MOUSE_OK client={int(x)},{int(y)} screen={p.x},{p.y} right={int(right)} foreground=1 target=1 queued_down_up=2',flush=True)
         else:self.x("mousemove","--window",self.h,x,y,"sleep",".15","click",3 if right else 1)
         time.sleep(.25)
     def esc(self):
-        if os.name=="nt":self.u.keybd_event(0x1b,0,0,0);time.sleep(.12);self.u.keybd_event(0x1b,0,2,0)
+        if os.name=="nt":self.send_key(0x1b)
         else:self.x("key","Escape")
     def right_arrow(self):
-        if os.name=="nt":self.u.keybd_event(0x27,0,0,0);time.sleep(.12);self.u.keybd_event(0x27,0,2,0)
+        if os.name=="nt":self.send_key(0x27)
         else:self.x("key","Right")
     def close(self):
-        if os.name=="nt":assert self.u.PostMessageW(self.h,0x10,0,0)
+        if os.name=="nt":self.focus();assert self.u.PostMessageW(self.h,0x10,0,0)
         else:
             # Actual WM_DELETE_WINDOW client message (Xvfb has no window manager).
             lib=C.CDLL("libX11.so.6");lib.XOpenDisplay.restype=C.c_void_p
@@ -125,7 +176,7 @@ def run():
                         print(lines[-1],flush=True);return kv
                     return wait(proc,pred)
                 try:
-                    first=frame();ui=OSInput();fn(proc,ui,frame,logs,first)
+                    first=frame();ui=OSInput(proc.pid);fn(proc,ui,frame,logs,first)
                 except Exception:
                     print(out.read_text(errors="replace")[-30000:],flush=True);raise
                 finally:stop(proc)
