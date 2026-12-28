@@ -1444,6 +1444,7 @@ pub fn endermite_local_parts(age:f32)->Vec<MobPart>{
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
     match kind {
+        #[cfg(feature="visual-papagaio-astra")] Arara=>Vec::new(), // Instanced in render::irisara
         #[cfg(feature="qa-bat-native")] Bat=>Vec::new(), // local verified model exclusively via QA renderer
         #[cfg(feature="qa-endermite-native")] Endermite=>Vec::new(), // local verified model exclusively via QA renderer
         Allay=>{

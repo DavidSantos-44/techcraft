@@ -149,6 +149,7 @@ pub enum MobKind {
     /// investida com empurrão forte e pisoteio de plantação
     /// (cerco.rs, porte PR #156).
     Ravager,
+        #[cfg(feature="visual-papagaio-astra")] Arara,
     #[cfg(feature="qa-bat-native")] Bat,
     #[cfg(feature="qa-endermite-native")] Endermite,
 }
@@ -256,6 +257,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             half_width:0.3,height:1.95,hostile:true,neutral:false,home:Dimension::Overworld,
             damage:0.,attack_range:20.,attack_cooldown_secs:2.5,aggro_range:32.,
             burns_in_day:false,xp:(5,5),drop:(crate::item::ITEM_ARROW,0,2),extra_drop:None},
+        #[cfg(feature="visual-papagaio-astra")] MobKind::Arara=>MobDef{kind,name:"papagaio",max_health:6.,speed:1.6,half_width:0.28,height:1.88,hostile:false,neutral:false,home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,xp:(0,0),drop:(ITEM_FEATHER,0,0),extra_drop:None},
         #[cfg(feature="qa-bat-native")]
         MobKind::Bat=>MobDef{kind,name:"morcego",max_health:6.,speed:1.7,half_width:0.25,height:0.9,hostile:false,neutral:false,home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,xp:(0,0),drop:(crate::item::ITEM_STRING,0,0),extra_drop:None},
         #[cfg(feature="qa-endermite-native")]
@@ -854,6 +856,7 @@ pub struct Mob {
     /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
     pub id: u64,
     pub kind: MobKind,
+        #[cfg(feature="visual-papagaio-astra")] pub(crate) ave:arara::Bird,
     #[cfg(feature="qa-bat-native")] pub(crate) bat_roosting:bool,
     #[cfg(feature="qa-endermite-native")] pub(crate) endermite_lifetime:crate::endermite_native::Life,
     /// Posição dos pés (centro da base), igual ao jogador.
@@ -1028,6 +1031,7 @@ impl Mob {
             golem_live_origin:None,
             id: (seed & !(1 << 63)) | 1,
             kind,
+        #[cfg(feature="visual-papagaio-astra")] ave:Default::default(),
             #[cfg(feature="qa-bat-native")] bat_roosting:false,
             #[cfg(feature="qa-endermite-native")] endermite_lifetime:Default::default(),
             pos,
@@ -4927,6 +4931,7 @@ fn update_mobs_full_impl(
             return false;
         }
 
+        #[cfg(feature="visual-papagaio-astra")] if mob.kind==MobKind::Arara{return (mob.pos-player_pos).length()<96.;}
         #[cfg(feature="qa-bat-native")]
         if mob.kind==MobKind::Bat{
             crate::bat_native::step(mob,world,player_pos,player_targetable,dt);
@@ -6207,6 +6212,7 @@ pub struct Spawner {
     bear_timer: f32,
     /// Adulto/filhotes de urso já sorteados, um por chamada.
     bear_queue: Vec<Mob>,
+    #[cfg(feature="visual-papagaio-astra")] arara: arara::Flock,
     panda_timer: f32,
     /// Grupo de pandas já sorteado, entregue um por chamada.
     panda_queue: Vec<Mob>,
@@ -6223,6 +6229,7 @@ impl Spawner {
             axolotl_timer: 3.0, turtle_timer: 3.0, dolphin_timer: 3.0,
             fox_timer: 3.0, fox_queue: Vec::new(),
             bear_timer: 3.0, bear_queue: Vec::new(),
+            #[cfg(feature="visual-papagaio-astra")] arara: arara::Flock::new(seed),
             panda_timer: 3.0, panda_queue: Vec::new(),
             dolphin_queue: Vec::new(), rng: seed ^ 0x5EED_5EED | 1 }
     }
@@ -7143,6 +7150,10 @@ impl Spawner {
                 }
             }
         }
+        #[cfg(feature="visual-papagaio-astra")]
+        if world.dimension==Dimension::Overworld && passivos && sun_elevation > -0.1 {
+            if let Some(bird)=self.arara.spawn(dt,world,mobs,player_pos){return Some(bird);}
+        }
         // Panda da selva: grupo de 1–2, fila um por chamada.
         if world.dimension == Dimension::Overworld && passivos && sun_elevation > -0.1 {
             if let Some(mob) = self.panda_queue.pop() {
@@ -7246,6 +7257,7 @@ impl Spawner {
                 continue;
             }
             match kind {
+                #[cfg(feature="visual-papagaio-astra")] MobKind::Arara=>continue,
                 #[cfg(feature="qa-bat-native")] MobKind::Bat=>continue,
                 #[cfg(feature="qa-endermite-native")] MobKind::Endermite=>continue,
                 MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
@@ -7333,3 +7345,6 @@ pub fn nearest_mob_hit(
     }
     best
 }
+
+#[cfg(feature="visual-papagaio-astra")]
+pub(crate) mod arara;
