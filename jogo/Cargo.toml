@@ -358,6 +358,8 @@ qa-horse-ordinary-saddle-atomic = ["qa-horse-ordinary-shift-atomic"]
 qa-horse-ordinary-saddle-proof = ["qa-horse-ordinary-saddle-atomic","qa-horse-spawn-native","qa-hay-native","qa-slime-scheduler-native"]
 qa-general81-ordinary-composite = ["qa-general81-common-egg-feed","qa-armadillo-ordinary-undead","qa-armadillo-ordinary-shell-melee","qa-goat-ordinary-horn","qa-horse-ordinary-saddle-atomic"]
 qa-general81-package-fixture = ["qa-general81-ordinary-composite"]
+qa-dense-draw-profile = ["render","qa-native-clock-new-world"]
+qa-dense-draw-author = ["qa-native-clock-new-world"]
 qa-goat-ram-timing = ["qa-goat-source-horn"]
 qa-goat-cooldown-archive = ["qa-goat-ram-timing"]
 qa-goat-cooldown-profile = ["qa-goat-cooldown-archive","qa-native-world-clock"]
@@ -870,3 +872,7 @@ required-features = ["qa-general81-package-fixture"]
 [[example]]
 name = "qa_general80_livestock_stage"
 required-features = ["qa-general80-equine-combined","qa-common-juvenile-feed","qa-mooshroom-egg-stew"]
+
+[[example]]
+name = "qa_dense_draw_author"
+required-features = ["qa-dense-draw-author"]

@@ -221,6 +221,8 @@ pub mod render;
 
 #[cfg(all(feature="qa-general81-package-fixture",debug_assertions))]
 pub mod qa_general81_horse_stage;
+#[cfg(any(feature="qa-dense-draw-profile",feature="qa-dense-draw-author"))]
+pub mod dense_draw_scope;
 
 pub mod milk;
 pub mod mooshroom;
