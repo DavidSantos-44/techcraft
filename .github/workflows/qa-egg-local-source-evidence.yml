@@ -1,4 +1,4 @@
-name: Local egg evidence collector namespace scan
+name: Local egg evidence collector offline original synthetic validation
 on:
   push:
     branches: [dot/qa-egg-local-source-evidence]
@@ -70,3 +70,89 @@ jobs:
           test ! -e qa-trabalho/integracao/egg_source_local
           test ! -e docs/QA-OVOS-EVIDENCIA-LOCAL.md
           echo "LOCAL_EGG_EVIDENCE_NAMESPACE_OK ref=${{ matrix.ref }} no_runtime_or_persistent_ids=1"
+
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+      DOTNET_NOLOGO: '1'
+      NUGET_XMLDOC_MODE: skip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline source and launcher allowlist
+        shell: bash
+        working-directory: qa-trabalho/integracao/egg_source_local
+        run: |
+          set -euo pipefail
+          if grep -En 'System\.Net|HttpClient|WebClient|Process\.Start|Download(File|String)|https?://|ExecutionPolicy|Invoke-WebRequest|curl ' LocalEggEvidence.cs Coletar-Evidencias-Java.cmd; then exit 1; fi
+          test "$(grep -c '<clear' NuGet.Config)" = 1
+          command -v javac
+          command -v jar
+          grep -q 'tc-egg-local-evidence-v1' LocalEggEvidence.cs
+      - name: Original synthetic JVM specimens and same offline collector parser (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: qa-trabalho/integracao/egg_source_local
+        run: |
+          set -euo pipefail
+          command -v dotnet
+          dotnet --list-sdks | grep -q '^8\.'
+          scratch="$(mktemp -d "$RUNNER_TEMP/egg-local.XXXXXX")"
+          mkdir "$scratch/classes" "$scratch/root"
+          javac --release 17 -d "$scratch/classes" SyntheticEvidence.java
+          printf '%s\n' '{"id":"1.21.1"}' >"$scratch/classes/version.json"
+          jar --create --file "$scratch/original-synthetic.jar" -C "$scratch/classes" .
+          ln -s "$scratch/root" "$scratch/link"
+          dotnet restore LocalEggEvidence.csproj --configfile NuGet.Config -p:NuGetAudit=false -p:RestoreSources= -p:BaseIntermediateOutputPath="$scratch/obj/"
+          dotnet build LocalEggEvidence.csproj --no-restore --configuration Release -p:StartupObject=SyntheticEvidenceTests -p:BaseIntermediateOutputPath="$scratch/obj/" -o "$scratch/bin"
+          dotnet "$scratch/bin/LocalEggEvidence.dll" "$scratch/original-synthetic.jar" "$scratch/root" "$scratch/link" | tee "$scratch/result.log"
+          grep -q '^LOCAL_EGG_EVIDENCE_SYNTHETIC_OK ' "$scratch/result.log"
+          grep -q '^LOCAL_EGG_EVIDENCE_REFUSALS_OK ' "$scratch/result.log"
+      - name: Original synthetic JVM specimens and real stock Windows small framework collector process
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: qa-trabalho/integracao/egg_source_local
+        run: |
+          $ErrorActionPreference='Stop'
+          $scratch=Join-Path $env:RUNNER_TEMP ("egg-local-"+[Guid]::NewGuid().ToString("N"))
+          $classes=Join-Path $scratch 'classes'; $root=Join-Path $scratch 'root'; $link=Join-Path $scratch 'link'
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          New-Item -ItemType Directory -Path $classes,$root | Out-Null
+          & javac --release 17 -d $classes SyntheticEvidence.java
+          if($LASTEXITCODE -ne 0){throw 'Installed javac failed'}
+          [IO.File]::WriteAllText((Join-Path $classes 'version.json'),'{"id":"1.21.1"}',[Text.UTF8Encoding]::new($false))
+          $jar=Join-Path $scratch 'original-synthetic.jar'
+          & jar --create --file $jar -C $classes .
+          if($LASTEXITCODE -ne 0){throw 'Installed jar failed'}
+          New-Item -ItemType Junction -Path $link -Target $root | Out-Null
+          $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+          $csc=Join-Path $framework 'csc.exe'
+          $compression=Join-Path $framework 'System.IO.Compression.dll'
+          $fs=Join-Path $framework 'System.IO.Compression.FileSystem.dll'
+          if(!(Test-Path $csc) -or !(Test-Path $compression) -or !(Test-Path $fs)){throw 'Installed framework compiler/references unavailable'}
+          $test=Join-Path $scratch 'SyntheticEvidenceTests.exe'
+          & $csc /nologo /langversion:5 /target:exe "/out:$test" /main:SyntheticEvidenceTests "/r:$compression" "/r:$fs" LocalEggEvidence.cs SyntheticEvidenceTests.cs
+          if($LASTEXITCODE -ne 0){throw 'Original synthetic compile failed'}
+          $out=& $test $jar $root $link
+          $out
+          if($LASTEXITCODE -ne 0 -or !($out -match '^LOCAL_EGG_EVIDENCE_SYNTHETIC_OK ') -or !($out -match '^LOCAL_EGG_EVIDENCE_REFUSALS_OK ')){throw 'Synthetic proof failed'}
+          $exe=Join-Path $scratch 'LocalEggEvidence.exe'
+          & $csc /nologo /langversion:5 /target:exe "/out:$exe" /main:TechCraft.LocalEggEvidence.LocalEggEvidence "/r:$compression" "/r:$fs" LocalEggEvidence.cs
+          if($LASTEXITCODE -ne 0){throw 'Original Windows collector compile failed'}
+          Copy-Item Coletar-Evidencias-Java.cmd $scratch
+          $out=& (Join-Path $scratch 'Coletar-Evidencias-Java.cmd') --invalid-test-argument
+          if($LASTEXITCODE -ne 2 -or $out -ne 'INSUFFICIENT'){throw 'Expected safe real collector refusal without install read'}
+          $reports=@(Get-ChildItem $scratch -Filter 'Evidencia-Ovos-Java-*.json' -File)
+          if($reports.Count -ne 1 -or $reports[0].Length -gt 16384){throw 'Bounded local report missing'}
+          $r=Get-Content -Raw $reports[0].FullName | ConvertFrom-Json
+          if($r.status -ne 'INSUFFICIENT' -or $r.reasons.Count -ne 1 -or $r.reasons[0] -ne 'arguments' -or $r.source.side -ne 'none'){throw 'Unexpected production refusal report'}
+          if((Get-Content -Raw $reports[0].FullName).Contains($scratch)){throw 'Local path leaked'}
+          Write-Output 'LOCAL_EGG_EVIDENCE_WINDOWS_PROCESS_OK explicit_invalid_refuses_before_read=1 local_CreateNew_report=1 no_network_or_game=1'
