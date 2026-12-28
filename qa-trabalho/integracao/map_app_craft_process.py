@@ -265,17 +265,36 @@ def run():
                 exact(stagebytes)
                 if kind=="temp":temp.write_bytes(b"foreign temp")
                 else:save.write_bytes(old_outer)
-                try:
-                    if stage==0:hit(ui,k,0)
-                    else:center(ui,k)
-                except Exception:
-                    if proc.poll() is None:raise
-                assert proc.wait(30)!=0 and not any("MGC_CRAFT_COMMIT_OK" in x or "MGC_ACTIVATE_COMMIT_OK" in x for x in logs())
-                if kind=="temp":
-                    assert save.read_bytes()==stagebytes and temp.read_bytes()==b"foreign temp";temp.unlink()
+                if os.name=="nt":
+                    # Deliberate foreign file invalidates the lease before the
+                    # next actual draw. Do not click a window that correctly
+                    # exits asynchronously; require exact native refusal and
+                    # unchanged physical bytes, not a transport error.
+                    assert proc.wait(30)!=0
+                    reason="Tree" if kind=="temp" else "Marker"
+                    assert any("MGC_REFUSED MGC_STALE_OR_NATIVE_STATE "+reason in x for x in logs()),logs()[-12:]
+                    assert not any("MGC_CRAFT_COMMIT_OK" in x or "MGC_ACTIVATE_COMMIT_OK" in x for x in logs())
+                    if kind=="temp":
+                        assert save.read_bytes()==stagebytes and temp.read_bytes()==b"foreign temp"
+                        assert files(p)==dict(expected(stagebytes),**{str(temp.relative_to(p)):sha(b"foreign temp")})
+                        temp.unlink()
+                    else:
+                        assert save.read_bytes()==old_outer and not temp.exists() and files(p)==expected(old_outer)
+                        save.write_bytes(stagebytes)
+                    exact(stagebytes)
+                    print(f"MGC_NEGATIVE_PROCESS_OK stage={stage} reason={reason} expected_exit=1 no_input_retry=1 bytes_exact=1",flush=True)
                 else:
-                    assert save.read_bytes()==old_outer and not temp.exists();save.write_bytes(stagebytes)
-                exact(stagebytes)
+                    try:
+                        if stage==0:hit(ui,k,0)
+                        else:center(ui,k)
+                    except Exception:
+                        if proc.poll() is None:raise
+                    assert proc.wait(30)!=0 and not any("MGC_CRAFT_COMMIT_OK" in x or "MGC_ACTIVATE_COMMIT_OK" in x for x in logs())
+                    if kind=="temp":
+                        assert save.read_bytes()==stagebytes and temp.read_bytes()==b"foreign temp";temp.unlink()
+                    else:
+                        assert save.read_bytes()==old_outer and not temp.exists();save.write_bytes(stagebytes)
+                    exact(stagebytes)
             return f
         session(corrupt_test(initial,0,"temp"));session(corrupt_test(initial,0,"stale"))
         crafted=None
