@@ -102,7 +102,7 @@ pub(in crate::render::spawn_egg_app) fn observe_click(a:&App)->bool{
 fn log()->RayLog{AUTH.with(|v|v.borrow().as_ref().unwrap().ray)}
 fn ui(a:&mut App,r:crate::hud::Rect,right:bool){a.mouse_ndc=mid(r);a.ui_click(right);}
 fn menu(a:&mut App,buttons:Vec<shell::MenuButton>,id:ButtonId){
-    let b=buttons.into_iter().find(|b|b.id==id&&b.enabled).unwrap();a.mouse_ndc=b.rect.center();assert!(!a.shell_click());
+    let b=buttons.iter().find(|b|b.id==id&&b.enabled).unwrap_or_else(||panic!("missing enabled {id:?} on {:?}: {:?}",a.screen,buttons.iter().map(|b|(b.id,b.enabled)).collect::<Vec<_>>()));a.mouse_ndc=b.rect.center();assert!(!a.shell_click());
 }
 fn frames(a:&mut App){
     for _ in 0..200{if a.screen!=ShellScreen::Loading{break}a.shell_after_draw();std::thread::yield_now();}
@@ -111,9 +111,10 @@ fn frames(a:&mut App){
 fn create()->Box<App>{
     let mut a=Box::new(App::build(AudioEngine::silent_for_test));
     assert_eq!(a.screen,ShellScreen::Title);
-    menu(&mut a,shell::title_buttons(16./9.,false),ButtonId::Play);
-    assert_eq!(a.screen,ShellScreen::Worlds);assert!(a.worlds.is_empty());
-    menu(&mut a,shell::worlds_buttons(16./9.,false),ButtonId::NewWorld);
+    assert!(a.worlds.is_empty());
+    // Pristine title intentionally disables Play: the actual first-world
+    // entry is its enabled New World button, not the old world picker.
+    menu(&mut a,shell::title_buttons(16./9.,false),ButtonId::NewWorld);
     assert_eq!(a.screen,ShellScreen::Create);
     for key in [KeyCode::KeyB,KeyCode::Digit3,KeyCode::Space,KeyCode::KeyC,KeyCode::KeyO,KeyCode::KeyW,KeyCode::Enter,
         KeyCode::Digit1,KeyCode::Digit9,KeyCode::Digit7,KeyCode::Enter,KeyCode::Enter,KeyCode::ArrowDown,KeyCode::Enter]{assert!(!a.shell_key(key));}
