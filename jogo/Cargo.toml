@@ -100,6 +100,7 @@ path = "examples/qa_shelf_multi_app_stage.rs"
 required-features = ["qa-chiseled-bookshelf-multi-app"]
 
 [features]
+qa-cartography-graphics-capability = ["render"]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
 qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]
@@ -833,3 +834,8 @@ required-features = ["main-consolidada","qa-general77-stage"]
 [[example]]
 name = "qa_equine_egg_stage"
 required-features = ["qa-skeleton-egg-app"]
+
+[[example]]
+name = "qa_map_graphics_fixture"
+path = "examples/qa_map_graphics_fixture.rs"
+required-features = ["qa-cartography-graphics-capability"]

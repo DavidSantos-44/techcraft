@@ -2182,3 +2182,6 @@ fn g47_end_java_only_signed_focus_scope(){
     assert!(select(&exe,&package,&make()).is_err());
     println!("END_JAVA_FOCUSED_SCOPE_OK version={version} identities=1 rooms=1 fresh_or_signed_archive=1 approved_room_refused=1 legacy_save_refused=1 wrong_seed_refused=1 mixed_flags_refused=1 normal_off=1 invalid_manifests=5");
 }
+
+#[cfg(feature="qa-cartography-graphics-capability")]
+pub mod map_graphics;

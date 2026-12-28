@@ -32,6 +32,20 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-cartography-graphics-capability")]
+    {
+        // Capability companion never enters ordinary launch, log, settings,
+        // updater, or App; no command except explicit MG is accepted.
+        use jogo_voxel::launch_root::map_graphics as mg;
+        if args.len()!=1||args[0]!=mg::ARG {eprintln!("MAP_GRAPHICS_REFUSED explicit mode required");std::process::exit(1);}
+        let capability=match mg::validate_process(){Ok(v)=>v,Err(e)=>{eprintln!("MAP_GRAPHICS_REFUSED {e:?}");std::process::exit(1);}};
+        if let Err(e)=mg::run_window(capability){eprintln!("MAP_GRAPHICS_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-graphics-capability"))]
+    if args.iter().any(|a|a=="--techcraft-map-graphics")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MG"))||std::env::var_os("TECHCRAFT_QA_MAP_GRAPHICS").is_some(){
+        eprintln!("MAP_GRAPHICS_REFUSED feature unavailable");std::process::exit(1);
+    }
     if args.first().is_some_and(|a|a=="--techcraft-end-catalog-check") {
         if args.len()!=2 || !cfg!(feature="experimental-end-new-world") {
             eprintln!("END_LOCAL_CATALOG_REFUSED recurso/argumentos inválidos");std::process::exit(1);

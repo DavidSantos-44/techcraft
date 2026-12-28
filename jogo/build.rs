@@ -4,6 +4,12 @@
 // reservation, not an eager allocation, and applies only to the game bin and disposable QA examples.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Every other Cargo feature is excluded, including future QA flags.
+    // This companion is not linked into any ordinary or composite profile.
+    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_GRAPHICS_CAPABILITY").is_some(){
+        let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_GRAPHICS_CAPABILITY"|"CARGO_FEATURE_RENDER")).collect::<Vec<_>>();
+        extras.sort();assert!(extras.is_empty(),"Map graphics capability is an exclusive no-default profile; conflicting {:?}",extras);
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref()!=Ok("windows"){return;}
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref(){
         Ok("msvc")=>{
