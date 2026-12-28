@@ -101,7 +101,7 @@ fn exact_world(a:&World,b:&World,mesh:bool)->usize{
 fn direct_replay(scenes:&[DirectSnapshot]){
     assert_eq!(scenes.len(),4);
     let mut reader_checks=0usize;let mut mesh_sections=0usize;
-    for dim in [Dimension::Overworld,Dimension::Nether,Dimension::End]{
+    for dim in [Dimension::Overworld,Dimension::Infernal,Dimension::Final]{
         let center=crate::chunk::ChunkPos::new(-19,-11);
         let mut chunks=vec![crate::chunk::Chunk::new(center),crate::chunk::Chunk::new(center.offset(1,0)),crate::chunk::Chunk::new(center.offset(0,-1))];
         for (k,c) in chunks.iter_mut().enumerate(){
