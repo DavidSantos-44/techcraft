@@ -19,6 +19,33 @@ fn ticks(a:&App)->u64{a.native_clock.expect("native room clock").simulated_ticks
 fn tick(a:&mut App){
     let t=ticks(a);assert!(a.update_world_if_playing(0.05));assert_eq!(ticks(a),t+1,"actual completed world tick");
 }
+// Exact ordinary Redraw stream stage, after completed simulation. The
+// process proof has no Gfx surface; actual scheduler/worker operations
+// still run in their native order with the same bounded FrameBudget.
+fn cached_stream_frame(a:&mut App)->usize{
+    a.plan_streaming();
+    a.collect_mesh_results();
+    let eligible=[
+        a.generation.in_flight()>0,
+        !a.mesh_ready.is_empty(),
+        !a.mesh_queue.is_empty()&&a.meshing.in_flight()<a.config.settings().mesh_in_flight,
+    ];
+    let order=a.stream_scheduler.begin_frame(eligible);
+    let mut budget=FrameBudget::new(eligible,a.stream_scheduler.est_ms());
+    let mut served=[false;3];
+    for queue in order{
+        let done=match queue{
+            StreamQueue::Insert=>a.insert_ready(&mut budget),
+            StreamQueue::Upload=>a.upload_ready(&mut budget),
+            StreamQueue::Snapshot=>a.submit_snapshots(&mut budget),
+        };
+        served[queue as usize]=done>0;
+    }
+    a.stream_scheduler.end_frame(eligible,served,&budget);
+    let pending=a.generation.in_flight();
+    if pending>0{std::thread::sleep(std::time::Duration::from_millis(2));}
+    pending
+}
 fn pause(a:&mut App){
     // Exact native Escape action, followed by actual pause menu key handlers.
     a.set_grab(false);a.goto(ShellScreen::Paused);
@@ -173,18 +200,37 @@ pub fn ordinary_plain_bow_process_proof()->Result<(),String>{
     a.player.pos=Vec3::new(start_x as f32+0.5,231.,8.5);a.player.vel=Vec3::ZERO;
     a.player.yaw=std::f32::consts::FRAC_PI_2;a.player.pitch=0.;a.reset_streaming_around_player();
     assert!(a.world.is_resident(g.block)&&!a.streamer.is_active(cp)&&!a.streamer.is_loading(cp));
-    for _ in 0..6{tick(&mut a);assert_eq!(owned(&a),before);assert!(!a.streamer.is_loading(cp)&&!a.streamer.is_active(cp));}
+    let mut gen_peak=0;
+    for _ in 0..6{
+        tick(&mut a);assert_eq!(owned(&a),before);
+        gen_peak=gen_peak.max(cached_stream_frame(&mut a));
+        assert_eq!(owned(&a),before);assert!(a.world.is_resident(g.block));
+        assert!(!a.streamer.is_loading(cp)&&!a.streamer.is_active(cp));
+    }
     let start=a.player.pos.x;a.keys.insert(KeyCode::KeyW);
     let mut walked=0;
     for _ in 0..180{
-        tick(&mut a);walked+=1;assert!(!a.streamer.is_loading(cp));assert!(a.world.is_resident(g.block));
-        if a.streamer.is_active(cp){break}
+        assert!(!a.streamer.is_active(cp));
+        tick(&mut a);walked+=1;assert_eq!(owned(&a),before);
+        gen_peak=gen_peak.max(cached_stream_frame(&mut a));
+        assert!(!a.streamer.is_loading(cp));assert!(a.world.is_resident(g.block));
         assert_eq!(owned(&a),before);
+        if a.streamer.is_active(cp){break}
     }
     a.keys.remove(&KeyCode::KeyW);
-    assert!(a.player.pos.x<start-1.&&a.streamer.is_active(cp),"actual reactivation x={} radius={radius} walked={walked}",a.player.pos.x);
-    let life=ground(&a).life;assert!(life<=1);tick(&mut a);assert_eq!(ground(&a).life,life+1);drop(a);
-    println!("ORDINARY_PLAIN_BOW_CACHED_OK real_resident_inactive=1 no_target_load=1 frozen6=1 actual_walk_reactivated={walked} next_active_tick=1");
+    let mut waited=0;
+    // Preserve the actual platform: wait for the native pending queue
+    // after real walking, rather than extending the course/forcing active.
+    while !a.streamer.is_active(cp)&&waited<600{
+        tick(&mut a);waited+=1;assert_eq!(owned(&a),before);
+        gen_peak=gen_peak.max(cached_stream_frame(&mut a));
+        assert!(!a.streamer.is_loading(cp));assert!(a.world.is_resident(g.block));
+        assert_eq!(owned(&a),before);
+    }
+    assert!(a.player.pos.x<start-1.&&a.streamer.is_active(cp),"actual reactivation x={} radius={radius} walked={walked} waited={waited} gen_peak={gen_peak}",a.player.pos.x);
+    let life=ground(&a).life;assert_eq!(life,before.ordinary_plain_arrow.unwrap().ground.unwrap().life);
+    tick(&mut a);assert_eq!(ground(&a).life,life+1);drop(a);
+    println!("ORDINARY_PLAIN_BOW_CACHED_OK real_resident_inactive=1 no_target_load=1 frozen6=1 actual_walk_reactivated={walked} ordinary_wait_frames={waited} unrelated_generation_peak={gen_peak} next_active_tick=1");
 
     // Full lifespan from the actual life-zero cold body, no seeded timer.
     let mut a=reset(&path,&grounded_save);assert_eq!(ground(&a).life,0);let clock=ticks(&a);
