@@ -19,10 +19,10 @@ pub(crate) const APP_MARK:[(IVec3,crate::block::BlockId);3]=[
     (IVec3::new(2,149,1),crate::block::SAND),
     (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction}
+enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction,#[cfg(feature="qa-cartography-app-craft")] GraphicsCraft}
 impl Scope{
-    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED}}
-    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w)}}
+    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED,#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>MC_SEED}}
+    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w),#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>mc_world_scope(w)}}
 }
 pub(crate) fn app_world_scope(w:&World)->bool{
     w.seed==APP_SEED&&w.dimension==Dimension::Overworld&&APP_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
@@ -59,8 +59,14 @@ fn canonical_map(s:ItemStack,store:&MapStore,registry:&ItemRegistry,ids:MapItemI
 }
 // App-only, explicit blank claim. A blank never has a MapStore ID;
 // filled claims use the independently isolated test tag 6.
+fn blank_allowed(scope:Scope)->bool{
+    if scope==Scope::App{return true;}
+    #[cfg(feature="qa-cartography-app-craft")]
+    if scope==Scope::GraphicsCraft{return true;}
+    false
+}
 fn claim_payload(s:ItemStack,store:&MapStore,registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result<[u8;4],SaveError>{
-    if scope==Scope::App&&s.item==ids.empty{
+    if blank_allowed(scope)&&s.item==ids.empty{
         if !persistable_stack(s,registry)||s!=ItemStack::new(registry,ids.empty,s.count){return Err(invalid());}
         return Ok([0;4]);
     }
@@ -71,7 +77,7 @@ fn safe_ordinary(s:ItemStack,ordinary:&ItemRegistry)->bool{
 }
 fn extract_slot(slot:&mut Option<ItemStack>,key:Key,rows:&mut Rows,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds,ordinary:&ItemRegistry,scope:Scope)->Result<(),SaveError>{
     if let Some(s)=*slot{
-        if s.components.is_empty()&&!(scope==Scope::App&&s.item==ids.empty){
+        if s.components.is_empty()&&!(blank_allowed(scope)&&s.item==ids.empty){
             if !safe_ordinary(s,ordinary){return Err(invalid());}
         }else{
             claim_payload(s,maps,registry,ids,scope)?;
@@ -146,6 +152,8 @@ fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registr
     }
     #[cfg(feature="qa-cartography-app-transaction")]
     if expected==Scope::GraphicsTransaction{tx_validate(native,maps,rows,total_drops,registry,ids)?;}
+    #[cfg(feature="qa-cartography-app-craft")]
+    if expected==Scope::GraphicsCraft{mc_validate(native,maps,rows,total_drops,registry,ids)?;}
     if g.base_seed!=expected.seed()||!expected.world(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
     let mut private_drops=BTreeMap::new();
     for(&key,row) in rows{
@@ -230,7 +238,7 @@ fn decode_for(b:&[u8],registry:&ItemRegistry,ids:MapItemIds,scope:Scope)->Result
         if Key::read(&mut r)?!=key{return Err(invalid());}
         let payload:[u8;4]=r.take(4)?.try_into().map_err(|_|invalid())?;
         let count=NonZeroU8::new(r.u8()?).ok_or_else(invalid)?;
-        let stack=if payload==[0;4]&&scope==Scope::App{
+        let stack=if payload==[0;4]&&blank_allowed(scope){
             ItemStack::new(registry,ids.empty,count.get())
         }else{
             if payload[0]!=6{return Err(invalid());}
@@ -284,7 +292,7 @@ fn project_claims(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestSta
     let mut ordinary=Vec::new();
     for(i,d)in live.iter().copied().enumerate(){
         if !ground_state_valid(d.pos,d.vel,d.age,d.pickup_delay){return Err(invalid());}
-        if d.stack.components.is_empty()&&!(scope==Scope::App&&d.stack.item==ids.empty){if !safe_ordinary(d.stack,&normal){return Err(invalid());}ordinary.push(d);}
+        if d.stack.components.is_empty()&&!(blank_allowed(scope)&&d.stack.item==ids.empty){if !safe_ordinary(d.stack,&normal){return Err(invalid());}ordinary.push(d);}
         else{claim_payload(d.stack,maps,registry,ids,scope)?;rows.insert(Key::Drop{dim:world.dimension.id(),row:i as u16},Row{stack:d.stack,drop:Some(d)});}
     }
     if rows.len()>MAX_ROWS{return Err(invalid());}
@@ -310,7 +318,7 @@ pub(crate) fn app_room_path(root:&Path)->Option<PathBuf>{
 struct Session{root:PathBuf,path:PathBuf,old_hash:String,scope:Scope}
 impl Session{
     fn path(root:&Path,scope:Scope)->Option<PathBuf>{
-        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None}
+        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None,#[cfg(feature="qa-cartography-app-craft")]Scope::GraphicsCraft=>None}
     }
     fn read(path:&Path)->Result<Vec<u8>,SaveError>{
         if !real(path,false)||fs::metadata(path)?.len()>MAX_FILE as u64{return Err(invalid());}
@@ -496,5 +504,85 @@ pub(crate) fn tx_author_fixture(registry:&ItemRegistry,ids:MapItemIds,permit:&cr
     let outer=tx_snapshot(&g.world,player,&maps,registry,ids)?;
     let opened=tx_open(&outer,registry,ids,permit)?;
     if opened.game.player.as_ref()!=Some(&*player)||opened.maps!=maps||!opened.live_drops.is_empty(){return Err(invalid());}
+    let stripped=stripped_projection(&outer)?;Ok((native,outer,stripped))
+}
+
+// MGC: exact A (materials), B (native empty map), C (activated native map).
+// Same framing and existing blank claim representation as the headless App;
+// old scopes never admit these different seed/room/canonical bytes.
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) const MC_SEED:u64=815428;
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) const MC_TABLE:IVec3=IVec3::new(4,150,2);
+#[cfg(feature="qa-cartography-app-craft")]
+fn mc_world_scope(w:&World)->bool{
+    w.seed==MC_SEED&&w.dimension==Dimension::Overworld&&w.chunk_count()==1
+    &&w.is_resident(MC_TABLE)&&w.get_block(MC_TABLE)==crate::block::CRAFTING_TABLE
+    &&[(IVec3::new(1,149,1),crate::block::STONE),(IVec3::new(2,149,1),crate::block::SAND),(IVec3::new(3,149,1),crate::block::DEEPSLATE)].iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
+}
+#[cfg(feature="qa-cartography-app-craft")]
+fn mc_native_shell(stage:u8)->Vec<u8>{
+    let mut w=World::new(MC_SEED);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+    for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);}}
+    for (p,b) in [(IVec3::new(1,149,1),crate::block::STONE),(IVec3::new(2,149,1),crate::block::SAND),(IVec3::new(3,149,1),crate::block::DEEPSLATE),(MC_TABLE,crate::block::CRAFTING_TABLE)]{w.set_block_quiet(p,b);}
+    let normal=ItemRegistry::new();let mut state=crate::survival::SurvivalState::new();
+    if stage==0{
+        state.inventory.slots[0]=Some(ItemStack::new(&normal,crate::item::ITEM_PAPER,8));
+        state.inventory.slots[1]=Some(ItemStack::new(&normal,crate::item::ITEM_COMPASS,1));
+    }
+    state.inventory.slots[2]=Some(ItemStack::new(&normal,crate::item::ITEM_STONE,64));
+    let p=crate::math::Vec3::new(4.5,150.,4.5);
+    game_to_bytes(&w,Some(&PlayerSave::new(p,0.,-0.35,p,state)),&HashMap::new())
+}
+#[cfg(feature="qa-cartography-app-craft")]
+fn mc_validate(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds)->Result<(),SaveError>{
+    if total!=0{return Err(invalid());}
+    let stage=match(maps.len(),rows.len()){
+        (0,0)=>0,(0,1)=>1,(1,1)=>2,_=>return Err(invalid())
+    };
+    if native!=mc_native_shell(stage).as_slice(){return Err(invalid());}
+    if stage==0{return Ok(());}
+    let row=rows.get(&Key::Inventory(0)).ok_or_else(invalid)?;
+    if row.drop.is_some(){return Err(invalid());}
+    if stage==1{
+        if row.stack!=ItemStack::new(registry,ids.empty,1){return Err(invalid());}
+    }else{
+        let mut expected=MapStore::default();let id=expected.create_empty_map_at(4,4,Dimension::Overworld).map_err(|_|invalid())?;
+        if expected.encode()!=maps.encode()||row.stack!=ids.filled_stack(id,NonZeroU8::new(1).unwrap(),maps,registry).map_err(|_|invalid())?{return Err(invalid());}
+    }
+    Ok(())
+}
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) fn mc_stage(game:&SaveGame,maps:&MapStore,ids:MapItemIds)->Result<u8,SaveError>{
+    let player=game.player.as_ref().ok_or_else(invalid)?;
+    let s=player.survival.inventory.slots[0].ok_or_else(invalid)?;
+    match (maps.len(),s.item,s.count){
+        (0,crate::item::ITEM_PAPER,8)=>Ok(0),
+        (0,item,1)if item==ids.empty=>Ok(1),
+        (1,item,1)if item==ids.filled=>Ok(2),_=>Err(invalid())
+    }
+}
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) fn mc_open(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,_permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<AppLoaded,SaveError>{
+    if !bytes.starts_with(MAGIC)||decode_for(bytes,registry,ids,Scope::App).is_ok(){return Err(invalid());}
+    let loaded=decode_for(bytes,registry,ids,Scope::GraphicsCraft)?;
+    if game_from_bytes(bytes).is_ok()||game_from_bytes(&stripped_projection(bytes)?).is_ok(){return Err(invalid());}
+    mc_stage(&loaded.game,&loaded.maps,ids)?;
+    Ok(AppLoaded{game:loaded.game,maps:loaded.maps,live_drops:loaded.live_drops})
+}
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) fn mc_snapshot(world:&World,player:&PlayerSave,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+    if !mc_world_scope(world){return Err(invalid());}
+    let projection=project_claims(world,player,&HashMap::new(),&[],maps,registry,ids,Scope::GraphicsCraft)?;
+    let native=game_to_bytes(world,Some(&projection.player),&HashMap::new());
+    encode_for(&native,maps,&projection.rows,0,registry,ids,Scope::GraphicsCraft)
+}
+#[cfg(feature="qa-cartography-app-craft")]
+pub(crate) fn mc_author_fixture(registry:&ItemRegistry,ids:MapItemIds,permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<(Vec<u8>,Vec<u8>,Vec<u8>),SaveError>{
+    let native=mc_native_shell(0);let g=game_from_bytes(&native)?;let maps=MapStore::default();
+    let player=g.player.as_ref().ok_or_else(invalid)?;
+    let outer=mc_snapshot(&g.world,player,&maps,registry,ids)?;
+    let opened=mc_open(&outer,registry,ids,permit)?;
+    if opened.game.player.as_ref()!=Some(player)||opened.maps!=maps||!opened.live_drops.is_empty(){return Err(invalid());}
     let stripped=stripped_projection(&outer)?;Ok((native,outer,stripped))
 }

@@ -33,9 +33,9 @@ pub struct GenerationPool {
 }
 
 impl GenerationPool {
-    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
+    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft"))]
     pub(crate) fn dormant_map_readonly()->Self{let(tx,results)=channel();drop(tx);Self{requests:None,results,in_flight:0,workers:Vec::new()}}
-    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
+    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft"))]
     pub(crate) fn is_dormant_map_readonly(&self)->bool{self.requests.is_none()&&self.in_flight==0&&self.workers.is_empty()}
 
     /// Pool com `workers` threads (limitado a 1–8). Para o Ryzen 5 5600H
@@ -203,9 +203,9 @@ pub struct MeshPool {
 }
 
 impl MeshPool {
-    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
+    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft"))]
     pub(crate) fn dormant_map_readonly()->Self{let(tx,results)=channel();drop(tx);Self{requests:None,results,in_flight:0,workers:Vec::new()}}
-    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
+    #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft"))]
     pub(crate) fn is_dormant_map_readonly(&self)->bool{self.requests.is_none()&&self.in_flight==0&&self.workers.is_empty()}
 
     pub fn new(workers:usize)->Self{

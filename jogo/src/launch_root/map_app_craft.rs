@@ -1,0 +1,121 @@
+//! MGC exclusive ordered three-state craft/use ownership. No general App save authority.
+use super::super::*;
+use super::RegistryPermit;
+use crate::{cartography_core::MapStore,cartography_item_carrier::MapItemIds,item::ItemRegistry,
+    save::{self,cartography_native_qa as carrier}};
+pub const ARG:&str="--techcraft-map-app-craft";
+const MODE:&str="MGC";
+const LEAF:&str="qa-map-app-craft";
+const FLAG:&str="TECHCRAFT_QA_MAP_APP_CRAFT";
+const MANIFEST:&str="map-app-craft-manifest.txt";
+const ROOT_MARK:&str="qa-map-app-craft-root.txt";
+const ROOM_MARK:&str="qa-map-app-craft-room.txt";
+const ROOM_BYTES:&[u8]=b"TECHCRAFT MAP APP CRAFT ROOM 1\nseed=815428\nscoped craft and activate\n";
+const MAX_SAVE:u64=64*1024*1024;
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct Identity{exe:PathBuf,root:PathBuf,save:PathBuf,source:String,exe_sha:String,initial_sha:String}
+pub struct Capability{identity:Identity,observed_sha:String,stage:u8}
+pub(crate) struct NativeLoaded{pub(crate) game:save::SaveGame,pub(crate) maps:MapStore,pub(crate) registry:ItemRegistry,pub(crate) ids:MapItemIds}
+fn exact_children(path:&Path,names:&[&str])->Result<(),Error>{
+    let mut entries=fs::read_dir(path).map_err(|_|Error::Tree)?.map(|e|e.map(|v|v.file_name())).collect::<Result<Vec<_>,_>>().map_err(|_|Error::Tree)?;
+    entries.sort();let mut expected=names.iter().map(|n|OsString::from(*n)).collect::<Vec<_>>();expected.sort();
+    if entries!=expected{return Err(Error::Tree);}Ok(())
+}
+fn identity(exe:&Path,cwd:&Path,env:&Env,owned_temp:bool)->Result<Identity,Error>{
+    if !env.value(MODE_ENV,MODE)||!env.value(FLAG,"1")||!env.value("TECHCRAFT_UPDATE_URL","off")
+        ||!["TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT"].iter().all(|n|env.value(n,"off"))
+        ||env.qa_keys().any(|k|k!=FLAG)||PERF_FLAGS.iter().any(|f|env.present(f))
+        ||["TECHCRAFT_JAVA_REF","TECHCRAFT_NASCENTES_NOVO_MUNDO","TECHCRAFT_NASCENTES_RUNTIME_SESSION","TECHCRAFT_END_NAVIO_NOVOS_MUNDOS","TECHCRAFT_END_NAVIO_EXIGIR","TECHCRAFT_MEDIR_SNAPSHOT","TECHCRAFT_SNAPSHOT_ANTIGO","TECHCRAFT_MALHA_LUZ_ANTIGA"].iter().any(|n|env.present(n)){return Err(Error::Flags);}
+    let root=env.path(ROOT_ENV).filter(|p|p.is_absolute()).ok_or(Error::Root)?;
+    if root.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)){return Err(Error::Root);}
+    real(exe,false)?;real(cwd,true)?;real(&root,true)?;real(root.parent().ok_or(Error::Root)?,true)?;
+    let exe=canonical(exe)?;let root=canonical(&root)?;let package=exe.parent().ok_or(Error::Root)?;
+    if root!=package.join(LEAF)||canonical(cwd)?!=root{return Err(Error::Root);}
+    let worlds=root.join("mundos");let room=worlds.join(LEAF);let save=room.join("mundo.dvxl");
+    real(&worlds,true)?;real(&room,true)?;real(&save,false)?;
+    exact_children(&root,&[ROOT_MARK,"mundos"])?;exact_children(&worlds,&[LEAF])?;if owned_temp{exact_children(&room,&[ROOM_MARK,"mundo.dvxl","mundo.mgc-tmp"])?;real(&room.join("mundo.mgc-tmp"),false)?;}else{exact_children(&room,&[ROOM_MARK,"mundo.dvxl"])?;}
+    if canonical(&save)?!=save||read(&room.join(ROOM_MARK),256)?!=ROOM_BYTES{return Err(Error::Marker);}
+    let manifest=read(&package.join(MANIFEST),1024)?;let string=std::str::from_utf8(&manifest).map_err(|_|Error::Manifest)?;
+    let lines=string.split_terminator('\n').collect::<Vec<_>>();
+    if lines.len()!=6||lines[0]!="TECHCRAFT MAP APP CRAFT MANIFEST 1"||lines[4]!="seed=815428"||lines[5]!="updater=off"{return Err(Error::Manifest);}
+    let value=|i:usize,k:&str,n|lines[i].strip_prefix(k).filter(|v|hex(v,n)&&v.bytes().all(|b|!b.is_ascii_uppercase())).map(str::to_owned).ok_or(Error::Manifest);
+    let source=value(1,"source=",40)?;let exe_sha=value(2,"exe_sha256=",64)?;let initial_sha=value(3,"initial_sha256=",64)?;
+    let expected=format!("TECHCRAFT MAP APP CRAFT MANIFEST 1\nsource={source}\nexe_sha256={exe_sha}\ninitial_sha256={initial_sha}\nseed=815428\nupdater=off\n");
+    if manifest!=expected.as_bytes()||sha256_hex(&read(&exe,MAX_HASH_FILE)?)!=exe_sha{return Err(Error::Manifest);}
+    if read(&package.join("atualizador.txt"),64)?!=b"off\n"{return Err(Error::Updater);}
+    let marker=format!("TECHCRAFT MAP APP CRAFT ROOT 1\nmode=MGC\nsource={source}\nexe_sha256={exe_sha}\ninitial_sha256={initial_sha}\nseed=815428\nrelative={LEAF}\n");
+    if read(&root.join(ROOT_MARK),1024)?!=marker.as_bytes(){return Err(Error::Marker);}
+    Ok(Identity{exe,root,save,source,exe_sha,initial_sha})
+}
+
+fn registry()->Result<(ItemRegistry,MapItemIds,RegistryPermit),Error>{
+    if ItemRegistry::new().ids().any(|id|matches!(id.0,65000..=65002)){return Err(Error::Marker);}
+    let permit=RegistryPermit{_private:()};let(registry,ids)=ItemRegistry::cartography_runtime_registry(&permit);
+    Ok((registry,ids,permit))
+}
+fn decode(bytes:&[u8])->Result<NativeLoaded,Error>{
+    let(registry,ids,permit)=registry()?;
+    let loaded=carrier::mc_open(bytes,&registry,ids,&permit).map_err(|_|Error::Marker)?;
+    if !loaded.live_drops.is_empty()||loaded.game.base_seed!=815428{return Err(Error::Marker);}
+    Ok(NativeLoaded{game:loaded.game,maps:loaded.maps,registry,ids})
+}
+fn checked_initial()->Result<String,Error>{let(r,i,p)=registry()?;let(_,b,_)=carrier::mc_author_fixture(&r,i,&p).map_err(|_|Error::Marker)?;Ok(sha256_hex(&b))}
+pub fn validate_process()->Result<Capability,Error>{
+    let identity=identity(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Cwd)?,&Env::process(),false)?;
+    if identity.initial_sha!=checked_initial()?{return Err(Error::Manifest);}
+    let bytes=read(&identity.save,MAX_SAVE)?;let observed_sha=sha256_hex(&bytes);
+    let loaded=decode(&bytes)?;let stage=carrier::mc_stage(&loaded.game,&loaded.maps,loaded.ids).map_err(|_|Error::Marker)?;
+    if stage==0&&observed_sha!=identity.initial_sha{return Err(Error::Marker);}
+    let cap=Capability{identity,observed_sha,stage};cap.recheck(false)?;Ok(cap)
+}
+impl Capability{
+    pub(crate) fn recheck(&self,temp:bool)->Result<(),Error>{
+        let identity=identity(&self.identity.exe,&std::env::current_dir().map_err(|_|Error::Cwd)?,&Env::process(),temp)?;
+        if identity!=self.identity||sha256_hex(&read(&identity.save,MAX_SAVE)?)!=self.observed_sha{return Err(Error::Marker);}Ok(())
+    }
+    pub(crate) fn source(&self)->&str{&self.identity.source}
+    pub(crate) fn root(&self)->&Path{&self.identity.root}
+    pub(crate) fn digest(&self)->&str{&self.observed_sha}
+    pub(crate) fn stage(&self)->u8{self.stage}
+    pub(crate) fn load(&self)->Result<NativeLoaded,Error>{self.recheck(false)?;let b=read(&self.identity.save,MAX_SAVE)?;decode(&b)}
+    pub(crate) fn check_snapshot(&self,world:&crate::world::World,player:&save::PlayerSave,maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<(),Error>{
+        self.recheck(false)?;
+        let encoded=carrier::mc_snapshot(world,player,maps,registry,ids).map_err(|_|Error::Marker)?;
+        if sha256_hex(&encoded)!=self.observed_sha||encoded!=read(&self.identity.save,MAX_SAVE)?{return Err(Error::Marker);}Ok(())
+    }
+    // Only the exclusive verified MGC placement/air-use hit owns this method. A single
+    // native file replacement is the commit point. No remove+rename fallback,
+    // no destructive rollback after replacement, no power-loss guarantee.
+    pub(crate) fn commit(&mut self,bytes:&[u8])->Result<(),String>{
+        use std::io::Write;
+        self.recheck(false).map_err(|e|format!("PRE_RENAME stale {e:?}"))?;
+        let loaded=decode(bytes).map_err(|e|format!("PRE_RENAME candidate {e:?}"))?;
+        let next=carrier::mc_stage(&loaded.game,&loaded.maps,loaded.ids).map_err(|e|format!("PRE_RENAME stage {e:?}"))?;
+        if self.stage>=2||next!=self.stage+1{return Err("PRE_RENAME not the next exact craft/use state".into());}
+        let next_sha=sha256_hex(bytes);
+        let temp=self.identity.save.with_extension("mgc-tmp");
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|format!("PRE_RENAME temp {e}"))?;
+        let result=(||{f.write_all(bytes).map_err(|e|e.to_string())?;f.sync_all().map_err(|e|e.to_string())?;drop(f);
+            self.recheck(true).map_err(|e|format!("stale {e:?}"))?;
+            if read(&temp,MAX_SAVE).map_err(|e|format!("{e:?}"))?!=bytes{return Err("temp bytes changed".into());}
+            fs::rename(&temp,&self.identity.save).map_err(|e|e.to_string())?;Ok::<(),String>(())
+        })();
+        if let Err(e)=result{if real(&temp,false).is_ok()&&read(&temp,MAX_SAVE).is_ok_and(|b|b==bytes){let _=fs::remove_file(&temp);}return Err(format!("PRE_RENAME {e}"));}
+        // After atomic replacement we must not attempt to recover the old file.
+        // On Unix sync the directory entry; Windows std::fs::rename is the
+        // same-directory OS replacement, verified by cold exact readers.
+        #[cfg(unix)]
+        fs::File::open(self.identity.save.parent().unwrap()).and_then(|f|f.sync_all()).map_err(|e|format!("POST_RENAME directory sync {e}"))?;
+        let saved=read(&self.identity.save,MAX_SAVE).map_err(|e|format!("POST_RENAME read {e:?}"))?;
+        let cold=decode(&saved).map_err(|e|format!("POST_RENAME native {e:?}"))?;
+        if saved!=bytes||carrier::mc_stage(&cold.game,&cold.maps,cold.ids).map_err(|e|format!("POST_RENAME state {e:?}"))?!=next{return Err("POST_RENAME cold mismatch".into());}
+        self.stage=next;self.observed_sha=next_sha;
+        self.recheck(false).map_err(|e|format!("POST_RENAME scope {e:?}"))?;Ok(())
+    }
+}
+pub fn run_app(cap:Capability)->Result<(),String>{crate::render::map_app_readonly::run(cap)}
+pub fn author_witness(kind:&str)->Result<Vec<u8>,String>{
+    let(r,i,p)=registry().map_err(|e|format!("{e:?}"))?;
+    let(n,b,s)=carrier::mc_author_fixture(&r,i,&p).map_err(|e|format!("{e:?}"))?;
+    match kind{"native"=>Ok(n),"outer"=>Ok(b),"stripped"=>Ok(s),_=>Err("single disposable witness only".into())}
+}

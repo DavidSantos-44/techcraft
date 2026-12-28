@@ -32,6 +32,17 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-cartography-app-craft")]
+    {
+        use jogo_voxel::launch_root::map_runtime::app_craft as mgc;
+        if args.len()!=1||args[0]!=mgc::ARG{eprintln!("MGC_REFUSED explicit mode required");std::process::exit(1);}
+        let capability=match mgc::validate_process(){Ok(v)=>v,Err(e)=>{eprintln!("MGC_REFUSED {e:?}");std::process::exit(1);}};
+        if let Err(e)=mgc::run_app(capability){eprintln!("MGC_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-app-craft"))]
+    if args.iter().any(|a|a=="--techcraft-map-app-craft")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MGC"))||std::env::var_os("TECHCRAFT_QA_MAP_APP_CRAFT").is_some(){eprintln!("MGC_REFUSED feature unavailable");std::process::exit(1);}
+
     #[cfg(feature="qa-cartography-app-transaction")]
     {
         use jogo_voxel::launch_root::map_runtime::app_transaction as mgt;
