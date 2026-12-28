@@ -4934,6 +4934,8 @@ impl App {
                 return false; // bloco na frente do mob
             }
         }
+        #[cfg(all(test,feature="qa-normal-egg-finalized-retirement"))]
+        if !self.b4d_melee_preflight(index){return true;}
         let damage = if self.survival.mode.is_creative() {
             100.0
         } else {
@@ -5003,8 +5005,12 @@ impl App {
             self.survival.add_exhaustion(0.1);
         }
         if died {
+            #[cfg(all(test,feature="qa-normal-egg-finalized-retirement"))]
+            let retirement=self.b4d_native_died(index);
             let mob = self.mobs.remove(index);
             self.mob_loot(kind, pos, Some(mob), true);
+            #[cfg(all(test,feature="qa-normal-egg-finalized-retirement"))]
+            self.b4d_finish_native_died(retirement);
         }
         true
     }

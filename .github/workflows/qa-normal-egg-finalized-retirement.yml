@@ -1,0 +1,267 @@
+name: B4D actual private native melee retirement and old readers
+on:
+  push:
+    branches: [dot/qa-normal-egg-finalized-retirement]
+    paths:
+      - jogo/src/save.rs
+      - jogo/src/save/normal_egg_holder_profile.rs
+      - jogo/src/save/normal_egg_profile.rs
+      - jogo/src/render/mod.rs
+      - jogo/src/render/spawn_egg_app.rs
+      - jogo/src/render/normal_egg_stock_checkpoint.rs
+      - jogo/src/render/normal_egg_acquisition.rs
+      - jogo/src/render/normal_egg_origin_census.rs
+      - jogo/src/render/normal_egg_placement_contract.rs
+      - jogo/src/mobs.rs
+      - jogo/src/farm_save.rs
+      - jogo/src/world.rs
+      - jogo/src/save/normal_egg_finalized_profile.rs
+      - jogo/src/render/normal_egg_finalized_app.rs
+      - jogo/qa/normal_egg_finalized_app_prior.rs
+      - jogo/tests/qa_normal_egg_finalized_app_prior_g81.rs
+      - jogo/qa/normal_egg_cow_traits_prior.rs
+      - jogo/tests/qa_normal_egg_cow_traits_prior_g81.rs
+      - jogo/Cargo.toml
+      - jogo/tests/qa_normal_egg_stock_checkpoint_prior_g81.rs
+      - jogo/qa/normal_egg_stock_checkpoint_prior.rs
+      - .github/workflows/qa-normal-egg-finalized-retirement.yml
+      - jogo/qa/normal_egg_finalized_retirement_prior.rs
+      - jogo/tests/qa_normal_egg_finalized_retirement_prior_g81.rs
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+jobs:
+  acquisition:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual B3, B3A and B3B independent normal-root processes
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib --no-run --message-format=json > "$RUNNER_TEMP/b3-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/b3-ui.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b3-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,filter_name,scope,export in [
+              ("b3-fresh-process","normal_egg_acquisition_b3_actual_ui_process","TC_NORMAL_EGG_B3_ROOT","TC_NORMAL_EGG_B3_EXPORT"),
+              ("b3a-fresh-process","normal_egg_digital_ingress_b3a_actual_process","TC_NORMAL_EGG_B3A_ROOT","TC_NORMAL_EGG_B3A_EXPORT"),
+              ("b3b-fresh-process","normal_egg_stock_checkpoint_b3b_actual_process","TC_NORMAL_EGG_B3B_ROOT","TC_NORMAL_EGG_B3B_EXPORT"),
+              ("b4c-fresh-process","normal_egg_finalized_app_b4c_actual_process","TC_NORMAL_EGG_B4C_ROOT","TC_NORMAL_EGG_B4C_EXPORT")]:
+              root=temp/name;root.mkdir()
+              exe=root/("b3-proof.exe" if os.name=="nt" else "b3-proof")
+              shutil.copy2(records[0],exe)
+              (root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ)
+              env[scope]=str(root);env[export]=str(temp/("b4c-export" if "B4C" in export else "b3b-export" if "B3B" in export else "b3a-export" if "B3A" in export else "b3-export"))
+              subprocess.run([str(exe),filter_name,"--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          root=temp/"b4d-fresh-process";root.mkdir();exe=root/("b4d-proof.exe" if os.name=="nt" else "b4d-proof")
+          shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ);env["TC_NORMAL_EGG_B4D_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/"b4d-export")
+          subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_B4D_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B4D_REFUSALS_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3_UI_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3A_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3B_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B3B_CHAIN_REFUSALS_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B4A_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B4A_COLD_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B4C_ACTUAL_OK "$RUNNER_TEMP/b3-ui.log"
+          grep -q NORMAL_EGG_B4C_REFUSALS_OK "$RUNNER_TEMP/b3-ui.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_egg_holder_b1_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_egg_holder_b2_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_egg_holder_b2c_ -- --nocapture --test-threads=1
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/b4b-legacy"
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/b4b-cow"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1
+          export TC_NORMAL_EGG_B4B_EXPORT="$RUNNER_TEMP/b4b-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib normal_egg_finalized_b4b_codec_native_roundtrip_and_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/b4b-codec.log"
+          grep -q NORMAL_EGG_B4B_CODEC_OK "$RUNNER_TEMP/b4b-codec.log"
+          grep -q NORMAL_EGG_B4B_REFUSALS_OK "$RUNNER_TEMP/b4b-codec.log"
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --test qa_normal_egg_cow_traits_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/b4b-non-test.log"
+          grep -q NORMAL_EGG_B4B_UNSCOPED_OR_G81_OK "$RUNNER_TEMP/b4b-non-test.log"
+          export TC_NORMAL_EGG_B4C_EXPORT="$RUNNER_TEMP/b4c-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --test qa_normal_egg_finalized_app_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/b4c-non-test.log"
+          grep -q NORMAL_EGG_B4C_UNSCOPED_OR_G81_OK "$RUNNER_TEMP/b4c-non-test.log"
+          export TC_NORMAL_EGG_B4D_EXPORT="$RUNNER_TEMP/b4d-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --test qa_normal_egg_finalized_retirement_prior_g81 -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES,qa-normal-egg-finalized-retirement" --bin jogo-voxel-david
+      - uses: actions/checkout@v4
+        with:
+          ref: 7fe8cce1582860883327095ebc26093d544b9e6e
+          path: prior-b4b
+          persist-credentials: false
+      - name: Exact B4B previous actual ordinary/B3B/Cow/SEG1 and detached finalized bytes unchanged
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b4b rev-parse HEAD)" = 7fe8cce1582860883327095ebc26093d544b9e6e
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-b4b/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-cow-traits-carrier" --lib --no-run --message-format=json > "$RUNNER_TEMP/b3b-prior-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/b3b-prior-actual.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b3b-prior-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,filter_name,scope,export,output in [
+              ("b3-prior-process","normal_egg_acquisition_b3_actual_ui_process","TC_NORMAL_EGG_B3_ROOT","TC_NORMAL_EGG_B3_EXPORT","b3-prior-export"),
+              ("b3a-prior-process","normal_egg_digital_ingress_b3a_actual_process","TC_NORMAL_EGG_B3A_ROOT","TC_NORMAL_EGG_B3A_EXPORT","b3a-prior-export"),
+              ("b3b-prior-process","normal_egg_stock_checkpoint_b3b_actual_process","TC_NORMAL_EGG_B3B_ROOT","TC_NORMAL_EGG_B3B_EXPORT","b3b-prior-export")]:
+              root=temp/name;root.mkdir();exe=root/("prior-proof.exe" if os.name=="nt" else "prior-proof")
+              shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ);env[scope]=str(root);env[export]=str(temp/output)
+              subprocess.run([str(exe),filter_name,"--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_B3_UI_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          grep -q NORMAL_EGG_B3A_ACTUAL_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          for n in ordinary-create.dvxl ordinary-clean.dvxl; do
+            cmp "$RUNNER_TEMP/b3-export/$n" "$RUNNER_TEMP/b3-prior-export/$n"
+          done
+          for n in ordinary-create.dvxl ordinary-clean-digital.dvxl; do
+            cmp "$RUNNER_TEMP/b3a-export/$n" "$RUNNER_TEMP/b3a-prior-export/$n"
+          done
+          grep -q NORMAL_EGG_B4A_ACTUAL_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          grep -q NORMAL_EGG_B4A_COLD_OK "$RUNNER_TEMP/b3b-prior-actual.log"
+          for label in first second zero; do
+            for kind in outer stripped; do
+              cmp "$RUNNER_TEMP/b3b-export/stock-$kind-$label.dvxl" "$RUNNER_TEMP/b3b-prior-export/stock-$kind-$label.dvxl"
+            done
+          done
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/b4a-legacy"
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/b4a-cow"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-cow-traits-carrier" --lib normal_egg_holder_legacy_control_exact -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-cow-traits-carrier" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES,qa-normal-egg-cow-traits-carrier" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1
+          for f in "$RUNNER_TEMP/b4a-legacy/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/b4b-legacy/$(basename "$f")"; done
+          for f in "$RUNNER_TEMP/b4a-cow/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/b4b-cow/$(basename "$f")"; done
+          export TC_NORMAL_EGG_B4B_EXPORT="$RUNNER_TEMP/b4b-prior-codec"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-cow-traits-carrier" --lib normal_egg_finalized_b4b_codec_native_roundtrip_and_refusals -- --nocapture --test-threads=1
+          for f in "$RUNNER_TEMP/b4b-prior-codec/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/b4b-export/$(basename "$f")"; done
+          cmp "$RUNNER_TEMP/b4c-export/ordinary-create.dvxl" "$RUNNER_TEMP/b3b-prior-export/ordinary-create.dvxl"
+          echo NORMAL_EGG_B4C_PRIOR_BYTE_EXACT ordinary4=1 b3b6=1 neo1_signed_ordinary4=1 actual_cow=1 detached_finalized9=1 fresh_ordinary_initial=1
+      - uses: actions/checkout@v4
+        with:
+          ref: 06e8e9422ce59a408d16851848706db5bbba27b2
+          path: prior-b3b
+          persist-credentials: false
+      - name: Exact B3B private reader rejects actual finalized full/stripped/forged and reads old stock
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b3b rev-parse HEAD)" = 06e8e9422ce59a408d16851848706db5bbba27b2
+          cat qa/normal_egg_finalized_app_prior.rs >> ../prior-b3b/jogo/src/save/normal_egg_holder_profile.rs
+          export TC_NORMAL_EGG_B4C_EXPORT="$RUNNER_TEMP/b4c-export"
+          export TC_NORMAL_EGG_B3B_EXPORT="$RUNNER_TEMP/b3b-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-b3b/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_finalized_app_b4c_prior_scope -- --nocapture | tee "$RUNNER_TEMP/b4b-prior-b3b.log"
+          grep -q NORMAL_EGG_B4C_PRIOR_B3B_OK "$RUNNER_TEMP/b4b-prior-b3b.log"
+          cat ../../jogo/qa/normal_egg_finalized_retirement_prior.rs >> src/save/normal_egg_holder_profile.rs
+          export TC_NORMAL_EGG_B4D_EXPORT="$RUNNER_TEMP/b4d-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-stock-checkpoint" --lib normal_egg_finalized_retirement_b4d_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          path: prior-cow
+          persist-credentials: false
+      - name: Exact old Cow NEO1 reader rejects actual finalized full/stripped/forged
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-cow rev-parse HEAD)" = 08dc3f222abc2ce61756e11d8684aa38b28d15ec
+          cat qa/normal_egg_finalized_app_prior.rs >> ../prior-cow/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_EGG_B4C_EXPORT="$RUNNER_TEMP/b4c-export"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/b4b-legacy"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-cow/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_finalized_app_b4c_prior_scope -- --nocapture | tee "$RUNNER_TEMP/b4b-prior-cow.log"
+          grep -q NORMAL_EGG_B4C_PRIOR_COW_OK "$RUNNER_TEMP/b4b-prior-cow.log"
+          cat ../../jogo/qa/normal_egg_finalized_retirement_prior.rs >> src/save/normal_egg_profile.rs
+          export TC_NORMAL_EGG_B4D_EXPORT="$RUNNER_TEMP/b4d-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-pending-stock" --lib normal_egg_finalized_retirement_b4d_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 prior reader rejects actual finalized full/stripped/forged and old positives
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_egg_finalized_app_prior_g81.rs ../prior-g81/jogo/tests/qa_normal_egg_finalized_app_prior_g81.rs
+          export TC_NORMAL_EGG_B4C_EXPORT="$RUNNER_TEMP/b4c-export"
+          export TC_NORMAL_EGG_HOLDER_LEGACY_EXPORT="$RUNNER_TEMP/b4b-legacy"
+          export TC_NORMAL_EGG_B3_EXPORT="$RUNNER_TEMP/b3-export"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior-g81/jogo
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_finalized_app_prior_g81 -- --nocapture | tee "$RUNNER_TEMP/b4b-prior-g81.log"
+          grep -q NORMAL_EGG_B4C_UNSCOPED_OR_G81_OK "$RUNNER_TEMP/b4b-prior-g81.log"
+          cp ../../jogo/tests/qa_normal_egg_finalized_retirement_prior_g81.rs tests/
+          export TC_NORMAL_EGG_B4D_EXPORT="$RUNNER_TEMP/b4d-export"
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_finalized_retirement_prior_g81 -- --nocapture
+
+      - uses: actions/checkout@v4
+        with:
+          ref: 971c9e220e73e40368849149ffb2f113526400a2
+          path: prior-b4c
+          persist-credentials: false
+      - name: Exact B4C App rejects retirement while generic B4B codec intentionally supports retired schema
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior-b4c rev-parse HEAD)" = 971c9e220e73e40368849149ffb2f113526400a2
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_finalized_retirement_prior.rs >> ../prior-b4c/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-b4c/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-app" --lib --no-run --message-format=json > "$RUNNER_TEMP/b4c-prior-build.json"
+          python - <<'PY'
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"b4c-prior-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          root=temp/"b4c-prior-process";root.mkdir();exe=root/("prior-proof.exe" if os.name=="nt" else "prior-proof")
+          shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/"b4c-prior-export")
+          subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          for f in "$RUNNER_TEMP/b4c-prior-export/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/b4c-export/$(basename "$f")"; done
+          export TC_NORMAL_EGG_B4D_EXPORT="$RUNNER_TEMP/b4d-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-app" --lib normal_egg_finalized_retirement_b4d_prior_scope -- --nocapture
+          echo NORMAL_EGG_B4D_PRIOR_B4C_BYTE_EXACT live_only_refusal=1 generic_retired_schema_positive=1

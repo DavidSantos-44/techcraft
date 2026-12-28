@@ -291,3 +291,41 @@ impl App{
         Ok(B4cPrepared{body:candidate.body,next_inventory:candidate.next_inventory,original:candidate.original,selected:candidate.selected,authority:next_authority})
     }
 }
+
+#[cfg(feature="qa-normal-egg-finalized-retirement")]
+impl App{
+    pub(in crate::render) fn b4d_retire_receipt(&self,instance:u128,epoch:u64,authority:&Authority,old:&crate::farm_save::FarmRecord,index:usize)->Result<Authority,String>{
+        if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)||self.screen!=ShellScreen::Playing{return Err("retirement scope".into())}
+        let m=self.mobs.get(index).ok_or("missing actual lethal receipt")?;
+        let Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{instance:i,token,traits})=old.extra else{return Err("unbound old row".into())};
+        if i!=instance||token!=1||m.id!=old.id||m.kind!=MobKind::Cow||m.health>0.||!m.health.is_finite()||!m.farm_kept||m.is_juvenile()||m.eco_id.is_some()
+            ||m.normal_cow_marker().is_none_or(|s|s.instance.raw()!=instance||s.token!=token)||m.normal_cow_finalized_traits()!=Some(traits)
+            ||self.world.farm_records().iter().filter(|r|*r==old).count()!=1{return Err("nonmatching native lethal receipt".into())}
+        let mut survey=b4c_survey(self,false,None);let key=Key::Mob(old.id);let dim=self.world.dimension;
+        let stale=Blocker{owner:"FARM",dim,key:Some(key),why:Why::StaleMirror};
+        if survey.blockers.iter().filter(|b|**b==stale).count()!=1{return Err("dead exact prior FARM mirror missing".into())}
+        survey.blockers.retain(|b|*b!=stale);
+        let b=survey.bodies.get_mut(&key).ok_or("missing dead body")?;
+        if b.alive||b.dimension!=dim||b.kind!=Kind::Mob(MobKind::Cow)||b.marker!=m.normal_cow_marker(){return Err("bad dead body census".into())}
+        b.farm_row=true;
+        let scope=Scope::Ordinary(core::Instance::from_observed(instance).ok_or("invalid instance")?);
+        let c=survey.census(scope,epoch).map_err(|e|format!("dead receipt census {e:?} {:?}",survey.blockers))?;
+        let mut next=authority.clone();let claim=next.retire(&c,token).map_err(|e|format!("retirement {e:?}"))?;
+        if claim.key!=key||claim.token!=1{return Err("wrong native claim".into())}Ok(next)
+    }
+    pub(in crate::render) fn b4d_body_checkpoint(&self,instance:u128,epoch:u64,authority:&Authority,paused:bool,old:&crate::farm_save::FarmRecord)->Result<core::Snapshot,String>{
+        if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)
+            ||!(self.screen==ShellScreen::Playing||(paused&&self.screen==ShellScreen::Paused)){return Err("retired checkpoint scope".into())}
+        let key=Key::Mob(old.id);let dim=self.world.dimension;let mut survey=b4c_survey(self,paused,None);
+        if survey.bodies.contains_key(&key){return Err("retired identity still present".into())}
+        let matches=self.world.farm_records().iter().filter(|r|*r==old).count();
+        let missing=Blocker{owner:"FARM",dim,key:Some(key),why:Why::MissingMirror};
+        let blockers=survey.blockers.iter().filter(|b|**b==missing).count();
+        if matches==1&&blockers==1{survey.blockers.retain(|b|*b!=missing);}
+        else if matches!=0||blockers!=0{return Err("unexpected retired mirror".into())}
+        let scope=Scope::Ordinary(core::Instance::from_observed(instance).ok_or("invalid instance")?);
+        let c=survey.census(scope,epoch).map_err(|e|format!("retired census {e:?} {:?}",survey.blockers))?;
+        let b=authority.checkpoint(&c,&self.items,Coverage::AllOwners,[]).map_err(|e|format!("retired authority {e:?}"))?;
+        if b.highwater!=1||!b.live.is_empty()||!b.issued.is_empty(){return Err("retirement conservation".into())}Ok(b)
+    }
+}

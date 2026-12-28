@@ -1,0 +1,3 @@
+# B4D: private actual ordinary Cow retirement proof
+
+Opt-in test-only continuation from B4C, no game binary/default/users. Exact prior marked checkpoint, physical stock64, actual regular Survival held-left and native melee `died` receipt, original loot and XP. Exact receipt permits missing old mirror only for the retired key and preserves highwater1. Native actual projection/save/cold, no second placement, source RNG/base/AI or other death semantics. Old B4C App rejects retired save; its detached codec intentionally knows the schema. Previous ordinary and private saves remain byte exact. CI separately tests changed scope and prior readers.

@@ -10,6 +10,8 @@ struct Owner{
     root:PathBuf,path:PathBuf,prior:Vec<u8>,app:Option<usize>,permit:Option<usize>,
     committed:Option<finalized::AppCheckpoint>,witness:B3bWitness,authority:origin::Authority,
     epoch:u64,ready:bool,observation:Option<B4cObservation>,
+    #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:Option<FarmRecord>,
+    #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:bool,
 }
 #[derive(Clone)]
 struct Attempt{
@@ -99,6 +101,15 @@ fn same_checkpoint(a:&finalized::AppCheckpoint,b:&finalized::AppCheckpoint)->boo
 fn bound(s:&Owner)->Option<&FarmRecord>{
     s.committed.as_ref().and_then(|c|c.rows.iter().find(|r|matches!(r.extra,Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{..}))))
 }
+fn retired(s:&Owner)->bool{
+    #[cfg(feature="qa-normal-egg-finalized-retirement")] {s.retired.is_some()}
+    #[cfg(not(feature="qa-normal-egg-finalized-retirement"))] {let _=s;false}
+}
+fn body_checkpoint(a:&App,s:&Owner)->Result<origin::Snapshot,String>{
+    #[cfg(feature="qa-normal-egg-finalized-retirement")]
+    if let Some(old)=&s.retired{return a.b4d_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,old)}
+    a.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,bound(s))
+}
 fn begin_session(a:&App)->Result<SessionGuard,String>{
     if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok(a)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
     let stock=witness(a)?;if stock.total()!=65||stock.len()!=4||a.survival.inventory.held().is_none_or(|s|s.item!=spawn_egg::COW||s.count!=31){return Err("four exact physical holders required".into())}
@@ -106,7 +117,9 @@ fn begin_session(a:&App)->Result<SessionGuard,String>{
     let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
     let authority=a.b4c_restore_body_authority(INSTANCE,1,None)?;
     let s=Owner{root,path,prior,app:Some(identity(a)),permit:None,committed:None,witness:stock,authority,
-        epoch:1,ready:false,observation:None};
+        epoch:1,ready:false,observation:None,
+        #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:None,
+        #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:false};
     if !path_matches(a,&s)||!anchor_matches(a,&s){return Err("initial path/anchor changed".into())}
     replace(s);Ok(SessionGuard)
 }
@@ -121,8 +134,8 @@ impl App{
             ||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some(){return Err("stale or incompatible finalized checkpoint".into())}
         let stock=witness(self)?;if stock!=s.witness{return Err("changed physical stock witness".into())}
         let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
-        let body=self.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,self.screen==ShellScreen::Paused,bound(&s))?;
-        if body.highwater>1||body.live.len()!=body.highwater as usize||stock.total()!=65-body.highwater as u32||stock.len()!=4{
+        let body=body_checkpoint(self,&s)?;
+        if body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=65-body.highwater as u32||stock.len()!=4{
             return Err("native body/stock conservation mismatch".into())
         }
         let farm=rows(&self.mobs,self.farm_clock);
@@ -150,9 +163,9 @@ impl App{
                 ||regular_world(&s.root,path).as_ref()!=Some(&a.path)||!path_matches(self,&s)||!anchor_matches(self,&s)
                 ||!closed(self)||!world_ok(self)||witness(self)?!=a.witness||rows(&self.mobs,self.farm_clock)!=a.rows
                 ||self.world.farm_archive()!=a.prior_farm.as_slice(){return Err("projection changed before native writer".into())}
-            let body=self.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,self.screen==ShellScreen::Paused,bound(&s))?;
+            let body=body_checkpoint(self,&s)?;
             if body!=a.body{return Err("body authority changed before native writer".into())}
-            finalized::app_persist(path,&a.prior,&a.prior_farm,&a.rows,&a.body,&a.witness,&self.world,p,e,others,&self.weather,self.recipe_discovery.archived()).map_err(error)
+            finalized::app_persist_mode(path,&a.prior,&a.prior_farm,&a.rows,&a.body,&a.witness,&self.world,p,e,others,&self.weather,self.recipe_discovery.archived(),retired(&s)).map_err(error)
         })())
     }
     pub(in crate::render) fn b4c_finish_save(&mut self,c:finalized::AppCommit)->Result<(),String>{
@@ -180,7 +193,7 @@ impl App{
         if !new||s.app.is_some()||self.current_world.is_some()||self.screen!=ShellScreen::Loading||has_stock(self)
             ||regular_world(&s.root,path).as_ref()!=Some(&s.path)||raw.as_ref()!=Some(&s.prior){return Err("wrong/stale finalized cold permit".into())}
         let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
-        let actual=finalized::app_read(&s.prior,INSTANCE).map_err(error)?;
+        let actual=finalized::app_read_mode(&s.prior,INSTANCE,retired(&s)).map_err(error)?;
         if s.committed.as_ref().is_none_or(|c|!same_checkpoint(c,&actual)){return Err("cold checkpoint witness mismatch".into())}
         Ok(Some(scope))
     }
@@ -210,7 +223,9 @@ fn detach(a:&App){
     let mut s=state().unwrap();assert_eq!(s.app,Some(identity(a)));assert_eq!(a.screen,ShellScreen::Title);
     assert!(closed(a)&&path_matches(a,&s)&&anchor_matches(a,&s));assert_eq!(witness(a).unwrap(),s.witness);
     let c=s.committed.as_ref().unwrap();assert_eq!(c.witness,s.witness);assert_eq!(c.bytes,s.prior);
-    s.app=None;s.permit=None;s.ready=false;s.observation=None;replace(s);
+    s.app=None;s.permit=None;s.ready=false;s.observation=None;
+    #[cfg(feature="qa-normal-egg-finalized-retirement")] {s.melee_permit=false;}
+    replace(s);
 }
 fn cold_open(permit:bool)->Box<App>{
     let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();assert_eq!(a.screen,ShellScreen::Title);
@@ -389,4 +404,148 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     assert_eq!(a.mobs.iter().filter(|m|m.normal_cow_marker()==Some(stamp)).count(),1);
     println!("NORMAL_EGG_B4C_ACTUAL_OK ordinary_create_acquire65_four_holders=1 pre_click_save_cold_zero=1 actual_initial_ray_append_debit31_to30_token1=1 explicit_one_shot_observations=1 raw_traits_native_update2=1 actual_save_title_cold64_claim1=2 no_regrant_no_duplicate=1 no_source_rng_AI_base_or_default=1");
     println!("NORMAL_EGG_B4C_REFUSALS_OK before_cold_missing_invalid_slab_occupied_blocked_stale_foreign_unsupported_eco_aggregate_temp=1 zero_live_side_effects=1 observation_retained_until_success=1 missing_body_save_refused=1 no_death_or_retirement_claim=1 prior_bytes_anchor_untouched=1");
+    #[cfg(feature="qa-normal-egg-finalized-retirement")]
+    if std::env::var_os("TC_NORMAL_EGG_B4D_ROOT").is_some(){b4d_actual(a,body.id,hp);}
+
+}
+
+#[cfg(feature="qa-normal-egg-finalized-retirement")]
+pub(in crate::render) struct RetirementEvent{
+    previous:Owner,next:origin::Authority,old:FarmRecord,epoch:u64,
+    drops:usize,orbs:usize,
+}
+#[cfg(feature="qa-normal-egg-finalized-retirement")]
+impl App{
+    pub(in crate::render) fn b4d_melee_preflight(&self,index:usize)->bool{
+        let Some(m)=self.mobs.get(index)else{return false};
+        if m.normal_cow_finalized_traits().is_none(){return true}
+        let Some(s)=state()else{return false};
+        if !s.melee_permit||s.app!=Some(identity(self))||retired(&s)||s.ready||s.observation.is_some()||self.screen!=ShellScreen::Playing
+            ||!world_ok(self)||!closed(self)||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some()
+            ||self.held_stack().is_some()||self.survival.inventory.held().is_some()||witness(self).ok().as_ref()!=Some(&s.witness)
+            ||s.witness.total()!=64||s.witness.len()!=4{return false}
+        #[cfg(feature="qa-creeper-farm-terminal")]
+        if self.creeper_tick_probe.is_some(){return false}
+        let Some(old)=bound(&s)else{return false};
+        if old.id!=m.id||m.health<=0.||!m.health.is_finite(){return false}
+        let Ok(_scope)=finalized::begin_finalized_scope(INSTANCE)else{return false};
+        let Ok(b)=body_checkpoint(self,&s)else{return false};
+        b.highwater==1&&b.live.len()==1&&b.issued.len()==1&&b.live[0].key==origin::Key::Mob(m.id)
+            &&b.live[0].token==1&&s.committed.as_ref().is_some_and(|c|c.body==b)
+    }
+    pub(in crate::render) fn b4d_native_died(&self,index:usize)->Result<Option<RetirementEvent>,String>{
+        let Some(m)=self.mobs.get(index)else{return Err("missing native lethal index".into())};
+        if m.normal_cow_finalized_traits().is_none(){return Ok(None)}
+        let s=state().ok_or("missing exact private lethal owner")?;
+        if !s.melee_permit||s.app!=Some(identity(self))||retired(&s)||!path_matches(self,&s)||!anchor_matches(self,&s)
+            ||witness(self)?!=s.witness||self.held_stack().is_some(){return Err("stale native lethal owner".into())}
+        let old=*bound(&s).ok_or("missing prior marked row")?;
+        let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+        let next=self.b4d_retire_receipt(INSTANCE,s.epoch,&s.authority,&old,index)?;
+        let epoch=s.epoch.checked_add(1).ok_or("epoch overflow")?;
+        Ok(Some(RetirementEvent{previous:s,next,old,epoch,drops:self.drops.len(),orbs:self.orbs.len()}))
+    }
+    pub(in crate::render) fn b4d_finish_native_died(&mut self,event:Result<Option<RetirementEvent>,String>){
+        let result:Result<(),String>=(||{
+            let Some(e)=event? else{return Ok(())};
+            let mut s=state().ok_or("private death owner lost")?;
+            if s.app!=Some(identity(self))||s.epoch!=e.previous.epoch||s.authority!=e.previous.authority||s.witness!=e.previous.witness
+                ||!path_matches(self,&s)||!anchor_matches(self,&s)||!world_ok(self)||witness(self)?!=s.witness
+                ||self.drops.len()<e.drops||self.orbs.len()<e.orbs||self.drops[e.drops..].iter().any(|d|egg(d.stack))
+                ||self.mobs.iter().any(|m|m.id==e.old.id){return Err("native terminal mismatch".into())}
+            let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+            self.b4d_body_checkpoint(INSTANCE,e.epoch,&e.next,false,&e.old)?;
+            s.authority=e.next;s.epoch=e.epoch;s.retired=Some(e.old);s.melee_permit=false;replace(s);Ok(())
+        })();
+        if let Err(reason)=result{
+            if let Some(mut s)=state(){s.app=None;s.permit=None;s.ready=false;s.observation=None;s.melee_permit=false;replace(s);}
+            self.goto(ShellScreen::Error);self.error_message=format!("Private native retirement: {reason}; reopen prior checkpoint");
+        }
+    }
+}
+
+#[cfg(feature="qa-normal-egg-finalized-retirement")]
+fn b4d_actual(mut a:Box<App>,id:u64,hp:IVec3){
+    let s=state().unwrap();let old=s.committed.as_ref().unwrap().clone();assert_eq!(old.body.highwater,1);assert_eq!(old.body.live.len(),1);
+    let m=*a.mobs.iter().find(|m|m.id==id).unwrap();let def=m.def();
+    assert!(a.survival.mode==GameMode::Survival&&!a.survival.is_dead());
+    let empty=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();a.select_hotbar(empty);
+    assert!(a.held_stack().is_none());assert_eq!(a.attack_cooldown,0.);
+    // Actual authored test ray from 2 blocks away; native AABB/LOS,
+    // no health, knockback, cooldown, lethal flag or damage injection.
+    let target=m.pos+Vec3::new(0.,def.height*0.5,0.);
+    a.player.pos=m.pos+Vec3::new(0.,0.,2.);
+    let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());
+    let (i,dist)=nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),3.8).unwrap();
+    assert_eq!(a.mobs[i].id,id);assert!(raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_none_or(|h|h.distance>=dist));
+    a.grabbed=true;a.mouse_left=true;
+    let stock=witness(&a).unwrap();let drops=a.drops.len();let orbs=a.orbs.len();
+    // No permit and stale path with permit exercise the actual held-left route.
+    a.break_tick(0.05);assert_eq!(a.mobs[i].health,m.health);assert_eq!(a.attack_cooldown,0.);assert_eq!(a.drops.len(),drops);assert_eq!(a.orbs.len(),orbs);
+    let mut s=state().unwrap();s.melee_permit=true;replace(s);
+    let path=state().unwrap().path;let moved=path.with_extension("b4d-temporary");std::fs::rename(&path,&moved).unwrap();
+    a.break_tick(0.05);std::fs::rename(&moved,&path).unwrap();
+    assert_eq!(a.mobs[i].health,m.health);assert_eq!(a.attack_cooldown,0.);assert_eq!(witness(&a).unwrap(),stock);
+    assert_eq!(state().unwrap().committed.as_ref().unwrap().body,old.body);
+    let mut reductions=0;let mut cooldown_wait=0;let mut prior_health=m.health;
+    for _ in 0..256{
+        a.break_tick(0.05);assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        if let Some(b)=a.mobs.iter().find(|b|b.id==id){
+            assert!(b.health>0.&&b.health<=prior_health);
+            if b.health<prior_health{reductions+=1;assert!(a.attack_cooldown>0.);prior_health=b.health;}
+            else{cooldown_wait+=1;}
+            assert_eq!(a.drops.len(),drops);assert_eq!(a.orbs.len(),orbs);
+        }else{break;}
+    }
+    a.mouse_left=false;a.grabbed=false;
+    assert!(reductions>=1&&cooldown_wait>=1);
+    assert!(!a.mobs.iter().any(|m|m.id==id));
+    let s=state().unwrap();assert!(retired(&s));assert!(!s.melee_permit);assert_eq!(witness(&a).unwrap(),stock);assert_eq!(s.witness,stock);
+    assert_eq!(a.world.farm_archive(),old.anchor.as_slice());assert_eq!(std::fs::read(&path).unwrap(),old.bytes);
+    assert!(crate::vanilla_data::global().is_none(),"fallback fixture unexpectedly imported data");
+    let loot:Vec<_>=a.drops[drops..].iter().map(|d|d.stack).collect();
+    assert!(loot.iter().all(|s|!egg(*s)&&[Some(def.drop),def.extra_drop].into_iter().flatten().any(|(i,_,_)|i==s.item)));
+    for (item,min,max) in [Some(def.drop),def.extra_drop].into_iter().flatten(){
+        let count:u32=loot.iter().filter(|s|s.item==item).map(|s|u32::from(s.count)).sum();
+        assert!((u32::from(min)..=u32::from(max)).contains(&count));
+    }
+    let xp:u32=a.orbs[orbs..].iter().map(|o|o.amount).sum();assert!((def.xp.0..=def.xp.1).contains(&xp));
+    let drop_count=a.drops.len();let orb_count=a.orbs.len();
+    // Native right click cannot revive/regrant; a failed save retains
+    // the marked file even after actual outcome. Restore exact stock.
+    let slot=select_slot(&a,30);a.select_hotbar(slot);refused_click(&mut a);
+    a.open_ui(2,2);let l=a.personal_inventory_layout();ui(&mut a,l.inventory[slot],false);
+    let meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    refuse_save(&mut a,&path,&old.bytes,&meta,false);assert_eq!(a.world.farm_archive(),old.anchor.as_slice());assert!(a.cursor_stack.is_some_and(egg));
+    ui(&mut a,l.inventory[slot],false);a.close_ui();assert_eq!(witness(&a).unwrap(),stock);
+    assert_eq!(a.drops.len(),drop_count);assert_eq!(a.orbs.len(),orb_count);
+    save_title(&mut a);
+    let c=state().unwrap().committed.unwrap();
+    assert_eq!(c.body.highwater,1);assert!(c.body.live.is_empty()&&c.body.issued.is_empty());assert_eq!(c.witness,stock);
+    assert!(!c.rows.iter().any(|r|r.id==id));assert_eq!(a.world.farm_archive(),c.anchor.as_slice());
+    assert_eq!(witness(&a).unwrap(),stock);
+    {
+        let _scope=finalized::begin_finalized_scope(INSTANCE).unwrap();
+        assert!(finalized::app_read(&c.bytes,INSTANCE).is_err());
+        let decoded=finalized::app_read_mode(&c.bytes,INSTANCE,true).unwrap();
+        assert!(same_checkpoint(&decoded,&c));
+        let bare=finalized::app_retired_strip(&c.bytes,INSTANCE).unwrap();
+        let forged=finalized::app_forged_old_mode(&c.bytes,INSTANCE,true).unwrap();
+        assert!(save::game_from_bytes(&bare).is_err());assert!(save::game_from_bytes(&forged).is_err());
+        export("app-outer-retired.dvxl",&c.bytes);export("app-stripped-retired.dvxl",&bare);export("app-forged-old-retired.dvxl",&forged);
+    }
+    assert!(save::game_from_bytes(&c.bytes).is_err());
+    detach(&a);drop(a);
+    let foreign=cold_open(false);drop(foreign);
+    let mut a=cold_open(true);check_hopper(&a,hp);assert_eq!(witness(&a).unwrap(),stock);
+    assert!(!a.mobs.iter().any(|m|m.id==id||m.normal_cow_finalized_traits().is_some()));
+    assert_eq!(a.drops.len(),drop_count);assert_eq!(a.orbs.len(),orb_count);
+    assert_eq!(a.drops[drops..].iter().map(|d|d.stack).collect::<Vec<_>>(),loot);
+    assert_eq!(a.orbs[orbs..].iter().map(|o|o.amount).sum::<u32>(),xp);
+    let slot=select_slot(&a,30);a.select_hotbar(slot);refused_click(&mut a);
+    assert_eq!(a.drops.len(),drop_count);assert_eq!(a.orbs.len(),orb_count);
+    save_title(&mut a);let c2=state().unwrap().committed.unwrap();assert_eq!(c2.body,c.body);assert_eq!(c2.witness,stock);
+    detach(&a);drop(a);let a=cold_open(true);assert!(!a.mobs.iter().any(|m|m.id==id));assert_eq!(a.drops.len(),drop_count);assert_eq!(a.orbs.len(),orb_count);assert_eq!(witness(&a).unwrap(),stock);
+    println!("NORMAL_EGG_B4D_ACTUAL_OK actual_held_left_survival_no_health_injection=1 native_nonlethal={reductions} cooldown_wait={cooldown_wait} native_terminal_loot_once={} xp={xp} retired_highwater1_live0_stock64_cold2=1 no_regrant_or_other_death_mode=1",loot.len());
+    println!("NORMAL_EGG_B4D_REFUSALS_OK no_permit_stale_hit_no_effect=1 failed_retired_save_keeps_marked_bytes=1 old_live_only_app_refuses_retired=1 foreign_cold_refused=1 no_missing_body_inference=1");
 }

@@ -214,8 +214,11 @@ pub(crate) fn app_witness_after_debit(before:&B3bWitness,selected:usize,original
 #[cfg(feature="qa-normal-egg-finalized-app")]
 use crate::normal_egg_origin_core as origin;
 #[cfg(feature="qa-normal-egg-finalized-app")]
-fn app_ledger(snapshot:&origin::Snapshot,witness:&B3bWitness)->Result<HolderLedger,SaveError>{
-    if !snapshot.items.is_empty()||snapshot.highwater>1||snapshot.live.len()!=snapshot.highwater as usize
+fn app_ledger(snapshot:&origin::Snapshot,witness:&B3bWitness)->Result<HolderLedger,SaveError>{app_ledger_mode(snapshot,witness,false)}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+fn app_ledger_mode(snapshot:&origin::Snapshot,witness:&B3bWitness,retired:bool)->Result<HolderLedger,SaveError>{
+    if retired&&(!cfg!(feature="qa-normal-egg-finalized-retirement")||snapshot.highwater!=1||!snapshot.live.is_empty()){return Err(fail())}
+    if !snapshot.items.is_empty()||snapshot.highwater>1||(!retired&&snapshot.live.len()!=snapshot.highwater as usize)
         ||snapshot.issued.len()!=snapshot.live.len()||witness.len()!=4||witness.total()!=65-snapshot.highwater as u32{return Err(fail())}
     let claims=snapshot.live.iter().zip(&snapshot.issued).map(|(c,i)|{
         let origin::Key::Mob(id)=c.key else{return Err(fail())};
@@ -234,6 +237,10 @@ pub(crate) struct AppCheckpoint{
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_read(raw:&[u8],instance:u128)->Result<AppCheckpoint,SaveError>{
+    app_read_mode(raw,instance,false)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_read_mode(raw:&[u8],instance:u128,retired:bool)->Result<AppCheckpoint,SaveError>{
     if scope_instance()!=Some(instance){return Err(fail())}
     let(g,l)=read_owned(raw)?;
     let token_instance=origin::Instance::from_observed(instance).ok_or_else(fail)?;
@@ -242,12 +249,14 @@ pub(crate) fn app_read(raw:&[u8],instance:u128)->Result<AppCheckpoint,SaveError>
     let issued=live.iter().map(|c|origin::Issued{token:c.token,key:c.key}).collect();
     let body=origin::Snapshot{instance:token_instance,highwater:l.body.highwater,issued,live,items:vec![]};
     let witness=witness_from_rows(&l.rows)?;
-    if app_ledger(&body,&witness)?!=l{return Err(fail())}
+    if app_ledger_mode(&body,&witness,retired)?!=l{return Err(fail())}
     Ok(AppCheckpoint{bytes:raw.to_vec(),anchor:g.world.farm_archive().to_vec(),rows:g.world.farm_records(),witness,body,
         clock:g.world.native_clock.ok_or_else(fail)?,occupation:g.world.engine_occupation.clone().ok_or_else(fail)?})
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_strip(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{app_read(raw,instance)?;split(raw).map(|x|x.0)}
+#[cfg(feature="qa-normal-egg-finalized-retirement")]
+pub(crate) fn app_retired_strip(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{app_read_mode(raw,instance,true)?;split(raw).map(|x|x.0)}
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_numeric(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
     let base=app_strip(raw,instance)?;
@@ -259,7 +268,11 @@ pub(crate) fn app_numeric(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_forged_old(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{
-    app_read(raw,instance)?;let(base,l)=split(raw)?;let p=l.bytes()?;let v=save_version_of(&base).ok_or_else(fail)?;
+    app_forged_old_mode(raw,instance,false)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+pub(crate) fn app_forged_old_mode(raw:&[u8],instance:u128,retired:bool)->Result<Vec<u8>,SaveError>{
+    app_read_mode(raw,instance,retired)?;let(base,l)=split(raw)?;let p=l.bytes()?;let v=save_version_of(&base).ok_or_else(fail)?;
     let mut o=base[..base.len()-4].to_vec();o[4..8].copy_from_slice(&super::VERSION.to_le_bytes());o.extend(&p);o.extend((p.len()as u32).to_le_bytes());o.extend(v.to_le_bytes());o.extend(b"NEO4");
     let crc=crc32(&o);o.extend(crc.to_le_bytes());Ok(o)
 }
@@ -269,7 +282,13 @@ pub(crate) struct AppCommit{pub(crate) checkpoint:AppCheckpoint,pub(crate) previ
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn app_persist(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[FarmRecord],body:&origin::Snapshot,witness:&B3bWitness,
     w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],weather:&Weather,progress:&DiscoverySave)->Result<AppCommit,SaveError>{
-    let l=app_ledger(body,witness)?;
+    app_persist_mode(path,prior,prior_farm,rows,body,witness,w,p,e,others,weather,progress,false)
+}
+#[cfg(feature="qa-normal-egg-finalized-app")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn app_persist_mode(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[FarmRecord],body:&origin::Snapshot,witness:&B3bWitness,
+    w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],weather:&Weather,progress:&DiscoverySave,retired:bool)->Result<AppCommit,SaveError>{
+    let l=app_ledger_mode(body,witness,retired)?;
     if !unchanged(path,Some(prior))||w.farm_archive()!=prior_farm||farm_save::normal_header(prior_farm){return Err(fail())}
     let previous=save_version_of(prior).ok_or_else(fail)?;
     if previous==occupation_profile::VERSION{
@@ -277,21 +296,24 @@ pub(crate) fn app_persist(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[FarmRec
         let backup=version_backup_path(path,previous);
         if backup.symlink_metadata().is_ok()&&(!regular(&backup)||!std::fs::read(&backup).is_ok_and(|b|b==prior)){return Err(fail())}
     }else if previous==VERSION{
-        let saved=app_read(prior,body.instance.raw())?;
+        let saved=if retired{app_read(prior,body.instance.raw()).or_else(|_|app_read_mode(prior,body.instance.raw(),true))?}else{app_read(prior,body.instance.raw())?};
         if saved.anchor.as_slice()!=prior_farm||saved.body.highwater>body.highwater{return Err(fail())}
         if saved.body.highwater==0&&body.highwater==1{
+            if retired{return Err(fail())}
             let candidates:Vec<_>=saved.witness.owned_rows().iter().filter_map(|r|match r.loc{
                 Locator::Main(i) if i<9&&r.stack.item==spawn_egg::COW&&r.stack.count==31=>Some((i as usize,r.stack)),_=>None}).collect();
             if candidates.len()!=1{return Err(fail())}
             let (slot,original)=candidates[0];let mut next=original;next.count=30;
             if app_witness_after_debit(&saved.witness,slot,original,next)?!=*witness{return Err(fail())}
+        }else if retired&&saved.body.highwater==1&&saved.body.live.len()==1{
+            if saved.witness!=*witness||!body.live.is_empty()||!body.issued.is_empty(){return Err(fail())}
         }else if saved.body!=*body||saved.witness!=*witness{return Err(fail())}
 
     }else{return Err(fail())}
     let next=farm_save::encode_finalized(rows,body.instance.raw()).map_err(|_|fail())?;
     let _projection=projection(prior_farm,next.clone())?;
     let(_,full)=materialize_with(w,p,e,others,&l,weather,progress)?;
-    let checkpoint=app_read(&full,body.instance.raw())?;
+    let checkpoint=app_read_mode(&full,body.instance.raw(),retired)?;
     if checkpoint.anchor!=next||checkpoint.witness!=*witness||checkpoint.body!=*body||checkpoint.rows!=rows
         ||w.farm_archive()!=prior_farm||!unchanged(path,Some(prior)){return Err(fail())}
     checked_save_write_in_scope(path,&full,&[VERSION])?;
