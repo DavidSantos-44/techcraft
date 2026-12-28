@@ -11,6 +11,7 @@ use std::collections::{BTreeMap,BTreeSet};
 enum Place{
     Main(u16),Offhand,Armor(u8),Ender(u8),
     Chest(u8,[i32;3],u8),Drop(u8,u16),
+    #[cfg(feature="qa-normal-egg-hopper-ownership")] Hopper(u8,[i32;3],u8),
     Cursor,Craft(u8),CpuGrid(u8),Trade(u8),Smith(u8),
     Other(u8,&'static str,[i32;3],u64,u16),
 }
@@ -185,6 +186,53 @@ fn inspect_cold(g:&SaveGame,items:&ItemRegistry)->Report{
     for d in &g.others{let i=d.world.dimension.id();chests_drops(&mut r,&d.world,&d.chests,d.world.drop_records(),items);technology(&mut r,i,&d.tech,items);
         world_others(&mut r,&d.world,items,None);station_slots(&mut r,i,&d.furnaces,&d.enchanting,&d.anvils,&d.brewing,&d.endgame,items);}
     if g.ecossistema.is_some(){r.block(scalar(d,"eco-unverified",0,0),Why::Opaque);}
+    r
+}
+
+#[cfg(feature="qa-normal-egg-hopper-ownership")]
+fn h1_hopper_projection(r:&mut Report,w:&World,t:&TechState,active:impl Fn(ChunkPos)->bool,items:&ItemRegistry){
+    let d=w.dimension.id();r.see(d,"h1-native-hopper-physical");
+    for (&p,node) in &t.kinetic.nodes{
+        let Some(slots)=node.common_hopper_slots()else{continue};
+        if !slots.into_iter().flatten().any(egg){continue}
+        let cp=ChunkPos::from_world(p.x,p.z);
+        let valid=active(cp)&&w.is_resident(p)&&crate::block::is_hopper_block(w.get_block(p))
+            &&w.chunk(cp).is_some_and(|c|c.edited)&&node.common_hopper_valid(items);
+        if !valid{
+            // Slot0 was already enumerated by the legacy survey. Tails
+            // are real but unavailable/unsupported here, never erased.
+            r.block(other(d,"h1-invalid-hopper",p,0,0),Why::Opaque);
+            for (i,s) in slots.into_iter().enumerate().skip(1){r.slot(other(d,"h1-unavailable-tail",p,0,i as u16),s,items);}
+            continue
+        }
+        for (i,v) in slots.into_iter().enumerate(){
+            let Some(stack)=v.filter(|s|egg(*s))else{continue};
+            let place=Place::Hopper(d,xyz(p),i as u8);
+            if i==0{
+                let legacy=other(d,"kinetic",p,0,2);
+                // Remove only the same actual slot0 mirror and its one
+                // unsupported classification; every other blocker stays.
+                if r.rows.get(&legacy)!=Some(&stack)||!r.blockers.remove(&(legacy,Why::Unsupported)){
+                    r.block(place,Why::StaleMirror);continue
+                }
+                r.rows.remove(&legacy);
+            }
+            r.slot(place,Some(stack),items);
+            // Place::proven is deliberately unchanged everywhere else.
+            // Only this detached report certifies an exact valid native
+            // physical row, with plain Cow and every other blocker intact.
+            if plain_cow(stack,items){r.blockers.remove(&(place,Why::Unsupported));}
+        }
+    }
+}
+#[cfg(feature="qa-normal-egg-hopper-ownership")]
+fn h1_inspect_app(a:&App)->Report{
+    let mut r=inspect_app(a);
+    h1_hopper_projection(&mut r,&a.world,&a.tech,|cp|a.streamer.is_active(cp),&a.items);
+    for dim in &a.inactive{
+        // No active owner proof or chunk loading for an inactive hopper.
+        h1_hopper_projection(&mut r,&dim.world,&dim.tech,|_|false,&a.items);
+    }
     r
 }
 
