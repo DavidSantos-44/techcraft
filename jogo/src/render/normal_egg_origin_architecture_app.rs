@@ -1,6 +1,8 @@
 //! Read-only architecture diagnostic over the exact current App guards.
 //! The injected item exists only in an isolated test, never in a real world.
 use super::*;
+use std::path::PathBuf;
+use crate::horse::HorseFleet;
 #[test]
 fn normal_egg_architecture_actual_ordinary_app_refuses(){
     let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
