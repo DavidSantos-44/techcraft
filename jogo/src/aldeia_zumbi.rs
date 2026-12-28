@@ -364,7 +364,7 @@ impl Estado {
         let mut alvo = p;
         for j in 0..self.lhamas.len() {
             let n = (k + j) % self.lhamas.len();
-            let l = &mut self.lhamas[n];
+            let l = &self.lhamas[n];
             if !l.domada {
                 continue;
             }
@@ -378,15 +378,23 @@ impl Estado {
                 }
                 continue;
             }
-            if dist > 1.9 {
-                let q = l.pos + d.normalized() * (dt * 4.).min(dist - 1.9);
+            // Follow the previous tick's position, so a turn travels down the line.
+            alvo = l.pos;
+            let step = passo_caravana(dist, dt);
+            if step > 0. {
+                let q = l.pos + d.normalized() * step;
+                if self.lhamas.iter().enumerate().any(|(i, other)| {
+                    i != n && bloqueia_passagem(l.pos, q, other.pos)
+                }) {
+                    continue;
+                }
+                let l = &mut self.lhamas[n];
                 let b = q.block_pos();
                 if let Some(s) = apoio(w, b.x, b.z, b.y) {
                     l.pos = Vec3::new(q.x, s.y, q.z);
                     l.yaw = d.x.atan2(d.z);
                 }
             }
-            alvo = l.pos;
         }
     }
 }
@@ -394,4 +402,51 @@ impl Estado {
 pub enum Bebida {
     Invisibilidade,
     Leite,
+}
+
+fn passo_caravana(dist: f32, dt: f32) -> f32 {
+    let gap = dist - 1.9;
+    if gap <= 0.002 || dt <= 0.0 {
+        return 0.0;
+    }
+    // Ease into the stop. Bound long ticks so a single step cannot skip a neighbour.
+    let t = dt.min(0.1);
+    (4.0 * t).min(gap * (1.0 - (-6.0 * t).exp()))
+}
+
+fn bloqueia_passagem(from: Vec3, to: Vec3, other: Vec3) -> bool {
+    if (other.y - from.y).abs() >= 1.9 {
+        return false;
+    }
+    let distance2 = |p: Vec3| (p.x - other.x).powi(2) + (p.z - other.z).powi(2);
+    let next = distance2(to);
+    // A crowded spawn must still be able to separate.
+    next < 0.96 * 0.96 && next < distance2(from)
+}
+
+#[cfg(test)]
+mod testes_caravana {
+    use super::*;
+
+    #[test]
+    fn caravana_assenta_sem_ultrapassar() {
+        for hz in [30, 60, 180] {
+            let dt = 1.0 / hz as f32;
+            let mut gap = 8.0;
+            for _ in 0..hz * 5 {
+                gap -= passo_caravana(gap, dt);
+                assert!(gap >= 1.9);
+            }
+            assert!(gap <= 1.9021);
+            assert_eq!(passo_caravana(gap, dt), 0.0);
+        }
+    }
+
+    #[test]
+    fn caravana_respeita_vizinho_e_permite_afastamento() {
+        let p = |x| Vec3::new(x, 0.0, 0.0);
+        assert!(bloqueia_passagem(p(1.1), p(0.8), p(0.0)));
+        assert!(!bloqueia_passagem(p(0.5), p(0.8), p(0.0)));
+        assert!(passo_caravana(10.0, 3.0) <= 0.4);
+    }
 }
