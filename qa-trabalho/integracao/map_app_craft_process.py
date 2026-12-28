@@ -37,6 +37,7 @@ class OSInput:
             u.WindowFromPoint.argtypes=[W.POINT];u.WindowFromPoint.restype=W.HWND
             u.GetAncestor.argtypes=[W.HWND,W.UINT];u.GetAncestor.restype=W.HWND
             u.GetAsyncKeyState.argtypes=[C.c_int];u.GetAsyncKeyState.restype=C.c_short
+            u.MapVirtualKeyW.argtypes=[W.UINT,W.UINT];u.MapVirtualKeyW.restype=W.UINT
             u.PostMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM]
             self.h=u.FindWindowW(None,TITLE);assert self.h
             owner=W.DWORD();assert u.GetWindowThreadProcessId(self.h,C.byref(owner)) and owner.value==pid,(owner.value,pid)
@@ -87,15 +88,20 @@ class OSInput:
         assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1,"OS mouse event not queued"
     def send_key(self,key):
         self.focus();assert not self.u.GetAsyncKeyState(key)&0x8000
-        ext=1 if key==0x27 else 0
-        v=self.I();v.kind=1;v.data.ki=self.KI(key,0,ext,0,0)
+        # Physical ArrowRight must carry the real E0 4D scan rather than
+        # virtual-only VK39 with scan zero (which did not reach winit).
+        raw=self.u.MapVirtualKeyW(key,4) # MAPVK_VK_TO_VSC_EX
+        expected={0x27:0xe04d,0x1b:0x0001}[key]
+        assert raw==expected,("native physical scan mismatch",key,hex(raw),hex(expected))
+        scan=raw&0xff;ext=1 if raw&0xff00==0xe000 else 0;flags=0x8|ext
+        v=self.I();v.kind=1;v.data.ki=self.KI(0,scan,flags,0,0)
         assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
         time.sleep(.20)
         try:assert self.u.GetAsyncKeyState(key)&0x8000,"OS key down absent"
         finally:
-            v.data.ki.flags=ext|2;assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
+            v.data.ki.flags=flags|2;assert self.u.SendInput(1,C.byref(v),C.sizeof(v))==1
         time.sleep(.45);assert not self.u.GetAsyncKeyState(key)&0x8000
-        print(f'MGC_OS_KEY_OK vk={key} foreground=1 queued_down_up=2',flush=True)
+        print(f'MGC_OS_PHYSICAL_KEY_OK vk={key} native_scan={raw:04x} wVk=0 flags={flags} foreground=1 queued_down_up=2',flush=True)
     def click(self,x,y,right=False):
         if os.name=="nt":
             self.focus();W=self.W;u=self.u
