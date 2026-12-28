@@ -528,6 +528,23 @@ pub fn armadillo_ordinary_leash_process_proof()->Result<(),String>{
     // A stage marker is never a normal-world capability (even cold).
     let foreign=entry.dir.join("armadillo-growth-cena.cfg");
     std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    let foreign={
+        // The composite really owns the known signed growth marker.
+        // Its invalid signature must refuse cold load, not fall through.
+        let before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+        let mut refused=build();refused.current_world=Some(entry.clone());
+        assert!(refused.load_save_from(&entry.save_path).is_err());
+        assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,before);
+        drop(refused);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+        // An unclaimed scene marker still excludes ordinary admission,
+        // while the already valid native save can exercise legacy behavior.
+        let foreign=entry.dir.join("foreign-ordinary-cena.cfg");
+        std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+        foreign
+    };
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    let foreign_before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
     let mut legacy=build();legacy.current_world=Some(entry.clone());legacy.load_save_from(&entry.save_path)?;setup(&mut legacy);
     let pos=legacy.mobs[index(&legacy)].pos;aim(&mut legacy,pos,0.35);
     assert!(!legacy.ordinary_armadillo_leash_allowed());
@@ -535,6 +552,8 @@ pub fn armadillo_ordinary_leash_process_proof()->Result<(),String>{
     assert!(legacy.mobs[index(&legacy)].armadillo_rolled(),"foreign world keeps legacy threat behavior");
     assert_eq!(legacy.mobs[index(&legacy)].leash,Some(LeashAnchor::Player));drop(legacy);
     std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,foreign_before);
     let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
     let pos=a.mobs[index(&a)].pos;aim(&mut a,pos,0.35);
     assert!(a.ordinary_armadillo_leash_allowed());
@@ -666,6 +685,23 @@ pub fn armadillo_ordinary_undead_process_proof()->Result<(),String>{
     // Foreign signed marker must not acquire this ordinary admission.
     let foreign=entry.dir.join("armadillo-growth-cena.cfg");
     std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    let foreign={
+        // The composite really owns the known signed growth marker.
+        // Its invalid signature must refuse cold load, not fall through.
+        let before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+        let mut refused=build();refused.current_world=Some(entry.clone());
+        assert!(refused.load_save_from(&entry.save_path).is_err());
+        assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,before);
+        drop(refused);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+        // An unclaimed scene marker still excludes ordinary admission,
+        // while the already valid native save can exercise legacy behavior.
+        let foreign=entry.dir.join("foreign-ordinary-cena.cfg");
+        std::fs::write(&foreign,b"disposable foreign scope witness").map_err(|e|e.to_string())?;
+        foreign
+    };
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    let foreign_before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
     let mut legacy=build();legacy.current_world=Some(entry.clone());legacy.load_save_from(&entry.save_path)?;setup(&mut legacy);
     assert!(!legacy.ordinary_armadillo_leash_allowed());
     spawn(&mut legacy,MobKind::Husk,near);legacy.update_armadillo_threats_qa(0.05);
@@ -673,6 +709,8 @@ pub fn armadillo_ordinary_undead_process_proof()->Result<(),String>{
     spawn(&mut legacy,MobKind::Zombie,near);legacy.update_armadillo_threats_qa(0.05);
     assert!(legacy.mobs[index(&legacy)].armadillo_rolled());
     drop(legacy);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,foreign_before);
     println!("ARMADILLO_ORDINARY_UNDEAD_OK actual_completed_update=1 additions=6 excluded=5 distant_negative=1 legacy_zombie=1 cold_ard=1 foreign_legacy=1 no_new_format=1 numeric_range_unchanged=1");
     Ok(())
 }

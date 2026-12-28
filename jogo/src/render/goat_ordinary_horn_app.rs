@@ -73,9 +73,26 @@ pub fn goat_ordinary_horn_process_proof()->Result<(),String>{
         drop(a);
         let foreign=entry.dir.join("goat-horn-cena.cfg");
         std::fs::write(&foreign,b"foreign scope witness").map_err(|e|e.to_string())?;
+        #[cfg(feature="qa-general81-ordinary-composite")]
+        let foreign={
+            // The named horn room now has a signed loader. An invalid
+            // marker refuses cold load and keeps the original save exact.
+            let before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
+            let mut refused=build();refused.current_world=Some(entry.clone());
+            assert!(refused.load_save_from(&entry.save_path).is_err());
+            assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,before);
+            drop(refused);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+            let foreign=entry.dir.join("foreign-ordinary-cena.cfg");
+            std::fs::write(&foreign,b"foreign scope witness").map_err(|e|e.to_string())?;
+            foreign
+        };
+        #[cfg(feature="qa-general81-ordinary-composite")]
+        let foreign_before=std::fs::read(&entry.save_path).map_err(|e|e.to_string())?;
         let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
         assert!(!a.ordinary_armadillo_leash_allowed());drop(a);
         std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+        #[cfg(feature="qa-general81-ordinary-composite")]
+        assert_eq!(std::fs::read(&entry.save_path).map_err(|e|e.to_string())?,foreign_before);
     }
     println!("GOAT_ORDINARY_HORN_OK ordinary_feed_ray=1 actual_legacy_prepare_ram=1 stone_horn1=1 dirt_horn2=1 atomic_drop=1 cold_two=1 no_replay=1 foreign_scope_off=1 wild_unchanged=1 no_new_format=1");
     Ok(())
