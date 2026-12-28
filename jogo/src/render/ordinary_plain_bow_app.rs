@@ -27,7 +27,21 @@ fn save_title(a:&mut App){
     if a.screen==ShellScreen::Playing{pause(a)}
     assert_eq!(a.screen,ShellScreen::Paused);
     assert_eq!(a.menu_nav.selected,0);a.shell_key(KeyCode::ArrowDown);a.shell_key(KeyCode::ArrowDown);
-    a.shell_key(KeyCode::Enter);assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+    let path=scope::world_path().unwrap();let prior=std::fs::read(&path).unwrap();
+    a.shell_key(KeyCode::Enter);
+    if a.screen!=ShellScreen::Title{assert_eq!(std::fs::read(&path).unwrap(),prior,"failed save must preserve exact prior");}
+    assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+}
+fn ordinary_profiles(a:&App)->(u32,bool){
+    let t=&a.world.aldeia;let m=&a.world.masmorra;
+    assert!(t.espera.is_finite()&&(0.0..=1.0).contains(&t.espera)&&t.espera!=0.5&&t.rodada==0&&t.visita.is_none()&&t.lider.is_none()&&t.lhamas.is_empty());
+    assert!(m.perfil&&m.geradores.is_empty()&&m.peixes.is_empty()&&m.registros.is_empty());
+    (t.espera.to_bits(),m.perfil)
+}
+fn cold_profiles(g:&save::SaveGame,expect:(u32,bool)){
+    assert_eq!((g.world.aldeia.espera.to_bits(),g.world.masmorra.perfil),expect);
+    assert!(g.world.aldeia.rodada==0&&g.world.aldeia.visita.is_none()&&g.world.aldeia.lider.is_none()&&g.world.aldeia.lhamas.is_empty());
+    assert!(g.world.masmorra.geradores.is_empty()&&g.world.masmorra.peixes.is_empty()&&g.world.masmorra.registros.is_empty());
 }
 fn shot(a:&mut App)->Projectile{
     a.ordinary_plain_right_press();assert!(a.bow_draw.is_drawing());
@@ -105,14 +119,15 @@ pub fn ordinary_plain_bow_process_proof()->Result<(),String>{
     let mut expected=original_inventory;expected.slots[0]=Some(ItemStack{durability:Some(crate::item::BOW_MAX_DURABILITY-1),..bow});
     assert_eq!(a.survival.inventory,expected);
     tick(&mut a);let flight=owned(&a);assert!(flight.age>0.&&flight.ordinary_plain_arrow.unwrap().ground.is_none());
-    save_title(&mut a);assert_eq!(scope::read_game(&path)?.endgame.projectiles,vec![flight]);drop(a);
+    let prof=ordinary_profiles(&a);save_title(&mut a);let saved=scope::read_game(&path)?;assert_eq!(saved.endgame.projectiles,vec![flight]);cold_profiles(&saved,prof);drop(a);
     let mut a=open();assert_eq!(owned(&a),flight);
     arrive_ground(&mut a);let landed=owned(&a);let g=ground(&a);
     assert!(a.world.is_resident(g.block)&&a.streamer.is_active(ChunkPos::from_world(g.block.x,g.block.z)));
     pause(&mut a);let paused=ticks(&a);for _ in 0..5{assert!(!a.update_world_if_playing(0.05));}
     assert_eq!(owned(&a),landed);assert_eq!(ticks(&a),paused);
-    save_title(&mut a);let grounded_save=std::fs::read(&path).map_err(|e|e.to_string())?;
-    assert_eq!(scope::read_game(&path)?.endgame.projectiles,vec![landed]);drop(a);
+    let prof=ordinary_profiles(&a);save_title(&mut a);let grounded_save=std::fs::read(&path).map_err(|e|e.to_string())?;
+    let saved=scope::read_game(&path)?;assert_eq!(saved.endgame.projectiles,vec![landed]);cold_profiles(&saved,prof);drop(a);
+    println!("ORDINARY_PLAIN_BOW_ACTUAL_ORDINARY_PROFILES_OK flight_timer_bits=1 embedded_timer_bits=1 MSR1_empty_cold=2");
 
     // Copied grounded proof fixture only: full bag is staged before walking
     // into the actual pickup AABB. No fake pickup or fabricated ground row.

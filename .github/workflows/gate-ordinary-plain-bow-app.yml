@@ -40,6 +40,7 @@ jobs:
           cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib ordinary_plain_bow_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/obp.log"
           grep -q ORDINARY_PLAIN_BOW_CODEC_OK "$RUNNER_TEMP/obp.log"
           grep -q ORDINARY_PLAIN_BOW_CLOCK_CHAIN_OK "$RUNNER_TEMP/obp.log"
+          grep -q ORDINARY_PLAIN_BOW_SCHEMA2_OK "$RUNNER_TEMP/obp.log"
           cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib skeleton_trap_player_gear_arrow_profile_exact_ammo_and_flight -- --nocapture | tee "$RUNNER_TEMP/spb.log"
           grep -q SKELETON_TRAP_PLAYER_GEAR_PROFILE_OK "$RUNNER_TEMP/spb.log"
           cargo test --locked --manifest-path jogo/Cargo.toml --features "$FEATURES,qa-ordinary-plain-bow-proof" --lib skeleton_trap_embedded_arrow_profile_cold_exact_spb_inner -- --nocapture | tee "$RUNNER_TEMP/pge.log"
@@ -79,7 +80,7 @@ jobs:
           room="$RUNNER_TEMP/obp-scratch/app/qa-ordinary-plain-bow-room"
           private=techcraft-plain-bow-qa; if [[ "$RUNNER_OS" == Windows ]]; then private="$private.exe"; fi
           (cd "$room"; "./$private" --techcraft-qa-ordinary-plain-bow-proof) 2>&1 | tee "$RUNNER_TEMP/obp-app.log"
-          for marker in ORDINARY_PLAIN_BOW_APP_PICKUP_OK ORDINARY_PLAIN_BOW_SUPPORT_OK ORDINARY_PLAIN_BOW_CACHED_OK ORDINARY_PLAIN_BOW_EXPIRY_OK ORDINARY_PLAIN_BOW_CONTROL_OK ORDINARY_PLAIN_BOW_PARTIAL_FALLBACK_OK; do grep -q "$marker" "$RUNNER_TEMP/obp-app.log"; done
+          for marker in ORDINARY_PLAIN_BOW_ACTUAL_ORDINARY_PROFILES_OK ORDINARY_PLAIN_BOW_APP_PICKUP_OK ORDINARY_PLAIN_BOW_SUPPORT_OK ORDINARY_PLAIN_BOW_CACHED_OK ORDINARY_PLAIN_BOW_EXPIRY_OK ORDINARY_PLAIN_BOW_CONTROL_OK ORDINARY_PLAIN_BOW_PARTIAL_FALLBACK_OK; do grep -q "$marker" "$RUNNER_TEMP/obp-app.log"; done
       - name: Install Linux native X11 and software Vulkan test surface
         if: runner.os == 'Linux'
         shell: bash
@@ -133,4 +134,18 @@ jobs:
           test -s "$RUNNER_TEMP/new.spb" && test -s "$RUNNER_TEMP/new.pge"
           cmp "$RUNNER_TEMP/new.spb" "$RUNNER_TEMP/old.spb"
           cmp "$RUNNER_TEMP/new.pge" "$RUNNER_TEMP/old.pge"
-          echo ORDINARY_PLAIN_BOW_PREVIOUS_READER_OK five_refusals=5 row_only=1 legacy_exact=1 SPB1_byte_exact=1 PGE1_byte_exact=1
+          echo ORDINARY_PLAIN_BOW_PREVIOUS_READER_OK thirteen_refusals=13 row_only=1 legacy_exact=4 SPB1_byte_exact=1 PGE1_byte_exact=1
+
+      - name: Exact Stage1 scoped reader keeps old raw schema1 and refuses new private schema2
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/obp-stage1-prior"
+          git worktree add --detach "$prior" fc0ad6fa4505fdd5f020ff541e59311931a631ab
+          test "$(git -C "$prior" rev-parse HEAD)" = fc0ad6fa4505fdd5f020ff541e59311931a631ab
+          cat jogo/qa/ordinary_plain_bow_stage1_scoped_reader.rs >> "$prior/jogo/src/save/ordinary_plain_bow_profile.rs"
+          export TECHCRAFT_OBP_WITNESS="$RUNNER_TEMP/obp"
+          # Same build dependency cache only; actual source is exact old worktree.
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/obp-prior/jogo/target"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --features "$FEATURES,qa-ordinary-plain-bow-room" --lib ordinary_plain_bow_previous_scoped_schema1_exact_schema2_refused -- --nocapture | tee "$RUNNER_TEMP/obp-stage1-prior.log"
+          grep -q ORDINARY_PLAIN_BOW_PREVIOUS_SCOPED_OK "$RUNNER_TEMP/obp-stage1-prior.log"

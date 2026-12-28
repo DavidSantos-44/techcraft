@@ -58,11 +58,11 @@ pub(super) fn valid_write(seed:u64,w:&World,player:Option<&PlayerSave>,e:&SaveEx
         &&p.ordinary_plain_arrow.is_none_or(|m|fits(p,m,w,&items)))
 }
 fn canon(a:ItemStack)->Vec<u8>{let mut b=Vec::new();write_slot(&mut b,Some(a));b}
-fn row_hash(p:Projectile)->[u8;32]{
-    let raw=crate::projectile_archive::plain_bow_row(p);
-    let hex=crate::updater::sha256_hex(&raw);
+fn digest(raw:&[u8])->[u8;32]{
+    let hex=crate::updater::sha256_hex(raw);
     std::array::from_fn(|i|u8::from_str_radix(&hex[2*i..2*i+2],16).expect("sha256 hex"))
 }
+fn row_hash(p:Projectile)->[u8;32]{digest(&crate::projectile_archive::plain_bow_row(p))}
 fn peel<'a>(bytes:&'a [u8],version:u32,footer:&[u8;4],limit:usize)->Result<(Vec<u8>,&'a [u8]),SaveError>{
     if bytes.len()<24||save_version_of(bytes)!=Some(version){return Err(err())}
     let end=bytes.len()-4;let f=end-12;
@@ -108,9 +108,27 @@ fn trace_actual_alz_msr(base:&[u8]){
         }
     }
 }
-fn marked_chain(mut base:Vec<u8>)->Result<(),SaveError>{
+// Exactly the existing ordinary ALZ1/MSR1 footer shape, not a generic
+// inner-version admission. Only the private app can claim these two
+// narrowly verified no-body records.
+#[cfg(feature="qa-ordinary-plain-bow-app")]
+fn peel_ordinary_empty<'a>(bytes:&'a[u8],version:u32,n:usize)->Result<(Vec<u8>,&'a[u8]),SaveError>{
+    if bytes.len()<8+n+12||save_version_of(bytes)!=Some(version){return Err(err())}
+    let end=bytes.len()-4;let f=end-8;
+    if crc32(&bytes[..end]).to_le_bytes()!=bytes[end..]{return Err(SaveError::ChecksumMismatch)}
+    if u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize!=n{return Err(err())}
+    let inner=u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap());
+    let start=f.checked_sub(n).filter(|&i|i>=8).ok_or_else(err)?;
+    let mut b=bytes[..start].to_vec();b[4..8].copy_from_slice(&inner.to_le_bytes());b.extend(crc32(&b).to_le_bytes());
+    Ok((b,&bytes[start..f]))
+}
+fn marked_chain(mut base:Vec<u8>)->Result<u8,SaveError>{
+    #[allow(unused_mut)] let mut mask=0u8;
+    #[cfg(feature="qa-ordinary-plain-bow-app")] let mut saw_clock=false;
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_start",&base);
-    // At most OCC1 -> NWC1 -> PRJ1; no signed envelope can be hidden here.
+    // Stage1: optional OCC1/NWC1 -> PRJ1. Stage2: only the ordered,
+    // factual ALZ1 timer and MSR1 empty markers beneath a real clock.
+    // No signed or other envelope can be hidden here.
     #[cfg(feature="qa-slime-occupation-native")]
     if save_version_of(&base)==Some(occupation_profile::VERSION){
         let (next,_)=peel(&base,occupation_profile::VERSION,b"OCCF",17+16*crate::slime_population::MAX_OCCUPIED_ROWS)?;
@@ -120,21 +138,41 @@ fn marked_chain(mut base:Vec<u8>)->Result<(),SaveError>{
     #[cfg(feature="qa-native-world-clock")]
     if save_version_of(&base)==Some(native_clock_profile::VERSION){
         let (next,_)=peel(&base,native_clock_profile::VERSION,b"NWCF",21)?;base=next;
+        #[cfg(feature="qa-ordinary-plain-bow-app")] {saw_clock=true;}
         #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_after_NWC1",&base);
     }
-    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_actual_alz_msr(&base); // diagnostic only; original refusal below remains
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_actual_alz_msr(&base);
+    #[cfg(all(feature="qa-ordinary-plain-bow-app",feature="qa-aldeia"))]
+    if save_version_of(&base)==Some(aldeia::VERSAO){
+        if !saw_clock{return Err(err())}
+        let (inner,p)=peel_ordinary_empty(&base,aldeia::VERSAO,15)?;
+        let espera=f32::from_le_bytes(p[4..8].try_into().unwrap());
+        if p[..4]!=[0;4]||!(0.0..=1.0).contains(&espera)||espera==0.5
+            ||p[8..12]!=[0;4]||p[12..]!=[0,255,0]{return Err(err())}
+        let next=save_version_of(&inner);
+        if next!=Some(crate::projectile_archive::VERSION)&&next!=Some(u32::from_le_bytes(*b"MSR1")){return Err(err())}
+        mask|=1;base=inner;
+    }
+    #[cfg(all(feature="qa-ordinary-plain-bow-app",feature="qa-masmorra"))]
+    if save_version_of(&base)==Some(masmorra::VERSAO){
+        if !saw_clock{return Err(err())}
+        let (inner,p)=peel_ordinary_empty(&base,masmorra::VERSAO,7)?;
+        if p!=&[0;7]||save_version_of(&inner)!=Some(crate::projectile_archive::VERSION){return Err(err())}
+        mask|=2;base=inner;
+    }
     let (inner,payload)=crate::projectile_archive::split_game(&base)?;
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] {trace_bytes("chain_PRJ1_primitive",&inner);eprintln!("OBP_TRACE chain_PRJ1_payload={} dims={:?}",payload.len(),payload.get(4));}
     if !native_save_version(save_version_of(&inner).ok_or_else(err)?)||payload.get(..4)!=Some(b"PRJ1")||!matches!(payload.get(4),Some(&0x80)|Some(&0x81)){return Err(err())}
-    Ok(())
+    Ok(mask)
 }
 pub(super) fn wrap(mut base:Vec<u8>,w:&World,e:&SaveExtras<'_>)->Vec<u8>{
     if !w.ordinary_plain_bow_owner{return base}
     let chain=marked_chain(base.clone());
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE writer_marked_chain={chain:?}");
-    if chain.is_err(){return Vec::new()}
+    let Ok(mask)=chain else{return Vec::new()};
     let rows:Vec<_>=slots(e).iter().enumerate().filter_map(|(i,p)|p.ordinary_plain_arrow.map(|m|(i,*p,m))).collect();
-    let mut out=Vec::new();out.push(1);out.extend(SEED.to_le_bytes());out.push(Dimension::Overworld.id());out.extend((rows.len()as u32).to_le_bytes());
+    let mut out=Vec::new();out.push(if mask==0{1}else{2});out.extend(SEED.to_le_bytes());out.push(Dimension::Overworld.id());out.extend((rows.len()as u32).to_le_bytes());
+    if mask!=0{out.push(mask);out.extend(digest(&base));}
     for(i,p,m)in rows{
         out.extend((i as u32).to_le_bytes());out.extend(row_hash(p));out.push(u8::from(m.flight.critical));
         out.extend(m.flight.phase.to_le_bytes());out.extend(m.flight.rng.to_le_bytes());
@@ -164,7 +202,18 @@ pub(crate) fn persist_scoped(path:&Path,bytes:&[u8])->Result<(),SaveError>{
 pub(crate) fn open_scoped(bytes:&[u8])->Result<SaveGame,SaveError>{
     if decoding_inner(){return Err(err())}
     let (inner,payload)=peel(bytes,VERSION,FOOT,MAX_PAYLOAD)?;
-    marked_chain(inner.clone())?;
+    let mask=marked_chain(inner.clone())?;
+    let mut r=Reader{data:payload,at:0};
+    let schema=r.u8()?;
+    if r.u64()?!=SEED||r.u8()?!=Dimension::Overworld.id(){return Err(err())}
+    let count=r.u32()?as usize;if count>MAX{return Err(err())}
+    if schema==1 {
+        if mask!=0{return Err(err())}
+    } else if cfg!(feature="qa-ordinary-plain-bow-app")&&schema==2&&mask!=0 {
+        let claimed=r.u8()?;
+        let witness:[u8;32]=r.take(32)?.try_into().unwrap();
+        if claimed!=mask||witness!=digest(&inner){return Err(err())}
+    }else{return Err(err())}
     READ.with(|v|v.set(1));let _reset=Reset;
     let game=game_from_bytes(&inner);
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] eprintln!("OBP_TRACE inner_generic={:?}",game.as_ref().map(|g|(g.endgame.projectiles.len(),g.world.ordinary_plain_bow_owner)));
@@ -172,9 +221,6 @@ pub(crate) fn open_scoped(bytes:&[u8])->Result<SaveGame,SaveError>{
     if READ.with(|v|v.get())!=2||!game.world.ordinary_plain_bow_owner||game.base_seed!=SEED||!scope(&game.world)||game.dimension!=Dimension::Overworld||game.player.is_none()
         ||game.endgame.projectiles.len()>MAX||game.others.iter().any(|o|o.world.ordinary_plain_bow_owner||!o.endgame.projectiles.is_empty()||!o.endgame.shulkers.bolts.is_empty())
         ||!game.endgame.shulkers.bolts.is_empty(){return Err(err())}
-    let mut r=Reader{data:payload,at:0};
-    if r.u8()?!=1||r.u64()?!=SEED||r.u8()?!=Dimension::Overworld.id(){return Err(err())}
-    let count=r.u32()?as usize;if count>MAX{return Err(err())}
     let items=ItemRegistry::new();let mut prev=None;
     for _ in 0..count{
         let i=r.u32()?as usize;if i>=MAX||prev.is_some_and(|v|v>=i){return Err(err())}prev=Some(i);
@@ -287,4 +333,104 @@ mod tests{
         }
         println!("ORDINARY_PLAIN_BOW_CODEC_OK zero_anchor=1 flight=1 embedded=1 legacy=1 native_fields_separate=1 raw_marked_sha256=2 exact_cold=2 unscoped_refused=4 malformed=11 foreign=2 mixed=1");
     }
+    #[cfg(all(feature="qa-ordinary-plain-bow-app",feature="qa-aldeia",feature="qa-masmorra"))]
+    #[test]
+    fn ordinary_plain_bow_stage2_exact_ordinary_empty_carriers(){
+        fn timer(w:&mut World,p:&PlayerSave){
+            let mut a=std::mem::take(&mut w.aldeia);
+            assert!(a.ciclo(w,p.pos,0.001,false).is_none());
+            assert!(a.espera!=0.5&&a.rodada==0&&a.visita.is_none()&&a.lider.is_none()&&a.lhamas.is_empty());
+            w.aldeia=a;
+        }
+        fn native_clock(w:&mut World){w.native_clock=Some(crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap());}
+        fn legacy(state:&EndgameState)->EndgameState{let mut e=state.clone();for p in &mut e.projectiles{p.ordinary_plain_arrow=None;}e}
+        fn legacy_layer(mut b:Vec<u8>,version:u32,payload:&[u8])->Vec<u8>{
+            let inner=save_version_of(&b).unwrap();b.truncate(b.len()-4);b.extend(payload);b.extend((payload.len()as u32).to_le_bytes());b.extend(inner.to_le_bytes());
+            b[4..8].copy_from_slice(&version.to_le_bytes());b.extend(crc32(&b).to_le_bytes());b
+        }
+        fn nwc(mut b:Vec<u8>,payload:&[u8])->Vec<u8>{
+            let inner=save_version_of(&b).unwrap();b.truncate(b.len()-4);b.extend(payload);b.extend((payload.len()as u32).to_le_bytes());b.extend(inner.to_le_bytes());b.extend(b"NWCF");
+            b[4..8].copy_from_slice(&native_clock_profile::VERSION.to_le_bytes());b.extend(crc32(&b).to_le_bytes());b
+        }
+        fn check(w:&World,state:&EndgameState,p:&PlayerSave,mask:u8)->(Vec<u8>,Vec<u8>){
+            let bytes=encode(w,state,p);let g=open_scoped(&bytes).unwrap();
+            let (inner,payload)=peel(&bytes,VERSION,FOOT,MAX_PAYLOAD).unwrap();
+            assert_eq!(payload[0],2);assert_eq!(payload[14],mask);assert_eq!(&payload[15..47],&digest(&inner));
+            assert_eq!(marked_chain(inner.clone()).unwrap(),mask);
+            assert_eq!(g.world.aldeia,w.aldeia);
+            assert_eq!(g.world.masmorra.perfil,w.masmorra.perfil);
+            assert!(g.world.masmorra.geradores.is_empty()&&g.world.masmorra.peixes.is_empty()&&g.world.masmorra.registros.is_empty());
+            assert_eq!(g.endgame.projectiles,state.projectiles);
+            assert_eq!(encode(&g.world,&g.endgame,g.player.as_ref().unwrap()),bytes);
+            assert!(game_from_bytes(&bytes).is_err()&&game_from_bytes(&inner).is_err());
+            (bytes,inner)
+        }
+        fn check_legacy(w:&World,state:&EndgameState,p:&PlayerSave)->Vec<u8>{
+            let bytes=encode(w,state,p);let g=game_from_bytes(&bytes).unwrap();
+            assert!(!g.world.ordinary_plain_bow_owner);assert_eq!(g.world.aldeia,w.aldeia);
+            assert_eq!(g.world.masmorra.perfil,w.masmorra.perfil);
+            assert_eq!(encode(&g.world,&g.endgame,g.player.as_ref().unwrap()),bytes);bytes
+        }
+        // Independent canonical source ALZ1 timer, not a forged payload.
+        let mut a=World::new(SEED);let (state,player)=fixture(&mut a);native_clock(&mut a);timer(&mut a,&player);
+        assert!(!a.masmorra.perfil);let clean=legacy(&state);
+        let old_alz=check_legacy(&a,&clean,&player);
+        a.ordinary_plain_bow_owner=true;let (alz,alz_inner)=check(&a,&state,&player,1);
+        // Independent real generated MSR1 marker: existing chunk indexing
+        // finds a natural generator; no active body or generator spawned.
+        let mut w=World::new(SEED);let (state,p)=fixture(&mut w);native_clock(&mut w);
+        for radius in 2..=6{
+            if w.masmorra.perfil{break}
+            w.generate_area(crate::chunk::ChunkPos::new(0,0),radius);
+        }
+        assert!(w.masmorra.perfil,"actual generated empty dungeon profile");
+        assert!(w.masmorra.geradores.is_empty()&&w.masmorra.peixes.is_empty()&&w.masmorra.registros.is_empty());
+        assert_eq!(w.aldeia,crate::aldeia_zumbi::Estado::default());
+        let clean=legacy(&state);let old_msr=check_legacy(&w,&clean,&p);
+        w.ordinary_plain_bow_owner=true;let (msr,msr_inner)=check(&w,&state,&p,2);
+        timer(&mut w,&p);
+        w.ordinary_plain_bow_owner=false;let old_both=check_legacy(&w,&clean,&p);w.ordinary_plain_bow_owner=true;
+        let (both,inner)=check(&w,&state,&p,3);let (zero,zero_inner)=check(&w,&EndgameState::default(),&p,3);
+        let (_,payload)=peel(&both,VERSION,FOOT,MAX_PAYLOAD).unwrap();
+        let (alz_raw,clock_payload)=peel(&inner,native_clock_profile::VERSION,b"NWCF",21).unwrap();
+        let (msr_raw,alz_payload)=peel_ordinary_empty(&alz_raw,aldeia::VERSAO,15).unwrap();
+        let (prj,msr_payload)=peel_ordinary_empty(&msr_raw,masmorra::VERSAO,7).unwrap();
+        assert_eq!(save_version_of(&prj),Some(crate::projectile_archive::VERSION));
+        // Exact committed chain claim retained while reconstructing CRCs.
+        let rebuild=|al:&[u8],ms:&[u8]|nwc(legacy_layer(legacy_layer(prj.clone(),masmorra::VERSAO,ms),aldeia::VERSAO,al),clock_payload);
+        for changed in [
+            nwc(msr_raw.clone(),clock_payload), // missing ALZ1
+            nwc(legacy_layer(prj.clone(),aldeia::VERSAO,alz_payload),clock_payload), // missing MSR1
+            nwc(prj.clone(),clock_payload), // both missing
+            nwc(legacy_layer(legacy_layer(prj.clone(),aldeia::VERSAO,alz_payload),masmorra::VERSAO,msr_payload),clock_payload), // reorder
+            nwc(legacy_layer(alz_raw.clone(),aldeia::VERSAO,alz_payload),clock_payload), // repeat
+            nwc(legacy_layer(msr_raw.clone(),u32::MAX,alz_payload),clock_payload), // unknown
+        ]{assert!(open_scoped(&seal(changed,payload)).is_err())}
+        for(at,value)in [(0,1),(8,1),(12,1),(13,0),(14,1)]{
+            let mut bad=alz_payload.to_vec();bad[at]=value;assert!(open_scoped(&seal(rebuild(&bad,msr_payload),payload)).is_err());}
+        let mut bad=alz_payload.to_vec();bad[4..8].copy_from_slice(&f32::NAN.to_le_bytes());assert!(open_scoped(&seal(rebuild(&bad,msr_payload),payload)).is_err());
+        let mut changed=alz_payload.to_vec();changed[4..8].copy_from_slice(&0.25f32.to_le_bytes());
+        let valid_shape=rebuild(&changed,msr_payload);assert_eq!(marked_chain(valid_shape.clone()).unwrap(),3);
+        assert!(open_scoped(&seal(valid_shape,payload)).is_err(),"retained whole-inner witness");
+        for at in [0,4,5]{let mut bad=msr_payload.to_vec();bad[at]=1;assert!(open_scoped(&seal(rebuild(alz_payload,&bad),payload)).is_err());}
+        for(at,value)in[(0,1),(14,0),(14,1),(14,4),(15,payload[15]^1)]{
+            let mut bad=payload.to_vec();bad[at]=value;assert!(open_scoped(&seal(inner.clone(),&bad)).is_err());}
+        // Actual valid ordinary active writer shapes are not private room
+        // claims. Existing old codecs can still read them in unowned saves.
+        let ordinary_timer=w.aldeia.clone();
+        assert!(w.aldeia.chegar(p.pos,w.seed));assert!(w.aldeia.visita.is_some());
+        assert!(encode(&w,&state,&p).is_empty());w.ordinary_plain_bow_owner=false;
+        assert!(game_from_bytes(&encode(&w,&clean,&p)).is_ok());
+        w.aldeia=ordinary_timer;w.ordinary_plain_bow_owner=true;
+        let spawner=IVec3::new(6,229,6);w.set_block_quiet(spawner,crate::masmorra::GERADOR);
+        assert!(!w.masmorra.geradores.is_empty());
+        assert!(encode(&w,&state,&p).is_empty());w.ordinary_plain_bow_owner=false;
+        assert!(game_from_bytes(&encode(&w,&clean,&p)).is_ok());
+        if let Some(dir)=std::env::var_os("TECHCRAFT_OBP_WITNESS"){
+            let dir=Path::new(&dir);
+            for(name,bytes)in [("alz.obp",&alz),("alz.inner",&alz_inner),("msr.obp",&msr),("msr.inner",&msr_inner),("both.obp",&both),("both.inner",&inner),("both-zero.obp",&zero),("both-zero.inner",&zero_inner),("legacy-alz.dvxl",&old_alz),("legacy-msr.dvxl",&old_msr),("legacy-alz-msr.dvxl",&old_both)]{std::fs::write(dir.join(name),bytes).unwrap();}
+        }
+        println!("ORDINARY_PLAIN_BOW_SCHEMA2_OK native_timer_only=1 native_generated_empty=1 mask1=1 mask2=1 mask3=1 zero=1 whole_inner_sha=1 current_unscoped=1 retained_claim_rejected=1 malformed_claims=1 old_active_unchanged=1 old_ordinary_exact=3");
+    }
+
 }
