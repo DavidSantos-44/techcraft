@@ -512,3 +512,6 @@ mod cartography_sampling_core;
 mod cartography_raster_rgba;
 #[cfg(all(test,feature="qa-cartography-table-session"))]
 mod cartography_table_session;
+
+#[cfg(all(test,feature="qa-cartography-map2-app"))]
+mod cartography_item_carrier;

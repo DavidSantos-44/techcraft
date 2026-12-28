@@ -2687,7 +2687,11 @@ pub use composter_app::composter_runtime_process_probe;
 pub use composter_app::composter_hopper_runtime_process_probe;
 #[cfg(feature="qa-composter-dual-runtime")]
 pub use composter_app::composter_dual_runtime_process_probe;
+#[cfg(all(test,feature="qa-cartography-map2-app"))]
+mod cartography_app_qa;
 struct App {
+    #[cfg(all(test,feature="qa-cartography-map2-app"))]
+    map2_session:Option<cartography_app_qa::Session>,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
     composter_test_root:Option<std::path::PathBuf>,
     #[cfg(any(all(test,feature="qa-composter-clock"),feature="qa-composter-runtime"))]
@@ -3156,6 +3160,8 @@ impl App {
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         let mut app = Self {
+            #[cfg(all(test,feature="qa-cartography-map2-app"))]
+            map2_session:None,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
             composter_test_root:{
                 #[cfg(feature="qa-composter-runtime")]
@@ -6692,6 +6698,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.is_some(){self.map2_use(initial_click);return;}
         #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
         if self.world.qa_shelves_multi.is_some(){self.shelf_multi_use(initial_click);return;}
         #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -10856,6 +10864,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.as_ref().is_some_and(|s|!s.matches(self)){return;}
         #[cfg(any(all(test,feature="qa-grindstone-app"),feature="qa-grindstone-runtime"))]
         if self.grindstone_qa.is_some(){self.grindstone_qa_click(right_button);return;}
         #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
@@ -11206,6 +11216,8 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.is_some(){return;}
         #[cfg(feature="qa-skeleton-trap-app")] if self.skeleton_trap.is_some(){return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
         if crate::chiseled_bookshelf_runtime::active()&&target!=Dimension::Overworld{return;}
@@ -12075,6 +12087,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.as_ref().is_some_and(|s|new_city.is_some()||!s.save_preflight(self)){self.show_error("MAPA QA","Sala ou portador inválido. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(all(feature="qa-goat-native-ram-app",not(feature="qa-goat-native-ram-stage")))]
         if self.goat_native_session.is_some(){self.show_error("NÃO DEU PARA SALVAR","Bancada de investida ainda sem arquivo nativo; arquivo anterior preservado.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-goat-repeat-app")]
@@ -12185,6 +12199,8 @@ impl App {
         #[cfg(feature="qa-skeleton-trap-item-app")]
         skeleton_item_projection:Option<(&str,&save::skeleton_item_profile::Rows)>,
     )->bool{
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.as_ref().is_some_and(|s|new_city.is_some()||!s.save_preflight(self)){self.show_error("MAPA QA","Sala ou portador inválido. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}
         #[cfg(feature="qa-aldeia")]
         if !self.world.aldeia.valid_cargo(&self.items)||self.inactive.iter().any(|d|!d.world.aldeia.valid_cargo(&self.items)){
             self.show_error("NÃO DEU PARA SALVAR","Carga da lhama inválida para ALZ1. Arquivo anterior mantido.".into(),ShellScreen::Paused);return false;
@@ -12272,7 +12288,13 @@ impl App {
                 ShellScreen::Paused);
             return false;
         }
-        if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let map_projection=match self.map2_session.as_ref().map(|s|s.projection(self)).transpose(){Ok(p)=>p,Err(e)=>{self.show_error("MAPA QA",e,ShellScreen::Paused);return false;}};
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let live_drops=map_projection.as_ref().map_or(self.drops.as_slice(),|p|p.ordinary_drops.as_slice());
+        #[cfg(not(all(test,feature="qa-cartography-map2-app")))]
+        let live_drops=&self.drops;
+        if let Err(error) = self.world.set_drop_records(live_drops, &self.items)
             .and_then(|()| self.world.set_orb_records(&self.orbs))
             .and_then(|()| {
                 for dim in &mut self.inactive {
@@ -12458,9 +12480,15 @@ impl App {
         );
         #[cfg(feature="qa-parrot-shoulder-app")]
         let player={let mut p=player;p.parrot_shoulders=self.parrot_shoulders.clone();p};
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let player=if let Some(p)=map_projection.as_ref(){if !p.matches_live(&player,&self.chests,&self.drops){self.show_error("MAPA QA","Projeção mudou; arquivo anterior mantido.".into(),ShellScreen::Paused);return false;}p.player.clone()}else{player};
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let map_chests=map_projection.as_ref().map_or(&self.chests,|p|&p.chests);
+        #[cfg(not(all(test,feature="qa-cartography-map2-app")))]
+        let map_chests=&self.chests;
         let extras = save::SaveExtras {
             furnaces: &self.furnaces,
-            chests: &self.chests,
+            chests: map_chests,
             button_timers: self.redstone.button_timers(),
             enchanting: &self.enchanting,
             anvils: &self.anvils,
@@ -12521,6 +12549,14 @@ impl App {
                 }
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
+        }
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if let Some(projection)=map_projection.as_ref(){
+            let result=(||->Result<String,String>{let session=self.map2_session.as_ref().ok_or("Map session absent")?;
+                let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,&others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+                session.persist_native(&save_path,&bytes,projection,&self.items)
+            })();
+            return match result{Ok(sha)=>{self.map2_session.as_mut().unwrap().committed(sha);true},Err(e)=>{self.show_error("MAPA QA",e,ShellScreen::Paused);false}};
         }
         #[cfg(feature="qa-chiseled-bookshelf-multi-app")]
         if let Some(state)=self.world.qa_shelves_multi.as_ref(){
@@ -12843,6 +12879,15 @@ impl App {
         &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
         phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
     ) -> Result<(),String> {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let mut map_loaded_state=None;
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        let map_loaded=if let Some(session)=self.map2_session.as_ref(){
+            if root.is_some()||shulker.is_some()||phantom_root.is_some(){return Err("Map2 other scope refused".into());}
+            let loaded=session.load_app(self,path)?;map_loaded_state=Some((loaded.maps,loaded.live_drops));Some(Ok((None,None,loaded.game)))
+        }else{if path.parent().is_some_and(|p|p.join("qa-map2-persist-world.txt").exists()){return Err("Map2 room requires its detached scope".into());}None};
+        #[cfg(not(all(test,feature="qa-cartography-map2-app")))]
+        let map_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         #[cfg(not(feature="qa-skeleton-egg-app"))] if path.parent().is_some_and(|p|p.join("equine-egg-cena.cfg").symlink_metadata().is_ok()){return Err("Ovo de equino exige executável QA".into());}
         #[cfg(feature="qa-skeleton-egg-app")] if equine_egg_app::claims(path)&&!equine_egg_app::signed(path){return Err("EGE1 fora da bancada de equino assinada".into());}
         #[cfg(not(feature="qa-spawn-egg-app"))] if path.parent().is_some_and(|p|p.join("spawn-egg-cena.cfg").symlink_metadata().is_ok()){return Err("Ovos de geração exigem executável QA".into());}
@@ -12982,7 +13027,7 @@ impl App {
         #[cfg(not(feature="qa-end-java-runtime"))]
         let java_loaded:Option<Result<(_,_,save::SaveGame),String>>=None;
         if java_loaded.is_some()&&(bat_loaded.is_some()||endermite_loaded.is_some()||compost_clock_loaded.is_some()||compost_loaded.is_some()||shelf_loaded.is_some()||golem_result.is_some()||feather_loaded.is_some()||private_stonecutter||snowball_marker){return Err("Perfil Java incompatível com outra bancada".into());}
-        let loaded=if let Some(r)=java_loaded{r}else if let Some(r)=endermite_loaded{r}else if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
+        let loaded=if let Some(r)=map_loaded{r}else if let Some(r)=java_loaded{r}else if let Some(r)=endermite_loaded{r}else if let Some(r)=bat_loaded{r}else if let Some(r)=compost_clock_loaded{r}else if let Some(r)=compost_loaded{r}else if let Some(r)=shelf_loaded{r}else if let Some(r)=golem_result{r}else if let Some(r)=feather_loaded{r}else if private_stonecutter {
             #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
             {save::load_private_stonecutter(path).map(|game|(None,None,game)).map_err(|e|e.to_string())}
             #[cfg(not(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime"))))]
@@ -13451,6 +13496,8 @@ impl App {
                     }
                 }
                 self.drops = self.world.take_drop_records();
+                #[cfg(all(test,feature="qa-cartography-map2-app"))]
+                if let Some((maps,live_drops))=map_loaded_state.take(){self.drops=live_drops;self.map2_session.as_mut().expect("bound map room").restore_map_state(maps);}
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;

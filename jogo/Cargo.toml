@@ -102,6 +102,7 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
+qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
 main-consolidada = [

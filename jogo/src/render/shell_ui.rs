@@ -168,6 +168,8 @@ impl App {
     }
 
     pub(super) fn refresh_worlds(&mut self) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if let Some(s)=self.map2_session.as_ref(){let worlds=s.worlds_path();self.refresh_worlds_at(&worlds,None,None);return;}
         #[cfg(feature = "qa-end-native")]
         let deferred = std::env::var_os("TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT").map(PathBuf::from);
         #[cfg(not(feature = "qa-end-native"))]
@@ -815,6 +817,8 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.as_ref().is_some_and(|s|!s.allows_open(self,&entry.save_path)){self.show_error("MAPA QA","Somente sala de mapa vinculada.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-end-java-runtime")]
         if crate::launch_root::authenticated_java_end_scope().is_some()&&!crate::end_city_scene::session_java_qa::scope::matches(&entry.save_path){
             self.show_error("MUNDO NÃO AUTORIZADO","Use apenas a sala End procedural deste pacote.".into(),ShellScreen::Worlds);return;
@@ -1107,6 +1111,8 @@ impl App {
     }
 
     pub(super) fn create_world(&mut self) {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.is_some(){self.show_error("MAPA QA","Criação bloqueada na sala de teste.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-recovery-compass-runtime")]
         if crate::recovery_qa::active(){self.show_error("CRIAÇÃO BLOQUEADA","A bancada Bússola R usa somente o mundo preparado.".into(),ShellScreen::Worlds);return;}
         #[cfg(feature="qa-chiseled-bookshelf-runtime")]
@@ -1254,6 +1260,8 @@ impl App {
 
     /// Ativa um botão da casca. Devolve true se é para sair do jogo.
     fn activate(&mut self, id: ButtonId) -> bool {
+        #[cfg(all(test,feature="qa-cartography-map2-app"))]
+        if self.map2_session.is_some()&&matches!(id,ButtonId::NewWorld|ButtonId::DeleteWorld){return false;}
         self.audio.play(Sound::UiClick, 0.8);
         match id {
             ButtonId::Play => {
