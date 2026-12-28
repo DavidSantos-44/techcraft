@@ -1377,8 +1377,7 @@ fn catalogo_criativo_desenha_purpur_e_vidro_locais_sem_substituir_barra() {
     assert!(pack.item_icon("bloco de purpur").is_none());
     let aspect = 16./9.;
     let layout = creative_layout(aspect);
-    let purpur = SlotView { name:Some("bloco de purpur"), count:64, color:Some([0.3,0.5,0.4,1.]),
-        ..SlotView::default() };
+    let purpur = { let mut v=SlotView::default(); v.name=Some("bloco de purpur"); v.count=64; v.color=Some([0.3,0.5,0.4,1.]); v };
     let catalog = [purpur;45];
     let inventory = [purpur;36];
     let vertices = build_creative_ui_with_pack(aspect,&layout,&catalog,&inventory,Some(purpur),
@@ -1442,11 +1441,9 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
         let def = registry.get(*id).unwrap();
         // A casca do jogo envia a fase em tile e não envia nome para a bússola.
         if *id == jogo_voxel::item::ITEM_COMPASS {
-            SlotView { color:Some([0.82,0.86,0.88,1.]), count:1, tile:7,
-                icon:IconKind::Compass, ..SlotView::default() }
+            { let mut v=SlotView::new(IconKind::Compass,[0.82,0.86,0.88,1.],1); v.tile=7; v }
         } else {
-            SlotView { name:Some(def.name), color:Some([0.2,0.4,0.6,1.]), count:def.max_stack,
-                ..SlotView::default() }
+            { let mut v=SlotView::default(); v.name=Some(def.name); v.color=Some([0.2,0.4,0.6,1.]); v.count=def.max_stack; v }
         }
     }).collect();
     let v = build_creative_ui_with_pack(aspect,&layout,&slots,&[SlotView::default();36],None,
@@ -1592,9 +1589,9 @@ fn retrato_usa_camadas_ferro_locais_so_nas_pecas_equipadas() {
         v.iter().any(|v|v.color[0]>0.20 && v.color[0]>4.*v.color[1]),
         v.iter().any(|v|v.color[2]>0.20 && v.color[2]>4.*v.color[1]));
     assert_eq!(colors(&render(&eq)),(false,false));
-    eq[0]=SlotView { name:Some("capacete de ferro"),color:Some([0.65,0.65,0.65,1.]),..Default::default() };
+    eq[0]={ let mut v=SlotView::default(); v.name=Some("capacete de ferro"); v.color=Some([0.65,0.65,0.65,1.]); v };
     assert_eq!(colors(&render(&eq)),(true,false));
-    eq[2]=SlotView { name:Some("calca de ferro"),color:Some([0.65,0.65,0.65,1.]),..Default::default() };
+    eq[2]={ let mut v=SlotView::default(); v.name=Some("calca de ferro"); v.color=Some([0.65,0.65,0.65,1.]); v };
     assert_eq!(colors(&render(&eq)),(true,true));
     eq[0]=SlotView::default();
     assert_eq!(colors(&render(&eq)),(false,true));
@@ -1691,7 +1688,7 @@ fn tooltip_do_item_cabe_nos_cantos_e_some_ao_arrastar() {
         solid_png(256,256,[101,101,101,255]))])).unwrap();
     let pack=load_from_path(&jar).unwrap();
     let mut slots=[SlotView::default();36];
-    slots[0]=SlotView { name:Some("graveto"),color:Some([0.6,0.5,0.4,1.]),count:3,..Default::default() };
+    slots[0]={ let mut v=SlotView::default(); v.name=Some("graveto"); v.color=Some([0.6,0.5,0.4,1.]); v.count=3; v };
     let layout=java_inventory_layout(1280,720);
     let (l,b,r,t)=layout.inventory[0];
     let mouse=((l+r)*0.5,(b+t)*0.5);
@@ -1730,7 +1727,7 @@ fn painel_da_bigorna_usa_arte_local_e_slots_correspondentes() {
     std::fs::write(&jar,encode_zip(&entries)).unwrap();
     let pack = load_from_path(&jar).unwrap();
     let empty = SlotView::default();
-    let item = SlotView { color: Some([0.7,0.7,0.7,1.]), name:Some("espada de ferro"), ..empty };
+    let item = { let mut v=empty; v.color=Some([0.7,0.7,0.7,1.]); v.name=Some("espada de ferro"); v };
     for (w,h) in [(1280,720),(640,960),(320,200)] {
         let l = java_anvil_layout(w,h);
         let center = |r:(f32,f32,f32,f32)| ((r.0+r.2)*0.5,(r.1+r.3)*0.5);
@@ -1867,8 +1864,7 @@ fn icones_do_end_usam_folhas_locais_no_criativo_sem_trocar_a_barra() {
     assert!(sentinels.iter().all(|id| ids.contains(id)));
     let slots = sentinels.map(|id| {
         let item = registry.get(id).unwrap();
-        SlotView { name: Some(item.name), count: 1, color: Some([0.4, 0.3, 0.2, 1.]),
-            ..SlotView::default() }
+        { let mut v=SlotView::default(); v.name=Some(item.name); v.count=1; v.color=Some([0.4,0.3,0.2,1.]); v }
     });
     let aspect = 16. / 9.;
     let layout = creative_layout(aspect);
@@ -1912,7 +1908,7 @@ fn trocas_mantem_o_sprite_atual_nos_slots_e_no_mouse_sem_tocar_a_barra() {
     ]);
     std::fs::write(&jar, data).unwrap();
     let pack = load_from_path(&jar).unwrap();
-    let view = SlotView { name: Some("bafo de dragão"), count: 1, color: Some([0.2, 0.5, 0.4, 1.]), ..SlotView::default() };
+    let view = { let mut v=SlotView::default(); v.name=Some("bafo de dragão"); v.count=1; v.color=Some([0.2,0.5,0.4,1.]); v };
     let offers = [TradeOfferView {
         cost: view, result: view, label:"Teste".into(), uses: 0, max_uses: 4, locked: false, affordable: true,
     }];
@@ -2100,7 +2096,7 @@ fn png_de_blocos_preserva_forma_no_inventario_e_criativo_sem_mudar_barra() {
     let creative_layout=creative_layout(aspect);
     let inv_layout=java_inventory_layout(1280,720);
     let mut slots=[SlotView::default();36];
-    slots[0]=SlotView {name:Some("escada de madeira"),color:Some([0.;4]),count:1,..SlotView::default()};
+    slots[0]={ let mut v=SlotView::default(); v.name=Some("escada de madeira"); v.color=Some([0.;4]); v.count=1; v };
     let creative=build_creative_ui_with_pack(aspect,&creative_layout,&slots[..1],&slots,
         None,(0.,0.),"",false,0,1,None,Some(&pack));
     let inv=build_java_inventory_ui_with_pack(aspect,&inv_layout,&slots,&[SlotView::default();4],

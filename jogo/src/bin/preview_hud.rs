@@ -84,12 +84,7 @@ fn write_ppm(path: &std::path::Path, img: &[[f32; 3]]) {
 }
 
 fn slot(icon: IconKind, color: [f32; 3], count: u8) -> SlotView {
-    SlotView {
-        color: Some([color[0], color[1], color[2], 1.0]),
-        count,
-        icon,
-        ..Default::default()
-    }
+    SlotView::new(icon, [color[0], color[1], color[2], 1.0], count)
 }
 
 /// Itens variados para encher inventário/hotbar da prévia.
