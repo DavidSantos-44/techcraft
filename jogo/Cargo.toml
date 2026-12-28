@@ -102,6 +102,7 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 qa-cartography-graphics-capability = ["render"]
 qa-cartography-graphics-runtime = ["render","qa-item-components-live"]
+qa-cartography-app-readonly = ["render","qa-item-components-live"]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
 qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]

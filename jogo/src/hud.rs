@@ -2192,6 +2192,12 @@ pub fn build_java_hotbar_backdrop(aspect: f32, selected: usize) -> Option<Vec<Hu
 
 /// Geometria da hotbar (mira opcional + 9 slots). Compartilhada por
 /// `build_hud` (legado, só cores = blocos) e pelo HUD de survival.
+#[cfg(feature="qa-cartography-app-readonly")]
+pub(crate) fn map_app_readonly_hotbar_rect(aspect:f32,selected:usize)->Option<Rect>{
+    if selected>=9||java_hotbar_sprites().is_some(){return None;}
+    let (x,bottom,w,h,gap)=hotbar_geometry(aspect.max(0.1));
+    let left=x+selected as f32*(w+gap);Some((left,bottom,left+w,bottom+h))
+}
 fn hotbar_geometry(aspect: f32) -> (f32, f32, f32, f32, f32) {
     // (x_start, y_bottom, slot_w, slot_h, gap)
     let slot_h = 0.115;

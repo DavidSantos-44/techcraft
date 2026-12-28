@@ -913,6 +913,8 @@ struct Gfx {
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
     /// que a GPU desenhou, nao so inicializou).
     frames_presented: u64,
+    #[cfg(feature="qa-cartography-app-readonly")]
+    map_app_overlay:Option<map_app_readonly::Overlay>,
     #[cfg(feature="qa-end-panorama")]
     scenic_reported:bool,
     #[cfg(feature="qa-end-panorama")]
@@ -1111,6 +1113,11 @@ impl Gfx {
             &&matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb);
         #[allow(unused_mut)]
         let mut surface_usage=wgpu::TextureUsages::RENDER_ATTACHMENT;
+        #[cfg(feature="qa-cartography-app-readonly")]
+        {
+            if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC)||!matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb){return Err("MGA exige surface COPY_SRC RGBA/BGRA real".into());}
+            surface_usage|=wgpu::TextureUsages::COPY_SRC;
+        }
         #[cfg(feature="qa-end-panorama")]
         if scenic_capture{surface_usage|=wgpu::TextureUsages::COPY_SRC;}
         let config = wgpu::SurfaceConfiguration {
@@ -1985,6 +1992,8 @@ impl Gfx {
             umbra,
             entity_buffer,
             frames_presented: 0,
+            #[cfg(feature="qa-cartography-app-readonly")]
+            map_app_overlay:None,
             #[cfg(feature="qa-end-panorama")]
             scenic_reported:false,
             #[cfg(feature="qa-end-panorama")]
@@ -2639,6 +2648,12 @@ impl Gfx {
                 pass.draw(0..hud_count as u32, 0..1);
             }
         }
+        #[cfg(feature="qa-cartography-app-readonly")]
+        let mga_capture=if let Some(overlay)=self.map_app_overlay.as_mut(){
+            match overlay.draw_capture(&self.device,&self.queue,&mut encoder,&view,&frame.texture,self.config.width,self.config.height){
+                Ok(c)=>Some(c),Err(e)=>{overlay.failure=Some(e);return stats;}
+            }
+        }else{None};
         #[cfg(feature="qa-end-panorama")]
         let capture={
             let ready=!self.scenic_reported&&!scenic_targets.is_empty()&&scenic_drawn>0&&stats.quads_drawn>0
@@ -2653,6 +2668,11 @@ impl Gfx {
             }else{None}
         };
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-cartography-app-readonly")]
+        if let Some(capture)=mga_capture{
+            let overlay=self.map_app_overlay.as_mut().expect("MGA capture owner");
+            match capture.finish(&self.device,overlay){Ok(())=>{},Err(e)=>{overlay.failure=Some(e);return stats;}}
+        }
         #[cfg(feature="qa-end-panorama")]
         if let Some(capture)=capture{
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
@@ -2670,6 +2690,8 @@ impl Gfx {
 }
 
 // ---- aplicação ----
+#[cfg(feature="qa-cartography-app-readonly")]
+pub(crate) mod map_app_readonly;
 
 #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))]
 mod chiseled_bookshelf_app;
@@ -2690,6 +2712,8 @@ pub use composter_app::composter_dual_runtime_process_probe;
 #[cfg(all(test,feature="qa-cartography-map2-app"))]
 mod cartography_app_qa;
 struct App {
+    #[cfg(feature="qa-cartography-app-readonly")]
+    map_app_readonly:Option<map_app_readonly::Maps>,
     #[cfg(all(test,feature="qa-cartography-map2-app"))]
     map2_session:Option<cartography_app_qa::Session>,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -3140,9 +3164,20 @@ impl App {
     // A construção de estado pode ser exercitada sem ler saves,
     // inicializar serviço de atualização ou criar janela nos testes.
     fn build(make_audio: impl FnOnce() -> AudioEngine) -> Self {
+        #[cfg(feature="qa-cartography-app-readonly")]
+        {Self::build_inner(make_audio,None)}
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
+        {Self::build_inner(make_audio)}
+    }
+    fn build_inner(make_audio:impl FnOnce()->AudioEngine, #[cfg(feature="qa-cartography-app-readonly")] loaded:Option<map_app_readonly::Initial>)->Self {
+        #[cfg(feature="qa-cartography-app-readonly")]
+        if loaded.is_some(){crate::diag::set_stage("MGA: construindo App somente leitura com mundo nativo");}else{crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");}
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
         let config = Config::default();
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let mut world = World::new(SEED);
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let mut streamer = ChunkStreamer::new(StreamConfig {
             radius: config.radius,
             unload_margin: 1,
@@ -3150,16 +3185,38 @@ impl App {
         });
         // Spawn seguro da geografia (terra firme, fora de rio/mar);
         // área dele de uma vez, resto do raio pelo streaming.
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let (spawn_x, spawn_z) = crate::geography::find_spawn(SEED);
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let primed = streamer.prime(
             &mut world,
             ChunkPos::from_world(spawn_x, spawn_z),
             2,
         );
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let spawn_y =
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
+        #[cfg(not(feature="qa-cartography-app-readonly"))]
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
+        #[cfg(feature="qa-cartography-app-readonly")]
+        let (world,streamer,primed,spawn_y,spawn,readonly)=if let Some(initial)=loaded{
+            let map_app_readonly::Initial{world,player,registry,maps,ids,seed}=initial;
+            let streamer=ChunkStreamer::new(StreamConfig{radius:config.radius,unload_margin:1,load_budget:config.load_budget});
+            let spawn=player.spawn;let spawn_y=player.pos.y;
+            // Exact native world, no find_spawn/prime/generation or queued panorama.
+            (world,streamer,Vec::new(),spawn_y,spawn,Some((player,registry,maps,ids,seed)))
+        }else{
+            let mut world=World::new(SEED);
+            let mut streamer=ChunkStreamer::new(StreamConfig{radius:config.radius,unload_margin:1,load_budget:config.load_budget});
+            let (spawn_x,spawn_z)=crate::geography::find_spawn(SEED);
+            let primed=streamer.prime(&mut world,ChunkPos::from_world(spawn_x,spawn_z),2);
+            let spawn_y=crate::generation::terrain_height(SEED,spawn_x,spawn_z)as f32+1.;
+            let spawn=Vec3::new(spawn_x as f32+0.5,spawn_y,spawn_z as f32+0.5);
+            (world,streamer,primed,spawn_y,spawn,None)
+        };
         let mut app = Self {
+            #[cfg(feature="qa-cartography-app-readonly")]
+            map_app_readonly:None,
             #[cfg(all(test,feature="qa-cartography-map2-app"))]
             map2_session:None,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -3221,6 +3278,9 @@ impl App {
             // frame): receitas mescladas próprias + vanilla; sem
             // arquivo, só as próprias. Loot/tags idem via global().
             recipes: {
+                #[cfg(feature="qa-cartography-app-readonly")]
+                let mut recipes = if readonly.is_some(){Vec::new()}else{match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()}};
+                #[cfg(not(feature="qa-cartography-app-readonly"))]
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
@@ -3457,6 +3517,9 @@ impl App {
             light_hybrid_probe: None,
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
+            #[cfg(feature="qa-cartography-app-readonly")]
+            generation: if readonly.is_some(){GenerationPool::dormant_map_readonly()}else{GenerationPool::new(3)},
+            #[cfg(not(feature="qa-cartography-app-readonly"))]
             generation: GenerationPool::new(3),
             city_profile: None,
             #[cfg(feature="qa-end-java-runtime")]
@@ -3469,6 +3532,9 @@ impl App {
             hopper_qa_open: None,
             horse_equipment_open: None,
             ender_chest_open: None,
+            #[cfg(feature="qa-cartography-app-readonly")]
+            meshing: if readonly.is_some(){MeshPool::dormant_map_readonly()}else{MeshPool::new(3)},
+            #[cfg(not(feature="qa-cartography-app-readonly"))]
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
@@ -3529,6 +3595,13 @@ impl App {
         };
         for pos in primed {
             app.queue_mesh(pos);
+        }
+        #[cfg(feature="qa-cartography-app-readonly")]
+        if let Some((player,registry,maps,ids,seed))=readonly{
+            app.base_seed=seed;app.spawn=player.spawn;app.player=Player::new(player.pos);
+            app.player.yaw=player.yaw;app.player.pitch=player.pitch;app.survival=player.survival;app.items=registry;
+            app.map_app_readonly=Some(map_app_readonly::Maps{maps,ids});
+            assert!(app.mesh_queue.is_empty()&&app.mesh_ready.is_empty()&&app.generation.worker_count()==0&&app.meshing.worker_count()==0);
         }
         app
     }

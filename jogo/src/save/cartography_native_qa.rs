@@ -19,10 +19,10 @@ pub(crate) const APP_MARK:[(IVec3,crate::block::BlockId);3]=[
     (IVec3::new(2,149,1),crate::block::SAND),
     (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scope{App,#[cfg(feature="qa-cartography-graphics-runtime")] GraphicsRuntime}
+enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime}
 impl Scope{
-    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(feature="qa-cartography-graphics-runtime")]Self::GraphicsRuntime=>GRAPHICS_SEED}}
-    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(feature="qa-cartography-graphics-runtime")]Self::GraphicsRuntime=>graphics_world_scope(w)}}
+    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED}}
+    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w)}}
 }
 pub(crate) fn app_world_scope(w:&World)->bool{
     w.seed==APP_SEED&&w.dimension==Dimension::Overworld&&APP_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
@@ -134,7 +134,7 @@ fn destination(g:&mut SaveGame,key:Key)->Option<&mut Option<ItemStack>>{
 fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registry:&ItemRegistry,ids:MapItemIds,expected:Scope)->Result<(SaveGame,Vec<DroppedItem>),SaveError>{
     if native.len()>MAX_FILE||!native.starts_with(b"DVXL")||rows.len()>MAX_ROWS||total_drops>DROP_ARCHIVE_LIMIT{return Err(invalid());}
     let mut g=game_from_bytes(native)?;
-    #[cfg(feature="qa-cartography-graphics-runtime")]
+    #[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
     if expected==Scope::GraphicsRuntime{
         // Exact immutable scope-only shell: one selected filled-map claim,
         // no blanks, transient panes, arbitrary world, ground state or writes.
@@ -308,7 +308,7 @@ pub(crate) fn app_room_path(root:&Path)->Option<PathBuf>{
 struct Session{root:PathBuf,path:PathBuf,old_hash:String,scope:Scope}
 impl Session{
     fn path(root:&Path,scope:Scope)->Option<PathBuf>{
-        match scope{Scope::App=>app_room_path(root),#[cfg(feature="qa-cartography-graphics-runtime")]Scope::GraphicsRuntime=>None}
+        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None}
     }
     fn read(path:&Path)->Result<Vec<u8>,SaveError>{
         if !real(path,false)||fs::metadata(path)?.len()>MAX_FILE as u64{return Err(invalid());}
@@ -361,19 +361,19 @@ pub(crate) fn app_persist(root:&Path,path:&Path,old_sha:&str,bytes:&[u8],registr
 
 // MGR is a *different* scoped reader. The old App scope cannot open,
 // authorize or persist these bytes; no runtime writer is exposed.
-#[cfg(feature="qa-cartography-graphics-runtime")]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
 pub(crate) const GRAPHICS_SEED:u64=815426;
-#[cfg(feature="qa-cartography-graphics-runtime")]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
 const GRAPHICS_MARK:[(IVec3,crate::block::BlockId);3]=[
     (IVec3::new(1,149,1),crate::block::STONE),
     (IVec3::new(2,149,1),crate::block::SAND),
     (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
-#[cfg(feature="qa-cartography-graphics-runtime")]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
 fn graphics_world_scope(w:&World)->bool{
     w.seed==GRAPHICS_SEED&&w.dimension==Dimension::Overworld&&w.chunk_count()==1
         &&GRAPHICS_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
 }
-#[cfg(feature="qa-cartography-graphics-runtime")]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
 fn graphics_native_shell()->Vec<u8>{
     let mut w=World::new(GRAPHICS_SEED);w.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
     for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,149,z),crate::block::STONE);}}
@@ -384,7 +384,7 @@ fn graphics_native_shell()->Vec<u8>{
     let p=crate::math::Vec3::new(4.5,150.,4.5);
     game_to_bytes(&w,Some(&PlayerSave::new(p,0.,0.,p,state)),&HashMap::new())
 }
-#[cfg(feature="qa-cartography-graphics-runtime")]
+#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
 pub(crate) fn graphics_open(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,_permit:&crate::launch_root::map_runtime::RegistryPermit)->Result<AppLoaded,SaveError>{
     // No ordinary DVXL bootstrap; reciprocal old scoped reader rejects.
     if !bytes.starts_with(MAGIC)||decode_for(bytes,registry,ids,Scope::App).is_ok(){return Err(invalid());}
@@ -412,4 +412,13 @@ pub(crate) fn graphics_author_fixture(registry:&ItemRegistry,ids:MapItemIds,perm
     let opened=graphics_open(&outer,registry,ids,permit)?;
     if opened.game.player.as_ref()!=Some(&*player)||opened.maps!=maps||!opened.live_drops.is_empty(){return Err(invalid());}
     let stripped=stripped_projection(&outer)?;Ok((native,outer,stripped))
+}
+
+#[cfg(feature="qa-cartography-app-readonly")]
+pub(crate) fn graphics_readonly_snapshot(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,drops:&[DroppedItem],maps:&MapStore,registry:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+    // In-memory assertion helper only; no filesystem, no writer path.
+    if !chests.is_empty()||!drops.is_empty()||!graphics_world_scope(world){return Err(invalid());}
+    let projection=project_claims(world,player,chests,drops,maps,registry,ids,Scope::GraphicsRuntime)?;
+    let native=game_to_bytes(world,Some(&projection.player),&HashMap::new());
+    encode_for(&native,maps,&projection.rows,0,registry,ids,Scope::GraphicsRuntime)
 }

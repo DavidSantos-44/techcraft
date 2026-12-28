@@ -33,6 +33,11 @@ pub struct GenerationPool {
 }
 
 impl GenerationPool {
+    #[cfg(feature="qa-cartography-app-readonly")]
+    pub(crate) fn dormant_map_readonly()->Self{let(tx,results)=channel();drop(tx);Self{requests:None,results,in_flight:0,workers:Vec::new()}}
+    #[cfg(feature="qa-cartography-app-readonly")]
+    pub(crate) fn is_dormant_map_readonly(&self)->bool{self.requests.is_none()&&self.in_flight==0&&self.workers.is_empty()}
+
     /// Pool com `workers` threads (limitado a 1–8). Para o Ryzen 5 5600H
     /// do David (6 núcleos/12 threads), 4 deixa folga para o jogo e o SO.
     pub fn new(workers: usize) -> Self {
@@ -198,6 +203,11 @@ pub struct MeshPool {
 }
 
 impl MeshPool {
+    #[cfg(feature="qa-cartography-app-readonly")]
+    pub(crate) fn dormant_map_readonly()->Self{let(tx,results)=channel();drop(tx);Self{requests:None,results,in_flight:0,workers:Vec::new()}}
+    #[cfg(feature="qa-cartography-app-readonly")]
+    pub(crate) fn is_dormant_map_readonly(&self)->bool{self.requests.is_none()&&self.in_flight==0&&self.workers.is_empty()}
+
     pub fn new(workers:usize)->Self{
         Self::new_impl(workers, #[cfg(test)] false, #[cfg(all(not(test),feature="qa-mesh-ordered-bitset"))] crate::launch_root::authenticated_mesh_bitset_scope())
     }

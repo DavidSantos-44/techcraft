@@ -5,6 +5,7 @@ use super::*;
 use crate::{cartography_item_carrier::MapItemIds,cartography_table_session::Stack,
     cartography_core::MapId,cartography_raster_rgba::{self as rgba,RGBA_BYTES},
     item::ItemRegistry,save::cartography_native_qa as carrier};
+#[cfg(feature="qa-cartography-graphics-runtime")]
 pub const ARG:&str="--techcraft-map-runtime";
 const MODE:&str="MGR";
 const LEAF:&str="qa-map-runtime";
@@ -17,9 +18,12 @@ const MAX_SAVE:u64=64*1024*1024;
 /// Private registry permit: only immutable scope preflight or the explicit
 /// disposable fixture author can mint. Never used by ordinary registry.
 pub(crate) struct RegistryPermit{_private:()}
+#[cfg(feature="qa-cartography-graphics-runtime")]
 #[derive(Clone,Debug,PartialEq,Eq)]
 struct Identity{exe:PathBuf,root:PathBuf,save:PathBuf,source:String,exe_sha:String}
+#[cfg(feature="qa-cartography-graphics-runtime")]
 struct Source{map_id:MapId,item:u16,count:u8,pixels:Box<[u8]>,store_sha:String}
+#[cfg(feature="qa-cartography-graphics-runtime")]
 pub struct Capability{identity:Identity,observed_sha:String,source:Source}
 fn exact_children(path:&Path,names:&[&str])->Result<(),Error>{
     let mut entries=fs::read_dir(path).map_err(|_|Error::Tree)?.map(|e|e.map(|v|v.file_name())).collect::<Result<Vec<_>,_>>().map_err(|_|Error::Tree)?;
@@ -35,6 +39,7 @@ fn strict_manifest(raw:&[u8])->Result<(String,String),Error>{
     let exact=format!("TECHCRAFT MAP RUNTIME MANIFEST 1\nsource={source}\nexe_sha256={exe}\nseed=815426\nupdater=off\n");
     if raw!=exact.as_bytes(){return Err(Error::Manifest);}Ok((source,exe))
 }
+#[cfg(feature="qa-cartography-graphics-runtime")]
 fn immutable_identity(exe:&Path,cwd:&Path,env:&Env)->Result<Identity,Error>{
     if !env.value(MODE_ENV,MODE)||!env.value(FLAG,"1")||!env.value("TECHCRAFT_UPDATE_URL","off")
         ||!["TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT"].iter().all(|n|env.value(n,"off"))
@@ -59,6 +64,7 @@ fn immutable_identity(exe:&Path,cwd:&Path,env:&Env)->Result<Identity,Error>{
 fn assert_private_registry()->Result<(),Error>{
     if ItemRegistry::new().ids().any(|id|matches!(id.0,65000..=65002)){return Err(Error::Marker);}Ok(())
 }
+#[cfg(feature="qa-cartography-graphics-runtime")]
 fn decode_source(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,permit:&RegistryPermit)->Result<Source,Error>{
     let loaded=carrier::graphics_open(bytes,registry,ids,permit).map_err(|_|Error::Marker)?;
     let player=loaded.game.player.as_ref().ok_or(Error::Marker)?;
@@ -71,6 +77,7 @@ fn decode_source(bytes:&[u8],registry:&ItemRegistry,ids:MapItemIds,permit:&Regis
     if pixels.iter().all(|&p|p==0)||loaded.maps.encode()!=before{return Err(Error::Marker);}
     Ok(Source{map_id:row.id,item:native.item.0,count:row.count.get(),pixels:pixels.into_boxed_slice(),store_sha:sha256_hex(&before)})
 }
+#[cfg(feature="qa-cartography-graphics-runtime")]
 pub fn validate_process()->Result<Capability,Error>{
     let identity=immutable_identity(&std::env::current_exe().map_err(|_|Error::Path)?,&std::env::current_dir().map_err(|_|Error::Cwd)?,&Env::process())?;
     let bytes=read(&identity.save,MAX_SAVE)?;
@@ -82,6 +89,7 @@ pub fn validate_process()->Result<Capability,Error>{
     let cap=Capability{identity,observed_sha,source};
     cap.recheck()?;Ok(cap)
 }
+#[cfg(feature="qa-cartography-graphics-runtime")]
 impl Capability{
     fn recheck(&self)->Result<(),Error>{
         let identity=immutable_identity(&self.identity.exe,&std::env::current_dir().map_err(|_|Error::Cwd)?,&Env::process())?;
@@ -91,6 +99,7 @@ impl Capability{
 }
 /// Explicit disposable author. Returns bytes only; called by an example
 /// which writes stdout, never a game save or live authority.
+#[cfg(feature="qa-cartography-graphics-runtime")]
 #[doc(hidden)]
 pub fn author_witness(kind:&str)->Result<Vec<u8>,String>{
     assert_private_registry().map_err(|e|format!("{e:?}"))?;
@@ -99,6 +108,7 @@ pub fn author_witness(kind:&str)->Result<Vec<u8>,String>{
     match kind{"native"=>Ok(native),"outer"=>Ok(outer),"stripped"=>Ok(stripped),_=>Err("Unknown author witness".into())}
 }
 
+#[cfg(feature="qa-cartography-graphics-runtime")]
 mod window{
     use super::*;
     use std::{sync::Arc,time::{Duration,Instant}};
@@ -207,4 +217,9 @@ struct Out { @builtin(position) pos:vec4<f32>, @location(0) uv:vec2<f32> };
         if !state.presented{return Err("MGR closed before real presentation".into());}Ok(())
     }
 }
+#[cfg(feature="qa-cartography-graphics-runtime")]
 pub fn run_window(cap:Capability)->Result<(),String>{window::run(cap)}
+
+#[cfg(feature="qa-cartography-app-readonly")]
+#[path="map_app_readonly.rs"]
+pub mod app_readonly;
