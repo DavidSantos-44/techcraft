@@ -176,14 +176,34 @@ jobs:
           subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-recovery-compass-runtime","--bin","jogo-voxel-david"],cwd=jogo)
           recovery=root/("recovery-vesper-identity"+suffix)
           shutil.copy2(exe,recovery)
-          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-vesper-app-proof,qa-camaras,qa-cidade-ancestral,qa-endermite-native","--bin","jogo-voxel-david","--example","qa_bat_native_stage","--example","qa_endermite_native_stage"],cwd=jogo)
+          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","main-consolidada,qa-vesper-app-proof","--bin","jogo-voxel-david","--example","qa_bat_native_stage","--example","qa_endermite_native_stage"],cwd=jogo)
       - name: Real no-argument signed menu Gfx present and native cold lifecycle
         shell: python
         run: |
-          import os,pathlib,subprocess,sys
+          import os,pathlib,subprocess,sys,tempfile,shutil,hashlib
           root=pathlib.Path.cwd()
           suffix=".exe" if os.name=="nt" else ""
           debug=root/"jogo"/"target"/"debug"
+          # Existing native scope must refuse a real BTQ1 fixture without
+          # the signed T capability, and leave its bytes untouched.
+          with tempfile.TemporaryDirectory(prefix="vesper-foreign-",dir=os.environ.get("RUNNER_TEMP")) as tmp:
+              package=pathlib.Path(tmp).resolve()
+              ex=package/("jogo-voxel-david"+suffix)
+              shutil.copy2(debug/ex.name,ex)
+              foreign=package/"qa-end-nativo"
+              subprocess.check_call([str(debug/"examples"/("qa_bat_native_stage"+suffix)),str(foreign)])
+              save=foreign/"mundos"/"qa-morcego-nativo"/"mundo.dvxl"
+              before=hashlib.sha256(save.read_bytes()).hexdigest()
+              env={k:v for k,v in os.environ.items() if not k.upper().startswith("TECHCRAFT_")}
+              env.update(TECHCRAFT_UPDATE_URL="off",TEXTURAS_MINECRAFT="off",DADOS_MINECRAFT="off",SONS_MINECRAFT="off")
+              (package/"atualizador.txt").write_text("off",encoding="utf-8")
+              r=subprocess.run([str(ex),"--techcraft-qa-bat-native-probe"],cwd=package,env=env,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=60)
+              print(r.stdout,r.stderr);assert r.returncode!=0 and "BAT_NATIVE_PROCESS_REFUSED" in r.stderr
+              forged=env|{"TECHCRAFT_GERAL_LAUNCH_MODE":"T","TECHCRAFT_GERAL_LAUNCH_ROOT":str(foreign)}
+              r=subprocess.run([str(ex),"--techcraft-launch-root-check"],cwd=foreign,env=forged,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=60)
+              print(r.stdout,r.stderr);assert r.returncode!=0 and "TECHCRAFT_LAUNCH_ROOT_REFUSED" in r.stdout+r.stderr
+              assert hashlib.sha256(save.read_bytes()).hexdigest()==before
+              print("VESPER_BTQ1_ORDINARY_FOREIGN_REFUSED_OK native_archive_unchanged=1")
           cmd=[sys.executable,str(root/"qa-trabalho"/"integracao"/"vesper_native_process.py"),
                str(debug/("jogo-voxel-david"+suffix)),str(debug/"examples"/("qa_bat_native_stage"+suffix)),
                str(debug/"examples"/("qa_endermite_native_stage"+suffix)),str(root/("recovery-vesper-identity"+suffix))]
