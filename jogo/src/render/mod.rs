@@ -257,6 +257,8 @@ mod goat_ordinary_horn_app;
 pub use goat_ordinary_horn_app::goat_ordinary_horn_process_proof;
 #[cfg(feature="qa-horse-ordinary-shift-proof")]
 pub use horse_equipment_ui::horse_ordinary_shift_process_proof;
+#[cfg(feature="qa-horse-ordinary-saddle-proof")]
+pub use horses_ui::horse_ordinary_saddle_process_proof;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;

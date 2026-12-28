@@ -56,7 +56,7 @@ impl App {
     // profile. Stage/foreign paths keep their old behavior. This UI-only
     // check is deliberately outside the frame loop.
     #[cfg(feature="qa-horse-ordinary-shift-atomic")]
-    fn ordinary_native_horse_shift_scope(&self,id:HorseId)->bool{
+    pub(super) fn ordinary_native_horse_shift_scope(&self,id:HorseId)->bool{
         self.ordinary_armadillo_world()&&self.horses.native_record(id).is_some()
             &&self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)
                 &&["equine-cargo-cena.cfg","equine-breed-cena.cfg","equine-ride-cena.cfg","donkey-natural-cena.cfg",

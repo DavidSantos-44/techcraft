@@ -1,0 +1,30 @@
+{
+  "parent": "4408e2c1743dd208b3d419c995a9a110b32bc936",
+  "source_g72": "9967db62a92f522fa25b735f4fd813f9e58f442d",
+  "source_blobs": {
+    "jogo/src/render/horse_equipment_ui.rs": "f0887069cfe28c3a68b9773c0c8afbd75fcc7772",
+    "jogo/src/render/horses_ui.rs": "2e6fcd840a0ad377e6e3ab0486a225a250f772cd",
+    "jogo/src/horse.rs": "30c890715fbb76b9fbd73bd102c739b58f11acab",
+    "jogo/src/equine_cargo.rs": "3877340c586a05b8a8439d3fdb259ce8d7b05edd",
+    "jogo/src/save/equine_cargo_profile.rs": "a49fc1f9d820343acadc95b3af0f021aab3eceb7"
+  },
+  "parent_blobs": {
+    "jogo/Cargo.toml": "fdf0f120ce5932a4c7e54f9dc90bfbfe756ecce1",
+    "jogo/src/render/horse_equipment_ui.rs": "dff670b7bb5e25bc9a2d38725a0cf564958406e5",
+    "jogo/src/render/horses_ui.rs": "da2241416fdcd8d700e8c23ea4049b0f070b2da7",
+    "jogo/src/render/mod.rs": "d976a32025f111bfdbb0407556544bb1372adf23",
+    "jogo/src/main.rs": "e44f48d0d185ff966b621ad0993c0d4d7de699c4",
+    "jogo/src/horse.rs": "dd180ebf4ecad89b741851b25e9b3239fb98b228",
+    "jogo/src/item.rs": "3ff7e6ada755e0e496c36317d775c3c0ace4f500"
+  },
+  "edits": {
+    "jogo/Cargo.toml": "7b6318fc3ebfec0983d8d41c3f9eb5d96844cdb1",
+    "jogo/src/render/horse_equipment_ui.rs": "5aa5c9d76be6852e831ed34841dc2c8f3cfbf477",
+    "jogo/src/render/horses_ui.rs": "fc0e15b2f8567e904cb1a18fe02658a842098bcd",
+    "jogo/src/render/mod.rs": "c8c0b97b272d926c0d67a24ddd74a5c2a654e651",
+    "jogo/src/main.rs": "b54200add6eda1a0e870f628af6129751f463fe3",
+    "qa-trabalho/integracao/horse_ordinary_saddle_process.py": "3d35ed89b7c11519dc43491838b9c0358683c1c4",
+    ".github/workflows/audit-horse-ordinary-saddle.yml": "9780307212dfc4fd27e43807a38e54563adc8d6f",
+    "docs/QA-HORSE-ORDINARY-DIRECT-SADDLE.md": "9ebb61538e7155e2ad459e484e212a7779d9f7db"
+  }
+}

@@ -151,6 +151,10 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-qa-bat-native-probe"{
         if let Err(e)=jogo_voxel::render::bat_native_process_probe(){eprintln!("BAT_NATIVE_PROCESS_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-horse-ordinary-saddle-proof")]
+    if args.len()==1&&args[0]=="--techcraft-horse-ordinary-saddle-proof"{
+        if let Err(e)=jogo_voxel::render::horse_ordinary_saddle_process_proof(){eprintln!("HORSE_ORDINARY_SADDLE_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-horse-ordinary-shift-proof")]
     if args.len()==1&&args[0]=="--techcraft-horse-ordinary-shift-proof"{
         if let Err(e)=jogo_voxel::render::horse_ordinary_shift_process_proof(){eprintln!("HORSE_ORDINARY_SHIFT_REFUSED {e}");std::process::exit(1);}return;

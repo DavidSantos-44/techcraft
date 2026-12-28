@@ -102,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-goat-ordinary-reference", "qa-horse-ordinary-shift-atomic"]
+main-consolidada = ["main-consolidada-horse-shift-reference", "qa-horse-ordinary-saddle-atomic"]
+main-consolidada-horse-shift-reference = ["main-consolidada-goat-ordinary-reference", "qa-horse-ordinary-shift-atomic"]
 main-consolidada-goat-ordinary-reference = ["main-consolidada-armadillo-undead-reference", "qa-goat-ordinary-horn"]
 main-consolidada-armadillo-undead-reference = ["main-consolidada-armadillo-leash-reference", "qa-armadillo-ordinary-undead"]
 main-consolidada-armadillo-leash-reference = ["main-consolidada-armadillo-shell-reference", "qa-armadillo-ordinary-leash"]
@@ -229,6 +230,8 @@ qa-goat-ordinary-horn = ["qa-armadillo-ordinary-leash"]
 qa-goat-ordinary-horn-proof = ["qa-goat-ordinary-horn"]
 qa-horse-ordinary-shift-atomic = ["qa-horse-life-native","qa-armadillo-ordinary-interactions"]
 qa-horse-ordinary-shift-proof = ["qa-horse-ordinary-shift-atomic","qa-horse-spawn-native","qa-hay-native","qa-slime-scheduler-native"]
+qa-horse-ordinary-saddle-atomic = ["qa-horse-ordinary-shift-atomic"]
+qa-horse-ordinary-saddle-proof = ["qa-horse-ordinary-saddle-atomic","qa-horse-spawn-native","qa-hay-native","qa-slime-scheduler-native"]
 qa-swamp-hut-native = ["qa-swamp-native"]
 qa-hut-cat-native = ["qa-swamp-hut-native"]
 

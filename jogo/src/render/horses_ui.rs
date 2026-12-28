@@ -128,6 +128,26 @@ impl App {
             return true;
         }
         if saddle {
+            #[cfg(feature="qa-horse-ordinary-saddle-atomic")]
+            if self.ordinary_native_horse_shift_scope(id){
+                // HOR carries a saddle boolean, not the original item
+                // components. Use the same canonical equipment exchange
+                // as the inventory click and preflight the actual debit.
+                // Refuse metadata or malformed counts without changing body
+                // or hand; Creative keeps its canonical held stack.
+                let Some(stack)=held else{return true;};
+                if stack!=ItemStack::new(&self.items,crate::item::ITEM_SADDLE,1){return true;}
+                let survival=self.survival.mode==GameMode::Survival;
+                let slot=self.survival.inventory.selected;
+                let mut inv=self.survival.inventory.clone();
+                if survival&&!inv.consume_from(slot,1){return true;}
+                let mut incoming=Some(stack);
+                if self.horses.exchange_equipment(id,crate::horse::HorseEquipmentSlot::Saddle,&mut incoming,&self.items){
+                    debug_assert!(incoming.is_none());
+                    if survival{self.survival.inventory=inv;}
+                }
+                return true;
+            }
             if self.horses.equip_saddle(id) && self.survival.mode == GameMode::Survival {
                 self.survival.inventory.consume_from(self.survival.inventory.selected, 1);
             }
@@ -359,4 +379,124 @@ mod tests_horse_armor {
             [ITEM_SADDLE, ITEM_DIAMOND_HORSE_ARMOR]);
         assert_eq!(app.horses.records()[0].health, 0.);
     }
+}
+
+#[cfg(feature="qa-horse-ordinary-saddle-proof")]
+pub fn horse_ordinary_saddle_process_proof()->Result<(),String>{
+    use crate::{block::{AIR,STONE},horse::HorseRecord,horse_breeding::{Archive,Record,Life,Phenotype,Attributes},
+        item::{ITEM_SADDLE,ItemName}};
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    let marker=root.join("qa-horse-ordinary-saddle-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT HORSE ORDINARY SADDLE DISPOSABLE 1\n"){return Err("disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("empty disposable worlds required".into());}
+    let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-ordinary-saddle-audio.cfg"))));
+    let mut a=build();
+    if !a.create_world_with_proof(&worlds,"Ordinary direct horse saddle",207,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("world absent")?;
+    let cp=ChunkPos::new(0,0);let p=Vec3::new(5.5,250.,5.5);let q=Vec3::new(11.5,250.,5.5);let u=Vec3::new(5.5,250.,11.5);
+    let hay=IVec3::new(12,250,12);a.world.generate_area(cp,2);
+    for x in 0..16{for z in 0..16{for y in 245..256{
+        a.world.set_block_quiet(IVec3::new(x,y,z),if y==249{STONE}else{AIR});
+    }}}
+    a.world.set_block_quiet(hay,crate::hay_native::block(2));a.world.relight_area(cp);
+    let aim=|a:&mut App,pos:Vec3|{
+        a.player=Player::new(pos+Vec3::new(0.,0.,2.5));a.player.on_ground=true;a.keys.clear();
+        let d=pos+Vec3::new(0.,0.8,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    let setup=|a:&mut App|{
+        a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.survival.mode=GameMode::Survival;a.horses.set_native_spawn(false);aim(a,p);
+        a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,2);
+    };
+    let body=|id,pos|HorseRecord{id,pos,yaw:0.,temper:100,tamed:true,saddled:false,health:24.,armor:None};
+    let rec=|id|Record{id,life:Life::default(),phenotype:Phenotype{color:4,markings:2},attributes:Attributes{health:24.,jump_strength:0.65,movement_speed:0.18}};
+    let rows=[body(901,p),body(903,q),body(905,u)];let native=Archive{records:vec![rec(901),rec(903),rec(905)],phase:0.};
+    setup(&mut a);a.mobs.clear();a.drops.clear();a.orbs.clear();
+    assert!(a.horses.restore(&rows)&&a.horses.restore_native(Some(native)));
+    assert!(a.update_world_if_playing(0.05));setup(&mut a);
+    let expected=a.horses.native_archive().unwrap();
+    let occupation=a.world.engine_occupation.as_ref().ok_or("ordinary occupation absent")?.clone();
+    assert!(occupation.known()&&!occupation.records().is_empty());
+    assert_eq!(occupation.sampled_ticks(),a.native_clock.unwrap().simulated_ticks());
+    let get=|a:&App,id:u32|*a.horses.records().iter().find(|b|b.id==id).unwrap();
+    let saddle=ItemStack::new(&a.items,ITEM_SADDLE,1);
+    let named=ItemStack{name:ItemName::new("Sela com nome"),..saddle};
+    let zero=ItemStack{count:0,..saddle};let double=ItemStack{count:2,..saddle};
+    a.survival.inventory.slots.fill(None);
+    a.survival.inventory.slots[0]=Some(named);a.survival.inventory.slots[1]=Some(zero);
+    a.survival.inventory.slots[2]=Some(double);a.survival.inventory.slots[3]=Some(saddle);
+    a.survival.inventory.slots[4]=Some(saddle);a.survival.inventory.slots[5]=Some(saddle);
+    assert!(a.ordinary_native_horse_shift_scope(901));
+    assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(901));
+    let before=a.survival.inventory.slots;
+    let h=get(&a,901);
+    for slot in [0,1,2]{
+        a.survival.inventory.selected=slot;
+        a.use_right(true);
+        assert_eq!(get(&a,901),h,"noncanonical direct saddle slot {slot}");
+        assert_eq!(a.survival.inventory.slots,before);
+        assert_eq!(a.horses.ridden(),None);assert!(a.drops.is_empty());
+    }
+    // Invalid stacks are proof-only fixtures; never serialize them.
+    a.survival.inventory.slots[1]=None;a.survival.inventory.slots[2]=None;
+    a.survival.inventory.selected=3;a.use_right(true);
+    assert!(get(&a,901).saddled);assert!(a.survival.inventory.slots[3].is_none());
+    a.survival.inventory.selected=4;a.use_right(true);
+    assert!(get(&a,901).saddled);assert_eq!(a.survival.inventory.slots[4],Some(saddle));
+    aim(&mut a,q);assert!(a.ordinary_native_horse_shift_scope(903));
+    assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(903));
+    a.survival.mode=GameMode::Creative;a.survival.inventory.selected=5;a.use_right(true);
+    assert!(get(&a,903).saddled);assert_eq!(a.survival.inventory.slots[5],Some(saddle));
+    a.survival.mode=GameMode::Survival;
+    assert_eq!(a.survival.inventory.slots[0],Some(named));assert!(a.drops.is_empty());
+    assert!(!get(&a,905).saddled);
+    assert!(a.save_game(),"{}",a.error_message);
+    let g=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(g.world.horse_life_archive(),Some(&expected));assert_eq!(g.world.engine_occupation,Some(occupation.clone()));
+    assert_eq!(g.world.get_block(hay),crate::hay_native::block(2));
+    assert_eq!(save::save_version_of(&std::fs::read(&entry.save_path).map_err(|e|e.to_string())?),Some(u32::from_le_bytes(*b"HLF1")));
+    if let Some(path)=std::env::var_os("TECHCRAFT_HORSE_SADDLE_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(g);drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
+    assert_eq!(a.horses.native_archive(),Some(expected));assert_eq!(a.world.engine_occupation,Some(occupation));
+    assert_eq!(a.horses.records().len(),3);assert!(get(&a,901).saddled&&get(&a,903).saddled&&!get(&a,905).saddled);
+    assert_eq!(a.survival.inventory.slots[0],Some(named));assert!(a.survival.inventory.slots[3].is_none());
+    assert_eq!(a.survival.inventory.slots[4],Some(saddle));assert_eq!(a.survival.inventory.slots[5],Some(saddle));
+    a.survival.inventory.selected=4;a.use_right(true);
+    assert_eq!(a.survival.inventory.slots[4],Some(saddle));assert!(a.drops.is_empty());
+    // A foreign marker deliberately keeps the prior path. This disposable
+    // in-memory negative control is never saved to the ordinary witness.
+    let foreign=entry.dir.join("equine-cargo-cena.cfg");
+    std::fs::write(&foreign,b"foreign scope witness").map_err(|e|e.to_string())?;
+    aim(&mut a,u);assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(905));
+    assert!(!a.ordinary_native_horse_shift_scope(905));
+    a.survival.inventory.selected=0;a.use_right(true);
+    assert!(get(&a,905).saddled);assert!(a.survival.inventory.slots[0].is_none());
+    drop(a);std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    let old=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    assert!(!old.world.horse_records().iter().find(|b|b.id==905).unwrap().saddled);
+    assert_eq!(old.player.unwrap().survival.inventory.slots[0],Some(named));
+    println!("HORSE_ORDINARY_SADDLE_OK actual_direct_ray=1 named_refused=1 malformed_zero_and_double_refused=2 canonical_debit_once=1 duplicate_refused=1 creative_keeps=1 cold=1 mixed_occupation_hay=1 foreign_legacy=1 no_new_format=1");
+    Ok(())
+}
+#[cfg(all(test,not(feature="qa-horse-ordinary-saddle-atomic"),feature="qa-horse-life-native",feature="qa-hay-native",feature="qa-slime-occupation-native"))]
+#[test]
+fn horse_ordinary_saddle_previous_reader_accepts(){
+    use crate::item::{ITEM_SADDLE,ItemName};
+    let Some(path)=std::env::var_os("TECHCRAFT_HORSE_SADDLE_WITNESS")else{return;};
+    let bytes=std::fs::read(path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
+    let g=save::game_from_bytes(&bytes).unwrap();
+    let rows=g.world.horse_records();assert_eq!(rows.len(),3);
+    for (id,saddled) in [(901,true),(903,true),(905,false)]{assert_eq!(rows.iter().find(|b|b.id==id).unwrap().saddled,saddled);}
+    let native=g.world.horse_life_archive().unwrap();assert_eq!(native.records.len(),3);
+    let occ=g.world.engine_occupation.as_ref().unwrap();assert!(occ.known()&&!occ.records().is_empty());
+    assert_eq!(occ.sampled_ticks(),g.world.native_clock.unwrap().simulated_ticks());
+    assert_eq!(g.world.get_block(IVec3::new(12,250,12)),crate::hay_native::block(2));
+    let items=crate::item::ItemRegistry::new();let saddle=ItemStack::new(&items,ITEM_SADDLE,1);
+    let slots=g.player.unwrap().survival.inventory.slots;
+    assert_eq!(slots[0],Some(ItemStack{name:ItemName::new("Sela com nome"),..saddle}));assert!(slots[1].is_none()&&slots[2].is_none()&&slots[3].is_none());
+    assert_eq!(slots[4],Some(saddle));assert_eq!(slots[5],Some(saddle));assert!(g.world.drop_records().is_empty());
+    println!("HORSE_ORDINARY_SADDLE_PREVIOUS_READER_OK HLF1_HOR_OCC1_NWC1=1 hay=1 metadata_exact=1 no_new_format=1");
 }
