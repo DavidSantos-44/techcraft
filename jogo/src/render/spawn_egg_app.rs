@@ -1098,3 +1098,6 @@ fn common_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,Strin
     println!("G81_COMMON_EGG_JUVENILES_OK actual_ground_adults=4 actual_parent_children=4 source_foods=4 survival_one_debit=4 creative_no_debit=4 age_24000_21600_19440=4 exact_cold_FARM_origin=4 foreign_refused=1 no_replay_tick=12 true_stage_food_stocks=1 other_native_scope_exact=1 normal_title_menu=3");
     Ok(a)
 }
+
+#[cfg(all(test,feature="qa-normal-egg-origin-architecture",feature="qa-skeleton-egg-app"))]
+#[path="normal_egg_origin_architecture_app.rs"] mod normal_egg_origin_architecture_app;

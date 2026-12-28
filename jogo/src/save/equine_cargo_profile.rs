@@ -142,3 +142,6 @@ fn equine_cargo_profile_real_fleet_cold_exact_hlf_inner_and_dead_drop(){
     if let Some(p)=std::env::var_os("TECHCRAFT_EQC_WITNESS"){std::fs::write(p,&bytes).unwrap();}
     println!("EQC_PROFILE_OK native_fleet=1 cold_slots=15 exact_hlf_inner=1 species=3 metadata=1 corrupt=4 unknown_body_refused=1 cross_dimension_duplicate_refused=1 actual_death=1 atomic_world_replacement=1");
 }
+
+#[cfg(all(test,feature="qa-normal-egg-origin-architecture"))]
+#[path="normal_egg_origin_architecture_save.rs"] mod normal_egg_origin_architecture_save;

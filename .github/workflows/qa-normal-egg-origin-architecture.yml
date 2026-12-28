@@ -1,0 +1,47 @@
+name: Normal egg origin architecture current blocker audit
+on:
+  push:
+    branches: [dot/qa-normal-egg-origin-architecture]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Current selected scope and actual App/serialization blockers
+        run: |
+          set -o pipefail
+          export TECHCRAFT_NORMAL_EGG_ARCH_WITNESS="$RUNNER_TEMP/normal-egg-arch-witness"
+          cargo test --locked --features "$BASE,qa-general81-common-egg-feed,qa-normal-egg-origin-architecture" --lib normal_egg_architecture_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/normal-egg-arch.log"
+          grep -q NORMAL_EGG_ARCH_APP_BLOCKER_OK "$RUNNER_TEMP/normal-egg-arch.log"
+          grep -q NORMAL_EGG_ARCH_FARM_BLOCKER_OK "$RUNNER_TEMP/normal-egg-arch.log"
+          grep -q NORMAL_EGG_ARCH_EQUINE_BLOCKER_OK "$RUNNER_TEMP/normal-egg-arch.log"
+      - name: Actual historical G79 feature set provenance visibility diagnostic
+        run: |
+          set -o pipefail
+          export TECHCRAFT_NORMAL_EGG_ARCH_WITNESS="$RUNNER_TEMP/normal-egg-arch-witness"
+          cargo test --locked --features "$BASE,qa-general79-composite,qa-normal-egg-origin-architecture" --lib normal_egg_architecture_historical_eqc_reader_origin_gap -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/normal-egg-arch-old.log"
+          grep -q NORMAL_EGG_ARCH_OLD_READER_GAP_OK "$RUNNER_TEMP/normal-egg-arch-old.log"
