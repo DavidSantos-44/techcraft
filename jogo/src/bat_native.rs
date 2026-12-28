@@ -24,9 +24,13 @@ pub(crate) fn step(m:&mut Mob,w:&World,player:Vec3,targetable:bool,dt:f32){
     let waking=m.bat_roosting;
     if waking&&support&&!disturbed&&m.hurt_timer<=0.{return;}
     m.bat_roosting=false;
-    let dir=if waking{Vec3::new(0.,-1.,0.)}else{Vec3::new(m.age.cos(),(m.age*2.).sin()*0.6,m.age.sin())};
+    let dir=if waking{Vec3::new(0.,-1.,0.)}else{
+        let t=m.age;
+        let heading=t+0.83*(3.7*t).sin()+0.24*(9.3*t).sin();
+        Vec3::new(heading.cos(),0.46*(2.7*t).sin()+0.21*(6.1*t).sin(),heading.sin())
+    };
     let next=m.pos+dir*(1.7*dt.min(0.05));
-    if !vehicle::blocked(w,vehicle::body(next,0.25,0.9),true){m.pos=next;m.yaw=(-dir.x).atan2(-dir.z);}
+    if !vehicle::blocked(w,vehicle::body(next,0.25,0.9),true){m.pos=next;if !waking{m.yaw=(-dir.x).atan2(-dir.z);}}
     if !disturbed&&w.is_resident(anchor)&&w.is_solid(anchor)&&m.age%1.<dt{
         if let Some(r)=roost(w,anchor){if (r.pos-m.pos).length()<0.35 {m.pos=r.pos;m.bat_roosting=true;}}
     }
