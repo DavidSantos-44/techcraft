@@ -1934,7 +1934,7 @@ impl Mob {
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
     pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}
     pub fn goat_ramming(&self)->bool{self.kind==MobKind::Goat&&self.goat_ram_left>0.}
-    #[cfg(test)]
+    #[cfg(any(test,feature="qa-goat-ordinary-horn-proof"))]
     pub(crate) fn set_goat_ram_cooldown(&mut self,secs:f32){self.goat_ram_cooldown=secs;}
     pub fn turtle_home(&self)->Option<IVec3>{
         (self.kind==MobKind::Turtle).then_some(self.turtle_home).flatten()
@@ -5385,7 +5385,7 @@ pub fn update_mobs_full(
 )->MobOutcome{
     update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
         precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,
-        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,plate_contact)
+        player_water,player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,#[cfg(feature="qa-goat-ordinary-horn")] None,plate_contact)
 }
 
 #[cfg(feature="qa-barter-escrow")]
@@ -5406,7 +5406,29 @@ pub(crate) fn update_mobs_barter_qa(
     }
     Some(update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
         precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,player_water,
-        player_wears_gold,Some(scope),plate_contact))
+        player_wears_gold,Some(scope),#[cfg(feature="qa-goat-ordinary-horn")] None,plate_contact))
+}
+
+/// App-only ordinary retained goat context; no selected scene capability.
+#[cfg(feature="qa-goat-ordinary-horn")]
+pub(crate) struct OrdinaryGoatHornScope<'a>{
+    pub items:&'a ItemRegistry,
+    pub active:&'a dyn Fn(IVec3)->bool,
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_mobs_app(
+    mobs:&mut Vec<Mob>, world:&World, player_pos:Vec3, player_targetable:bool,
+    sun_elevation:f32, dt:f32, precipitating:bool, held_food:Option<ItemId>,
+    witch_target:Option<crate::witch::Target>,
+    player_look:Option<Vec3>, jukebox_pos:Option<Vec3>,
+    ground_items:&mut Vec<crate::drops::DroppedItem>,
+    player_water:crate::golfinho::PlayerWater,player_wears_gold:bool,
+    #[cfg(feature="qa-goat-ordinary-horn")] goat_scope:Option<OrdinaryGoatHornScope<'_>>,
+    plate_contact:impl FnMut(&Mob),
+)->MobOutcome{
+    update_mobs_full_impl(mobs,world,player_pos,player_targetable,sun_elevation,dt,
+        precipitating,held_food,witch_target,player_look,jukebox_pos,ground_items,player_water,
+        player_wears_gold,#[cfg(feature="qa-barter-escrow")] None,#[cfg(feature="qa-goat-ordinary-horn")] goat_scope,plate_contact)
 }
 
 fn update_mobs_full_impl(
@@ -5419,6 +5441,7 @@ fn update_mobs_full_impl(
     player_water:crate::golfinho::PlayerWater,
     player_wears_gold:bool,
     #[cfg(feature="qa-barter-escrow")] barter_scope:Option<&crate::fauna_infernal::BarterQa>,
+    #[cfg(feature="qa-goat-ordinary-horn")] goat_scope:Option<OrdinaryGoatHornScope<'_>>,
     mut plate_contact:impl FnMut(&Mob),
 )->MobOutcome{
     let dt = dt.min(0.05);
@@ -6823,12 +6846,36 @@ fn update_mobs_full_impl(
         let (pos, vel, on_ground, hit_wall) = if mob.trap_mount.is_some(){(mob.pos,Vec3::ZERO,false,false)}else{move_aabb(world,mob.pos,mob.vel,def.half_width,def.height,dt,step_height)};
         mob.pos = pos;
         mob.vel = vel;
-        if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&(hit_wall||source_goat_snap){
+        #[cfg(feature="qa-goat-ordinary-horn")]
+        let ordinary_horn=goat_scope.as_ref().filter(|scope|{
+            #[cfg(feature="qa-goat-source-horn")] if mob.goat_source_horn_selected{return false;}
+            #[cfg(feature="qa-spawn-egg-goat-native")] if mob.goat_source_traits.is_some(){return false;}
+            #[cfg(feature="qa-goat-native-ram-app")] if mob.goat_native_owned{return false;}
+            world.dimension==crate::dimension::Dimension::Overworld&&mob.kind==MobKind::Goat
+                &&mob.farm_kept&&mob.eco_id.is_none()&&mob.id!=0&&mob.health.is_finite()&&mob.health>0.
+                &&mob.goat_ram_left>0.&&(scope.active)(before.block_pos())
+        });
+        #[cfg(feature="qa-goat-ordinary-horn")]
+        let ordinary_goat_snap=ordinary_horn.is_some()&&crate::mobs_restantes::ordinary_source_horn_contact(world,before,mob.vel).is_some();
+        #[cfg(not(feature="qa-goat-ordinary-horn"))]
+        let ordinary_goat_snap=false;
+        if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&(hit_wall||source_goat_snap||ordinary_goat_snap){
             // Investida bateu em bloco sólido: pode arrancar um
             // chifre (item cai onde bateu).
             mob.goat_ram_left=0.;
             mob.reset_goat_ram_cooldown();
             if mob.goat_horns>0&&!mob.is_juvenile(){
+                #[cfg(feature="qa-goat-ordinary-horn")]
+                let ordinary=if let Some(scope)=ordinary_horn{
+                    let pos=mob.pos+Vec3::new(0.,0.8,0.);
+                    if ordinary_goat_snap&&crate::mobs_restantes::stage_ordinary_source_horn_drop(world,pos,ground_items,scope.items){
+                        mob.commit_goat_horn_loss();
+                    }
+                    true
+                }else{false};
+                #[cfg(not(feature="qa-goat-ordinary-horn"))]
+                let ordinary=false;
+                if !ordinary{
                 #[cfg(feature="qa-goat-source-horn")]
                 let drop_horn=if mob.goat_source_horn_selected{source_goat_snap}else{crate::mobs_restantes::horn_drops_from_roll(mob.next_rand())};
                 #[cfg(not(feature="qa-goat-source-horn"))]
@@ -6848,6 +6895,7 @@ fn update_mobs_full_impl(
                         mob.commit_goat_horn_loss();
                         outcome.horn_drops.push(pos);
                     }
+                }
                 }
             }
         }
@@ -8172,6 +8220,41 @@ pub fn charge_at_strike(mobs:&mut [Mob],strike:Vec3){
             m.creeper_charged=true;
         }
     }
+}
+
+#[cfg(all(test,feature="qa-goat-ordinary-horn"))]
+#[test]
+fn goat_ordinary_horn_atomic_capacity_and_wild_legacy(){
+    use crate::{drops::{DroppedItem,DROP_ARCHIVE_LIMIT},item::ITEM_GOAT_HORN};
+    let mut w=World::new(20);
+    for x in 5..=13{for z in 5..=13{
+        w.set_block_quiet(IVec3::new(x,100,z),crate::block::GRASS);
+        for y in 101..=104{w.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}
+    }}
+    w.set_block_quiet(IVec3::new(9,101,8),crate::block::STONE);
+    let items=ItemRegistry::new();
+    let stack=ItemStack::new(&items,ITEM_GOAT_HORN,1);
+    let item=DroppedItem::new(stack,Vec3::new(6.5,101.,6.5),Vec3::ZERO);
+    let body=|kept:bool|{
+        let mut m=Mob::new(MobKind::Goat,Vec3::new(8.5,101.,8.5),21);
+        m.farm_kept=kept;m.goat_ram_left=1.4;m.goat_ram_dir=Vec3::new(1.,0.,0.);m.goat_ram_hit=false;m
+    };
+    let player=Vec3::new(16.5,101.,8.5);
+    let active=|_:IVec3|true;
+    let apply=|mobs:&mut Vec<Mob>,drops:&mut Vec<DroppedItem>,ordinary:bool|update_mobs_app(mobs,&w,player,false,0.5,0.05,false,None,None,None,None,drops,
+        crate::golfinho::PlayerWater::Dry,false,ordinary.then_some(OrdinaryGoatHornScope{items:&items,active:&active}),|_|{});
+    let mut m=vec![body(true)];let initial=m[0].goat_horns();
+    let mut drops=vec![item;DROP_ARCHIVE_LIMIT];let out=apply(&mut m,&mut drops,true);
+    assert_eq!(m[0].goat_horns(),initial);assert_eq!(drops.len(),DROP_ARCHIVE_LIMIT);assert!(out.horn_drops.is_empty());
+    m=vec![body(true)];drops=vec![DroppedItem{age:f32::NAN,..item}];let out=apply(&mut m,&mut drops,true);
+    assert_eq!(m[0].goat_horns(),initial);assert_eq!(drops.len(),1);assert!(out.horn_drops.is_empty());
+    m=vec![body(true)];drops.clear();let out=apply(&mut m,&mut drops,true);
+    assert_eq!(m[0].goat_horns(),initial-1);assert_eq!(drops.len(),1);assert_eq!(drops[0].stack.item,ITEM_GOAT_HORN);assert!(out.horn_drops.is_empty());
+    let mut wild=vec![body(false)];let mut legacy=wild.clone();let mut a=Vec::new();let mut b=Vec::new();
+    let o=apply(&mut wild,&mut a,true);let old=apply(&mut legacy,&mut b,false);
+    assert_eq!(wild[0].goat_horns(),legacy[0].goat_horns());assert_eq!(wild[0].farm_kept,legacy[0].farm_kept);
+    assert_eq!(o.horn_drops,old.horn_drops);assert!(a.is_empty()&&b.is_empty());
+    println!("GOAT_ORDINARY_HORN_ATOMIC_OK full_archive_refused=1 malformed_refused=1 direct_once=1 wild_legacy_equal=1");
 }
 
 #[cfg(all(test,feature="qa-creeper-native-pursuit"))]

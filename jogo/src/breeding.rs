@@ -156,6 +156,19 @@ pub fn feed(mob: &mut Mob, item: ItemId, now: u64) -> bool {
     true
 }
 
+/// G64 juvenile growth arithmetic, admitted only by the normal-world
+/// Armadillo ray interaction. Do not select signed QA flags or reset age.
+#[cfg(feature="qa-armadillo-ordinary-interactions")]
+pub(crate) fn feed_armadillo_juvenile_ordinary(mob:&mut Mob,item:ItemId,now:u64)->bool {
+    if mob.kind!=MobKind::Armadillo||mob.id==0||!live_livestock(mob)||!accepts_food(mob.kind,item){return false;}
+    let AnimalAge::Juvenile{until}=age(mob,now)else{return false;};
+    let seconds_left=(until-now)/20;
+    let seconds_grown=((seconds_left as f32)*0.1_f32) as u64;
+    mob.breeding=AnimalAge::Juvenile{until:until.saturating_sub(seconds_grown*20)};
+    mob.farm_kept=true;
+    true
+}
+
 /// Feed com o mundo à mão: panda só entra em amor com bambu
 /// plantado por perto (clássico: 8+ bambus num raio de 5);
 /// sem moita, recusa sem consumir. Filhote de panda come e

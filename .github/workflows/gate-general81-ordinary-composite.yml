@@ -1,0 +1,202 @@
+name: G81 isolated ordinary plus signed scope integration
+on:
+  push:
+    branches: ['dot/qa-general81-ordinary-composite']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Source catalog, native core, archive isolation and exact held prefix
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-ordinary-composite"
+          cargo test --locked --features "$features" --lib spawn_egg_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-prefix.log"
+          grep -q G80_EQUINE_HELD_PREFIX_OK "$RUNNER_TEMP/g80-prefix.log"
+          cargo test --locked --features "$features" --lib skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1 -- --nocapture --test-threads=1
+          cargo test --locked --features "$features" --lib mycelium_composite_egg_exact_native_chain_and_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-composite.log"
+          grep -q MYCELIUM_COMPOSITE_EGG_OK "$RUNNER_TEMP/g80-composite.log"
+          cargo test --locked --features "$features" --lib general71_equine_cargo_and_ocelot_profiles_cannot_mix -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-legacy-eqc.log"
+          grep -q GENERAL71_EQC_SCOPE_OK "$RUNNER_TEMP/g80-legacy-eqc.log"
+          cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/g80-terrain.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/g80-terrain.log"; fi
+      - name: Combined real staged title/menu cold adults and cross-room ownership
+        run: |
+          set -o pipefail
+          features="$BASE,qa-general81-ordinary-composite"
+          cargo build --locked --features "$features" --bin jogo-voxel-david --example qa_general78_station_stage --example qa_equine_egg_stage --example qa_skeleton_trap_stage
+          exe=target/debug/jogo-voxel-david; farm=target/debug/examples/qa_general78_station_stage; equine=target/debug/examples/qa_equine_egg_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; farm="$farm.exe"; equine="$equine.exe"; trap="$trap.exe"; fi
+          "$farm" "$RUNNER_TEMP/g80-farm"
+          "$equine" "$RUNNER_TEMP/g80-equine"
+          "$trap" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g80_merge_stage.py "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-farm" "$RUNNER_TEMP/g80-equine" "$RUNNER_TEMP/g80-trap"
+          python ../qa-trabalho/integracao/g81_common_egg_process.py "$exe" "$RUNNER_TEMP/g80-combined" "$RUNNER_TEMP/g80-witness" | tee "$RUNNER_TEMP/g80-app.log"
+          grep -q GENERAL80_COMBINED_MENU_SCOPE_OK "$RUNNER_TEMP/g80-app.log"
+          grep -q G81_ORDINARY_SCOPE_MENU_OK "$RUNNER_TEMP/g80-app.log"
+      - name: Actual G81 existing G80 GCT1 reader
+        run: |
+          set -o pipefail
+          TECHCRAFT_G81_GOAT_WITNESS="$RUNNER_TEMP/g80-witness/g81-juvenile-goat.dvxl" cargo test --locked --features "$BASE,qa-general80-equine-combined,qa-mooshroom-egg-stew,qa-common-juvenile-feed" --lib g81_goat_juvenile_existing_reader_preserves_actual -- --nocapture | tee "$RUNNER_TEMP/g81-legacy.log"
+          grep -q G81_GCT1_EXISTING_READER_OK "$RUNNER_TEMP/g81-legacy.log"
+          TECHCRAFT_G81_COMMON_WITNESS="$RUNNER_TEMP/g80-witness/g81-common-juveniles.dvxl" cargo test --locked --features "$BASE,qa-general80-equine-combined,qa-mooshroom-egg-stew,qa-common-juvenile-feed" --lib g81_common_juveniles_existing_reader_actual -- --nocapture | tee "$RUNNER_TEMP/g81-common-old.log"
+          grep -q G81_COMMON_EXISTING_READER_OK "$RUNNER_TEMP/g81-common-old.log"
+      - name: Exact actual EGE1 positive and stripped EQE1 rejected by G79 feature set
+        run: |
+          set -o pipefail
+          TECHCRAFT_EGE_WITNESS="$RUNNER_TEMP/g80-witness" cargo test --locked --features "$BASE,qa-general79-composite" --lib equine_egg_feature_off_refuses_actual_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/g80-eq-old.log"
+          grep -q EQUINE_EGG_FEATURE_OFF_OK "$RUNNER_TEMP/g80-eq-old.log"
+      - name: Actual composite MYC1 and stripped CGE1 refused by pre-composite feature set
+        run: |
+          set -o pipefail
+          export TECHCRAFT_COMPOSITE_EGG_WITNESS="$RUNNER_TEMP/g80-witness/actual-composite-myc1.dvxl"
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/g80-witness/stripped-composite-cge1.dvxl"
+          old="$BASE,qa-general79-parrot-myc"
+          cargo test --locked --features "$old" --lib mycelium_composite_old_reader_refuses_exact_native_chain -- --nocapture | tee "$RUNNER_TEMP/g80-farm-old.log"
+          grep -q MYCELIUM_COMPOSITE_FEATURE_OFF_OK "$RUNNER_TEMP/g80-farm-old.log"
+          cargo test --locked --features "$old" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture | tee "$RUNNER_TEMP/g80-cge-old.log"
+          grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/g80-cge-old.log"
+  ordinary:
+    env:
+      TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: jogo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general81-ordinary-composite
+      - name: Use exact source profile and leave defaults unchanged
+        working-directory: .
+        run: |
+          python - <<'PY'
+          import subprocess,tomllib
+          old=tomllib.loads(subprocess.check_output(['git','show','65dd249a421121c8c3240deead8d79303cc58ba4:jogo/Cargo.toml']).decode())['features']
+          import pathlib
+          new=tomllib.loads(pathlib.Path('jogo/Cargo.toml').read_text())['features']
+          assert all(new.get(k)==v for k,v in old.items())
+          print('G81_ORDINARY_BASE_FEATURES_UNCHANGED')
+          PY
+      - name: Source exact scalar and unchanged prior ordinary core
+        run: |
+          set -euo pipefail
+          features="$BASE,qa-general81-ordinary-composite"
+          cargo test --locked --features "$features" --lib ordinary_goat_source_horn_exact_tags_and_vector -- --nocapture | tee "$RUNNER_TEMP/goat-geometry.log"
+          grep -q GOAT_SOURCE_HORN_GEOMETRY_OK "$RUNNER_TEMP/goat-geometry.log"
+          cargo test --locked --features "$features" --lib goat_ordinary_horn_atomic_capacity_and_wild_legacy -- --nocapture | tee "$RUNNER_TEMP/goat-atomic.log"
+          grep -q GOAT_ORDINARY_HORN_ATOMIC_OK "$RUNNER_TEMP/goat-atomic.log"
+          cargo test --locked --features "$features" --lib cavalo_equipamento -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/horse-gear-prior.log"
+          grep -q 'test result: ok. 3 passed;' "$RUNNER_TEMP/horse-gear-prior.log"
+          cargo test --locked --features "$features" --lib ordinary_armadillo_shell_raw_melee_exact -- --nocapture | tee "$RUNNER_TEMP/arm-shell-raw.log"
+          grep -q ARMADILLO_ORDINARY_SHELL_RAW_OK "$RUNNER_TEMP/arm-shell-raw.log"
+          cargo test --locked --features "$features" --lib tatu_app -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/arm-legacy-app.log"
+          grep -q ARMADILLO_APP_OK "$RUNNER_TEMP/arm-legacy-app.log"
+          for test in approved_g51_brasa_hopper_composter_combined_archive approved_g55_brasa_clock_cat_hopper_composter_combined_archive approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive horse_hay_mixed_archive slime_scheduler_factual_all_weights_and_rng_bounds; do
+            cargo test --locked --features "$features" --lib "$test" -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/arm-shell-prior-$test.log"
+            grep -q 'test result: ok. 1 passed;' "$RUNNER_TEMP/arm-shell-prior-$test.log"
+          done
+          grep -q G51_BRASA_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-shell-prior-approved_g51_brasa_hopper_composter_combined_archive.log"
+          grep -q G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-shell-prior-approved_g55_brasa_clock_cat_hopper_composter_combined_archive.log"
+          grep -q G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK "$RUNNER_TEMP/arm-shell-prior-approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive.log"
+          grep -q HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK "$RUNNER_TEMP/arm-shell-prior-horse_hay_mixed_archive.log"
+          grep -q 'SLIME_FACTUAL_WEIGHTS_OK mapped=15 exact_integer_cases=7842' "$RUNNER_TEMP/arm-shell-prior-slime_scheduler_factual_all_weights_and_rng_bounds.log"
+          cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/arm-shell-atlas.log"
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/arm-shell-atlas.log"; fi
+          cargo test --locked --features "$features" --test dot_armadillo --test dot_creeper --test dot_lobo_armadura --test casca --test pacote_texturas -- --test-threads=1
+          cargo check --locked --features "$features" --bin jogo-voxel-david
+      - name: Actual ordinary leash player/fence cold proof and prior interactions
+        run: |
+          set -euo pipefail
+          features="$BASE,qa-general81-ordinary-composite"
+          old="$BASE,qa-general81-common-egg-feed"
+          export TECHCRAFT_ARMADILLO_ORDINARY_WITNESS="$RUNNER_TEMP/arm-ordinary-cold.dvxl"
+          export TECHCRAFT_ARMADILLO_SHELL_MELEE_WITNESS="$RUNNER_TEMP/arm-shell-cold.dvxl"
+          export TECHCRAFT_ARMADILLO_LEASH_PLAYER_WITNESS="$RUNNER_TEMP/arm-leash-player.dvxl"
+          export TECHCRAFT_ARMADILLO_LEASH_FENCE_WITNESS="$RUNNER_TEMP/arm-leash-fence.dvxl"
+          cargo build --locked --features "$features,qa-armadillo-ordinary-shell-melee-proof,qa-armadillo-ordinary-interaction-proof,qa-armadillo-ordinary-leash-proof,qa-armadillo-ordinary-undead-proof,qa-goat-ordinary-horn-proof,qa-horse-ordinary-shift-proof,qa-horse-ordinary-saddle-proof" --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david; if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python ../qa-trabalho/integracao/armadillo_ordinary_interaction_process.py "$exe" | tee "$RUNNER_TEMP/arm-prior-interaction.log"
+          grep -q ARMADILLO_ORDINARY_INTERACTION_OK "$RUNNER_TEMP/arm-prior-interaction.log"
+          python ../qa-trabalho/integracao/armadillo_ordinary_shell_melee_process.py "$exe" | tee "$RUNNER_TEMP/arm-shell-melee.log"
+          grep -q ARMADILLO_ORDINARY_SHELL_MELEE_OK "$RUNNER_TEMP/arm-shell-melee.log"
+          python ../qa-trabalho/integracao/armadillo_ordinary_leash_process.py "$exe" | tee "$RUNNER_TEMP/arm-leash.log"
+          grep -q ARMADILLO_ORDINARY_LEASH_OK "$RUNNER_TEMP/arm-leash.log"
+          test -s "$TECHCRAFT_ARMADILLO_LEASH_PLAYER_WITNESS"; test -s "$TECHCRAFT_ARMADILLO_LEASH_FENCE_WITNESS"
+          cargo test --locked --features "$old" --lib armadillo_ordinary_leash_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/arm-leash-old.log"
+          grep -q ARMADILLO_ORDINARY_LEASH_PREVIOUS_READER_OK "$RUNNER_TEMP/arm-leash-old.log"
+          test -s "$TECHCRAFT_ARMADILLO_ORDINARY_WITNESS"; test -s "$TECHCRAFT_ARMADILLO_SHELL_MELEE_WITNESS"
+          cargo test --locked --features "$old" --lib armadillo_ordinary_shell_melee_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/arm-shell-old.log"
+          grep -q ARMADILLO_ORDINARY_SHELL_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/arm-shell-old.log"
+          cargo test --locked --features "$old" --lib armadillo_ordinary_previous_reader_keeps_ard2_witness -- --nocapture | tee "$RUNNER_TEMP/arm-original-old.log"
+          grep -q ARMADILLO_ORDINARY_G57_READER_COMPAT_OK "$RUNNER_TEMP/arm-original-old.log"
+          export TECHCRAFT_ARMADILLO_UNDEAD_WITNESS="$RUNNER_TEMP/arm-undead-cold.dvxl"
+          python ../qa-trabalho/integracao/armadillo_ordinary_undead_process.py "$exe" | tee "$RUNNER_TEMP/arm-undead.log"
+          grep -q ARMADILLO_ORDINARY_UNDEAD_OK "$RUNNER_TEMP/arm-undead.log"
+          test -s "$TECHCRAFT_ARMADILLO_UNDEAD_WITNESS"
+          cargo test --locked --features "$old" --lib armadillo_ordinary_undead_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/arm-undead-old.log"
+          grep -q ARMADILLO_ORDINARY_UNDEAD_PREVIOUS_READER_OK "$RUNNER_TEMP/arm-undead-old.log"
+          export TECHCRAFT_GOAT_ORDINARY_STONE_WITNESS="$RUNNER_TEMP/goat-stone.dvxl"
+          export TECHCRAFT_GOAT_ORDINARY_DIRT_WITNESS="$RUNNER_TEMP/goat-dirt.dvxl"
+          python ../qa-trabalho/integracao/goat_ordinary_horn_process.py "$exe" | tee "$RUNNER_TEMP/goat-horn.log"
+          grep -q GOAT_ORDINARY_HORN_OK "$RUNNER_TEMP/goat-horn.log"
+          test -s "$TECHCRAFT_GOAT_ORDINARY_STONE_WITNESS"; test -s "$TECHCRAFT_GOAT_ORDINARY_DIRT_WITNESS"
+          cargo test --locked --features "$old" --lib goat_ordinary_horn_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/goat-old.log"
+          grep -q GOAT_ORDINARY_HORN_PREVIOUS_READER_OK "$RUNNER_TEMP/goat-old.log"
+          export TECHCRAFT_HORSE_SHIFT_OUT_WITNESS="$RUNNER_TEMP/horse-shift-out.dvxl"
+          export TECHCRAFT_HORSE_SHIFT_IN_WITNESS="$RUNNER_TEMP/horse-shift-in.dvxl"
+          python ../qa-trabalho/integracao/horse_ordinary_shift_process.py "$exe" | tee "$RUNNER_TEMP/horse-shift.log"
+          grep -q HORSE_ORDINARY_SHIFT_OK "$RUNNER_TEMP/horse-shift.log"
+          test -s "$TECHCRAFT_HORSE_SHIFT_OUT_WITNESS"; test -s "$TECHCRAFT_HORSE_SHIFT_IN_WITNESS"
+          cargo test --locked --features "$old" --lib horse_ordinary_shift_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/horse-shift-old.log"
+          grep -q HORSE_ORDINARY_SHIFT_PREVIOUS_READER_OK "$RUNNER_TEMP/horse-shift-old.log"
+          export TECHCRAFT_HORSE_SADDLE_WITNESS="$RUNNER_TEMP/horse-direct-saddle.dvxl"
+          python ../qa-trabalho/integracao/horse_ordinary_saddle_process.py "$exe" | tee "$RUNNER_TEMP/horse-direct-saddle.log"
+          grep -q HORSE_ORDINARY_SADDLE_OK "$RUNNER_TEMP/horse-direct-saddle.log"
+          test -s "$TECHCRAFT_HORSE_SADDLE_WITNESS"
+          cargo test --locked --features "$old" --lib horse_ordinary_saddle_previous_reader_accepts -- --nocapture | tee "$RUNNER_TEMP/horse-saddle-old.log"
+          grep -q HORSE_ORDINARY_SADDLE_PREVIOUS_READER_OK "$RUNNER_TEMP/horse-saddle-old.log"

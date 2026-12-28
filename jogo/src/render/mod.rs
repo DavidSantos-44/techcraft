@@ -227,12 +227,28 @@ mod umbra;
 #[cfg(feature="qa-wolf-entity-atlas")]
 mod entity_atlas;
 mod armadillo_ui;
+#[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
+pub use armadillo_ui::armadillo_ordinary_interaction_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
+pub use armadillo_ui::armadillo_ordinary_shell_melee_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-leash-proof")]
+pub use armadillo_ui::armadillo_ordinary_leash_process_proof;
+#[cfg(feature="qa-armadillo-ordinary-undead-proof")]
+pub use armadillo_ui::armadillo_ordinary_undead_process_proof;
+#[cfg(any(test,feature="qa-goat-ordinary-horn-proof"))]
+mod goat_ordinary_horn_app;
+#[cfg(feature="qa-goat-ordinary-horn-proof")]
+pub use goat_ordinary_horn_app::goat_ordinary_horn_process_proof;
 #[cfg(feature="qa-armadillo-natural-app")] mod armadillo_natural_app;
 #[cfg(feature="qa-armadillo-natural-app")] pub use armadillo_natural_app::armadillo_natural_process_proof;
 #[cfg(feature="qa-armadillo-scute-app")] mod armadillo_scute_app;
 #[cfg(feature="qa-armadillo-scute-app")] pub use armadillo_scute_app::armadillo_scute_process_proof;
 #[cfg(feature="qa-armadillo-brush-atomic")] pub use armadillo_scute_app::armadillo_brush_clock_process_proof;
 mod horse_equipment_ui;
+#[cfg(feature="qa-horse-ordinary-shift-proof")]
+pub use horse_equipment_ui::horse_ordinary_shift_process_proof;
+#[cfg(feature="qa-horse-ordinary-saddle-proof")]
+pub use horses_ui::horse_ordinary_saddle_process_proof;
 mod campfires_ui;
 mod cod_ui;
 #[cfg(feature="experimental-jukebox")]
@@ -2958,6 +2974,7 @@ struct App {
     #[cfg(feature="qa-spawn-egg-app")] spawn_egg_room:Option<std::path::PathBuf>,
     #[cfg(feature="qa-spawn-egg-spawner-app")] egg_spawner_spin:HashMap<(i32,i32,i32),f64>,
     #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:Option<slime_schedule_app::Runtime>,
+    #[cfg(feature="qa-armadillo-ordinary-leash")] armadillo_ordinary_leash_scope:Option<(std::path::PathBuf,bool)>,
     #[cfg(feature="qa-general66-stage")] feedback_slime_room:bool,
     #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:Option<creeper_tick_app::Probe>,
     #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:Option<armadillo_scute_app::Scope>,
@@ -3072,11 +3089,34 @@ struct App {
 
 impl App{
     fn update_armadillo_threats_qa(&mut self,dt:f32){
+        #[cfg(feature="qa-armadillo-ordinary-leash")]
+        let ordinary_leash=self.ordinary_armadillo_leash_allowed();
         let world=&self.world;
         let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
             .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
-        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,
-            self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt,extra);
+        let player_threat=self.player.sprinting||self.pig_mount.is_some()||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some();
+        #[cfg(feature="qa-armadillo-ordinary-undead")]
+        {
+            let streamer=&self.streamer;
+            crate::armadillo::update_threats_with_ordinary_undead(&mut self.mobs,world,self.player.pos,player_threat,dt,extra,|m|{
+                if !ordinary_leash||m.eco_id.is_some(){return false;}
+                #[cfg(feature="qa-armadillo-threat-contract")] if m.armadillo_source_threat_selected(){return false;}
+                let p=m.pos.block_pos();
+                streamer.is_active(ChunkPos::from_world(p.x,p.z))
+            });
+        }
+        #[cfg(all(feature="qa-armadillo-ordinary-leash",not(feature="qa-armadillo-ordinary-undead")))]
+        {
+            let streamer=&self.streamer;
+            crate::armadillo::update_threats_with_ordinary_leash(&mut self.mobs,world,self.player.pos,player_threat,dt,extra,|m|{
+                if !ordinary_leash||m.leash.is_none()||m.eco_id.is_some(){return false;}
+                #[cfg(feature="qa-armadillo-threat-contract")] if m.armadillo_source_threat_selected(){return false;}
+                let p=m.pos.block_pos();
+                streamer.is_active(ChunkPos::from_world(p.x,p.z))
+            });
+        }
+        #[cfg(not(feature="qa-armadillo-ordinary-leash"))]
+        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,player_threat,dt,extra);
     }
 }
 impl App {
@@ -3390,6 +3430,7 @@ impl App {
             #[cfg(feature="qa-donkey-natural-app")] donkey_natural:None,
             #[cfg(feature="qa-skeleton-trap-app")] skeleton_trap:None,
             #[cfg(feature="qa-slime-scheduler-native")] slime_scheduler:None,
+            #[cfg(feature="qa-armadillo-ordinary-leash")] armadillo_ordinary_leash_scope:None,
             #[cfg(feature="qa-general66-stage")] feedback_slime_room:false,
             #[cfg(feature="qa-creeper-tick-app")] creeper_tick_probe:None,
             #[cfg(feature="qa-armadillo-scute-app")] armadillo_scute_room:None,
@@ -4902,6 +4943,18 @@ impl App {
         };
         #[cfg(feature="qa-creeper-farm-terminal")]
         if let Some(handled)=self.try_farm_player_melee(index,damage,dir){return handled;}
+        // G63 exact rolled-shell raw scalar on standard ordinary Survival melee.
+        // The existing mace branch computes separate damage; Creative's
+        // synthetic 100 HP and all other sources keep their old route.
+        #[cfg(all(feature="qa-armadillo-ordinary-shell-melee",feature="qa-camaras"))]
+        let standard_arm_melee=!self.held_stack().is_some_and(|s|s.item==crate::camara_desafio::MACA);
+        #[cfg(all(feature="qa-armadillo-ordinary-shell-melee",not(feature="qa-camaras")))]
+        let standard_arm_melee=true;
+        #[cfg(feature="qa-armadillo-ordinary-shell-melee")]
+        let damage=if standard_arm_melee&&self.survival.mode==GameMode::Survival
+            &&self.mobs[index].armadillo_rolled()&&self.ordinary_armadillo_world()&&self.ordinary_armadillo_active(index){
+            crate::armadillo::ordinary_shell_raw_melee(&self.mobs[index],damage)
+        }else{damage};
         // Only the signed wolf room and ordinary Survival melee admit
         // the verified non-bypassing body-armor branch. Other sources
         // (including Creative's synthetic 100 HP) remain unchanged.
@@ -11026,6 +11079,7 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}
         self.entity_scratch = Vec::new();
         #[cfg(feature="qa-hud-scratch")]
         {self.hud_frame_scratch=Vec::new();}
@@ -12680,6 +12734,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        #[cfg(feature="qa-armadillo-ordinary-leash")] {self.armadillo_ordinary_leash_scope=None;}
         #[cfg(feature="qa-spawn-egg-app")] let egg_room=spawn_egg_app::prepare_open(path)?;
         #[cfg(all(feature="qa-armadillo-scute-archive",not(feature="qa-armadillo-scute-app")))]
         if save::armadillo_scute_header(path){
@@ -14818,6 +14873,8 @@ impl App {
         self.publish_bear_fish();
         #[cfg(feature="qa-golem-created-live")]
         let golem_live_tick=self.begin_golem_live_tick();
+        #[cfg(feature="qa-goat-ordinary-horn")]
+        let ordinary_goat_scope=self.ordinary_armadillo_leash_allowed();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
         // Toca-discos tocando mais perto (allay dança/duplica);
         // sem a bancada de jukebox não há registro tocando.
@@ -14830,7 +14887,7 @@ impl App {
         #[cfg(not(feature="experimental-jukebox"))]
         let jukebox_pos: Option<Vec3> = None;
         // Peixe mirado de cada raposa/urso publicado acima.
-        let mut outcome = crate::mobs::update_mobs_full(
+        let mut outcome = crate::mobs::update_mobs_app(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -14860,6 +14917,8 @@ impl App {
             },
             // Qualquer peça de ouro acalma o piglin comum.
             crate::fauna_infernal::veste_ouro(&self.survival.armor),
+            #[cfg(feature="qa-goat-ordinary-horn")]
+            ordinary_goat_scope.then_some(crate::mobs::OrdinaryGoatHornScope{items:&self.items,active:&active}),
             |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
                 crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
                     if active(cell) { plate_contacts.insert(cell); }

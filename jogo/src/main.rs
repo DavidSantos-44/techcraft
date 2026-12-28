@@ -263,6 +263,34 @@ fn main() {
     if args.len()==1&&args[0]=="--techcraft-parrot-open-proof"{
         if let Err(e)=jogo_voxel::render::parrot_open_proof(){eprintln!("PARROT_OPEN_REFUSED {e}");std::process::exit(1);}return;
     }
+    #[cfg(feature="qa-horse-ordinary-saddle-proof")]
+    if args.len()==1&&args[0]=="--techcraft-horse-ordinary-saddle-proof"{
+        if let Err(e)=jogo_voxel::render::horse_ordinary_saddle_process_proof(){eprintln!("HORSE_ORDINARY_SADDLE_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-horse-ordinary-shift-proof")]
+    if args.len()==1&&args[0]=="--techcraft-horse-ordinary-shift-proof"{
+        if let Err(e)=jogo_voxel::render::horse_ordinary_shift_process_proof(){eprintln!("HORSE_ORDINARY_SHIFT_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-goat-ordinary-horn-proof")]
+    if args.len()==1&&args[0]=="--techcraft-goat-ordinary-horn-proof"{
+        if let Err(e)=jogo_voxel::render::goat_ordinary_horn_process_proof(){eprintln!("GOAT_ORDINARY_HORN_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-ordinary-undead-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-undead-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_undead_process_proof(){eprintln!("ARMADILLO_ORDINARY_UNDEAD_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-ordinary-leash-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-leash-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_leash_process_proof(){eprintln!("ARMADILLO_ORDINARY_LEASH_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-ordinary-shell-melee-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-shell-melee-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_shell_melee_process_proof(){eprintln!("ARMADILLO_ORDINARY_SHELL_MELEE_REFUSED {e}");std::process::exit(1);}return;
+    }
+    #[cfg(feature="qa-armadillo-ordinary-interaction-proof")]
+    if args.len()==1&&args[0]=="--techcraft-armadillo-ordinary-interaction-proof"{
+        if let Err(e)=jogo_voxel::render::armadillo_ordinary_interaction_process_proof(){eprintln!("ARMADILLO_ORDINARY_INTERACTION_REFUSED {e}");std::process::exit(1);}return;
+    }
     #[cfg(feature="qa-general66-stage")]
     if args.len()==1&&args[0]=="--techcraft-general66-open-proof"{
         if let Err(e)=jogo_voxel::render::general66_open_proof(){eprintln!("GENERAL66_OPEN_REFUSED {e}");std::process::exit(1);}return;

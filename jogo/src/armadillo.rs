@@ -66,6 +66,42 @@ pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3
 /// to the skeletons/zombies tags. Those two live in separate App systems.
 /// Keep the existing QA scan radius and cadence; no new numeric claims.
 pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
+    update_threats_inner(mobs,world,player_pos,player_threat,dt,extra,|_|false,|_|false);
+}
+// G62 binary leash eligibility only; ordinary App supplies the exact
+// world and active body qualifier. No changes to threat radius, cadence
+// or undead list.
+#[cfg(feature="qa-armadillo-ordinary-leash")]
+pub(crate) fn update_threats_with_ordinary_leash(
+    mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
+    extra:impl IntoIterator<Item=Vec3>,guard:impl Fn(&Mob)->bool
+){
+    update_threats_inner(mobs,world,player_pos,player_threat,dt,extra,guard,|_|false);
+}
+// G62 source tag membership only; ordinary eligibility is supplied by App.
+#[cfg(feature="qa-armadillo-ordinary-undead")]
+pub(crate) fn update_threats_with_ordinary_undead(
+    mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
+    extra:impl IntoIterator<Item=Vec3>,guard:impl Fn(&Mob)->bool
+){
+    update_threats_inner(mobs,world,player_pos,player_threat,dt,extra,|m|guard(m)&&m.leash.is_some(),&guard);
+}
+#[cfg(feature="qa-armadillo-ordinary-undead")]
+fn source_undead_addition(kind:MobKind)->bool{
+    matches!(kind,MobKind::Husk|MobKind::Drowned|MobKind::ZombieVillager|MobKind::Stray|MobKind::Bogged|MobKind::Zoglin)
+}
+fn update_threats_inner(
+    mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,
+    extra:impl IntoIterator<Item=Vec3>,ordinary_leash_guard:impl Fn(&Mob)->bool,ordinary_undead_guard:impl Fn(&Mob)->bool
+){
+    // No additional scan without an eligible target. Keep legacy list and
+    // all numeric threat/cadence code intact.
+    #[cfg(feature="qa-armadillo-ordinary-undead")]
+    let additions:Vec<Vec3>=if mobs.iter().any(|m|m.kind==MobKind::Armadillo&&m.health>0.&&ordinary_undead_guard(m)){
+        mobs.iter().filter(|m|m.health>0.&&source_undead_addition(m.kind)&&world.is_resident(m.pos.block_pos())).map(|m|m.pos).collect()
+    }else{Vec::new()};
+    #[cfg(not(feature="qa-armadillo-ordinary-undead"))]
+    let _=&ordinary_undead_guard;
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
     #[cfg(not(feature="qa-armadillo-threat-contract"))]
     let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&legacy_undead(m.kind)).map(|m|m.pos).chain(extra).collect();
@@ -96,7 +132,9 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
         #[cfg(feature="qa-armadillo-threat-contract")]
         let grounded=grounded&&(!mob.armadillo_source_threat_selected()||
             mob.leash.is_none()&&mob.state!=crate::mobs::MobState::Flee);
-        mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
+        #[cfg(feature="qa-armadillo-ordinary-undead")]
+        let threat=threat||(ordinary_undead_guard(mob)&&additions.iter().any(|&p|near(p)));
+        mob.armadillo_threat_tick(threat,grounded&&!ordinary_leash_guard(mob),dt.min(0.05));
     }
 }
 
@@ -138,4 +176,43 @@ pub(crate) fn brush_selected_atomic(mob:&Mob,state:&mut SurvivalState,registry:&
     validate_archive(std::slice::from_ref(&drop),registry).ok()?;
     crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
     drops.push(drop);Some(())
+}
+
+// G64 source-supported 16-wear ground-drop transaction, independent of the
+// signed scute clock. Caller proves actual ordinary active-body ray input.
+#[cfg(feature="qa-armadillo-ordinary-interactions")]
+pub(crate) fn brush_ordinary_atomic(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry,
+    drops:&mut Vec<crate::drops::DroppedItem>)->Option<()>{
+    use crate::drops::{DroppedItem,DROP_ARCHIVE_LIMIT,validate_archive};
+    let held=state.inventory.held()?;
+    if mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()||mob.id==0
+        ||!mob.health.is_finite()||mob.health<=0.||mob.is_juvenile()
+        ||held.item!=ITEM_BRUSH||held.count!=1||held.durability.unwrap_or(0)==0
+        ||!crate::item::persistable_stack(held,registry)
+        ||drops.len()>=DROP_ARCHIVE_LIMIT||validate_archive(drops,registry).is_err(){return None;}
+    let scute=ItemStack::new(registry,ITEM_ARMADILLO_SCUTE,1);
+    let drop=DroppedItem::new(scute,mob.pos+Vec3::new(0.,0.45,0.),Vec3::new(0.,1.8,0.));
+    validate_archive(std::slice::from_ref(&drop),registry).ok()?;
+    crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
+    drops.push(drop);Some(())
+}
+
+// G63 source-verified raw scalar for an already rolled body.
+// Ordinary App explicitly admits only standard Survival melee here;
+// no change to threat timing, projectiles, mace or other damage routes.
+#[cfg(feature="qa-armadillo-ordinary-shell-melee")]
+pub(crate) fn ordinary_shell_raw_melee(mob:&Mob,raw:f32)->f32{
+    if mob.kind==MobKind::Armadillo&&mob.armadillo_rolled(){((raw-1.)/2.).max(0.)}else{raw}
+}
+
+#[cfg(all(test,feature="qa-armadillo-ordinary-shell-melee"))]
+#[test]
+fn ordinary_armadillo_shell_raw_melee_exact(){
+    let mut m=Mob::new(MobKind::Armadillo,Vec3::new(1.,150.,1.),901);
+    assert_eq!(ordinary_shell_raw_melee(&m,5.),5.);
+    m.armadillo_threat_tick(true,true,0.05);assert!(m.armadillo_rolled());
+    for (raw,want) in [(0.,0.),(0.5,0.),(1.,0.),(1.5,0.25),(2.,0.5),(5.,2.),(10.,4.5)]{
+        assert_eq!(ordinary_shell_raw_melee(&m,raw),want);
+    }
+    println!("ARMADILLO_ORDINARY_SHELL_RAW_OK subtract_1_divide_2=1 clamp=1 unrolled=1");
 }

@@ -56,6 +56,24 @@ impl App {
         crate::hud::horse_equipment_layout(w, h)
     }
 
+    // Same ordinary HOR+HLF1 identity already used by the native life
+    // profile. Stage/foreign paths keep their old behavior. This UI-only
+    // check is deliberately outside the frame loop.
+    #[cfg(feature="qa-horse-ordinary-shift-atomic")]
+    pub(super) fn ordinary_native_horse_shift_scope(&self,id:HorseId)->bool{
+        #[cfg(feature="qa-equine-cargo-app")] if self.horses.equine_stage_active()||self.horses.has_equine_variants(){return false;}
+        #[cfg(feature="qa-equine-cargo-fleet")] if self.horses.equine(id).is_some(){return false;}
+        self.ordinary_armadillo_world()&&self.horses.native_record(id).is_some()
+            &&self.current_world.as_ref().is_some_and(|e|horse_life_app::ordinary_path(&e.save_path)
+                &&["equine-cargo-cena.cfg","equine-breed-cena.cfg","equine-ride-cena.cfg","donkey-natural-cena.cfg",
+                    "ocelot-cena.cfg","ocelot-breed-cena.cfg","ocelot-natural-cena.cfg","parrot-natural-cena.cfg",
+                    "parrot-wander-cena.cfg","goat-repeat-cena.cfg"].into_iter().all(|n|
+                        matches!(e.dir.join(n).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)))
+            &&self.horse_equipment_target(id).is_some_and(|b|{
+                let p=b.pos.block_pos();self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
+            })
+    }
+
     pub(super) fn horse_equipment_click(&mut self, id: HorseId, right: bool) {
         let Some(horse) = self.horse_equipment_target(id) else {
             self.close_ui();
@@ -69,8 +87,28 @@ impl App {
         if self.horses.equine(id).is_some(){self.equine_equipment_click(id,horse,hit,right,shift);return;}
         match hit {
             ChestHit::Chest(i) if shift => {
-                let mut moved = None;
                 let slot = equipment_slot(i);
+                #[cfg(feature="qa-horse-ordinary-shift-atomic")]
+                if self.ordinary_native_horse_shift_scope(id){
+                    // G72 cargo saddle preflight: reserve actual inventory
+                    // space before removing canonical equipment. Same
+                    // transaction for the existing armor slot. No fallback
+                    // drop or equipment mutation when the pack is full.
+                    let item=match slot{
+                        HorseEquipmentSlot::Saddle=>horse.saddled.then_some(crate::item::ITEM_SADDLE),
+                        HorseEquipmentSlot::Armor=>horse.armor.map(HorseArmor::item),
+                    };
+                    let Some(stack)=item.map(|id|ItemStack::new(&self.items,id,1))else{return;};
+                    let mut inv=self.survival.inventory.clone();
+                    if inv.add(stack,&self.items).is_none(){
+                        let mut moved=None;
+                        if self.horses.exchange_equipment(id,slot,&mut moved,&self.items){
+                            debug_assert_eq!(moved,Some(stack));self.survival.inventory=inv;
+                        }
+                    }
+                    return;
+                }
+                let mut moved = None;
                 if self
                     .horses
                     .exchange_equipment(id, slot, &mut moved, &self.items)
@@ -324,6 +362,138 @@ mod tests {
         assert!(app.survival.inventory.slots.contains(&Some(saddle)));
         assert!(!app.horses.records()[0].saddled);
     }
+}
+
+#[cfg(feature="qa-horse-ordinary-shift-proof")]
+pub fn horse_ordinary_shift_process_proof()->Result<(),String>{
+    use crate::{block::{AIR,STONE},horse_breeding::{Archive,Record,Life,Phenotype,Attributes},
+        item::{ITEM_STONE,ITEM_SADDLE,ITEM_GOLDEN_HORSE_ARMOR,ItemName}};
+    let root=crate::launch_root::ordinary_end_root().ok_or("ordinary launch required")?;
+    let marker=root.join("qa-horse-ordinary-shift-proof.txt");
+    if !marker.symlink_metadata().is_ok_and(|m|m.file_type().is_file())
+        ||std::fs::read(&marker).ok().as_deref()!=Some(b"TECHCRAFT HORSE ORDINARY SHIFT DISPOSABLE 1\n"){return Err("disposable proof marker required".into());}
+    let worlds=root.join("mundos");
+    if !std::fs::read_dir(&worlds).is_ok_and(|mut d|d.next().is_none()){return Err("empty disposable worlds required".into());}
+    let build=||Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("horse-ordinary-shift-audio.cfg"))));
+    let mut a=build();
+    if !a.create_world_with_proof(&worlds,"Ordinary horse equipment shift",207,GameMode::Survival,None)?{return Err(a.error_message.clone());}
+    let entry=a.current_world.clone().ok_or("world absent")?;
+    let cp=ChunkPos::new(0,0);let p=Vec3::new(7.5,250.,7.5);let hay=IVec3::new(12,250,12);
+    a.world.generate_area(cp,2);
+    for x in 0..16{for z in 0..16{for y in 245..256{
+        a.world.set_block_quiet(IVec3::new(x,y,z),if y==249{STONE}else{AIR});
+    }}}
+    a.world.set_block_quiet(hay,crate::hay_native::block(2));a.world.relight_area(cp);
+    let setup=|a:&mut App|{
+        a.eco=None;a.eco_texto=None;a.screen=ShellScreen::Playing;a.grabbed=true;a.loading=None;a.ui_open=false;
+        a.survival.mode=GameMode::Survival;a.horses.set_native_spawn(false);
+        a.player=Player::new(p+Vec3::new(0.,0.,2.5));a.player.on_ground=true;a.keys.clear();
+        let d=p+Vec3::new(0.,0.8,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        a.reset_streaming_around_player();a.streamer.prime(&mut a.world,cp,2);
+    };
+    let body=HorseRecord{id:901,pos:p,yaw:0.,temper:100,tamed:true,saddled:true,health:24.,armor:Some(HorseArmor::Gold)};
+    let native=Archive{records:vec![Record{id:901,life:Life::default(),phenotype:Phenotype{color:4,markings:2},
+        attributes:Attributes{health:24.,jump_strength:0.65,movement_speed:0.18}}],phase:0.};
+    setup(&mut a);a.mobs.clear();a.drops.clear();a.orbs.clear();
+    assert!(a.horses.restore(&[body])&&a.horses.restore_native(Some(native)));
+    assert!(a.update_world_if_playing(0.05));setup(&mut a);
+    assert!(a.ordinary_native_horse_shift_scope(901));
+    let archived=a.horses.native_archive().unwrap();
+    let occupied=a.world.engine_occupation.as_ref().ok_or("ordinary occupation absent")?;
+    assert!(occupied.known()&&!occupied.records().is_empty());
+    assert_eq!(occupied.sampled_ticks(),a.native_clock.unwrap().simulated_ticks());
+    let occupation=occupied.clone();
+    let saddle=ItemStack::new(&a.items,ITEM_SADDLE,1);
+    let armor=ItemStack::new(&a.items,ITEM_GOLDEN_HORSE_ARMOR,1);
+    let named_saddle=ItemStack{name:ItemName::new("Sela de teste"),..saddle};
+    let named_armor=ItemStack{name:ItemName::new("Armadura de teste"),..armor};
+    a.survival.inventory.slots.fill(Some(ItemStack::new(&a.items,ITEM_STONE,64)));
+    a.survival.inventory.slots[2]=Some(named_saddle);a.survival.inventory.slots[3]=Some(named_armor);
+    a.survival.inventory.selected=0;
+    let open=|a:&mut App|{
+        assert_eq!(a.horses.target(&a.world,a.player.eye(),a.player.look_dir(),4.),Some(901));
+        a.keys.insert(KeyCode::ControlLeft);a.use_right(true);a.keys.remove(&KeyCode::ControlLeft);
+        assert_eq!(a.horse_equipment_open,Some(901));assert_eq!(a.horses.ridden(),None);
+        a.keys.insert(KeyCode::ShiftLeft);
+    };
+    let click=|a:&mut App,rect:(f32,f32,f32,f32)|{a.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);a.ui_click(false);};
+    open(&mut a);let l=a.horse_equipment_layout();let before=a.survival.inventory.slots;
+    let body_before=a.horses.records()[0];
+    click(&mut a,l.chest[0]);click(&mut a,l.chest[1]);
+    assert_eq!(a.horses.records()[0],body_before);
+    assert_eq!(a.survival.inventory.slots,before);assert!(a.drops.is_empty());assert!(a.cursor_stack.is_none());
+    a.survival.inventory.slots[0]=None;a.survival.inventory.slots[1]=None;
+    click(&mut a,l.chest[0]);click(&mut a,l.chest[1]);
+    assert!(!a.horses.records()[0].saddled&&a.horses.records()[0].armor.is_none());
+    assert_eq!(a.survival.inventory.slots[0],Some(saddle));assert_eq!(a.survival.inventory.slots[1],Some(armor));
+    assert!(a.drops.is_empty()&&a.cursor_stack.is_none());
+    // Already-empty slots cannot mint items.
+    click(&mut a,l.chest[0]);click(&mut a,l.chest[1]);
+    assert_eq!(a.survival.inventory.slots[0],Some(saddle));assert_eq!(a.survival.inventory.slots[1],Some(armor));
+    a.keys.remove(&KeyCode::ShiftLeft);assert!(a.close_ui_key(KeyCode::Escape));
+    assert!(a.save_game(),"{}",a.error_message);
+    let first=save::load_game(&entry.save_path).map_err(|e|e.to_string())?;
+    assert_eq!(first.world.horse_life_archive(),Some(&archived));
+    assert_eq!(first.world.engine_occupation,Some(occupation.clone()));
+    assert_eq!(first.world.get_block(hay),crate::hay_native::block(2));
+    assert_eq!(save::save_version_of(&std::fs::read(&entry.save_path).map_err(|e|e.to_string())?),Some(u32::from_le_bytes(*b"HLF1")));
+    if let Some(path)=std::env::var_os("TECHCRAFT_HORSE_SHIFT_OUT_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(first);drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
+    assert_eq!(a.horses.native_archive(),Some(archived.clone()));assert_eq!(a.world.engine_occupation,Some(occupation.clone()));
+    assert!(!a.horses.records()[0].saddled&&a.horses.records()[0].armor.is_none());
+    assert_eq!(a.survival.inventory.slots[0],Some(saddle));assert_eq!(a.survival.inventory.slots[1],Some(armor));
+    assert!(a.ordinary_native_horse_shift_scope(901));
+    open(&mut a);let l=a.horse_equipment_layout();let before=a.survival.inventory.slots;
+    // Existing canonical-only HOR equipment carrier must not erase names.
+    click(&mut a,l.inventory[2]);click(&mut a,l.inventory[3]);
+    assert_eq!(a.survival.inventory.slots,before);
+    assert!(!a.horses.records()[0].saddled&&a.horses.records()[0].armor.is_none());
+    click(&mut a,l.inventory[0]);click(&mut a,l.inventory[1]);
+    assert!(a.horses.records()[0].saddled);assert_eq!(a.horses.records()[0].armor,Some(HorseArmor::Gold));
+    assert!(a.survival.inventory.slots[0].is_none()&&a.survival.inventory.slots[1].is_none());
+    assert_eq!(a.survival.inventory.slots[2],Some(named_saddle));assert_eq!(a.survival.inventory.slots[3],Some(named_armor));
+    a.keys.remove(&KeyCode::ShiftLeft);assert!(a.close_ui_key(KeyCode::Escape));
+    assert!(a.save_game(),"{}",a.error_message);
+    if let Some(path)=std::env::var_os("TECHCRAFT_HORSE_SHIFT_IN_WITNESS"){std::fs::copy(&entry.save_path,path).map_err(|e|e.to_string())?;}
+    drop(a);
+    let mut a=build();a.current_world=Some(entry.clone());a.load_save_from(&entry.save_path)?;setup(&mut a);
+    assert_eq!(a.horses.native_archive(),Some(archived));assert_eq!(a.world.engine_occupation,Some(occupation));
+    assert!(a.horses.records()[0].saddled);assert_eq!(a.horses.records()[0].armor,Some(HorseArmor::Gold));
+    assert_eq!(a.survival.inventory.slots[2],Some(named_saddle));assert_eq!(a.survival.inventory.slots[3],Some(named_armor));
+    assert_eq!(a.horses.records().len(),1);assert!(a.drops.is_empty());
+    // The ordinary shift adapter refuses foreign signed markers without
+    // admitting any EQC species or changing the base HOR+HLF1 reader.
+    let foreign=entry.dir.join("equine-cargo-cena.cfg");
+    std::fs::write(&foreign,b"foreign scope witness").map_err(|e|e.to_string())?;
+    assert!(!a.ordinary_native_horse_shift_scope(901));
+    std::fs::remove_file(&foreign).map_err(|e|e.to_string())?;
+    println!("HORSE_ORDINARY_SHIFT_OK native_HLF1=1 actual_sneak_ray=1 actual_ui_click=1 full_no_mutation=2 saddle_armor_shift=2 empty_no_mint=1 metadata_refused=2 cold2=1 no_drop=1 mixed_occupation_hay=1 foreign_off=1 no_EQC=1");
+    Ok(())
+}
+#[cfg(all(test,not(feature="qa-horse-ordinary-shift-atomic"),feature="qa-horse-life-native",feature="qa-hay-native",feature="qa-slime-occupation-native"))]
+#[test]
+fn horse_ordinary_shift_previous_reader_accepts(){
+    use crate::item::{ITEM_SADDLE,ITEM_GOLDEN_HORSE_ARMOR,ItemName};
+    let items=crate::item::ItemRegistry::new();let saddle=ItemStack::new(&items,ITEM_SADDLE,1);let armor=ItemStack::new(&items,ITEM_GOLDEN_HORSE_ARMOR,1);
+    let mut n=0;
+    for(key,equipped)in[("TECHCRAFT_HORSE_SHIFT_OUT_WITNESS",false),("TECHCRAFT_HORSE_SHIFT_IN_WITNESS",true)]{
+        let Some(path)=std::env::var_os(key)else{continue;};
+        let bytes=std::fs::read(path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(u32::from_le_bytes(*b"HLF1")));
+        let g=save::game_from_bytes(&bytes).unwrap();
+        let body=g.world.horse_records();assert_eq!(body.len(),1);assert_eq!(body[0].id,901);assert_eq!(body[0].saddled,equipped);
+        assert_eq!(body[0].armor,equipped.then_some(HorseArmor::Gold));
+        let native=g.world.horse_life_archive().unwrap();assert_eq!(native.records.len(),1);assert_eq!(native.records[0].id,901);
+        let occ=g.world.engine_occupation.as_ref().unwrap();assert!(occ.known()&&!occ.records().is_empty());
+        assert_eq!(occ.sampled_ticks(),g.world.native_clock.unwrap().simulated_ticks());
+        assert_eq!(g.world.get_block(IVec3::new(12,250,12)),crate::hay_native::block(2));
+        let slots=g.player.unwrap().survival.inventory.slots;
+        assert_eq!(slots[0],(!equipped).then_some(saddle));assert_eq!(slots[1],(!equipped).then_some(armor));
+        assert_eq!(slots[2],Some(ItemStack{name:ItemName::new("Sela de teste"),..saddle}));
+        assert_eq!(slots[3],Some(ItemStack{name:ItemName::new("Armadura de teste"),..armor}));
+        assert!(g.world.drop_records().is_empty());n+=1;
+    }
+    if n>0{assert_eq!(n,2);println!("HORSE_ORDINARY_SHIFT_PREVIOUS_READER_OK HLF1_HOR_OCC1_NWC1=2 hay=1 metadata_exact=1 no_new_format=1");}
 }
 
 #[cfg(feature="qa-equine-cargo-app")]

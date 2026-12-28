@@ -200,10 +200,12 @@ pub fn general80_combined_open_proof()->Result<(),String>{
     // seeding; exact original scope must be discarded at each transition.
     let mut a=Box::new(App::build(||AudioEngine::without_output_for_qa(root.join("equine-composite-audio.cfg"))));
     menu_open(&mut a,NAME,&equine.save_path)?;assert!(a.equine_egg_active()&&!a.spawn_egg_active());
+    #[cfg(feature="qa-general81-ordinary-composite")] {assert!(!a.ordinary_armadillo_world()&&!a.ordinary_armadillo_leash_allowed());}
     let equine_ids:Vec<_>=a.horses.records().iter().map(|h|h.id).collect();assert_eq!(equine_ids.len(),2);
     assert!(a.mobs.iter().all(|m|!matches!(m.kind,MobKind::Parrot|MobKind::Ocelot|MobKind::Creeper)));
     menu_save_title(&mut a)?;let eq_before_farm=read(&equine.save_path)?;
     menu_open_impl(&mut a,&farm.name,&farm.save_path,false)?;assert!(a.spawn_egg_active()&&!a.equine_egg_active());
+    #[cfg(feature="qa-general81-ordinary-composite")] {assert!(!a.ordinary_armadillo_world()&&!a.ordinary_armadillo_leash_allowed());}
     assert!(a.horses.equine_archive(&a.items).unwrap().is_empty());assert!(a.horses.records().iter().all(|h|!equine_ids.contains(&h.id)));
     assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Parrot).count(),1);
     assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Ocelot).count(),1);
@@ -212,11 +214,33 @@ pub fn general80_combined_open_proof()->Result<(),String>{
     assert!(!a.qa_room_item_visible(spawn_egg::SKELETON_HORSE));
     menu_save_title(&mut a)?;assert_eq!(read(&equine.save_path)?,eq_before_farm);let farm_before_equine=read(&farm.save_path)?;
     menu_open_impl(&mut a,NAME,&equine.save_path,false)?;assert!(a.equine_egg_active()&&!a.spawn_egg_active());
+    #[cfg(feature="qa-general81-ordinary-composite")] {assert!(!a.ordinary_armadillo_world()&&!a.ordinary_armadillo_leash_allowed());}
     assert_eq!(a.horses.records().iter().map(|h|h.id).collect::<Vec<_>>(),equine_ids);
     assert!(a.mobs.iter().all(|m|!matches!(m.kind,MobKind::Parrot|MobKind::Ocelot|MobKind::Creeper)));
     assert!(a.world.egg_spawner_clocks.is_empty()&&crate::save::mycelium_profile::voxels(&a.world).unwrap().is_empty());
     assert!(!a.qa_room_item_visible(spawn_egg::PARROT)&&!a.qa_room_item_visible(spawn_egg::OCELOT)&&!a.qa_room_item_visible(spawn_egg::CREEPER));
     menu_save_title(&mut a)?;assert_eq!(read(&farm.save_path)?,farm_before_equine);
     for (path,bytes) in untouched{assert_eq!(read(&path)?,bytes);}
+    #[cfg(feature="qa-general81-ordinary-composite")]
+    {
+        // Existing ordinary control was created by the equine process,
+        // sharing the installed root's signed marker files. No signed
+        // roots alone may deny ordinary use. Exercise real shell switching
+        // and ensure old cached admission does not survive a new room.
+        let control=crate::shell::list_worlds(&root.join("mundos")).into_iter()
+            .find(|e|e.name=="Equine egg control").ok_or("ordinary control ausente")?;
+        let farm_before=read(&farm.save_path)?;let equine_before=read(&equine.save_path)?;
+        menu_open_impl(&mut a,&control.name,&control.save_path,false)?;
+        assert!(!a.spawn_egg_active()&&!a.equine_egg_active());
+        assert!(a.ordinary_armadillo_world()&&a.ordinary_armadillo_leash_allowed());
+        menu_save_title(&mut a)?;
+        menu_open_impl(&mut a,&farm.name,&farm.save_path,false)?;
+        assert!(a.spawn_egg_active()&&!a.equine_egg_active());
+        assert!(!a.ordinary_armadillo_world()&&!a.ordinary_armadillo_leash_allowed());
+        // Only open the farm for this scope witness; do not rewrite it.
+        assert_eq!(read(&equine.save_path)?,equine_before);
+        assert_eq!(read(&farm.save_path)?,farm_before);
+        println!("G81_ORDINARY_SCOPE_MENU_OK signed_off=4 shared_root_ordinary_on=1 cached_boundary=1 sibling_save_exact=2");
+    }
     println!("GENERAL80_COMBINED_MENU_SCOPE_OK shared_root=1 actual_farm_three_adults=3 actual_equine=2 same_app_switch=2 two_cages=1 mycelium=1 prior_room_unchanged=1 untouched_rooms=1 original_animal_authority_distinct=1");Ok(())
 }
