@@ -144,7 +144,7 @@ jobs:
           old="$RUNNER_TEMP/map2/positive-native.dvxl"
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y xvfb xauth mesa-vulkan-drivers
+            sudo apt-get install -y xvfb xauth libxkbcommon-x11-dev mesa-vulkan-drivers
             xvfb-run -a python qa-trabalho/integracao/map_graphics_capability_process.py "$stage/ordinary" "$stage/graphics" "$stage/fixture.dvxl" "$old" "$GITHUB_SHA" | tee "$RUNNER_TEMP/map-graphics.log"
           else
             python qa-trabalho/integracao/map_graphics_capability_process.py "$(cygpath -w "$stage/ordinary")" "$(cygpath -w "$stage/graphics")" "$(cygpath -w "$stage/fixture.dvxl")" "$(cygpath -w "$old")" "$GITHUB_SHA" | tee "$RUNNER_TEMP/map-graphics.log"

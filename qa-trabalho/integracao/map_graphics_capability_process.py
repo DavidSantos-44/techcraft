@@ -40,6 +40,8 @@ def run():
         bind(original)
         base={k:v for k,v in os.environ.items() if not k.startswith("TECHCRAFT_") and k not in ["TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT","MINECRAFT_HOME"]}
         base.update({"TECHCRAFT_UPDATE_URL":"off","TEXTURAS_MINECRAFT":"off","DADOS_MINECRAFT":"off","SONS_MINECRAFT":"off","JOGO_SEM_PAUSA":"1","MINECRAFT_HOME":str(tmp/"missing-java")})
+        if os.name!="nt":
+            xdg=tmp/"xdg";xdg.mkdir(mode=0o700);base["XDG_RUNTIME_DIR"]=str(xdg)
         mg=dict(base,TECHCRAFT_GERAL_LAUNCH_MODE="MG",TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),TECHCRAFT_QA_MAP_GRAPHICS="1")
         arg="--techcraft-map-graphics"
         def refused(bin,args,env,cwd):
@@ -65,6 +67,22 @@ def run():
         oldroot=p/"qa-map2-persist";oldroot.mkdir()
         refused(exe,[arg],dict(mg,TECHCRAFT_GERAL_LAUNCH_ROOT=str(oldroot)),oldroot)
         oldroot.rmdir()
+        # Real authorized window, only presentation; no gameplay or map UI.
+        before=files(p);out=tmp/"graphics-output.txt"
+        with out.open("wb") as f:
+            proc=subprocess.Popen([str(exe),arg],cwd=root,env=mg,stdout=f,stderr=subprocess.STDOUT)
+            try:
+                wait(proc,lambda:b"MAP_GRAPHICS_FIRST_FRAME_OK " in out.read_bytes())
+                assert proc.poll() is None
+            except Exception:
+                print("MG STARTUP STDOUT:",out.read_text(errors="replace")[-15000:],flush=True)
+                raise
+            finally:stop(proc)
+        result=out.read_text(errors="replace")
+        print(result)
+        assert "runtime_map_registry=0 app_input=0 map_ui=0 save_write=0" in result
+        assert f"native_sha={sha(original)} source={source}" in result
+        assert files(p)==before
         # Actual no-args normal binary does still enter its real window.
         out=tmp/"ordinary-output.txt"
         with out.open("wb") as f:
@@ -73,21 +91,12 @@ def run():
                 log=n/"jogo.log"
                 wait(proc,lambda:log.exists() and b"primeiro frame apresentado" in log.read_bytes())
                 assert proc.poll() is None
+            except Exception:
+                print("ORDINARY STARTUP STDOUT:",out.read_text(errors="replace")[-15000:],flush=True)
+                print("ORDINARY STARTUP LOG:",log.read_text(errors="replace")[-15000:] if log.exists() else "<absent>",flush=True)
+                raise
             finally:stop(proc)
         assert not (n/"mundos"/"qa-map-graphics").exists()
         print("MAP_GRAPHICS_NORMAL_NOARGS_OK actual_first_frame=1 ordinary_scope=1")
-        # Real authorized window, only presentation; no gameplay or map UI.
-        before=files(p);out=tmp/"graphics-output.txt"
-        with out.open("wb") as f:
-            proc=subprocess.Popen([str(exe),arg],cwd=root,env=mg,stdout=f,stderr=subprocess.STDOUT)
-            try:
-                wait(proc,lambda:b"MAP_GRAPHICS_FIRST_FRAME_OK " in out.read_bytes())
-                assert proc.poll() is None
-            finally:stop(proc)
-        result=out.read_text(errors="replace")
-        print(result)
-        assert "runtime_map_registry=0 app_input=0 map_ui=0 save_write=0" in result
-        assert f"native_sha={sha(original)} source={source}" in result
-        assert files(p)==before
         print("MAP_GRAPHICS_PROCESS_OK rejected=16 ordinary_noargs=1 actual_present=1 exact_fixture=1 previous_scope_refused=1 no_writes=1 map_ui=0")
 if __name__=="__main__":run()
