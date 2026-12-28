@@ -92,7 +92,7 @@ impl Probe{
             self.started=true;self.phase_started=now;
             crate::diag::info(&format!("LIVE_STREAM_ORDINARY seed={SEED} preset=Bonito radius=6 shadow=1280 workers={}/{} present={:?} simulation_dt=normal",app.generation.worker_count(),app.meshing.worker_count(),app.gfx.as_ref().unwrap().config.present_mode));
         }
-        self.start=Some(Instant::now());self.on=matches!(self.frames%8,0|3|5|6);met::begin(self.on);
+        self.start=Some(Instant::now());self.on=matches!(self.frames%8,0|3|5|6);met::begin(self.on);super::amb_cache_replay::set_phase(self.phase);
         if self.frames==0{
             if self.phase==2{
                 app.player.pos=self.base+Vec3::new(48.,0.,32.);app.player.vel=Vec3::ZERO;app.player.yaw=0.9;
@@ -143,7 +143,7 @@ impl Probe{
         assert_eq!(self.captures,4);
         let (at,old)=self.edit.expect("edit restored");assert_eq!(app.world.get_block(at),old);
         if !app.save_game(){return Some(Err("disposable world save failed".into()));}
-        met::report_ledger();self.report();Some(Ok(()))
+        met::report_ledger();self.report();super::amb_cache_replay::run_replay(app);Some(Ok(()))
     }
     fn report(&self){
         const NAMES:[&str;6]=["cold","warm","move","light_place","light_remove","warm_after"];
