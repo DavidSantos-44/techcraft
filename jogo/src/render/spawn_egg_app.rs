@@ -1064,10 +1064,13 @@ fn common_egg_juvenile_app(mut a:Box<App>,open:&impl Fn()->Result<Box<App>,Strin
         ids.push((kind,pid,id));
         a.survival.inventory.slots.swap(3,food_slot);a.survival.inventory.slots.swap(0,egg_slot);
     }
-    let farm=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let inv=a.survival.inventory.slots;
+    // Save codec canonicalizes by stable body ID. Compare every field in
+    // that canonical order, not incidental current Vec insertion order.
+    let canonical_farm=|a:&App|{let mut rows=crate::farm_save::snapshot(&a.mobs,a.farm_clock);rows.sort_by_key(|r|r.id);rows};
+    let farm=canonical_farm(&a);let inv=a.survival.inventory.slots;
     assert_eq!(a.survival.use_counter,seq+8);let path=a.current_world.as_ref().ok_or("signed common path missing")?.save_path.clone();
     equine_egg_app::menu_save_title(&mut a)?;drop(a);let mut a=open()?;
-    assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),farm);assert_eq!(a.survival.inventory.slots,inv);
+    assert_eq!(canonical_farm(&a),farm);assert_eq!(a.survival.inventory.slots,inv);
     assert_eq!(a.survival.use_counter,seq+8);
     for &(kind,pid,id) in &ids{
         let adult=&a.mobs[body(&a,pid)];let child=&a.mobs[body(&a,id)];
