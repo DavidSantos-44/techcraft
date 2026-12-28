@@ -11,6 +11,8 @@ const DRAW_SEED:u64=73;
 struct Session{
     scope:Scope,epoch:u64,authority:Authority,
     bound:BTreeMap<Key,(Dimension,FarmRecord)>,retired:BTreeSet<Key>,
+    #[cfg(feature="qa-normal-egg-pending-stock")] pending:bool,
+    #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:bool,
 }
 thread_local!{static SESSION:RefCell<Option<Session>>=const{RefCell::new(None)};}
 struct CleanSession;impl Drop for CleanSession{fn drop(&mut self){SESSION.with(|v|*v.borrow_mut()=None);}}
@@ -54,9 +56,35 @@ fn checkpoint_survey(a:&App,s:&Session)->Survey{
     r.blockers.retain(|b|!(b.owner=="FARM"&&matches!(b.why,Why::StaleMirror|Why::MissingMirror)&&b.key.is_some_and(|k|allowed.contains(&k))));
     r
 }
+
+#[cfg(feature="qa-normal-egg-pending-stock")]
+fn pending_live_exact(a:&App)->bool{
+    let expected=ItemStack::new(&a.items,spawn_egg::COW,1);
+    if a.survival.mode!=GameMode::Survival||a.survival.inventory.slots[0]!=Some(expected)
+        ||a.survival.inventory.slots[1..].iter().any(Option::is_some)||a.survival.offhand().is_some()
+        ||a.survival.armor.iter().any(Option::is_some)||a.survival.ender_storage().is_some()||a.survival.hive_bundles.has_archive()
+        ||a.world.dimension!=Dimension::Overworld||a.eco.is_some()||a.eco_texto.is_some(){return false}
+    if !profile::pending_world_eligible(&a.world,&a.tech)||!a.mobs.is_empty()||!a.drops.is_empty()
+        ||!a.chests.is_empty()||!a.furnaces.is_empty()||!a.enchanting.is_empty()||!a.anvils.is_empty()||!a.brewing.is_empty()
+        ||!a.endgame.projectiles.is_empty()||!a.horses.records().is_empty()||a.boats.records().next().is_some()
+        ||a.carts.records().next().is_some()||a.cod.records().next().is_some(){return false}
+    for d in &a.inactive{
+        if !profile::pending_world_eligible(&d.world,&d.tech)||!d.mobs.is_empty()||!d.drops.is_empty()
+            ||!d.chests.is_empty()||!d.furnaces.is_empty()||!d.enchanting.is_empty()||!d.anvils.is_empty()||!d.brewing.is_empty()
+            ||!d.endgame.projectiles.is_empty()||!d.horses.records().is_empty()||d.boats.records().next().is_some()
+            ||d.carts.records().next().is_some()||d.cod.records().next().is_some(){return false}
+    }
+    true
+}
+
 fn snapshot(a:&App,s:&Session,for_checkpoint:bool)->Result<Snapshot,origin::Rejected>{
     let r=if for_checkpoint{checkpoint_survey(a,s)}else{a.normal_egg_owner_survey()};
     let c=r.census(s.scope,s.epoch)?;
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if s.pending{
+        if !pending_live_exact(a){return Err(origin::Rejected::Stack)}
+        return s.authority.checkpoint(&c,&a.items,Coverage::AllOwners,[a.survival.inventory.slots[0].unwrap()])
+    }
     s.authority.checkpoint(&c,&a.items,Coverage::AllOwners,[])
 }
 fn bind_after_actual_checkpoint(a:&App)->Result<(),String>{
@@ -65,8 +93,20 @@ fn bind_after_actual_checkpoint(a:&App)->Result<(),String>{
     let scope=Scope::Ordinary(saved.instance);
     let epoch=session().map_or(1,|s|s.epoch.saturating_add(1));
     let r=a.normal_egg_owner_survey();let c=r.census(scope,epoch).map_err(|e|format!("cold census {e:?}: {:?}",r.blockers))?;
-    let authority=Authority::restore_compact(scope,limits(),&c,saved.clone(),&a.items,Coverage::AllOwners,[]).map_err(|e|format!("cold authority {e:?}"))?;
-    let s=Session{scope,epoch,authority,bound:archived(a),retired:BTreeSet::new()};
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    let pending=!saved.items.is_empty();
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    let stacks=if pending{
+        if !profile::app_fixture_pending_mode()||!pending_live_exact(a){return Err("pending cold holder mismatch".into())}
+        vec![a.survival.inventory.slots[0].unwrap()]
+    }else{Vec::new()};
+    #[cfg(not(feature="qa-normal-egg-pending-stock"))]
+    let stacks=Vec::<ItemStack>::new();
+    let authority=Authority::restore_compact(scope,limits(),&c,saved.clone(),&a.items,Coverage::AllOwners,stacks).map_err(|e|format!("cold authority {e:?}"))?;
+    let s=Session{scope,epoch,authority,bound:archived(a),retired:BTreeSet::new(),
+        #[cfg(feature="qa-normal-egg-pending-stock")] pending,
+        #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:profile::app_fixture_pending_mode(),
+    };
     if snapshot(a,&s,false).map_err(|e|format!("cold projection {e:?}"))?!=saved{return Err("cold snapshot mismatch".into())}
     replace(s);Ok(())
 }
@@ -77,7 +117,17 @@ fn initialize(a:&mut App,instance:Instance)->Result<(),String>{
     let scope=Scope::Ordinary(instance);let r=a.normal_egg_owner_survey();
     let c=r.census(scope,1).map_err(|e|format!("initial census {e:?}: {:?}",r.blockers))?;
     let authority=Authority::fresh_compact(scope,limits(),&c,&a.items).map_err(|e|format!("{e:?}"))?;
-    let s=Session{scope,epoch:1,authority,bound:BTreeMap::new(),retired:BTreeSet::new()};
+    let s=Session{scope,epoch:1,authority,bound:BTreeMap::new(),retired:BTreeSet::new(),
+        #[cfg(feature="qa-normal-egg-pending-stock")] pending:profile::app_fixture_pending_mode(),
+        #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:profile::app_fixture_pending_mode(),
+    };
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if s.pending{
+        if a.survival.inventory.slots.iter().any(Option::is_some){return Err("fresh fixture must not carry stock".into())}
+        a.survival.inventory.selected=0;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,spawn_egg::COW,1));
+        if !pending_live_exact(a){return Err("initial pending holder not clean".into())}
+    }
     let rows=a.world.farm_records();a.world.set_normal_egg_farm_schema(&rows,Some(instance.raw())).map_err(|e|format!("{e:?}"))?;
     replace(s);
     if !a.save_game(){return Err(a.error_message.clone())}
@@ -87,15 +137,22 @@ fn initialize(a:&mut App,instance:Instance)->Result<(),String>{
 impl App{
     pub(crate) fn normal_cow_fixture_can_save(&self)->bool{
         let Some(path)=path(self)else{return false};let Some(s)=session()else{return false};
-        if self.survival.mode!=GameMode::Survival
-            ||self.survival.inventory.slots.iter().flatten().any(|i|signed_room_item(i.item))
-            ||self.survival.offhand().is_some_and(|i|signed_room_item(i.item)){return false}
+        if self.survival.mode!=GameMode::Survival{return false}
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if s.pending{if !s.pending_mode||!pending_live_exact(self){return false}}
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        let no_pending=!s.pending;
+        #[cfg(not(feature="qa-normal-egg-pending-stock"))] let no_pending=true;
+        if no_pending&&(self.survival.inventory.slots.iter().flatten().any(|i|signed_room_item(i.item))
+            ||self.survival.offhand().is_some_and(|i|signed_room_item(i.item))){return false}
         let Ok(saved)=snapshot(self,&s,true)else{return false};
         profile::app_fixture_set_snapshot(&path,&saved).is_ok()
     }
     pub(crate) fn normal_cow_fixture_click(&mut self){
         let Some(_)=path(self)else{return};let Some(mut s)=session()else{return};
         if self.survival.mode!=GameMode::Survival||!self.held_stack().is_some_and(|stack|stack.item==spawn_egg::COW&&stack.count==1){return}
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if s.pending_mode&&(!s.pending||self.survival.inventory.selected!=0||!pending_live_exact(self)){return}
         let mut draw=SchedulerRandom::direct_reference_seed(DRAW_SEED);
         let Ok(mut candidate)=self.prepare_normal_egg_detached(s.scope,s.epoch,&s.authority,Key::Mob(FIXTURE_KEY),&mut draw)else{return};
         let r=self.normal_egg_owner_survey();let Ok(c)=r.census(s.scope,s.epoch)else{return};
@@ -107,6 +164,8 @@ impl App{
         if candidate.next_inventory.held().is_some()||self.survival.inventory.held()!=Some(candidate.original)||self.mobs.try_reserve(1).is_err(){return}
         // All fallible checks complete: one actual native body, one slot
         // debit, one token. The ordinary QA use_counter is untouched.
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if s.pending_mode{s.pending=false;}
         self.mobs.push(candidate.body);self.survival.inventory=candidate.next_inventory;replace(s);
     }
 }
@@ -213,4 +272,57 @@ mod tests{
         let foreign=entry.dir.join("foreign.dvxl");std::fs::copy(&entry.save_path,&foreign).unwrap();assert!(prepare_open(&foreign).is_err());
         println!("NORMAL_COW_FIXTURE_APP_OK actual_right_clicks=2 survival_debits=2 actual_save_cold=4 native_marker=2 dead_receipt=1 reserved_until_checkpoint=1 compact_zero_highwater=1 same_key_new_token=1 invalid_unscoped_slab_stale_no_debit=3 prior_file_unchanged=1 generic_counter_unchanged=1 foreign_path_refused=1 no_creative_or_default=1");
     }
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    #[test]
+    fn normal_cow_pending_actual_preclick_save_cold_and_atomic_consume(){
+        let (_scratch,entry,mut a)=fixture();let _clean=CleanSession;
+        exports(&entry,"pending-ordinary");
+        let _cap=profile::begin_pending_app_fixture(&entry.save_path,INSTANCE).unwrap();
+        initialize(&mut a,Instance::from_observed(INSTANCE).unwrap()).unwrap();
+        exports(&entry,"pending-before");
+        let mut a=open(&entry);bind_after_actual_checkpoint(&a).unwrap();
+        let stock=ItemStack::new(&a.items,spawn_egg::COW,1);
+        assert_eq!(a.survival.inventory.slots[0],Some(stock));assert!(a.mobs.is_empty());
+        let s=session().unwrap();assert!(s.pending&&s.pending_mode);
+        assert_eq!(snapshot(&a,&s,false).unwrap().items,[origin::StackClaim{item:spawn_egg::COW,count:1}]);
+        // Selecting a different slot doesn't move ownership; an actual
+        // pre-click save/reopen remains possible.
+        a.survival.inventory.selected=1;assert!(a.save_game(),"{}",a.error_message);
+        let mut a=open(&entry);bind_after_actual_checkpoint(&a).unwrap();
+        assert_eq!(a.survival.inventory.slots[0],Some(stock));assert_eq!(a.survival.inventory.selected,1);
+        let prior_file=std::fs::read(&entry.save_path).unwrap();let prior_auth=session().unwrap().authority;
+        // Fixture-injected illegal holder states are not valid transfers.
+        // Actual UI movement lock is a separate playable-room step.
+        a.survival.inventory.slots[0]=None;a.survival.inventory.slots[1]=Some(stock);
+        let prior=a.survival.inventory.clone();a.use_right(true);
+        assert_eq!(a.survival.inventory,prior);assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),prior_file);
+        a.screen=ShellScreen::Playing;a.loading=None;a.grabbed=true;a.ui_open=false;
+        a.survival.inventory.slots[1]=None;a.survival.inventory.slots[0]=Some(stock);a.survival.inventory.selected=0;
+        a.survival.inventory.slots[2]=Some(stock);let inv=a.survival.inventory.clone();a.use_right(true);
+        assert_eq!(a.survival.inventory,inv);assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),prior_file);
+        a.screen=ShellScreen::Playing;a.loading=None;a.grabbed=true;a.ui_open=false;a.survival.inventory.slots[2]=None;
+        a.survival.inventory.slots[0]=None;a.drops.push(crate::drops::DroppedItem::new(stock,Vec3::new(4.5,220.,4.5),Vec3::ZERO));
+        assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),prior_file);
+        a.screen=ShellScreen::Playing;a.loading=None;a.grabbed=true;a.ui_open=false;a.drops.clear();a.survival.inventory.slots[0]=Some(stock);
+        a.tech.digital.ensure_drive(IVec3::new(9,220,9));let inv=a.survival.inventory.clone();a.use_right(true);
+        assert_eq!(a.survival.inventory,inv);assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),prior_file);
+        a.screen=ShellScreen::Playing;a.loading=None;a.grabbed=true;a.ui_open=false;a.tech.digital.drives.clear();
+        assert_eq!(session().unwrap().authority,prior_auth);assert!(session().unwrap().pending);assert!(a.mobs.is_empty());
+        aim_at(&mut a,crate::block::STONE_SLAB_BOTTOM);let inv=a.survival.inventory.clone();a.use_right(true);
+        assert_eq!(a.survival.inventory,inv);assert_eq!(session().unwrap().authority,prior_auth);assert!(session().unwrap().pending);
+        aim_at(&mut a,crate::block::STONE);let use_counter=a.survival.use_counter;a.use_right(true);
+        assert!(a.survival.inventory.held().is_none());assert_eq!(a.mobs.len(),1);
+        assert_eq!(a.mobs[0].normal_cow_marker().unwrap().token,1);assert!(!session().unwrap().pending);
+        assert_eq!(a.survival.use_counter,use_counter);
+        assert!(a.save_game(),"{}",a.error_message);bind_after_actual_checkpoint(&a).unwrap();exports(&entry,"pending-after");
+        let mut a=open(&entry);bind_after_actual_checkpoint(&a).unwrap();
+        assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].normal_cow_marker().unwrap().token,1);
+        assert!(a.survival.inventory.held().is_none());assert!(!session().unwrap().pending);
+        let saved=std::fs::read(&entry.save_path).unwrap();let auth=session().unwrap().authority;
+        give(&mut a);let inv=a.survival.inventory.clone();a.use_right(true);
+        assert_eq!(a.survival.inventory,inv);assert_eq!(a.mobs.len(),1);assert_eq!(session().unwrap().authority,auth);
+        assert!(!a.save_game());assert_eq!(std::fs::read(&entry.save_path).unwrap(),saved);
+        println!("NORMAL_COW_PENDING_APP_OK actual_preclick_save_cold2=1 exactly_one_stock=1 wrong_slot_duplicate_drop_unknown_refused4=1 slab_no_debit=1 actual_click_debit_marker_token_claim=1 actual_postclick_cold=1 no_regrant_or_post_token1=1 prior_file_unchanged=1");
+    }
+
 }

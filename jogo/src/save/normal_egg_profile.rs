@@ -18,10 +18,47 @@ fn fixture()->Result<Flag,SaveError>{begin(&FIXTURE)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 struct Claim{token:u64,dimension:u8,id:u64}
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Ledger{instance:u128,highwater:u64,claims:Vec<Claim>}
+struct Ledger{instance:u128,highwater:u64,claims:Vec<Claim>,
+    #[cfg(feature="qa-normal-egg-pending-stock")] pending:Option<PendingStock>,
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct PendingStock{holder:u8,slot:u8}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+impl PendingStock{
+    const ONE:Self=Self{holder:1,slot:0};
+    fn stack()->ItemStack{ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,1)}
+    fn slot_bytes()->Vec<u8>{let mut out=Vec::new();write_slot(&mut out,Some(Self::stack()));out}
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+thread_local!{static PENDING_READ:Cell<Option<u128>>=const{Cell::new(None)};static PENDING_WRITE:Cell<Option<u128>>=const{Cell::new(None)};}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) struct PendingGuard(&'static std::thread::LocalKey<Cell<Option<u128>>>);
+#[cfg(feature="qa-normal-egg-pending-stock")]
+impl Drop for PendingGuard{fn drop(&mut self){self.0.with(|v|v.set(None));}}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+fn begin_pending(key:&'static std::thread::LocalKey<Cell<Option<u128>>>,instance:u128)->Result<PendingGuard,SaveError>{
+    if !fixture_access()||instance==0||key.with(|v|v.get().is_some()){return Err(SaveError::CorruptChunk)}
+    key.with(|v|v.set(Some(instance)));Ok(PendingGuard(key))
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) fn pending_write_instance()->Option<u128>{if fixture_access(){PENDING_WRITE.with(Cell::get)}else{None}}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) fn exact_pending_inner(g:&SaveGame)->bool{
+    if !fixture_access()||!decoding_inner(){return false}
+    let Some(instance)=PENDING_READ.with(Cell::get)else{return false};
+    let Some(w)=std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world)).find(|w|w.dimension==Dimension::Overworld)else{return false};
+    let Ok((rows,anchor,size))=farm_save::decode_normal(w.farm_archive())else{return false};
+    rows.is_empty()&&anchor==Some(instance)&&size==w.farm_archive().len()
+        &&super::spawn_egg_profile::exact_pending_stock(g,PendingStock::stack())
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(crate) fn pending_world_eligible(w:&World,t:&TechState)->bool{super::spawn_egg_profile::pending_world_empty(w)&&super::spawn_egg_profile::pending_tech_empty(t)}
 impl Ledger{
     fn validate(&self)->Result<(),SaveError>{
         if crate::normal_egg_origin_core::Instance::from_observed(self.instance).is_none()||self.claims.len()>MAX_CLAIMS{return Err(SaveError::CorruptChunk)}
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if self.pending.is_some_and(|p|p!=PendingStock::ONE||self.highwater!=0||!self.claims.is_empty()){return Err(SaveError::CorruptChunk)}
         let mut ids=std::collections::BTreeSet::new();let mut prior=0;
         for c in &self.claims{
             if c.token<=prior||c.token>self.highwater||c.id==0||c.id&1==0||c.id>u64::MAX>>1
@@ -36,17 +73,28 @@ impl Ledger{
         out.extend(self.instance.to_le_bytes());out.extend(self.highwater.to_le_bytes());
         out.extend((self.claims.len() as u16).to_le_bytes());
         for c in &self.claims{out.extend(c.token.to_le_bytes());out.push(c.dimension);out.extend(c.id.to_le_bytes());}
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if let Some(p)=self.pending{let slot=PendingStock::slot_bytes();out.push(p.holder);out.push(p.slot);out.extend((slot.len() as u16).to_le_bytes());out.extend(slot);}
         Ok(out)
     }
     fn from_bytes(data:&[u8])->Result<Self,SaveError>{
         let mut r=Reader{data,at:0};
         let instance=u128::from_le_bytes(r.take(16)?.try_into().unwrap());
         let highwater=u64::from_le_bytes(r.take(8)?.try_into().unwrap());
-        let n=r.u16()? as usize;if n>MAX_CLAIMS||data.len()!=26+17*n{return Err(SaveError::CorruptChunk)}
+        let n=r.u16()? as usize;if n>MAX_CLAIMS||data.len()<26+17*n{return Err(SaveError::CorruptChunk)}
+        #[cfg(not(feature="qa-normal-egg-pending-stock"))]
+        if data.len()!=26+17*n{return Err(SaveError::CorruptChunk)}
         let mut claims=Vec::with_capacity(n);
         for _ in 0..n{let token=u64::from_le_bytes(r.take(8)?.try_into().unwrap());let dimension=r.u8()?;let id=u64::from_le_bytes(r.take(8)?.try_into().unwrap());
             claims.push(Claim{token,dimension,id})}
-        let v=Self{instance,highwater,claims};v.validate()?;Ok(v)
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        let pending=if r.at==data.len(){None}else{
+            let holder=r.u8()?;let slot=r.u8()?;let n=r.u16()? as usize;
+            let expected=PendingStock::slot_bytes();
+            if n!=expected.len()||r.take(n)?!=expected.as_slice()||r.at!=data.len(){return Err(SaveError::CorruptChunk)}
+            Some(PendingStock{holder,slot})
+        };
+        let v=Self{instance,highwater,claims,#[cfg(feature="qa-normal-egg-pending-stock")] pending};v.validate()?;Ok(v)
     }
 }
 pub(crate) fn has_schema(g:&SaveGame)->bool{
@@ -55,6 +103,10 @@ pub(crate) fn has_schema(g:&SaveGame)->bool{
 fn validate(g:&SaveGame,ledger:&Ledger)->Result<(),SaveError>{
     ledger.validate()?;
     if g.player.is_none()||g.ecossistema.is_some(){return Err(SaveError::CorruptChunk)}
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if ledger.pending.is_some()&&!super::spawn_egg_profile::exact_pending_stock(g,PendingStock::stack()){return Err(SaveError::CorruptChunk)}
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if ledger.pending.is_none()&&super::spawn_egg_profile::has_claims(g){return Err(SaveError::CorruptChunk)}
     let mut dimensions=std::collections::BTreeSet::new();
     let mut native_ids=std::collections::BTreeSet::new();let mut found=Vec::new();
     let mut anchor_count=0;
@@ -107,6 +159,8 @@ fn read_owned(data:&[u8])->Result<(SaveGame,Ledger),SaveError>{
     if !fixture_access()||decoding_inner(){return Err(SaveError::CorruptChunk)}
     let (base,ledger)=split(data)?;
     let _inner=begin(&INNER)?;
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    let _pending=if ledger.pending.is_some(){Some(begin_pending(&PENDING_READ,ledger.instance)?)}else{None};
     let mut g=game_from_bytes(&base)?;validate(&g,&ledger)?;
     if raw_wrap(&base,&ledger)?!=data{return Err(SaveError::CorruptChunk)}
     g.versao=VERSION;Ok((g,ledger))
@@ -115,6 +169,8 @@ pub(crate) fn decode(data:&[u8])->Result<SaveGame,SaveError>{
     let (g,l)=read_owned(data)?;
     #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
     if app_fixture_active()&&app_fixture_instance()!=Some(l.instance){return Err(SaveError::CorruptChunk)}
+    #[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+    if app_fixture_active()&&app_fixture_pending_mode()&&l.highwater==0&&l.pending.is_none(){return Err(SaveError::CorruptChunk)}
     Ok(g)
 }
 #[cfg(test)]
@@ -130,7 +186,9 @@ fn persist(path:&Path,base:&[u8],ledger:&Ledger)->Result<(),SaveError>{
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
 use crate::normal_egg_origin_core as origin;
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
-struct AppFixture{path:std::path::PathBuf,instance:u128,ledger:Option<Ledger>}
+struct AppFixture{path:std::path::PathBuf,instance:u128,ledger:Option<Ledger>,
+    #[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:bool,
+}
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
 thread_local!{static APP_FIXTURE:std::cell::RefCell<Option<AppFixture>>=const{std::cell::RefCell::new(None)};}
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
@@ -142,7 +200,7 @@ pub(crate) fn begin_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuar
     let _flag=fixture()?;
     if instance==0||!path.is_absolute()||!path.is_file(){return Err(SaveError::CorruptChunk)}
     let path=path.canonicalize()?;
-    APP_FIXTURE.with(|v|*v.borrow_mut()=Some(AppFixture{path,instance,ledger:None}));
+    APP_FIXTURE.with(|v|*v.borrow_mut()=Some(AppFixture{path,instance,ledger:None,#[cfg(feature="qa-normal-egg-pending-stock")] pending_mode:false}));
     Ok(AppFixtureGuard{_flag})
 }
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
@@ -158,6 +216,21 @@ pub(crate) fn header(path:&Path)->bool{
     std::io::Read::read_exact(&mut f,&mut raw).is_ok()&&save_version_of(&raw)==Some(VERSION)
 }
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(crate) fn begin_pending_app_fixture(path:&Path,instance:u128)->Result<AppFixtureGuard,SaveError>{
+    let scope=begin_app_fixture(path,instance)?;
+    APP_FIXTURE.with(|v|v.borrow_mut().as_mut().unwrap().pending_mode=true);Ok(scope)
+}
+#[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+pub(crate) fn app_fixture_pending_mode()->bool{APP_FIXTURE.with(|v|v.borrow().as_ref().is_some_and(|s|s.pending_mode))}
+#[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+pub(super) fn app_fixture_pending_writer(path:&Path)->Result<Option<PendingGuard>,SaveError>{
+    if !app_fixture_active(){return Ok(None)}
+    if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
+    let instance=APP_FIXTURE.with(|v|v.borrow().as_ref().and_then(|s|s.ledger.as_ref()).and_then(|l|l.pending.map(|_|l.instance)));
+    instance.map(|i|begin_pending(&PENDING_WRITE,i)).transpose()
+}
+#[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_read(path:&Path)->Result<origin::Snapshot,SaveError>{
     if !app_fixture_owns(path){return Err(SaveError::CorruptChunk)}
     let (_,l)=read_owned(&std::fs::read(path)?)?;
@@ -165,18 +238,37 @@ pub(crate) fn app_fixture_read(path:&Path)->Result<origin::Snapshot,SaveError>{
     let instance=origin::Instance::from_observed(l.instance).ok_or(SaveError::CorruptChunk)?;
     let claims:Vec<_>=l.claims.iter().map(|c|origin::Claim{token:c.token,key:origin::Key::Mob(c.id),dimension:Dimension::from_id(c.dimension).unwrap(),kind:origin::Kind::Mob(MobKind::Cow)}).collect();
     let issued=claims.iter().map(|c|origin::Issued{token:c.token,key:c.key}).collect();
-    Ok(origin::Snapshot{instance,highwater:l.highwater,issued,live:claims,items:Vec::new()})
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    let items=if l.pending.is_some(){
+        if !app_fixture_pending_mode(){return Err(SaveError::CorruptChunk)}
+        vec![origin::StackClaim{item:crate::spawn_egg::COW,count:1}]
+    }else{
+        if app_fixture_pending_mode()&&l.highwater==0{return Err(SaveError::CorruptChunk)}
+        Vec::new()
+    };
+    #[cfg(not(feature="qa-normal-egg-pending-stock"))]
+    let items=Vec::new();
+    Ok(origin::Snapshot{instance,highwater:l.highwater,issued,live:claims,items})
 }
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
 pub(crate) fn app_fixture_set_snapshot(path:&Path,s:&origin::Snapshot)->Result<(),SaveError>{
-    if !app_fixture_owns(path)||app_fixture_instance()!=Some(s.instance.raw())||!s.items.is_empty()||s.issued.len()!=s.live.len(){return Err(SaveError::CorruptChunk)}
+    if !app_fixture_owns(path)||app_fixture_instance()!=Some(s.instance.raw())||s.issued.len()!=s.live.len(){return Err(SaveError::CorruptChunk)}
+    #[cfg(not(feature="qa-normal-egg-pending-stock"))]
+    if !s.items.is_empty(){return Err(SaveError::CorruptChunk)}
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    let pending=if s.items.is_empty(){None}else{
+        if !app_fixture_pending_mode()||s.items!=[origin::StackClaim{item:crate::spawn_egg::COW,count:1}]{return Err(SaveError::CorruptChunk)}
+        Some(PendingStock::ONE)
+    };
     let mut claims=Vec::with_capacity(s.live.len());
     for (c,i) in s.live.iter().zip(&s.issued){
         let origin::Key::Mob(id)=c.key else{return Err(SaveError::CorruptChunk)};
         if c.kind!=origin::Kind::Mob(MobKind::Cow)||c.token!=i.token||c.key!=i.key{return Err(SaveError::CorruptChunk)}
         claims.push(Claim{token:c.token,dimension:c.dimension.id(),id});
     }
-    let ledger=Ledger{instance:s.instance.raw(),highwater:s.highwater,claims};ledger.validate()?;
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if app_fixture_pending_mode()&&s.highwater==0&&pending.is_none(){return Err(SaveError::CorruptChunk)}
+    let ledger=Ledger{instance:s.instance.raw(),highwater:s.highwater,claims,#[cfg(feature="qa-normal-egg-pending-stock")] pending};ledger.validate()?;
     APP_FIXTURE.with(|v|v.borrow_mut().as_mut().unwrap().ledger=Some(ledger));Ok(())
 }
 #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
@@ -221,7 +313,7 @@ mod tests{
         game_to_bytes_with_discoveries(seed,&ow,&p,&extras,&[(&nether,&extras),(&end,&extras)],&Weather::new(seed),None,&Default::default()).unwrap()
     }
     fn ledger(token:Option<u64>,dim:Dimension)->Ledger{
-        Ledger{instance:INSTANCE,highwater:9,claims:token.into_iter().map(|token|Claim{token,dimension:dim.id(),id:313}).collect()}
+        Ledger{instance:INSTANCE,highwater:9,claims:token.into_iter().map(|token|Claim{token,dimension:dim.id(),id:313}).collect(),#[cfg(feature="qa-normal-egg-pending-stock")] pending:None}
     }
     fn export(name:&str,data:&[u8]){
         if let Some(root)=std::env::var_os("TC_NORMAL_EGG_SCHEMA_EXPORT"){
@@ -298,4 +390,71 @@ mod tests{
         export("tag13-only.bin",&marked[24..]);
         println!("NORMAL_EGG_SCHEMA_REFUSALS_OK foreign_missing_wrong_duplicate_highwater=8 bare_tag13=1 empty_no_anchor=1 zero_instance=1 crc=1 prior_file_unchanged=1");
     }
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    fn pending_base(case:u8,writer:bool)->Vec<u8>{
+        let seed=197;let mut ow=World::new(seed);let mut nether=World::new_dimension(seed,Dimension::Infernal);let end=World::new_dimension(seed,Dimension::Final);
+        ow.set_normal_egg_farm_schema(&[],Some(INSTANCE)).unwrap();
+        let reg=ItemRegistry::new();let stock=PendingStock::stack();
+        let mut player=SurvivalState::new();player.inventory.slots[0]=Some(stock);
+        let (f,mut c,t,e,a,mut foreign)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let mut tech=TechState::new();
+        match case{
+            0=>{},
+            1=>{player.inventory.slots[0]=None;player.inventory.slots[1]=Some(stock);},
+            2=>player.inventory.slots[1]=Some(stock),
+            3=>player.inventory.slots[0]=Some(ItemStack::new(&reg,crate::spawn_egg::COW,2)),
+            4=>{player.inventory.slots[0]=None;player.set_offhand(Some(stock),&reg).unwrap();},
+            5=>{player.inventory.slots[0]=None;let mut chest=ChestState::new();chest.slots[0]=Some(stock);ow.set_block_quiet(IVec3::new(5,220,4),crate::block::CHEST);c.insert(IVec3::new(5,220,4),chest);},
+            6=>{player.inventory.slots[0]=None;ow.set_drop_records(&[crate::drops::DroppedItem::new(stock,Vec3::new(4.5,220.,4.5),Vec3::ZERO)],&reg).unwrap();},
+            7=>{ow.set_block_quiet(IVec3::new(8,220,4),crate::block::STORAGE_DRIVE);tech.digital.ensure_drive(IVec3::new(8,220,4));},
+            8=>{let mut chest=ChestState::new();chest.slots[0]=Some(stock);nether.set_block_quiet(IVec3::new(5,220,4),crate::block::CHEST);foreign.insert(IVec3::new(5,220,4),chest);},
+            9=>player.inventory.slots[0]=None,
+            10=>player.inventory.slots[0]=Some(ItemStack::new(&reg,crate::spawn_egg::PIG,1)),
+            11=>{ow.set_normal_egg_farm_schema(&[cow(81,None)],Some(INSTANCE)).unwrap();},
+            _=>unreachable!()
+        }
+        let p=PlayerSave::new(Vec3::new(4.5,220.,4.5),0.,0.,Vec3::new(4.5,220.,4.5),player);
+        let extras=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:Some(&tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let other=SaveExtras{furnaces:&f,chests:&foreign,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let clean=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let others=[(&nether,&other),(&end,&clean)];
+        if writer{
+            let _writer=begin_pending(&PENDING_WRITE,INSTANCE).unwrap();
+            game_to_bytes_with_discoveries(seed,&ow,&p,&extras,&others,&Weather::new(seed),None,&Default::default()).unwrap_or_default()
+        }else{
+            // Negative fixture only: native body serializer without the
+            // pending/SEG1 writer, to exercise independent reader refusal.
+            game_to_bytes_body(seed,&ow,Some(&p),&extras,&others,&Weather::new(seed),None,None,true)
+        }
+    }
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    #[test]
+    fn normal_egg_pending_schema_exact_suffix_and_holder_refusals(){
+        let _scope=fixture().unwrap();
+        let l=Ledger{instance:INSTANCE,highwater:0,claims:vec![],pending:Some(PendingStock::ONE)};
+        let old=Ledger{pending:None,..l.clone()};
+        assert_eq!(old.bytes().unwrap().len(),26);
+        let wire=l.bytes().unwrap();assert_eq!(&wire[..26],old.bytes().unwrap().as_slice());
+        assert_eq!(Ledger::from_bytes(&wire).unwrap(),l);
+        let base=pending_base(0,true);assert!(!base.is_empty());
+        let full=wrap(&base,&l).unwrap();let (g,loaded)=read_owned(&full).unwrap();assert_eq!(loaded,l);
+        assert_eq!(g.player.unwrap().survival.inventory.slots[0],Some(PendingStock::stack()));
+        assert!(game_from_bytes(&base).is_err());assert!(raw_wrap(&base,&old).and_then(|b|read_owned(&b).map(|_|())).is_err());
+        for case in 1..=11{
+            assert!(pending_base(case,true).is_empty(),"writer accepted {case}");
+            let raw=pending_base(case,false);
+            let invalid=raw_wrap(&raw,&l).unwrap();
+            assert!(read_owned(&invalid).is_err(),"reader accepted {case}");
+        }
+        let high=Ledger{highwater:1,..l.clone()};assert!(high.bytes().is_err());
+        let live=Ledger{highwater:1,claims:vec![Claim{token:1,dimension:Dimension::Overworld.id(),id:313}],..l.clone()};assert!(live.bytes().is_err());
+        let bad=Ledger{pending:Some(PendingStock{holder:2,slot:0}),..l.clone()};assert!(bad.bytes().is_err());
+        let bad=Ledger{pending:Some(PendingStock{holder:1,slot:1}),..l.clone()};assert!(bad.bytes().is_err());
+        let mut malformed=wire.clone();malformed[26]=2;assert!(Ledger::from_bytes(&malformed).is_err());
+        let mut malformed=wire.clone();malformed[27]=1;assert!(Ledger::from_bytes(&malformed).is_err());
+        let mut malformed=wire.clone();*malformed.last_mut().unwrap()^=1;assert!(Ledger::from_bytes(&malformed).is_err());
+        let mut trailing=wire;trailing.push(0);assert!(Ledger::from_bytes(&trailing).is_err());
+        println!("NORMAL_EGG_PENDING_SCHEMA_OK canonical_one_suffix=1 legacy_prefix_exact=1 exact_owned_inner=1 writer_reader_11_refusals=1 bare_and_no_claim_refused=1 post_token1_live_refused=2 malformed_holder_slot_stack_trailing_refused=4");
+    }
+
 }

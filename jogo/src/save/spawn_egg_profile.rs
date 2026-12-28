@@ -75,11 +75,106 @@ fn loaded(g:&SaveGame)->(Vec<ItemStack>,Vec<FarmRecord>,bool){
         loaded_dim(&d.world,slots,&d.tech,&d.village_mobs,&d.endgame,&mut i);foreign|=!i.is_empty()||!rows(&d.world).is_empty();}
     (items,native,foreign)
 }
+
+/// One pending-stock fixture is deliberately much narrower than SEG1.
+/// Reuse the existing holder collector but refuse unknown aggregate or
+/// nested carriers rather than admitting a partial inventory witness.
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) fn pending_tech_empty(t:&TechState)->bool{
+    t.machines.is_empty()&&t.conduits.is_empty()&&t.digital.drives.is_empty()&&t.digital.interfaces.is_empty()
+        &&t.digital.cpus.is_empty()&&t.digital.terminals.is_empty()&&t.kinetic.nodes.is_empty()
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) fn pending_world_empty(w:&World)->bool{
+    if !w.farm_records().is_empty()||!w.drop_records().is_empty()||!w.horse_records().is_empty()
+        ||!w.wolf_records().is_empty()||!w.armadillo_records().is_empty()||!w.witch_records().is_empty()
+        ||!w.squid_records().is_empty()||!w.slime_records().is_empty()||!w.husk_records().is_empty()
+        ||!w.cave_spider_records().is_empty()||!w.stray_records().is_empty()
+        ||!w.boat_records().is_empty()||!w.cart_records().is_empty()||!w.cod_records().is_empty()||!w.campfire_records().is_empty()
+        ||!w.item_frames().is_empty()||!w.armor_stands().is_empty()||!w.dispensers.inventories.is_empty()
+        ||!w.dispensers.orphaned.is_empty()||!w.bees.hives.is_empty()||!w.bees.bees.is_empty()
+        ||w.villager_farm.is_some()||w.villager_breed.is_some()||!w.cerco.membros.is_empty()||!w.cerco.moradores_mansao.is_empty(){return false}
+    #[cfg(feature="qa-hut-cat-native")] if !w.hut_cat_records().is_empty(){return false}
+    #[cfg(feature="qa-endermite-ordinary")] if !w.ordinary_endermite_records().is_empty(){return false}
+    #[cfg(feature="qa-ocelot-profile")] if !w.ocelot_records().is_empty(){return false}
+    #[cfg(feature="qa-parrot-archive")] if !w.parrot_records().is_empty(){return false}
+    #[cfg(feature="qa-equine-cargo-profile")] if !w.equine_archive().is_empty(){return false}
+    #[cfg(feature="qa-skeleton-trap-profile")] if !w.skeleton_trap_archive().is_empty(){return false}
+    #[cfg(feature="qa-skeleton-trap-gear-profile")] if !w.skeleton_gear_archive().is_empty(){return false}
+    #[cfg(feature="qa-armadillo-scute-archive")] if !w.armadillo_scute_records().is_empty(){return false}
+    #[cfg(feature="qa-goat-cooldown-profile")] if !w.goat_cooldowns.is_empty(){return false}
+    #[cfg(feature="qa-goat-ram-memory-profile")] if !w.goat_ram_memories.is_empty(){return false}
+    #[cfg(feature="qa-pearl-ordinary-archive")] if w.native_pearl_archive().is_some(){return false}
+    #[cfg(feature="qa-spawn-egg-spawner-profile")] if !w.egg_spawner_clocks.is_empty(){return false}
+    #[cfg(feature="qa-camaras")] if !w.camaras.salas.is_empty(){return false}
+    #[cfg(feature="qa-cidade-ancestral")] if w.cidade.guardiao.is_some(){return false}
+    #[cfg(feature="qa-masmorra")] if !w.masmorra.registros.is_empty()||!w.masmorra.peixes.is_empty(){return false}
+    #[cfg(feature="qa-aldeia")] if w.aldeia.visita.is_some()||!w.aldeia.lhamas.is_empty(){return false}
+    #[cfg(feature="qa-tridente")] if w.tridente.lancado.is_some(){return false}
+    #[cfg(feature="experimental-jukebox")] if !w.jukeboxes.occupied.is_empty(){return false}
+    #[cfg(any(all(test,feature="qa-chiseled-bookshelf-app"),feature="qa-chiseled-bookshelf-runtime"))] if w.qa_shelf.is_some(){return false}
+    #[cfg(feature="qa-chiseled-bookshelf-multi-app")] if w.qa_shelves_multi.is_some(){return false}
+    #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))] if w.qa_composter.is_some(){return false}
+    true
+}
+#[cfg(feature="qa-normal-egg-pending-stock")]
+
+#[cfg(feature="qa-normal-egg-pending-stock")]
+fn exact_pending_live(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],instance:u128)->bool{
+    let Some(p)=p else{return false};let s=&p.survival;
+    let expected=ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,1);
+    if s.mode!=GameMode::Survival||s.inventory.slots[0]!=Some(expected)||s.inventory.slots[1..].iter().any(Option::is_some)
+        ||s.offhand().is_some()||s.armor.iter().any(Option::is_some)||s.ender_storage().is_some()||s.hive_bundles.has_archive()
+        ||w.dimension!=Dimension::Overworld||others.len()!=2{return false}
+    let Ok((rows,anchor,used))=crate::farm_save::decode_normal(w.farm_archive())else{return false};
+    if !rows.is_empty()||anchor!=Some(instance)||used!=w.farm_archive().len(){return false}
+    let mut dims=std::collections::BTreeSet::new();let mut all=Vec::new();
+    collect_survival_component_claims(s,&mut all,|_|true);
+    for (w,e) in std::iter::once((w,e)).chain(others.iter().copied()){
+        if !dims.insert(w.dimension.id())||!pending_world_empty(w)
+            ||e.tech.is_some_and(|t|!pending_tech_empty(t))||e.village.as_ref().is_some_and(|v|!v.mobs.is_empty())
+            ||!e.chests.is_empty()||!e.furnaces.is_empty()||!e.enchanting.is_empty()||!e.anvils.is_empty()
+            ||e.brewing.is_some_and(|b|!b.is_empty())||e.endgame.is_some_and(|end|!end.projectiles.is_empty()){return false}
+        collect_dim(w,&VanillaSavedSlots::from(e),e.tech,e.village.as_ref().map_or(&[],|v|v.mobs),e.endgame,&mut all,|_|true);
+    }
+    all==[expected]
+}
+
+#[cfg(feature="qa-normal-egg-pending-stock")]
+pub(super) fn exact_pending_stock(g:&SaveGame,expected:ItemStack)->bool{
+    let Some(p)=&g.player else{return false};let s=&p.survival;
+    let canonical=ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,1);
+    if expected!=canonical||g.dimension!=Dimension::Overworld||s.mode!=GameMode::Survival||s.inventory.slots[0]!=Some(canonical)
+        ||s.inventory.slots[1..].iter().any(Option::is_some)||s.offhand().is_some()
+        ||s.armor.iter().any(Option::is_some)||s.ender_storage().is_some()
+        ||s.hive_bundles.has_archive()||g.ecossistema.is_some(){return false}
+    let (eggs,signed,foreign)=loaded(g);
+    if eggs!=[canonical]||!signed.is_empty()||foreign{return false}
+    let mut all=Vec::new();collect_survival_component_claims(s,&mut all,|_|true);
+    if !pending_tech_empty(&g.tech)||!pending_world_empty(&g.world)||!g.village_mobs.is_empty()
+        ||!g.chests.is_empty()||!g.furnaces.is_empty()||!g.enchanting.is_empty()||!g.anvils.is_empty()||!g.brewing.is_empty()
+        ||!g.endgame.projectiles.is_empty(){return false}
+    let slots=VanillaSavedSlots{furnaces:&g.furnaces,chests:&g.chests,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing)};
+    collect_dim(&g.world,&slots,Some(&g.tech),&g.village_mobs,Some(&g.endgame),&mut all,|_|true);
+    for d in &g.others{
+        if !pending_tech_empty(&d.tech)||!pending_world_empty(&d.world)||!d.village_mobs.is_empty()
+            ||!d.chests.is_empty()||!d.furnaces.is_empty()||!d.enchanting.is_empty()||!d.anvils.is_empty()||!d.brewing.is_empty()
+            ||!d.endgame.projectiles.is_empty(){return false}
+        let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};
+        collect_dim(&d.world,&slots,Some(&d.tech),&d.village_mobs,Some(&d.endgame),&mut all,|_|true);
+    }
+    all==[canonical]
+}
+
 pub(super) fn has_claims(g:&SaveGame)->bool{let(i,r,f)=loaded(g);f||!i.is_empty()||!r.is_empty()}
 fn scope(g:&SaveGame)->bool{g.base_seed==SEED&&g.dimension==Dimension::Overworld&&g.world.seed==SEED}
 pub(super) fn wrap(mut base:Vec<u8>,w:&World,p:Option<&PlayerSave>,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],packed:bool)->Vec<u8>{
     if base.is_empty(){return base}
     let(items,native,foreign)=live(p,w,e,others);
+    #[cfg(feature="qa-normal-egg-pending-stock")]
+    if let Some(instance)=super::normal_egg_profile::pending_write_instance(){
+        return if exact_pending_live(p,w,e,others,instance){base}else{Vec::new()}
+    }
     if foreign{return Vec::new()}
     if items.is_empty()&&native.is_empty(){return base}
     if packed||w.seed!=SEED||w.dimension!=Dimension::Overworld{return Vec::new()}

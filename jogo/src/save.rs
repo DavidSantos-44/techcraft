@@ -3917,7 +3917,12 @@ pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
     let egg_outer=egg_outer||creeper_egg_profile::owns_inner(data,egg_spawner_profile::VERSION);
     #[cfg(feature="qa-general79-composite")] let egg_outer=egg_outer||selected_egg_chain_owns(data,spawn_egg_profile::VERSION)||selected_egg_chain_owns(data,egg_spawner_profile::VERSION);
     #[cfg(feature="qa-spawn-egg-profile")]
-    if !egg_outer&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
+    if !egg_outer&&!spawn_egg_profile::decoding_inner()&&spawn_egg_profile::has_claims(&game){
+        #[cfg(feature="qa-normal-egg-pending-stock")]
+        if !normal_egg_profile::exact_pending_inner(&game){return Err(SaveError::CorruptChunk);}
+        #[cfg(not(feature="qa-normal-egg-pending-stock"))]
+        return Err(SaveError::CorruptChunk);
+    }
     #[cfg(feature="qa-spawn-egg-spawner-profile")]
     if !egg_station_outer(data)&&!composite_cage_outer(data)&&!egg_spawner_profile::decoding_inner()&&egg_spawner_profile::has_claims(&game){return Err(SaveError::CorruptChunk);}
     #[cfg(feature="qa-creeper-egg-direct")]
@@ -6727,6 +6732,8 @@ pub fn save_game_with_discoveries(
     others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
     path:&Path,
 ) -> Result<(),SaveError> {
+    #[cfg(all(test,feature="qa-normal-egg-pending-stock"))]
+    let _pending_writer=normal_egg_profile::app_fixture_pending_writer(path)?;
     let bytes=game_to_bytes_with_discoveries(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
     #[cfg(all(test,feature="qa-normal-egg-cow-fixture"))]
     if normal_egg_profile::app_fixture_active(){return normal_egg_profile::app_fixture_persist(path,&bytes)}

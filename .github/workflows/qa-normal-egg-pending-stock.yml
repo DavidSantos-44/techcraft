@@ -1,0 +1,75 @@
+name: Normal Cow pending-stock private schema and actual pre-click checkpoint
+on:
+  push:
+    branches: [dot/qa-normal-egg-pending-stock]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-normal-egg-pending-stock'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Exact pending stock schema and actual pre-click save/cold, one real click/debit
+        run: |
+          set -o pipefail
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/pending-cow"
+          cargo test --locked --features "$FEATURES" --lib normal_egg_pending_schema_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/pending-schema.log"
+          grep -q NORMAL_EGG_PENDING_SCHEMA_OK "$RUNNER_TEMP/pending-schema.log"
+          cargo test --locked --features "$FEATURES" --lib normal_cow_pending_actual_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/pending-app.log"
+          grep -q NORMAL_COW_PENDING_APP_OK "$RUNNER_TEMP/pending-app.log"
+          cargo test --locked --features "$FEATURES" --lib normal_cow_fixture_actual_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib normal_egg_schema_ -- --nocapture --test-threads=1
+          cargo test --locked --features "$FEATURES" --lib save::spawn_egg_profile:: -- --nocapture --test-threads=1
+          cargo check --locked --features "$FEATURES" --lib
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ab55c71db7708d12d9afeb3e7dd50d6516d9972
+          path: previous
+          persist-credentials: false
+      - name: Exact prior NEO1 scoped parser rejects pending extension and accepts four previous no-stock checkpoints
+        run: |
+          set -o pipefail
+          test "$(git -C ../previous rev-parse HEAD)" = 7ab55c71db7708d12d9afeb3e7dd50d6516d9972
+          cat qa/normal_pending_previous_scoped.rs >> ../previous/jogo/src/save/normal_egg_profile.rs
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/pending-cow"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../previous/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-egg-pending-stock},qa-normal-egg-cow-fixture" --lib normal_pending_previous_scoped_reader_proof -- --nocapture | tee "$RUNNER_TEMP/prior-neo.log"
+          grep -q NORMAL_EGG_PENDING_PREVIOUS_NEO_OK "$RUNNER_TEMP/prior-neo.log"
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior
+          persist-credentials: false
+      - name: Exact prior G81 ordinary reader refuses pending and spent full/stripped actual saves
+        run: |
+          set -o pipefail
+          test "$(git -C ../prior rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          cp tests/qa_normal_pending_stock_prior_reader.rs ../prior/jogo/tests/qa_normal_pending_stock_prior_reader.rs
+          export TC_NORMAL_COW_TRANSACTION_EXPORT="$RUNNER_TEMP/pending-cow"
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cd ../prior/jogo
+          cargo test --locked --features "${FEATURES%,qa-normal-egg-pending-stock}" --test qa_normal_pending_stock_prior_reader -- --nocapture | tee "$RUNNER_TEMP/prior-g81.log"
+          grep -q NORMAL_EGG_PENDING_G81_OK "$RUNNER_TEMP/prior-g81.log"
