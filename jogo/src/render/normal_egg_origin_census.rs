@@ -400,3 +400,6 @@ mod tests{
 
 #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
 #[path="normal_egg_cow_fixture.rs"] pub(super) mod normal_egg_cow_fixture;
+
+#[cfg(all(test,feature="qa-normal-egg-placement-contract"))]
+#[path="normal_egg_placement_contract.rs"] pub(super) mod normal_egg_placement_contract;

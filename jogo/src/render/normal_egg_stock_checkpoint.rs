@@ -94,6 +94,24 @@ fn begin_session(a:&App)->Result<SessionGuard,String>{
     STOCK.with(|v|*v.borrow_mut()=Some(owner));Ok(SessionGuard)
 }
 impl App{
+    #[cfg(feature="qa-normal-egg-placement-contract")]
+    pub(in crate::render) fn b4a_checkpoint_authority(&self)->Option<Result<u128,String>>{
+        let s=state()?;if s.app!=Some(identity(self)){return None}
+        Some((||{
+            if self.screen!=ShellScreen::Playing||active(self)||!world_ok(self)||!closed(self)
+                ||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some()||s.anchor.is_none(){
+                return Err("stale/unsupported B3B owner".into())
+            }
+            let witness=snapshot(self)?;
+            if s.stock.as_ref()!=Some(&witness)||witness.total()!=65||witness.len()!=4{
+                return Err("changed physical stock witness".into())
+            }
+            let _scope=profile::b3b_scope(INSTANCE).map_err(error)?;
+            let (saved,anchor)=profile::b3b_read(&s.prior,INSTANCE).map_err(error)?;
+            if saved!=witness||s.anchor.as_ref()!=Some(&anchor){return Err("cold zero ledger mismatch".into())}
+            Ok(INSTANCE)
+        })())
+    }
     pub(in crate::render) fn b3b_begin_save(&self,new_city:bool)->Result<Option<SaveAttempt>,String>{
         let Some(s)=state()else{return Ok(None)};
         if s.app!=Some(identity(self)){
@@ -284,6 +302,25 @@ fn normal_egg_stock_checkpoint_b3b_actual_process(){
     assert_eq!(std::fs::read(&foreign_path).unwrap(),bytes);
     STOCK.with(|v|v.borrow_mut().as_mut().unwrap().permit=None);std::fs::remove_file(&foreign_path).unwrap();drop(wrong);
     let mut a=cold_open(true);assert_eq!(snapshot(&a).unwrap(),first);
+    #[cfg(feature="qa-normal-egg-placement-contract")]
+    {
+        use crate::render::spawn_egg_app::normal_egg_origin_census::normal_egg_placement_contract as contract;
+        let slot=select_slot(&a,31);assert!(slot<9);a.select_hotbar(slot);
+        let at=IVec3::new(a.player.pos.block_pos().x,219,a.player.pos.block_pos().z);
+        aim_site(&mut a,at,crate::block::STONE);
+        let prior=state().unwrap().prior;let farm=a.world.farm_archive().to_vec();let before=snapshot(&a).unwrap();
+        contract::exercise(&mut a,at,&path);
+        assert_eq!(snapshot(&a).unwrap(),before);assert_eq!(before,first);
+        assert_eq!(a.world.farm_archive(),farm.as_slice());assert_eq!(std::fs::read(&path).unwrap(),prior);
+        // Native actual save and cold reopens the unchanged 65 physical
+        // stock/zero FAR7 authority. Prior readers inspect this first
+        // export (overwrites the earlier exact zero-body checkpoint).
+        save_title(&mut a);verify_checkpoint(&a,"first",65,4,false);detach(&a);drop(a);
+        a=cold_open(true);assert_eq!(snapshot(&a).unwrap(),first);
+        let slot=select_slot(&a,31);a.select_hotbar(slot);assert_eq!(a.held_stack().unwrap().count,31);assert!(a.mobs.iter().all(|m|m.normal_cow_marker().is_none()));
+        println!("NORMAL_EGG_B4A_COLD_OK actual_save_title_cold=1 stock65_four_holders=1 zero_anchor=1 no_admitted_body=1");
+    }
+
     // Actual cold physical hand/chest/drop. Acquire tab remains hidden.
     a.open_chest(right);let(l,_)=a.chest_layout_for(true);ui(&mut a,l.chest[27],false);a.close_ui();
     for _ in 0..100{if let Some(drop)=a.drops.iter().find(|x|x.stack.item==spawn_egg::COW){a.player.pos=drop.pos;}

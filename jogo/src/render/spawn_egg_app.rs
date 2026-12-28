@@ -157,6 +157,8 @@ impl App{
     pub(super) fn use_spawn_egg_crosshair(&mut self){
         #[cfg(all(test,feature="qa-normal-egg-acquisition"))]
         if normal_egg_holder_census::acquisition::observe_click(self){return}
+        #[cfg(all(test,feature="qa-normal-egg-placement-contract"))]
+        if self.b4a_observe_click(){return}
         #[cfg(all(any(test,feature="qa-normal-cow-playable-room"),feature="qa-normal-egg-cow-fixture"))]
         if crate::save::normal_egg_profile::app_fixture_active(){self.normal_cow_fixture_click();return;}
 
