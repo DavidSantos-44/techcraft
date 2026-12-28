@@ -501,3 +501,14 @@ pub(crate) mod spawn_egg_farm;
 #[cfg(feature="qa-spawn-egg-spawner-clock")] pub(crate) mod egg_spawner_clock;
 
 #[cfg(feature="qa-spawn-egg-goat-traits")] pub(crate) mod goat_egg_traits;
+
+
+// Detached map/cartography proof: no normal App, registry or save hook.
+#[cfg(all(test,feature="qa-cartography-table-session"))]
+mod cartography_core;
+#[cfg(all(test,feature="qa-cartography-table-session"))]
+mod cartography_sampling_core;
+#[cfg(all(test,feature="qa-cartography-table-session"))]
+mod cartography_raster_rgba;
+#[cfg(all(test,feature="qa-cartography-table-session"))]
+mod cartography_table_session;

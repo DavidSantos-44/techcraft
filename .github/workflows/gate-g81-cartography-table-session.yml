@@ -1,0 +1,57 @@
+name: G81 detached cartography table session
+on:
+  push:
+    branches: ['dot/qa-g81-cartography-table-session']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact prior source bytes and isolated diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object jogo/src/cartography_core.rs)" = f232d43d757fc70b4c52c72c321fd203b0a35c98
+          test "$(git hash-object jogo/src/cartography_sampling_core.rs)" = 3635b0384a20695de9fae1a50fe0e25f1bc4d2a0
+          test "$(git hash-object jogo/src/cartography_raster_rgba.rs)" = a4bf3236629a5e1b729ca03f61f18dafc812d985
+          git diff --exit-code c56b9bb05ea5a463320cbd6c12882c4c86c77d8d -- jogo/src/item.rs jogo/src/block.rs jogo/src/crafting.rs jogo/src/vanilla_data.rs jogo/src/save.rs jogo/src/render/mod.rs jogo/src/texture.rs
+          test "$(git diff --name-only c56b9bb05ea5a463320cbd6c12882c4c86c77d8d | wc -l)" = 8
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact core and new session transfer/rollback contracts
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features qa-cartography-table-session --lib cartography_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/cartography.log"
+          for mark in CARTOGRAPHY_CAPACITY_OK CARTOGRAPHY_CODEC_OK CARTOGRAPHY_JAVA_CENTER_ZOOM_OK CARTOGRAPHY_SHARED_ID_OK CARTOGRAPHY_ATOMIC_OK CARTOGRAPHY_SAMPLING_COORD_OK CARTOGRAPHY_SAMPLING_SHADE_OK CARTOGRAPHY_RGBA_RASTER_OK CARTOGRAPHY_RGBA_COLOR_OK CARTOGRAPHY_SESSION_TRANSACTIONS_OK CARTOGRAPHY_SESSION_ATOMIC_OK CARTOGRAPHY_SESSION_CLOSE_OK CARTOGRAPHY_SESSION_REGISTRY_INERT_OK CARTOGRAPHY_MAP_IMPORT_GUARD_OK; do grep -Fq "$mark" "$RUNNER_TEMP/cartography.log"; done
+      - name: Feature-off ordinary guard and no-test feature-on build
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --lib cartography_import_map_recipe_not_treasure -- --nocapture | tee "$RUNNER_TEMP/import.log"
+          grep -Fq CARTOGRAPHY_MAP_IMPORT_GUARD_OK "$RUNNER_TEMP/import.log"
+          cargo check --locked --no-default-features --features qa-cartography-table-session --lib
