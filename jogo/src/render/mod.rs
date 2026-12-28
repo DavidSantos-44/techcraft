@@ -2290,7 +2290,12 @@ impl Gfx {
         {stats.entity_vertices+=self.ocaso.upload(&self.queue,specter);}
         #[cfg(feature="qa-cidade-ancestral")]{stats.entity_vertices+=self.resonance.upload(&self.queue,echo_frame);}
         #[cfg(feature="visual-golem-astra")]{stats.entity_vertices+=self.forja.upload(&self.queue,iron_frame);}
-        #[cfg(feature="visual-shulker-astra")]{stats.entity_vertices+=self.geodo.upload(&self.queue,shell_frame);}
+        #[cfg(all(feature="visual-shulker-astra",not(feature="qa-shulker-geodo-render-proof")))]
+        {stats.entity_vertices+=self.geodo.upload(&self.queue,shell_frame);}
+        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        let geodo_vertex_count=self.geodo.upload(&self.queue,shell_frame);
+        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        {stats.entity_vertices+=geodo_vertex_count;}
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
@@ -2638,6 +2643,11 @@ impl Gfx {
             if let Err(e)=capture.finish(&self.device,self.config.format){crate::diag::warn(&format!("G50 scenic capture: {e}"));}
         }
         frame.present();
+        #[cfg(feature="qa-shulker-geodo-render-proof")]
+        if geodo_vertex_count>0&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
+            static PRESENTED:std::sync::Once=std::sync::Once::new();
+            PRESENTED.call_once(||crate::diag::info(&format!("SHULKER_GEODO_MAIN_PROFILE_DRAW_PRESENT_OK vertices={geodo_vertex_count}")));
+        }
         self.frames_presented += 1;
         if self.frames_presented == 1 {
             crate::diag::info(
@@ -16355,6 +16365,11 @@ impl App {
                 if dead&&(guard.death==0.||age>=1.)||(p-self.player.pos).length()>48.||!self.world.is_resident(guard.pos){continue}
                 let (o,a)=if dead{(1.,1.)}else{guard.display()};
                 self.geodo.borrow_mut().add(p,self.player.eye(),t,self.light_at(p),guard.outward(),o,a,guard.tint,if dead{age}else{0.});
+                #[cfg(feature="qa-shulker-geodo-render-proof")]
+                if !dead&&std::env::var_os("GEODO_MAIN_RENDER_PROOF").is_some_and(|v|v=="1"){
+                    static BODY:std::sync::Once=std::sync::Once::new();
+                    BODY.call_once(||crate::diag::info("SHULKER_GEODO_MAIN_PROFILE_LIVE_BODY_OK"));
+                }
                 continue
             }
             if guard.health<=0. || (p-self.player.pos).length()>48. || !self.world.is_resident(guard.pos) {continue;}

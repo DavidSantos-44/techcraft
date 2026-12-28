@@ -1,0 +1,66 @@
+name: Draft 186 exact Geodo offscreen rig witness (proof only)
+on:
+  push:
+    branches: ['dot/qa-shulker-186-gpu-exact']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  WGPU_BACKEND: vulkan
+jobs:
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Verify exact candidate parent and only CI proof change
+        run: |
+          git merge-base --is-ancestor d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd HEAD
+          python - <<'PY'
+          import subprocess
+          parent='d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd'
+          changed=set(subprocess.check_output(['git','diff','--name-only',parent,'HEAD'],text=True).splitlines())
+          assert changed=={'.github/workflows/gate-shulker-186-gpu-exact.yml','jogo/Cargo.toml','jogo/src/render/mod.rs','qa-trabalho/integracao/shulker_186_main_render_process.py'},changed
+          for n in ['gpu.rs','mod.rs','sculpt.rs','skin.wgsl','benchmark.rs','atlas.png']:
+              path='jogo/src/render/geodo/'+n
+              sha=lambda ref:subprocess.check_output(['git','rev-parse',ref+':'+path],text=True).strip()
+              assert sha(parent)==sha('HEAD'),n
+          print('SHULKER_GEODO_SIX_BLOBS_UNCHANGED')
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Software graphics and build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev xvfb xdotool xauth
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: shulker-186-gpu-exact
+      - name: Approved PR's exact feature set (main graph intentionally excludes benchmark)
+        run: |
+          set -o pipefail
+          cargo test --locked --no-default-features --features visual-shulker-astra --lib geodo_offscreen -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/geodo.log"
+          grep -q 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/geodo.log"
+          for n in 1 10 50; do grep -q "Geodo $n fps" "$RUNNER_TEMP/geodo.log"; done
+          echo SHULKER_GEODO_EXACT_OFFSCREEN_OK tests=1 rig_unchanged=1 software_only=1 no_acer_claim=1
+      - name: Real normal main-profile App body, upload, draw and surface present
+        run: |
+          set -o pipefail
+          features=main-consolidada,visual-shulker-astra,qa-shulker-geodo-render-proof
+          cargo test --locked --features "$features" --lib --no-run --message-format=json > "$RUNNER_TEMP/shulker-main-runner.jsonl"
+          python ../qa-trabalho/integracao/shulker_186_menu_process.py "$RUNNER_TEMP/shulker-main-runner.jsonl" "$RUNNER_TEMP/shulker-main-render"
+          cargo build --locked --features "$features" --bin jogo-voxel-david
+          xvfb-run -a -s '-screen 0 1280x900x24' python ../qa-trabalho/integracao/shulker_186_main_render_process.py target/debug/jogo-voxel-david "$RUNNER_TEMP/shulker-main-render" | tee "$RUNNER_TEMP/geodo-main.log"
+          grep -q SHULKER_GEODO_MAIN_ACTUAL_GPU_OK "$RUNNER_TEMP/geodo-main.log"

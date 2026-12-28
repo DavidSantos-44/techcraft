@@ -155,6 +155,7 @@ qa-end-normal-world = ["qa-end-panorama"]
 visual-golem-astra = ["render", "qa-golem-repair"]
 # Opt-in compatibility candidate of the approved visual draft #186; not enrolled in desktop defaults.
 visual-shulker-astra = ["render"]
+qa-shulker-geodo-render-proof = ["visual-shulker-astra"]
 visual-creeper-astra = ["render"]
 visual-aranha-astra = ["render"]
 visual-cavalo-astra = ["render"]
