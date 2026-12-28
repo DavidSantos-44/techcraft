@@ -3249,6 +3249,12 @@ impl App {
             fishing: crate::fishing::Fishing::new(SEED),
             fish_acc: 0.0,
             fishing_use_elapsed: None,
+            #[cfg(feature="qa-cartography-app-readonly")]
+            inactive: if readonly.is_some(){Vec::new()}else{vec![
+                DimensionState::new(SEED, Dimension::Infernal),
+                DimensionState::new(SEED, Dimension::Final),
+            ]},
+            #[cfg(not(feature="qa-cartography-app-readonly"))]
             inactive: vec![
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
