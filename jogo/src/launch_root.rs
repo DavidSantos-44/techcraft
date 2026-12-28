@@ -2185,3 +2185,6 @@ fn g47_end_java_only_signed_focus_scope(){
 
 #[cfg(feature="qa-cartography-graphics-capability")]
 pub mod map_graphics;
+
+#[cfg(feature="qa-cartography-graphics-runtime")]
+pub mod map_runtime;

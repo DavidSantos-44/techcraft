@@ -32,6 +32,18 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-cartography-graphics-runtime")]
+    {
+        use jogo_voxel::launch_root::map_runtime as mgr;
+        if args.len()!=1||args[0]!=mgr::ARG {eprintln!("MGR_REFUSED explicit mode required");std::process::exit(1);}
+        let capability=match mgr::validate_process(){Ok(v)=>v,Err(e)=>{eprintln!("MGR_REFUSED {e:?}");std::process::exit(1);}};
+        if let Err(e)=mgr::run_window(capability){eprintln!("MGR_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-graphics-runtime"))]
+    if args.iter().any(|a|a=="--techcraft-map-runtime")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MGR"))||std::env::var_os("TECHCRAFT_QA_MAP_RUNTIME").is_some(){
+        eprintln!("MGR_REFUSED feature unavailable");std::process::exit(1);
+    }
     #[cfg(feature="qa-cartography-graphics-capability")]
     {
         // Capability companion never enters ordinary launch, log, settings,
