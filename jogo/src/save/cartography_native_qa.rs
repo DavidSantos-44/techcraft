@@ -614,7 +614,10 @@ fn me_native_shell()->Vec<u8>{
             // Transparent glass witness away from the native player's feet.
             if(x,z)==(4,8){c.set(lx,150,lz,block::GLASS);}
             if(x,z)==(5,5){c.set(lx,150,lz,block::CRAFTING_TABLE);}
-        }}w.insert_chunk(c);
+        }}
+        // The native save includes edited chunks only; this explicit fixture is authored, not regenerated.
+        c.edited=true;
+        w.insert_chunk(c);
     }}
     let normal=ItemRegistry::new();let mut state=crate::survival::SurvivalState::new();
     state.inventory.slots[1]=Some(ItemStack::new(&normal,crate::item::ITEM_STONE,1));
