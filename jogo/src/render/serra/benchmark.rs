@@ -100,7 +100,7 @@ fn serra_offscreen() {
         (10, 23.),
         (50, 23.),
     ] {
-        if portrait && count > 4 {
+        if portrait && count > 5 {
             break;
         }
         let cols = count.min(10);
@@ -117,7 +117,7 @@ fn serra_offscreen() {
             let eye = target
                 + dir.normalized()
                     * if line {
-                        13.
+                        16.
                     } else if portrait {
                         3.95
                     } else {
@@ -147,7 +147,7 @@ fn serra_offscreen() {
                                 let leader = j % 10 == 0;
                                 let motion = serra::Motion {
                                     t,
-                                    phase: t * 6. + j as f32 * 1.2 + 0.7,
+                                    phase: t * 11.71 + j as f32 * 1.2 + 0.7,
                                     walk: if !portrait || line { 1. } else { 0. },
                                     trader: leader && (!portrait || line || key == "trader"),
                                     chest: leader && (!portrait || line || key == "trader"),
