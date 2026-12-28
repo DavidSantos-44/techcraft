@@ -51,6 +51,29 @@ pub(in crate::render::spawn_egg_app) fn can_save(a:&App)->bool{
     // stock. All unowned/default/other App saves keep the old policy.
     !owned(a)||!has_stock(a)
 }
+fn exact_ordinary_checkpoint(raw:&[u8],a:&App,g:&SaveGame)->bool{
+    // Ordinary G81 create initializes the existing known occupation
+    // even with zero rows. OCC1 requires NWC1 as its immediate inner;
+    // native game_from_bytes has already verified full CRC/semantics.
+    let header=save::save_version_of(raw);
+    let clock=g.world.native_clock==a.native_clock&&a.native_clock.is_some();
+    let occupation=g.world.engine_occupation==a.world.engine_occupation&&a.world.engine_occupation.is_some();
+    let actual=(||{
+        let f=raw.len().checked_sub(16)?;
+        let n=u32::from_le_bytes(raw.get(f..f+4)?.try_into().ok()?)as usize;
+        let start=f.checked_sub(n)?;
+        let inner=raw.get(f+4..f+8)?;
+        let footer=raw.get(f+8..f+12)?;
+        let clock_footer=raw.get(start.checked_sub(4)?..start)?;
+        let clock_len=u32::from_le_bytes(raw.get(start.checked_sub(12)?..start.checked_sub(8)?)?.try_into().ok()?);
+        let occ=a.world.engine_occupation.as_ref()?;
+        let expected=13usize.checked_add(occ.records().len().checked_mul(16)?)?;
+        Some(header==Some(u32::from_le_bytes(*b"OCC1"))&&inner==b"NWC1"&&footer==b"OCCF"&&clock_footer==b"NWCF"
+            &&clock_len==21&&n==expected)
+    })().unwrap_or(false);
+    eprintln!("NORMAL_EGG_B3_CHECKPOINT header={header:?} ascii={:?} chain={actual} seed={} dims={:?} clock_equal={clock} occupation_equal={occupation}",raw.get(4..8),g.base_seed,g.dimension);
+    actual&&clock&&occupation
+}
 fn begin(a:&mut App,root:&Path)->Result<Guard,String>{
     if AUTH.with(|v|v.borrow().is_some())||a.screen!=ShellScreen::Playing||a.base_seed!=197
         ||!a.survival.mode.is_creative()||a.spawn_egg_room.is_some()||a.city_profile.is_some()||a.native_clock.is_none()
@@ -64,8 +87,8 @@ fn begin(a:&mut App,root:&Path)->Result<Guard,String>{
     let path=regular_world(&root,&a.current_world.as_ref().ok_or("no real current world")?.save_path).ok_or("not a regular ordinary world")?;
     let initial=std::fs::read(&path).map_err(|e|e.to_string())?;
     let g=save::game_from_bytes(&initial).map_err(|e|format!("{e:?}"))?;
-    if g.base_seed!=a.base_seed||g.dimension!=Dimension::Overworld||g.world.native_clock!=a.native_clock
-        ||!inspect_cold(&g,&a.items).rows.is_empty()||save::save_version_of(&initial)!=Some(u32::from_le_bytes(*b"NWC1")){
+    if g.base_seed!=a.base_seed||g.dimension!=Dimension::Overworld||!exact_ordinary_checkpoint(&initial,a,&g)
+        ||!inspect_cold(&g,&a.items).rows.is_empty(){
         return Err("actual first ordinary clock checkpoint unavailable".into())
     }
     let t=Ticket{app:identity(a),root,path,seed:a.base_seed,initial,ray:RayLog::default()};
@@ -237,8 +260,8 @@ fn normal_egg_acquisition_b3_actual_ui_process(){
     let final_raw=std::fs::read(&path).unwrap();export_b3("ordinary-clean.dvxl",&final_raw);
     assert_ne!(save::save_version_of(&final_raw),Some(save::spawn_egg_profile::VERSION));
     assert!(!save::normal_egg_profile::header(&path));let loaded=save::game_from_bytes(&final_raw).unwrap();
-    assert!(loaded.world.native_clock.is_some());assert!(inspect_cold(&loaded,&a.items).rows.is_empty());
+    assert!(exact_ordinary_checkpoint(&final_raw,&a,&loaded));assert!(inspect_cold(&loaded,&a.items).rows.is_empty());
     let mut cold=open();assert_eq!(cold.base_seed,197);assert!(cold.native_clock.is_some());normal_hidden(&mut cold);assert!(!active(&cold));
     assert_eq!(std::fs::read(&path).unwrap(),final_raw);
-    println!("NORMAL_EGG_B3_UI_OK actual_title_create_playing=1 normal_process_clock=1 default_hidden_before_after=2 foreign_same_path_hidden=1 creative_right1_shift64=1 physical_offhand_doublechest_barrel=1 actual_drop_pickup=1 save_cursor_chest_drop_refused_unchanged=3 actual_ray_full_top=1 slab_refused=1 stale_file_refused=1 held_repeat=1 no_body_debit_rng=1 actual_discard=65 clean_save_title_cold=1");
+    println!("NORMAL_EGG_B3_UI_OK actual_title_create_playing=1 normal_process_clock_occupation=1 default_hidden_before_after=2 foreign_same_path_hidden=1 creative_right1_shift64=1 physical_offhand_doublechest_barrel=1 actual_drop_pickup=1 save_cursor_chest_drop_refused_unchanged=3 actual_ray_full_top=1 slab_refused=1 stale_file_refused=1 held_repeat=1 no_body_debit_rng=1 actual_discard=65 clean_save_title_cold=1");
 }
