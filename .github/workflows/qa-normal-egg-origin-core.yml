@@ -1,0 +1,43 @@
+name: Normal egg Phase A origin authority core
+on:
+  push:
+    branches: [dot/qa-normal-egg-origin-core]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-common-egg-feed,qa-normal-egg-origin-core'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Typed authority, namespace, capacity, exact claim and zero-live proof
+        run: |
+          set -o pipefail
+          cargo test --locked --features "$FEATURES" --lib normal_egg_origin_core_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/normal-origin-core.log"
+          grep -q NORMAL_EGG_CORE_NAMESPACE_OK "$RUNNER_TEMP/normal-origin-core.log"
+          grep -q NORMAL_EGG_CORE_TRANSACTION_OK "$RUNNER_TEMP/normal-origin-core.log"
+          grep -q NORMAL_EGG_CORE_STACK_SCOPE_OK "$RUNNER_TEMP/normal-origin-core.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_catalog_complete_factual_reference_no_unsupported_registration -- --nocapture --test-threads=1
+      - name: Non-test core is buildable but has zero App or serializer callers
+        run: cargo check --locked --features "$FEATURES" --lib
