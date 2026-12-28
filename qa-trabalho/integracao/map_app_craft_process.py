@@ -28,6 +28,10 @@ class OSInput:
             u.SetForegroundWindow.argtypes=[W.HWND]
             u.GetWindowThreadProcessId.argtypes=[W.HWND,C.POINTER(W.DWORD)]
             u.GetClientRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
+            u.GetWindowRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
+            u.SetWindowPos.argtypes=[W.HWND,W.HWND,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT]
+            u.GetSystemMetrics.argtypes=[C.c_int];u.GetSystemMetrics.restype=C.c_int
+            u.GetClipCursor.argtypes=[C.POINTER(W.RECT)]
             u.ClientToScreen.argtypes=[W.HWND,C.POINTER(W.POINT)]
             u.GetCursorPos.argtypes=[C.POINTER(W.POINT)]
             u.WindowFromPoint.argtypes=[W.POINT];u.WindowFromPoint.restype=W.HWND
@@ -47,11 +51,32 @@ class OSInput:
             class I(C.Structure):_fields_=[("kind",W.DWORD),("data",U)]
             self.MI=MI;self.KI=KI;self.U=U;self.I=I
             u.SendInput.argtypes=[W.UINT,C.POINTER(I),C.c_int];u.SendInput.restype=W.UINT
+            self.place_actual_window()
             self.focus()
         else:
             self.h=subprocess.check_output(["xdotool","search","--name","^"+TITLE+"$"],text=True).splitlines()[-1]
             self.x("windowfocus","--sync",self.h)
     def x(self,*args):subprocess.run(["xdotool",*map(str,args)],check=True,timeout=20)
+    def place_actual_window(self):
+        W=self.W;u=self.u
+        a=W.RECT();win=W.RECT();origin=W.POINT(0,0)
+        assert u.GetClientRect(self.h,C.byref(a)) and u.GetWindowRect(self.h,C.byref(win)) and u.ClientToScreen(self.h,C.byref(origin))
+        width=a.right-a.left;height=a.bottom-a.top
+        vx,vy,vw,vh=[u.GetSystemMetrics(i) for i in (76,77,78,79)]
+        clip=W.RECT();assert u.GetClipCursor(C.byref(clip))
+        bounds=(max(vx,clip.left),max(vy,clip.top),min(vx+vw,clip.right),min(vy+vh,clip.bottom))
+        print(f"MGC_OS_WINDOW_BEFORE client_origin={origin.x},{origin.y} size={width}x{height} virtual={vx},{vy},{vw},{vh} clip={clip.left},{clip.top},{clip.right},{clip.bottom}",flush=True)
+        assert width<=bounds[2]-bounds[0] and height<=bounds[3]-bounds[1],("actual full client cannot fit virtual desktop/clip",width,height,bounds)
+        # Preserve the actual client size and its Gfx/layout. Move only
+        # the existing CI window so its entire client lies on desktop.
+        x=bounds[0]-(origin.x-win.left);y=bounds[1]-(origin.y-win.top)
+        assert u.SetWindowPos(self.h,None,x,y,0,0,0x1|0x4|0x10),"OS window placement failed"
+        time.sleep(.50)
+        b=W.RECT();p=W.POINT(0,0);assert u.GetClientRect(self.h,C.byref(b)) and u.ClientToScreen(self.h,C.byref(p))
+        assert (b.right-b.left,b.bottom-b.top)==(width,height),"OS placement changed actual client geometry"
+        assert bounds[0]<=p.x and bounds[1]<=p.y and p.x+width<=bounds[2] and p.y+height<=bounds[3],("client clipped after placement",(p.x,p.y,width,height),bounds)
+        self.bounds=bounds
+        print(f"MGC_OS_WINDOW_PLACED client_origin={p.x},{p.y} size={width}x{height} full_client_visible=1",flush=True)
     def focus(self):
         if self.u.GetForegroundWindow()!=self.h:self.u.SetForegroundWindow(self.h)
         until=time.monotonic()+3
@@ -77,8 +102,10 @@ class OSInput:
             rect=W.RECT();assert u.GetClientRect(self.h,C.byref(rect))
             assert rect.left<=int(x)<rect.right and rect.top<=int(y)<rect.bottom,(x,y,rect.right,rect.bottom)
             p=W.POINT(int(x),int(y));assert u.ClientToScreen(self.h,C.byref(p))
+            assert self.bounds[0]<=p.x<self.bounds[2] and self.bounds[1]<=p.y<self.bounds[3],("actual click outside virtual bounds",p.x,p.y,self.bounds)
             assert u.SetCursorPos(p.x,p.y);time.sleep(.35)
-            actual=W.POINT();assert u.GetCursorPos(C.byref(actual)) and (actual.x,actual.y)==(p.x,p.y)
+            actual=W.POINT();assert u.GetCursorPos(C.byref(actual))
+            assert (actual.x,actual.y)==(p.x,p.y),("OS cursor clipped/mismatch",(p.x,p.y),(actual.x,actual.y),self.bounds)
             target=u.WindowFromPoint(actual);assert target and u.GetAncestor(target,2)==self.h,"OS cursor target not MGC window"
             self.focus();down,up,vk=(8,16,2) if right else (2,4,1)
             assert not u.GetAsyncKeyState(vk)&0x8000
