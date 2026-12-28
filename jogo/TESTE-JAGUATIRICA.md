@@ -41,3 +41,6 @@ Pior quadro com 50 animais em 66,313 ms. As medianas com 10 e 50 ficaram abaixo 
 ## Testes
 
 Com `cargo test --locked --features visual-jaguatirica-astra --lib -- roseta`, 3 passaram, 0 falharam, 1 ignorado por padrão (benchmark executado separadamente). Verificados os limites de LOD, a contagem de triângulos, as juntas em 61 pontos entre espreita e sentada nas duas idades, aproximação e fuga. A galeria foi salva, aberta no fluxo do menu, salva novamente em uma cópia e reaberta com as oito estações intactas.
+
+A biblioteca com `main-consolidada` e `RUST_MIN_STACK=16777216` registrou 1.554 aprovados, 1 falha e 93 ignorados. A falha em `connectivity_retention_actual_app_stream_edit_device` se repetiu sem a variável de ambiente exigida na primeira asserção. Com `TECHCRAFT_PERF_VISIBLE_QUEUE=1`, o mesmo binário passou no teste isolado. Total por teste único após a repetição **1.555 aprovados, 93 ignorados, 0 falhas pendentes**. A suíte inteira não foi repetida com a variável. Nenhum teste existente foi alterado.
+
