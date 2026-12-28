@@ -1,0 +1,49 @@
+name: ZombieHorse direct egg native body preflight
+on:
+  push:
+    branches: [dot/qa-zombie-horse-egg-preflight]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-common-egg-feed,qa-zombie-horse-egg-preflight'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Native body, exact cold and existing signed origin blocker
+        run: |
+          set -o pipefail
+          export TECHCRAFT_EQC_WITNESS="$RUNNER_TEMP/zombie-horse-preflight.dvxl"
+          cargo test --locked --features "$FEATURES" --lib zombie_horse_egg_preflight_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zhorse.log"
+          grep -q ZOMBIE_HORSE_EGG_PREFLIGHT_OK "$RUNNER_TEMP/zhorse.log"
+          grep -q ZOMBIE_HORSE_EGG_ORIGIN_BLOCKER_OK "$RUNNER_TEMP/zhorse.log"
+          cargo test --locked --features "$FEATURES" --lib skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1 -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zhorse-skeleton.log"
+          grep -q SKELETON_EGG_CORE_OK "$RUNNER_TEMP/zhorse-skeleton.log"
+          cargo test --locked --features "$FEATURES" --lib spawn_egg_catalog_complete_factual_reference_no_unsupported_registration -- --nocapture --test-threads=1
+      - name: Actual old-reader EQC1 refusal
+        run: |
+          set -o pipefail
+          export TECHCRAFT_EQC_WITNESS="$RUNNER_TEMP/zombie-horse-preflight.dvxl"
+          cargo test --locked --features main-consolidada --lib equine_cargo_old_reader_refuses_actual_positive -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zhorse-old.log"
+          grep -q EQC_OLD_READER_REFUSED "$RUNNER_TEMP/zhorse-old.log"

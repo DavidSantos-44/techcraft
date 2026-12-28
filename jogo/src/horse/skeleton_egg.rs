@@ -37,6 +37,15 @@ impl HorseFleet{
     /// from a persisted egg counter before calling; no exposed item yet.
     pub(crate) fn admit_selected_skeleton_egg(&mut self,w:&World,clicked:IVec3,face:IVec3,id:HorseId,
         yaw_draw:impl FnOnce()->Option<f32>,jump_draw:impl FnMut()->f64)->Option<HorseRecord>{
+        self.admit_selected_undead_egg(w,clicked,face,id,Species::Skeleton,yaw_draw,jump_draw)
+    }
+
+    // Shared existing body arithmetic: only the Skeleton wrapper is an
+    // App endpoint. Zombie is exercised by a disposable diagnostic test,
+    // and must not be routed from items before unified signed origin proof.
+    fn admit_selected_undead_egg(&mut self,w:&World,clicked:IVec3,face:IVec3,id:HorseId,species:Species,
+        yaw_draw:impl FnOnce()->Option<f32>,jump_draw:impl FnMut()->f64)->Option<HorseRecord>{
+        if !matches!(species,Species::Skeleton|Species::Zombie){return None}
         if id==0||self.rows.len()>=CAP||self.rows.iter().any(|r|r.id==id)
             ||self.equine_variants.contains_key(&id)||self.native_life.as_ref().is_some_and(|a|a.records.iter().any(|r|r.id==id))
             ||!validate_records(&self.rows)||self.native_life.as_ref().is_some_and(|a|!a.valid(&self.rows)){return None}
@@ -46,7 +55,7 @@ impl HorseFleet{
         let jump_strength=source::generate_jump(jump_draw)?;
         let body=HorseRecord{id,pos,yaw,temper:0,tamed:false,saddled:false,health:15.,armor:None};
         let row=Record{id,life:Life::default(),phenotype:Phenotype{color:0,markings:0},attributes:Attributes{health:15.,jump_strength,movement_speed:SPEED}};
-        let variant=Variant::bind(&body,Species::Skeleton).ok()?;
+        let variant=Variant::bind(&body,species).ok()?;
         // Detached candidate validation prevents any partial live state if
         // the body, native attribute or variant cannot be admitted.
         let mut proposed=self.rows.clone();proposed.try_reserve(1).ok()?;proposed.push(body);
@@ -89,3 +98,6 @@ fn skeleton_egg_core_native_body_exact_attributes_refusal_cold_eqc1(){
     assert_eq!(loaded.records(),original);assert_eq!(loaded.native_archive(),before);assert_eq!(loaded.equine_archive(&reg).unwrap(),variants);
     println!("SKELETON_EGG_CORE_OK native_body=1 source_attributes=1 adult=1 trap_unarmed=1 obstruction_refused=1 cold_EQC1=1 typed_registration={}",usize::from(cfg!(feature="qa-skeleton-egg-app")));
 }
+
+#[cfg(all(test,feature="qa-zombie-horse-egg-preflight"))]
+#[path="zombie_horse_egg_preflight.rs"] mod zombie_horse_egg_preflight;
