@@ -504,14 +504,14 @@ pub(crate) mod spawn_egg_farm;
 
 
 // Detached map/cartography proof: no normal App, registry or save hook.
-#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
 mod cartography_core;
 #[cfg(all(test,feature="qa-cartography-table-session"))]
 mod cartography_sampling_core;
-#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
 mod cartography_raster_rgba;
-#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
 mod cartography_table_session;
 
-#[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]
+#[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction"))]
 mod cartography_item_carrier;

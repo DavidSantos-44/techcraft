@@ -223,3 +223,7 @@ pub fn run_window(cap:Capability)->Result<(),String>{window::run(cap)}
 #[cfg(feature="qa-cartography-app-readonly")]
 #[path="map_app_readonly.rs"]
 pub mod app_readonly;
+
+#[cfg(feature="qa-cartography-app-transaction")]
+#[path="map_app_transaction.rs"]
+pub mod app_transaction;

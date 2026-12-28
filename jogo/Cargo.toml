@@ -103,6 +103,7 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 qa-cartography-graphics-capability = ["render"]
 qa-cartography-graphics-runtime = ["render","qa-item-components-live"]
 qa-cartography-app-readonly = ["render","qa-item-components-live"]
+qa-cartography-app-transaction = ["render","qa-item-components-live"]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
 qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]
@@ -846,3 +847,7 @@ required-features = ["qa-cartography-graphics-capability"]
 name = "qa_map_runtime_fixture"
 path = "examples/qa_map_runtime_fixture.rs"
 required-features = ["qa-cartography-graphics-runtime"]
+
+[[example]]
+name = "map_transaction_author"
+required-features = ["qa-cartography-app-transaction"]

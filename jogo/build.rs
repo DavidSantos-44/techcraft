@@ -18,6 +18,10 @@ fn main() {
         let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_READONLY"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE")).collect::<Vec<_>>();
         extras.sort();assert!(extras.is_empty(),"MGA read-only App is an exclusive no-default profile; conflicting {:?}",extras);
     }
+    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_APP_TRANSACTION").is_some(){
+        let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_TRANSACTION"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE")).collect::<Vec<_>>();
+        extras.sort();assert!(extras.is_empty(),"MGT single-zoom App is an exclusive no-default profile; conflicting {:?}",extras);
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref()!=Ok("windows"){return;}
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref(){
         Ok("msvc")=>{
