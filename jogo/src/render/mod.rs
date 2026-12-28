@@ -244,6 +244,7 @@ mod ocaso;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
+#[cfg(feature="visual-jaguatirica-astra")]mod roseta;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -930,6 +931,7 @@ struct Gfx {
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
+    #[cfg(feature="visual-jaguatirica-astra")]roseta:roseta::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1857,6 +1859,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-jaguatirica-astra")]let roseta=roseta::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1954,6 +1957,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
             #[cfg(feature="visual-coelho-astra")]lebre,
+            #[cfg(feature="visual-jaguatirica-astra")]roseta,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2277,6 +2281,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
+        #[cfg(feature="visual-jaguatirica-astra")]wild_frame:&roseta::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2361,6 +2366,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
+        #[cfg(feature="visual-jaguatirica-astra")]{stats.entity_vertices+=self.roseta.upload(&self.queue,wild_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2572,6 +2578,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-jaguatirica-astra")]self.roseta.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -3108,6 +3115,7 @@ struct App {
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
+    #[cfg(feature="visual-jaguatirica-astra")]roseta:std::cell::RefCell<roseta::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3535,6 +3543,7 @@ impl App {
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
+            #[cfg(feature="visual-jaguatirica-astra")]roseta:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -16526,6 +16535,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        #[cfg(feature="visual-jaguatirica-astra")]{*self.roseta.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
     }
@@ -16546,6 +16556,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+        #[cfg(feature="visual-jaguatirica-astra")]self.roseta.get_mut().clear();
     }
 
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
@@ -16771,6 +16782,7 @@ impl App {
         self.append_phantom_qa_vertices(&mut out,time);
         #[cfg(feature = "qa-cat-arena")]
         self.append_cat_qa_vertices(&mut out);
+        #[cfg(feature="visual-jaguatirica-astra")]self.roseta_gallery(time);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -19917,6 +19929,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
+                            #[cfg(feature="visual-jaguatirica-astra")]&self.roseta.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
