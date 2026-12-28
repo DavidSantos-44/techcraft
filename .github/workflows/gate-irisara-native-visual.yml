@@ -47,6 +47,9 @@ jobs:
           grep -q 'IRISARA lod=0 triangles=9656' "$RUNNER_TEMP/irisara-proj.log"
           cargo test --locked --features "$features" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/irisara-terrain.log"
           grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/irisara-terrain.log"
+      - name: Install software Vulkan (same established detached map CI)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers
       - name: Actual approved pipeline rendering five native variants
         run: |
           set -o pipefail
