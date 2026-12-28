@@ -327,6 +327,7 @@ impl MobVoice {
 /// Um evento sonoro do jogo. A síntese de cada um vive em `synth`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
+    #[cfg(feature="visual-cavalo-astra")] PackBray,
     Silence,
     BlockBreak(Material),
     BlockPlace(Material),
@@ -528,6 +529,16 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
     if matches!(sound,Sound::BlockBreak(Material::BerryBush)|Sound::BlockPlace(Material::BerryBush)|Sound::BlockHit(Material::BerryBush)|Sound::Step(Material::BerryBush)|Sound::BlockBreak(Material::CaveVine)|Sound::BlockPlace(Material::CaveVine)|Sound::BlockHit(Material::CaveVine)|Sound::Step(Material::CaveVine)){return Vec::new();}
     let mut s = Synth::new(sample_rate, seed);
     let mut out = match sound {
+        #[cfg(feature="visual-cavalo-astra")]
+        Sound::PackBray => {
+            let mut out=s.buffer(0.92);
+            for (multiple,gain) in [(1.,0.31),(2.,0.21),(3.,0.16),(5.,0.09)]{
+                s.tone(&mut out,0.03,0.28,214.*multiple,399.*multiple,gain,3.);
+                s.tone(&mut out,0.31,0.58,361.*multiple,105.*multiple,gain,4.);
+            }
+            s.noise_burst(&mut out,0.28,0.5,0.13,0.15,5.);
+            out
+        }
         Sound::BlockBreak(material) => {
             let (alpha, gain, decay, body) = material_params(material);
             let mut out = s.buffer(0.28);

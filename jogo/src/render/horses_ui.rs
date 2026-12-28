@@ -83,6 +83,10 @@ pub(super) fn draw_horse(out: &mut Vec<GpuVertex>, pose: HorseDrawPose, light: [
 }
 
 impl App {
+    #[cfg(feature="visual-cavalo-astra")]
+    fn pack_gallery(&self)->bool{
+        self.world.dimension==Dimension::Overworld && self.current_world.as_ref().is_some_and(|w|w.slug=="astra-cangalha")
+    }
     pub(super) fn use_horse(&mut self, eye: Vec3, dir: Vec3) -> bool {
         if self.horses.ridden().is_some() || self.boats.ridden().is_some() || self.carts.ridden().is_some() {
             return false;
@@ -105,6 +109,15 @@ impl App {
                     if self.horses.feed_native(id,food,||creative||inventory.consume_from(slot,1)){
                         return true;
                     }
+                }
+            }
+        }
+        #[cfg(feature="visual-cavalo-astra")]
+        if self.pack_gallery() && self.survival.mode.is_creative() && held.is_some_and(|s|s.item==crate::item::ITEM_CHEST){
+            if let Some(id)=self.horses.target(&self.world,eye,dir,4.){
+                if let Some((i,h))=self.horses.records().iter().enumerate().find(|(_,h)|h.id==id){
+                    self.cangalha.get_mut().toggle(i,h);
+                    return true;
                 }
             }
         }
@@ -134,6 +147,12 @@ impl App {
             return true;
         }
         if sneak_pressed(self.mod_keys()) { return false; }
+        #[cfg(feature="visual-cavalo-astra")]
+        if self.pack_gallery(){
+            if let Some((i,h))=self.horses.records().iter().enumerate().find(|(_,h)|h.id==id&&!h.saddled){
+                self.cangalha.get_mut().provoke(i,h,self.start.elapsed().as_secs_f32(),None);
+            }
+        }
         if self.horses.board(&self.world, id, self.player.pos) {
             if let Some(seat) = self.horses.rider_position() { self.apply_vehicle_seat(seat); }
         }
@@ -144,6 +163,15 @@ impl App {
         if self.horses.ridden().is_some() || self.break_cooldown > 0.0 { return false; }
         let Some(id) = self.horses.target(&self.world, eye, dir, 3.8) else { return false; };
         let creative = self.survival.mode.is_creative();
+        #[cfg(feature="visual-cavalo-astra")]
+        if self.pack_gallery() && !creative{
+            if let Some((i,h))=self.horses.records().iter().enumerate().find(|(_,h)|h.id==id){
+                self.cangalha.get_mut().provoke(i,h,self.start.elapsed().as_secs_f32(),Some(eye));
+                if !super::cangalha::behind(h.pos,h.yaw,eye){
+                    self.audio.play_at(crate::audio::Sound::PackBray,eye,self.right_vec(),h.pos);
+                }
+            }
+        }
         let damage = if creative { 255. } else {
             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus()).max(0.)
         };
@@ -255,6 +283,14 @@ impl App {
                 if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
                 #[cfg(feature="qa-horse-body-native")]
                 let native=self.horses.native_visual(h.id);
+                if self.pack_gallery() && h.armor.is_none(){
+                    #[cfg(feature="qa-horse-body-native")]
+                    let baby=native.is_some_and(|(scale,_,_)|scale<1.);
+                    #[cfg(not(feature="qa-horse-body-native"))]
+                    let baby=false;
+                    self.cangalha.borrow_mut().add(i,h,_time,d,baby,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)));
+                    continue;
+                }
                 #[cfg(feature="qa-horse-body-native")]
                 frame.add_with_native(i,h,d,_time,self.horses.ridden()==Some(h.id),self.light_at(h.pos+Vec3::new(0.,1.1,0.)),gallery,native);
                 #[cfg(not(feature="qa-horse-body-native"))]
