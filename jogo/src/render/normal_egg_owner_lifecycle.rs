@@ -54,6 +54,13 @@ fn normal_egg_lifecycle_real_checkpoint_swap_residency_and_death(){
     a.swap_to_dimension(Dimension::Overworld);
     assert_eq!(a.mobs.iter().filter(|m|m.id==81&&m.health==7.).count(),1);
     let cp=ChunkPos::from_world(8,8);
+    // Cold inactive dimension has no resident chunk yet; its retained
+    // body owner is nevertheless already visible in the census.
+    assert!(!a.world.is_resident(crate::math::IVec3::new(8,220,8)));
+    assert!(exact(&a).bodies.contains_key(&Key::Mob(81)));
+    // Explicit disposable fixture residency transition, not a generation
+    // or load requested by the read-only census.
+    a.world.insert_chunk(crate::chunk::Chunk::new(cp));
     let resident=a.world.remove_chunk(cp).expect("real resident fixture chunk");
     let before=current(&a);let unloaded=exact(&a);
     assert!(unloaded.bodies.contains_key(&Key::Mob(81)));

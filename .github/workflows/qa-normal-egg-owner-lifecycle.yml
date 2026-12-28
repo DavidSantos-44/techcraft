@@ -54,3 +54,39 @@ jobs:
           cd ../prior/jogo
           cargo test --locked --features "${FEATURES%,qa-normal-egg-detached-candidate}" --test qa_normal_egg_lifecycle_prior_reader -- --nocapture | tee "$RUNNER_TEMP/prior-lifecycle.log"
           grep -q NORMAL_EGG_LIFECYCLE_PRIOR_READER_OK "$RUNNER_TEMP/prior-lifecycle.log"
+  reservation:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref:
+          - a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          - 736a5ce7bacfdcf4b7074d6ffd857d50606eda1d
+          - a109a22ea0074367978fc73b44a282cd06c210a6
+          - 5513adb7cdf95895710973d65f3281f5261a5f42
+          - de1e8ed3b84948fcacb3a1475ca7c7c82efc1e6e
+          - d9af18b3c570f4abd6bb4b0115aeb6f0505bb1bd
+          - 39b429cae1ebe34a81599eda064c96eb93e23f6d
+          - f80072e18e597772a7820e5a18c00154d5d341f3
+          - 23168d6829458569aadad53ca7e7df1d1ccf689e
+          - 6809ae04e3f911dbb71dff62e7e331b3cf29ee47
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Exact tree reservation, no schema writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          if git grep -InE 'NEO1|NEO2|FAR7|827_?278_?670|0[xX]314[fF]_?454[eE]' -- .; then
+            echo "Existing candidate namespace reference; review required"; exit 1
+          else test "$?" = 1; fi
+          if git grep -nE 'out\.push\(13\)|13[[:space:]]*=>[[:space:]]*FarmExtra' -- jogo/src/farm_save.rs; then
+            echo "Prospective FarmExtra tag13 occupied"; exit 1
+          else test "$?" = 1; fi
+          git grep -nE 'const (FIRST:u16=5000|COW:ItemId=ItemId\(FIRST\+1\))' -- jogo/src/spawn_egg.rs || true
+          git grep -nE '([[:digit:]]|ItemId\()5001([^[:digit:]]|$)|ItemId\(5001\)' -- jogo/src || true
+          echo "NORMAL_EGG_OWNER_NAMESPACE_SCAN_OK ref=${{ matrix.ref }} no_new_marker_or_tag=1 existing_cow_alias_review=1"
