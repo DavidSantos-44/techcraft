@@ -246,6 +246,8 @@ mod snapshot_probe;
 mod terrain_probe;
 #[cfg(feature="qa-live-stream-telemetry")]
 mod live_stream_probe;
+#[cfg(feature="qa-live-stream-telemetry")]
+mod amb_intra_call;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -11944,6 +11946,8 @@ impl App {
         #[cfg(feature="qa-live-stream-telemetry")]
         let _live_ambient_wall=crate::live_stream_telemetry::ambient_wall();
         #[cfg(feature="qa-live-stream-telemetry")]
+        let live_intra_candidate=amb_intra_call::begin_batch(self.base_seed);
+        #[cfg(feature="qa-live-stream-telemetry")]
         let live_player_exposure=crate::live_stream_telemetry::nested(27);
         #[cfg(feature="qa-live-stream-telemetry")]
         crate::live_stream_telemetry::count(6,1);
@@ -12002,9 +12006,11 @@ impl App {
         let alvo = {
             let terreno={
                 let _static=crate::live_stream_telemetry::nested(22);
-                self.amb_terreno(px,pz,exposicao)
+                if live_intra_candidate{amb_intra_call::deduplicated(self.base_seed,px,pz,exposicao)}
+                else{self.amb_terreno(px,pz,exposicao)}
             };
             crate::live_stream_telemetry::count(13,1);
+            amb_intra_call::record(px,pz,terreno);
             preparado.amostrar(eye.x,eye.z,terreno)
         };
         #[cfg(not(feature="qa-live-stream-telemetry"))]
@@ -12063,9 +12069,12 @@ impl App {
                         {drop(live_exposure);crate::live_stream_telemetry::count(16,2);}
                         #[cfg(feature="qa-live-stream-telemetry")]
                         let live_static=crate::live_stream_telemetry::nested(23);
-                        *t = self.amb_terreno(x, z, exp);
                         #[cfg(feature="qa-live-stream-telemetry")]
-                        {drop(live_static);crate::live_stream_telemetry::count(14,1);}
+                        { *t=if live_intra_candidate{amb_intra_call::deduplicated(self.base_seed,x,z,exp)}else{self.amb_terreno(x,z,exp)}; }
+                        #[cfg(not(feature="qa-live-stream-telemetry"))]
+                        { *t = self.amb_terreno(x, z, exp); }
+                        #[cfg(feature="qa-live-stream-telemetry")]
+                        {drop(live_static);crate::live_stream_telemetry::count(14,1);amb_intra_call::record(x,z,*t);}
                     }
                 }
                 #[cfg(feature="qa-live-stream-telemetry")]
@@ -12075,6 +12084,8 @@ impl App {
                 {drop(live_surface);crate::live_stream_telemetry::count(15,1);}
             }
         }
+        #[cfg(feature="qa-live-stream-telemetry")]
+        amb_intra_call::finish_batch();
     }
 
     fn activate_mansion_tick(&mut self)->(usize,usize){
