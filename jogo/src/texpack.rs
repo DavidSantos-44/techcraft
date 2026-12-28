@@ -4331,12 +4331,24 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     #[cfg(feature="qa-recovery-native-items")]
     let (native_recovery_hud,native_echo_hud)=if crate::recovery_native::enabled(){
         use crate::recovery_native as n;
+        // Procedural recovery pages already exist in generate_atlas().
+        // Only replace a page if at least one valid local sprite contributed
+        // to it. Missing frames in an imported page retain exact fallback.
+        let mut imported=[false;5];
         let frames:[Image;32]=std::array::from_fn(|f|{
             let path=format!("item/recovery_compass_{:02}",(f+16)%32);
-            build_spec_image(&source,&[&path],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16).unwrap_or_else(||n::compass_image(f as u8))
+            if let Some(image)=build_spec_image(&source,&[&path],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16){
+                let(tile,_,_)=n::frame_cell(f as u8);imported[usize::from(tile-n::START)]=true;image
+            }else{n::compass_image(f as u8)}
         });
-        let echo=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16).unwrap_or_else(n::echo_image);
-        for (i,page) in n::pages(&frames,&echo).into_iter().enumerate(){tiles.insert(n::START+i as u16,page);}
+        let echo=if let Some(image)=build_spec_image(&source,&["item/echo_shard"],None,None,None,&mut report.warnings).filter(|i|i.width==16&&i.height==16){
+            imported[4]=true;image
+        }else{n::echo_image()};
+        if imported.iter().any(|v|*v){
+            for (i,page) in n::pages(&frames,&echo).into_iter().enumerate(){
+                if imported[i]&&tiles.insert(n::START+i as u16,page).is_none(){report.tiles_loaded+=1;}
+            }
+        }
         let echo_hud=HudSpriteMesh::bake(&echo);
         item_icons.insert(n::COMPASS_NAME,frames[0].clone());item_icons.insert(n::ECHO_NAME,echo);
         (frames.iter().map(HudSpriteMesh::bake).collect(),Some(echo_hud))
