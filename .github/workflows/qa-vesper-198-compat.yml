@@ -176,7 +176,7 @@ jobs:
           subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-recovery-compass-runtime","--bin","jogo-voxel-david"],cwd=jogo)
           recovery=root/("recovery-vesper-identity"+suffix)
           shutil.copy2(exe,recovery)
-          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","main-consolidada,qa-vesper-app-proof","--bin","jogo-voxel-david","--example","qa_bat_native_stage","--example","qa_endermite_native_stage"],cwd=jogo)
+          subprocess.check_call(["cargo","build","--locked","--no-default-features","--features","qa-vesper-app-proof,qa-camaras,qa-cidade-ancestral,qa-endermite-native,qa-end-normal-world","--bin","jogo-voxel-david","--example","qa_bat_native_stage","--example","qa_endermite_native_stage"],cwd=jogo)
       - name: Real no-argument signed menu Gfx present and native cold lifecycle
         shell: python
         run: |
