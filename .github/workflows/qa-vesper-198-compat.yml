@@ -2,6 +2,8 @@ name: QA Vesper signed native visual compatibility
 on:
   push:
     branches: [dot/qa-vesper-198-compat]
+permissions:
+  contents: read
 jobs:
   proof:
     strategy:
@@ -9,21 +11,28 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
-      RUST_MIN_STACK: '16777216'
+      RUST_MIN_STACK: '33554432'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_INCREMENTAL: 'false'
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
       - name: Install existing render dependencies and X11 input
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config mesa-vulkan-drivers vulkan-tools xvfb xdotool xauth
       - name: Exact approved rig and unchanged native/source identity
         shell: python
         run: |
@@ -71,6 +80,7 @@ jobs:
         with:
           ref: bac744faca21d2b6dad26695746893fbd62adbf9
           path: previous-vesper
+          persist-credentials: false
       - name: Actual historical BTQ1 reader and native trajectory witness
         shell: python
         run: |
@@ -86,7 +96,8 @@ jobs:
           env["VESPER_NATIVE_TRACE_OUTPUT"]=str(root/"vesper-old-trace.bin")
           env["CARGO_TARGET_DIR"]=str(root/"jogo"/"target")
           cmd=["cargo","test","--locked","--no-default-features","--features","qa-bat-native","--lib","vesper_native_trace_and_cold","--","--nocapture"]
-          out=subprocess.check_output(cmd,cwd=previous,env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          res=subprocess.run(cmd,cwd=previous,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          out=res.stdout;print(out);res.check_returncode()
           print(out);assert "VESPER_NATIVE_TRACE_OK" in out
       - name: Current disabled and enabled exact prior native state and BTQ1 bytes
         shell: python
@@ -96,7 +107,8 @@ jobs:
           for features in ["qa-bat-native","visual-morcego-astra"]:
               env=os.environ.copy()
               env["VESPER_NATIVE_TRACE_INPUT"]=str(root/"vesper-old-trace.bin")
-              out=subprocess.check_output(["cargo","test","--locked","--no-default-features","--features",features,"--lib","vesper_native_trace_and_cold","--","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              res=subprocess.run(["cargo","test","--locked","--no-default-features","--features",features,"--lib","vesper_native_trace_and_cold","--","--nocapture"],cwd=root/"jogo",env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              out=res.stdout;print(out);res.check_returncode()
               print(out);assert "VESPER_NATIVE_TRACE_OK" in out
           print("VESPER_OLD_READER_EXACT_OK prior_current_off_on=1")
       - name: Native-state offscreen GPU readback and exact approved rig tests
@@ -107,18 +119,47 @@ jobs:
           env=os.environ.copy()
           env["WGPU_BACKEND"]="dx12" if os.name=="nt" else "vulkan"
           cargo=["cargo","test","--locked","--no-default-features","--features","visual-morcego-astra","--lib"]
-          out=subprocess.check_output(cargo+["vesper::tests::","--","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          res=subprocess.run(cargo+["vesper::tests::","--","--nocapture"],cwd=root/"jogo",env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          out=res.stdout;print(out);res.check_returncode()
           print(out);assert "3 passed" in out
-          out=subprocess.check_output(cargo+["vesper_native_state_gpu","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          res=subprocess.run(cargo+["vesper_native_state_gpu","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          out=res.stdout;print(out);res.check_returncode()
           print(out);assert "VESPER_NATIVE_STATE_GPU_OK" in out
           env["ASTRA_PORTRAIT"]="1";env["ASTRA_RGBA"]=str(root/"qa-vesper-flight.rgba")
-          out=subprocess.check_output(cargo+["vesper_offscreen","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          res=subprocess.run(cargo+["vesper_offscreen","--","--ignored","--nocapture"],cwd=root/"jogo",env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+          out=res.stdout;print(out);res.check_returncode()
           print(out);assert (root/"qa-vesper-flight.rgba").stat().st_size==1152*1152*4
-      - name: Full inherited approved profile with the isolated visual
+      - name: Full inherited approved profile with exact prior witnesses and isolated visual
         working-directory: jogo
+        shell: bash
         env:
           TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
-        run: cargo test --locked --no-default-features --features main-consolidada,visual-morcego-astra --lib
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_HPC_ORIENTED_WITNESS="$RUNNER_TEMP/g51-hpc.dvxl"
+          export TECHCRAFT_EJN1_WITNESS="$RUNNER_TEMP/g51-ejn.dvxl"
+          export TECHCRAFT_COMMON_COMPOSTER_OUT="$RUNNER_TEMP/g51-cmp.dvxl"
+          export TECHCRAFT_COMMON_HOPPER_OUT="$RUNNER_TEMP/g51-hopper.dvxl"
+          export TECHCRAFT_G51_BRASA_MIXED_WITNESS="$RUNNER_TEMP/g51-bhc.dvxl"
+          export TECHCRAFT_SWAMP_WATER_WITNESS="$RUNNER_TEMP/g52-swamp-water.bin"
+          export TECHCRAFT_LILY_PAD_WITNESS="$RUNNER_TEMP/g52-lily.dvxl"
+          export TECHCRAFT_HUT_CAT_WITNESS="$RUNNER_TEMP/g53-hct.dvxl"
+          export TECHCRAFT_NATIVE_CLOCK_WITNESS="$RUNNER_TEMP/g53-nwc.dvxl"
+          export TECHCRAFT_VINE_WITNESS="$RUNNER_TEMP/g53-vine.dvxl"
+          export TECHCRAFT_VINE_WORLDGEN_WITNESS="$RUNNER_TEMP/g53-worldgen.bin"
+          export TECHCRAFT_G55_BRASA_MIXED_WITNESS="$RUNNER_TEMP/g55-bnhhc.dvxl"
+          export TECHCRAFT_G56_SIX_ENVELOPE_WITNESS="$RUNNER_TEMP/g56-six.dvxl"
+          cargo test --locked --no-default-features --features main-consolidada,visual-morcego-astra --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/vesper-profile.log" 2>&1 || { tail -500 "$RUNNER_TEMP/vesper-profile.log"; exit 1; }
+          grep -E 'GENERAL51_ORIGINAL_MAIN_ATLAS|VESPER_NATIVE_TRACE_OK|test result:' "$RUNNER_TEMP/vesper-profile.log"
+          for marker in VESPER_NATIVE_TRACE_OK GENERAL51_EJN1_HPC1_MIXED_OK COMMON_HOPPER_DROPS_APP_OK COMMON_HOPPER_DROPS_INDEX_DENSE_OK G51_BRASA_HPC1_CMP1_MIXED_OK SWAMP_NATIVE_WORLDGEN_CENSUS LILY_PAD_BOAT_APP_OK HUT_CAT_NATIVE_APP_OK VINE_NATIVE_KERNEL_OK VINE_WORLDGEN_REAL_OK NATIVE_WORLD_CLOCK_APP_OK NWC1_HCT1_HPC1_MIX_OK RECOVERY_NATIVE_ITEMS_CORE_OK STONECUTTER_NATIVE_LOCAL_ART_OK CONNECTIVITY_MAP_ACTUAL_APP_OK G55_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK HORSE_ATTRIBUTE_REFERENCE_OK HORSE_LIFE_PROFILE_OK HORSE_NATIVE_BODY_RIG_OK HORSE_NATIVE_BIRTH_CORE_OK HORSE_NATIVE_SPAWN_GROUP_OK HORSE_NATIVE_SPAWN_RECORDS_OK HORSE_NATIVE_MOTION_CORE_OK HORSE_NATIVE_MOTION_APP_OK HORSE_NATIVE_APPROACH_CORE_OK HORSE_HAY_ARCHIVE_OK HAY_NATIVE_CORE_OK HAY_NATIVE_MESH_OK HAY_NATIVE_LOCAL_ART_OK HAY_NATIVE_APP_OK HAY_NATIVE_INTERACTIONS_OK HAY_NATIVE_SIGNAL_OK SLIME_FACTUAL_WEIGHTS_OK SLIME_SCHEDULE_REAL_TICK_OK SLIME_SCHEDULE_CROSS_CHUNK_OK SLIME_HEIGHT_SUMMARY_EXACT_OK SLIME_HEIGHT_SUMMARY_AB_OK PEARL_ORDINARY_COLLECTION_OK PEARL_ORDINARY_ARCHIVE_OK HORSE_SLIME_COHORT_ARCHIVE_OK HORSE_SLIME_PEARL_COHORT_ARCHIVE_OK SLIME_CENSUS_EMD1_COEXISTENCE_OK; do
+            grep -q "$marker" "$RUNNER_TEMP/vesper-profile.log"
+          done
+          for file in "$TECHCRAFT_SWAMP_WATER_WITNESS" "$TECHCRAFT_LILY_PAD_WITNESS" "$TECHCRAFT_HUT_CAT_WITNESS" "$TECHCRAFT_NATIVE_CLOCK_WITNESS" "$TECHCRAFT_VINE_WITNESS" "$TECHCRAFT_VINE_WORLDGEN_WITNESS" "$TECHCRAFT_G55_BRASA_MIXED_WITNESS" "$TECHCRAFT_G56_SIX_ENVELOPE_WITNESS"; do test -s "$file"; done
+          if [[ "$RUNNER_OS" == Linux ]]; then grep -q 'GENERAL51_ORIGINAL_MAIN_ATLAS layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/vesper-profile.log"; fi
+          python -c 'import pathlib,os,re; t=(pathlib.Path(os.environ["RUNNER_TEMP"])/"vesper-profile.log").read_text(encoding="utf-8"); x=re.search(r"test result: ok\. (\d+) passed; 0 failed;",t); assert x and int(x.group(1))>=1527'
+      - name: Existing approved integration suite with isolated visual
+        working-directory: jogo
+        run: cargo test --locked --no-default-features --features main-consolidada,visual-morcego-astra --test casca --test dot_creeper --test dot_lobo --test dot_lobo_variantes --test dot_lobo_armadura --test final --test telas_chefes --test fortaleza --test modelos_mobs --test loot_tags_receitas --test pacote_texturas --test sons_externos --test wither_farol_voo --test cidade_ancestral --test dot_olho_aranha --test dot_cavalo --test dot_cavalo_equipamento --test astra_esqueleto -- --test-threads=1
       - name: Feature-off original profile and non-test candidate
         working-directory: jogo
         run: |
