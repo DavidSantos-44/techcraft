@@ -75,6 +75,39 @@ fn peel<'a>(bytes:&'a [u8],version:u32,footer:&[u8;4],limit:usize)->Result<(Vec<
     let mut base=bytes[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
     Ok((base,&bytes[start..f]))
 }
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+fn trace_legacy_footer<'a>(bytes:&'a[u8],stage:&str,expected:u32)->Option<(Vec<u8>,&'a[u8])>{
+    if bytes.len()<20||save_version_of(bytes)!=Some(expected){return None}
+    let end=bytes.len()-4;let foot=end-8;
+    if crc32(&bytes[..end]).to_le_bytes()!=bytes[end..]{eprintln!("OBP_TRACE {stage} crc=false");return None}
+    let n=u32::from_le_bytes(bytes[foot..foot+4].try_into().ok()?)as usize;
+    let inner=u32::from_le_bytes(bytes[foot+4..foot+8].try_into().ok()?);
+    eprintln!("OBP_TRACE {stage} payload_len={n} inner={inner} inner_le={:?}",inner.to_le_bytes());
+    if n>4096{return None}
+    let start=foot.checked_sub(n).filter(|&i|i>=8)?;
+    let mut next=bytes[..start].to_vec();next[4..8].copy_from_slice(&inner.to_le_bytes());next.extend(crc32(&next).to_le_bytes());
+    Some((next,&bytes[start..foot]))
+}
+#[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))]
+fn trace_actual_alz_msr(base:&[u8]){
+    if save_version_of(base)!=Some(u32::from_le_bytes(*b"ALZ1")){return}
+    let Some((next,p))=trace_legacy_footer(base,"ALZ1",u32::from_le_bytes(*b"ALZ1"))else{return};
+    if p.len()==15{
+        let ids=u32::from_le_bytes(p[..4].try_into().unwrap());
+        let timer=f32::from_le_bytes(p[4..8].try_into().unwrap());
+        let rodada=u32::from_le_bytes(p[8..12].try_into().unwrap());
+        eprintln!("OBP_TRACE ALZ1 timer_only_shape=1 infected_count={ids} timer_finite={} timer_range={} timer_nondefault={} round_zero={} visitor_absent={} leader_absent={} llama_count={}",timer.is_finite(),(0.0..=1.0).contains(&timer),timer!=0.5,rodada==0,p[12]==0,p[13]==255,p[14]);
+    }else{eprintln!("OBP_TRACE ALZ1 timer_only_shape=0");}
+    trace_bytes("after_ALZ1_diagnostic_only",&next);
+    if save_version_of(&next)==Some(u32::from_le_bytes(*b"MSR1")){
+        if let Some((inner,p))=trace_legacy_footer(&next,"MSR1",u32::from_le_bytes(*b"MSR1")){
+            if p.len()==7{
+                eprintln!("OBP_TRACE MSR1 empty_shape=1 generators={} fish={} records={}",u32::from_le_bytes(p[..4].try_into().unwrap()),p[4],u16::from_le_bytes(p[5..7].try_into().unwrap()));
+            }else{eprintln!("OBP_TRACE MSR1 empty_shape=0")}
+            trace_bytes("after_MSR1_diagnostic_only",&inner);
+        }
+    }
+}
 fn marked_chain(mut base:Vec<u8>)->Result<(),SaveError>{
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_start",&base);
     // At most OCC1 -> NWC1 -> PRJ1; no signed envelope can be hidden here.
@@ -89,6 +122,7 @@ fn marked_chain(mut base:Vec<u8>)->Result<(),SaveError>{
         let (next,_)=peel(&base,native_clock_profile::VERSION,b"NWCF",21)?;base=next;
         #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_bytes("chain_after_NWC1",&base);
     }
+    #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] trace_actual_alz_msr(&base); // diagnostic only; original refusal below remains
     let (inner,payload)=crate::projectile_archive::split_game(&base)?;
     #[cfg(all(feature="qa-ordinary-plain-bow-proof",debug_assertions))] {trace_bytes("chain_PRJ1_primitive",&inner);eprintln!("OBP_TRACE chain_PRJ1_payload={} dims={:?}",payload.len(),payload.get(4));}
     if !native_save_version(save_version_of(&inner).ok_or_else(err)?)||payload.get(..4)!=Some(b"PRJ1")||!matches!(payload.get(4),Some(&0x80)|Some(&0x81)){return Err(err())}
