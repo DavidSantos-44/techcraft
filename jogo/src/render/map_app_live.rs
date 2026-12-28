@@ -131,8 +131,8 @@ impl App{
         self.map_live_fail(error.to_owned());
     }
     pub(super) fn map_live_refresh_worlds(&mut self){
-        let result=self.map_live_session.as_ref().ok_or("MGL no session").and_then(|s|s.cap.recheck(false).map(|()|s.cap.entry()).map_err(|_|"MGL stale world list"));
-        match result{Ok(entry)=>{self.worlds=vec![entry];self.world_selected=0;self.worlds_scroll=0;},Err(e)=>{self.worlds.clear();self.map_live_fail(e.into());}}
+        let result=self.map_live_session.as_ref().ok_or("MGL no session".to_owned()).and_then(|s|s.cap.recheck(false).map(|()|s.cap.entry()).map_err(|e|format!("MGL stale world list {e:?}")));
+        match result{Ok(entry)=>{self.worlds=vec![entry];self.world_selected=0;self.worlds_scroll=0;},Err(e)=>{self.worlds.clear();self.map_live_fail(e);}}
     }
     pub(super) fn map_live_shell_button(&self,id:ButtonId)->bool{
         match self.screen{
@@ -283,7 +283,8 @@ impl LiveApp{
         let audio_path=cap.root().join("mgl-audio.cfg");
         let mut app=App::build_inner(||AudioEngine::without_output_for_qa(audio_path),Some(initial));
         app.map_live_session=Some(Session::new(cap));app.settings.difficulty=crate::shell::Difficulty::Peaceful;
-        app.apply_settings(false);app.refresh_worlds();app.goto(ShellScreen::Title);
+        // All configuration stays in memory. apply_settings(false) still persists audio via apply_config.
+        app.refresh_worlds();app.goto(ShellScreen::Title);
         Ok(Self{app,error:None})
     }
     fn stop(&mut self,e:&ActiveEventLoop,msg:String){self.error=Some(msg);e.exit();}
