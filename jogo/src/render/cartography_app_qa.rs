@@ -70,6 +70,7 @@ impl Session{
         if loaded.game.world.get_block(TABLE)!=crate::block::CRAFTING_TABLE{return Err("Wrong map2 workbench".into());}
         a.items=reg;a.recipes.push(recipe);
         a.map2_session=Some(Self{root:root.to_path_buf(),path,old_sha,ids,maps:MapStore::default(),last:None,uses:0});
+        a.refresh_worlds();
         Ok(())
     }
 }
