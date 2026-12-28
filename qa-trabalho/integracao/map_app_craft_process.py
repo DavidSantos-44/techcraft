@@ -352,4 +352,87 @@ def run():
             (p/"outer.mcq2").write_bytes(bs);(p/"positive-native.dvxl").write_bytes(nat);(p/"stripped.dvxl").write_bytes(strip)
         assert unseal(crafted)[0]==unseal(final)[0] and unseal(crafted)[0]!=native
         print(f"MGC_PROCESS_OK rejected={rejected} actual_os_click=1 workbench_ray=1 exact_recipe=1 staged_cursor=1 full_refused=2 cancel_esc_close=3 stale_temp=4 craft_commit=1 use_commit=1 actual_air=1 cold_states=3 cold_b=2 cold_c=2 repeated_refused=1 legacy_scope_refused=12 atomic_replace=2 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1 crafted_sha={sha(crafted)} final_sha={sha(final)} full_game=0")
-if __name__=="__main__":run()
+
+def windows_ci_display_run():
+    # Never touch an owner's desktop. Only this explicit disposable Actions
+    # proof may request a supported temporary native display mode. No
+    # CDS_UPDATEREGISTRY, no persistent settings, no fabricated dimensions.
+    assert os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_OS")=="Windows" and os.environ.get("TECHCRAFT_QA_MGC_CI_DISPLAY")=="1","MGC mode setup only on disposable CI"
+    from ctypes import wintypes as W
+    u=C.windll.user32;u.SetProcessDPIAware()
+    class POINTL(C.Structure):_fields_=[("x",W.LONG),("y",W.LONG)]
+    class DISPLAY(C.Structure):_fields_=[("dmPosition",POINTL),("dmDisplayOrientation",W.DWORD),("dmDisplayFixedOutput",W.DWORD)]
+    class PRINTER(C.Structure):_fields_=[("dmOrientation",C.c_short),("dmPaperSize",C.c_short),("dmPaperLength",C.c_short),("dmPaperWidth",C.c_short),("dmScale",C.c_short),("dmCopies",C.c_short),("dmDefaultSource",C.c_short),("dmPrintQuality",C.c_short)]
+    class U1(C.Union):_fields_=[("display",DISPLAY),("printer",PRINTER)]
+    class U2(C.Union):_fields_=[("dmDisplayFlags",W.DWORD),("dmNup",W.DWORD)]
+    class DM(C.Structure):
+        _fields_=[("dmDeviceName",W.WCHAR*32),("dmSpecVersion",W.WORD),("dmDriverVersion",W.WORD),("dmSize",W.WORD),
+                  ("dmDriverExtra",W.WORD),("dmFields",W.DWORD),("u1",U1),("dmColor",C.c_short),("dmDuplex",C.c_short),("dmYResolution",C.c_short),
+                  ("dmTTOption",C.c_short),("dmCollate",C.c_short),("dmFormName",W.WCHAR*32),("dmLogPixels",W.WORD),
+                  ("dmBitsPerPel",W.DWORD),("dmPelsWidth",W.DWORD),("dmPelsHeight",W.DWORD),("u2",U2),("dmDisplayFrequency",W.DWORD),
+                  ("dmICMMethod",W.DWORD),("dmICMIntent",W.DWORD),("dmMediaType",W.DWORD),("dmDitherType",W.DWORD),("dmReserved1",W.DWORD),("dmReserved2",W.DWORD),("dmPanningWidth",W.DWORD),("dmPanningHeight",W.DWORD)]
+    assert C.sizeof(DM)==220,("unexpected native DEVMODEW size",C.sizeof(DM))
+    u.EnumDisplaySettingsW.argtypes=[W.LPCWSTR,W.DWORD,C.POINTER(DM)];u.EnumDisplaySettingsW.restype=W.BOOL
+    u.ChangeDisplaySettingsW.argtypes=[C.POINTER(DM),W.DWORD];u.ChangeDisplaySettingsW.restype=W.LONG
+    u.GetSystemMetrics.argtypes=[C.c_int];u.GetSystemMetrics.restype=C.c_int
+    def enum(index):
+        d=DM();d.dmSize=C.sizeof(DM);d.dmDriverExtra=0
+        return d if u.EnumDisplaySettingsW(None,index,C.byref(d)) else None
+    def physical(d):return (int(d.dmPelsWidth),int(d.dmPelsHeight),int(d.dmBitsPerPel),int(d.dmDisplayFrequency),int(d.u1.display.dmDisplayOrientation))
+    def virtual():return tuple(u.GetSystemMetrics(i) for i in (76,77,78,79))
+    original=enum(0xffffffff);assert original is not None and original.dmDriverExtra==0,"unable to inspect safe complete actual current CI display mode"
+    original_mode=physical(original);original_virtual=virtual()
+    print(f"MGC_CI_DISPLAY_BEFORE mode={original_mode} virtual={original_virtual}",flush=True)
+    if original_virtual[2]>=1280 and original_virtual[3]>=720:
+        print("MGC_CI_DISPLAY_KEEP supported_actual_bounds=1",flush=True);run();return
+    modes=[];i=0
+    while True:
+        assert i<4096,"too many native modes; stop bounded enumeration"
+        d=enum(i)
+        if d is None:break
+        modes.append(d);i+=1
+    unique=sorted(set(physical(d) for d in modes))
+    print(f"MGC_CI_DISPLAY_SUPPORTED modes={unique}",flush=True)
+    def preference(d):
+        wh=(int(d.dmPelsWidth),int(d.dmPelsHeight))
+        rank=0 if wh==(1600,900) else 1 if wh==(1920,1080) else 2 if wh[0]>1280 and wh[1]>720 else 3
+        return (rank,wh[0]*wh[1],d.dmBitsPerPel!=original.dmBitsPerPel,d.dmDisplayFrequency!=original.dmDisplayFrequency)
+    candidates=sorted([d for d in modes if d.dmDriverExtra==0 and d.dmPelsWidth>=1280 and d.dmPelsHeight>=720 and d.dmBitsPerPel>=24 and d.u1.display.dmDisplayOrientation==original.u1.display.dmDisplayOrientation],key=preference)
+    chosen=None
+    for d in candidates:
+        # CDS_TEST only queries driver acceptance, does not change display.
+        code=u.ChangeDisplaySettingsW(C.byref(d),0x2)
+        print(f"MGC_CI_DISPLAY_TEST mode={physical(d)} status={code}",flush=True)
+        if code==0:chosen=d;break
+    assert chosen is not None,"no supported native CI display mode fits original 1280x720 client"
+    changed=False
+    try:
+        # One actual temporary change; flags zero intentionally avoid
+        # CDS_UPDATEREGISTRY. Do not try another mode if this fails.
+        code=u.ChangeDisplaySettingsW(C.byref(chosen),0)
+        changed=code==0
+        assert changed,("temporary CI mode apply refused",physical(chosen),code)
+        until=time.monotonic()+10
+        while time.monotonic()<until:
+            current=enum(0xffffffff);v=virtual()
+            if current is not None and physical(current)==physical(chosen) and v[2]>=1280 and v[3]>=720:break
+            time.sleep(.2)
+        current=enum(0xffffffff);v=virtual()
+        assert current is not None and physical(current)==physical(chosen) and v[2]>=1280 and v[3]>=720,("applied real mode/virtual bounds mismatch",physical(chosen),physical(current) if current else None,v)
+        print(f"MGC_CI_DISPLAY_ACTIVE mode={physical(current)} virtual={v} temporary=1",flush=True)
+        run()
+    finally:
+        if changed:
+            code=u.ChangeDisplaySettingsW(C.byref(original),0)
+            assert code==0,("temporary CI display restore failed",code,original_mode)
+            until=time.monotonic()+10
+            while time.monotonic()<until:
+                current=enum(0xffffffff)
+                if current is not None and physical(current)==original_mode and virtual()==original_virtual:break
+                time.sleep(.2)
+            current=enum(0xffffffff)
+            assert current is not None and physical(current)==original_mode and virtual()==original_virtual,("CI display restore mismatch",original_mode,physical(current) if current else None,original_virtual,virtual())
+            print(f"MGC_CI_DISPLAY_RESTORED mode={physical(current)} virtual={virtual()} verified=1",flush=True)
+if __name__=="__main__":
+    if os.name=="nt" and os.environ.get("TECHCRAFT_QA_MGC_CI_DISPLAY")=="1":windows_ci_display_run()
+    else:run()

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest,windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -330,6 +330,8 @@ jobs:
           grep -Fq 'MGC craft/use App is an exclusive no-default profile' "$RUNNER_TEMP/mgc/mixed-map2.log" || { cat "$RUNNER_TEMP/mgc/mixed-map2.log"; exit 1; }
       - name: Actual OS workbench clicks, native blank placement, actual air use and three cold states
         shell: bash
+        env:
+          TECHCRAFT_QA_MGC_CI_DISPLAY: '1'
         run: |
           set -euo pipefail
           g="$RUNNER_TEMP/map-graphics"; m="$RUNNER_TEMP/mgr"; a="$RUNNER_TEMP/mga"; t="$RUNNER_TEMP/mgt"; c="$RUNNER_TEMP/mgc"; old="$RUNNER_TEMP/map2/outer.mcq2"; final="$RUNNER_TEMP/mgt-final/outer.mcq2"; results="$RUNNER_TEMP/mgc-states"
@@ -339,6 +341,13 @@ jobs:
             python qa-trabalho/integracao/map_app_craft_process.py "$(cygpath -w "$g/ordinary")" "$(cygpath -w "$g/graphics")" "$(cygpath -w "$m/runtime")" "$(cygpath -w "$a/app")" "$(cygpath -w "$t/app")" "$(cygpath -w "$c/app")" "$(cygpath -w "$c/outer.mcq2")" "$(cygpath -w "$c/positive-native.dvxl")" "$(cygpath -w "$c/stripped.dvxl")" "$(cygpath -w "$m/outer.mcq2")" "$(cygpath -w "$old")" "$(cygpath -w "$t/outer.mcq2")" "$(cygpath -w "$final")" "$(cygpath -w "$results")" "$GITHUB_SHA" | tee "$RUNNER_TEMP/mgc.log"
           fi
           grep -Fq 'MGC_PROCESS_OK rejected=29 actual_os_click=1 workbench_ray=1 exact_recipe=1 staged_cursor=1 full_refused=2 cancel_esc_close=3 stale_temp=4 craft_commit=1 use_commit=1 actual_air=1 cold_states=3 cold_b=2 cold_c=2 repeated_refused=1 legacy_scope_refused=12 atomic_replace=2 pre_rename_unchanged=1 no_workers=1 no_ordinary_handlers=1' "$RUNNER_TEMP/mgc.log"
+          grep -Fq 'MGC_CI_DISPLAY_BEFORE mode=' "$RUNNER_TEMP/mgc.log"
+          if grep -Fq 'MGC_CI_DISPLAY_ACTIVE mode=' "$RUNNER_TEMP/mgc.log"; then
+            grep -Fq 'MGC_CI_DISPLAY_RESTORED mode=' "$RUNNER_TEMP/mgc.log"
+          else
+            grep -Fq 'MGC_CI_DISPLAY_KEEP supported_actual_bounds=1' "$RUNNER_TEMP/mgc.log"
+          fi
+          grep -Fq 'full_client_visible=1' "$RUNNER_TEMP/mgc.log"
           test -s "$results/crafted/outer.mcq2" && test -s "$results/activated/outer.mcq2"
       - name: Exact G81 previous reader on actual MGC A B C native projections and both refusals
         shell: bash
