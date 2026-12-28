@@ -128,7 +128,7 @@ fn collect(p:Option<&PlayerSave>,dims:&[DimView<'_>])->Result<Vec<OwnedRow>,Save
         if !eggs::rows(w).is_empty()||dim.tech.is_some_and(|t|!no_hidden_egg(t)){return Err(fail())}
         for (&pos,c) in dim.slots.chests{
             for (i,&s) in c.slots.iter().enumerate(){
-                if s.is_some_and(egg)&&(!w.is_resident(pos)||storage::automation_chest_view(w,pos).is_none()){return Err(fail())}
+                if s.is_some_and(egg)&&(!w.is_resident(pos)||storage::automation_chest_view(w,pos).is_none()){#[cfg(test)] eprintln!("B2_DIAG invalid chest dim={d} pos={pos:?} resident={} block={:?}",w.is_resident(pos),w.get_block(pos));return Err(fail())}
                 insert(Locator::Chest(d,[pos.x,pos.y,pos.z],i as u8),s,None)?;
             }
         }
@@ -147,7 +147,7 @@ fn collect(p:Option<&PlayerSave>,dims:&[DimView<'_>])->Result<Vec<OwnedRow>,Save
     let physical:Vec<_>=rows.iter().map(|r|r.stack).collect();
     // Multiset is a cross-check for unsupported physical holder leaks;
     // exact locator/slot/ground-state bytes are the actual witness.
-    if eggs::stack_bytes(&claims)?!=eggs::stack_bytes(&physical)?{return Err(fail())}
+    if eggs::stack_bytes(&claims)?!=eggs::stack_bytes(&physical)?{#[cfg(test)] eprintln!("B2_DIAG multiset claims={claims:?} physical={physical:?}");return Err(fail())}
     Ok(rows)
 }
 fn live_rows(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)])->Result<Vec<OwnedRow>,SaveError>{
@@ -163,8 +163,12 @@ fn loaded_rows(g:&SaveGame)->Result<Vec<OwnedRow>,SaveError>{
 fn validate(g:&SaveGame,l:&HolderLedger)->Result<(),SaveError>{
     l.valid()?;
     if g.player.is_none()||g.ecossistema.is_some(){return Err(fail())}
-    validate_body_rows(g,&l.body)?;
-    if loaded_rows(g)?!=l.rows{return Err(fail())}
+    if let Err(e)=validate_body_rows(g,&l.body){
+        #[cfg(test)] eprintln!("B2_DIAG body projection rejected: {e:?}, active={:?}, dims={:?}",g.dimension,g.others.iter().map(|d|d.dimension).collect::<Vec<_>>());
+        return Err(e)
+    }
+    let rows=loaded_rows(g).map_err(|e|{#[cfg(test)] eprintln!("B2_DIAG loaded holder collection rejected: {e:?}");e})?;
+    if rows!=l.rows{#[cfg(test)] eprintln!("B2_DIAG holder mismatch got={rows:?} expected={:?}",l.rows);return Err(fail())}
     Ok(())
 }
 thread_local!{
@@ -220,12 +224,12 @@ fn read_owned(raw:&[u8])->Result<(SaveGame,HolderLedger),SaveError>{
     if decoding_inner()||SCOPE.with(|v|v.get().is_none()){return Err(fail())}
     let (base,l)=split(raw)?;if !scoped(l.body.instance){return Err(fail())}
     let _inner=begin(&INNER)?;let _expected=expect(&READ,&l)?;
-    let mut g=game_from_bytes(&base)?;validate(&g,&l)?;
+    let mut g=game_from_bytes(&base).map_err(|e|{#[cfg(test)] eprintln!("B2_DIAG native dispatch header={:?} error={e:?}",save_version_of(&base));e})?;validate(&g,&l)?;
     if raw_wrap(&base,&l)?.as_slice()!=raw{return Err(fail())}g.versao=VERSION;Ok((g,l))
 }
 pub(in crate::save) fn decode(raw:&[u8])->Result<SaveGame,SaveError>{read_owned(raw).map(|v|v.0)}
 #[cfg(test)]
-fn wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{let bytes=raw_wrap(base,l)?;read_owned(&bytes)?;Ok(bytes)}
+fn wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{eprintln!("B2_DIAG base header={:?} len={} supported_numeric={}",save_version_of(base),base.len(),save_version_of(base).is_some_and(ordinary_inner));let bytes=raw_wrap(base,l).map_err(|e|{eprintln!("B2_DIAG raw wrap error={e:?}");e})?;read_owned(&bytes)?;Ok(bytes)}
 #[cfg(test)]
 fn persist(path:&Path,base:&[u8],l:&HolderLedger)->Result<(),SaveError>{
     let bytes=wrap(base,l)?;checked_save_write_in_scope(path,&bytes,&[VERSION])
