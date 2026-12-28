@@ -261,7 +261,9 @@ jobs:
           "$fixture" outer > "$RUNNER_TEMP/mgt/outer.mcq2"
           "$fixture" stripped > "$RUNNER_TEMP/mgt/stripped.dvxl"
           if cargo check --locked --no-default-features --features qa-cartography-app-transaction,qa-cartography-app-readonly --bin jogo-voxel-david > "$RUNNER_TEMP/mgt/mixed.log" 2>&1; then echo "mixed MGT accepted"; exit 1; fi
-          grep -Fq 'MGT single-zoom App is an exclusive no-default profile' "$RUNNER_TEMP/mgt/mixed.log"
+          grep -Fq 'MGA read-only App is an exclusive no-default profile' "$RUNNER_TEMP/mgt/mixed.log" || { cat "$RUNNER_TEMP/mgt/mixed.log"; exit 1; }
+          if cargo check --locked --no-default-features --features qa-cartography-app-transaction,qa-cartography-map2-app --bin jogo-voxel-david > "$RUNNER_TEMP/mgt/mixed-map2.log" 2>&1; then echo "mixed MGT Map2 accepted"; exit 1; fi
+          grep -Fq 'MGT single-zoom App is an exclusive no-default profile' "$RUNNER_TEMP/mgt/mixed-map2.log" || { cat "$RUNNER_TEMP/mgt/mixed-map2.log"; exit 1; }
       - name: Real OS window input table ray, visible ownership, one atomic zoom and two final cold windows
         shell: bash
         run: |
