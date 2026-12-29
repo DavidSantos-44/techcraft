@@ -10,6 +10,7 @@ struct Owner{
     root:PathBuf,path:PathBuf,prior:Vec<u8>,app:Option<usize>,permit:Option<usize>,
     committed:Option<finalized::AppCheckpoint>,witness:B3bWitness,authority:origin::Authority,
     epoch:u64,ready:bool,observation:Option<B4cObservation>,
+    creative:bool,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:Option<FarmRecord>,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:bool,
     #[cfg(feature="qa-normal-egg-hopper-durable")] h2:bool,
@@ -37,6 +38,7 @@ fn error(e:impl std::fmt::Debug)->String{format!("{e:?}")}
 #[cfg(feature="qa-normal-egg-hopper-durable")]
 fn h2_owned_app(a:&App)->bool{state().is_some_and(|s|s.h2&&(s.app==Some(identity(a))||s.permit==Some(identity(a))))}
 fn owner_scope(s:&Owner)->Result<finalized::FinalizedScope,save::SaveError>{
+    #[cfg(feature="qa-normal-egg-creative-app")] if s.creative{return finalized::begin_creative_scope(INSTANCE)}
     #[cfg(feature="qa-normal-egg-hopper-durable")] if s.h2{return finalized::begin_hopper_scope(INSTANCE)}
     let _=s;finalized::begin_finalized_scope(INSTANCE)
 }
@@ -71,11 +73,13 @@ fn closed(a:&App)->bool{
         &&a.cpu_grid.iter().all(Option::is_none)&&a.trade_session.inputs.iter().all(Option::is_none)
         &&a.smithing.template.is_none()&&a.smithing.base.is_none()&&a.smithing.addition.is_none()
 }
-fn world_ok(a:&App)->bool{
+fn world_ok(a:&App)->bool{world_ok_mode(a,state().is_some_and(|s|s.creative))}
+fn world_ok_mode(a:&App,creative:bool)->bool{
+    let required=if creative{GameMode::Creative}else{GameMode::Survival};
     if a.base_seed!=197||a.world.dimension!=Dimension::Overworld||a.native_clock.is_none()||a.spawn_egg_room.is_some()
         ||a.city_profile.is_some()||a.java_end_runtime.is_some()||a.shulker_session.is_some()||a.survival.is_dead()
         ||a.eco.is_some()||a.eco_texto.is_some()||a.phantom_timing.is_some()||a.advancement_session.is_some()
-        ||profile::app_fixture_active()||a.survival.mode!=GameMode::Survival{return false}
+        ||profile::app_fixture_active()||a.survival.mode!=required{return false}
     let mut mixed=false;
     #[cfg(feature="qa-golem-creation-app")] {mixed|=a.golem_creation_session.is_some();}
     #[cfg(feature="qa-bat-native")] {mixed|=a.bat_session.is_some();}
@@ -134,14 +138,19 @@ fn body_checkpoint(a:&App,s:&Owner)->Result<origin::Snapshot,String>{
     if let Some(old)=&s.retired{return a.b4d_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,old)}
     a.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,bound(s))
 }
-fn begin_session(a:&App)->Result<SessionGuard,String>{
-    if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok(a)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
+fn begin_session(a:&App)->Result<SessionGuard,String>{begin_session_mode(a,false)}
+fn begin_session_mode(a:&App,creative:bool)->Result<SessionGuard,String>{
+    if creative&&!cfg!(feature="qa-normal-egg-creative-app"){return Err("private Creative mode absent".into())}
+    if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok_mode(a,creative)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
     let stock=witness(a)?;if stock.total()!=65||stock.len()!=4||a.survival.inventory.held().is_none_or(|s|s.item!=spawn_egg::COW||s.count!=31){return Err("four exact physical holders required".into())}
     let(root,path,prior)=AUTH.with(|v|{let v=v.borrow();let t=v.as_ref().expect("exact B3 ticket");(t.root.clone(),t.path.clone(),t.initial.clone())});
+    #[cfg(feature="qa-normal-egg-creative-app")]
+    let _scope=if creative{finalized::begin_creative_scope(INSTANCE)}else{finalized::begin_finalized_scope(INSTANCE)}.map_err(error)?;
+    #[cfg(not(feature="qa-normal-egg-creative-app"))]
     let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
     let authority=a.b4c_restore_body_authority(INSTANCE,1,None)?;
     let s=Owner{root,path,prior,app:Some(identity(a)),permit:None,committed:None,witness:stock,authority,
-        epoch:1,ready:false,observation:None,
+        epoch:1,ready:false,observation:None,creative,
         #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:None,
         #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:false,
         #[cfg(feature="qa-normal-egg-hopper-durable")] h2:false,
@@ -169,7 +178,8 @@ impl App{
             finalized::h2_chain(&c.witness,&stock,s.epoch,&s.h2_receipts).map_err(error)?;
             shape=true;
         }
-        if body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=65-body.highwater as u32||!shape{
+        let expected_stock=if s.creative{65}else{65-body.highwater.min(1) as u32};
+        if (s.creative&&retired(&s))||body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=expected_stock||!shape{
             return Err("native body/stock conservation mismatch".into())
         }
         let farm=rows(&self.mobs,self.farm_clock);
@@ -254,10 +264,17 @@ impl App{
             ||self.screen!=ShellScreen::Playing||!world_ok(self)||!closed(self)||!path_matches(self,&s)||!anchor_matches(self,&s)
             ||witness(self).ok().as_ref()!=Some(&s.witness)||attempt().is_some(){return true}
         let Some(input)=s.observation else{return true};
-        let Ok(_scope)=finalized::begin_finalized_scope(INSTANCE)else{return true};
+        let Ok(_scope)=owner_scope(&s)else{return true};
         let Ok(B4cPrepared{body,next_inventory,original,selected,authority})=self.b4c_prepare_finalized_click(INSTANCE,s.epoch,&s.authority,input)else{return true};
         let Some(next)=next_inventory.held()else{return true};
-        let Ok(next_witness)=finalized::app_witness_after_debit(&s.witness,selected,original,next)else{return true};
+        #[cfg(feature="qa-normal-egg-creative-app")]
+        let result=if s.creative{
+            if next_inventory!=self.survival.inventory{return true}
+            finalized::app_witness_after_creative(&s.witness,selected,original,next)
+        }else{finalized::app_witness_after_debit(&s.witness,selected,original,next)};
+        #[cfg(not(feature="qa-normal-egg-creative-app"))]
+        let result=finalized::app_witness_after_debit(&s.witness,selected,original,next);
+        let Ok(next_witness)=result else{return true};
         let Some(epoch)=s.epoch.checked_add(1)else{return true};
         if self.survival.inventory.selected!=selected||self.survival.inventory.held()!=Some(original)
             ||witness(self).ok().as_ref()!=Some(&s.witness)||!path_matches(self,&s)||self.mobs.try_reserve(1).is_err(){return true}
@@ -329,6 +346,8 @@ fn verify(a:&App,label:&str,highwater:u64,total:u32,hpc:bool){
     assert_eq!(&stripped[f+4..f+8],b"NWC1");assert_eq!(&stripped[start-4..start],b"NWCF");
     if hpc{assert_eq!(&stripped[start-8..start-4],b"HPC1");}else{assert_ne!(&stripped[start-8..start-4],b"HPC1");}
     export(&format!("app-outer-{label}.dvxl"),&c.bytes);export(&format!("app-stripped-{label}.dvxl"),&stripped);export(&format!("app-forged-old-{label}.dvxl"),&forged);
+    #[cfg(feature="qa-normal-egg-creative-app")]
+    if _scope_owner.creative{export(&format!("app-numeric-{label}.dvxl"),&numeric);}
     #[cfg(feature="qa-normal-egg-hopper-durable")]
     if _scope_owner.h2{
         export(&format!("app-numeric-{label}.dvxl"),&numeric);
@@ -364,6 +383,12 @@ fn check_hopper(a:&App,p:IVec3){
 #[test]
 fn normal_egg_finalized_app_b4c_actual_process(){
     let Some(root)=std::env::var_os("TC_NORMAL_EGG_B4C_ROOT")else{return};
+    let creative=cfg!(feature="qa-normal-egg-creative-app")&&std::env::var_os("TC_NORMAL_EGG_CREATIVE_ROOT").is_some();
+    if creative{
+        assert_eq!(std::env::var_os("TC_NORMAL_EGG_CREATIVE_ROOT"),Some(root.clone()));
+        for k in ["TC_NORMAL_EGG_H1_ROOT","TC_NORMAL_EGG_H2_ROOT","TC_NORMAL_EGG_B4D_ROOT"]{assert!(std::env::var_os(k).is_none());}
+    }
+    let (after_slot,after_total)=if creative{(31,65)}else{(30,64)};
     let root=PathBuf::from(root).canonicalize().unwrap();let exe=std::env::current_exe().unwrap();
     assert!(real(&root,true)&&root==std::env::current_dir().unwrap().canonicalize().unwrap()&&real(&exe,false)&&exe.parent().unwrap().canonicalize().unwrap()==root);
     assert!(!root.join("mundos").exists());let binding=crate::launch_root::select_process().unwrap();
@@ -382,7 +407,8 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     let(left,right,_barrel)=physical_fixture(&mut a);let single=select_slot(&a,1);a.open_chest(left);let(l,_)=a.chest_layout_for(true);
     ui(&mut a,l.inventory[single],false);ui(&mut a,l.chest[27],false);a.close_ui();at(&a,Place::Chest(0,xyz(right),0),1);
     a.drop_key();assert_eq!(a.held_stack().unwrap().count,31);let before=witness(&a).unwrap();assert_eq!(before.total(),65);assert_eq!(before.len(),4);
-    let _session=begin_session(&a).unwrap();let farm=a.world.farm_archive().to_vec();
+    if creative{a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Creative);assert_eq!(witness(&a).unwrap(),before);}
+    let _session=if creative{begin_session_mode(&a,true)}else{begin_session(&a)}.unwrap();let farm=a.world.farm_archive().to_vec();
     // Temporary real UI stock: actual save must not close/settle or
     // mutate the prior legacy file/FARM anchor.
     a.open_chest(left);let(l,_)=a.chest_layout_for(true);ui(&mut a,l.chest[27],false);
@@ -403,6 +429,19 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     assert!(wrong.load_save_from(&foreign_path).is_err());assert!(wrong.current_world.is_none());no_stock(&wrong);assert_eq!(std::fs::read(&foreign_path).unwrap(),raw);
     let mut s=state().unwrap();s.permit=None;replace(s);std::fs::remove_file(&foreign_path).unwrap();drop(wrong);
     let mut a=cold_open(true);assert_eq!(witness(&a).unwrap(),before);assert!(state().unwrap().ready);
+    if creative{
+        assert_eq!(a.survival.mode,GameMode::Creative);
+        // Real wrong-mode input and SaveAndTitle must leave old bytes and stock intact.
+        // Actual valid source ray and observation remain pending on a wrong mode.
+        let site=IVec3::new(a.player.pos.block_pos().x,219,a.player.pos.block_pos().z);
+        aim_site(&mut a,site,crate::block::STONE);
+        let input=B4cObservation::explicit(0.25,0.75,0.125,0.03125);observation(&a,Some(input));
+        a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Survival);
+        let wrong=state().unwrap().prior;let wrong_meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+        refused_click(&mut a);refuse_save(&mut a,&path,&wrong,&wrong_meta,true);
+        a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Creative);assert_eq!(witness(&a).unwrap(),before);
+        assert_eq!(state().unwrap().observation,Some(input));observation(&a,None);
+    }
     let slot=select_slot(&a,31);a.select_hotbar(slot);
     let hp=add_non_egg_hopper(&mut a);check_hopper(&a,hp);
     let at=IVec3::new(a.player.pos.block_pos().x,219,a.player.pos.block_pos().z);aim_site(&mut a,at,crate::block::STONE);
@@ -438,9 +477,11 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     a.survival.inventory.slots[slot]=other.survival.inventory.slots[os].take();other.survival.inventory.slots[os]=old;drop(other);
     assert_eq!(witness(&a).unwrap(),before);assert_eq!(state().unwrap().observation,Some(good));
     let old_bytes=state().unwrap().prior;let old_farm=a.world.farm_archive().to_vec();let counter=a.survival.use_counter;let old_count=a.mobs.len();
+    let old_inventory=a.survival.inventory.clone();
     a.use_right(true);
-    let s=state().unwrap();assert!(!s.ready&&s.observation.is_none());assert_eq!(s.witness.total(),64);assert_eq!(witness(&a).unwrap(),s.witness);
-    assert_eq!(a.survival.inventory.held().unwrap().count,30);assert_eq!(a.mobs.len(),old_count+1);assert_eq!(a.survival.use_counter,counter);
+    let s=state().unwrap();assert!(!s.ready&&s.observation.is_none());assert_eq!(s.witness.total(),after_total);assert_eq!(witness(&a).unwrap(),s.witness);
+    assert_eq!(a.survival.inventory.held().unwrap().count,after_slot);assert_eq!(a.mobs.len(),old_count+1);assert_eq!(a.survival.use_counter,counter);
+    if creative{assert_eq!(a.survival.inventory,old_inventory);assert_eq!(s.witness,before);}
     let body=*a.mobs.last().unwrap();let stamp=body.normal_cow_marker().unwrap();let traits=body.normal_cow_finalized_traits().unwrap();
     assert_eq!(stamp.instance.raw(),INSTANCE);assert_eq!(stamp.token,1);assert_eq!(traits.modifier_bits(),(0.11485000000000001f64*0.625).to_bits());
     assert!(traits.left_handed()&&!body.egg_spawned()&&!body.is_juvenile());assert_eq!(body.yaw.to_bits(),std::f32::consts::FRAC_PI_2.to_bits());
@@ -451,13 +492,13 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     assert!(!result.deaths.iter().any(|d|d.id==body.id));
     let live=a.mobs.iter().find(|m|m.id==body.id).unwrap();assert!(live.health>0.);assert_eq!(live.normal_cow_marker(),Some(stamp));assert_eq!(live.normal_cow_finalized_traits(),Some(traits));
     let actual_aabb=live.aabb();let actual_row=rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==body.id).unwrap();
-    save_title(&mut a);verify(&a,"marked",1,64,true);detach(&a);drop(a);
+    save_title(&mut a);verify(&a,"marked",1,after_total,true);detach(&a);drop(a);
     let mut a=cold_open(true);check_hopper(&a,hp);
     let live=a.mobs.iter().find(|m|m.id==body.id).unwrap();assert_eq!(live.normal_cow_marker(),Some(stamp));assert_eq!(live.normal_cow_finalized_traits(),Some(traits));
     assert_eq!(rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==body.id).unwrap(),actual_row);assert_eq!(live.aabb(),actual_aabb);
-    let slot=select_slot(&a,30);a.select_hotbar(slot);refused_click(&mut a);
-    let kept=witness(&a).unwrap();a.toggle_mode();assert!(a.survival.mode.is_creative());a.open_ui(2,2);catalog_tab(&mut a,CreativeTab::SpawnEggs);assert_ne!(a.creative_tab,CreativeTab::SpawnEggs);
-    catalog_tab(&mut a,CreativeTab::Search);assert!(!a.creative_filtered().iter().any(|o|matches!(o,CreativeOffer::Item(id) if *id==spawn_egg::COW)));a.close_ui();a.toggle_mode();assert_eq!(witness(&a).unwrap(),kept);
+    let slot=select_slot(&a,after_slot);a.select_hotbar(slot);refused_click(&mut a);
+    let kept=witness(&a).unwrap();if !creative{a.toggle_mode();}assert!(a.survival.mode.is_creative());a.open_ui(2,2);catalog_tab(&mut a,CreativeTab::SpawnEggs);assert_ne!(a.creative_tab,CreativeTab::SpawnEggs);
+    catalog_tab(&mut a,CreativeTab::Search);assert!(!a.creative_filtered().iter().any(|o|matches!(o,CreativeOffer::Item(id) if *id==spawn_egg::COW)));a.close_ui();if !creative{a.toggle_mode();}assert_eq!(witness(&a).unwrap(),kept);
     // Missing actual owner negative: temporary removal, restored before
     // any successful save. This is not a death/retirement simulation.
     let i=a.mobs.iter().position(|m|m.id==body.id).unwrap();let saved_body=a.mobs.remove(i);let current=state().unwrap().prior;
@@ -465,9 +506,16 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     refuse_save(&mut a,&path,&current,&current_meta,false);a.mobs.insert(i,saved_body);
     let result=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,true,1.,0.05);
     assert!(!result.deaths.iter().any(|d|d.id==body.id));
-    save_title(&mut a);verify(&a,"marked-update",1,64,true);detach(&a);drop(a);
-    let a=cold_open(true);check_hopper(&a,hp);assert_eq!(witness(&a).unwrap().total(),64);
+    save_title(&mut a);verify(&a,"marked-update",1,after_total,true);detach(&a);drop(a);
+    let mut a=cold_open(true);check_hopper(&a,hp);assert_eq!(witness(&a).unwrap().total(),after_total);
     assert_eq!(a.mobs.iter().filter(|m|m.normal_cow_marker()==Some(stamp)).count(),1);
+    if creative{
+        assert_eq!(a.survival.mode,GameMode::Creative);assert_eq!(witness(&a).unwrap(),before);
+        assert_eq!(a.survival.inventory,old_inventory);
+        refused_click(&mut a);
+        println!("NORMAL_EGG_CREATIVE_APP_OK actual_catalog65_four_owners=1 actual_ordinary_App_right_click=1 stock65_to65_held31_to31_full_inventory_exact=1 one_native_body_token1=1 explicit_observation_only=1 native_update2=1 cold_zero1_live2=1 no_duplicate_no_regrant=1 wrong_mode_click_save_refused=1 stale_foreign_slab_occupied_eco_aggregate_refused=1 no_RNG_or_default_activation=1");
+        return;
+    }
     println!("NORMAL_EGG_B4C_ACTUAL_OK ordinary_create_acquire65_four_holders=1 pre_click_save_cold_zero=1 actual_initial_ray_append_debit31_to30_token1=1 explicit_one_shot_observations=1 raw_traits_native_update2=1 actual_save_title_cold64_claim1=2 no_regrant_no_duplicate=1 no_source_rng_AI_base_or_default=1");
     println!("NORMAL_EGG_B4C_REFUSALS_OK before_cold_missing_invalid_slab_occupied_blocked_stale_foreign_unsupported_eco_aggregate_temp=1 zero_live_side_effects=1 observation_retained_until_success=1 missing_body_save_refused=1 no_death_or_retirement_claim=1 prior_bytes_anchor_untouched=1");
     #[cfg(feature="qa-normal-egg-hopper-durable")]
@@ -490,7 +538,7 @@ impl App{
         let Some(m)=self.mobs.get(index)else{return false};
         if m.normal_cow_finalized_traits().is_none(){return true}
         let Some(s)=state()else{return false};
-        if !s.melee_permit||s.app!=Some(identity(self))||retired(&s)||s.ready||s.observation.is_some()||self.screen!=ShellScreen::Playing
+        if s.creative||!s.melee_permit||s.app!=Some(identity(self))||retired(&s)||s.ready||s.observation.is_some()||self.screen!=ShellScreen::Playing
             ||!world_ok(self)||!closed(self)||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some()
             ||self.held_stack().is_some()||self.survival.inventory.held().is_some()||witness(self).ok().as_ref()!=Some(&s.witness)
             ||s.witness.total()!=64||s.witness.len()!=4{return false}
@@ -507,7 +555,7 @@ impl App{
         let Some(m)=self.mobs.get(index)else{return Err("missing native lethal index".into())};
         if m.normal_cow_finalized_traits().is_none(){return Ok(None)}
         let s=state().ok_or("missing exact private lethal owner")?;
-        if !s.melee_permit||s.app!=Some(identity(self))||retired(&s)||!path_matches(self,&s)||!anchor_matches(self,&s)
+        if s.creative||!s.melee_permit||s.app!=Some(identity(self))||retired(&s)||!path_matches(self,&s)||!anchor_matches(self,&s)
             ||witness(self)?!=s.witness||self.held_stack().is_some(){return Err("stale native lethal owner".into())}
         let old=*bound(&s).ok_or("missing prior marked row")?;
         let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
@@ -792,7 +840,7 @@ fn h1_actual(mut a:Box<App>,body_id:u64,hp:IVec3){
 
 #[cfg(feature="qa-normal-egg-hopper-durable")]
 fn h2_activate(a:&App){
-    let mut s=state().unwrap();assert!(!s.h2&&s.h2_receipts.is_empty());
+    let mut s=state().unwrap();assert!(!s.creative&&!s.h2&&s.h2_receipts.is_empty());
     let root=PathBuf::from(std::env::var_os("TC_NORMAL_EGG_H2_ROOT").expect("exact isolated H2 root")).canonicalize().unwrap();
     assert_eq!(root,s.root);assert_eq!(root,std::env::current_dir().unwrap().canonicalize().unwrap());
     assert!(std::env::var_os("TC_NORMAL_EGG_H1_ROOT").is_none()&&std::env::var_os("TC_NORMAL_EGG_B4D_ROOT").is_none());

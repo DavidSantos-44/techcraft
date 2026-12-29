@@ -1,0 +1,198 @@
+name: Private ordinary Creative Cow actual App no-debit
+on:
+  push:
+    branches: [dot/qa-normal-egg-creative-app]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+  NO_EGGS: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact H3 parent and eight private paths
+        run: |
+          set -euo pipefail
+          cd ..
+          ref=39a37279a3c9ce6393f8ab8dcc8614da07ccae79
+          test "$(git rev-parse HEAD^)" = "$ref"
+          git diff --name-only "$ref" HEAD | sort > "$RUNNER_TEMP/creative-paths"
+          printf '%s\n' jogo/Cargo.toml jogo/src/render/normal_egg_placement_contract.rs jogo/src/render/normal_egg_finalized_app.rs jogo/src/save/normal_egg_finalized_profile.rs .github/workflows/qa-normal-egg-creative-app.yml docs/QA-OVOS-NORMAIS-CREATIVE.md jogo/qa/normal_egg_creative_app_prior.rs jogo/tests/qa_normal_egg_creative_app_prior.rs | sort > "$RUNNER_TEMP/creative-expected"
+          cmp "$RUNNER_TEMP/creative-paths" "$RUNNER_TEMP/creative-expected"
+          git show "$ref:jogo/Cargo.toml" > "$RUNNER_TEMP/creative-cargo-old"
+          python - <<'PY'
+          import pathlib,os,subprocess
+          old=subprocess.check_output(["git","show","39a37279a3c9ce6393f8ab8dcc8614da07ccae79:jogo/Cargo.toml"])
+          new=subprocess.check_output(["git","show","HEAD:jogo/Cargo.toml"])
+          feature=b'qa-normal-egg-creative-app = ["qa-normal-egg-finalized-app"] # private cfg(test) only\n'
+          assert new.count(feature)==1 and new.replace(feature,b"")==old
+          print("NORMAL_EGG_CREATIVE_SCOPE_OK exact_H3=1 eight_paths=1 feature_only=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Non-test compile and actual Creative, Survival and H2 input processes
+        run: |
+          set -euo pipefail
+          cargo check --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib --no-run --message-format=json > "$RUNNER_TEMP/creative-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/creative-process.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"creative-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,mode in [("creative","TC_NORMAL_EGG_CREATIVE_ROOT"),("survival",None),("h2","TC_NORMAL_EGG_H2_ROOT")]:
+              root=temp/("creative-process-"+name);root.mkdir();exe=root/("proof.exe" if os.name=="nt" else "proof")
+              shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/("creative-export-"+name))
+              if mode: env[mode]=str(root)
+              subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_CREATIVE_APP_OK "$RUNNER_TEMP/creative-process.log"
+          grep -q NORMAL_EGG_B4C_ACTUAL_OK "$RUNNER_TEMP/creative-process.log"
+          grep -q NORMAL_EGG_H2_ACTUAL_OK "$RUNNER_TEMP/creative-process.log"
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_SURVIVAL="$RUNNER_TEMP/creative-export-survival"
+          export TC_NORMAL_EGG_CREATIVE_H2="$RUNNER_TEMP/creative-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib normal_egg_creative_codec_actual_mode_refusals -- --nocapture | tee "$RUNNER_TEMP/creative-codec.log"
+          grep -q NORMAL_EGG_CREATIVE_CODEC_OK "$RUNNER_TEMP/creative-codec.log"
+          cat qa/normal_egg_creative_app_prior.rs >> src/save/normal_egg_finalized_profile.rs
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib normal_egg_creative_app_prior_scope -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_REGISTRY=on
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --test qa_normal_egg_creative_app_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_REGISTRY=off
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_app_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: 971c9e220e73e40368849149ffb2f113526400a2
+          path: prior-b4c
+          persist-credentials: false
+      - name: Exact B4C prior actual Survival bytes and old scoped/refusal
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-b4c rev-parse HEAD)" = 971c9e220e73e40368849149ffb2f113526400a2
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_app_prior.rs >> ../prior-b4c/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-b4c/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-app" --lib --no-run --message-format=json > "$RUNNER_TEMP/creative-b4c-build.json"
+          python - <<'PY'
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"creative-b4c-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          root=temp/"creative-prior-b4c";root.mkdir();exe=root/("proof.exe" if os.name=="nt" else "proof")
+          shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/"creative-prior-b4c-export")
+          subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          for f in "$RUNNER_TEMP/creative-prior-b4c-export/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/creative-export-survival/$(basename "$f")"; done
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_SURVIVAL="$RUNNER_TEMP/creative-export-survival"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-app" --lib normal_egg_creative_app_prior_scope -- --nocapture
+          echo NORMAL_EGG_CREATIVE_B4C_BYTES_OK old_actual_survival_all_bytes=1
+      - uses: actions/checkout@v4
+        with:
+          ref: c592c4470f098540c1a6c181cbd4af0e0ad75081
+          path: prior-h2
+          persist-credentials: false
+      - name: Exact H2 prior actual bytes, Plain and Hopper old reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-h2 rev-parse HEAD)" = c592c4470f098540c1a6c181cbd4af0e0ad75081
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_app_prior.rs >> ../prior-h2/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-h2/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib --no-run --message-format=json > "$RUNNER_TEMP/creative-h2-build.json"
+          python - <<'PY'
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"creative-h2-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          root=temp/"creative-prior-h2";root.mkdir();exe=root/("proof.exe" if os.name=="nt" else "proof")
+          shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_H2_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/"creative-prior-h2-export")
+          subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          for f in "$RUNNER_TEMP/creative-prior-h2-export/"*.dvxl; do cmp "$f" "$RUNNER_TEMP/creative-export-h2/$(basename "$f")"; done
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_SURVIVAL="$RUNNER_TEMP/creative-export-survival"
+          export TC_NORMAL_EGG_CREATIVE_H2="$RUNNER_TEMP/creative-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib normal_egg_creative_app_prior_scope -- --nocapture
+          echo NORMAL_EGG_CREATIVE_H2_BYTES_OK old_actual_h2_all_bytes=1
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          path: prior-h1
+          persist-credentials: false
+      - name: Exact H1 scoped reader refuses all new files
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-h1 rev-parse HEAD)" = 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_app_prior.rs >> ../prior-h1/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-h1/jogo
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_SURVIVAL="$RUNNER_TEMP/creative-export-survival"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-ownership" --lib normal_egg_creative_app_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 prior generic reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_creative_app_prior.rs ../prior-g81/jogo/tests/
+          cd ../prior-g81/jogo
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_REGISTRY=on
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_creative_app_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: c1a911cecaddf2100b9d3c090b7474e89445091d
+          path: prior-main
+          persist-credentials: false
+      - name: Exact main absent registry prior generic reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-main rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_creative_app_prior.rs ../prior-main/jogo/tests/
+          cd ../prior-main/jogo
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
+          export TC_NORMAL_EGG_CREATIVE_REGISTRY=off
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_app_prior -- --nocapture

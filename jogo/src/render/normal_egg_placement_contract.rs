@@ -265,8 +265,10 @@ impl App{
     }
     pub(in crate::render) fn b4c_prepare_finalized_click(&self,instance:u128,epoch:u64,authority:&Authority,
         input:B4cObservation)->Result<B4cPrepared,String>{
+        let creative=profile::finalized::creative_scope();
+        let required=if creative{GameMode::Creative}else{GameMode::Survival};
         if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)
-            ||self.screen!=ShellScreen::Playing||self.survival.mode!=GameMode::Survival
+            ||self.screen!=ShellScreen::Playing||self.survival.mode!=required
             ||self.survival.inventory.held().is_none_or(|s|s.item!=crate::spawn_egg::COW||s.count!=31){
             return Err("wrong actual source owner/held stack".into())
         }
@@ -287,7 +289,8 @@ impl App{
         let claim=next_authority.commit(&c,candidate.plan,b).map_err(|e|format!("detached origin {e:?}"))?;
         let next=candidate.next_inventory.held().ok_or("missing detached slot")?;
         if claim.token!=1||stamp.token!=1||candidate.receipt.id!=KEY||candidate.body.is_juvenile()||candidate.original.count!=31
-            ||next.count!=30||next.item!=crate::spawn_egg::COW||draw.reads!=1{return Err("detached conservation mismatch".into())}
+            ||next.count!=if creative{31}else{30}||next.item!=crate::spawn_egg::COW||draw.reads!=1
+            ||(creative&&candidate.next_inventory!=self.survival.inventory){return Err("detached conservation mismatch".into())}
         Ok(B4cPrepared{body:candidate.body,next_inventory:candidate.next_inventory,original:candidate.original,selected:candidate.selected,authority:next_authority})
     }
 }
