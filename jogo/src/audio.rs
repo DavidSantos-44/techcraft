@@ -390,6 +390,7 @@ pub enum Sound {
     ShieldBreak,
     /// Toque do chifre de cabra (síntese própria grave).
     GoatHorn,
+    GoatCry,
 }
 
 // ---------------------------------------------------------------------
@@ -652,6 +653,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             fade_edges(&mut out, s.rate, 0.08);
             out
         }
+        Sound::GoatCry=>{let mut out=s.buffer(0.85);for i in 0..7{let start=0.095*i as f32;let hz=if i%2==0{725.}else{810.};s.tone(&mut out,start,0.16,hz,hz*0.79,0.34,0.7);s.tone(&mut out,start,0.14,hz*2.,hz*1.6,0.12,0.8);}fade_edges(&mut out,s.rate,0.04);out}
         Sound::GoatHorn => {
             // Toque grave de chifre: fundamental + harmônicos
             // sustentados com ataque rápido (síntese própria).

@@ -964,6 +964,7 @@ pub struct Mob {
     axolotl_air:f32,
     /// Cabra: chifres restantes, berra, e a investida
     /// (recarga/preparo/carga/direção travada).
+    pub(crate) goat_milk:f32, pub(crate) goat_dip:f32, pub(crate) goat_recoil:f32, goat_launch:f32, pub(crate) goat_air:bool,
     goat_horns:u8,
     goat_screaming:bool,
     goat_ram_cooldown:f32,
@@ -1118,6 +1119,7 @@ impl Mob {
             allay_dancing:false,allay_dup_cooldown:0.,
             axolotl_variant:crate::mobs_restantes::axolotl_variant_from_roll(seed),
             axolotl_play_dead:0.,axolotl_air:crate::mobs_restantes::AXOLOTL_AIR_SECS,
+            goat_milk:0.,goat_dip:0.,goat_recoil:0.,goat_launch:0.,goat_air:false,
             goat_horns:crate::mobs_restantes::goat_horns_from_roll(seed),
             goat_screaming:crate::mobs_restantes::goat_screaming_from_roll(seed),
             goat_ram_cooldown:6.,goat_prepare:0.,goat_ram_left:0.,
@@ -1368,6 +1370,10 @@ impl Mob {
     }
     #[cfg(test)]
     pub(crate) fn set_axolotl_air(&mut self,secs:f32){self.axolotl_air=secs;}
+    // Single-horn side is stable across saves, including old count-only records.
+    pub fn goat_mask(&self)->u8{match self.goat_horns(){2=>3,1=>1<<(self.id%2),_=>0}}
+    #[cfg(feature="visual-cabra-astra")]
+    pub(crate) fn goat_demo_ram(&mut self){self.goat_ram_dir=Vec3::new(0.,0.,-1.);self.goat_ram_hit=false;self.goat_ram_left=1.4;}
     pub fn goat_horns(&self)->u8{if self.kind==MobKind::Goat{self.goat_horns}else{0}}
     pub fn goat_screaming(&self)->bool{self.kind==MobKind::Goat&&self.goat_screaming}
     pub fn goat_preparing(&self)->bool{self.kind==MobKind::Goat&&self.goat_prepare>0.}
@@ -4243,6 +4249,7 @@ pub struct MobOutcome {
     pub dig_drops:Vec<(Vec3,ItemId)>,
     /// Chifres arrancados da cabra batendo a investida em bloco
     /// sólido: posições onde o item cai.
+    pub goat_cries:Vec<Vec3>,
     pub horn_drops:Vec<Vec3>,
     /// Segundos de Regeneração I para o jogador (axolote matou
     /// uma presa ajudando); a casca também limpa fadiga.
@@ -4764,12 +4771,16 @@ fn update_mobs_full_impl(
             { (m.id,m.pos) }
         })
         .collect();
+    // Reserve only available farm rows for wild goats that lose a horn.
+    let mut horn_slots=if mobs.iter().any(Mob::goat_ramming){
+        crate::farm_save::CAP.saturating_sub(mobs.iter().filter(|m|m.farm_kept).count())
+    }else{0};
     let vex_alive = mobs.iter().filter(|m| m.kind == MobKind::Vex && m.health > 0.0).count();
     // Retrato p/ a fauna infernal (zoglin ataca tudo, piglin
     // foge de zoglin e caça hoglin, filhotes seguem adultos).
     // Só monta se houver algum deles vivo.
     let fauna_snapshot:Vec<(u64,MobKind,Vec3,bool)>=
-        if mobs.iter().any(|m|m.kind.is_fauna_infernal()&&m.health>0.){
+        if mobs.iter().any(|m|(m.kind.is_fauna_infernal()||m.kind==MobKind::Goat&&m.is_juvenile())&&m.health>0.){
             mobs.iter().filter(|m|m.health>0.)
                 .map(|m|(m.id,m.kind,m.pos,m.is_juvenile())).collect()
         }else{Vec::new()};
@@ -5001,6 +5012,11 @@ fn update_mobs_full_impl(
         if mob.kind==MobKind::Bat{
             crate::bat_native::step(mob,world,player_pos,player_targetable,dt);
             return true; // ambient: no gravity, pressure plates or food AI
+        }
+        if mob.kind==MobKind::Goat{
+            mob.goat_milk=(mob.goat_milk-dt).max(0.);mob.goat_recoil=(mob.goat_recoil-5.*dt).max(0.);
+            mob.goat_dip=(mob.goat_dip-6.*dt).max(0.);
+            if mob.goat_launch>0.{mob.goat_launch-=dt;mob.goat_dip=1.-(mob.goat_launch/0.20).max(0.);if mob.goat_launch<=0.{mob.vel.y=15.;mob.goat_dip=0.;}}
         }
         if mob.pig_controlled&&matches!(mob.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){
             plate_contact(mob);return true; // motion/seat already serviced once by App
@@ -5753,6 +5769,7 @@ fn update_mobs_full_impl(
                 wish=mob.goat_ram_dir;
                 speed_scale=mr::GOAT_RAM_SPEED/def.speed;
                 if player_targetable&&!mob.goat_ram_hit&&dist_player<1.35{
+                    mob.goat_recoil=1.;
                     mob.goat_ram_hit=true;
                     mob.goat_ram_left=0.;
                     reset_cooldown(mob);
@@ -5783,6 +5800,7 @@ fn update_mobs_full_impl(
                 &&voxel_los(world,mob.pos+Vec3::new(0.,1.,0.),
                     player_pos+Vec3::new(0.,0.9,0.)){
                 mob.goat_prepare=mr::GOAT_RAM_PREPARE_SECS;
+                if mob.goat_screaming{outcome.goat_cries.push(mob.pos);}
                 mob.state=MobState::Graze;
             }else{
                 mob.think_timer-=dt;
@@ -5795,13 +5813,19 @@ fn update_mobs_full_impl(
                         mob.wander_dir=Vec3::new(a.cos(),0.,a.sin());
                         // Salto longo de montanha (sem dano de
                         // queda neste motor, como os demais mobs).
-                        if mob.rand_f32()<0.35&&mob.vel.y.abs()<0.5{
-                            mob.vel.y=10.5;
+                        if mob.rand_f32()<0.35&&mob.vel.y.abs()<0.5&&!mob.goat_air{
+                            mob.goat_launch=0.20;
                         }
                     }else if roll<0.8{
                         mob.state=MobState::Graze;
                     }else{
                         mob.state=MobState::Idle;
+                    }
+                }
+                if mob.is_juvenile(){
+                    if let Some(dir)=fauna_snapshot.iter().filter(|(_,k,_,baby)|*k==MobKind::Goat&&!*baby).map(|(_,_,p,_)|*p-mob.pos).min_by(|a,b|a.length().total_cmp(&b.length())){
+                        if (2.0..24.).contains(&dir.length()){mob.state=MobState::Wander;mob.wander_dir=Vec3::new(dir.x,0.,dir.z).normalized();}
+                        if dir.y>0.7&&dir.length()<8.&&mob.vel.y.abs()<0.1&&!mob.goat_air&&mob.goat_launch<=0.{mob.goat_launch=0.20;}
                     }
                 }
                 if mob.state==MobState::Wander{
@@ -6107,18 +6131,24 @@ fn update_mobs_full_impl(
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
         let (pos, vel, on_ground, hit_wall) =
             move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
+        let landing=mob.kind==MobKind::Goat&&mob.vel.y< -3.;
         mob.pos = pos;
         mob.vel = vel;
+        if mob.kind==MobKind::Goat{
+            mob.goat_air=!on_ground&&(mob.goat_air||vel.y>4.);
+            if on_ground&&landing{mob.goat_dip=1.;}
+        }
         if mob.kind==MobKind::Goat&&mob.goat_ram_left>0.&&hit_wall{
             // Investida bateu em bloco sólido: pode arrancar um
             // chifre (item cai onde bateu).
             mob.goat_ram_left=0.;
+            mob.goat_recoil=1.;
             let (lo,hi)=if mob.goat_screaming{
                 crate::mobs_restantes::GOAT_SCREAMING_COOLDOWN_SECS
             }else{crate::mobs_restantes::GOAT_RAM_COOLDOWN_SECS};
             mob.goat_ram_cooldown=lo+mob.rand_f32()*(hi-lo);
-            if mob.goat_horns>0&&!mob.is_juvenile()
-                &&crate::mobs_restantes::horn_drops_from_roll(mob.next_rand()){
+            if mob.goat_horns>0&&!mob.is_juvenile(){
+                if !mob.farm_kept&&horn_slots>0{mob.farm_kept=true;horn_slots-=1;}
                 mob.goat_horns-=1;
                 outcome.horn_drops.push(mob.pos+Vec3::new(0.,0.8,0.));
             }
