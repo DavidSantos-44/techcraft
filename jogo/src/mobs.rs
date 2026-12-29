@@ -5719,6 +5719,8 @@ fn update_mobs_full_impl(
                 mob.state = MobState::Idle;
                 mob.vel.x = 0.0;
                 mob.vel.z = 0.0;
+                #[cfg(feature="visual-creaking-astra")]
+                {mob.vel.y=0.;return true;} // Suspende também gravidade, correnteza e golpe.
             } else {
                 mob.state = MobState::Chase;
                 let heart = mob.creaking_heart.unwrap();

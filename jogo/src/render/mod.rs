@@ -229,6 +229,7 @@ mod ocaso;
 #[cfg(feature="visual-ovelha-astra")]mod velo;
 #[cfg(feature="visual-blaze-astra")]mod faisca;
 #[cfg(feature="visual-ghast-astra")]mod lamento;
+#[cfg(feature="visual-creaking-astra")]mod estalo;
 #[cfg(feature="visual-slime-astra")]mod gel;
 #[cfg(feature="visual-endermite-astra")]mod fenda;
 #[cfg(feature="visual-magma-astra")]mod basalto;
@@ -915,6 +916,7 @@ struct Gfx {
     #[cfg(feature="visual-ovelha-astra")]velo:velo::Renderer,
     #[cfg(feature="visual-blaze-astra")]faisca:faisca::Renderer,
     #[cfg(feature="visual-ghast-astra")]lamento:lamento::Renderer,
+    #[cfg(feature="visual-creaking-astra")]estalo:estalo::Renderer,
     #[cfg(feature="visual-slime-astra")]gel:gel::Renderer,
     #[cfg(feature="visual-endermite-astra")]fenda:fenda::Renderer,
     #[cfg(feature="visual-magma-astra")]basalto:basalto::Renderer,
@@ -1842,6 +1844,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]let velo=velo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-blaze-astra")]let faisca=faisca::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-ghast-astra")]let lamento=lamento::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-creaking-astra")]let estalo=estalo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-slime-astra")]let gel=gel::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-endermite-astra")]let fenda=fenda::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-magma-astra")]let basalto=basalto::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1939,6 +1942,7 @@ impl Gfx {
             #[cfg(feature="visual-ovelha-astra")]velo,
             #[cfg(feature="visual-blaze-astra")]faisca,
             #[cfg(feature="visual-ghast-astra")]lamento,
+            #[cfg(feature="visual-creaking-astra")]estalo,
             #[cfg(feature="visual-slime-astra")]gel,
             #[cfg(feature="visual-endermite-astra")]fenda,
             #[cfg(feature="visual-magma-astra")]basalto,
@@ -2262,6 +2266,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]flock:&velo::Frame,
         #[cfg(feature="visual-blaze-astra")]blaze_frame:&faisca::Frame,
         #[cfg(feature="visual-ghast-astra")]ghast_frame:&lamento::Frame,
+        #[cfg(feature="visual-creaking-astra")]creaking_frame:&estalo::Frame,
         #[cfg(feature="visual-slime-astra")]slime_frame:&gel::Frame,
         #[cfg(feature="visual-endermite-astra")]mites:&fenda::Frame,
         #[cfg(feature="visual-magma-astra")]lava_frame:&basalto::Frame,
@@ -2346,6 +2351,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]{stats.entity_vertices+=self.velo.upload(&self.queue,flock);}
         #[cfg(feature="visual-blaze-astra")]{stats.entity_vertices+=self.faisca.upload(&self.queue,blaze_frame);}
         #[cfg(feature="visual-ghast-astra")]{stats.entity_vertices+=self.lamento.upload(&self.queue,ghast_frame);}
+        #[cfg(feature="visual-creaking-astra")]{stats.entity_vertices+=self.estalo.upload(&self.queue,creaking_frame);}
         #[cfg(feature="visual-slime-astra")]{stats.entity_vertices+=self.gel.upload(&self.queue,slime_frame);}
         #[cfg(feature="visual-endermite-astra")]{stats.entity_vertices+=self.fenda.upload(&self.queue,mites);}
         #[cfg(feature="visual-magma-astra")]{stats.entity_vertices+=self.basalto.upload(&self.queue,lava_frame);}
@@ -2557,6 +2563,7 @@ impl Gfx {
             #[cfg(feature="visual-ovelha-astra")]self.velo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-blaze-astra")]self.faisca.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-ghast-astra")]self.lamento.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-creaking-astra")]self.estalo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-slime-astra")]self.gel.opaque(&mut pass,&self.bind_group);
             #[cfg(feature="visual-endermite-astra")]self.fenda.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-magma-astra")]self.basalto.draw(&mut pass,&self.bind_group);
@@ -3093,6 +3100,7 @@ struct App {
     #[cfg(feature="visual-ovelha-astra")]velo:std::cell::RefCell<velo::Frame>,
     #[cfg(feature="visual-blaze-astra")]faisca:std::cell::RefCell<faisca::Frame>,
     #[cfg(feature="visual-ghast-astra")]lamento:std::cell::RefCell<lamento::Frame>,
+    #[cfg(feature="visual-creaking-astra")]estalo:std::cell::RefCell<estalo::Frame>,
     #[cfg(feature="visual-slime-astra")]gel:std::cell::RefCell<gel::Frame>,
     #[cfg(feature="visual-endermite-astra")]fenda:std::cell::RefCell<fenda::Frame>,
     #[cfg(feature="visual-magma-astra")]basalto:std::cell::RefCell<basalto::Frame>,
@@ -3520,6 +3528,7 @@ impl App {
             #[cfg(feature="visual-ovelha-astra")]velo:Default::default(),
             #[cfg(feature="visual-blaze-astra")]faisca:Default::default(),
             #[cfg(feature="visual-ghast-astra")]lamento:Default::default(),
+            #[cfg(feature="visual-creaking-astra")]estalo:Default::default(),
             #[cfg(feature="visual-slime-astra")]gel:Default::default(),
             #[cfg(feature="visual-endermite-astra")]fenda:Default::default(),
             #[cfg(feature="visual-magma-astra")]basalto:Default::default(),
@@ -11255,6 +11264,7 @@ impl App {
         #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
         #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
         #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+        #[cfg(feature="visual-creaking-astra")]self.estalo.get_mut().reset();
         #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
         #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
@@ -13168,6 +13178,7 @@ impl App {
                 #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
                 #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
                 #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+                #[cfg(feature="visual-creaking-astra")]self.estalo.get_mut().reset();
                 #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
                 #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
                 self.wither = loaded.wither;
@@ -14766,6 +14777,10 @@ impl App {
                 pos + Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
         for morte in outcome.deaths {
+            #[cfg(feature="visual-creaking-astra")]
+            if morte.kind==MobKind::Creaking {
+                self.estalo.get_mut().burst(morte.pos,None,self.start.elapsed().as_secs_f32());
+            }
             if morte.leashed {
                 self.drops.push(DroppedItem::new(
                     ItemStack::new(&self.items, crate::item::ITEM_LEAD, 1),
@@ -14853,6 +14868,10 @@ impl App {
         // Sementes antigas escavadas pelo farejador viram drop.
         // Rangente ferido/ativado: resina brota ao redor do coração.
         for heart in outcome.resin_hearts.drain(..) {
+            #[cfg(feature="visual-creaking-astra")]
+            if let Some(m)=self.mobs.iter().find(|m|m.creaking_heart()==Some(heart)){
+                self.estalo.get_mut().burst(m.pos,Some(heart),self.start.elapsed().as_secs_f32());
+            }
             let planted = crate::jardim_palido::spawn_resin_around_heart(
                 &mut self.world, heart, &mut || self.farm_rng.next());
             self.queue_affected_many(&planted);
@@ -16568,6 +16587,7 @@ impl App {
             #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
             #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
             #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+            #[cfg(feature="visual-creaking-astra")]self.estalo.get_mut().reset();
             #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
             #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
@@ -16597,6 +16617,8 @@ impl App {
     }
 
     fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        #[cfg(feature="visual-creaking-astra")]
+        self.estalo.borrow_mut().begin(self.player.eye(),time,&self.world,&self.mobs);
         self.prisma.borrow_mut().active=false;
         self.linen.borrow_mut().clear();
         self.linen_gallery(time);
@@ -16911,6 +16933,10 @@ impl App {
             if self.gfx.is_some() && mob.kind==MobKind::Blaze{
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.2,0.),1.8)){continue;}
                 if self.faisca.borrow_mut().add(mob,self.player.eye(),&self.world){continue;}
+            }
+            #[cfg(feature="visual-creaking-astra")]
+            if self.gfx.is_some() && mob.kind==MobKind::Creaking {
+                if self.estalo.borrow_mut().add(mob,self.player.eye()){continue;}
             }
             #[cfg(feature="visual-ghast-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Ghast{
@@ -19902,6 +19928,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-ovelha-astra")]&self.velo.borrow(),
                             #[cfg(feature="visual-blaze-astra")]&self.faisca.borrow(),
                             #[cfg(feature="visual-ghast-astra")]&self.lamento.borrow(),
+                            #[cfg(feature="visual-creaking-astra")]&self.estalo.borrow(),
                             #[cfg(feature="visual-slime-astra")]&self.gel.borrow(),
                             #[cfg(feature="visual-endermite-astra")]&self.fenda.borrow(),
                             #[cfg(feature="visual-magma-astra")]&self.basalto.borrow(),
