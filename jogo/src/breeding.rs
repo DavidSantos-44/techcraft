@@ -415,7 +415,8 @@ fn birth_at_contact(
         mobs[j].courtship_target = None;
         let event_pos = baby.pos + Vec3::new(0.0, baby.def().height + 0.18, 0.0);
         if baby.kind==MobKind::Armadillo{armadillos+=1;}
-        mobs.push(baby);
+        // The sniffer birth event delivers a placeable egg. Only hatching creates a calf.
+        if child_kind!=MobKind::Sniffer{mobs.push(baby);}
         births += 1;
         on_birth(event_pos,child_kind);
     }
