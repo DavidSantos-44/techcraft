@@ -201,9 +201,13 @@ impl App {
                 // The attempt emits once, even if the existing contact
                 // sweep then hits a wall. No flight/AI timing claim.
                 self.audio.play_at(Sound::LlamaSpit,listener,right,boca);
+                // The optional renderer observes the struck native row
+                // before the existing immutable world contact query.
+                #[cfg(feature="visual-approved-native-rigs")]
+                let visual_receipt=(*l).clone();
                 let (contact,hit)=spit_contact(&self.world,boca,o,self.player.aabb());
                 #[cfg(feature="visual-approved-native-rigs")]
-                self.serra.borrow_mut().spit(k,self.start.elapsed().as_secs_f32(),contact,l);
+                self.serra.borrow_mut().spit(k,self.start.elapsed().as_secs_f32(),contact,&visual_receipt);
                 for n in 0..7 {
                     self.particles.spawn_burst(
                         boca + (contact - boca) * (n as f32 / 7.),
