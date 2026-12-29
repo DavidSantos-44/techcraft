@@ -39,10 +39,13 @@ jobs:
           parent=e2022ffca274b524b06b966d45488147a28e7c06
           r1=48f9baee69729c2a61d64064958af791818f5a20
           r2=0829bfbb538ef18f28b8bdfcc5a844bc5a3e44c7
-          test "$(git rev-parse HEAD^)" = "$r2"
+          r3=dedf327fa09073984d010c1518abf4723b8237ac
+          test "$(git rev-parse HEAD^)" = "$r3"
+          test "$(git rev-parse "$r3^")" = "$r2"
           test "$(git rev-parse "$r2^")" = "$r1"
           test "$(git rev-parse "$r1^")" = "$parent"
-          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-app.yml qa-trabalho/integracao/cartography-native-table-process.py | sort) <(git diff --name-only "$r2" HEAD | sort)
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-app.yml qa-trabalho/integracao/cartography-native-table-process.py | sort) <(git diff --name-only "$r3" HEAD | sort)
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-app.yml qa-trabalho/integracao/cartography-native-table-process.py | sort) <(git diff --name-only "$r2" "$r3" | sort)
           diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-app.yml jogo/src/render/mod.rs | sort) <(git diff --name-only "$r1" "$r2" | sort)
           cat > "$RUNNER_TEMP/mct-paths" <<'TXT'
           .github/workflows/qa-cartography-native-table-app.yml
@@ -109,7 +112,7 @@ jobs:
       - name: Actual OS placement native mesh/read-only menu GPU, refusal and close/cold unchanged
         shell: bash
         env:
-          TECHCRAFT_QA_MGL_CI_DISPLAY: '1'
+          TECHCRAFT_QA_MCT_CI_DISPLAY: '1'
         run: |
           set -euo pipefail
           q="$RUNNER_TEMP/mct"
@@ -120,7 +123,7 @@ jobs:
           else
             python qa-trabalho/integracao/cartography-native-table-process.py "$(cygpath -w "$q/app.exe")" "$(cygpath -w "$q/ordinary.exe")" "$(cygpath -w "$q/outer.mct")" "$(cygpath -w "$q/marked.dvxl")" "$(cygpath -w "$q/plain.dvxl")" "$GITHUB_SHA" | tee "$q/gui.log"
             test "$(grep -c 'MCT_OS_CAPTURED_WINDOW_OK .*foreground=1 cursor_owner=1 full_client=1 no_move_or_unclip=1' "$q/gui.log")" = 3
-            if grep -Fq 'MGL_CI_DISPLAY_ACTIVE mode=' "$q/gui.log";then grep -Fq 'MGL_CI_DISPLAY_RESTORED mode=' "$q/gui.log";fi
+            if grep -Fq 'MCT_CI_DISPLAY_ACTIVE mode=(1920, 1080,' "$q/gui.log";then grep -Fq 'MCT_CI_DISPLAY_RESTORED mode=' "$q/gui.log";else grep -Fq 'MCT_CI_DISPLAY_KEEP supported_actual_bounds=1' "$q/gui.log";fi
           fi
           grep -Eq 'MCT_PROCESS_OK rejected=[0-9]+ actual_native_place=1 survival_debit=1 actual_native_ray=1 actual_readonly_gpu_menu=2 native_close=1 cold_pristine=1 stale_unchanged=1 no_save=1 no_ordinary=1' "$q/gui.log"
       - uses: actions/checkout@v4
