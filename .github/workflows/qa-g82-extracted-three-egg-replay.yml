@@ -26,7 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           ref=09d29cfb72d3249f16d7d8e4384acd54306c7748
-          test "$(git rev-parse HEAD^)" = "$ref"
+          test "$(git rev-parse HEAD~2)" = "$ref"
+          test "$(git rev-parse HEAD^)" = 4894ae075850fd269bf5e9c1ada3ab65974a640a
           mapfile -t changed < <(git diff --name-only "$ref" HEAD)
           test "${#changed[@]}" = 3
           printf '%s\n' "${changed[@]}"
@@ -34,7 +35,8 @@ jobs:
           test "${changed[1]}" = jogo/src/render/shell_ui.rs
           test "${changed[2]}" = qa-trabalho/integracao/g82_three_eggs_windows.py
           git show "$ref:jogo/src/render/shell_ui.rs" > "$RUNNER_TEMP/prior-shell.rs"
-          python -c "from pathlib import Path; import os; old=(Path(os.environ['RUNNER_TEMP'])/'prior-shell.rs').read_bytes(); new=Path('jogo/src/render/shell_ui.rs').read_bytes(); assert new.startswith(old); assert new[len(old):].lstrip().startswith(b'#[cfg(all(test,'); print('G82_READER_APPEND_ONLY_OK')"
+          git show "HEAD:jogo/src/render/shell_ui.rs" > "$RUNNER_TEMP/current-shell.rs"
+          python -c "from pathlib import Path; import os; old=(Path(os.environ['RUNNER_TEMP'])/'prior-shell.rs').read_bytes(); new=(Path(os.environ['RUNNER_TEMP'])/'current-shell.rs').read_bytes(); assert new.startswith(old); assert new[len(old):].lstrip().startswith(b'#[cfg(all(test,'); print('G82_READER_APPEND_ONLY_OK')"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
