@@ -40,6 +40,7 @@ impl App {
         } else {
             dt / self.day.day_length_secs.max(1.)
         };
+        #[cfg(feature="visual-approved-native-rigs")]let prior_native_len=a.lhamas.len();
         if let Some(b) = a.ciclo(&self.world, self.player.pos, dias, !self.day.is_day()) {
             let v = a.visita.as_ref().unwrap();
             let tile = if b == Bebida::Leite {
@@ -50,6 +51,10 @@ impl App {
             self.particles
                 .spawn_burst(v.pos + Vec3::new(0., 1.5, 0.), tile, 8, 1., 1., 0.65);
         }
+        // Native ciclo either arrives (append) or expires (retain), never
+        // both in one call. Invalidate after each actual structural change.
+        #[cfg(feature="visual-approved-native-rigs")]
+        if self.approved_native_room&&a.lhamas.len()!=prior_native_len{if let Some(f)=self.serra.borrow_mut().as_mut(){f.begin_native(&a.lhamas);}}
         #[cfg(feature="qa-llama-player-lead")]
         if a.has_paid_leads(){
             let anchor=self.player.pos+Vec3::new(0.,0.9,0.);
@@ -185,6 +190,7 @@ impl App {
         crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
         let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
+        #[cfg(feature="visual-approved-native-rigs")]if self.approved_native_room{if let Some(f)=self.serra.borrow_mut().as_mut(){f.begin_native(&a.lhamas);}}
         let l = &mut a.lhamas[k];
         l.vida -= dano;
         if l.vida > 0. {
@@ -195,7 +201,13 @@ impl App {
                 // The attempt emits once, even if the existing contact
                 // sweep then hits a wall. No flight/AI timing claim.
                 self.audio.play_at(Sound::LlamaSpit,listener,right,boca);
+                // The optional renderer observes the struck native row
+                // before the existing immutable world contact query.
+                #[cfg(feature="visual-approved-native-rigs")]
+                let visual_receipt=(self.approved_native_room&&self.serra.borrow().is_some()).then(||(*l).clone());
                 let (contact,hit)=spit_contact(&self.world,boca,o,self.player.aabb());
+                #[cfg(feature="visual-approved-native-rigs")]
+                if let (Some(f),Some(receipt))=(self.serra.borrow_mut().as_mut(),visual_receipt.as_ref()){f.spit(k,self.start.elapsed().as_secs_f32(),contact,receipt);}
                 for n in 0..7 {
                     self.particles.spawn_burst(
                         boca + (contact - boca) * (n as f32 / 7.),
@@ -214,6 +226,7 @@ impl App {
             }
         } else {
             let mut l = a.lhamas.remove(k);
+            #[cfg(feature="visual-approved-native-rigs")]if self.approved_native_room{if let Some(f)=self.serra.borrow_mut().as_mut(){f.begin_native(&a.lhamas);}}
             a.lider = None;
             #[cfg(feature="qa-llama-player-lead")]
             if let Some(stack)=l.release_paid_lead(&self.items){l.carga.push(stack);}
@@ -296,7 +309,14 @@ impl App {
             push_fishing_line(out,self.player.eye()+f*0.6+r*0.35-Vec3::new(0.,0.3,0.),
                 l.pos+Vec3::new(0.,1.25,0.),r,self.light_at(l.pos));
         }
-        for l in a.lhamas.iter().filter(|l| perto(l.pos)) {
+        #[cfg(feature="visual-approved-native-rigs")]
+        let serra_room=self.approved_native_room&&self.world.dimension==Dimension::Overworld&&self.gfx.as_ref().is_some_and(|g|g.serra.is_some());
+        #[cfg(feature="visual-approved-native-rigs")]
+        if serra_room&&a.lhamas.iter().any(|l|perto(l.pos)){self.serra.borrow_mut().get_or_insert_with(Default::default).begin_native(&a.lhamas);}
+        for (_k,l) in a.lhamas.iter().enumerate().filter(|(_,l)| perto(l.pos)) {
+            #[cfg(feature="visual-approved-native-rigs")]
+            if serra_room && self.serra.borrow_mut().get_or_insert_with(Default::default).add(_k,l,self.player.eye(),
+                self.start.elapsed().as_secs_f32(),self.light_at(l.pos),a.visita.is_some()&&!l.domada){continue;}
             self.boss_vertices(
                 out,
                 &crate::mob_model::lhama(l),

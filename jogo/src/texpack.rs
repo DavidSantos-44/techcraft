@@ -3271,6 +3271,8 @@ pub struct PackReport {
 pub struct TexturePack {
     pub report: PackReport,
     pub(crate) source_path: PathBuf,
+    #[cfg(feature="visual-approved-native-rigs")]
+    panda_art_status: [Option<bool>;2],
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
     pub(crate) drop_icons: Vec<(crate::item::ItemId, Image)>,
@@ -3317,6 +3319,8 @@ fn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::Inve
 }
 
 impl TexturePack {
+    #[cfg(feature="visual-approved-native-rigs")]
+    pub(crate) fn panda_art_status(&self)->[Option<bool>;2]{self.panda_art_status}
     pub fn tile(&self, tile: u16) -> Option<&Image> {
         self.tiles.get(&tile)
     }
@@ -4108,6 +4112,84 @@ fn chest_icon(sheet: &Image) -> Image {
 /// Carrega e decodifica o pacote de `path` (.jar/.zip ou pasta).
 /// Erro só se a fonte nem abrir; textura faltante vira fallback
 /// procedural e entra no relatório, nunca derruba o jogo.
+// Only the already selected/decoded pack can authorize a Panda fallback.
+// Never assume a failed decode or truncated ZIP means absence.
+#[cfg(feature="visual-approved-native-rigs")]
+fn panda_entry_absent(source:&Source,rel:&str)->Option<bool>{
+    match source {
+        Source::Folder(roots)=>{
+            if roots.is_empty(){return None;}
+            let suffix=rel.strip_prefix("assets/minecraft/textures/")?;
+            let aliases=[rel.to_string(),format!("minecraft/textures/{suffix}"),format!("textures/{suffix}"),suffix.to_string()];
+            for root in roots{
+                // A known root may be missing an alias, but an unreadable
+                // or symlinked directory cannot prove absence.
+                match root.symlink_metadata(){
+                    Ok(m) if m.file_type().is_dir()=>{},
+                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,
+                    _=>return None,
+                }
+                for alias in &aliases {
+                    // Walk metadata only along the same four native paths.
+                    // A symlink or non-directory intermediate path is
+                    // ambiguous rather than a positive missing-file result.
+                    let mut p=root.clone();
+                    let components:Vec<_>=Path::new(alias).components().collect();
+                    for(i,c)in components.iter().enumerate(){
+                        p.push(c.as_os_str());
+                        match p.symlink_metadata(){
+                            Ok(m) if i+1==components.len()=>{let _=m;return Some(false);},
+                            Ok(m) if m.file_type().is_dir()=>{},
+                            Ok(_)=>return None,
+                            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>break,
+                            Err(_)=>return None,
+                        }
+                    }
+                }
+            }
+            Some(true)
+        },
+        Source::Zip{bytes,entries}=>{
+            if entries.contains_key(rel){return Some(false);}
+            // The existing index may skip invalid entries. Validate the
+            // complete central directory in the already owned memory,
+            // conservatively treating any matching suffix as present.
+            let tail=bytes.len().min(65_557);
+            let end=(bytes.len().checked_sub(tail)?..=bytes.len().checked_sub(22)?).rev()
+                .find(|&p|read_u32(bytes,p)==Some(0x0605_4b50))?;
+            if read_u16(bytes,end+4)?!=0||read_u16(bytes,end+6)?!=0{return None;}
+            let count=read_u16(bytes,end+10)?;
+            if count==u16::MAX||read_u16(bytes,end+8)?!=count{return None;}
+            if end.checked_add(22)?.checked_add(read_u16(bytes,end+20)? as usize)?!=bytes.len(){return None;}
+            let size=read_u32(bytes,end+12)? as usize;
+            let mut pos=read_u32(bytes,end+16)? as usize;
+            if pos.checked_add(size)?!=end{return None;}
+            let suffix=rel.strip_prefix("assets/minecraft/textures/")?.to_ascii_lowercase();
+            for _ in 0..count{
+                if read_u32(bytes,pos)!=Some(0x0201_4b50){return None;}
+                let n=read_u16(bytes,pos+28)? as usize;let x=read_u16(bytes,pos+30)? as usize;let c=read_u16(bytes,pos+32)? as usize;
+                let start=pos.checked_add(46)?;let stop=start.checked_add(n)?;
+                let name=std::str::from_utf8(bytes.get(start..stop)?).ok()?.replace('\\',"/").to_ascii_lowercase();
+                if name.ends_with(&suffix){return Some(false);}
+                pos=stop.checked_add(x)?.checked_add(c)?;
+                if pos>end{return None;}
+            }
+            (pos==end).then_some(true)
+        }
+    }
+}
+#[cfg(feature="visual-approved-native-rigs")]
+fn panda_pack_authority(source:&Source,tiles:&HashMap<u16,Image>)->[Option<bool>;2]{
+    [
+        (tex::TILE_PANDA_CORPO,tex::TILE_PANDA_ROSTO,"assets/minecraft/textures/entity/panda/panda.png"),
+        (tex::TILE_PANDA_MARROM_CORPO,tex::TILE_PANDA_MARROM_ROSTO,"assets/minecraft/textures/entity/panda/brown_panda.png")
+    ].map(|(body,face,path)|{
+        if tiles.contains_key(&body)||tiles.contains_key(&face){Some(true)}
+        else if panda_entry_absent(source,path)==Some(true){Some(false)}
+        else{None}
+    })
+}
+
 pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let source = Source::open(path)?;
     let mut report = PackReport {
@@ -4599,7 +4681,9 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_echo_hud, hud, sheets, paintings })
+    #[cfg(feature="visual-approved-native-rigs")]
+    let panda_art_status=panda_pack_authority(&source,&tiles);
+    Ok(TexturePack { report, source_path: path.to_path_buf(), #[cfg(feature="visual-approved-native-rigs")] panda_art_status, tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, #[cfg(feature="qa-recovery-compass-runtime")] recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_recovery_hud, #[cfg(feature="qa-recovery-native-items")] native_echo_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -5036,7 +5120,7 @@ fn witch_sheet_64x128_retains_each_texel_in_two_local_atlas_layers(){
         assert_eq!(hat.pixel(x,y),img.pixel(x,y+64));
     }}
     assert!(split_witch_sheet(&img.first_frame()).is_none());
-    let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),
+    let mut pack=TexturePack{report:PackReport::default(),source_path:PathBuf::new(),#[cfg(feature="visual-approved-native-rigs")] panda_art_status:[None;2],
         tiles:HashMap::new(),item_icons:HashMap::new(),drop_icons:Vec::new(),
         inventory_cubes:HashMap::new(),inventory_models:HashMap::new(),
         menu_icon_atlas:None,compass_hud:Vec::new(),#[cfg(feature="qa-recovery-compass-runtime")] recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_recovery_hud:Vec::new(),#[cfg(feature="qa-recovery-native-items")] native_echo_hud:None,hud:HudSprites::default(),
@@ -6537,4 +6621,23 @@ fn feedback_drop_exact_actual_local_pack_preserves_every_drop_pixel(){
         assert_eq!(&sprites.camadas[start..start+stride],pixels.as_slice(),"item {id:?}");
     }
     println!("FEEDBACK_DROP_EXACT_REAL_PACK_OK local_fixture_items={count} appended={appended} all_rgba_exact=1 no_foreign_art=1");
+}
+
+
+#[cfg(all(test,feature="visual-approved-native-rigs"))]
+#[test]
+fn panda_partial_mapping_fail_closed(){
+    let root=std::env::temp_dir().join(format!("tc-panda-partial-authority-{}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    struct Clean(PathBuf);impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());
+    let source=Source::Folder(vec![root]);
+    let mut tiles=HashMap::new();
+    assert_eq!(panda_pack_authority(&source,&tiles),[Some(false);2]);
+    let pixel=Image{width:1,height:1,rgba:vec![8,9,10,255]};
+    tiles.insert(tex::TILE_PANDA_CORPO,pixel.clone());
+    assert_eq!(panda_pack_authority(&source,&tiles),[Some(true),Some(false)]);
+    tiles.remove(&tex::TILE_PANDA_CORPO);tiles.insert(tex::TILE_PANDA_ROSTO,pixel);
+    assert_eq!(panda_pack_authority(&source,&tiles),[Some(true),Some(false)]);
+    println!("COMPOSITE_PANDA_PARTIAL_TILE_OK body_only=1 face_only=1 no_override=1");
 }

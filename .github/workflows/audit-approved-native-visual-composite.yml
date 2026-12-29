@@ -1,0 +1,307 @@
+name: Approved seven native rig composite isolated
+on:
+  push:
+    branches: ['dot/qa-approved-native-visual-composite']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra'
+  BASE: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap'
+jobs:
+  composite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact isolated parent and unchanged A/B native source
+        run: |
+          python - <<'PY'
+          import subprocess,tomllib
+          base="414ba73c0043c37875e90a26088d153278639499";a="ecc03bde84d4183a5c4ea53700304cd129c88519"
+          def git(*args):return subprocess.check_output(["git",*args],text=True).strip()
+          assert git("rev-parse","HEAD^")==base
+          rig=["jogo/src/render/bambu/benchmark.rs","jogo/src/render/bambu/gpu.rs","jogo/src/render/bambu/ground.rs","jogo/src/render/bambu/mod.rs","jogo/src/render/bambu/reference.rs","jogo/src/render/bambu/sculpt.rs","jogo/src/render/bambu/skin.wgsl","jogo/src/render/duna/benchmark.rs","jogo/src/render/duna/gpu.rs","jogo/src/render/duna/mod.rs","jogo/src/render/duna/reference.rs","jogo/src/render/duna/sculpt.rs","jogo/src/render/duna/skin.wgsl","jogo/src/render/felpa/benchmark.rs","jogo/src/render/felpa/gpu.rs","jogo/src/render/felpa/mod.rs","jogo/src/render/felpa/reference.rs","jogo/src/render/felpa/sculpt.rs","jogo/src/render/felpa/skin.wgsl","jogo/src/render/serra/benchmark.rs","jogo/src/render/serra/gpu.rs","jogo/src/render/serra/mod.rs","jogo/src/render/serra/sculpt.rs","jogo/src/render/serra/skin.wgsl"]
+          allow=set(rig+["jogo/Cargo.toml","jogo/src/render/mod.rs","jogo/src/render/aldeia.rs","jogo/src/texpack.rs","jogo/src/render/approved_visual_composite_scope.rs","jogo/src/render/approved_visual_composite.rs",".github/workflows/audit-approved-native-visual-composite.yml","jogo/docs/approved-native-visual-composite.md"])
+          assert set(git("-C","..","diff","--name-only",base,"HEAD").splitlines())==allow
+          for p in rig:assert git("rev-parse",f"HEAD:{p}")==git("rev-parse",f"{a}:{p}"),p
+          old=tomllib.loads(git("show",base+":jogo/Cargo.toml"))
+          new=tomllib.loads(git("show","HEAD:jogo/Cargo.toml"))
+          assert new["features"].pop("visual-approved-native-rigs")==["render"]
+          assert new==old
+          print("COMPOSITE_SOURCE_SCOPE_OK exact_A_rigs=24 parent_B4=1 paths=32 old_features_exact=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux native Gfx dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev xvfb xauth
+          ldconfig -p | grep -F 'libxkbcommon-x11.so'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Full existing G82 library and new opt-in library regression
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        run: |
+          set -euo pipefail
+          cargo test --locked --features "$FEATURES" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-fallback-off.log" 2>&1 || { tail -300 "$RUNNER_TEMP/native-fallback-off.log"; exit 1; }
+          cargo test --locked --features "$FEATURES,visual-approved-native-fallback,visual-approved-native-rigs" --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-fallback-on.log" 2>&1 || { tail -300 "$RUNNER_TEMP/native-fallback-on.log"; exit 1; }
+          grep -E 'NATIVE_FALLBACK_GUARD_OK|test result:' "$RUNNER_TEMP/native-fallback-on.log"
+          grep -q NATIVE_FALLBACK_GUARD_OK "$RUNNER_TEMP/native-fallback-on.log"
+          grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-fallback-on.log"
+          grep -q COMPOSITE_PANDA_PARTIAL_TILE_OK "$RUNNER_TEMP/native-fallback-on.log"
+          grep -q COMPOSITE_EXPLICIT_NO_PACK_OK "$RUNNER_TEMP/native-fallback-on.log"
+          for f in "$FEATURES" "$FEATURES,visual-approved-native-fallback,visual-approved-native-rigs"; do
+            cargo test --locked --features "$f" --lib general51_original_main_atlas_exact_witness -- --nocapture | tee "$RUNNER_TEMP/native-fallback-atlas.log"
+            if [ "$RUNNER_OS" = Linux ]; then grep -Fq 'layers=1317 sha=207e0e2c16717dd703bf9445255391693ae0b99469cb40e42563417d50e3da90' "$RUNNER_TEMP/native-fallback-atlas.log"; fi
+          done
+      - name: Build actual signed/native room preparations and two proof executables
+        run: |
+          set -euo pipefail
+          f="$FEATURES,visual-approved-native-fallback,visual-approved-native-rigs"
+          cargo build --locked --features "$f" --bin jogo-voxel-david --example qa_general78_station_stage --example qa_equine_cargo_stage --example qa_equine_breed_stage --example qa_ocelot_breed_stage --example qa_equine_egg_stage --example qa_skeleton_trap_stage --example qa_general53_native_hut_clock_stage
+          cargo test --locked --features "$FEATURES" --lib --no-run --message-format=json > "$RUNNER_TEMP/native-fallback-off-exe.jsonl"
+          cargo test --locked --features "$f" --lib --no-run --message-format=json > "$RUNNER_TEMP/native-fallback-on-exe.jsonl"
+      - name: Real Gfx ordinary bound native rooms, local loader guard and cold prior reader
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then export B_GFX_LINUX=1; fi
+          cat > "$RUNNER_TEMP/native-fallback-ci.py" <<'PY'
+          import json,os,pathlib,struct,subprocess,shutil,zlib
+          game=pathlib.Path.cwd()
+          work=pathlib.Path(os.environ["RUNNER_TEMP"])
+          def exe_from(name):
+              rows=[json.loads(x) for x in (work/name).read_text(encoding="utf-8").splitlines()]
+              exe=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("executable") and r.get("profile",{}).get("test") and "lib" in r["target"]["kind"]]
+              assert len(exe)==1,exe
+              return pathlib.Path(exe[0])
+          off=exe_from("native-fallback-off-exe.jsonl");on=exe_from("native-fallback-on-exe.jsonl")
+          extension=".exe" if os.name=="nt" else ""
+          def png(path,w,h,bias):
+              # Original synthetic CI sentinel only: no user/third-party art.
+              path.parent.mkdir(parents=True,exist_ok=True)
+              data=b"".join(b"\x00"+b"".join(bytes(((x*7+bias)%251,(y*11+bias*2)%251,170,255)) for x in range(w)) for y in range(h))
+              def ch(t,p):return struct.pack(">I",len(p))+t+p+struct.pack(">I",zlib.crc32(t+p)&0xffffffff)
+              path.write_bytes(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))+ch(b"IDAT",zlib.compress(data))+ch(b"IEND",b""))
+          pack=work/"native-fallback-private-synthetic";texture=pack/"assets/minecraft/textures"
+          png(texture/"block/stone.png",16,16,17);png(texture/"entity/cat/ocelot.png",64,32,57)
+          for n,label in enumerate(["donkey","mule","horse_skeleton","horse_zombie"]):png(texture/f"entity/horse/{label}.png",64,64,19+n*41)
+          empty=work/"native-fallback-empty-explicit-pack";empty.mkdir()
+          java=work/"native-fallback-no-java";java.mkdir()
+          appdata=work/"native-fallback-no-appdata";appdata.mkdir()
+          scopes=[("cargo","qa_equine_cargo_stage"),("equine-breed","qa_equine_breed_stage"),
+              ("ocelot-egg","qa_general78_station_stage"),("ocelot-breed","qa_ocelot_breed_stage"),
+              ("skeleton-egg","qa_equine_egg_stage"),("trap","qa_skeleton_trap_stage")]
+          cases=[(s,e,"off") for s,e in scopes]+[(s,e,"local") for s,e in scopes if s in ("cargo","ocelot-egg","skeleton-egg")]
+          cases += [("ocelot-egg","qa_general78_station_stage","absent"),("unknown",None,"off")]
+          env=dict(os.environ,DADOS_MINECRAFT="off",SONS_MINECRAFT="off",MINECRAFT_HOME=str(java),
+              APPDATA=str(appdata),TECHCRAFT_UPDATE_URL="off",JOGO_SEM_PAUSA="1")
+          for scene,program,art in cases:
+              root=work/f"native-fallback-{scene}-{art}"
+              if program:subprocess.check_call([str(game/"target/debug/examples"/(program+extension)),str(root)],env=dict(env,TEXTURAS_MINECRAFT="off"))
+              else:root.mkdir()
+              (root/"native-visual-b-proof.cfg").write_text("TECHCRAFT PRIVATE NATIVE FALLBACK PROOF 1\n",encoding="ascii")
+              proof=root/("native-fallback-proof"+extension);shutil.copy2(on,proof)
+              options=dict(env,NATIVE_FALLBACK_SCENE=scene,NATIVE_FALLBACK_ART=art,
+                  TEXTURAS_MINECRAFT=str(pack) if art=="local" else str(empty) if art=="absent" else "off")
+              args=[str(proof),"native_fallback_actual_process","--ignored","--nocapture","--test-threads=1"]
+              if os.environ.get("B_GFX_LINUX"):args=["xvfb-run","-a",*args]
+              print("ACTUAL_SCOPE",scene,art,flush=True)
+              result=subprocess.run(args,cwd=root,env=options,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              print(result.stdout,flush=True)
+              assert result.returncode==0
+              expected="NATIVE_FALLBACK_UNKNOWN_SCOPE_OK" if scene=="unknown" else "NATIVE_FALLBACK_ACTUAL_SCOPE_OK"
+              assert expected in result.stdout
+              if scene=="unknown":assert "NATIVE_FALLBACK_OPTIONAL_VALIDATION_OK" in result.stdout
+              if scene!="unknown":
+                  assert "NATIVE_FALLBACK_SAME_APP_ROOM_BOUNDARY_OK" in result.stdout
+                  assert ("NATIVE_FALLBACK_LOCAL_UV_EXACT_OK" if art=="local" else "NATIVE_FALLBACK_GPU_NATIVE_OK") in result.stdout
+                  reader=root/("native-fallback-predecessor"+extension);shutil.copy2(off,reader)
+                  read=subprocess.run([str(reader),"native_fallback_old_reader","--ignored","--nocapture","--test-threads=1"],cwd=root,env=options,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+                  print(read.stdout,flush=True);assert read.returncode==0 and "NATIVE_FALLBACK_PREVIOUS_READER_OK" in read.stdout
+          print("NATIVE_FALLBACK_ALL_DISPOSABLE_SCOPES_OK synthetic_local_route=3 absent=1 off=6 unknown=1",flush=True)
+          PY
+          python "$RUNNER_TEMP/native-fallback-ci.py" | tee "$RUNNER_TEMP/native-fallback-process.log"
+          grep -q NATIVE_FALLBACK_ALL_DISPOSABLE_SCOPES_OK "$RUNNER_TEMP/native-fallback-process.log"
+      - name: Actual mixed A and B native rooms, Panda art guards and old reader
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then export B_GFX_LINUX=1; fi
+          python - <<'PY' | tee "$RUNNER_TEMP/native-fallback-composite-process.log"
+          import json,os,pathlib,struct,subprocess,shutil,zlib
+          game=pathlib.Path.cwd();work=pathlib.Path(os.environ["RUNNER_TEMP"])
+          def exe_from(name):
+              rows=[json.loads(x) for x in (work/name).read_text(encoding="utf-8").splitlines()]
+              exe=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("executable") and r.get("profile",{}).get("test") and "lib" in r["target"]["kind"]]
+              assert len(exe)==1,exe
+              return pathlib.Path(exe[0])
+          off=exe_from("native-fallback-off-exe.jsonl");on=exe_from("native-fallback-on-exe.jsonl")
+          extension=".exe" if os.name=="nt" else ""
+          def png(path,w,h,bias):
+              path.parent.mkdir(parents=True,exist_ok=True)
+              data=b"".join(b"\x00"+b"".join(bytes(((x*7+bias)%251,(y*11+bias*2)%251,170,255)) for x in range(w)) for y in range(h))
+              def ch(t,p):return struct.pack(">I",len(p))+t+p+struct.pack(">I",zlib.crc32(t+p)&0xffffffff)
+              path.write_bytes(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))+ch(b"IDAT",zlib.compress(data))+ch(b"IEND",b""))
+          java=work/"composite-no-java";java.mkdir();appdata=work/"composite-no-appdata";appdata.mkdir()
+          env=dict(os.environ,DADOS_MINECRAFT="off",SONS_MINECRAFT="off",MINECRAFT_HOME=str(java),
+              APPDATA=str(appdata),TECHCRAFT_UPDATE_URL="off",JOGO_SEM_PAUSA="1")
+          env.pop("TECHCRAFT_JAVA_REF",None)
+          for art in ["mapped","partial","invalid","absent","unknown"]:
+              root=work/f"composite-room-{art}";hut=work/f"composite-hut-{art}"
+              p=work/f"composite-pack-{art}";p.mkdir()
+              if art=="unknown":p=p/"invalid.zip";p.write_bytes(b"not a supported package")
+              else:
+                  texture=p/"assets/minecraft/textures";png(texture/"block/stone.png",16,16,23)
+                  if art in ("mapped","partial","invalid"):png(texture/"entity/panda/panda.png",128,64,51)
+                  if art=="mapped":png(texture/"entity/panda/brown_panda.png",128,64,97)
+                  if art=="invalid":(texture/"entity/panda/brown_panda.png").write_bytes(b"invalid existing PNG")
+              options=dict(env,TEXTURAS_MINECRAFT=str(p),COMPOSITE_PANDA_ART=art)
+              subprocess.check_call([str(game/"target/debug/examples"/("qa_equine_cargo_stage"+extension)),str(root)],env=options)
+              subprocess.check_call([str(game/"target/debug/examples"/("qa_general53_native_hut_clock_stage"+extension)),str(hut)],env=options)
+              worlds=list((hut/"mundos").iterdir());assert len(worlds)==1 and worlds[0].is_dir() and not worlds[0].is_symlink()
+              dest=root/"mundos"/worlds[0].name;assert not dest.exists();shutil.copytree(worlds[0],dest)
+              (root/"approved-rigs-visual-root.txt").write_bytes(b"TECHCRAFT APPROVED NATIVE VISUAL ROOT 1\n")
+              (dest/"approved-rigs-visual-room.txt").write_bytes(b"TECHCRAFT APPROVED NATIVE VISUAL HUT 1\n")
+              (root/"approved-composite-private-proof.cfg").write_bytes(b"TECHCRAFT PRIVATE COMPOSITE PROOF 1\n")
+              proof=root/("composite-proof"+extension);shutil.copy2(on,proof)
+              args=[str(proof),"approved_composite_actual_process","--ignored","--nocapture","--test-threads=1"]
+              if os.environ.get("B_GFX_LINUX"):args=["xvfb-run","-a",*args]
+              result=subprocess.run(args,cwd=root,env=options,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              print(result.stdout,flush=True);assert result.returncode==0 and "COMPOSITE_ACTUAL_OK" in result.stdout
+              reader=root/("composite-predecessor"+extension);shutil.copy2(off,reader)
+              read=subprocess.run([str(reader),"approved_composite_previous_reader","--ignored","--nocapture","--test-threads=1"],cwd=root,env=options,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
+              print(read.stdout,flush=True);assert read.returncode==0 and "COMPOSITE_PREVIOUS_READER_OK" in read.stdout
+          print("COMPOSITE_ALL_ACTUAL_CASES_OK mapped=1 partial=1 present_invalid=1 absent=1 unknown=1",flush=True)
+          PY
+      - name: Actual existing G82 direct eggs and inherited G79/EGE1/CGE1 reader refusal
+        run: |
+          set -euo pipefail
+          exe=target/debug/jogo-voxel-david; farm=target/debug/examples/qa_general78_station_stage; equine=target/debug/examples/qa_equine_egg_stage; trap=target/debug/examples/qa_skeleton_trap_stage
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; farm="$farm.exe"; equine="$equine.exe"; trap="$trap.exe"; fi
+          "$farm" "$RUNNER_TEMP/native-fallback-old-farm"
+          "$equine" "$RUNNER_TEMP/native-fallback-old-equine"
+          "$trap" "$RUNNER_TEMP/native-fallback-old-trap"
+          python ../qa-trabalho/integracao/g80_merge_stage.py "$RUNNER_TEMP/native-fallback-old-combined" "$RUNNER_TEMP/native-fallback-old-farm" "$RUNNER_TEMP/native-fallback-old-equine" "$RUNNER_TEMP/native-fallback-old-trap"
+          python ../qa-trabalho/integracao/g81_common_egg_process.py "$exe" "$RUNNER_TEMP/native-fallback-old-combined" "$RUNNER_TEMP/native-fallback-old-witness" | tee "$RUNNER_TEMP/native-fallback-old-control.log"
+          grep -q GENERAL80_COMBINED_MENU_SCOPE_OK "$RUNNER_TEMP/native-fallback-old-control.log"
+          grep -q G81_ORDINARY_SCOPE_MENU_OK "$RUNNER_TEMP/native-fallback-old-control.log"
+          TECHCRAFT_EGE_WITNESS="$RUNNER_TEMP/native-fallback-old-witness" cargo test --locked --features "$BASE,qa-general79-composite" --lib equine_egg_feature_off_refuses_actual_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/native-fallback-old-ege.log"
+          grep -q EQUINE_EGG_FEATURE_OFF_OK "$RUNNER_TEMP/native-fallback-old-ege.log"
+          export TECHCRAFT_COMPOSITE_EGG_WITNESS="$RUNNER_TEMP/native-fallback-old-witness/actual-composite-myc1.dvxl"
+          export TECHCRAFT_CGE1_WITNESS="$RUNNER_TEMP/native-fallback-old-witness/stripped-composite-cge1.dvxl"
+          old="$BASE,qa-general79-parrot-myc"
+          cargo test --locked --features "$old" --lib mycelium_composite_old_reader_refuses_exact_native_chain -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/native-fallback-old-myc.log"
+          grep -q MYCELIUM_COMPOSITE_FEATURE_OFF_OK "$RUNNER_TEMP/native-fallback-old-myc.log"
+          cargo test --locked --features "$old" --lib creeper_egg_old_reader_refuses_positive_and_stripped -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/native-fallback-old-cge.log"
+          grep -q CREEPER_EGG_OLD_READER_OK "$RUNNER_TEMP/native-fallback-old-cge.log"
+      - name: All integration targets, exact prior checkout for inherited failures
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          prior="$RUNNER_TEMP/native-fallback-prior"
+          git worktree add --detach "$prior" 414ba73c0043c37875e90a26088d153278639499
+          export NATIVE_RIG_PRIOR="$prior/jogo"
+          python - <<'PY'
+          import json, os, pathlib, re, subprocess, tomllib
+          current=pathlib.Path.cwd()
+          os.environ["CARGO_TARGET_DIR"]=str(current/"target")
+          prior=pathlib.Path(os.environ["NATIVE_RIG_PRIOR"])
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"])
+          features=tomllib.loads((current/"Cargo.toml").read_text(encoding="utf-8"))["features"]
+          def closure(names):
+              out=set()
+              def add(n):
+                  if n in out:return
+                  out.add(n)
+                  for x in features.get(n,[]):
+                      if x in features:add(x)
+              for n in names.split(","):add(n)
+              return out
+          metadata=json.loads(subprocess.check_output(["cargo","metadata","--locked","--no-deps","--format-version=1"],text=True))
+          targets=next(p for p in metadata["packages"] if p["name"]=="jogo-voxel-david")["targets"]
+          tests={t["name"]:set(t.get("required-features",[])) for t in targets if "test" in t["kind"]}
+          def run(root,flags,name,tag,no_run=False):
+              args=["cargo","test","--locked","--features",flags,"--test",name]
+              args+=["--no-run"] if no_run else ["--","--test-threads=1","--nocapture"]
+              path=temp/f"native-fallback-{tag}-{name}.log"
+              with path.open("w",encoding="utf-8") as log:
+                  code=subprocess.run(args,cwd=root,stdout=log,stderr=subprocess.STDOUT,text=True).returncode
+              return code,path.read_text(encoding="utf-8",errors="replace")
+          def signature(log):
+              # Complete logs, no diagnostic tail slicing. Ignore only
+              # ANSI, process/thread ID, platform separator and duration.
+              lines=re.sub(r"\x1b\[[0-9;]*m","",log).splitlines()
+              errors=[i for i,x in enumerate(lines) if re.match(r"^error(?:\[E\d+\])?:",x)]
+              if errors:
+                  first=errors[0];last=errors[-1]
+                  if not re.match(r'^error: could not compile .+ due to \d+ previous error',lines[last]):return None
+                  return ("compiler",tuple(lines[first:last+1]))
+              panics=[]
+              for i,x in enumerate(lines):
+                  m=re.fullmatch(r"thread '(.+)' \(\d+\) panicked at (.+):",x)
+                  if not m:continue
+                  k=i+1
+                  while k<len(lines) and not lines[k].startswith("note: run with") and lines[k]!="FAILED":k+=1
+                  panics.append((m.group(1),m.group(2).replace(chr(92),"/"),tuple(lines[i+1:k])))
+              totals=[re.sub(r"; finished in .*$","",x) for x in lines if x.startswith("test result: FAILED.")]
+              if len(totals)!=1 or not panics:return None
+              failure_list=[]
+              for i,x in enumerate(lines):
+                  if x=="failures:":
+                      k=i+1
+                      while k<len(lines) and not lines[k].startswith("test result:"):k+=1
+                      names=sorted(y.strip() for y in lines[i+1:k] if y.strip())
+                      if "failures:" not in names:failure_list.append(names)
+              if len(failure_list)!=1 or sorted(p[0] for p in panics)!=failure_list[0]:return None
+              return ("runtime",tuple(sorted(panics)),tuple(failure_list[0]),totals[0])
+          inherited=[];failed=[];passed=[];skipped=[]
+          for label,flags in [("off",os.environ["FEATURES"]),("on",os.environ["FEATURES"]+",visual-approved-native-fallback,visual-approved-native-rigs")]:
+              for name,required in sorted(tests.items()):
+                  if not required.issubset(closure(flags)):
+                      skipped.append((label,name,sorted(required-closure(flags))))
+                      continue
+                  result,log=run(current,flags,name,label)
+                  if result==0:
+                      print("NATIVE_FALLBACK_INTEGRATION_PASS",label,name,flush=True);passed.append((label,name));continue
+                  b,control=run(prior,os.environ["FEATURES"]+(",visual-approved-native-fallback" if label=="on" else ""),name,"prior-"+label)
+                  sig=signature(log)
+                  # Compare actual diagnostics/failed test names; ambiguous
+                  # environment/resource failures are not inherited evidence.
+                  if b and sig is not None and sig==signature(control):
+                      inherited.append((label,name,sig))
+                      print("NATIVE_RIG_INHERITED_INTEGRATION_FAILURE",label,name,sig,flush=True)
+                  else:
+                      failed.append((label,name))
+                      print("COMPOSITE_NEW_OR_UNPROVEN_INTEGRATION_FAILURE",label,name,log,control,flush=True)
+          print("NATIVE_FALLBACK_INTEGRATION_SUMMARY",{"passed":passed,"inherited":inherited,"unsupported_feature":skipped,"new_or_unproven":failed},flush=True)
+          assert not failed,failed
+          # Inherited errors are explicitly not a green full matrix.
+          assert not inherited,("INHERITED RED",[(label,name) for label,name,_ in inherited])
+          PY
+      - name: Logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-fallback-${{ matrix.os }}-logs
+          path: ${{ runner.temp }}/native-fallback-*.log

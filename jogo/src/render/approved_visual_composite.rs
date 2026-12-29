@@ -1,0 +1,324 @@
+//! Private actual ordinary-menu proof for the seven-rig composite.
+//! Fixture carriers are existing typed native records, authored BEFORE open.
+//! The Cat is separately activated by the genuine natural witch-hut route.
+use super::*;
+const FIXTURE:&str="QA modelos nativos 199 204";
+const HUT:&str="Cabana, trepadeiras e relogio";
+const CONTROL:&str="QA controle sem marcador visual";
+const PANDA_NORMAL:u64=9199203;
+const PANDA_BROWN:u64=9199205;
+const CAMEL_ID:u64=9199207;
+
+fn bound_root()->std::path::PathBuf{
+    let binding=crate::launch_root::select_process().unwrap();
+    assert_eq!(binding.mode(),"normal");crate::launch_root::install_process_binding(&binding).unwrap();
+    let root=crate::launch_root::ordinary_end_root().unwrap().to_path_buf();
+    assert_eq!(std::fs::read(root.join("approved-composite-private-proof.cfg")).unwrap(),b"TECHCRAFT PRIVATE COMPOSITE PROOF 1\n");
+    root
+}
+fn entry(root:&Path,name:&str)->crate::shell::WorldEntry{
+    crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.name==name).unwrap()
+}
+fn fingerprint(a:&App)->String{
+    format!("{:?} {:?} {:?} {:?}",
+        crate::farm_save::snapshot(&a.mobs,a.farm_clock),a.world.aldeia.lhamas,
+        crate::hut_cat_native::snapshot(&a.mobs),a.mobs.iter().filter(|m|m.kind==MobKind::Camel).map(|m|(m.id,m.mount_saddled())).collect::<Vec<_>>())
+}
+#[test]
+#[ignore="actual previous reader of native fixture and hut saves"]
+fn approved_composite_previous_reader(){
+    let root=bound_root();
+    for(name,key)in[(FIXTURE,"fixture"),(HUT,"hut")]{
+        let e=entry(&root,name);let bytes=std::fs::read(&e.save_path).unwrap();
+        assert_eq!(bytes,std::fs::read(root.join(format!("composite-{key}-save.dvxl"))).unwrap());
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        equine_egg_app::menu_open(&mut a,name,&e.save_path).unwrap();
+        assert_eq!(fingerprint(&a),std::fs::read_to_string(root.join(format!("composite-{key}-state.txt"))).unwrap());
+        assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);
+    }
+    println!("COMPOSITE_PREVIOUS_READER_OK native_fixture=1 natural_hut=1 exact_bytes=2 exact_state=2");
+}
+
+#[cfg(all(feature="visual-approved-native-rigs",feature="visual-approved-native-fallback"))]
+mod on{
+    use super::*;
+    use super::super::approved_visual_composite_scope as scope;
+    use crate::{block::{AIR,STONE},item::{ITEM_WHEAT,ItemStack},panda::Personalidade};
+    use wgpu::*;
+    #[test]
+    fn approved_composite_no_pack_authority_is_explicit(){
+        for setting in [None,Some(""),Some("   "),Some("\t"),Some("missing.zip"),Some("auto")]{
+            assert_eq!(scope::no_pack_status(setting),[None;2]);
+        }
+        for setting in [Some("off"),Some("nenhum"),Some(" OFF ")]{
+            assert_eq!(scope::no_pack_status(setting),[Some(false);2]);
+        }
+        println!("COMPOSITE_EXPLICIT_NO_PACK_OK unknown=6 explicit=3 empty_refused=1");
+    }
+    fn put(path:&Path,data:&[u8]){
+        use std::io::Write;
+        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        f.write_all(data).unwrap();f.sync_all().unwrap();
+    }
+    fn prepare(root:&Path,name:&str,sign:bool)->crate::shell::WorldEntry{
+        let seed=73u64;let mut w=World::new(seed);
+        // Disposable visual fixture floor; not a natural spawn claim.
+        for z in 0..32{for x in 0..32{
+            w.set_block_quiet(crate::math::IVec3::new(x,219,z),STONE);
+            for y in 220..225{w.set_block_quiet(crate::math::IVec3::new(x,y,z),AIR);}
+        }}
+        let mut normal=Mob::new(MobKind::Panda,Vec3::new(6.5,220.,10.5),PANDA_NORMAL);
+        let mut brown=Mob::new(MobKind::Panda,Vec3::new(12.5,220.,10.5),PANDA_BROWN);
+        let mut camel=Mob::new(MobKind::Camel,Vec3::new(18.5,220.,10.5),CAMEL_ID);
+        normal.set_panda_genes(Personalidade::Normal,Personalidade::Normal);
+        brown.set_panda_genes(Personalidade::Marrom,Personalidade::Marrom);brown.make_juvenile();
+        normal.farm_kept=true;brown.farm_kept=true;camel.farm_kept=true;assert!(camel.saddle_pig());
+        assert_eq!((normal.id,brown.id,camel.id),(PANDA_NORMAL,PANDA_BROWN,CAMEL_ID));
+        let bodies=[normal,brown,camel];
+        let rows=crate::farm_save::snapshot(&bodies,0);
+        assert_eq!(rows.len(),3);w.set_farm_records(&rows).unwrap();assert!(w.set_pig_saddle_ids(&[CAMEL_ID]));
+        let mut l=crate::aldeia_zumbi::Lhama::nova(Vec3::new(9.5,220.,15.5),3);
+        l.domada=true;l.bau=true;l.cor=Some(crate::dye_palette::DyeColor::Red);
+        // Explicit preauthored legacy decoration/cargo; not a transaction
+        // demonstration. Identity stays the actual native ALZ row.
+        l.carga.push(ItemStack::new(&crate::item::ItemRegistry::new(),ITEM_WHEAT,3));
+        w.aldeia.lhamas.push(l);
+        let clock=crate::native_world_clock::Clock::from_parts(0,0,0,true).unwrap();
+        assert!(crate::native_world_clock::prepare_ordinary_preview(&mut w,clock));
+        let p=Vec3::new(9.5,220.,18.5);let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
+        let player=crate::save::PlayerSave::new(p,0.,0.,p,survival);
+        let e=crate::shell::create_world_entry(&root.join("mundos"),name,seed,GameMode::Survival.name()).unwrap();
+        let bytes=crate::save::game_to_bytes(&w,Some(&player),&Default::default());
+        put(&e.save_path,&bytes);
+        let loaded=crate::save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.world.farm_records(),rows);assert_eq!(loaded.world.aldeia.lhamas,w.aldeia.lhamas);
+        if sign{put(&e.dir.join(scope::ROOM_MARKER),scope::FIXTURE_SIGN);}
+        e
+    }
+    fn window()->(winit::event_loop::EventLoop<()>,Arc<Window>){
+        let mut b=winit::event_loop::EventLoop::builder();
+        #[cfg(target_os="linux")]{use winit::platform::x11::EventLoopBuilderExtX11;b.with_x11().with_any_thread(true);}
+        #[cfg(target_os="windows")]{use winit::platform::windows::EventLoopBuilderExtWindows;b.with_any_thread(true);}
+        let e=b.build().unwrap();#[allow(deprecated)] let w=Arc::new(e.create_window(Window::default_attributes()
+            .with_visible(false).with_inner_size(winit::dpi::PhysicalSize::new(800,600))).unwrap());(e,w)
+    }
+    fn open_again(a:&mut App,e:&crate::shell::WorldEntry){
+        assert_eq!(a.screen,ShellScreen::Title);
+        a.refresh_worlds();let update=a.updater.button_label();
+        let buttons=crate::shell::title_buttons_with_update(a.aspect(),!a.worlds.is_empty(),update.as_ref().map(|(l,v)|(l.as_str(),*v)));
+        a.mouse_ndc=buttons.iter().find(|b|b.id==crate::shell::ButtonId::Play&&b.enabled).unwrap().rect.center();
+        assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Worlds);
+        let path=e.save_path.canonicalize().unwrap();
+        let target=a.worlds.iter().position(|e|e.save_path.canonicalize().ok().as_ref()==Some(&path)).unwrap();
+        for _ in 0..a.worlds.len(){if a.world_selected==target{break;}let key=if a.world_selected<target{KeyCode::ArrowDown}else{KeyCode::ArrowUp};assert!(!a.shell_key(key));}
+        assert_eq!(a.world_selected,target);assert!(!a.shell_key(KeyCode::Enter));assert_eq!(a.screen,ShellScreen::Loading);
+        for _ in 0..8{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        assert_eq!(a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap(),path);
+    }
+    fn upload(a:&mut App)->[usize;7]{
+        let g=a.gfx.as_mut().unwrap();let mut n=[0;7];
+        if let(Some(r),Some(f))=(g.serra.as_mut(),a.serra.borrow().as_ref()){n[0]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.felpa.as_mut(),a.felpa.borrow().as_ref()){n[1]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.bambu.as_mut(),a.bambu.borrow().as_ref()){n[2]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.duna.as_mut(),a.duna.borrow().as_ref()){n[3]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.cangalha.as_mut(),a.cangalha.borrow().as_ref()){n[4]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.roseta.as_mut(),a.roseta.borrow().as_ref()){n[5]=r.upload(&g.queue,f);}
+        if let(Some(r),Some(f))=(g.vigilia.as_mut(),a.vigilia.borrow().as_ref()){n[6]=r.upload(&g.queue,f);}
+        n
+    }
+    fn pixels(a:&App,index:usize,target:Vec3)->usize{
+        use crate::math::{mat_mul,perspective,view_matrix};
+        let g=a.gfx.as_ref().unwrap();let eye=target+Vec3::new(2.,1.5,5.);
+        let mut u=Uniforms::zeroed();u.mvp=mat_mul(perspective(1.0,1.,0.1,320.),view_matrix(eye,(target-eye).normalized()));
+        u.light_mvp=u.mvp;u.camera_pos=[eye.x,eye.y,eye.z,160.];u.fog_color=[0.,0.,0.,300.];
+        u.light_color=[1.;4];u.sun_dir=[-0.5,0.77,0.39,0.];u.anim_params=[0.,1.,0.,0.];u.water_sprite_layers=water_sprite_layers(0);
+        g.queue.write_buffer(&g.uniform_buffer,0,bytemuck::bytes_of(&u));
+        let tex=g.device.create_texture(&TextureDescriptor{label:Some("composite native readback"),size:Extent3d{width:256,height:256,depth_or_array_layers:1},
+            mip_level_count:1,sample_count:1,dimension:TextureDimension::D2,format:g.config.format,usage:TextureUsages::RENDER_ATTACHMENT|TextureUsages::COPY_SRC,view_formats:&[]});
+        let view=tex.create_view(&Default::default());let depth=Gfx::make_depth(&g.device,256,256);
+        let read=g.device.create_buffer(&BufferDescriptor{label:None,size:256*256*4,usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+        let mut e=g.device.create_command_encoder(&Default::default());
+        {
+            let mut p=e.begin_render_pass(&RenderPassDescriptor{label:Some("composite real Gfx scopes"),color_attachments:&[Some(RenderPassColorAttachment{
+                view:&view,resolve_target:None,ops:Operations{load:LoadOp::Clear(Color::BLACK),store:StoreOp::Store}})],
+                depth_stencil_attachment:Some(RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(Operations{load:LoadOp::Clear(1.),store:StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None});
+            match index{
+                0=>if let Some(r)=g.serra.as_ref(){r.draw(&mut p,&g.bind_group);},
+                1=>if let Some(r)=g.felpa.as_ref(){r.draw(&mut p,&g.bind_group);},
+                2=>if let Some(r)=g.bambu.as_ref(){r.draw(&mut p,&g.bind_group);},
+                3=>if let Some(r)=g.duna.as_ref(){r.draw(&mut p,&g.bind_group);},
+                4=>if let Some(r)=g.cangalha.as_ref(){r.draw(&mut p,&g.bind_group);},
+                _=>unreachable!(),
+            }
+        }
+        e.copy_texture_to_buffer(ImageCopyTexture{texture:&tex,mip_level:0,origin:Origin3d::ZERO,aspect:TextureAspect::All},
+            ImageCopyBuffer{buffer:&read,layout:ImageDataLayout{offset:0,bytes_per_row:Some(1024),rows_per_image:Some(256)}},Extent3d{width:256,height:256,depth_or_array_layers:1});
+        g.queue.submit([e.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());
+        g.device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();let m=read.slice(..).get_mapped_range();
+        let n=m.chunks_exact(4).filter(|p|p[..3].iter().any(|&c|c!=0)).count();drop(m);read.unmap();n
+    }
+    // The native generic model's vertex positions include a wall-clock
+    // idle animation. Compare exact native tile/UV bits and bounded
+    // positions, not a fake frozen clock or a different synthetic mesh.
+    fn contains_native(all:&[GpuVertex],expected:&[GpuVertex])->bool{
+        !expected.is_empty()&&all.windows(expected.len()).any(|rows|rows.iter().zip(expected).all(|(a,b)|
+            a.tile==b.tile&&a.uv.map(f32::to_bits)==b.uv.map(f32::to_bits)&&
+            a.position.iter().zip(b.position).all(|(a,b)|(*a-b).abs()<0.05)))
+    }
+    fn aim(a:&mut App,feet:Vec3,target:Vec3){
+        a.player.pos=feet;a.player.vel=Vec3::ZERO;a.player.on_ground=true;
+        let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    }
+    fn draw_mob(a:&mut App,id:u64,index:usize,expected_rig:bool){
+        let pos=a.mobs.iter().find(|m|m.id==id).unwrap().pos;
+        aim(a,pos+Vec3::new(0.,0.,4.),pos+Vec3::new(0.,0.7,0.));
+        let before=fingerprint(a);let mut original=Vec::new();
+        a.mob_vertices(&mut original,a.mobs.iter().find(|m|m.id==id).unwrap());
+        assert!(!original.is_empty()&&a.world.is_resident(pos.block_pos()));
+        let all=a.take_entity_frame_with_view(1.25,None);let count=upload(a);
+        if expected_rig{
+            assert!(count[index]>0&&!contains_native(&all,&original),"optional native draw or duplicate {id}");
+            let n=pixels(a,index,pos+Vec3::new(0.,0.6,0.));assert!(n>25,"native readback {id} {n}");
+            // Hide only this renderer, preserving actual native body.
+            let g=a.gfx.as_mut().unwrap();
+            let(mut cat,mut panda,mut camel)=(None,None,None);
+            match index{1=>cat=g.felpa.take(),2=>panda=g.bambu.take(),3=>camel=g.duna.take(),_=>unreachable!()}
+            let legacy=a.take_entity_frame_with_view(1.25,None);
+            assert!(contains_native(&legacy,&original),"native fallback lost {id}");
+            let g=a.gfx.as_mut().unwrap();
+            match index{1=>g.felpa=cat,2=>g.bambu=panda,3=>g.duna=camel,_=>unreachable!()}
+            println!("COMPOSITE_NATIVE_DRAW_OK id={id} index={index} pixels={n} no_duplicate=1 native_fallback=1");
+        }else{
+            assert!(contains_native(&all,&original),"existing mapped/unknown UV body changed");
+            println!("COMPOSITE_PANDA_LEGACY_UV_OK id={id} vertices={} exact_tile_uv=1",original.len());
+        }
+        assert_eq!(fingerprint(a),before);
+    }
+    fn save_title(a:&mut App){
+        equine_egg_app::menu_save_title(a).unwrap();
+        assert!(!a.approved_native_room);assert!(a.take_entity_frame_with_view(1.3,None).is_empty());
+        assert_eq!(upload(a),[0;7]);
+    }
+    fn body(kind:MobKind,p:Vec3,id:u64)->Mob{
+        let mut m=Mob::new(kind,p,id);
+        assert_eq!(m.id,id,"test fixture must use a canonical native Mob ID");
+        m.farm_kept=matches!(kind,MobKind::Panda|MobKind::Camel);m
+    }
+    fn llama(p:Vec3)->crate::aldeia_zumbi::Lhama{
+        let mut l=crate::aldeia_zumbi::Lhama::nova(p,3);l.domada=true;l.bau=true;
+        l.cor=Some(crate::dye_palette::DyeColor::Red);l
+    }
+    #[test]
+    fn approved_native_rigs_admission(){
+        let p=Vec3::new(4.,70.,4.);
+        let eye=p+Vec3::new(0.,1.,5.);let far=eye+Vec3::new(0.,0.,100.);
+        let light=[1.,0.];
+        let cat=body(MobKind::Cat,p,9199201);
+        let panda=body(MobKind::Panda,p,PANDA_NORMAL);
+        let camel=body(MobKind::Camel,p,CAMEL_ID);
+        let before=crate::farm_save::snapshot(&[panda.clone(),camel.clone()],0);
+        let mut f=felpa::Frame::default();let mut b=bambu::Frame::default();let mut d=duna::Frame::default();
+        assert!(!f.native_cat(&panda,eye,1.,light));assert!(!b.panda(&cat,eye,1.,light));assert!(!d.native_camel(&cat,eye,1.,light));
+        assert!(!f.native_cat(&cat,far,1.,light));assert!(!b.panda(&panda,far,1.,light));assert!(!d.native_camel(&camel,far,1.,light));
+        // Repeated admissions exercise complete rig cap; a false return
+        // selects existing legacy renderer, never a partial rig.
+        for i in 0..128u64{
+            assert!(f.native_cat(&body(MobKind::Cat,p,9199201+i*(1u64<<32)),eye,1.,light));
+            assert!(b.panda(&body(MobKind::Panda,p,PANDA_NORMAL+i*2),eye,1.,light));
+            assert!(d.native_camel(&body(MobKind::Camel,p,CAMEL_ID+i*2),eye,1.,light));
+        }
+        assert!(!f.native_cat(&cat,eye,1.1,light));assert!(!b.panda(&panda,eye,1.1,light));assert!(!d.native_camel(&camel,eye,1.1,light));
+        f.clear();b.clear();d.clear();
+        assert!(f.native_cat(&cat,eye,1.2,light));assert!(b.panda(&panda,eye,1.2,light));assert!(d.native_camel(&camel,eye,1.2,light));
+        assert_eq!(crate::farm_save::snapshot(&[panda,camel],0),before);
+        let mut s=serra::Frame::default();let l=llama(p);let copy=l.clone();
+        s.begin_native(std::slice::from_ref(&l));assert!(s.add(0,&l,eye,1.,light,false));
+        assert!(!s.add(usize::MAX,&l,eye,1.,light,false));assert_eq!(l,copy);
+        println!("NATIVE_RIG_ADMISSION_OK bodies=4 whole_cap=3 far_fallback=3 wrong_kind=3 full_u64_identity=1 native_save_projection_exact=1");
+    }
+    #[test]
+    #[ignore="actual signed disposable mixed native App/Gfx rooms"]
+    fn approved_composite_actual_process(){
+        let root=bound_root();assert!(scope::root_authenticated());
+        let fixture=prepare(&root,FIXTURE,true);let control=prepare(&root,CONTROL,false);
+        let hut=entry(&root,HUT);assert!(scope::signed_room(&fixture.save_path)&&scope::signed_room(&hut.save_path));
+        assert!(!scope::signed_room(&control.save_path));
+        let cargo=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.dir.join("equine-cargo-cena.cfg").is_file()).unwrap();
+        let art=std::env::var("COMPOSITE_PANDA_ART").unwrap();
+        let expect=match art.as_str(){"mapped"=>[Some(true),Some(true)],"partial"=>[Some(true),Some(false)],
+            "invalid"=>[Some(true),None],"absent"=>[Some(false);2],"unknown"=>[None;2],_=>panic!("art case")};
+        let(_event,w)=window();let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.gfx=Some(Gfx::new(w).unwrap());
+        assert_eq!(a.gfx.as_ref().unwrap().panda_native_art,expect);
+        assert_eq!(a.gfx.as_ref().unwrap().bambu.is_some(),expect.contains(&Some(false)));
+        assert!(a.bambu.borrow().is_none());
+        equine_egg_app::menu_open(&mut a,FIXTURE,&fixture.save_path).unwrap();
+        assert!(a.approved_native_room);
+        let normal=a.mobs.iter().find(|m|m.id==PANDA_NORMAL).unwrap();let brown=a.mobs.iter().find(|m|m.id==PANDA_BROWN).unwrap();
+        let camel=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+        assert_eq!((normal.panda_personalidade(),brown.panda_personalidade()),(Personalidade::Normal,Personalidade::Marrom));
+        assert!(!normal.is_juvenile()&&brown.is_juvenile()&&camel.mount_saddled());
+        assert_eq!(a.world.aldeia.lhamas.len(),1);assert!(a.world.aldeia.lhamas[0].bau&&a.world.aldeia.lhamas[0].domada);
+        draw_mob(&mut a,PANDA_NORMAL,2,expect[0]==Some(false));
+        draw_mob(&mut a,PANDA_BROWN,2,expect[1]==Some(false));
+        if !expect.contains(&Some(false)){assert!(a.bambu.borrow().is_none());}
+        draw_mob(&mut a,CAMEL_ID,3,true);
+        let llama=a.world.aldeia.lhamas[0].pos;
+        aim(&mut a,llama+Vec3::new(0.,0.,3.),llama+Vec3::new(0.,0.25,0.));
+        let before=fingerprint(&a);let mut legacy=Vec::new();
+        a.boss_vertices(&mut legacy,&crate::mob_model::lhama(&a.world.aldeia.lhamas[0]),llama,a.world.aldeia.lhamas[0].yaw,[1.,0.94,0.85],a.light_at(llama));
+        let verts=a.take_entity_frame_with_view(1.25,None);assert!(!contains_native(&verts,&legacy));assert!(upload(&mut a)[0]>0);
+        assert!(pixels(&a,0,llama+Vec3::new(0.,0.8,0.))>25);assert_eq!(fingerprint(&a),before);
+        let serra=a.gfx.as_mut().unwrap().serra.take();let fallback=a.take_entity_frame_with_view(1.25,None);assert!(contains_native(&fallback,&legacy));a.gfx.as_mut().unwrap().serra=serra;
+        // Real player melee ray, native hit/contact/particles/audio remain
+        // unchanged; the A visual receipt observes only this native hit.
+        a.settings.difficulty=crate::shell::Difficulty::Normal;
+        a.attack_cooldown=0.;a.mouse_left=true;a.grabbed=true;a.ui_open=false;
+        let hp=a.world.aldeia.lhamas[0].vida;a.particles.clear();a.break_tick(0.05);a.mouse_left=false;
+        assert!(a.world.aldeia.lhamas[0].vida<hp);assert_eq!(a.particles.len(),7);
+        assert!(a.audio.drain_test_events().contains(&Sound::LlamaSpit));
+        let _=a.take_entity_frame_with_view(1.3,None);assert!(upload(&mut a)[0]>0);
+        // Observe actual normal native movement, not a synthetic pose
+        // scenario; the fixture is labelled separately from natural spawn.
+        let old=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase;
+        for _ in 0..80{assert!(a.update_world_if_playing(0.05));if a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase!=old{break;}}
+        assert_ne!(a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase,old,"native Camel motion not observed");
+        draw_mob(&mut a,CAMEL_ID,3,true);
+        let state=fingerprint(&a);assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&fixture.save_path).unwrap();
+        let _=a.take_entity_frame_with_view(1.3,None);assert_eq!(fingerprint(&a),state);assert!(a.save_game());assert_eq!(std::fs::read(&fixture.save_path).unwrap(),bytes);
+        save_title(&mut a);
+        let snapshot=std::fs::read(&fixture.save_path).unwrap();
+        put(&root.join("composite-fixture-save.dvxl"),&snapshot);
+        put(&root.join("composite-fixture-state.txt"),state.as_bytes());
+        // Same App, B signed cargo room, then normal unmarked control.
+        open_again(&mut a,&cargo);assert!(!a.approved_native_room);
+        let old_b=a.gfx.as_ref().unwrap().equine_native_local_art;
+        let h=a.horses.records().iter().find(|h|a.horses.equine(h.id).is_some_and(|v|v.species()==crate::equine_cargo::Species::Donkey)).unwrap().pos;
+        aim(&mut a,h+Vec3::new(0.,0.,4.),h+Vec3::new(0.,0.7,0.));
+        let _=a.take_entity_frame_with_view(1.3,None);let n=upload(&mut a);assert_eq!(&n[..4],&[0;4]);
+        if old_b==Some(false){assert!(n[4]>0&&pixels(&a,4,h+Vec3::new(0.,0.7,0.))>25);}
+        else{assert_eq!(n[4],0);}
+        save_title(&mut a);
+        open_again(&mut a,&control);assert!(!a.approved_native_room);
+        let _=a.take_entity_frame_with_view(1.3,None);assert_eq!(upload(&mut a),[0;7]);save_title(&mut a);
+        open_again(&mut a,&fixture);assert!(a.approved_native_room);
+        assert_eq!(fingerprint(&a),state);assert_eq!(std::fs::read(&fixture.save_path).unwrap(),snapshot);
+        assert_eq!(upload(&mut a),[0;7]);save_title(&mut a);
+        // Real natural hut resident, not injected or aliased Cat.
+        open_again(&mut a,&hut);assert!(a.approved_native_room);
+        let seed=191;let plan=(-5..=5).flat_map(|z|(-5..=5).map(move|x|(x,z)))
+            .find_map(|r|crate::estruturas_menores::minor_plan(seed,r,crate::estruturas_menores::MinorKind::WitchHut)).unwrap();
+        let cat_at=plan.mobs.iter().find(|(k,_)|*k==MobKind::Cat).unwrap().1;
+        a.world.generate_area(ChunkPos::from_world(plan.center.x,plan.center.z),2);
+        let feet=Vec3::new(plan.center.x as f32+0.5,plan.center.y as f32+4.,plan.center.z as f32+0.5);
+        a.player.pos=feet;a.eco=None;a.village_timer=0.;assert!(a.update_world_if_playing(0.05));
+        let cat=a.mobs.iter().find(|m|m.kind==MobKind::Cat&&m.home_center==Some(plan.center)).unwrap();
+        let id=cat.id;assert!(a.structures.delivered.contains(&cat_at));#[cfg(feature="qa-cat-arena")] assert!(a.cat_qa.is_none());
+        draw_mob(&mut a,id,1,true);
+        let hut_state=fingerprint(&a);save_title(&mut a);let hut_bytes=std::fs::read(&hut.save_path).unwrap();
+        put(&root.join("composite-hut-save.dvxl"),&hut_bytes);put(&root.join("composite-hut-state.txt"),hut_state.as_bytes());
+        open_again(&mut a,&hut);assert!(a.approved_native_room);assert_eq!(fingerprint(&a),hut_state);
+        assert_eq!(upload(&mut a),[0;7]);
+        println!("COMPOSITE_ACTUAL_OK art={art} native_fixture=1 natural_hut=1 same_app_boundaries=4 native_motion=1 native_receipt=1 exact_cold=2 no_normal_activation=1");
+    }
+}

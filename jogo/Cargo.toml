@@ -138,6 +138,8 @@ visual-aranha-astra = ["render"]
 visual-cavalo-astra = ["render"]
 # Optional fallback art only; no native gameplay dependency.
 visual-approved-native-fallback = ["render"]
+# Optional native visual QA only; ordinary profiles remain unchanged.
+visual-approved-native-rigs = ["render"]
 # Isolated adapted #186; never included in default.
 visual-shulker-astra = ["render"]
 qa-shulker-geodo-render-proof = ["visual-shulker-astra"]
