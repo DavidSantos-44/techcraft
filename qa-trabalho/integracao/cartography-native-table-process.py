@@ -6,6 +6,24 @@ from map_app_live_craft_process import Input
 mgl.TITLE="TechCraft MCT QA - bancada nativa"
 sha=mgl.sha;files=mgl.files;wait=mgl.wait;stop=mgl.stop
 LEAF="qa-cartography-table-native";ARG="--techcraft-cartography-table-native"
+class CapturedInput(Input):
+    def place_actual_window(self):
+        # MCT begins in native Playing with App-owned cursor capture. The
+        # inherited title-menu helper must not move or unclip this window.
+        W=self.W;u=self.u;self.focus()
+        rect=W.RECT();origin=W.POINT(0,0)
+        assert u.GetClientRect(self.h,C.byref(rect)) and u.ClientToScreen(self.h,C.byref(origin))
+        width=rect.right-rect.left;height=rect.bottom-rect.top
+        vx,vy,vw,vh=[u.GetSystemMetrics(i) for i in (76,77,78,79)]
+        assert width>0 and height>0 and vx<=origin.x and vy<=origin.y and origin.x+width<=vx+vw and origin.y+height<=vy+vh,("MCT actual captured client outside virtual desktop",origin.x,origin.y,width,height,vx,vy,vw,vh)
+        clip=W.RECT();cursor=W.POINT();assert u.GetClipCursor(C.byref(clip)) and u.GetCursorPos(C.byref(cursor))
+        assert clip.right-clip.left==clip.bottom-clip.top==1 and origin.x<=clip.left<origin.x+width and origin.y<=clip.top<origin.y+height,(clip.left,clip.top,clip.right,clip.bottom)
+        assert (cursor.x,cursor.y)==(clip.left,clip.top)
+        target=u.WindowFromPoint(cursor);assert target and u.GetAncestor(target,2)==self.h and u.GetForegroundWindow()==self.h
+        # Later menu clicks still use inherited physical target/cursor/
+        # foreground checks; the app itself must release its cursor.
+        self.bounds=(vx,vy,vx+vw,vy+vh)
+        print(f"MCT_OS_CAPTURED_WINDOW_OK client={origin.x},{origin.y},{width},{height} clip={clip.left},{clip.top},{clip.right},{clip.bottom} desktop={vx},{vy},{vw},{vh} foreground=1 cursor_owner=1 full_client=1 no_move_or_unclip=1",flush=True)
 def run():
     app,ordinary,outer,marked,plain,source=sys.argv[1:]
     initial=pathlib.Path(outer).read_bytes();foreign=[pathlib.Path(x).read_bytes() for x in (marked,plain)]
@@ -62,7 +80,7 @@ def run():
                     return wait(proc,get)
                 try:
                     first=frame(lambda k:k["placed"]==k["menu"]=="0" and k["stock"]=="1" and k["ray"]=="3")
-                    ui=Input(proc.pid);assert any("MCT_SAVE_REFUSED transient_no_save=1" in x for x in logs());exact()
+                    ui=CapturedInput(proc.pid);assert any("MCT_SAVE_REFUSED transient_no_save=1" in x for x in logs());exact()
                     fn(proc,ui,frame,logs,first)
                 except Exception:
                     print(out.read_text(errors="replace")[-60000:],flush=True);raise
