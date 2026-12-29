@@ -370,7 +370,7 @@ impl App{
         if let Some(e)=s.failure.as_ref(){return Err(e.clone());}
         s.cap.recheck(false).map_err(|e|format!("MLC stale lease {e:?}"))?;
         let live=matches!(self.screen,ShellScreen::Playing|ShellScreen::Paused);
-        if live&&!self.map_live_runtime_valid(){return Err("MLC unsupported runtime state or resident boundary".into());}
+        if live&&!self.map_live_runtime_valid(){s.cap.recheck(false).map_err(|e|format!("MLC stale lease {e:?}"))?;return Err("MLC unsupported runtime state or resident boundary".into());}
         if matches!(self.screen,ShellScreen::Death|ShellScreen::Settings|ShellScreen::Create){return Err("MLC unsupported shell".into());}
         let capture=s.cap.capture();
         let row=self.map_app_readonly.as_ref().ok_or("MLC native map rows missing")?;
