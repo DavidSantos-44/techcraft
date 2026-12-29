@@ -59,24 +59,41 @@ jobs:
           else: print("NATIVE_RIG_BASE_MASMORRA_NOW_BUILDS")
           print(text[-8000:])
           PY
-      - name: Feature off full main regression
+      - name: Compile and exercise the new opt-in native admission before long regressions
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
         working-directory: jogo
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --features main-consolidada --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-off.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-off.log"; exit 1; }
+          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib approved_native_rigs_admission -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-rig-admission.log"
+          grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-rig-admission.log"
+      - name: Feature off full main regression
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-off.log" 2>&1 || { grep -n -A12 -B4 -E "panicked at|FAILED|failures:" "$RUNNER_TEMP/native-rig-off.log" | tail -180 || true; tail -250 "$RUNNER_TEMP/native-rig-off.log"; exit 1; }
           grep 'test result:' "$RUNNER_TEMP/native-rig-off.log"
           grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-off.log"
       - name: Feature on full regression and compiler checks
+        env:
+          TECHCRAFT_PERF_VISIBLE_QUEUE: '1'
         working-directory: jogo
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
+          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { grep -n -A12 -B4 -E "panicked at|FAILED|failures:" "$RUNNER_TEMP/native-rig-on.log" | tail -180 || true; tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
           grep -E 'NATIVE_RIG_ADMISSION_OK|test result:' "$RUNNER_TEMP/native-rig-on.log"
           grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-rig-on.log"
           grep -q SERRA_NATIVE_NO_HISTORY_TRANSFER_OK "$RUNNER_TEMP/native-rig-on.log"
           grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-on.log"
+      - name: Ordinary executable compile without gate environment override
+        working-directory: jogo
+        shell: bash
+        run: |
           cargo build --locked --features main-consolidada,visual-approved-native-rigs --bin jogo-voxel-david
       - name: Real App native objects, actual Gfx pixels, cold room and save
         working-directory: jogo
@@ -163,7 +180,7 @@ jobs:
               return code,path.read_text(encoding="utf-8",errors="replace")
           def signature(log):
               return ([x.strip() for x in log.splitlines() if re.match(r"^error\[E\d+\]:",x.strip())],
-                      [x.strip() for x in log.splitlines() if re.match(r"^--> (tests|src)/",x.strip())],
+                      [x.strip().replace(chr(92),"/") for x in log.splitlines() if re.match(r"^--> (tests|src)/",x.strip().replace(chr(92),"/"))],
                       [x.strip() for x in log.splitlines() if " ... FAILED" in x or "---- " in x and " stdout ----" in x])
           inherited=[];failed=[];passed=[];skipped=[]
           for label,flags in [("off","main-consolidada"),("on","main-consolidada,visual-approved-native-rigs")]:
