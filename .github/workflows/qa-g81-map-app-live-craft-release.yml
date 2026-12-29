@@ -33,7 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           parent=e2022ffca274b524b06b966d45488147a28e7c06
-          test "$(git rev-parse HEAD^)" = "$parent"
+          test "$(git rev-parse HEAD^)" = eeec8751ace09188f37353854af26bef22a74cb6
+          test "$(git rev-parse HEAD~2)" = "$parent"
           cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
           .github/workflows/qa-g81-map-app-live-craft-release.yml
           qa-trabalho/integracao/map-app-live-craft-release.md
@@ -58,21 +59,29 @@ jobs:
           export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")"
           runtime="$RUNNER_TEMP/mlc-runtime/jogo"
           cargo build --release --locked --manifest-path "$runtime/Cargo.toml" --no-default-features --features qa-cartography-app-live-craft --bin jogo-voxel-david --example map_live_craft_author
-          cp jogo/target/release/jogo-voxel-david.exe "$q/app.exe"
-          cp jogo/target/release/examples/map_live_craft_author.exe "$q/author.exe"
-          "$q/author.exe" plain > "$q/plain-native.dvxl"
-          "$q/author.exe" native > "$q/positive-native.dvxl"
-          "$q/author.exe" outer > "$q/outer.mcq2"
-          "$q/author.exe" stripped > "$q/stripped.dvxl"
-          test "$(sha256sum "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
-          sha256sum "$q/app.exe" "$q/outer.mcq2"
+          cp jogo/target/release/jogo-voxel-david.exe "$q/app.exe" || { echo MLC_RELEASE_COPY_APP_FAILED; exit 1; }
+          cp jogo/target/release/examples/map_live_craft_author.exe "$q/author.exe" || { echo MLC_RELEASE_COPY_AUTHOR_FAILED; exit 1; }
+          "$q/author.exe" plain > "$q/plain-native.dvxl" || { echo MLC_RELEASE_AUTHOR_PLAIN_FAILED; exit 1; }
+          "$q/author.exe" native > "$q/positive-native.dvxl" || { echo MLC_RELEASE_AUTHOR_NATIVE_FAILED; exit 1; }
+          "$q/author.exe" outer > "$q/outer.mcq2" || { echo MLC_RELEASE_AUTHOR_OUTER_FAILED; exit 1; }
+          "$q/author.exe" stripped > "$q/stripped.dvxl" || { echo MLC_RELEASE_AUTHOR_STRIPPED_FAILED; exit 1; }
+          # Hash stdin, not a Windows filename whose backslashes may cause
+          # GNU sha256sum to escape the printed record with a leading slash.
+          for f in app.exe author.exe plain-native.dvxl positive-native.dvxl outer.mcq2 stripped.dvxl; do
+            test -s "$q/$f" || { echo "MLC_RELEASE_EMPTY_FILE $f"; exit 1; }
+            digest="$(sha256sum < "$q/$f" | cut -d' ' -f1)"
+            bytes="$(wc -c < "$q/$f")"
+            printf 'MLC_RELEASE_AUTHORED file=%s bytes=%s sha256=%s\n' "$f" "$bytes" "$digest"
+          done
+          pristine="$(sha256sum < "$q/outer.mcq2" | cut -d' ' -f1)"
+          test "$pristine" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f || { echo "MLC_RELEASE_PRISTINE_MISMATCH actual=$pristine"; exit 1; }
           for mixed in qa-cartography-app-live qa-cartography-app-craft qa-cartography-map2-app; do
             if cargo check --locked --manifest-path "$runtime/Cargo.toml" --no-default-features --features "qa-cartography-app-live-craft,$mixed" --bin jogo-voxel-david > "$q/mixed-$mixed.log" 2>&1; then exit 1; fi
             grep -Fq 'exclusive no-default profile' "$q/mixed-$mixed.log"
           done
           python qa-trabalho/integracao/map_app_live_craft_release.py "$(cygpath -w "$q/disposable.zip")" "$(cygpath -w "$q/app.exe")" "$(cygpath -w "$q/outer.mcq2")" | tee "$q/archive.log"
           grep -Fq 'MLC_RELEASE_ARCHIVE_OK files=7 pristine=8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f' "$q/archive.log"
-          sha256sum "$q/disposable.zip" > "$q/archive.sha256"
+          sha256sum < "$q/disposable.zip" | cut -d' ' -f1 > "$q/archive.sha256"
       - uses: actions/checkout@v4
         with:
           ref: 7333155dc46b30629995a3933e5b9696beffa53c
@@ -215,7 +224,7 @@ jobs:
         run: |
           set -euo pipefail
           q="$RUNNER_TEMP/mlc-release"
-          test "$(sha256sum "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
+          test "$(sha256sum < "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
           test -s "$q/disposable.zip"
-          sha256sum -c "$q/archive.sha256"
+          test "$(sha256sum < "$q/disposable.zip" | cut -d' ' -f1)" = "$(cat "$q/archive.sha256")"
           echo MLC_RELEASE_VALIDATION_OK exact_release=1 cap1=1 cap0_external=1 native_a_b_c=2 old_reader_sets=2 reciprocal_sets=2 no_product_source_change=1 no_upload=1
