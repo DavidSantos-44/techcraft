@@ -148,6 +148,9 @@ impl App {
             (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus()).max(0.)
         };
         let death = self.horses.hurt(id, damage, creative);
+        if death.is_some(){
+            if let Some(rider)=self.mobs.iter_mut().find(|m|crate::horse::mounted(m.id)&&m.id as u32==id){rider.id^=1u64<<48;}
+        }
         self.break_cooldown = 0.25;
         self.breaking.reset();
         if self.survival.mode == GameMode::Survival {
@@ -214,6 +217,7 @@ impl App {
         #[cfg(feature="visual-cavalo-astra")]
         if !matches!(event,RidingEvent::None) {
             self.alazao.get_mut().rear(before,self.start.elapsed().as_secs_f32());
+            self.vigilia.get_mut().rear(before,self.start.elapsed().as_secs_f32());
         }
         match event {
             RidingEvent::Bucked(pos) => { self.leave_horse(pos); return true; }
@@ -253,6 +257,10 @@ impl App {
                 let d=(self.player.pos-h.pos).length();
                 if d>64. || !self.world.is_resident(h.pos.block_pos()) {continue;}
                 if _view.is_some_and(|v|outside_entity_sides(v,h.pos+Vec3::new(0.,1.1,0.),2.4)){continue;}
+                if let Some(kind)=self.horses.night.get(&h.id){
+                    let demo=self.base_seed==20261231&&self.current_world.as_ref().is_some_and(|w|w.slug=="astra-vigilia");
+                    self.vigilia.borrow_mut().horse(i,h,*kind==crate::horse::Night::Rot,d,_time,self.light_at(h.pos+Vec3::new(0.,1.,0.)),demo,self.horses.windup(h.id));continue;
+                }
                 #[cfg(feature="qa-horse-body-native")]
                 let native=self.horses.native_visual(h.id);
                 #[cfg(feature="qa-horse-body-native")]

@@ -5259,7 +5259,7 @@ fn update_mobs_full_impl(
                 crate::weather::WeatherKind::Rain,
                 crate::biome::biome_at(world.seed, mob.pos.x as i32, mob.pos.z as i32),
             ) == crate::weather::Precipitation::Rain;
-        if def.burns_in_day && sun_elevation > 0.08 && !raining_here {
+        if def.burns_in_day && !crate::horse::mounted(mob.id) && sun_elevation > 0.08 && !raining_here {
             let head = (mob.pos + Vec3::new(0.0, def.height, 0.0)).block_pos();
             if world.get_light(head).0 >= 15 {
                 mob.burn_timer += dt;

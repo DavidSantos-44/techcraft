@@ -139,6 +139,7 @@ pub struct World {
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
     boat_archive: Vec<crate::boat::BoatRecord>,
+    pub(crate) night_horses:std::collections::BTreeMap<u32,crate::horse::Night>,
     horse_archive: Vec<crate::horse::HorseRecord>,
     #[cfg(feature="qa-horse-life-native")] horse_life_archive:Option<crate::horse_breeding::Archive>,
     cart_archive: Vec<crate::minecart::CartRecord>,
@@ -247,6 +248,7 @@ impl World {
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
+            night_horses:Default::default(),
             horse_archive: Vec::new(),
             #[cfg(feature="qa-horse-life-native")] horse_life_archive:None,
             cart_archive: Vec::new(),
@@ -820,6 +822,7 @@ impl World {
 
     pub fn set_horse_records(&mut self, rows: &[crate::horse::HorseRecord]) -> bool {
         if !crate::horse::validate_records(rows) { return false; }
+        self.night_horses.clear();
         self.horse_archive.clear();
         self.horse_archive.extend_from_slice(rows);
         true
