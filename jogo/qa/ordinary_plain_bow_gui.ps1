@@ -26,6 +26,36 @@ public class ObpGui {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,UIntPtr extra);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte scan,uint f,UIntPtr extra);
+    // Native INPUT union includes MOUSEINPUT so the ABI has its full Win32 size.
+    [StructLayout(LayoutKind.Sequential)] public struct MI {
+        public int dx,dy; public uint data,flags,time; public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct KI {
+        public ushort vk,scan; public uint flags,time; public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct HI {
+        public uint message; public ushort low,high;
+    }
+    [StructLayout(LayoutKind.Explicit)] public struct InputUnion {
+        [FieldOffset(0)] public MI mi;
+        [FieldOffset(0)] public KI ki;
+        [FieldOffset(0)] public HI hi;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct INPUT {
+        public uint kind; public InputUnion data;
+    }
+    [DllImport("user32.dll",ExactSpelling=true)] public static extern uint MapVirtualKeyW(uint code,uint mapType);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint n,ref INPUT input,int size);
+    public static uint SendPhysicalDown(bool released) {
+        int size=Marshal.SizeOf(typeof(INPUT));
+        if(size!=(IntPtr.Size==8?40:28)) throw new InvalidOperationException("native INPUT ABI size");
+        INPUT input=new INPUT();
+        input.kind=1;
+        input.data.ki.vk=0; input.data.ki.scan=0x50;
+        input.data.ki.flags=released?0xBu:0x9u; // scan code, E0, optional KEYUP
+        return SendInput(1,ref input,size);
+    }
     public static IntPtr Find(uint pid) {
         IntPtr best=IntPtr.Zero; int area=0;
         EnumWindows((h,l)=>{uint owner;GetWindowThreadProcessId(h,out owner);
@@ -54,6 +84,27 @@ function Key([byte]$vk) {
     Start-Sleep -Milliseconds 120
     [ObpGui]::keybd_event($vk,0,2,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 350
+}
+# Only ArrowDown needs the extended physical scan in this harness. The
+# actual Windows mapping, foreground and key state are checked per event.
+function PhysicalDown {
+    if([ObpGui]::GetForegroundWindow() -ne $h){throw 'lost foreground before physical Down'}
+    if(([ObpGui]::GetAsyncKeyState(0x28) -band 0x8000) -ne 0){throw 'physical Down already held'}
+    $raw=[ObpGui]::MapVirtualKeyW(0x28,4)
+    $reverse=[ObpGui]::MapVirtualKeyW(0xe050,3)
+    if(($raw -ne 0x0050 -and $raw -ne 0xe050) -or $reverse -ne 0x28){throw "native physical Down mapping refused: $raw/$reverse"}
+    if([ObpGui]::SendPhysicalDown($false) -ne 1){throw 'physical Down press not queued'}
+    try {
+        Start-Sleep -Milliseconds 120
+        if([ObpGui]::GetForegroundWindow() -ne $h){throw 'lost foreground during physical Down'}
+        if(([ObpGui]::GetAsyncKeyState(0x28) -band 0x8000) -eq 0){throw 'OS physical Down press absent'}
+    } finally {
+        if([ObpGui]::SendPhysicalDown($true) -ne 1){throw 'physical Down release not queued'}
+    }
+    Start-Sleep -Milliseconds 350
+    if([ObpGui]::GetForegroundWindow() -ne $h){throw 'lost foreground after physical Down'}
+    if(([ObpGui]::GetAsyncKeyState(0x28) -band 0x8000) -ne 0){throw 'OS physical Down release absent'}
+    ('OBP_OS_PHYSICAL_DOWN_OK vk=28 native_forward={0:X4} native_reverse={1:X2} actual_scan=50 extended=1 wVk=0 flags=9/11 foreground=1 queued_down_up=2' -f $raw,$reverse)
 }
 function Capture([string]$name) {
     $r=New-Object ObpGui+RECT
@@ -90,8 +141,8 @@ try {
     Capture 'obp-gui-ground.png'
     Key 0x1B
     Wait-Log 'ORDINARY_PLAIN_BOW_PAUSE_PRESENT_OK' 1 180
-    Key 0x28
-    Key 0x28
+    PhysicalDown
+    PhysicalDown
     Key 0x0D
     Wait-Log 'ORDINARY_PLAIN_BOW_SAVE_TITLE_OK' 1 240
     Wait-Log 'ORDINARY_PLAIN_BOW_TITLE_PRESENT_OK' 2 180
@@ -104,8 +155,8 @@ try {
     Capture 'obp-gui-cold.png'
     Key 0x1B
     Wait-Log 'ORDINARY_PLAIN_BOW_PAUSE_PRESENT_OK' 2 180
-    Key 0x28
-    Key 0x28
+    PhysicalDown
+    PhysicalDown
     Key 0x0D
     Wait-Log 'ORDINARY_PLAIN_BOW_SAVE_TITLE_OK' 2 240
     Wait-Log 'ORDINARY_PLAIN_BOW_TITLE_PRESENT_OK' 3 180
