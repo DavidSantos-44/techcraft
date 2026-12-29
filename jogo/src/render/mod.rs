@@ -952,7 +952,7 @@ impl Gfx {
             // Panic de driver/wgpu num backend nao pode impedir tentar
             // o proximo: captura, registra (o panic hook ja gravou) e segue.
             let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::try_new(window_clone, name, backends)
+                Self::try_new(window_clone, name, backends, #[cfg(feature="qa-cartography-table-native-app")] mct)
             }));
             match attempt {
                 Ok(Ok(gfx)) => {
@@ -988,6 +988,7 @@ impl Gfx {
         window: Arc<Window>,
         backend_name: &str,
         backends: wgpu::Backends,
+        #[cfg(feature="qa-cartography-table-native-app")] mct:Option<(&ItemRegistry,&crate::launch_root::cartography_table_native::Permit)>,
     ) -> Result<Self, String> {
         let size = window.inner_size();
         crate::diag::info(&format!(

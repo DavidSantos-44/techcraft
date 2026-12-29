@@ -37,7 +37,10 @@ jobs:
         run: |
           set -euo pipefail
           parent=e2022ffca274b524b06b966d45488147a28e7c06
-          test "$(git rev-parse HEAD^)" = "$parent"
+          r1=48f9baee69729c2a61d64064958af791818f5a20
+          test "$(git rev-parse HEAD^)" = "$r1"
+          test "$(git rev-parse "$r1^")" = "$parent"
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-app.yml jogo/src/render/mod.rs | sort) <(git diff --name-only "$r1" HEAD | sort)
           cat > "$RUNNER_TEMP/mct-paths" <<'TXT'
           .github/workflows/qa-cartography-native-table-app.yml
           jogo/Cargo.toml
