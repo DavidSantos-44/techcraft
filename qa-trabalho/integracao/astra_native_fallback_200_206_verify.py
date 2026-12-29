@@ -5,9 +5,10 @@ root=Path(__file__).resolve().parents[2]
 m=json.loads((Path(__file__).parent/"astra_native_fallback_200_206_manifest.json").read_text(encoding="utf-8"))
 def git(*args):return subprocess.check_output(["git","-C",str(root),*args],text=True,encoding="utf-8").strip()
 def raw(ref,p):return subprocess.check_output(["git","-C",str(root),"show",f"{ref}:{p}"])
-assert git("rev-parse","HEAD^")=="b9476c09c83be79431712512f0b45bdc1211eee8"
-assert git("rev-parse","HEAD^^")=="9c51197c1dff72429d8565ae91d4e2d3177e506a"
-assert git("rev-parse","HEAD^^^")==m["base"]
+assert git("rev-parse","HEAD^")=="e6e9540825f07dfbb0b2f60f0b90aacf63957bdd"
+assert git("rev-parse","HEAD^^")=="b9476c09c83be79431712512f0b45bdc1211eee8"
+assert git("rev-parse","HEAD^^^")=="9c51197c1dff72429d8565ae91d4e2d3177e506a"
+assert git("rev-parse","HEAD^^^^")==m["base"]
 changed=set(git("diff","--name-only",m["base"],"HEAD").splitlines())
 assert changed==set(m["paths"]),(changed-set(m["paths"]),set(m["paths"])-changed)
 for p,e in m["rigs"].items():

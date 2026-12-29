@@ -258,15 +258,51 @@ mod on {
                 }
             }
             "ocelot-egg"=>{
+                use crate::spawn_egg_farm::{self,Site};
+                assert!(a.spawn_egg_active()&&spawn_egg_app::signed(&entry.save_path));
+                assert_eq!(a.survival.mode,GameMode::Survival);
+                assert!(a.mobs.is_empty(),"fresh native egg stage has no pre-existing body");
+                // prepare_spawn_egg_stage stores p(8.5,220,10.5), where p
+                // adds the biome-selected room origin. The later fixture
+                // preserves that real player record and adds two cages.
+                let anchor=a.player.pos;let origin=anchor-Vec3::new(8.5,220.,10.5);
+                let ox=origin.x as i32;
+                assert_eq!(origin,Vec3::new(ox as f32,0.,0.),"loaded native room anchor {anchor:?}");
+                assert!((0..=63*64).contains(&ox)&&ox%64==0,"translated room origin {ox}");
+                assert_eq!(a.world.egg_spawner_clocks.len(),2);
+                for z in [8,32]{
+                    let cage=IVec3::new(ox+32,220,z);
+                    assert_eq!(a.world.get_block(cage),crate::block::EGG_CONFIGURED_SPAWNER);
+                    assert!(a.world.egg_spawner_clocks.contains_key(&World::egg_spawner_key(cage)),"actual native cage {cage:?}");
+                }
+                let clicked=IVec3::new(ox+16,219,30);
+                assert!(a.world.is_resident(clicked));
+                assert_eq!(a.world.get_block(clicked),crate::block::GRASS);
                 assert_eq!(a.survival.inventory.slots[14].unwrap().item,crate::spawn_egg::OCELOT);
                 a.survival.inventory.slots.swap(5,14);a.survival.inventory.set_selected(5);
-                let c=a.survival.use_counter;let count=a.survival.inventory.held().unwrap().count;let n=a.mobs.len();
-                aim(&mut a,Vec3::new(16.5,220.,32.5),Vec3::new(16.5,219.99,30.5));a.use_right(true);
-                let m=*a.mobs.last().unwrap();assert_eq!(m.kind,MobKind::Ocelot);assert_eq!(a.mobs.len(),n+1);
+                let c=a.survival.use_counter;let held=a.survival.inventory.held().unwrap();
+                assert_eq!(held.item,crate::spawn_egg::OCELOT);assert!(held.count>0);
+                let count=held.count;let n=a.mobs.len();
+                let feet=origin+Vec3::new(16.5,220.,32.5);
+                aim(&mut a,feet,origin+Vec3::new(16.5,219.99,30.5));a.player.vel=Vec3::ZERO;
+                let site=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir());
+                assert_eq!(site,Ok(Site::Block{clicked,face:IVec3::new(0,1,0)}),"real ray must hit exact translated grass top");
+                println!("NATIVE_FALLBACK_OCELOT_ACTUAL_SITE_OK origin={ox} anchor={anchor:?} clicked={clicked:?} actual_slot=5 actual_count={count} counter={c}");
+                a.use_right(true);
+                assert_eq!(a.mobs.len(),n+1,"actual signed top ray produced no native Ocelot: origin={ox} site={site:?} counter={} held={:?}",a.survival.use_counter,a.survival.inventory.held());
+                let m=*a.mobs.last().unwrap();
+                assert_eq!(m.kind,MobKind::Ocelot);assert!(!m.farm_kept&&!m.is_juvenile()&&!m.ocelot_trusting);
+                assert!(crate::save::spawn_egg_profile::parrot_id(m.id,c+1));
+                assert_eq!(m.pos,origin+Vec3::new(16.5,220.,30.5));
                 assert_eq!(a.survival.use_counter,c+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
-                aim(&mut a,Vec3::new(16.5,220.,32.5),m.pos+Vec3::new(0.,0.35,0.));a.use_right(true);
+                aim(&mut a,feet,m.pos+Vec3::new(0.,0.35,0.));a.player.vel=Vec3::ZERO;
+                let replay=spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir());
+                assert_eq!(replay,Ok(Site::Offspring{parent:m.id}),"real second ray hits actual wild Ocelot");
+                a.use_right(true);
+                assert_eq!(a.mobs.len(),n+1);assert_eq!(a.mobs.last().unwrap().id,m.id);
                 assert_eq!(a.survival.use_counter,c+1);assert_eq!(a.survival.inventory.held().unwrap().count,count-1);
                 assert_eq!(m.visual_scale(),1.);probes.push((1,None,Some(m.id)));
+                println!("NATIVE_FALLBACK_OCELOT_ACTUAL_RAY_OK native_id={} debit=1 replay=0 translated_origin={ox}",m.id);
             }
             "ocelot-breed"=>{
                 for id in [931101,931103]{
