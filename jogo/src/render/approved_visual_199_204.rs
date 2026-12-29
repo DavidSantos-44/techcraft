@@ -117,7 +117,7 @@ mod new{
         assert!(f.native_cat(&cat,eye,1.2,light));assert!(b.panda(&panda,eye,1.2,light));assert!(d.native_camel(&camel,eye,1.2,light));
         assert_eq!(crate::farm_save::snapshot(&[panda,camel],0),before);
         let mut s=serra::Frame::default();let l=llama(p);let copy=l.clone();
-        s.begin_native(1);assert!(s.add(0,&l,eye,1.,light,false));
+        s.begin_native(std::slice::from_ref(&l));assert!(s.add(0,&l,eye,1.,light,false));
         assert!(!s.add(usize::MAX,&l,eye,1.,light,false));assert_eq!(l,copy);
         println!("NATIVE_RIG_ADMISSION_OK bodies=4 whole_cap=3 far_fallback=3 wrong_kind=3 full_u64_identity=1 native_save_projection_exact=1");
     }

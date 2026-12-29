@@ -53,6 +53,7 @@ jobs:
           cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib --tests -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
           grep -E 'NATIVE_RIG_ADMISSION_OK|test result:' "$RUNNER_TEMP/native-rig-on.log"
           grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-rig-on.log"
+          grep -q SERRA_NATIVE_NO_HISTORY_TRANSFER_OK "$RUNNER_TEMP/native-rig-on.log"
           grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-on.log"
           cargo build --locked --features main-consolidada,visual-approved-native-rigs --bin jogo-voxel-david
       - name: Real App native objects, actual Gfx pixels, cold room and save

@@ -3,7 +3,7 @@ Base exata: `c1a911cecaddf2100b9d3c090b7474e89445091d`. Sem alteração em main,
 
 Rig (geometria, shader, GPU, paletas privadas procedurais e benchmark) vem dos commits aprovados por David em 29/12: Serra 760cd4e7; Felpa 5cb8022c; Bambu c2214d64; Duna 60cb04b3. As quatro cascas `mod.rs` são **adaptações**, não os originais de tela.
 
-- Lhama: corpo real de aldeia, força, cor, baú, posição, orientação; animação a partir do deslocamento observado, contato de cuspe real existente sem alterar dano/partículas. Sem idade ou dono inventado. A lista não tem ID persistente; histórico visual descartado se tamanho muda.
+- Lhama: corpo real de aldeia, força, cor, baú, posição, orientação; animação a partir do deslocamento observado, contato de cuspe real existente sem alterar dano/partículas. Sem idade ou dono inventado. A lista não tem ID persistente; histórico visual descartado em cada mutação real da lista e diante de continuidade ambígua (troca de assinatura/aparência, distância, ou dois corpos indistinguíveis próximos). Teste remove+adiciona antes do próximo desenho, troca de ordem e vizinhos indistinguíveis.
 - Gato: corpo preto nativo existente (não todas as pelagens/estados da galeria do draft). A arena assinada separada e seu requisito de atlas Java local ficam exatamente intactos.
 - Panda: fenótipo, idade, sentar, rolar e bambu segurado reais. Sem pose dormindo/espirro sintéticos, sem forçar estação, sem nova fuga de tempestade.
 - Camelo: idade, sela, sentar, dash e movimento existentes. Sem passageiro extra, sem novo campo, sem tag ALG1.
