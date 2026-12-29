@@ -306,6 +306,21 @@ impl App {
                 if let Some(v)=self.horses.equine(h.id){
                     let scale=self.horses.native_visual(h.id).map_or(1.,|n|n.0);
                     let (stride,amount)=self.horses.visual_stride(h.id);
+                    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]
+                    if let Some((native_scale,_,_))=self.horses.native_visual(h.id){
+                        use crate::equine_cargo::Species;
+                        let light=self.light_at(h.pos+Vec3::new(0.,0.8,0.));
+                        let ridden=self.horses.ridden()==Some(h.id);
+                        let admitted=match v.species(){
+                            Species::Donkey|Species::Mule if self.gfx.as_ref().is_some_and(|g|g.cangalha.is_some())=>
+                                self.cangalha.borrow_mut().get_or_insert_with(Default::default).native(i,h,v.species(),v.slots().is_some(),native_scale,(stride,amount),ridden,_time,d,light),
+                            Species::Skeleton if self.gfx.as_ref().is_some_and(|g|g.vigilia.is_some())=>
+                                self.vigilia.borrow_mut().get_or_insert_with(Default::default).native(i,h,v.species(),native_scale,(stride,amount),ridden,d,_time,light),
+                            // Existing native visual route, including Zombie.
+                            _=>false,
+                        };
+                        if admitted{continue;}
+                    }
                     let start=self.gfx.as_ref().and_then(|g|g.equine_atlas_start);
                     equine_visual::vertices(out,h,v.species(),v.slots().is_some(),scale,stride,amount,start,self.light_at(h.pos+Vec3::new(0.,0.8,0.)));
                     continue;

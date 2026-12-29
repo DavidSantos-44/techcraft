@@ -1,0 +1,118 @@
+{
+  "base": "5221573605ecaed7bea28852e49616f0ee2867bf",
+  "rigs": {
+    "jogo/src/render/cangalha/gpu.rs": {
+      "head": "42c97d070fa6e798feb5bed49187c413f8f35e2d",
+      "sha": "2fc925d95b5168d98675de19872e9834a981c220",
+      "exact": true
+    },
+    "jogo/src/render/roseta/sculpt.rs": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "bda1e35851d829bb0f6113b2b16dc001cc5cb868",
+      "exact": true
+    },
+    "jogo/src/render/cangalha/skin.wgsl": {
+      "head": "42c97d070fa6e798feb5bed49187c413f8f35e2d",
+      "sha": "edbfddcb2f3705b00f6a986ef734100b61137ed1",
+      "exact": true
+    },
+    "jogo/src/render/vigilia/gpu.rs": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "19f7c80f355c0ae60e2fe418305417ebda544b0b",
+      "exact": true
+    },
+    "jogo/src/render/cangalha/mod.rs": {
+      "head": "42c97d070fa6e798feb5bed49187c413f8f35e2d",
+      "sha": "d87c58ce112128a12482ca585ad9ffde25df9693",
+      "exact": false
+    },
+    "jogo/src/render/vigilia/reference.rs": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "413d5ee019c346a3b7ea87c03ed44a8efc6a1c86",
+      "exact": true
+    },
+    "jogo/src/render/cangalha/benchmark.rs": {
+      "head": "42c97d070fa6e798feb5bed49187c413f8f35e2d",
+      "sha": "bd9a876761bde15d06ae649aeb056f648913e578",
+      "exact": true
+    },
+    "jogo/src/render/vigilia/benchmark.rs": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "3505487ea6cdcfb02512a773dde9df9f18cc34b9",
+      "exact": true
+    },
+    "jogo/src/render/roseta/gpu.rs": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "69635232c3db54542364034db075968ff09ed8b0",
+      "exact": true
+    },
+    "jogo/src/render/vigilia/skin.wgsl": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "f3601f6a24488c644838d351bdc9c8feec3ca22c",
+      "exact": true
+    },
+    "jogo/src/render/roseta/reference.rs": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "8ec691963588da45b0b51644b49b68d0065a8618",
+      "exact": true
+    },
+    "jogo/src/render/vigilia/mod.rs": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "86f4611935b8a5f6839570e6251c15961b47b173",
+      "exact": false
+    },
+    "jogo/src/render/roseta/mod.rs": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "777e5e4839c1fb55209f1fb5ef41efa9d670e278",
+      "exact": false
+    },
+    "jogo/src/render/roseta/benchmark.rs": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "695dae284c7d5437fc36e3b399d8dac2472c4a90",
+      "exact": true
+    },
+    "jogo/src/render/vigilia/sculpt.rs": {
+      "head": "88b067712293038a90801a83b1864ce82e955dbd",
+      "sha": "d1afe0859ddd532c184d1533b33065bca07742c4",
+      "exact": true
+    },
+    "jogo/src/render/cangalha/sculpt.rs": {
+      "head": "42c97d070fa6e798feb5bed49187c413f8f35e2d",
+      "sha": "106cef26e4e153a995343ac2d62d74d5f7098808",
+      "exact": true
+    },
+    "jogo/src/render/roseta/skin.wgsl": {
+      "head": "f7b53f42903eae938f7bca1c539c55bbcf8d778c",
+      "sha": "463a9853df8e1fd8ec2b265677448ccea2ae800c",
+      "exact": true
+    }
+  },
+  "paths": [
+    ".github/workflows/audit-approved-native-fallback-200-206.yml",
+    "jogo/Cargo.toml",
+    "jogo/docs/approved-native-fallback-200-206.md",
+    "jogo/src/render/approved_native_fallback_200_206.rs",
+    "jogo/src/render/cangalha/benchmark.rs",
+    "jogo/src/render/cangalha/gpu.rs",
+    "jogo/src/render/cangalha/mod.rs",
+    "jogo/src/render/cangalha/sculpt.rs",
+    "jogo/src/render/cangalha/skin.wgsl",
+    "jogo/src/render/horses_ui.rs",
+    "jogo/src/render/mod.rs",
+    "jogo/src/render/roseta/benchmark.rs",
+    "jogo/src/render/roseta/gpu.rs",
+    "jogo/src/render/roseta/mod.rs",
+    "jogo/src/render/roseta/reference.rs",
+    "jogo/src/render/roseta/sculpt.rs",
+    "jogo/src/render/roseta/skin.wgsl",
+    "jogo/src/render/vigilia/benchmark.rs",
+    "jogo/src/render/vigilia/gpu.rs",
+    "jogo/src/render/vigilia/mod.rs",
+    "jogo/src/render/vigilia/reference.rs",
+    "jogo/src/render/vigilia/sculpt.rs",
+    "jogo/src/render/vigilia/skin.wgsl",
+    "qa-trabalho/integracao/astra_native_fallback_200_206_manifest.json",
+    "qa-trabalho/integracao/astra_native_fallback_200_206_verify.py"
+  ],
+  "features": "main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra"
+}

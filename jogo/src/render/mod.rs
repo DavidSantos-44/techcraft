@@ -246,6 +246,9 @@ static G82_GEODO_TITLE_ZERO:std::sync::atomic::AtomicBool=std::sync::atomic::Ato
 #[cfg(feature="visual-abelha-astra")]mod ambar;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
+#[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]mod cangalha;
+#[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]mod roseta;
+#[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]mod vigilia;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
 #[cfg(all(test,any(not(feature="qa-wolf-entity-atlas"),feature="qa-parrot-visual",feature="qa-ocelot-visual",feature="qa-equine-visual",feature="qa-spawn-egg-app")))]
 mod rig_test;
@@ -907,7 +910,9 @@ struct Gfx {
     #[cfg(feature="qa-endermite-native")] endermite_tile:Option<u32>,
     #[cfg(feature="qa-parrot-visual")] parrot_atlas_start:Option<u32>,
     #[cfg(feature="qa-ocelot-app")] ocelot_atlas:Option<u32>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))] ocelot_native_local_art:Option<bool>,
     #[cfg(feature="qa-equine-visual")] equine_atlas_start:Option<u32>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))] equine_native_local_art:Option<bool>,
     #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile:Option<u32>,
     #[cfg(feature="qa-spawn-egg-app")] rabbit_egg_atlas_start:Option<u32>,
     #[cfg(feature = "qa-cat-arena")]
@@ -961,6 +966,9 @@ struct Gfx {
     #[cfg(feature="visual-abelha-astra")]ambar:ambar::Renderer,
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]cangalha:Option<cangalha::Renderer>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]roseta:Option<roseta::Renderer>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]vigilia:Option<vigilia::Renderer>,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
@@ -1441,6 +1449,7 @@ impl Gfx {
                 crate::diag::warn("Papagaio QA: cinco camadas nao cabem sem deslocar o atlas");(total_layers,None)
             }
         };
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))] let mut ocelot_native_local_art=None;
         #[cfg(feature="qa-ocelot-app")]
         let (total_layers,ocelot_atlas)={
             if ocelot_app::visual_root_authenticated()&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(1)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
@@ -1449,11 +1458,13 @@ impl Gfx {
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_ocelot_sheet(&p).ok()))
                 };
                 crate::diag::info(&format!("FEEDBACK_ATLAS_OCELOT_LOCAL {}",local.is_some()));
+                #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]{ocelot_native_local_art=Some(local.is_some());}
                 let image=local.unwrap_or_else(crate::texpack::fallback_ocelot_sheet);
                 atlas_data.extend_from_slice(&image.rgba);
                 (total_layers+1,Some(total_layers))
             }else{(total_layers,None)}
         };
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))] let mut equine_native_local_art=None;
         #[cfg(feature="qa-equine-visual")]
         let (total_layers,equine_atlas_start)={
             if (equine_cargo_app::visual_root_authenticated()||equine_egg_extra)&&total_layers.checked_add(banner_layers).and_then(|n|n.checked_add(4)).is_some_and(|n|n<=max_layers&&n<=u16::MAX as u32){
@@ -1461,6 +1472,7 @@ impl Gfx {
                     crate::texpack::global().and_then(|p|crate::texpack::load_local_equine_sheets(&p.source_path).ok())
                         .or_else(||crate::texpack::java_data_reference().and_then(|p|crate::texpack::load_local_equine_sheets(&p).ok()))
                 };
+                #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]{equine_native_local_art=Some(local.is_some());}
                 let sheets=local.unwrap_or_else(crate::texpack::fallback_equine_sheets);
                 for sheet in &sheets{atlas_data.extend_from_slice(&sheet.rgba);}
                 (total_layers+4,Some(total_layers))
@@ -1982,6 +1994,9 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]let ambar=ambar::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let cangalha=if native_fallback_art_allowed(equine_native_local_art){Some(cangalha::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]let roseta=if native_fallback_art_allowed(ocelot_native_local_art){Some(roseta::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let vigilia=if native_fallback_art_allowed(equine_native_local_art){Some(vigilia::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
@@ -2037,7 +2052,9 @@ impl Gfx {
             #[cfg(feature="qa-endermite-native")] endermite_tile,
             #[cfg(feature="qa-parrot-visual")] parrot_atlas_start,
             #[cfg(feature="qa-ocelot-app")] ocelot_atlas,
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))] ocelot_native_local_art,
             #[cfg(feature="qa-equine-visual")] equine_atlas_start,
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))] equine_native_local_art,
             #[cfg(feature="qa-skeleton-trap-visual")] skeleton_helmet_tile,
             #[cfg(feature="qa-spawn-egg-app")] rabbit_egg_atlas_start,
             #[cfg(feature = "qa-cat-arena")]
@@ -2087,6 +2104,9 @@ impl Gfx {
             #[cfg(feature="visual-abelha-astra")]ambar,
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]cangalha,
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]roseta,
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]vigilia,
             #[cfg(feature="visual-coelho-astra")]lebre,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
@@ -2413,6 +2433,9 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]bee_frame:&ambar::Frame,
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]cangalha_frame:Option<&cangalha::Frame>,
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]roseta_frame:Option<&roseta::Frame>,
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]vigilia_frame:Option<&vigilia::Frame>,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
@@ -2507,6 +2530,9 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]{stats.entity_vertices+=self.ambar.upload(&self.queue,bee_frame);}
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let (Some(r),Some(f))=(self.cangalha.as_mut(),cangalha_frame){stats.entity_vertices+=r.upload(&self.queue,f);}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]if let (Some(r),Some(f))=(self.roseta.as_mut(),roseta_frame){stats.entity_vertices+=r.upload(&self.queue,f);}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let (Some(r),Some(f))=(self.vigilia.as_mut(),vigilia_frame){stats.entity_vertices+=r.upload(&self.queue,f);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
@@ -2722,6 +2748,9 @@ impl Gfx {
             #[cfg(feature="visual-abelha-astra")]self.ambar.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(r)=self.cangalha.as_ref(){r.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]if let Some(r)=self.roseta.as_ref(){r.draw(&mut pass,&self.bind_group);}
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(r)=self.vigilia.as_ref(){r.draw(&mut pass,&self.bind_group);}
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
@@ -3296,6 +3325,9 @@ struct App {
     #[cfg(feature="visual-abelha-astra")]ambar:std::cell::RefCell<ambar::Frame>,
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]cangalha:std::cell::RefCell<Option<cangalha::Frame>>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]roseta:std::cell::RefCell<Option<roseta::Frame>>,
+    #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]vigilia:std::cell::RefCell<Option<vigilia::Frame>>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
@@ -3767,6 +3799,9 @@ impl App {
             #[cfg(feature="visual-abelha-astra")]ambar:Default::default(),
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]cangalha:Default::default(),
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]roseta:Default::default(),
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]vigilia:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
@@ -17206,6 +17241,9 @@ impl App {
         #[cfg(feature="visual-abelha-astra")]{*self.ambar.get_mut()=Default::default();}
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.cangalha.get_mut().as_mut(){*f=Default::default();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]if let Some(f)=self.roseta.get_mut().as_mut(){*f=Default::default();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.vigilia.get_mut().as_mut(){*f=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
@@ -17227,6 +17265,9 @@ impl App {
         #[cfg(feature="visual-abelha-astra")]self.ambar.get_mut().clear();
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.cangalha.get_mut().as_mut(){f.clear();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]if let Some(f)=self.roseta.get_mut().as_mut(){f.clear();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.vigilia.get_mut().as_mut(){f.clear();}
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
     }
 
@@ -17421,6 +17462,9 @@ impl App {
         }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.cangalha.borrow_mut().as_mut(){f.clear();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]if let Some(f)=self.roseta.borrow_mut().as_mut(){f.clear();}
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]if let Some(f)=self.vigilia.borrow_mut().as_mut(){f.clear();}
         let mut skipped_max = 0usize;
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
@@ -17534,6 +17578,11 @@ impl App {
             if mob.kind==MobKind::Villager && self.gfx.is_some(){
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.,0.),2.5)){continue;}
                 if self.linen_instance(mob,time){continue;}
+            }
+            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]
+            if mob.kind==MobKind::Ocelot && self.gfx.as_ref().is_some_and(|g|g.roseta.is_some()){
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.35,0.),1.6)){continue;}
+                if self.roseta.borrow_mut().get_or_insert_with(Default::default).native(mob,self.player.eye(),time,self.light_at(mob.pos)){continue;}
             }
             #[cfg(feature="visual-enderman-astra")]
             if mob.kind==MobKind::Enderman&&self.gfx.is_some(){
@@ -20689,6 +20738,9 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-abelha-astra")]&self.ambar.borrow(),
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
+                            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]self.cangalha.borrow().as_ref(),
+                            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]self.roseta.borrow().as_ref(),
+                            #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]self.vigilia.borrow().as_ref(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
@@ -30382,3 +30434,8 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+#[cfg(feature="visual-approved-native-fallback")]
+fn native_fallback_art_allowed(local:Option<bool>)->bool{local==Some(false)}
+#[cfg(all(test,feature="qa-equine-visual",feature="qa-ocelot-app",feature="qa-general80-equine-combined"))]
+mod approved_native_fallback_200_206;
