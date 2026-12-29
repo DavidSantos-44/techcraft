@@ -11,10 +11,10 @@ pub(super) struct Maps{pub(super) maps:MapStore,pub(super) ids:MapItemIds}
 pub(super) struct Session{
     cap:Capability,active:bool,steps:RasterSteps,last_tick:Option<u64>,active_ticks:u64,inactive_ticks:u64,
     changed:usize,unknown:usize,unloaded:usize,failure:Option<String>,last_frame:String,saves:u32,
-    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,
+    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,trace_redraws:u8,
 }
 impl Session{
-    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None}}
+    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None,trace_redraws:0}}
     pub(super) fn load_app(&self,path:&Path)->Result<crate::launch_root::map_runtime::app_live_craft::NativeLoaded,String>{
         if path!=self.cap.path()||self.active{return Err("MLC private entry mismatch or already open".into());}
         self.cap.load().map_err(|e|format!("MLC native open {e:?}"))
@@ -116,7 +116,7 @@ const SRGB:bool=SRGB_CONST;
  return c;
 }"#;
 pub(super) struct Overlay{pipeline:g::RenderPipeline,image:g::Texture,bind:[g::BindGroup;N],uniforms:[g::Buffer;N],pixels:Vec<u8>,bgra:bool,active:bool,capture:bool,
-    pub(super) failure:Option<String>,pub(super) proven:bool,pub(super) digest:String,ui_roi:Option<Rect>,ui_pixels:Option<Vec<u8>>}
+    pub(super) failure:Option<String>,pub(super) proven:bool,pub(super) digest:String,ui_roi:Option<Rect>,ui_pixels:Option<Vec<u8>>,trace:bool}
 pub(super) struct Capture{regions:Option<[Region;N]>,ui:Option<Region>}
 struct Region{buffer:g::Buffer,rect:Rect,pitch:usize}
 impl Overlay{
@@ -132,7 +132,7 @@ impl Overlay{
         let pl=device.create_pipeline_layout(&g::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[&layout],push_constant_ranges:&[]});
         let shader=device.create_shader_module(g::ShaderModuleDescriptor{label:None,source:g::ShaderSource::Wgsl(SHADER.replace("SRGB_CONST",if format.is_srgb(){"true"}else{"false"}).into())});
         let pipeline=device.create_render_pipeline(&g::RenderPipelineDescriptor{label:None,layout:Some(&pl),vertex:g::VertexState{module:&shader,entry_point:"vs",compilation_options:Default::default(),buffers:&[]},fragment:Some(g::FragmentState{module:&shader,entry_point:"fs",compilation_options:Default::default(),targets:&[Some(g::ColorTargetState{format,blend:None,write_mask:g::ColorWrites::ALL})]}),primitive:g::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),multiview:None,cache:None});
-        Self{pipeline,image,bind,uniforms,pixels:Vec::new(),active:false,capture,bgra:matches!(format,g::TextureFormat::Bgra8Unorm|g::TextureFormat::Bgra8UnormSrgb),failure:None,proven:false,digest:String::new(),ui_roi:None,ui_pixels:None}
+        Self{pipeline,image,bind,uniforms,pixels:Vec::new(),active:false,capture,bgra:matches!(format,g::TextureFormat::Bgra8Unorm|g::TextureFormat::Bgra8UnormSrgb),failure:None,proven:false,digest:String::new(),ui_roi:None,ui_pixels:None,trace:false}
     }
     fn update(&mut self,queue:&g::Queue,pixels:Vec<u8>){
         if self.pixels==pixels{return;}
@@ -140,6 +140,7 @@ impl Overlay{
         self.digest=crate::updater::sha256_hex(&pixels);self.pixels=pixels;self.proven=false;
     }
     pub(super) fn draw_capture(&mut self,device:&g::Device,queue:&g::Queue,enc:&mut g::CommandEncoder,view:&g::TextureView,frame:&g::Texture,width:u32,height:u32)->Result<Capture,String>{
+        if self.trace{println!("MLC_W_TRACE overlay_draw_enter active={} proven={} capture={}",self.active as u8,self.proven as u8,self.capture as u8);}
         if let Some(r)=self.ui_roi.take(){
             if self.active{return Err("MLC simultaneous native output and map overlays".into());}
             let pitch=((r.w as usize*4+255)/256)*256;
@@ -157,17 +158,18 @@ impl Overlay{
             pass.set_pipeline(&self.pipeline);
             for(i,r)in rects.iter().enumerate(){pass.set_viewport(r.x as f32,r.y as f32,r.w as f32,r.h as f32,0.,1.);pass.set_scissor_rect(r.x,r.y,r.w,r.h);pass.set_bind_group(0,&self.bind[i],&[]);pass.draw(0..3,0..1);}
         }
-        if !self.capture||self.proven{return Ok(Capture{regions:None,ui:None});}
+        if !self.capture||self.proven{if self.trace{println!("MLC_W_TRACE overlay_draw_exit_no_readback");}return Ok(Capture{regions:None,ui:None});}
         let regions=rects.map(|r|{
             let pitch=((r.w as usize*4+255)/256)*256;
             let buffer=device.create_buffer(&g::BufferDescriptor{label:Some("MLC actual surface readback"),size:(pitch*r.h as usize)as u64,usage:g::BufferUsages::MAP_READ|g::BufferUsages::COPY_DST,mapped_at_creation:false});
             enc.copy_texture_to_buffer(g::ImageCopyTexture{texture:frame,mip_level:0,origin:g::Origin3d{x:r.x,y:r.y,z:0},aspect:g::TextureAspect::All},g::ImageCopyBuffer{buffer:&buffer,layout:g::ImageDataLayout{offset:0,bytes_per_row:Some(pitch as u32),rows_per_image:Some(r.h)}},g::Extent3d{width:r.w,height:r.h,depth_or_array_layers:1});
             Region{buffer,rect:r,pitch}
-        });Ok(Capture{regions:Some(regions),ui:None})
+        });if self.trace{println!("MLC_W_TRACE overlay_draw_exit_readback_queued");}Ok(Capture{regions:Some(regions),ui:None})
     }
 }
 impl Capture{
     pub(super) fn finish(self,device:&g::Device,overlay:&mut Overlay)->Result<(),String>{
+        if overlay.trace{println!("MLC_W_TRACE overlay_finish_enter readback={}",self.regions.is_some() as u8);}
         if let Some(region)=self.ui{
             let slice=region.buffer.slice(..);let(tx,rx)=std::sync::mpsc::channel();slice.map_async(g::MapMode::Read,move |r|{let _=tx.send(r);});device.poll(g::Maintain::Wait);rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
             let actual=slice.get_mapped_range();let mut bytes=Vec::new();
@@ -188,7 +190,7 @@ impl Capture{
                 if actual[j..j+4]!=expected{return Err(format!("MLC actual surface mismatch region {i} pixel {x},{y}: {:?} != {expected:?}",&actual[j..j+4]));}
             }}
             drop(actual);region.buffer.unmap();
-        }overlay.proven=true;Ok(())
+        }overlay.proven=true;if overlay.trace{println!("MLC_W_TRACE overlay_finish_exit_readback");}Ok(())
     }
 }
 
@@ -277,6 +279,8 @@ impl App{
     }
     pub(super) fn map_live_ticks(&mut self,before:u64,after:crate::native_world_clock::Clock){
         if self.map_live_session.is_none(){return;}
+        let traced=self.map_live_session.as_ref().is_some_and(|s|s.trace_redraws>0);
+        if traced{println!("MLC_W_TRACE native_ticks_enter before={before} after={} x={:.5} z={:.5}",after.simulated_ticks(),self.player.pos.x,self.player.pos.z);}
         let result=(||->Result<(),String>{
             let s=self.map_live_session.as_mut().ok_or("MLC session missing")?;
             if !s.active{return Err("MLC native tick outside live room".into());}
@@ -292,7 +296,9 @@ impl App{
             let(id,active)=selected_map(&row.maps,&self.survival.inventory,row.ids,&self.items)?;
             let mut changed=0usize;let mut unknown=0usize;let mut missing=0usize;
             for _ in 0..delta{
+                if traced{println!("MLC_W_TRACE sample_enter step={} active={}",s.steps.step(id),active as u8);}
                 let report=s.steps.tick(&mut row.maps,id,&self.world,self.player.pos.x as f64,self.player.pos.z as f64,active,true).map_err(|e|format!("MLC actual sampled tick {e:?}"))?;
+                if traced{println!("MLC_W_TRACE sample_exit step={} changed={}",s.steps.step(id),report.changed);}
                 if report.stepped!=active{return Err("MLC selected tick ownership".into());}
                 changed+=report.changed;unknown+=report.unresolved_columns;missing+=report.unloaded_pixels;
                 if active{s.active_ticks+=1;}else{s.inactive_ticks+=1;}
@@ -301,6 +307,7 @@ impl App{
             println!("MLC_TICK_OK before={before} clock={next} delta={delta} selected={} active={} step={} x={:.5} z={:.5} changed={changed} unknown={unknown} nonresident={missing}",self.survival.inventory.selected,active as u8,s.steps.step(id),self.player.pos.x,self.player.pos.z);
             Ok(())
         })();
+        if traced{println!("MLC_W_TRACE native_ticks_exit ok={}",result.is_ok() as u8);}
         if let Err(e)=result{self.map_live_fail(e);}
     }
     fn mlc_runtime_inventory(&self)->bool{
@@ -367,6 +374,8 @@ impl App{
     }
     pub(super) fn map_live_prepare_overlay(&mut self)->Result<(),String>{
         let s=self.map_live_session.as_ref().ok_or("MLC missing session")?;
+        let traced=s.trace_redraws>0;
+        if traced{println!("MLC_W_TRACE prepare_overlay_enter");}
         if let Some(e)=s.failure.as_ref(){return Err(e.clone());}
         s.cap.recheck(false).map_err(|e|format!("MLC stale lease {e:?}"))?;
         let live=matches!(self.screen,ShellScreen::Playing|ShellScreen::Paused);
@@ -392,11 +401,13 @@ impl App{
                 if !overlay.active{overlay.proven=false;}
                 overlay.active=true;overlay.update(&gfx.queue,pixels);
             }else{overlay.active=false;}
-            overlay.ui_roi=ui;
+            overlay.ui_roi=ui;overlay.trace=traced;
         }
+        if traced{println!("MLC_W_TRACE prepare_overlay_exit");}
         Ok(())
     }
     fn map_live_after_present(&mut self)->Result<(),String>{
+        if self.map_live_session.as_ref().is_some_and(|s|s.trace_redraws>0){println!("MLC_W_TRACE after_present_enter");}
         let gfx=self.gfx.as_mut().ok_or("MLC real surface missing")?;
         if let Some(e)=gfx.map_app_overlay.as_ref().and_then(|o|o.failure.as_ref()){return Err(e.clone());}
         let ui_pixels=gfx.map_app_overlay.as_mut().and_then(|o|o.ui_pixels.take());
@@ -431,6 +442,7 @@ impl App{
         let line=format!("MLC_FRAME_OK screen={screen} stage={stage} durable={} ui={} ray_hit={} clock={clock} step={step} active_ticks={} inactive_ticks={} selected={} x={:.5} y={:.5} z={:.5} yaw={:.5} pitch={:.5} maps={} nonzero={nonzero} far={far} unknown_pixel={unknown_pixel} unknown={} nonresident={} resident={} active={} pending={} drawn={} quads={} panel={} pixels={} surface_sha={surface_sha} store_sha={} save_sha={} saves={} source={}",
             s.cap.stage(),self.ui_open as u8,ray as u8,s.active_ticks,s.inactive_ticks,self.survival.inventory.selected,self.player.pos.x,self.player.pos.y,self.player.pos.z,self.player.yaw,self.player.pitch,row.maps.len(),s.unknown,s.unloaded,self.world.chunk_count(),self.streamer.active_count(),self.streamer.pending_count(),self.last_draw.chunks_drawn,self.last_draw.quads_drawn,visible as u8,if surface_proven{65536}else{0},crate::updater::sha256_hex(&row.maps.encode()),s.cap.digest(),s.saves,s.cap.source());
         if s.last_frame!=line{s.last_frame=line.clone();println!("{line}");}
+        if s.trace_redraws>0{println!("MLC_W_TRACE after_present_exit");}
         Ok(())
     }
 }
@@ -474,6 +486,12 @@ impl ApplicationHandler for LiveApp{
         if let Some(gfx)=self.app.gfx.as_ref(){gfx.window.set_title("TechCraft MLC QA - mapa vivo fabricacao");}
     }
     fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
+        let w_event=matches!(&event,WindowEvent::KeyboardInput{event,..}if event.physical_key==PhysicalKey::Code(KeyCode::KeyW)&&!event.repeat);
+        if w_event&&matches!(&event,WindowEvent::KeyboardInput{event,..}if event.state==ElementState::Pressed){
+            if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=12;}
+        }
+        let trace_redraw=matches!(&event,WindowEvent::RedrawRequested)&&self.app.map_live_session.as_ref().is_some_and(|s|s.trace_redraws>0);
+        if w_event||trace_redraw{println!("MLC_W_TRACE event_enter w_event={} redraw={} x={:.5} clock={:?}",w_event as u8,trace_redraw as u8,self.app.player.pos.x,self.app.native_clock.map(|c|c.simulated_ticks()));}
         if self.app.map_live_session.as_ref().is_none_or(|s|s.cap.recheck(false).is_err()){self.stop(e,"MLC stale pre-event lease".into());return;}
         if !self.safe_event(&event){
             if matches!(event,WindowEvent::KeyboardInput{ref event,..}if event.state==ElementState::Pressed&&!event.repeat)||matches!(event,WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::CloseRequested){println!("MLC_UNSUPPORTED_INPUT_REFUSED");}
@@ -481,13 +499,16 @@ impl ApplicationHandler for LiveApp{
         }
         let redraw=matches!(event,WindowEvent::RedrawRequested);let presented_screen=self.app.screen;
         let before=self.app.gfx.as_ref().map(|gfx|gfx.frames_presented).unwrap_or(0);
+        if w_event||trace_redraw{println!("MLC_W_TRACE event_forward_begin");}
         self.app.window_event(e,id,event);
+        if w_event||trace_redraw{println!("MLC_W_TRACE event_forward_end");}
         if let Err(msg)=self.app.mlc_after_native_click(){self.stop(e,msg);return;}
         if let Some(msg)=self.app.map_live_session.as_ref().and_then(|s|s.failure.clone()){self.stop(e,msg);return;}
         if self.app.screen==ShellScreen::Death{self.stop(e,"MLC unsupported death".into());return;}
         if redraw&&self.app.screen==presented_screen&&self.app.gfx.as_ref().is_some_and(|gfx|gfx.frames_presented>before){
             if let Err(err)=self.app.map_live_after_present(){self.stop(e,err);}
         }
+        if trace_redraw{if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=s.trace_redraws.saturating_sub(1);}}
     }
     fn device_event(&mut self,e:&ActiveEventLoop,id:DeviceId,event:DeviceEvent){if self.app.screen==ShellScreen::Playing&&self.app.map_live_session.as_ref().is_some_and(|s|s.cap.recheck(false).is_ok()){self.app.device_event(e,id,event);}}
 }
