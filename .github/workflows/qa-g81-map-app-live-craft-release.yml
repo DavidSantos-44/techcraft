@@ -33,8 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           parent=e2022ffca274b524b06b966d45488147a28e7c06
-          test "$(git rev-parse HEAD^)" = eeec8751ace09188f37353854af26bef22a74cb6
-          test "$(git rev-parse HEAD~2)" = "$parent"
+          test "$(git rev-parse HEAD^)" = b5437953840e0029d127156fb1c32788a1847981
+          test "$(git rev-parse HEAD~3)" = "$parent"
           cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
           .github/workflows/qa-g81-map-app-live-craft-release.yml
           qa-trabalho/integracao/map-app-live-craft-release.md

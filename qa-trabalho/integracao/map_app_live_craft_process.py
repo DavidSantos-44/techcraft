@@ -52,7 +52,7 @@ def run():
         assert os.name=="nt" and release in ("cap1","cap0")
         assert source==rel.SOURCE and initial_sha==rel.INITIAL_SHA
         reference=pathlib.Path(os.environ["TC_MLC_RELEASE_REFERENCE"])
-    captured=[]
+    captured=[];capture_size=None
     with tempfile.TemporaryDirectory(prefix="tc-mlc-") as d:
         tmp=pathlib.Path(d).resolve();p=tmp/"package"
         if release=="cap0":
@@ -164,11 +164,13 @@ def run():
             frame("Playing",lambda v:int(v["clock"])>=4);commit(proc,ui,frame,logs,initial,0)
         session(a_save)
         def b_craft(proc,ui,frame,uf,logs,first,k):
+            nonlocal capture_size
             assert k["stage"]==k["durable"]=="0" and k["maps"]=="0" and k["ray_hit"]=="1"
             assert first["save_sha"]==sha(snapshots[0]);exact(snapshots[0])
             ui.mouse_right();frame("Playing",lambda v:v["ui"]=="1")
             wait(proc,lambda:any(l.startswith("MLC_NATIVE_TABLE_RAY_OK") for l in logs()))
             ui.move_clear();u=uf();assert u["preview"]=="0" and u["changed"]=="0"
+            if release is not None:capture_size=tuple(map(int,u["size"].split("x")))
             def pos(name):return tuple(map(int,u[name].split(",")))
             def rejected_click(call):
                 n=sum("MLC_INPUT_REFUSED" in l or "MLC_UNSUPPORTED_INPUT_REFUSED" in l for l in logs());serial=u["serial"];call();ui.move_clear()
@@ -218,10 +220,10 @@ def run():
             assert (level["stage"],level["durable"],level["maps"],level["nonzero"],level["store_sha"])==("2","1","1","2024",c["store_sha"])
             exact(snapshots[1])
             print("MLC_OS_LEVEL_LOOK_OK pitch="+level["pitch"]+" yaw="+level["yaw"]+" real_position_unchanged=1 native_map_unchanged=1",flush=True)
-            if release is not None:active_roi=rel.screen_map_roi(ui)
+            if release is not None:active_roi=rel.screen_map_roi(ui,capture_size,release+"-active")
             ui.key("2");off=frame("Playing",lambda v:v["selected"]=="1")
             if release is not None:
-                inactive_roi=rel.screen_map_roi(ui)
+                inactive_roi=rel.screen_map_roi(ui,capture_size,release+"-inactive")
                 assert active_roi!=inactive_roi and len(active_roi)==len(inactive_roi)==256*256*3
                 print("MLC_RELEASE_PANEL_SELECTION_OK foreground=1 actual_active_inactive_different=1",flush=True)
             off2=frame("Playing",lambda v:v["selected"]=="1" and int(v["inactive_ticks"])>=int(off["inactive_ticks"])+4)
@@ -241,7 +243,7 @@ def run():
             k=frame("Playing",lambda v:v["selected"]=="0" and v["far"]=="46" and v["nonzero"]=="2032")
             assert k["store_sha"]==frames[2]["store_sha"] and int(k["clock"])>=int(frames[2]["clock"])
             if release is not None:
-                rgb=rel.screen_map_roi(ui)
+                rgb=rel.screen_map_roi(ui,capture_size,release+"-cold")
                 assert len(rgb)==256*256*3 and len(set(zip(rgb[0::3],rgb[1::3],rgb[2::3])))>2
                 captured.append(rgb)
                 if release=="cap0":assert rgb==reference.read_bytes(),"actual release launcher map ROI differs from proved cap1 release"

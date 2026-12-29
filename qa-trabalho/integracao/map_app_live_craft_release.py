@@ -106,20 +106,41 @@ class BITMAPINFOHEADER(C.Structure):
 class BITMAPINFO(C.Structure):
     _fields_=[("header",BITMAPINFOHEADER),("rgb",W.DWORD)]
 
-def screen_map_roi(ui):
+def screen_map_roi(ui,expected_gfx,label):
     """Independent OS display pixels, only inside foreground client map ROI."""
     ui.focus()
     w=W.RECT();origin=W.POINT(0,0)
     assert ui.u.GetClientRect(ui.h,C.byref(w)) and ui.u.ClientToScreen(ui.h,C.byref(origin))
     width=w.right-w.left;height=w.bottom-w.top
-    assert width>=640 and height>=480
+    assert width>=640 and height>=480 and (width,height)==expected_gfx,('physical client/Gfx mismatch',(width,height),expected_gfx)
+    # Gfx size came from actual B UI surface logs on this same launcher
+    # mode; confirm native client endpoints in physical screen pixels.
+    end=W.POINT(width,height)
+    assert ui.u.ClientToScreen(ui.h,C.byref(end))
+    assert (end.x-origin.x,end.y-origin.y)==(width,height),('client endpoint mismatch',(end.x-origin.x,end.y-origin.y),(width,height))
+    u=ui.u
+    u.GetDpiForWindow.argtypes=[W.HWND];u.GetDpiForWindow.restype=W.UINT
+    u.GetThreadDpiAwarenessContext.restype=W.HANDLE
+    u.GetAwarenessFromDpiAwarenessContext.argtypes=[W.HANDLE];u.GetAwarenessFromDpiAwarenessContext.restype=C.c_int
+    dpi=u.GetDpiForWindow(ui.h);awareness=u.GetAwarenessFromDpiAwarenessContext(u.GetThreadDpiAwarenessContext())
+    assert dpi>0 and awareness in (1,2),('DPI awareness unavailable',dpi,awareness)
     x=origin.x+width-284;y=origin.y+height-334;n=256
     assert ui.bounds[0]<=x and ui.bounds[1]<=y and x+n<=ui.bounds[2] and y+n<=ui.bounds[3]
     assert ui.u.GetForegroundWindow()==ui.h
     for px,py in [(x,y),(x+n-1,y),(x,y+n-1),(x+n-1,y+n-1)]:
         target=ui.u.WindowFromPoint(W.POINT(px,py))
         assert target and ui.u.GetAncestor(target,2)==ui.h
-    g=C.windll.gdi32;u=ui.u
+    # Synchronize current DWM composition once, not retry/poll until
+    # pixels happen to pass. Still read exactly the owned foreground ROI.
+    dwm=C.windll.dwmapi
+    dwm.DwmIsCompositionEnabled.argtypes=[C.POINTER(W.BOOL)];dwm.DwmIsCompositionEnabled.restype=C.c_long
+    dwm.DwmFlush.argtypes=[];dwm.DwmFlush.restype=C.c_long
+    composed=W.BOOL();status=dwm.DwmIsCompositionEnabled(C.byref(composed))
+    assert status==0 and composed.value,"actual DWM composition unavailable"
+    assert dwm.DwmFlush()==0,"DwmFlush failed"
+    assert u.GetForegroundWindow()==ui.h
+    print(f"MLC_RELEASE_OS_GEOMETRY label={label} gfx={expected_gfx[0]}x{expected_gfx[1]} client={width}x{height} origin={origin.x},{origin.y} end={end.x},{end.y} roi={x},{y},{n},{n} dpi={dpi} awareness={awareness} physical=1 dwm_flush=1",flush=True)
+    g=C.windll.gdi32
     H=W.HANDLE
     u.GetDC.argtypes=[W.HWND];u.GetDC.restype=H
     u.ReleaseDC.argtypes=[W.HWND,H];u.ReleaseDC.restype=C.c_int
@@ -136,7 +157,7 @@ def screen_map_roi(ui):
         mem=g.CreateCompatibleDC(screen);assert mem
         bmp=g.CreateCompatibleBitmap(screen,n,n);assert bmp
         previous=g.SelectObject(mem,bmp);assert previous
-        assert g.BitBlt(mem,0,0,n,n,screen,x,y,0x00CC0020)
+        assert g.BitBlt(mem,0,0,n,n,screen,x,y,0x00CC0020|0x40000000)
         assert g.SelectObject(mem,previous)==bmp;previous=None
         info=BITMAPINFO(BITMAPINFOHEADER(C.sizeof(BITMAPINFOHEADER),n,-n,1,32,0,n*n*4,0,0,0,0),0)
         buf=(C.c_ubyte*(n*n*4))()
@@ -144,7 +165,11 @@ def screen_map_roi(ui):
         raw=bytes(buf)
         rgb=bytearray(n*n*3);rgb[::3]=raw[2::4];rgb[1::3]=raw[1::4];rgb[2::3]=raw[0::4]
         assert ui.u.GetForegroundWindow()==ui.h
-        return bytes(rgb)
+        result=bytes(rgb)
+        unique=len(set(zip(result[0::3],result[1::3],result[2::3])))
+        sample=",".join(result[(sy*n+sx)*3:(sy*n+sx)*3+3].hex() for sx,sy in [(0,0),(n-1,0),(0,n-1),(n-1,n-1),(n//2,n//2)])
+        print(f"MLC_RELEASE_OS_ROI label={label} bytes={len(result)} sha256={sha(result)} unique={unique} corner_center_rgb={sample} foreground=1",flush=True)
+        return result
     finally:
         if previous:g.SelectObject(mem,previous)
         if bmp:assert g.DeleteObject(bmp)
