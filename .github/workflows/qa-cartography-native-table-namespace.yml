@@ -1,0 +1,92 @@
+name: Native cartography-table candidate namespace read-only
+on:
+  push:
+    branches: ['dot/qa-cartography-native-table-namespace']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact read-only QA scope and source refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent=e2022ffca274b524b06b966d45488147a28e7c06
+          test "$(git rev-parse HEAD^)" = "$parent"
+          test "$(git diff --name-only "$parent" HEAD)" = .github/workflows/qa-cartography-native-table-namespace.yml
+          for ref in e2022ffca274b524b06b966d45488147a28e7c06 c1a911cecaddf2100b9d3c090b7474e89445091d ecc03bde84d4183a5c4ea53700304cd129c88519 414ba73c0043c37875e90a26088d153278639499 e1507cdfca87f5b3850710318c217819523c7405 c592c4470f098540c1a6c181cbd4af0e0ad75081 39a37279a3c9ce6393f8ab8dcc8614da07ccae79 37857af0fda9193d82af718ec817694b41f88547 5221573605ecaed7bea28852e49616f0ee2867bf 09d29cfb72d3249f16d7d8e4384acd54306c7748 46fea6410f6231ddeb8461d7854a246ccf801b6b 1ecf3eaf66006bf89aa08da5b1c254d59f844694 6ea1fd2c43c793f89bec9545d9d157e4da122c42 c56b9bb05ea5a463320cbd6c12882c4c86c77d8d 7333155dc46b30629995a3933e5b9696beffa53c ba68029b067d20f1da6cff0630dc21eec967b777 713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3 a109a22ea0074367978fc73b44a282cd06c210a6 b5437953840e0029d127156fb1c32788a1847981; do
+            if ! git cat-file -e "$ref^{commit}"; then git fetch --no-tags origin "$ref"; fi
+            test "$(git rev-parse "$ref^{commit}")" = "$ref"
+          done
+      - name: Complete tracked text candidate and reservation evidence, no writes to repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          LC_ALL=C.UTF-8 python3 - <<'PY' | tee "$RUNNER_TEMP/mct-namespace.log"
+          import collections,re,subprocess
+          refs=[["MLC","e2022ffca274b524b06b966d45488147a28e7c06"],["main","c1a911cecaddf2100b9d3c090b7474e89445091d"],["A6","ecc03bde84d4183a5c4ea53700304cd129c88519"],["B4","414ba73c0043c37875e90a26088d153278639499"],["C1R3","e1507cdfca87f5b3850710318c217819523c7405"],["H2","c592c4470f098540c1a6c181cbd4af0e0ad75081"],["H3","39a37279a3c9ce6393f8ab8dcc8614da07ccae79"],["Creative","37857af0fda9193d82af718ec817694b41f88547"],["G82","5221573605ecaed7bea28852e49616f0ee2867bf"],["G82package","09d29cfb72d3249f16d7d8e4384acd54306c7748"],["Perf","46fea6410f6231ddeb8461d7854a246ccf801b6b"],["Bow","1ecf3eaf66006bf89aa08da5b1c254d59f844694"],["Collector","6ea1fd2c43c793f89bec9545d9d157e4da122c42"],["prior-G81","c56b9bb05ea5a463320cbd6c12882c4c86c77d8d"],["prior-MGL","7333155dc46b30629995a3933e5b9696beffa53c"],["prior-MGC","ba68029b067d20f1da6cff0630dc21eec967b777"],["prior-MGT","713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3"],["prior-Map2","a109a22ea0074367978fc73b44a282cd06c210a6"],["release-R2-QA","b5437953840e0029d127156fb1c32788a1847981"]]
+          def run(*args,ok=(0,)):
+              p=subprocess.run(["git",*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+              assert p.returncode in ok,(args,p.returncode,p.stderr.decode("utf-8","replace"))
+              return p.stdout
+          def grep(ref,pattern,ignorecase=False,files=False):
+              args=["grep","-I","-E","-l" if files else "-n"]
+              if ignorecase:args+=["-i"]
+              return run(*args,"-e",pattern,ref,"--",ok=(0,1)).decode("utf-8","replace").splitlines()
+          
+          # Tentative values are deliberately NOT claimed/reserved by this read-only audit.
+          # Search exact decimal/underscore/hex encodings, nearby numeric reservations,
+          # complete symbolic scope names, and all range declarations spanning the candidate.
+          candidate=r'(^|[^[:alnum:]_])(4_?206|815_?432|827_?605_?837|827_?278_?157|1_?179_?927_?373|1_?296_?258_?097|1_?296_?256_?817|1_?296_?258_?118|0x0*106e|0x0*c7148|0x0*3154434d|0x0*314f434d|0x0*4654434d|0x0*4d435431|0x0*4d434f31|0x0*4d435446|MCT|MCT1|MCO1|MCTF)([^[:alnum:]_]|$)|qa[-_]cartography[-_]table[-_]native|cartography[-_]native[-_]table|techcraft[-_]cartography[-_]table[-_]native|TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE|TECHCRAFT_CARTOGRAPHY_TABLE_CAPTURE'
+          neighbors=r'(^|[^[:alnum:]_])(419[0-9]|420[0-9]|421[0-9]|81543[0-9])([^[:alnum:]_]|$)|4200s|reserved.{0,45}420|reservad.{0,45}420'
+          ranges=r'(0x[[:xdigit:]_]{3,}|[0-9][0-9_]{2,})[[:space:]]*(\.\.=|\.\.|[-–—])[[:space:]]*(0x[[:xdigit:]_]{3,}|[0-9][0-9_]{2,})'
+          atlas=r'ATLAS_LAYERS[^;]{0,100}\+|qa_atlas_extra|atlas_layers\(\)[^;]{0,100}\+|ATLAS_EXTRA|fn extra_layers|fn append_layers|\.max\(2[0-9]\)|cartography[-_]table|cartography[-_]native[-_]table'
+          range_re=re.compile(r'(?<![\w])(?P<a>0x[0-9a-f_]+|[0-9][0-9_]{2,})\s*(?P<op>\.\.=|\.\.|[-–—])\s*(?P<b>0x[0-9a-f_]+|[0-9][0-9_]{2,})',re.I)
+          def number(s):
+              s=s.replace("_","")
+              return int(s,16 if s.lower().startswith("0x") else 10)
+          def contains_candidate(line):
+              for m in range_re.finditer(line):
+                  a,b=number(m.group("a")),number(m.group("b"))
+                  if a<=4206<=b or a<=815432<=b:return True
+              return False
+          # Deduplicate identical location/text across trees while preserving every ref
+          # membership; no nonempty tracked text is omitted by narrowing path filters.
+          hits=collections.defaultdict(set)
+          for name,ref in refs:
+              actual=run("rev-parse",ref+"^{commit}").decode().strip()
+              assert actual==ref
+              all_entries=run("ls-tree","-r","--full-tree","-z",ref).split(b"\0")
+              records=[x for x in all_entries if x]
+              blobs=sum(b" blob " in x.split(b"\t",1)[0] for x in records)
+              text_files=grep(ref,r".",files=True)
+              print(f"MCT_NAMESPACE_TREE name={name} sha={ref} entries={len(records)} blobs={blobs} nonempty_text={len(text_files)}",flush=True)
+              assert len(records)>0 and len(text_files)>0 and len(text_files)<=blobs
+              for category,pattern in [("candidate",candidate),("neighbors",neighbors),("range",ranges),("atlas",atlas)]:
+                  rows=grep(ref,pattern,ignorecase=True)
+                  if category=="range":rows=[v for v in rows if contains_candidate(v.split(":",3)[-1])]
+                  for row in rows:
+                      prefix=ref+":"
+                      assert row.startswith(prefix),(ref,row[:100])
+                      hits[(category,row[len(prefix):])].add(name)
+                  print(f"MCT_NAMESPACE_MATCHES name={name} category={category} count={len(rows)}",flush=True)
+              # Explicit codec/registry modules and workspace source paths verified in this
+              # scan; this only identifies path collisions, not absence of numeric use.
+              for rec in records:
+                  path=rec.split(b"\t",1)[1].decode("utf-8","replace")
+                  if re.search(r"cartography[-_]table[-_]native|cartography[-_]native[-_]table",path,re.I):
+                      hits[("path",path)].add(name)
+          for (category,row),names in sorted(hits.items()):
+              # This is evidence; no hit is silently classified as harmless or skipped.
+              print(f"MCT_NAMESPACE_HIT category={category} refs={','.join(sorted(names))} {row}",flush=True)
+          print("MCT_NAMESPACE_AUDIT_OK exact_trees="+str(len(refs))+" candidate_reserved=0 whole_tracked_text=1 binary_ignored=1 no_external_assets=1 no_product_change=1 hits="+str(len(hits)),flush=True)
+          
+          PY
+          grep -Fq 'MCT_NAMESPACE_AUDIT_OK exact_trees=19 candidate_reserved=0 whole_tracked_text=1 binary_ignored=1 no_external_assets=1 no_product_change=1' "$RUNNER_TEMP/mct-namespace.log"
+          test "$(git status --porcelain)" = ""
