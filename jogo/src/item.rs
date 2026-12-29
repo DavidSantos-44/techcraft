@@ -2152,6 +2152,13 @@ impl ItemRegistry {
         Self { defs }
     }
 
+    #[cfg(feature="qa-cartography-table-native-app")]
+    pub(crate) fn mct_private(_permit:&crate::launch_root::cartography_table_native::Permit)->Result<Self,String>{
+        let mut r=Self::new();let id=crate::cartography_table_native::ITEM;
+        if id.0!=4206||r.get(id).is_some(){return Err("MCT item reservation".into());}
+        r.defs.push(crate::cartography_table_native::item_def());Ok(r)
+    }
+
     pub fn get(&self, id: ItemId) -> Option<&ItemDef> {
         self.defs.iter().find(|d| d.id == id)
     }

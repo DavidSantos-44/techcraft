@@ -4311,6 +4311,15 @@ impl BlockRegistry {
         r
     }
 
+    #[cfg(feature="qa-cartography-table-native-app")]
+    pub(crate) fn mct_private(_permit:&crate::launch_root::cartography_table_native::Permit)->Result<Self,String>{
+        let mut r=Self::new();if r.defs.len()!=3634{return Err("MCT ordinary registry size".into());}
+        let air=r.defs[0];let id=crate::cartography_table_native::BLOCK.0 as usize;
+        if id!=4206{return Err("MCT private voxel reservation".into());}
+        r.defs.resize(id,air);if !r.defs[3634..id].iter().all(|d|*d==air){return Err("MCT padded holes".into());}
+        r.defs.push(crate::cartography_table_native::block_def());Ok(r)
+    }
+
     pub fn get(&self, id: BlockId) -> &BlockDef {
         // ID desconhecido (save de versão futura) vira ar em vez de crashar.
         self.defs.get(id.0 as usize).unwrap_or(&self.defs[0])

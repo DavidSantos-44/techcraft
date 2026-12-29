@@ -2188,3 +2188,5 @@ pub mod map_graphics;
 
 #[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
 pub mod map_runtime;
+
+#[cfg(feature="qa-cartography-table-native-app")] pub mod cartography_table_native;

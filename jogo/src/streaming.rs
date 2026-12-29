@@ -299,6 +299,14 @@ impl ChunkStreamer {
         self.active=positions;true
     }
 
+    #[cfg(feature="qa-cartography-table-native-app")]
+    pub(crate) fn activate_mct_resident(&mut self,world:&World,_permit:&crate::launch_root::cartography_table_native::Permit)->bool{
+        let cp=crate::cartography_table_native::CP;
+        if !self.active.is_empty()||!self.loading.is_empty()||!self.pending.is_empty()||self.center.is_some()||self.focus.is_some()
+            ||!crate::cartography_table_native::world_shape(world,false)||world.chunk(cp).is_none(){return false;}
+        self.active.insert(cp);true
+    }
+
     pub fn config(&self) -> StreamConfig {
         self.config
     }

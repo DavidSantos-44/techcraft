@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""MCT private actual app physical placement/menu, no save or ordinary scope."""
+import os,sys,pathlib,tempfile,shutil,subprocess,time,ctypes as C
+import map_app_live_process as mgl
+from map_app_live_craft_process import Input
+mgl.TITLE="TechCraft MCT QA - bancada nativa"
+sha=mgl.sha;files=mgl.files;wait=mgl.wait;stop=mgl.stop
+LEAF="qa-cartography-table-native";ARG="--techcraft-cartography-table-native"
+def run():
+    app,ordinary,outer,marked,plain,source=sys.argv[1:]
+    initial=pathlib.Path(outer).read_bytes();foreign=[pathlib.Path(x).read_bytes() for x in (marked,plain)]
+    assert initial[:4]==b"MCT1" and foreign[0][:8]==b"DVXLMCO1" and foreign[1][:4]==b"DVXL"
+    with tempfile.TemporaryDirectory(prefix="tc-mct-") as d:
+        tmp=pathlib.Path(d).resolve();p=tmp/"package";p.mkdir();exe=p/("TechCraft.exe" if os.name=="nt" else "TechCraft")
+        shutil.copy2(app,exe);(p/"atualizador.txt").write_bytes(b"off\n")
+        root=p/LEAF;root.mkdir();save=root/"pristine.mct";save.write_bytes(initial)
+        mark=root/(LEAF+"-root.txt");manifest=p/"cartography-table-native-manifest.txt";esha=sha(exe.read_bytes());init=sha(initial)
+        def bind(hash=esha,initial_sha=init):
+            manifest.write_bytes(f"TECHCRAFT MCT TRANSIENT MANIFEST 1\nsource={source}\nexe_sha256={hash}\ninitial_sha256={initial_sha}\nseed=815432\nupdater=off\n".encode())
+            mark.write_bytes(f"TECHCRAFT MCT TRANSIENT ROOT 1\nmode=MCT\nsource={source}\nexe_sha256={hash}\ninitial_sha256={initial_sha}\nseed=815432\nrelative={LEAF}\n".encode())
+        bind()
+        base={k:v for k,v in os.environ.items() if not k.upper().startswith("TECHCRAFT_") and k.upper() not in ("TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT","MINECRAFT_HOME")}
+        base.update(TECHCRAFT_UPDATE_URL="off",TEXTURAS_MINECRAFT="off",DADOS_MINECRAFT="off",SONS_MINECRAFT="off",JOGO_SEM_PAUSA="1")
+        if os.name!="nt":
+            xdg=tmp/"xdg";xdg.mkdir(mode=0o700);base["XDG_RUNTIME_DIR"]=str(xdg)
+        env=dict(base,TECHCRAFT_GERAL_LAUNCH_MODE="MCT",TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE="1")
+        rejected=0
+        def refuse(args,e,cwd,binary=exe):
+            nonlocal rejected
+            old=files(p)
+            r=subprocess.run([str(binary),*args],cwd=cwd,env=e,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=35)
+            assert r.returncode!=0 and b"MCT_REFUSED" in r.stdout,(r.returncode,r.stdout[-2000:])
+            assert files(p)==old;rejected+=1
+        refuse([],base,p);refuse([ARG],base,root);refuse([ARG],env,p)
+        refuse([ARG],env,root,pathlib.Path(ordinary).resolve())
+        for bad in ("--techcraft-map-app-live-craft","--techcraft-map-app-transaction","--techcraft-cartography-table-native-proof"):refuse([bad],env,root)
+        for k,v in {"TECHCRAFT_GERAL_LAUNCH_MODE":"MLC","TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE":"0","TECHCRAFT_QA_MAP_APP_LIVE_CRAFT":"1","TECHCRAFT_GERAL_LAUNCH_ROOT":LEAF,"TEXTURAS_MINECRAFT":"on","TECHCRAFT_ECOSSISTEMA":"1","MINECRAFT_HOME":str(tmp/"fake-java")}.items():refuse([ARG],dict(env,**{k:v}),root)
+        bind("0"*64);refuse([ARG],env,root);bind()
+        bind(esha,"0"*64);refuse([ARG],env,root);bind()
+        marker=mark.read_bytes();mark.write_bytes(b"foreign");refuse([ARG],env,root);mark.write_bytes(marker)
+        for b in foreign+[initial[:-1]+bytes([initial[-1]^1])]:
+            save.write_bytes(b);refuse([ARG],env,root)
+        save.write_bytes(initial)
+        extra=root/"foreign-temp";extra.write_bytes(b"preserve");refuse([ARG],env,root);assert extra.read_bytes()==b"preserve";extra.unlink()
+        before=files(p)
+        def exact():assert files(p)==before and save.read_bytes()==initial
+        seq=0
+        def session(fn):
+            nonlocal seq
+            seq+=1;out=tmp/f"mct-{seq}.log"
+            with out.open("wb") as log:
+                proc=subprocess.Popen([str(exe),ARG],cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
+                def logs():return out.read_text(errors="replace").splitlines()
+                def frame(pred=lambda k:True):
+                    def get():
+                        rows=[x for x in logs() if x.startswith("MCT_FRAME_OK ")]
+                        if not rows:return None
+                        k=dict(x.split("=",1) for x in rows[-1].split()[1:])
+                        assert k["saves"]=="0" and k["resident"]=="1" and int(k["drawn"])>0 and int(k["quads"])>0 and k["input_sha"]==init and k["source"]==source
+                        if not pred(k):return None
+                        print(rows[-1],flush=True);return k
+                    return wait(proc,get)
+                try:
+                    first=frame(lambda k:k["placed"]==k["menu"]=="0" and k["stock"]=="1" and k["ray"]=="3")
+                    ui=Input(proc.pid);assert any("MCT_SAVE_REFUSED transient_no_save=1" in x for x in logs());exact()
+                    fn(proc,ui,frame,logs,first)
+                except Exception:
+                    print(out.read_text(errors="replace")[-60000:],flush=True);raise
+                finally:stop(proc)
+        def refuse_input(proc,ui,logs,action):
+            n=sum(x.startswith("MCT_INPUT_REFUSED ") for x in logs());action()
+            wait(proc,lambda:sum(x.startswith("MCT_INPUT_REFUSED ") for x in logs())>n);exact()
+        def left_game(ui):
+            if os.name=="nt":
+                ui.focus();assert not ui.u.GetAsyncKeyState(1)&0x8000
+                ui.send_mouse(2);time.sleep(.2)
+                try:assert ui.u.GetAsyncKeyState(1)&0x8000
+                finally:ui.send_mouse(4)
+                time.sleep(.25);assert not ui.u.GetAsyncKeyState(1)&0x8000
+            else:ui.x("click",1)
+        def full(proc,ui,frame,logs,first):
+            for action in [lambda:ui.key("w"),lambda:ui.key("q"),lambda:ui.key("Escape"),lambda:left_game(ui)]:
+                refuse_input(proc,ui,logs,action)
+            assert frame()["stock"]=="1"
+            ui.look(-240);frame(lambda k:k["ray"]=="0")
+            refuse_input(proc,ui,logs,ui.mouse_right);assert frame()["stock"]=="1"
+            ui.look(240);restored=frame(lambda k:k["ray"]=="3" and abs(float(k["pitch"])-float(first["pitch"]))<.005 and abs(float(k["yaw"])-float(first["yaw"]))<.005)
+            assert restored["placed"]=="0";exact()
+            ui.mouse_right();placed=frame(lambda k:k["placed"]=="1" and k["stock"]=="0" and k["ray"]=="4206")
+            assert placed["mesh"]!=first["mesh"] and placed["menu"]=="0"
+            assert any(x.startswith("MCT_NATIVE_PLACE_OK support=stone actual_voxel=4206 target=5,150,5 survival_debit=1 sentinel=1 no_save=1") for x in logs())
+            assert any(x.startswith("MCT_NATIVE_MESH_OK placed=1 ") and "workers=0" in x for x in logs());exact()
+            ui.mouse_right();menu=frame(lambda k:k["menu"]==k["menu_proven"]=="1" and k["serial"]=="1")
+            w,h=map(int,menu["size"].split("x"))
+            for x,y in [(-.42,.17),(-.15,.17),(.35,.17)]:
+                px=round((x+1)*.5*w);py=round((1-y)*.5*h)
+                for right in (False,True):refuse_input(proc,ui,logs,lambda px=px,py=py,right=right:ui.click(px,py,right=right))
+            refuse_input(proc,ui,logs,ui.close)
+            still=frame(lambda k:k["menu"]==k["menu_proven"]=="1" and k["serial"]=="1");assert still["stock"]=="0"
+            ui.key("Escape");frame(lambda k:k["menu"]=="0")
+            ui.mouse_right();frame(lambda k:k["menu"]==k["menu_proven"]=="1" and k["serial"]=="2")
+            assert sum(x.startswith("MCT_MENU_GPU_OK ") for x in logs())==2
+            ui.key("Escape");frame(lambda k:k["menu"]=="0")
+            refuse_input(proc,ui,logs,lambda:ui.key("Escape"))
+            exact();ui.close();assert proc.wait(35)==0 and any(x.startswith("MCT_NATIVE_CLOSE_OK") for x in logs());exact()
+        session(full)
+        def cold(proc,ui,frame,logs,first):
+            assert first["stock"]=="1" and first["placed"]=="0"
+            exact();ui.close();assert proc.wait(35)==0;exact()
+        session(cold)
+        def stale(proc,ui,frame,logs,first):
+            exact();extra.write_bytes(b"foreign live temp");changed=files(p)
+            assert proc.wait(35)!=0 and any("MCT_REFUSED" in x for x in logs());assert files(p)==changed and extra.read_bytes()==b"foreign live temp"
+            extra.unlink();exact()
+        session(stale)
+        print(f"MCT_PROCESS_OK rejected={rejected} actual_native_place=1 survival_debit=1 actual_native_ray=1 actual_readonly_gpu_menu=2 native_close=1 cold_pristine=1 stale_unchanged=1 no_save=1 no_ordinary=1",flush=True)
+if __name__=="__main__":
+    mgl.run=run
+    if os.name=="nt":mgl.windows_ci_display_run()
+    else:run()

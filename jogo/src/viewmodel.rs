@@ -399,7 +399,9 @@ impl SpriteAtlas {
         Self::com_registry(atlas,pack,&registry)
     }
     fn com_registry(atlas:&[u8],pack:Option<&crate::texpack::TexturePack>,registry:&ItemRegistry)->Self{
-        let primeira_camada = crate::texture::atlas_layers();
+        Self::com_registry_with_base(atlas,pack,registry,crate::texture::atlas_layers())
+    }
+    fn com_registry_with_base(atlas:&[u8],pack:Option<&crate::texpack::TexturePack>,registry:&ItemRegistry,primeira_camada:u32)->Self{
         let mut camadas = Vec::new();
         let mut itens = HashMap::new();
         let mut malhas_geradas = 0usize;
@@ -451,6 +453,20 @@ impl SpriteAtlas {
 }
 
 static SPRITE_ATLAS: OnceLock<SpriteAtlas> = OnceLock::new();
+
+#[cfg(feature="qa-cartography-table-native-app")]
+pub(crate) fn mct_required_atlas_layers(registry:&ItemRegistry,_permit:&crate::launch_root::cartography_table_native::Permit)->u32{
+    required_atlas_layers_for(crate::cartography_table_native::PRIVATE_ATLAS,registry)
+}
+#[cfg(feature="qa-cartography-table-native-app")]
+pub(crate) fn mct_sprite_atlas(atlas:&[u8],registry:&ItemRegistry,permit:&crate::launch_root::cartography_table_native::Permit)->Result<&'static SpriteAtlas,String>{
+    let base=crate::cartography_table_native::PRIVATE_ATLAS;
+    let stride=(crate::texture::TILE_SIZE*crate::texture::TILE_SIZE*4)as usize;
+    if atlas.len()!=base as usize*stride||registry.get(crate::cartography_table_native::ITEM).is_none(){return Err("MCT sprite input".into());}
+    let a=SPRITE_ATLAS.get_or_init(||SpriteAtlas::com_registry_with_base(atlas,None,registry,base));
+    if a.primeira_camada!=base||a.uv_debug_camada+1!=mct_required_atlas_layers(registry,permit){return Err("MCT foreign preinitialized sprite atlas".into());}
+    Ok(a)
+}
 
 /// Inicializa o atlas de sprites com o atlas montado do render
 /// (chamado uma vez na criação da GPU, antes da textura do atlas).

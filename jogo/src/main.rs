@@ -32,6 +32,16 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-cartography-table-native-app")]
+    {
+        use jogo_voxel::launch_root::cartography_table_native as mct;
+        if args.len()!=1||args[0]!=mct::ARG{eprintln!("MCT_REFUSED explicit mode required");std::process::exit(1);}
+        let cap=match mct::validate_process(){Ok(v)=>v,Err(e)=>{eprintln!("MCT_REFUSED {e}");std::process::exit(1);}};
+        if let Err(e)=mct::run_app(cap){eprintln!("MCT_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-table-native-app"))]
+    if args.iter().any(|a|a=="--techcraft-cartography-table-native")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MCT"))||std::env::var_os("TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE").is_some(){eprintln!("MCT_REFUSED feature unavailable");std::process::exit(1);}
     #[cfg(feature="qa-cartography-app-live-craft")]
     {
         use jogo_voxel::launch_root::map_runtime::app_live_craft as mlc;

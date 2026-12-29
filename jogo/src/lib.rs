@@ -504,7 +504,7 @@ pub(crate) mod spawn_egg_farm;
 
 
 // Detached map/cartography proof: no normal App, registry or save hook.
-#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app"))]
 mod cartography_core;
 #[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
 mod cartography_sampling_core;
@@ -516,8 +516,10 @@ mod cartography_raster_tick;
 mod cartography_exploration_qa;
 #[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
 mod cartography_raster_rgba;
-#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+#[cfg(any(all(test,feature="qa-cartography-table-session"),feature="qa-cartography-graphics-capability",feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app"))]
 mod cartography_table_session;
 
 #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
 mod cartography_item_carrier;
+
+#[cfg(feature="qa-cartography-table-native-app")] pub mod cartography_table_native;

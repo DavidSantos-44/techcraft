@@ -197,6 +197,7 @@ mod shulker_box_ui;
 mod dispenser_ui;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 mod stonecutter_qa_ui;
+#[cfg(feature="qa-cartography-table-native-app")] pub(crate) mod cartography_table_native_app;
 #[cfg(feature="qa-stonecutter-runtime")]
 pub use stonecutter_qa_ui::stonecutter_process_proof;
 #[cfg(feature="qa-stonecutter-native")]pub use stonecutter_qa_ui::native_stonecutter_process_proof;
@@ -915,6 +916,8 @@ struct Gfx {
     frames_presented: u64,
     #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
     map_app_overlay:Option<map_app_readonly::Overlay>,
+    #[cfg(feature="qa-cartography-table-native-app")] mct_capture_requested:bool,
+    #[cfg(feature="qa-cartography-table-native-app")] mct_capture_result:Option<Result<cartography_table_native_app::CaptureReport,String>>,
     #[cfg(feature="qa-end-panorama")]
     scenic_reported:bool,
     #[cfg(feature="qa-end-panorama")]
@@ -936,7 +939,7 @@ impl Gfx {
     /// falha (adapter, device, shader/pipeline no backend escolhido)
     /// derrubava o processo com a janela branca, sem chance de tentar
     /// o próximo backend nem de deixar rastro.
-    fn new(window: Arc<Window>) -> Result<Self, String> {
+    fn new(window: Arc<Window>, #[cfg(feature="qa-cartography-table-native-app")] mct:Option<(&ItemRegistry,&crate::launch_root::cartography_table_native::Permit)>) -> Result<Self, String> {
         let attempts: [(&str, wgpu::Backends); 3] = [
             ("DX12", wgpu::Backends::DX12),
             ("Vulkan", wgpu::Backends::VULKAN),
@@ -1043,6 +1046,9 @@ impl Gfx {
             adapter_limits.max_buffer_size,
             adapter_limits.max_bind_groups
         ));
+        #[cfg(feature="qa-cartography-table-native-app")]
+        let minimum_atlas_layers=if let Some((reg,permit))=mct{crate::viewmodel::mct_required_atlas_layers(reg,permit)}else{crate::viewmodel::required_atlas_layers()};
+        #[cfg(not(feature="qa-cartography-table-native-app"))]
         let minimum_atlas_layers=crate::viewmodel::required_atlas_layers();
         if adapter_limits.max_texture_array_layers < minimum_atlas_layers {
             return Err(format!(
@@ -1116,6 +1122,11 @@ impl Gfx {
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         {
             if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC)||!matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb){return Err("MGA exige surface COPY_SRC RGBA/BGRA real".into());}
+            surface_usage|=wgpu::TextureUsages::COPY_SRC;
+        }
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if mct.is_some(){
+            if !caps.usages.contains(wgpu::TextureUsages::COPY_SRC)||!matches!(format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb|wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb){return Err("MCT requires actual COPY_SRC RGBA/BGRA surface".into());}
             surface_usage|=wgpu::TextureUsages::COPY_SRC;
         }
         #[cfg(feature="qa-end-panorama")]
@@ -1217,8 +1228,11 @@ impl Gfx {
         let _ = crate::vanilla_data::global();
         let qa_atlas = terrain_probe::Mode::from_env().map(|_| Instant::now());
         let mut atlas_data = crate::texture::generate_atlas();
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if mct.is_some(){atlas_data=crate::cartography_table_native::atlas(atlas_data)?;}
         let qa_apply = qa_atlas.map(|start| (start.elapsed(), Instant::now()));
-        let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
+        #[cfg(feature="qa-cartography-table-native-app")] let pack_tiles=if mct.is_some(){0}else{crate::texpack::apply_to_atlas(&mut atlas_data)};
+        #[cfg(not(feature="qa-cartography-table-native-app"))] let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
         if let Some((generated, applied)) = qa_apply {
             crate::diag::info(&format!("Atlas QA: gerar {:.2} ms / aplicar {:.2} ms / {} bytes na base (nao e tempo de frame)",
                 generated.as_secs_f64()*1000., applied.elapsed().as_secs_f64()*1000., atlas_data.len()));
@@ -1231,6 +1245,9 @@ impl Gfx {
         // Camadas extras de sprite dos itens (viewmodel extrudado):
         // construídas uma vez aqui, com o atlas já montado (pacote
         // do David aplicado), e anexadas depois das camadas normais.
+        #[cfg(feature="qa-cartography-table-native-app")]
+        let sprite_atlas=if let Some((reg,permit))=mct{crate::viewmodel::mct_sprite_atlas(&atlas_data,reg,permit)?}else{crate::viewmodel::inicializar_sprite_atlas(&atlas_data)};
+        #[cfg(not(feature="qa-cartography-table-native-app"))]
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let max_layers = device.limits().max_texture_array_layers;
         debug_assert_eq!(minimum_atlas_layers,sprite_atlas.uv_debug_camada+1);
@@ -1994,6 +2011,8 @@ impl Gfx {
             frames_presented: 0,
             #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             map_app_overlay:None,
+            #[cfg(feature="qa-cartography-table-native-app")] mct_capture_requested:false,
+            #[cfg(feature="qa-cartography-table-native-app")] mct_capture_result:None,
             #[cfg(feature="qa-end-panorama")]
             scenic_reported:false,
             #[cfg(feature="qa-end-panorama")]
@@ -2654,6 +2673,13 @@ impl Gfx {
                 Ok(c)=>Some(c),Err(e)=>{overlay.failure=Some(e);return stats;}
             }
         }else{None};
+        #[cfg(feature="qa-cartography-table-native-app")]
+        let mct_capture=if self.mct_capture_requested{
+            self.mct_capture_requested=false;
+            match cartography_table_native_app::Capture::begin(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height){
+                Ok(c)=>Some(c),Err(e)=>{self.mct_capture_result=Some(Err(e));None}
+            }
+        }else{None};
         #[cfg(feature="qa-end-panorama")]
         let capture={
             let ready=!self.scenic_reported&&!scenic_targets.is_empty()&&scenic_drawn>0&&stats.quads_drawn>0
@@ -2668,6 +2694,8 @@ impl Gfx {
             }else{None}
         };
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if let Some(capture)=mct_capture{self.mct_capture_result=Some(capture.finish(&self.device));}
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if let Some(capture)=mga_capture{
             let overlay=self.map_app_overlay.as_mut().expect("MGA capture owner");
@@ -2731,6 +2759,7 @@ struct App {
     map_app_readonly:Option<map_app_readonly::Maps>,
     #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
     map_live_session:Option<map_app_readonly::Session>,
+    #[cfg(feature="qa-cartography-table-native-app")] mct_session:Option<cartography_table_native_app::Session>,
     #[cfg(all(test,feature="qa-cartography-map2-app"))]
     map2_session:Option<cartography_app_qa::Session>,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -3183,18 +3212,20 @@ impl App {
     fn build(make_audio: impl FnOnce() -> AudioEngine) -> Self {
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         {Self::build_inner(make_audio,None)}
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(feature="qa-cartography-table-native-app")] {Self::build_inner(make_audio,None)}
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         {Self::build_inner(make_audio)}
     }
-    fn build_inner(make_audio:impl FnOnce()->AudioEngine, #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))] loaded:Option<map_app_readonly::Initial>)->Self {
+    fn build_inner(make_audio:impl FnOnce()->AudioEngine, #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))] loaded:Option<map_app_readonly::Initial>, #[cfg(feature="qa-cartography-table-native-app")] table_loaded:Option<crate::cartography_table_native::Initial>)->Self {
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if loaded.is_some(){crate::diag::set_stage("MGA: construindo App somente leitura com mundo nativo");}else{crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");}
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
+        #[cfg(feature="qa-cartography-table-native-app")] crate::diag::set_stage("MCT transient App");
         let config = Config::default();
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let mut world = World::new(SEED);
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let mut streamer = ChunkStreamer::new(StreamConfig {
             radius: config.radius,
             unload_margin: 1,
@@ -3202,18 +3233,18 @@ impl App {
         });
         // Spawn seguro da geografia (terra firme, fora de rio/mar);
         // área dele de uma vez, resto do raio pelo streaming.
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let (spawn_x, spawn_z) = crate::geography::find_spawn(SEED);
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let primed = streamer.prime(
             &mut world,
             ChunkPos::from_world(spawn_x, spawn_z),
             2,
         );
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let spawn_y =
             crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
-        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+        #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         let (world,streamer,primed,spawn_y,spawn,readonly)=if let Some(initial)=loaded{
@@ -3231,11 +3262,27 @@ impl App {
             let spawn=Vec3::new(spawn_x as f32+0.5,spawn_y,spawn_z as f32+0.5);
             (world,streamer,primed,spawn_y,spawn,None)
         };
+        #[cfg(feature="qa-cartography-table-native-app")]
+        let (world,streamer,primed,spawn_y,spawn,mct_loaded)=if let Some(initial)=table_loaded{
+            let crate::cartography_table_native::Initial{world,player,registry}=initial;
+            let streamer=ChunkStreamer::new(StreamConfig{radius:config.radius,unload_margin:1,load_budget:config.load_budget});
+            let spawn=player.spawn;let spawn_y=player.pos.y;
+            (world,streamer,Vec::new(),spawn_y,spawn,Some((player,registry)))
+        }else{
+            let mut world=World::new(SEED);
+            let mut streamer=ChunkStreamer::new(StreamConfig{radius:config.radius,unload_margin:1,load_budget:config.load_budget});
+            let (spawn_x,spawn_z)=crate::geography::find_spawn(SEED);
+            let primed=streamer.prime(&mut world,ChunkPos::from_world(spawn_x,spawn_z),2);
+            let spawn_y=crate::generation::terrain_height(SEED,spawn_x,spawn_z)as f32+1.;
+            let spawn=Vec3::new(spawn_x as f32+0.5,spawn_y,spawn_z as f32+0.5);
+            (world,streamer,primed,spawn_y,spawn,None)
+        };
         let mut app = Self {
             #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             map_app_readonly:None,
             #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             map_live_session:None,
+            #[cfg(feature="qa-cartography-table-native-app")] mct_session:None,
             #[cfg(all(test,feature="qa-cartography-map2-app"))]
             map2_session:None,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -3273,11 +3320,12 @@ impl App {
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
             ]},
-            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
             inactive: vec![
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
             ],
+            #[cfg(feature="qa-cartography-table-native-app")] inactive:if mct_loaded.is_some(){Vec::new()}else{vec![DimensionState::new(SEED,Dimension::Infernal),DimensionState::new(SEED,Dimension::Final)]},
             portal_travel: PortalTravel::default(),
             streamer,
             player: Player::new(spawn),
@@ -3305,8 +3353,9 @@ impl App {
             recipes: {
                 #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
                 let mut recipes = if readonly.is_some(){Vec::new()}else{match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()}};
-                #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+                #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
                 let mut recipes = match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()};
+                #[cfg(feature="qa-cartography-table-native-app")] let mut recipes=if mct_loaded.is_some(){Vec::new()}else{match crate::vanilla_data::global(){Some(data)=>data.merged_recipes(),None=>recipes()}};
                 #[cfg(all(feature="qa-stonecutter-station",any(test,feature="qa-stonecutter-runtime")))]
                 if let Some(recipe)=crate::stonecutter_station_qa::craft_recipe(){recipes.push(recipe);}
                 #[cfg(feature="qa-stonecutter-native")]
@@ -3544,8 +3593,9 @@ impl App {
             // sobra folga para a thread principal e o SO.
             #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             generation: if readonly.is_some(){GenerationPool::dormant_map_readonly()}else{GenerationPool::new(3)},
-            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
             generation: GenerationPool::new(3),
+            #[cfg(feature="qa-cartography-table-native-app")] generation:if mct_loaded.is_some(){GenerationPool::dormant_map_readonly()}else{GenerationPool::new(3)},
             city_profile: None,
             #[cfg(feature="qa-end-java-runtime")]
             java_end_runtime:None,
@@ -3559,8 +3609,9 @@ impl App {
             ender_chest_open: None,
             #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             meshing: if readonly.is_some(){MeshPool::dormant_map_readonly()}else{MeshPool::new(3)},
-            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
+            #[cfg(not(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-app")))]
             meshing: MeshPool::new(3),
+            #[cfg(feature="qa-cartography-table-native-app")] meshing:if mct_loaded.is_some(){MeshPool::dormant_map_readonly()}else{MeshPool::new(3)},
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
             debug_overlay: DebugOverlayCache::default(),
@@ -3626,6 +3677,12 @@ impl App {
             app.base_seed=seed;app.spawn=player.spawn;app.player=Player::new(player.pos);
             app.player.yaw=player.yaw;app.player.pitch=player.pitch;app.survival=player.survival;app.items=registry;
             app.map_app_readonly=Some(map_app_readonly::Maps{maps,ids});
+            assert!(app.mesh_queue.is_empty()&&app.mesh_ready.is_empty()&&app.generation.worker_count()==0&&app.meshing.worker_count()==0);
+        }
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if let Some((player,registry))=mct_loaded{
+            app.base_seed=crate::cartography_table_native::SEED;app.spawn=player.spawn;app.player=Player::new(player.pos);
+            app.player.yaw=player.yaw;app.player.pitch=player.pitch;app.survival=player.survival;app.items=registry;
             assert!(app.mesh_queue.is_empty()&&app.mesh_ready.is_empty()&&app.generation.worker_count()==0&&app.meshing.worker_count()==0);
         }
         app
@@ -6796,6 +6853,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if self.mct_session.is_some()&&!self.mct_preflight_right(initial_click){return;}
         #[cfg(feature="qa-cartography-app-live-craft")]
         if self.map_live_session.is_some()&&self.mlc_right_preflight(initial_click){return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
@@ -6812,6 +6871,8 @@ impl App {
         #[cfg(not(feature="qa-golem-created-repair"))]
         let created_repair=false;
         self.use_right_body(initial_click,created_repair);
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if self.mct_session.is_some(){self.mct_after_right();}
         #[cfg(feature="qa-golem-created-repair")]
         if created_repair{self.end_golem_live_tick();}
     }
@@ -7975,6 +8036,8 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(feature="qa-cartography-table-native-app")]
+                if self.mct_session.is_some()&&hit.id==crate::cartography_table_native::BLOCK{self.mct_open_menu(hit);return;}
                 if hit.id == CRAFTING_TABLE {
                     self.open_ui(3, 3);
                     return;
@@ -9823,6 +9886,7 @@ impl App {
     /// título/configurações chamam set_grab(false) por cima, e fora
     /// do Playing nem recaptura (mouse livre nos menus).
     fn close_ui(&mut self) {
+        #[cfg(feature="qa-cartography-table-native-app")] self.mct_close_menu();
         #[cfg(feature="qa-cartography-app-live-craft")]
         if self.map_live_session.is_some()&&self.ui_open&&!self.mlc_close_preflight(){return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
@@ -10971,6 +11035,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if self.mct_menu_active(){self.mct_refuse_menu_click();return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
         if self.map2_session.as_ref().is_some_and(|s|!s.matches(self)){return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
@@ -12200,6 +12266,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-cartography-table-native-app")]
+        if self.mct_session.is_some(){println!("MCT_SAVE_REFUSED transient_no_save=1");return false;}
         #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some()&&(new_city.is_some()||!self.map_live_save_ready()){self.map_live_refuse_save("scope, unsupported or stale live state");return false;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
@@ -18627,7 +18695,11 @@ impl ApplicationHandler for App {
             window.scale_factor()
         ));
         crate::diag::set_stage("gpu: inicializando (DX12, Vulkan, OpenGL/GL)");
-        let mut gfx = match Gfx::new(window) {
+        #[cfg(feature="qa-cartography-table-native-app")]
+        let created_gfx=Gfx::new(window,self.mct_session.as_ref().map(|s|(&self.items,s.cap.permit())));
+        #[cfg(not(feature="qa-cartography-table-native-app"))]
+        let created_gfx=Gfx::new(window);
+        let mut gfx = match created_gfx {
             Ok(gfx) => gfx,
             Err(message) => {
                 crate::diag::error(&message);
@@ -19045,7 +19117,9 @@ impl ApplicationHandler for App {
                 // tela. (Antes o poll morava dentro de update(), que
                 // só roda jogando: na tela inicial o manifesto nunca
                 // era coletado e o botão ATUALIZAR nunca nascia.)
-                self.poll_updater();
+                #[cfg(feature="qa-cartography-table-native-app")] let mct_transient=self.mct_session.is_some();
+                #[cfg(not(feature="qa-cartography-table-native-app"))] let mct_transient=false;
+                if !mct_transient{self.poll_updater();}
                 self.compass_frame.set(None);
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32();
@@ -19065,7 +19139,7 @@ impl ApplicationHandler for App {
                 // Tempos de CPU por etapa (F3): é o que separa gargalo
                 // de CPU de gargalo de GPU numa foto do David.
                 let t_update = Instant::now();
-                if self.update_world_if_playing(dt) {
+                if !mct_transient&&self.update_world_if_playing(dt) {
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                     #[cfg(feature = "experimental-mesh-sections-app")]
                     if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
@@ -19093,7 +19167,7 @@ impl ApplicationHandler for App {
                 let t_stream = Instant::now();
                 #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))] let private_resident=self.map_live_session.is_some();
                 #[cfg(not(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))] let private_resident=false;
-                if !frozen && !private_resident {
+                if !frozen && !private_resident && !mct_transient {
                     // Um orçamento de tempo só para todo o streaming do
                     // frame (inserir + upload + snapshot): é ele que
                     // impede o STR de disputar com o desenho.
@@ -19479,6 +19553,8 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_enchant_ui(
                             aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
                         ))
+                    } else if self.mct_menu_active(){
+                        self.mct_menu_vertices(aspect)
                     } else if self.grindstone_qa_open(){
                         self.grindstone_qa_vertices()
                     } else if self.stonecutter_qa_open() {
@@ -20092,7 +20168,9 @@ impl ApplicationHandler for App {
                         + t_scene_end.duration_since(t_scene_after)
                     ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
+                    #[cfg(feature="qa-cartography-table-native-app")] let mct_capture_requested=self.mct_session.as_ref().is_some_and(|s|s.wants_capture());
                     if let Some(gfx) = &mut self.gfx {
+                        #[cfg(feature="qa-cartography-table-native-app")] {gfx.mct_capture_requested=mct_capture_requested;}
                         self.last_draw = gfx.draw(
                             &uniforms,
                             shadow_enabled,
@@ -29712,4 +29790,10 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
     for i in 0..5{let m=Mob::new_selected_parrot(Vec3::ZERO,914001,|_|Some(i)).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert!(out.len()>100);assert!(out.iter().all(|v|v.tile==crate::texture::TILE_WOOL as u32));}
     let m=Mob::new_selected_ocelot(Vec3::ZERO,931001).unwrap();let mut out=Vec::new();a.mob_vertices(&mut out,&m);assert_eq!(out.len(),396);
     println!("FEEDBACK_ATLAS_BUDGET_OK saturated=1 mandatory_unchanged=1 actual_parrot_fallback5=1 actual_ocelot_fallback=1");
+}
+
+#[cfg(not(feature="qa-cartography-table-native-app"))]
+impl App {
+    #[inline(always)] fn mct_menu_active(&self)->bool{false}
+    #[inline(always)] fn mct_menu_vertices(&self,_aspect:f32)->Vec<HudVertex>{Vec::new()}
 }
