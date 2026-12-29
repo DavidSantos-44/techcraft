@@ -55,6 +55,26 @@ jobs:
             if cargo check --locked --no-default-features --features "qa-cartography-app-live-craft,$mixed" --bin jogo-voxel-david > "$RUNNER_TEMP/mlc/mixed-$mixed.log" 2>&1; then echo "mixed MLC/$mixed accepted"; exit 1; fi
             grep -Fq 'exclusive no-default profile' "$RUNNER_TEMP/mlc/mixed-$mixed.log"
           done
+      - name: Early independent actual MLC GUI, cold and atomic gates (full legacy gate retained later)
+        shell: bash
+        env:
+          TECHCRAFT_QA_MGL_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mlc"; r="$RUNNER_TEMP/mlc-early-states"
+          args=("$q/app" "$q/author.exe" "$q/outer.mcq2" "$q/positive-native.dvxl" "$q/plain-native.dvxl" "$q/stripped.dvxl" "$r")
+          if [[ "$RUNNER_OS" == Linux ]];then
+            sudo apt-get update -qq
+            sudo apt-get install -y xvfb xauth libxkbcommon-x11-dev mesa-vulkan-drivers xdotool
+            xvfb-run -a python qa-trabalho/integracao/map_app_live_craft_process.py "${args[@]}" "$GITHUB_SHA" | tee "$RUNNER_TEMP/mlc-early-gui.log"
+          else
+            for i in "${!args[@]}"; do args[$i]="$(cygpath -w "${args[$i]}")"; done
+            python qa-trabalho/integracao/map_app_live_craft_process.py "${args[@]}" "$GITHUB_SHA" | tee "$RUNNER_TEMP/mlc-early-gui.log"
+            grep -Fq 'full_client_visible=1' "$RUNNER_TEMP/mlc-early-gui.log"
+            if grep -Fq 'MGL_CI_DISPLAY_ACTIVE mode=' "$RUNNER_TEMP/mlc-early-gui.log"; then grep -Fq 'MGL_CI_DISPLAY_RESTORED mode=' "$RUNNER_TEMP/mlc-early-gui.log"; fi
+          fi
+          grep -Eq 'MLC_PROCESS_OK rejected=[0-9]+ actual_native_craft=1 actual_output_roi=1 actual_air_use=1 stages_saved_cold=3 actual_atomic_save=3 final_cold=2 stale_temp=2 map_id=0 far46=1 full2032=1 actual_clock=1 native_movement=1 no_ordinary=1' "$RUNNER_TEMP/mlc-early-gui.log"
+          for st in 0 1 2; do test -s "$r/$st/outer.mcq2" && test -s "$r/$st/positive-native.dvxl" && test -s "$r/$st/stripped.dvxl"; done
       - name: MGL exact old source and independent native live corridor
         shell: bash
         working-directory: jogo
