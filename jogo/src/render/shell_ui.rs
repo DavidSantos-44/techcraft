@@ -168,7 +168,7 @@ impl App {
     }
 
     pub(super) fn refresh_worlds(&mut self) {
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some(){self.map_live_refresh_worlds();return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
         if let Some(s)=self.map2_session.as_ref(){let worlds=s.worlds_path();self.refresh_worlds_at(&worlds,None,None);return;}
@@ -363,7 +363,7 @@ impl App {
             ShellScreen::Error => error_buttons(aspect),
             ShellScreen::Playing | ShellScreen::Loading => Vec::new(),
         };
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some(){buttons.retain(|b|self.map_live_shell_button(b.id));}
         buttons
     }
@@ -822,7 +822,7 @@ impl App {
     #[cfg(all(test,feature="qa-omen-app"))]
     pub(super) fn omen_test_open_world(&mut self,entry:WorldEntry){self.open_world(entry);}
     pub(super) fn open_world(&mut self, entry: WorldEntry) {
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some()&&!self.map_live_allows_open(&entry){self.map_live_fail("MGL wrong world entry".into());return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
         if self.map2_session.as_ref().is_some_and(|s|!s.allows_open(self,&entry.save_path)){self.show_error("MAPA QA","Somente sala de mapa vinculada.".into(),ShellScreen::Worlds);return;}
@@ -846,9 +846,9 @@ impl App {
                     let mut entry = entry;
                     entry.seed = Some(self.base_seed);
                     entry.mode = Some(self.survival.mode.name().to_string());
-                    #[cfg(feature="qa-cartography-app-live")]
+                    #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
                     if self.map_live_session.is_none(){let _=write_world_meta(&entry);}
-                    #[cfg(not(feature="qa-cartography-app-live"))]
+                    #[cfg(not(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft")))]
                     let _ = write_world_meta(&entry);
                     #[cfg(feature="visual-wolf-astra")]
                     self.wolf_motion.clear();
@@ -948,7 +948,7 @@ impl App {
                 }
             }
         } else {
-            #[cfg(feature="qa-cartography-app-live")]
+            #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             if self.map_live_session.is_some(){self.map_live_fail("MGL missing exact native save".into());return;}
             // Pasta criada mas ainda sem save (ex.: fechou no meio):
             // nasce um mundo novo com a seed/modo do meta.
@@ -1145,7 +1145,7 @@ impl App {
     }
 
     pub(super) fn save_and_title(&mut self) {
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some()&&self.screen==ShellScreen::Death{self.map_live_refuse_save("unsupported death");return;}
         if self.screen == ShellScreen::Death {
             // Salva já renascido no spawn, não morto no lugar da morte.
@@ -1162,7 +1162,7 @@ impl App {
         { self.omen_app=None;self.world.camaras.saved_omen=None;for d in &mut self.inactive{d.world.camaras.saved_omen=None;} }
         #[cfg(feature="qa-player-snowball-runtime")]
         {self.snowball_trial=None;}
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some(){self.map_live_title();}
         self.refresh_worlds();
         self.set_grab(false);
@@ -1276,7 +1276,7 @@ impl App {
 
     /// Ativa um botão da casca. Devolve true se é para sair do jogo.
     fn activate(&mut self, id: ButtonId) -> bool {
-        #[cfg(feature="qa-cartography-app-live")]
+        #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
         if self.map_live_session.is_some()&&!self.map_live_shell_button(id){println!("MGL_UNSUPPORTED_SHELL_REFUSED");return false;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
         if self.map2_session.is_some()&&matches!(id,ButtonId::NewWorld|ButtonId::DeleteWorld){return false;}

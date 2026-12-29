@@ -26,6 +26,10 @@ fn main() {
         let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_CRAFT"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE")).collect::<Vec<_>>();
         extras.sort();assert!(extras.is_empty(),"MGC craft/use App is an exclusive no-default profile; conflicting {:?}",extras);
     }
+    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_APP_LIVE_CRAFT").is_some(){
+        let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_LIVE_CRAFT"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE"|"CARGO_FEATURE_QA_NATIVE_WORLD_CLOCK")).collect::<Vec<_>>();
+        extras.sort();assert!(extras.is_empty(),"MLC live craft App is an exclusive no-default profile; conflicting {:?}",extras);
+    }
     if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_APP_LIVE").is_some(){
         let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_LIVE"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE"|"CARGO_FEATURE_QA_NATIVE_WORLD_CLOCK")).collect::<Vec<_>>();
         extras.sort();assert!(extras.is_empty(),"MGL live resident map App is an exclusive no-default profile; conflicting {:?}",extras);

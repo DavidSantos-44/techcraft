@@ -290,7 +290,7 @@ impl ChunkStreamer {
     }
     #[cfg(feature="qa-pearl-stream-tickets")]
     fn has_ticket(&self,p:ChunkPos)->bool{self.collision_tickets.binary_search_by_key(&(p.x,p.z),|q|(q.x,q.z)).is_ok()}
-    #[cfg(feature="qa-cartography-app-live")]
+    #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
     pub(crate) fn activate_map_live_residents(&mut self, world:&World, exact:&[ChunkPos])->bool{
         if !self.active.is_empty()||!self.loading.is_empty()||!self.pending.is_empty()||self.center.is_some()||self.focus.is_some()
             ||exact.len()!=9||world.chunk_count()!=exact.len(){return false;}
