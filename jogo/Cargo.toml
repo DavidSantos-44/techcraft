@@ -102,7 +102,8 @@ required-features = ["qa-chiseled-bookshelf-multi-app"]
 [features]
 # Perfil desktop consolidado: mesma configuração normal validada na G46,
 # mais os dois visuais que David aprovou. Capacidades QA seguem isoladas.
-main-consolidada = ["main-consolidada-g57-reference", "visual-tartaruga-astra", "visual-allay-astra", "visual-axolotl-astra", "visual-lula-astra", "visual-sapo-astra", "visual-golfinho-astra", "visual-abelha-astra", "visual-raposa-astra", "visual-urso-polar-astra", "visual-coelho-astra"]
+visual-camelo-astra = ["render"]
+main-consolidada = ["visual-camelo-astra", "main-consolidada-g57-reference", "visual-tartaruga-astra", "visual-allay-astra", "visual-axolotl-astra", "visual-lula-astra", "visual-sapo-astra", "visual-golfinho-astra", "visual-abelha-astra", "visual-raposa-astra", "visual-urso-polar-astra", "visual-coelho-astra"]
 main-consolidada-g57-reference = ["main-consolidada-g56-reference", "qa-pearl-end-ticket-hot", "qa-slime-height-summary", "qa-slime-factual-fallback"]
 main-consolidada-g56-reference = ["main-consolidada-g55-reference", "qa-horse-approach-native", "qa-hay-interactions"]
 main-consolidada-g55-reference = ["main-consolidada-g55-recovery-off-reference", "qa-recovery-native-items"]

@@ -244,6 +244,7 @@ mod ocaso;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
+#[cfg(feature="visual-camelo-astra")]mod duna;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
 #[cfg(feature="visual-wolf-astra")]
@@ -930,6 +931,7 @@ struct Gfx {
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
+    #[cfg(feature="visual-camelo-astra")]duna:duna::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
     entity_buffer: wgpu::Buffer,
@@ -1857,6 +1859,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-camelo-astra")]let duna=duna::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1954,6 +1957,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
             #[cfg(feature="visual-coelho-astra")]lebre,
+            #[cfg(feature="visual-camelo-astra")]duna,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
             entity_buffer,
@@ -2277,6 +2281,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
+        #[cfg(feature="visual-camelo-astra")]camel_frame:&duna::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
         sky_uniforms: Option<&SkyUniforms>,
@@ -2361,6 +2366,7 @@ impl Gfx {
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
+        #[cfg(feature="visual-camelo-astra")]{stats.entity_vertices+=self.duna.upload(&self.queue,camel_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
         if entity_count > 0 {
@@ -2572,6 +2578,7 @@ impl Gfx {
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-camelo-astra")]self.duna.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
             #[cfg(feature="visual-enderman-astra")]
@@ -2812,6 +2819,7 @@ struct App {
     carts: crate::minecart::CartFleet,
     horses: crate::horse::HorseFleet,
     pig_mount:Option<u64>,
+    camel_guest:Option<u64>,
     campfires: crate::campfire::Campfires,
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
@@ -3108,6 +3116,7 @@ struct App {
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
+    #[cfg(feature="visual-camelo-astra")]duna:std::cell::RefCell<duna::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
     #[cfg(feature="visual-wolf-astra")]
@@ -3277,6 +3286,7 @@ impl App {
             carts: crate::minecart::CartFleet::default(),
             horses: crate::horse::HorseFleet::new(SEED),
             pig_mount:None,
+            camel_guest:None,
             campfires: crate::campfire::Campfires::default(),
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
@@ -3535,6 +3545,7 @@ impl App {
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
+            #[cfg(feature="visual-camelo-astra")]duna:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
             #[cfg(feature="visual-wolf-astra")]
@@ -13200,7 +13211,7 @@ impl App {
                 self.nausea_camera = Default::default();
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
-                Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;
+                Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;self.camel_guest=None;
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
                 let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records(),0);debug_assert!(ok);
@@ -14680,6 +14691,8 @@ impl App {
             self.trade_session.heroi = self.world.cerco.heroi > 0.0;
         }
         // Plantacao pisoteada pelo devastador quebra sem drop.
+        #[cfg(feature="visual-camelo-astra")]if self.duna_world(){duna::showcase(&mut self.mobs);}
+        self.sync_camel_guest();
         for cell in outcome.trampled.iter().copied() {
             if crate::block::is_crop(self.world.get_block(cell)) {
                 self.world.set_block(cell, crate::block::AIR);
@@ -16526,6 +16539,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
+        #[cfg(feature="visual-camelo-astra")]{*self.duna.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
     }
@@ -16546,6 +16560,7 @@ impl App {
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
+        #[cfg(feature="visual-camelo-astra")]self.duna.get_mut().clear();
     }
 
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
@@ -16771,6 +16786,7 @@ impl App {
         self.append_phantom_qa_vertices(&mut out,time);
         #[cfg(feature = "qa-cat-arena")]
         self.append_cat_qa_vertices(&mut out);
+        #[cfg(feature="visual-camelo-astra")]self.duna.borrow_mut().clear();
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -16990,6 +17006,13 @@ impl App {
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.1,0.),2.2)){continue;}
                 let light=self.light_at(mob.pos+Vec3::new(0.,0.55,0.));
                 if self.lebre.borrow_mut().add(mob,&self.world,self.player.eye(),time,light){continue;}
+            }
+            #[cfg(feature="visual-camelo-astra")]
+            if self.gfx.is_some()&&mob.kind==MobKind::Camel{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.,0.),3.)){continue;}
+                let mut motion=duna::Motion{t:time,phase:mob.walk_phase,walk:(mob.vel.x.hypot(mob.vel.z)*0.75).min(1.),sit:mob.camel_fold,run:mob.camel_dashing() as u8 as f32,saddle:mob.mount_saddled(),baby:mob.is_juvenile()};
+                if self.duna_world(){duna::demo(mob.id,&mut motion);}
+                self.duna.borrow_mut().add(mob.id as u32,mob.pos,self.player.eye(),mob.yaw,self.light_at(mob.pos+Vec3::new(0.,1.,0.)),motion);continue;
             }
             self.mob_vertices(&mut out, mob);
         }
@@ -19917,6 +19940,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
+                            #[cfg(feature="visual-camelo-astra")]&self.duna.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
                             sky_uniforms.as_ref(),
