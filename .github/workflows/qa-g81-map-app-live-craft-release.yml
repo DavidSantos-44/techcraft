@@ -34,9 +34,12 @@ jobs:
           set -euo pipefail
           parent=e2022ffca274b524b06b966d45488147a28e7c06
           r4=e2b80b688dd1bd0e4965acddd7ff913a8d76f44d
-          test "$(git rev-parse HEAD^)" = "$r4"
-          test "$(git rev-parse HEAD~5)" = "$parent"
-          diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r4" HEAD | sort)
+          r5=96c95a1ee4282d91f1751ce80b6dd18390ed34ad
+          test "$(git rev-parse HEAD^)" = "$r5"
+          test "$(git rev-parse "$r5^")" = "$r4"
+          test "$(git rev-parse HEAD~6)" = "$parent"
+          diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r5" HEAD | sort)
+          diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r4" "$r5" | sort)
           cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
           .github/workflows/qa-g81-map-app-live-craft-release.yml
           qa-trabalho/integracao/map-app-live-craft-release.md
@@ -136,6 +139,8 @@ jobs:
             grep -Fq 'MLC_RELEASE_PANEL_SELECTION_OK foreground=1 actual_active_inactive_different=1' "$q/gui-$mode.log"
             test "$(grep -c "MLC_RELEASE_COLD_ROI_OK capture=$mode actual_pixels=65536" "$q/gui-$mode.log")" = 2
             test "$(grep -c "MLC_RELEASE_COLD_AFTER_PRESENT_OK capture=$mode" "$q/gui-$mode.log")" = 2
+            test "$(grep -c "MLC_RELEASE_SELECTION_AFTER_PRESENT_OK capture=$mode label=active" "$q/gui-$mode.log")" = 1
+            test "$(grep -c "MLC_RELEASE_SELECTION_AFTER_PRESENT_OK capture=$mode label=inactive" "$q/gui-$mode.log")" = 1
             grep -Fq 'MLC_HELD_REPEAT_STALE_OK actual_w=1 foreign_temp_preserved=1 next_lease_refused=1 save_unchanged=1' "$q/gui-$mode.log"
             grep -Eq 'MLC_PROCESS_OK rejected=[0-9]+ actual_native_craft=1 actual_output_roi=1 actual_air_use=1 stages_saved_cold=3 actual_atomic_save=3 final_cold=2 stale_temp=2 map_id=0 far46=1 full2032=1 actual_clock=1 native_movement=1 no_ordinary=1' "$q/gui-$mode.log"
             for st in 0 1 2; do test -s "$q/states-$mode/$st/outer.mcq2" && test -s "$q/states-$mode/$st/positive-native.dvxl" && test -s "$q/states-$mode/$st/stripped.dvxl"; done

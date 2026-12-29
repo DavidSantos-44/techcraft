@@ -220,9 +220,23 @@ def run():
             assert (level["stage"],level["durable"],level["maps"],level["nonzero"],level["store_sha"])==("2","1","1","2024",c["store_sha"])
             exact(snapshots[1])
             print("MLC_OS_LEVEL_LOOK_OK pitch="+level["pitch"]+" yaw="+level["yaw"]+" real_position_unchanged=1 native_map_unchanged=1",flush=True)
-            if release is not None:active_roi=rel.screen_map_roi(ui,capture_size,release+"-active")
+            def later_selection_present(prior,label):
+                before=int(prior["clock"])
+                later=frame("Playing",lambda v:int(v["clock"])>=before+2)
+                same=("stage","durable","ui","selected","x","y","z","yaw","pitch","maps","nonzero","far","unknown_pixel","panel","surface_sha","store_sha","save_sha","saves","source","resident","active","pending")
+                assert all(later[x]==prior[x] for x in same),("selection state changed before later present",prior,later)
+                assert later["stage"]=="2" and later["durable"]=="1" and later["maps"]=="1" and later["ui"]=="0"
+                if label=="active":assert later["selected"]=="0" and later["panel"]=="1" and later["surface_sha"]!="none"
+                else:
+                    assert label=="inactive" and later["selected"]=="1" and later["panel"]==later["pixels"]=="0" and later["surface_sha"]=="none"
+                    assert later["step"]==prior["step"] and later["active_ticks"]==prior["active_ticks"] and later["store_sha"]==prior["store_sha"]
+                print(f"MLC_RELEASE_SELECTION_AFTER_PRESENT_OK capture={release} label={label} first_clock={before} later_clock={later['clock']} same_native_state=1 single_roi=1",flush=True)
+            if release is not None:
+                later_selection_present(level,"active")
+                active_roi=rel.screen_map_roi(ui,capture_size,release+"-active")
             ui.key("2");off=frame("Playing",lambda v:v["selected"]=="1")
             if release is not None:
+                later_selection_present(off,"inactive")
                 inactive_roi=rel.screen_map_roi(ui,capture_size,release+"-inactive")
                 assert active_roi!=inactive_roi and len(active_roi)==len(inactive_roi)==256*256*3
                 print("MLC_RELEASE_PANEL_SELECTION_OK foreground=1 actual_active_inactive_different=1",flush=True)
