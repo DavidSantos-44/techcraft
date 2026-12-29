@@ -1,0 +1,62 @@
+name: "G82 exact extracted physical three egg replay"
+on:
+  push:
+    branches: ['dot/qa-g82-extracted-three-egg-replay']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  NORMAL: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra,qa-general82-package'
+jobs:
+  exact-extracted-windows:
+    runs-on: windows-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact three paths and single test-only reader addition
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=09d29cfb72d3249f16d7d8e4384acd54306c7748
+          test "$(git rev-parse HEAD^)" = "$ref"
+          mapfile -t changed < <(git diff --name-only "$ref" HEAD)
+          test "${#changed[@]}" = 3
+          printf '%s\n' "${changed[@]}"
+          test "${changed[0]}" = .github/workflows/qa-g82-extracted-three-egg-replay.yml
+          test "${changed[1]}" = jogo/src/render/shell_ui.rs
+          test "${changed[2]}" = qa-trabalho/integracao/g82_three_eggs_windows.py
+          git show "$ref:jogo/src/render/shell_ui.rs" > "$RUNNER_TEMP/prior-shell.rs"
+          python -c "from pathlib import Path; import os; old=(Path(os.environ['RUNNER_TEMP'])/'prior-shell.rs').read_bytes(); new=Path('jogo/src/render/shell_ui.rs').read_bytes(); assert new.startswith(old); assert new[len(old):].lstrip().startswith(b'#[cfg(all(test,'); print('G82_READER_APPEND_ONLY_OK')"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: g82-package
+      - name: Compile only separate read-only libtest reader, not release executable
+        shell: pwsh
+        run: |
+          Push-Location jogo
+          try {
+            $lines = cargo test --locked --features $env:NORMAL --lib --no-run --message-format=json
+            if($LASTEXITCODE){throw 'separate test-only reader compile'}
+            $objects = $lines | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} }
+            $r = @($objects | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable -and $_.target.kind -contains 'lib'})
+            if($r.Count -ne 1){throw "expected single libtest binary: $($r.Count)"}
+            $reader = Join-Path $env:RUNNER_TEMP 'G82EggReadOnlyRunner.exe'
+            Copy-Item -LiteralPath $r[0].executable -Destination $reader
+            "G82_EGG_READER=$reader" >> $env:GITHUB_ENV
+          } finally { Pop-Location }
+      - name: Download original delivered artifact, verify hashes, actual Windows UI and independent cold reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python qa-trabalho/integracao/g82_three_eggs_windows.py $env:G82_EGG_READER
+          if($LASTEXITCODE){throw 'one or more exact G82 replay gates failed'}

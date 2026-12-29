@@ -3999,3 +3999,72 @@ fn general82_exact_package_ordinary_rows_and_native_cold(){
     }
     println!("G82_MENU_ALL_ORDINARY_OPEN_OK worlds={} exact_visible_rows=1 no_old_entries=1",expected.len());
 }
+
+#[cfg(all(test,feature="qa-general82-package",feature="qa-general81-ordinary-composite",feature="visual-shulker-astra"))]
+#[test]
+fn general82_extracted_three_egg_read_only() {
+    let Ok(species)=std::env::var("G82_EGG_READ_SPECIES") else{return};
+    let spent=match std::env::var("G82_EGG_READ_STATE").as_deref(){Ok("pristine")=>false,Ok("spent")=>true,_=>panic!("read state")};
+    let (kind,egg,slot)=match species.as_str(){
+        "parrot"=>(MobKind::Parrot,crate::spawn_egg::PARROT,13),
+        "ocelot"=>(MobKind::Ocelot,crate::spawn_egg::OCELOT,14),
+        "creeper"=>(MobKind::Creeper,crate::spawn_egg::CREEPER,15),
+        _=>panic!("read species"),
+    };
+    let binding=crate::launch_root::select_process().expect("normal launch binding");
+    assert_eq!(binding.mode(),"normal");
+    let root=binding.root().canonicalize().unwrap();
+    assert_eq!(root,std::env::current_dir().unwrap().canonicalize().unwrap());
+    assert!(root.join("versao-geral82.json").is_file());
+    crate::launch_root::install_process_binding(&binding).unwrap();
+    assert!(general82_package_root(Path::new(WORLDS_DIR)));
+    let disk=crate::shell::list_worlds(Path::new(WORLDS_DIR));
+    let before:Vec<_>=disk.iter().map(|e|(e.save_path.clone(),std::fs::read(&e.save_path).unwrap())).collect();
+    let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+    assert_eq!(a.screen,ShellScreen::Title);assert!(!a.shell_key(KeyCode::Enter));
+    assert_eq!(a.screen,ShellScreen::Worlds);
+    assert_eq!(a.worlds.len(),14);assert_eq!(a.worlds[4].slug,"ovos-de-geracao-animais");
+    for _ in 0..4 {a.shell_wheel(1);}
+    assert_eq!(a.world_selected,4);assert_eq!(a.worlds_scroll,0);
+    a.mouse_ndc=world_row_rects(16./9.)[4].center();assert!(!a.shell_click());
+    assert_eq!(a.screen,ShellScreen::Loading);for _ in 0..5 {a.shell_after_draw();}
+    assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+    assert!(a.spawn_egg_active()&&a.ocelot_natural_active()&&!a.equine_egg_active());
+    assert_eq!(a.current_world.as_ref().unwrap().slug,"ovos-de-geracao-animais");
+    assert_eq!(a.world.egg_spawner_clocks.len(),2);
+    assert!(!a.survival.mode.is_creative());
+    assert_eq!(a.survival.use_counter,u64::from(spent));
+    assert_eq!(a.survival.inventory.count_item(egg),if spent{4}else{5});
+    for (s,e) in [(13,crate::spawn_egg::PARROT),(14,crate::spawn_egg::OCELOT),(15,crate::spawn_egg::CREEPER)] {
+        if s!=slot {assert_eq!(a.survival.inventory.slots[s].unwrap().item,e);assert_eq!(a.survival.inventory.slots[s].unwrap().count,5);}
+    }
+    if spent {
+        assert!(a.survival.inventory.slots[slot].is_none());
+        let h=a.survival.inventory.slots[5].unwrap();assert_eq!(h.item,egg);assert_eq!(h.count,4);
+        let id=0x0000_6800_0000_0001u64+(1<<1);
+        let bodies:Vec<_>=a.mobs.iter().filter(|m|m.id==id).collect();assert_eq!(bodies.len(),1);
+        let b=bodies[0];assert_eq!(b.kind,kind);assert!(b.health>0.);assert!(!b.farm_kept&&!b.is_juvenile());
+        assert!(crate::save::spawn_egg_profile::parrot_id(b.id,1));
+        let birds=crate::parrot_archive::snapshot(&a.mobs);let cats=crate::ocelot_record::snapshot(&a.mobs);
+        let creepers=crate::creeper_native_archive::snapshot(Dimension::Overworld,&a.mobs).unwrap();
+        assert_eq!(birds.len(),usize::from(kind==MobKind::Parrot));
+        assert_eq!(cats.len(),usize::from(kind==MobKind::Ocelot));
+        assert_eq!(creepers.iter().filter(|r|r.egg).count(),usize::from(kind==MobKind::Creeper));
+        let identity=match kind {
+            MobKind::Parrot=>{let r=birds[0];assert_eq!(r.body.id,id);assert!(!r.tamed&&!r.sitting);format!("parrot:{:?}",r.variant)},
+            MobKind::Ocelot=>{let r=cats[0];assert_eq!(r.body.id,id);assert!(!r.trusting);format!("ocelot:{}",r.trusting)},
+            MobKind::Creeper=>{let r=creepers.iter().find(|r|r.egg).unwrap();assert_eq!(r.body.id,id);assert!(!r.charged&&!crate::creeper_native_archive::confirmed(b));format!("creeper:{:?}",r.traits)},
+            _=>unreachable!(),
+        };
+        let mut mesh=Vec::new();a.mob_vertices(&mut mesh,b);assert!(!mesh.is_empty());
+        println!("G82_PHYSICAL_EGG_READER_BODY_OK species={} id={} stock=4 vertices={} identity={}",species,id,mesh.len(),identity);
+    } else {
+        assert_eq!(a.survival.inventory.slots[slot].unwrap().item,egg);
+        assert!(a.survival.inventory.slots[5].is_none());
+        assert!(!a.mobs.iter().any(|m|m.kind==kind));
+        println!("G82_PHYSICAL_EGG_READER_PRISTINE_OK species={} stock=5 counter=0",species);
+    }
+    drop(a);
+    for (p,bytes) in before {assert_eq!(std::fs::read(p).unwrap(),bytes);}
+    println!("G82_PHYSICAL_EGG_READ_ONLY_OK");
+}
