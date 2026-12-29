@@ -1028,7 +1028,7 @@ fn mlc_native_corridor_independent_motion_and_unknown(){
     let (reg,ids,permit)=crate::launch_root::map_runtime::app_live_craft::author_registry().unwrap();
     let(_,native,outer,_)=mlc_author_fixture(&reg,ids,&permit).unwrap();
     let loaded=mlc_open(&outer,&reg,ids,&permit).unwrap();let w=&loaded.game.world;assert!(mlc_world_scope(w));
-    let p=loaded.game.player.as_ref().unwrap();let mut player=crate::player::Player::new(p.pos);player.yaw=p.yaw;player.pitch=p.pitch;
+    let p=loaded.game.player.as_ref().unwrap();let mut player=crate::physics::Player::new(p.pos);player.yaw=p.yaw;player.pitch=p.pitch;
     let hit=crate::raycast::raycast(w,player.eye(),player.look_dir(),6.).expect("authored real ray");assert_eq!((hit.block,hit.id),(MLC_TABLE,crate::block::CRAFTING_TABLE));
     assert!(loaded.maps.is_empty());assert_eq!(mlc_stage(&loaded.game.player.as_ref().unwrap().survival.inventory,&loaded.maps,&reg,ids).unwrap(),0);let mut maps=mlc_base_maps().unwrap();let id=maps.id_from_value(0).unwrap();let mut raster=crate::cartography_raster_tick::RasterSteps::default();
     let mut unknown=0;let mut unloaded=0;
