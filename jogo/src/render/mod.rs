@@ -1994,9 +1994,9 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]let ambar=ambar::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
-        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let cangalha=if native_fallback_art_allowed(equine_native_local_art){Some(cangalha::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
-        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]let roseta=if native_fallback_art_allowed(ocelot_native_local_art){Some(roseta::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
-        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let vigilia=if native_fallback_art_allowed(equine_native_local_art){Some(vigilia::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let cangalha=if native_fallback_art_allowed(equine_native_local_art){native_fallback_optional(&device,"cangalha",||cangalha::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-ocelot-app"))]let roseta=if native_fallback_art_allowed(ocelot_native_local_art){native_fallback_optional(&device,"roseta",||roseta::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
+        #[cfg(all(feature="visual-approved-native-fallback",feature="qa-equine-visual"))]let vigilia=if native_fallback_art_allowed(equine_native_local_art){native_fallback_optional(&device,"vigilia",||vigilia::Renderer::new(&device,&queue,format,&bind_layout))}else{None};
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
@@ -2128,6 +2128,10 @@ impl Gfx {
         }
         if let Some(error) = oom_error {
             return Err(format!("sem memoria de GPU na inicializacao: {error}"));
+        }
+        #[cfg(all(feature="visual-approved-native-fallback",feature="experimental-mesh-sections-app"))]
+        if gfx.mesh_device_lost.load(std::sync::atomic::Ordering::Acquire){
+            return Err("gpu perdido durante a inicializacao da apresentacao opcional".into());
         }
         crate::diag::info(&format!(
             "gpu[{backend_name}]: shaders, atlas e pipelines criados sem erro de validacao"
@@ -30439,3 +30443,20 @@ mod approved_visual_186_198;
 fn native_fallback_art_allowed(local:Option<bool>)->bool{local==Some(false)}
 #[cfg(all(test,feature="qa-equine-visual",feature="qa-ocelot-app",feature="qa-general80-equine-combined"))]
 mod approved_native_fallback_200_206;
+
+// Inner scopes isolate only optional pipeline/texture allocation validation
+// and OOM errors. Device loss/uncaptured errors and panic remain handled by
+// the existing Gfx backend policy. No exception is caught here.
+#[cfg(feature="visual-approved-native-fallback")]
+fn native_fallback_optional<T>(device:&wgpu::Device,name:&str,build:impl FnOnce()->T)->Option<T>{
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let value=build();
+    let _=device.poll(wgpu::Maintain::Wait);
+    let oom=pollster::block_on(device.pop_error_scope());
+    let validation=pollster::block_on(device.pop_error_scope());
+    if oom.is_some()||validation.is_some(){
+        crate::diag::warn(&format!("Rig opcional {name}: preservando modelo nativo anterior (validacao={validation:?}, memoria={oom:?})"));
+        None
+    }else{Some(value)}
+}

@@ -105,6 +105,46 @@ mod on {
         g.device.poll(Maintain::Wait);rx.recv().unwrap().unwrap();let data=read.slice(..).get_mapped_range();
         let n=data.chunks_exact(4).filter(|p|p[..3].iter().any(|c|*c!=0)).count();drop(data);read.unmap();n
     }
+    fn open_again(a:&mut App,entry:&crate::shell::WorldEntry){
+        // Exact ordinary Play -> Worlds -> selected user's menu -> Enter.
+        // Unlike the fresh-app helper, current_world may still name the
+        // previously saved scene while title is shown.
+        assert_eq!(a.screen,ShellScreen::Title);
+        a.refresh_worlds();let update=a.updater.button_label();
+        let buttons=crate::shell::title_buttons_with_update(a.aspect(),!a.worlds.is_empty(),update.as_ref().map(|(label,enabled)|(label.as_str(),*enabled)));
+        let play=buttons.iter().find(|b|b.id==crate::shell::ButtonId::Play&&b.enabled).unwrap();
+        a.mouse_ndc=play.rect.center();assert!(!a.shell_click());assert_eq!(a.screen,ShellScreen::Worlds);
+        let expected=entry.save_path.canonicalize().unwrap();
+        let target=a.worlds.iter().position(|e|e.save_path.canonicalize().ok().as_ref()==Some(&expected)).unwrap();
+        for _ in 0..a.worlds.len(){if a.world_selected==target{break;}let key=if a.world_selected<target{KeyCode::ArrowDown}else{KeyCode::ArrowUp};assert!(!a.shell_key(key));}
+        assert_eq!(a.world_selected,target);assert!(!a.shell_key(KeyCode::Enter));
+        assert_eq!(a.screen,ShellScreen::Loading);
+        for _ in 0..8{a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap(),expected);
+    }
+    fn art_capability(a:&App)->(Option<bool>,Option<bool>,bool,bool,bool){
+        let g=a.gfx.as_ref().unwrap();(g.equine_native_local_art,g.ocelot_native_local_art,
+            g.cangalha.is_some(),g.roseta.is_some(),g.vigilia.is_some())
+    }
+    fn synthetic_optional_validation(a:&App){
+        let g=a.gfx.as_ref().unwrap();let d=&g.device;
+        // Deliberately invalid allocation usage, tiny and disposable; no
+        // unsafe resource exhaustion or device loss injection.
+        let invalid=native_fallback_optional(d,"test-only invalid usage",||d.create_buffer(&BufferDescriptor{
+            label:Some("optional test invalid buffer"),size:4,usage:BufferUsages::empty(),mapped_at_creation:false}));
+        assert!(invalid.is_none(),"optional validation must preserve legacy GPU instead of rejecting backend");
+        let good=native_fallback_optional(d,"test-only healthy allocation",||d.create_buffer(&BufferDescriptor{
+            label:Some("optional test valid buffer"),size:4,usage:BufferUsages::COPY_DST|BufferUsages::COPY_SRC,mapped_at_creation:false})).expect("same real GPU remains usable");
+        g.queue.write_buffer(&good,0,&[1,2,3,4]);
+        let read=d.create_buffer(&BufferDescriptor{label:None,size:4,usage:BufferUsages::MAP_READ|BufferUsages::COPY_DST,mapped_at_creation:false});
+        let mut encoder=d.create_command_encoder(&Default::default());encoder.copy_buffer_to_buffer(&good,0,&read,0,4);
+        g.queue.submit([encoder.finish()]);
+        let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(MapMode::Read,move|r|tx.send(r).unwrap());
+        d.poll(Maintain::Wait);rx.recv().unwrap().unwrap();let view=read.slice(..).get_mapped_range();assert_eq!(&view[..],&[1,2,3,4]);drop(view);read.unmap();
+        #[cfg(feature="experimental-mesh-sections-app")]
+        assert!(!g.mesh_device_lost.load(std::sync::atomic::Ordering::Acquire));
+        println!("NATIVE_FALLBACK_OPTIONAL_VALIDATION_OK validation_refused=1 same_device_readback=1 oom_not_injected=1");
+    }
     fn aim(a:&mut App,feet:Vec3,target:Vec3){
         a.player.pos=feet;a.player.on_ground=true;let d=target-a.player.eye();
         a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
@@ -181,6 +221,7 @@ mod on {
             let g=a.gfx.as_ref().unwrap();assert_eq!(g.equine_native_local_art,None);assert_eq!(g.ocelot_native_local_art,None);
             assert!(g.cangalha.is_none()&&g.vigilia.is_none()&&g.roseta.is_none());
             assert!(a.cangalha.borrow().is_none()&&a.vigilia.borrow().is_none()&&a.roseta.borrow().is_none());
+            synthetic_optional_validation(&a);
             println!("NATIVE_FALLBACK_UNKNOWN_SCOPE_OK allocations=0");return;
         }
         let entry=entry(&root,&scene);open(&mut a,&entry);
@@ -264,6 +305,20 @@ mod on {
         let bytes=std::fs::read(&entry.save_path).unwrap();
         assert!(a.take_entity_frame_with_view(1.4,None).is_empty());assert_eq!(upload(&mut a),[0;3]);
         assert_eq!(pixels(&a,Vec3::ZERO),0);
+        // Same App, different ordinary room within the immutable bound
+        // root. Capability reports are root/art observations, not authority
+        // to draw or create typed bodies in this ordinary control.
+        let capability=art_capability(&a);
+        let control=crate::shell::create_world_entry(&root.join("mundos"),"Native fallback empty control",9199300,GameMode::Creative.name()).unwrap();
+        let mut st=crate::survival::SurvivalState::new();st.mode=GameMode::Creative;
+        let feet=Vec3::new(8.5,220.,12.5);let player=crate::save::PlayerSave::new(feet,0.,0.,feet,st);
+        std::fs::write(&control.save_path,save::game_to_bytes(&World::new(9199300),Some(&player),&HashMap::new())).unwrap();
+        open_again(&mut a,&control);
+        assert_eq!(art_capability(&a),capability);assert!(a.horses.records().iter().all(|h|a.horses.equine(h.id).is_none()));
+        assert!(!a.mobs.iter().any(|m|m.kind==MobKind::Ocelot));
+        let _=a.take_entity_frame_with_view(1.5,None);assert_eq!(upload(&mut a),[0;3]);assert_eq!(pixels(&a,Vec3::ZERO),0);
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
+        println!("NATIVE_FALLBACK_SAME_APP_ROOM_BOUNDARY_OK old_counts_zero=1 native_capability_stable=1 no_ordinary_activation=1");
         drop(a);let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.gfx=Some(Gfx::new(w).unwrap());
         open(&mut a,&entry);assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
         assert_eq!(fingerprint(&a),before_save);

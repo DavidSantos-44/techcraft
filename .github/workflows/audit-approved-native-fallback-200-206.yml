@@ -112,7 +112,9 @@ jobs:
               assert result.returncode==0
               expected="NATIVE_FALLBACK_UNKNOWN_SCOPE_OK" if scene=="unknown" else "NATIVE_FALLBACK_ACTUAL_SCOPE_OK"
               assert expected in result.stdout
+              if scene=="unknown":assert "NATIVE_FALLBACK_OPTIONAL_VALIDATION_OK" in result.stdout
               if scene!="unknown":
+                  assert "NATIVE_FALLBACK_SAME_APP_ROOM_BOUNDARY_OK" in result.stdout
                   assert ("NATIVE_FALLBACK_LOCAL_UV_EXACT_OK" if art=="local" else "NATIVE_FALLBACK_GPU_NATIVE_OK") in result.stdout
                   reader=root/("native-fallback-predecessor"+extension);shutil.copy2(off,reader)
                   read=subprocess.run([str(reader),"native_fallback_old_reader","--ignored","--nocapture","--test-threads=1"],cwd=root,env=options,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace")
