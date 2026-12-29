@@ -3,9 +3,16 @@ use jogo_voxel::{save,item::{ItemId,ItemName,ItemRegistry,ITEM_SEEDS,ITEM_IRON_P
 fn normal_egg_creative_app_prior_unscoped(){
     let root=std::path::PathBuf::from(std::env::var_os("TC_NORMAL_EGG_CREATIVE_EXPORT").expect("actual creative export"));
     let control=std::path::PathBuf::from(std::env::var_os("TC_NORMAL_EGG_CREATIVE_PLAIN").expect("actual H3 non-egg native export"));
-    let mode=std::env::var("TC_NORMAL_EGG_CREATIVE_REGISTRY").expect("registry and native decoder expectation");
-    assert!(matches!(mode.as_str(),"on"|"compat-off"|"plain-off"));
-    assert_eq!(ItemRegistry::new().get(ItemId(5001)).is_some(),mode=="on");
+    let registry=std::env::var("TC_NORMAL_EGG_CREATIVE_REGISTRY").expect("registry expectation");
+    let decoder=std::env::var("TC_NORMAL_EGG_CREATIVE_OCC").expect("native OCC1 decoder expectation");
+    let profile=std::env::var("TC_NORMAL_EGG_CREATIVE_PROFILE").expect("exact reader profile name");
+    assert!(matches!(registry.as_str(),"on"|"off"));
+    assert!(matches!(decoder.as_str(),"positive"|"unsupported"));
+    assert_eq!(ItemRegistry::new().get(ItemId(5001)).is_some(),registry=="on");
+    // These are independent axes. Authorized main already includes OCC1
+    // and NWC1 via main-consolidada despite having no egg catalog.
+    assert_eq!(cfg!(feature="qa-slime-occupation-native"),decoder=="positive","{profile} OCC1 capability");
+    assert_eq!(cfg!(feature="qa-native-world-clock"),decoder=="positive","{profile} NWC1 capability");
     let mut refused=0;
     for label in ["zero","marked","marked-update"]{
         for prefix in ["outer","stripped","numeric","forged-old"]{
@@ -17,7 +24,7 @@ fn normal_egg_creative_app_prior_unscoped(){
     let occ=u32::from_le_bytes(*b"OCC1");
     let source=root.join("ordinary-create.dvxl");let b=std::fs::read(&source).unwrap();
     assert_eq!(save::save_version_of(&b),Some(occ));
-    let ordinary=if mode=="plain-off"{
+    let ordinary=if decoder=="unsupported"{
         assert!(matches!(save::game_from_bytes(&b),Err(save::SaveError::UnsupportedVersion(v)) if v==occ));
         "unsupported_exact_OCC1"
     }else{
@@ -53,5 +60,5 @@ fn normal_egg_creative_app_prior_unscoped(){
     let again=save::game_to_bytes_dimensions(g.base_seed,&g.world,g.player.as_ref(),&extras,&refs);
     assert!(again==plain,"ordinary HPC native re-encode changed: sizes {} vs {}, first differing byte {:?}",again.len(),plain.len(),again.iter().zip(&plain).position(|(a,b)|a!=b));
     assert_eq!(std::fs::read(&plain_path).unwrap(),plain);
-    println!("NORMAL_EGG_CREATIVE_PRIOR_UNSCOPED_OK registry={mode} creative_refused12=1 ordinary_create={ordinary} exact_H3_plain_native_fields=1 exact_native_reencode=1 source_unchanged=1");
+    println!("NORMAL_EGG_CREATIVE_PRIOR_UNSCOPED_OK profile={profile} registry={registry} occ={decoder} nwc={decoder} creative_refused12=1 ordinary_create={ordinary} exact_H3_plain_native_fields=1 exact_native_reencode=1 source_unchanged=1");
 }

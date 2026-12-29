@@ -34,8 +34,9 @@ jobs:
           set -euo pipefail
           cd ..
           ref=39a37279a3c9ce6393f8ab8dcc8614da07ccae79
-          test "$(git rev-parse HEAD^)" = 37857af0fda9193d82af718ec817694b41f88547
-          test "$(git rev-parse HEAD~2)" = "$ref"
+          test "$(git rev-parse HEAD^)" = 1bd3aeb1fc00a6f226f1dab7c3f8b480757d4447
+          test "$(git rev-parse HEAD~2)" = 37857af0fda9193d82af718ec817694b41f88547
+          test "$(git rev-parse HEAD~3)" = "$ref"
           git diff --name-only HEAD^ HEAD | sort > "$RUNNER_TEMP/creative-r2-paths"
           printf '%s\n' .github/workflows/qa-normal-egg-creative-app.yml jogo/tests/qa_normal_egg_creative_app_prior.rs | sort > "$RUNNER_TEMP/creative-r2-expected"
           cmp "$RUNNER_TEMP/creative-r2-paths" "$RUNNER_TEMP/creative-r2-expected"
@@ -93,11 +94,11 @@ jobs:
           grep -q NORMAL_EGG_ALL_HOPPER_NATIVE_CONTROLS_OK "$RUNNER_TEMP/creative-h3-native.log"
           cat qa/normal_egg_creative_app_prior.rs >> src/save/normal_egg_finalized_profile.rs
           cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib normal_egg_creative_app_prior_scope -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=on
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=current-on TC_NORMAL_EGG_CREATIVE_REGISTRY=on TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --test qa_normal_egg_creative_app_prior -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=compat-off
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=current-compat-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_app_prior -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=plain-off
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=current-plain-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=unsupported
           cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_app_prior -- --nocapture
       - uses: actions/checkout@v4
         with:
@@ -193,11 +194,11 @@ jobs:
           cd ../prior-g81/jogo
           export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
           export TC_NORMAL_EGG_CREATIVE_PLAIN="$RUNNER_TEMP/creative-h3-native"
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=on
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=g81-on TC_NORMAL_EGG_CREATIVE_REGISTRY=on TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$FEATURES" --test qa_normal_egg_creative_app_prior -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=compat-off
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=g81-compat-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_app_prior -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=plain-off
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=g81-plain-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=unsupported
           cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_app_prior -- --nocapture
       - uses: actions/checkout@v4
         with:
@@ -213,7 +214,9 @@ jobs:
           cd ../prior-main/jogo
           export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/creative-export-creative"
           export TC_NORMAL_EGG_CREATIVE_PLAIN="$RUNNER_TEMP/creative-h3-native"
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=compat-off
+          # Exact authorized main has the same OCC/NWC-enabled feature closure
+          # with both explicit command lines; both must actually read OCC1.
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=main-compat-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_app_prior -- --nocapture
-          export TC_NORMAL_EGG_CREATIVE_REGISTRY=plain-off
+          export TC_NORMAL_EGG_CREATIVE_PROFILE=main-plain-off TC_NORMAL_EGG_CREATIVE_REGISTRY=off TC_NORMAL_EGG_CREATIVE_OCC=positive
           cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_app_prior -- --nocapture
