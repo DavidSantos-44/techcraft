@@ -2793,3 +2793,202 @@ fn vine_native_fallback_multiface_geometry(){
     assert!(mesh.vertices.iter().all(|v|v.tile==crate::texture::TILE_VINE as u32));
     println!("VINE_NATIVE_MESH_OK faces=5 vertices=20 double_sided_indices=60");
 }
+
+
+// Diagnostic only: explain the inherited integration failures without
+// changing PartialEq, either capture path, mesh selection, or old tests.
+#[cfg(all(test,feature="qa-composter-common-mesh"))]
+#[test]
+fn inherited_snapshot_composter_authority_diagnostic() {
+    use crate::{
+        block::{COMPOSTER,GLOWSTONE,GRASS,STONE,WATER},
+        composter::PlayerUse,
+        dimension::Dimension,
+        generation::generate_chunk,
+        item::{ItemRegistry,ItemStack,ITEM_PUMPKIN_PIE},
+        streaming::{ChunkStreamer,StreamConfig},
+        texture::{TILE_COMPOSTER_COMPOST,TILE_COMPOSTER_READY},
+        world::World,
+    };
+    // Compare all snapshot fields except the specifically identified
+    // authority field, which each caller checks separately and exactly.
+    fn base_fields(a:&ChunkSnapshot,b:&ChunkSnapshot,label:&str) {
+        macro_rules! field {
+            ($f:ident) => {
+                assert!(a.$f==b.$f,"SNAPSHOT_FIELD_DIVERGENCE {label} field={}",stringify!($f));
+            }
+        }
+        field!(pos);field!(tint_seed);field!(blocks);field!(sky_light);
+        field!(block_light);field!(summaries);field!(river_columns);
+        field!(lit_furnaces);field!(open_barrel);field!(candle_colors);
+        field!(cobre_estados);
+    }
+    fn reference(w:&World,cp:ChunkPos,tint:Option<u64>,resident:bool)->ChunkSnapshot {
+        let c=w.chunk(cp).unwrap();
+        if resident {
+            let mask=resident_mask(cp,|p|w.contains_chunk(p));
+            ChunkSnapshot::capture_tinted_resident(c,|p|w.get_block(p),|p|w.get_light(p),tint,
+                |p|mask_is_resident(mask,cp,p))
+        } else {
+            ChunkSnapshot::capture_tinted(c,|p|w.get_block(p),|p|w.get_light(p),tint)
+        }
+    }
+    fn plain(w:&World,cp:ChunkPos,tint:Option<u64>,resident:bool,label:&str)->Vec<Mesh> {
+        let mut legacy=reference(w,cp,tint,resident);
+        let native=ChunkSnapshot::capture_world(w.chunk(cp).unwrap(),w,tint);
+        base_fields(&legacy,&native,label);
+        assert!(legacy.composter_levels.is_none(),"legacy scope {label}");
+        assert_eq!(native.composter_levels,Some(vec![]),"native authority {label}");
+        assert!(legacy!=native,"native authority must remain distinguishable {label}");
+        assert!(!native.blocks.contains(&COMPOSTER),"plain fixture contains composter {label}");
+        let a=mesh_snapshot_sections(&legacy,&w.registry);
+        let b=mesh_snapshot_sections(&native,&w.registry);
+        assert!(a==b,"SNAPSHOT_MESH_DIVERGENCE plain {label}");
+        // Existing authority-aware metadata refresh, not normalization
+        // or a change to the ordinary legacy API.
+        legacy.copy_lit_furnaces_from(w);
+        assert!(legacy==native,"SNAPSHOT_REFRESH_DIVERGENCE {label}");
+        assert!(mesh_snapshot_sections(&legacy,&w.registry)==b,"refresh mesh {label}");
+        println!("SNAPSHOT_AUTHORITY_PLAIN_OK {label} all_non_authority_fields=1 none_vs_some_empty=1 mesh_exact=1 resolved_snapshot_exact=1");
+        b
+    }
+
+    // Exact dot_agua_cpu fixture, all dimensions/ocean and resident-mask
+    // states including two neighbours removed and reinserted.
+    let cp=ChunkPos::new(-12,-7);
+    let mut halo_count=0;
+    for dim in [Dimension::Overworld,Dimension::Infernal,Dimension::Final] {
+        for ocean in [false,true] {
+            let mut w=World::new_dimension(17,dim);
+            let chunks:Vec<_>=(-1..=1).flat_map(|x|(-1..=1).map(move|z|cp.offset(x,z))).map(|p|{
+                let mut c=Chunk::new(p);
+                for z in 0..16 {for x in 0..16 {
+                    c.set(x,95,z,if ocean{STONE}else{GRASS});
+                    if ocean {for y in 96..=117 {c.set(x,y,z,WATER);}}
+                }}
+                c.set(0,0,0,STONE);c.set(15,WORLD_HEIGHT-1,15,GLOWSTONE);c
+            }).collect();
+            w.insert_chunks_batch(chunks);
+            let tint=(dim==Dimension::Overworld).then_some(17);
+            plain(&w,cp,tint,true,&format!("halo {dim:?} ocean={ocean} resident=full"));halo_count+=1;
+            let edge=w.remove_chunk(cp.offset(1,0)).unwrap();
+            let corner=w.remove_chunk(cp.offset(-1,1)).unwrap();
+            plain(&w,cp,tint,true,&format!("halo {dim:?} ocean={ocean} resident=partial"));halo_count+=1;
+            w.insert_chunks_batch(vec![edge,corner]);
+            plain(&w,cp,tint,true,&format!("halo {dim:?} ocean={ocean} resident=restored"));halo_count+=1;
+        }
+    }
+    assert_eq!(halo_count,18);
+
+    // Exact cold-river dot_rio_proveniencia fixture and its original
+    // flow-bit rendering checks, now reached without editing the test.
+    let seed=10972397103727567392;
+    let cp=ChunkPos::from_world(-3592,-753);
+    let mut w=World::new(seed);
+    w.insert_chunks_batch((0..9).map(|i|generate_chunk(seed,cp.offset(i%3-1,i/3-1))).collect());
+    let meshes=plain(&w,cp,Some(seed),false,"cold-river");
+    let mut moving=0;
+    for mesh in &meshes {
+        for face in mesh.transparent_vertices.chunks_exact(4) {
+            let code=(face[0].tile>>16)&15;
+            if code==0 {continue;}
+            assert_eq!(face[0].tile&65535,11);
+            assert!(face.iter().all(|v|((v.tile>>16)&15)==code));
+            if code<=8 {moving+=1;}
+        }
+        assert!(mesh.vertices.iter().all(|v|(v.tile>>16)==0));
+    }
+    assert!(moving>0);
+    println!("SNAPSHOT_AUTHORITY_COLD_RIVER_OK moving_quads={moving}");
+
+    // Reproduce exact first failing dot_voo_streaming checkpoint in
+    // Normal worker-arrival order. The original full replay is retained.
+    const FLIGHT:[(i32,i32);8]=[(0,0),(1,0),(2,0),(3,1),(4,2),(5,2),(5,3),(4,4)];
+    let seed=61;
+    let mut w=World::new(seed);
+    let mut stream=ChunkStreamer::new(StreamConfig{radius:6,unload_margin:1,load_budget:8});
+    let start=ChunkPos::new(-2,3);
+    assert_eq!(stream.prime(&mut w,start,6).len(),169);
+    let(mut reached,mut samples)=(false,0usize);
+    'flight:for(waypoint,&(dx,dz))in FLIGHT.iter().enumerate(){
+        let center=start.offset(dx,dz);
+        let ahead=if let Some(&(nx,nz))=FLIGHT.get(waypoint+1){
+            center.offset(2*(nx-dx),2*(nz-dz))
+        }else{center};
+        let frames=if waypoint+1==FLIGHT.len(){48}else{7};
+        for step in 0..frames{
+            stream.set_focus(ahead);
+            let plan=stream.plan(&mut w,center,2);
+            assert!(plan.cancelled.is_empty()&&plan.loaded.is_empty());
+            if plan.load_requests.is_empty(){continue;}
+            let cp=*plan.load_requests.iter().min_by_key(|p|(p.x,p.z)).unwrap();
+            let ready:Vec<_>=plan.load_requests.iter().map(|&p|generate_chunk(seed,p)).collect();
+            for c in ready {let p=c.pos;assert!(stream.complete_load(p));assert!(w.insert_generated_chunk(c));}
+            plain(&w,cp,Some(seed),true,&format!("flight seed={seed} waypoint={waypoint} step={step} cp={cp:?}"));
+            samples+=1;
+            if cp==ChunkPos::new(5,2){reached=true;break 'flight;}
+        }
+    }
+    assert!(reached&&samples>0,"original streaming checkpoint was not reached");
+    println!("SNAPSHOT_AUTHORITY_FLIGHT_OK seed={seed} checkpoint=5,2 samples={samples}");
+
+    // Real common-composter authority control. A bare COMPOSTER block
+    // with no positive rows still needs the native level-zero model.
+    let mut w=World::new(73);
+    let cp=ChunkPos::new(-2,3);let(ox,oz)=cp.origin();
+    let p=IVec3::new(ox+8,166,oz+8);
+    w.set_block_quiet(p,COMPOSTER);
+    let reg=ItemRegistry::new();
+    let mut stack=Some(ItemStack::new(&reg,ITEM_PUMPKIN_PIE,64));
+    let files=crate::composter_local_catalog::tests::fixture();
+    let local=crate::composter_local_catalog::bake_from_local(1900,2048,|k|files.get(k).cloned()).unwrap();
+    let mut model=ModelBake::default();assert!(model.install_composter_catalog(&local));
+    let section=(p.y/SECTION_HEIGHT)as usize;
+    let count=|m:&Mesh,tile:u16|m.vertices.iter().chain(m.transparent_vertices.iter())
+        .filter(|v|v.tile==u32::from(tile)&&v.position[0]>=p.x as f32-0.001
+            &&v.position[0]<=p.x as f32+1.001&&v.position[1]>=p.y as f32-0.001
+            &&v.position[1]<=p.y as f32+1.001&&v.position[2]>=p.z as f32-0.001
+            &&v.position[2]<=p.z as f32+1.001).count();
+    let initial=ChunkSnapshot::capture_world(w.chunk(cp).unwrap(),&w,None);
+    let mut distinct_legacy=0;
+    for level in 0..=8u8 {
+        if (1..=7).contains(&level){
+            assert!(matches!(w.common_composter_use(p,&mut stack,&reg,false,||0.),PlayerUse::Success{debit:true,..}));
+        }else if level==8 {for _ in 0..20{w.common_composter_tick(|_|true);}}
+        let mut legacy=reference(&w,cp,None,true);
+        let native=ChunkSnapshot::capture_world(w.chunk(cp).unwrap(),&w,None);
+        base_fields(&legacy,&native,"active-composter");
+        assert!(native.blocks==initial.blocks&&legacy.composter_levels.is_none());
+        assert_eq!(native.composter_levels,Some(if level==0{vec![]}else{vec![([8,166,8],level)]}));
+        assert!(legacy!=native);
+        for models in [None,Some(&model)] {
+            let old=mesh_snapshot_sections_with_models(&legacy,&w.registry,models);
+            let actual=mesh_snapshot_sections_with_models(&native,&w.registry,models);
+            if old!=actual {distinct_legacy+=1;}
+            let tile=if models.is_some(){if level==8{1902}else{1901}}
+                else if level==8{TILE_COMPOSTER_READY}else{TILE_COMPOSTER_COMPOST};
+            assert_eq!(count(&actual[section],tile),if level==0{0}else{4});
+            if level>0{
+                let ys:Vec<_>=actual[section].vertices.iter().chain(actual[section].transparent_vertices.iter())
+                    .filter(|v|v.tile==u32::from(tile)&&v.position[0]>=p.x as f32&&v.position[0]<=p.x as f32+1.
+                    &&v.position[2]>=p.z as f32&&v.position[2]<=p.z as f32+1.).map(|v|v.position[1]).collect();
+                if models.is_none(){assert_eq!(ys,vec![p.y as f32+crate::composter_shape::fill_top(level).unwrap();4]);}
+            }
+            if level==8 {
+                assert_ne!(actual[section],old[section],"legacy missing authority must not resemble ready native state");
+                assert_eq!(count(&old[section],tile),0);
+            }
+        }
+        legacy.copy_lit_furnaces_from(&w);
+        assert!(legacy==native,"active authority refresh level={level}");
+        for models in [None,Some(&model)]{
+            assert!(mesh_snapshot_sections_with_models(&legacy,&w.registry,models)==
+                    mesh_snapshot_sections_with_models(&native,&w.registry,models));
+        }
+        let debited=64u32-u32::from(stack.unwrap().count);
+        assert_eq!(debited,u32::from(level.min(7)));
+    }
+    assert!(distinct_legacy>=2);
+    println!("SNAPSHOT_AUTHORITY_COMPOSTER_OK levels=9 native_debit=7 fallback=1 local_fixture=1 distinct_legacy_meshes={distinct_legacy} refresh_exact=1");
+    println!("SNAPSHOT_AUTHORITY_DIAGNOSTIC_OK halo={halo_count} cold_river={moving} flight_checkpoint=1 native_levels=9 no_product_change=1");
+}
