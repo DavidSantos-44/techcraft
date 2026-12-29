@@ -38,7 +38,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev xvfb xauth
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev xvfb xauth
+          ldconfig -p | grep -F 'libxkbcommon-x11.so'
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
