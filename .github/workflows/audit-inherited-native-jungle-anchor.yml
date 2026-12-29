@@ -1,0 +1,67 @@
+name: Inherited native jungle anchor diagnostic only
+on:
+  push:
+    branches: ['dot/qa-inherited-native-jungle-anchor']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  native-jungle-anchor:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact parent and append-only diagnostic scope
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess
+          base="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          assert subprocess.check_output(["git","rev-parse","HEAD^"],text=True).strip()==base
+          paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+          assert paths=={"jogo/src/generation.rs",".github/workflows/audit-inherited-native-jungle-anchor.yml","jogo/docs/inherited-native-jungle-anchor.md"},paths
+          old=subprocess.check_output(["git","show",base+":jogo/src/generation.rs"])
+          new=pathlib.Path("jogo/src/generation.rs").read_bytes().replace(b"\r\n",b"\n")
+          assert new.startswith(old),"existing source bytes changed"
+          appended=new[len(old):]
+          assert appended.count(b'fn inherited_native_jungle_anchor_diagnostic()')==1
+          assert b'#[cfg(test)]' in appended and b'#[test]' in appended
+          print("NATIVE_TREE_SOURCE_SCOPE_OK exact_parent=1 existing_source_prefix=1 paths=3")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact old anchor plus native selected interior and seams
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --features main-consolidada --lib generation::inherited_native_jungle_anchor_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/native-jungle-anchor.log"
+          grep -q NATIVE_TREE_ANCHOR_DIAGNOSTIC_OK "$RUNNER_TEMP/native-jungle-anchor.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-jungle-anchor-${{ matrix.os }}-logs
+          path: ${{ runner.temp }}/native-jungle-anchor.log
+          if-no-files-found: warn

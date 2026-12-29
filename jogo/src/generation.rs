@@ -3688,3 +3688,201 @@ fn vine_worldgen_existing_voxel_witness(){
     if let Some(p)=std::env::var_os("TECHCRAFT_VINE_WORLDGEN_WITNESS"){std::fs::write(p,&out).unwrap();}
     println!("VINE_WORLDGEN_EXISTING_WITNESS bytes={} masked={masked} sha={}",out.len(),crate::updater::sha256_hex(&out));
 }
+
+
+// Read-only native-generation investigation of the inherited fixed-root test.
+// Do not change the old integration assertion, production gates or stamping.
+#[cfg(test)]
+#[test]
+fn inherited_native_jungle_anchor_diagnostic() {
+    use crate::block::{AIR, is_fluid, is_full_cube};
+    use std::collections::{BTreeMap,BTreeSet};
+
+    // Exact existing per-output-chunk exclusion predicates from
+    // generate_chunk_river. Kept test-local; no new production gate.
+    fn exclusions(seed:u64,cp:ChunkPos,x:i32,z:i32)->[bool;6] {
+        let village=crate::village::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            let dx=p.center.x-x;let dz=p.center.z-z;
+            dx*dx+dz*dz<=(crate::village::VILLAGE_RADIUS+4)*(crate::village::VILLAGE_RADIUS+4)
+        });
+        let structures=crate::structures::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            let dx=p.center.x-x;let dz=p.center.z-z;
+            dx*dx+dz*dz<=(crate::structures::STRUCTURE_RADIUS+3)*(crate::structures::STRUCTURE_RADIUS+3)
+        });
+        let minor=crate::estruturas_menores::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            let dx=p.center.x-x;let dz=p.center.z-z;
+            dx*dx+dz*dz<=(crate::estruturas_menores::RADIUS+3)*(crate::estruturas_menores::RADIUS+3)
+        });
+        let mansion=crate::mansao::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            (p.center.x-x).abs()<=crate::mansao::RADIUS+2&&(p.center.z-z).abs()<=crate::mansao::RADIUS+2
+        });
+        let remaining=crate::estruturas_restantes::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            p.kind!=crate::estruturas_restantes::RestanteKind::Fossil
+                &&(p.center.x-x).abs()<=crate::estruturas_restantes::RADIUS+2
+                &&(p.center.z-z).abs()<=crate::estruturas_restantes::RADIUS+2
+        });
+        let archaeology=crate::arqueologia::plans_intersecting_chunk(seed,cp).iter().any(|p|{
+            p.kind==crate::arqueologia::ArqueologiaKind::DesertWell
+                &&(p.center.x-x).abs()<=5&&(p.center.z-z).abs()<=5
+        });
+        [village,structures,minor,mansion,remaining,archaeology]
+    }
+    fn excluded(seed:u64,cp:ChunkPos,x:i32,z:i32)->bool {
+        exclusions(seed,cp,x,z).into_iter().any(|b|b)
+    }
+    // Called only for the root footprint chunks where the anchor is in
+    // the ordinary (not remote) halo. Native geometry is never used to
+    // select these candidates.
+    fn admitted(seed:u64,cp:ChunkPos,x:i32,z:i32)->Option<TreeSpecies> {
+        let (ox,oz)=cp.origin();
+        assert!(x>=ox-2&&x<ox+CHUNK_SIZE+2&&z>=oz-2&&z<oz+CHUNK_SIZE+2);
+        let (biome,log,_)=is_tree_at(seed,x,z)?;
+        if biome!=Biome::Jungle||log!=JUNGLE_LOG||excluded(seed,cp,x,z){return None;}
+        let ground=terrain_height(seed,x,z);
+        let giant=hash2(seed^0x61A37,x,z)%4==0&&ground+29<WORLD_HEIGHT
+            &&[(1,0),(0,1),(1,1)].into_iter().all(|(dx,dz)|{
+                let(x,z)=(x+dx,z+dz);
+                terrain_height(seed,x,z)==ground&&same_biome(seed,x,z,Biome::Jungle)
+                    &&!excluded(seed,cp,x,z)
+            });
+        Some(if giant{TreeSpecies::GiantJungle}else{TreeSpecies::Jungle})
+    }
+    fn native_cell(chunks:&BTreeMap<ChunkPos,Chunk>,x:i32,y:i32,z:i32)->BlockId {
+        chunks.get(&ChunkPos::from_world(x,z)).unwrap()
+            .get(x.rem_euclid(CHUNK_SIZE),y,z.rem_euclid(CHUNK_SIZE))
+    }
+    fn root_chunks(x:i32,z:i32)->BTreeSet<ChunkPos>{
+        [(0,0),(1,0),(0,1),(1,1)].into_iter()
+            .map(|(dx,dz)|ChunkPos::from_world(x+dx,z+dz)).collect()
+    }
+    fn verify_native(seed:u64,x:i32,z:i32,species:TreeSpecies,label:&str) {
+        let shape=tree_shape(seed,species,x,z);
+        let base=terrain_height(seed,x,z)+1;
+        let chunks:BTreeSet<_>=shape.logs.iter().chain(&shape.leaves)
+            .map(|&(dx,_,dz)|ChunkPos::from_world(x+dx,z+dz)).collect();
+        let native:BTreeMap<_,_>=chunks.iter().map(|&cp|(cp,generate_chunk(seed,cp))).collect();
+        let reg=BlockRegistry::new();
+        for &(dx,dy,dz) in &shape.logs {
+            let cell=native_cell(&native,x+dx,base+dy,z+dz);
+            assert_eq!(cell,JUNGLE_LOG,"NATIVE_TREE_TRUNK_DIVERGENCE {label} anchor=({x},{base},{z}) cell=({},{},{})",x+dx,base+dy,z+dz);
+            if dy==0{
+                let support=native_cell(&native,x+dx,base-1,z+dz);
+                assert!(reg.get(support).solid&&is_full_cube(support)&&!is_fluid(support),
+                    "NATIVE_TREE_ROOT_DIVERGENCE {label} at ({},{},{}) supporting {support:?}",x+dx,base-1,z+dz);
+            }
+        }
+        for dx in 0..shape.trunk_width {for dz in 0..shape.trunk_width {
+            assert_ne!(native_cell(&native,x+dx,base+shape.trunk_height,z+dz),JUNGLE_LOG,
+                "NATIVE_TREE_HEIGHT_DIVERGENCE {label}");
+        }}
+        let max_leaf_y=shape.leaves.iter().map(|&(_,dy,_)|dy).max().unwrap();
+        let mut leaves=0;let mut top=0;
+        for &(dx,dy,dz) in &shape.leaves {
+            if native_cell(&native,x+dx,base+dy,z+dz)==JUNGLE_LEAVES {leaves+=1;if dy==max_leaf_y{top+=1;}}
+        }
+        assert!(leaves>0&&top>0,"NATIVE_TREE_CANOPY_DIVERGENCE {label}");
+        // Regenerate the actual same chunks in opposite order, never
+        // inject stamp_tree or substitute synthetic geometry.
+        for &cp in chunks.iter().rev(){
+            let again=generate_chunk(seed,cp);
+            assert_eq!(again.blocks(),native.get(&cp).unwrap().blocks(),"NATIVE_TREE_ORDER_DIVERGENCE {label} cp={cp:?}");
+        }
+        println!("NATIVE_TREE_GEOMETRY_OK {label} anchor=({x},{base},{z}) species={species:?} trunk={}x{} logs={} support={} leaves={leaves}/{} top={top} chunks={} reverse_exact=1",
+            shape.trunk_width,shape.trunk_height,shape.logs.len(),shape.trunk_width*shape.trunk_width,shape.leaves.len(),chunks.len());
+    }
+
+    let(seed,x,z)=(0u64,966,-814);
+    let cp=ChunkPos::from_world(x,z);
+    let terrain=terrain_height(seed,x,z);
+    let climate=climate_at_height(seed,x,z,terrain);
+    let roll=hash2(seed^0x7EEE,x,z);
+    let giant=hash2(seed^0x61A37,x,z);
+    let shape_roll=hash2(seed^0xBEEF,x,z);
+    let river=river_at(seed,x,z);
+    let candidate=tree_candidate(seed,x,z);let selected=is_tree_at(seed,x,z);
+    let species=admitted(seed,cp,x,z);
+    assert_eq!((roll,giant,shape_roll),(3056895921586216086,9699076322620192060,17827271026319155048));
+    println!("NATIVE_TREE_OLD_GATES anchor=({x},132,{z}) cp={cp:?} ground={terrain} biome={:?} roll18={} roll26={} giant4={} shape27={} slope={} temp={} water_channel={} candidate={candidate:?} selected={selected:?} species={species:?} exclusions={:?}",
+        crate::biome::biome_at(seed,x,z),roll%18,roll%26,giant%4,16+shape_roll%13,
+        base_slope(seed,x,z),climate.temperature,river.is_some_and(|r|r.in_channel()),exclusions(seed,cp,x,z));
+    let priority=hash2(seed^0x59AC,x,z);
+    for dz in -1..=1 {for dx in -1..=1 {
+        if dx==0&&dz==0{continue;}
+        let(nx,nz)=(x+dx,z+dz);let np=hash2(seed^0x59AC,nx,nz);
+        let nr=hash2(seed^0x7EEE,nx,nz);
+        if (np<priority||(np==priority&&(nx,nz)<(x,z)))&&TREE_ROLL_GATES.iter().any(|&g|nr%g==0){
+            println!("NATIVE_TREE_OLD_NEIGHBOR x={nx} z={nz} priority={np} candidate={:?}",tree_candidate(seed,nx,nz));
+        }
+    }}
+    for (dx,dz) in [(0,0),(1,0),(0,1),(1,1)]{
+        let(px,pz)=(x+dx,z+dz);
+        println!("NATIVE_TREE_OLD_ROOT x={px} z={pz} height={} same_biome={} exclusions={:?}",
+            terrain_height(seed,px,pz),same_biome(seed,px,pz,Biome::Jungle),exclusions(seed,cp,px,pz));
+    }
+    let chunk=generate_chunk(seed,cp);
+    let at=|dx:i32,y:i32,dz:i32|chunk.get((x+dx).rem_euclid(16),y,(z+dz).rem_euclid(16));
+    let old_exact=(0..2).all(|dx|(0..2).all(|dz|
+        (132..159).all(|y|at(dx,y,dz)==JUNGLE_LOG)&&at(dx,159,dz)!=JUNGLE_LOG));
+    for(dx,dz)in[(0,0),(1,0),(0,1),(1,1)]{
+        let lo=131.min(terrain-2).max(0);let hi=161.max(terrain+31).min(WORLD_HEIGHT-1);
+        let profile:Vec<_>=(lo..=hi).map(|y|(y,at(dx,y,dz).0)).collect();
+        println!("NATIVE_TREE_OLD_PROFILE dx={dx} dz={dz} cells={profile:?}");
+    }
+    assert!(!old_exact,"Inherited old anchor failure did not reproduce in unit context");
+    match species {
+        Some(s)=>{
+            verify_native(seed,x,z,s,"old-root-native");
+            assert!(s!=TreeSpecies::GiantJungle||terrain+1!=132,
+                "Old giant still admitted at original height, inherited failure cannot be stale");
+            println!("NATIVE_TREE_OLD_CLASSIFICATION source_admitted=1 current_base={} species={s:?} old_fixed_profile_obsolete=1",terrain+1);
+        },
+        None=>{
+            // This proves absence of the old intended giant, not that no
+            // other nearby tree could occupy a cell. An unexplained
+            // aligned trunk at its expected live base remains a blocker.
+            assert_ne!(at(0,terrain+1,0),JUNGLE_LOG,
+                "NATIVE_TREE_OLD_REJECTED_BUT_ANCHORED_LOG_PRESENT");
+            println!("NATIVE_TREE_OLD_CLASSIFICATION source_admitted=0 current_base={} intended_anchor_log_absent=1",terrain+1);
+        }
+    }
+
+    // Bounded deterministic scan around the old jungle chunk.
+    // Candidate selection is complete *before* any generated cells
+    // are inspected; no replacement by geometry-selected passing case.
+    let mut interior=None;let mut seam_x=None;let mut seam_z=None;
+    let mut inspected=0usize;let mut gates=0usize;
+    'search:for radius in 0..=16i32{
+        for cz in -radius..=radius {for cx in -radius..=radius{
+            if cx.abs().max(cz.abs())!=radius {continue;}
+            let p=cp.offset(cx,cz);let(ox,oz)=p.origin();
+            for lz in 0..16{for lx in 0..16{
+                let(wx,wz)=(ox+lx,oz+lz);
+                if hash2(seed^0x7EEE,wx,wz)%18!=0||hash2(seed^0x61A37,wx,wz)%4!=0{continue;}
+                inspected+=1;
+                if !matches!(is_tree_at(seed,wx,wz),Some((Biome::Jungle,JUNGLE_LOG,_))){continue;}
+                let touched=root_chunks(wx,wz);
+                let native:Vec<_>=touched.iter().map(|&c|(c,admitted(seed,c,wx,wz))).collect();
+                let giant_count=native.iter().filter(|(_,s)|*s==Some(TreeSpecies::GiantJungle)).count();
+                if giant_count==0 {continue;}
+                if giant_count!=native.len(){
+                    println!("NATIVE_TREE_SEAM_SOURCE_DIVERGENCE anchor=({wx},{wz}) authority={native:?}");
+                    verify_native(seed,wx,wz,TreeSpecies::GiantJungle,"source-split-seam");
+                    panic!("Native trunk admission differs across actual root chunks");
+                }
+                gates+=1;
+                if lx!=15&&lz!=15&&interior.is_none(){interior=Some((wx,wz));}
+                if lx==15&&seam_x.is_none(){seam_x=Some((wx,wz));}
+                if lz==15&&seam_z.is_none(){seam_z=Some((wx,wz));}
+                if interior.is_some()&&seam_x.is_some()&&seam_z.is_some(){break 'search;}
+            }}
+        }}
+    }
+    println!("NATIVE_TREE_SCAN_SELECTION inspected={inspected} accepted_giant={gates} interior={interior:?} seam_x={seam_x:?} seam_z={seam_z:?}");
+    let i=interior.expect("no source-admitted interior giant in bounded scan");
+    let sx=seam_x.expect("no source-admitted x seam giant in bounded scan");
+    let sz=seam_z.expect("no source-admitted z seam giant in bounded scan");
+    for(label,(wx,wz))in [("interior",i),("seam-x",sx),("seam-z",sz)]{
+        verify_native(seed,wx,wz,TreeSpecies::GiantJungle,label);
+    }
+    println!("NATIVE_TREE_ANCHOR_DIAGNOSTIC_OK old_reproduced=1 native_interior=1 native_seam_x=1 native_seam_z=1 no_runtime_change=1");
+}
