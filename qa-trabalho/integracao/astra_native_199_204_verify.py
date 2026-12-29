@@ -5,11 +5,12 @@ root=Path(__file__).resolve().parents[2]
 m=json.loads((Path(__file__).parent/"astra_native_199_204_manifest.json").read_text(encoding="utf-8"))
 def git(*a):return subprocess.check_output(["git","-C",str(root),*a],text=True,encoding="utf-8").strip()
 def raw(ref,p):return subprocess.check_output(["git","-C",str(root),"show",f"{ref}:{p}"])
-assert git("rev-parse","HEAD^")=="53e47af2d960d72cf9096730847ac762f5dccbe2"
-assert git("rev-parse","HEAD^^")=="e2f7f353df1dda27093bda6419ed5b98969a3be7"
-assert git("rev-parse","HEAD^^^")=="9a844d54bb558daf07482980a406b47917c9460c"
-assert git("rev-parse","HEAD^^^^")=="1d49617ce04863cbadf0f9fa2ea7104e4ae28c21"
-assert git("rev-parse","HEAD^^^^^")==m["base"]
+assert git("rev-parse","HEAD^")=="36789ffe72a73093c20806680a1544e17d23d560"
+assert git("rev-parse","HEAD^^")=="53e47af2d960d72cf9096730847ac762f5dccbe2"
+assert git("rev-parse","HEAD^^^")=="e2f7f353df1dda27093bda6419ed5b98969a3be7"
+assert git("rev-parse","HEAD^^^^")=="9a844d54bb558daf07482980a406b47917c9460c"
+assert git("rev-parse","HEAD^^^^^")=="1d49617ce04863cbadf0f9fa2ea7104e4ae28c21"
+assert git("rev-parse","HEAD^^^^^^")==m["base"]
 changed=set(git("diff","--name-only",m["base"],"HEAD").splitlines())
 assert changed==set(m["paths"]),(changed-set(m["paths"]),set(m["paths"])-changed)
 for p,e in m["rigs"].items():

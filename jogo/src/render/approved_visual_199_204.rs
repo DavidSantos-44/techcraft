@@ -1,7 +1,7 @@
 //! Source-owned native fixtures and actual App/Gfx rendering witness.
 use super::*;
 const PANDA_ID:u64=9199203;
-const CAMEL_ID:u64=9199204;
+const CAMEL_ID:u64=9199205; // Native Mob::new canonical odd ID.
 
 #[test]
 #[ignore = "cold exact feature-off reader for the candidate's genuine native save"]
@@ -87,6 +87,7 @@ mod new{
     }
     fn body(kind:MobKind,p:Vec3,id:u64)->Mob{
         let mut m=Mob::new(kind,p,id);
+        assert_eq!(m.id,id,"test fixture must use a canonical native Mob ID");
         m.farm_kept=matches!(kind,MobKind::Panda|MobKind::Camel);m
     }
     fn llama(p:Vec3)->crate::aldeia_zumbi::Lhama{
@@ -109,8 +110,8 @@ mod new{
         // selects existing legacy renderer, never a partial rig.
         for i in 0..128u64{
             assert!(f.native_cat(&body(MobKind::Cat,p,9199201+i*(1u64<<32)),eye,1.,light));
-            assert!(b.panda(&body(MobKind::Panda,p,PANDA_ID+i),eye,1.,light));
-            assert!(d.native_camel(&body(MobKind::Camel,p,CAMEL_ID+i),eye,1.,light));
+            assert!(b.panda(&body(MobKind::Panda,p,PANDA_ID+i*2),eye,1.,light));
+            assert!(d.native_camel(&body(MobKind::Camel,p,CAMEL_ID+i*2),eye,1.,light));
         }
         assert!(!f.native_cat(&cat,eye,1.1,light));assert!(!b.panda(&panda,eye,1.1,light));assert!(!d.native_camel(&camel,eye,1.1,light));
         f.clear();b.clear();d.clear();
@@ -169,7 +170,13 @@ mod new{
         a.mobs.clear();a.mobs.push(body(MobKind::Panda,p,PANDA_ID));a.mobs.push(body(MobKind::Camel,p+Vec3::new(2.,0.,0.),CAMEL_ID));
         a.world.aldeia.lhamas=vec![llama(p+Vec3::new(-2.,0.,0.))];
         let entry=a.current_world.clone().unwrap();
+        let native_expected=crate::farm_save::snapshot(&a.mobs,a.farm_clock);
+        assert_eq!(native_expected.len(),2);
+        assert!(native_expected.iter().any(|m|m.id==PANDA_ID&&m.kind==MobKind::Panda));
+        assert!(native_expected.iter().any(|m|m.id==CAMEL_ID&&m.kind==MobKind::Camel));
         assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&entry.save_path).unwrap();
+        // The actual save, not a synthetic ID alias, must hold both records.
+        assert_eq!(crate::save::game_from_bytes(&bytes).unwrap().world.farm_records(),native_expected);
         let before=crate::farm_save::snapshot(&a.mobs,a.farm_clock);let llamas=a.world.aldeia.lhamas.clone();
         let _=a.take_entity_frame_with_view(1.3,None);assert!(upload(&mut a).iter().enumerate().all(|(i,&n)|i==1||n>0));
         assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),before);assert_eq!(a.world.aldeia.lhamas,llamas);
@@ -188,6 +195,7 @@ mod new{
         assert_eq!(a.screen,ShellScreen::Playing);
         assert!(a.mobs.iter().any(|m|m.id==PANDA_ID&&m.kind==MobKind::Panda));
         assert!(a.mobs.iter().any(|m|m.id==CAMEL_ID&&m.kind==MobKind::Camel));
+        assert_eq!(crate::farm_save::snapshot(&a.mobs,a.farm_clock),native_expected);
         assert_eq!(a.world.aldeia.lhamas,llamas);
         assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
         assert_eq!(upload(&mut a),[0;4],"no prior-room GPU instances");
