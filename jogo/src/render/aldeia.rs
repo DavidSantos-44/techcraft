@@ -185,6 +185,7 @@ impl App {
         crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
         let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
+        #[cfg(feature="visual-approved-native-rigs")]self.serra.borrow_mut().begin_native(a.lhamas.len());
         let l = &mut a.lhamas[k];
         l.vida -= dano;
         if l.vida > 0. {
@@ -196,6 +197,8 @@ impl App {
                 // sweep then hits a wall. No flight/AI timing claim.
                 self.audio.play_at(Sound::LlamaSpit,listener,right,boca);
                 let (contact,hit)=spit_contact(&self.world,boca,o,self.player.aabb());
+                #[cfg(feature="visual-approved-native-rigs")]
+                self.serra.borrow_mut().spit(k,self.start.elapsed().as_secs_f32(),contact);
                 for n in 0..7 {
                     self.particles.spawn_burst(
                         boca + (contact - boca) * (n as f32 / 7.),
@@ -296,7 +299,11 @@ impl App {
             push_fishing_line(out,self.player.eye()+f*0.6+r*0.35-Vec3::new(0.,0.3,0.),
                 l.pos+Vec3::new(0.,1.25,0.),r,self.light_at(l.pos));
         }
-        for l in a.lhamas.iter().filter(|l| perto(l.pos)) {
+        #[cfg(feature="visual-approved-native-rigs")]self.serra.borrow_mut().begin_native(a.lhamas.len());
+        for (_k,l) in a.lhamas.iter().enumerate().filter(|(_,l)| perto(l.pos)) {
+            #[cfg(feature="visual-approved-native-rigs")]
+            if self.gfx.is_some() && self.serra.borrow_mut().add(_k,l,self.player.eye(),
+                self.start.elapsed().as_secs_f32(),self.light_at(l.pos),a.visita.is_some()&&!l.domada){continue;}
             self.boss_vertices(
                 out,
                 &crate::mob_model::lhama(l),

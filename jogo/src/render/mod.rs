@@ -243,6 +243,10 @@ mod ocaso;
 #[cfg(feature="visual-abelha-astra")]mod ambar;
 #[cfg(feature="visual-raposa-astra")]mod rubra;
 #[cfg(feature="visual-urso-polar-astra")]mod boreal;
+#[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]mod serra;
+#[cfg(feature="visual-approved-native-rigs")]mod felpa;
+#[cfg(feature="visual-approved-native-rigs")]mod bambu;
+#[cfg(feature="visual-approved-native-rigs")]mod duna;
 #[cfg(feature="visual-coelho-astra")]mod lebre;
 #[cfg(all(test,not(feature="qa-wolf-entity-atlas")))]
 mod rig_test;
@@ -929,6 +933,10 @@ struct Gfx {
     #[cfg(feature="visual-abelha-astra")]ambar:ambar::Renderer,
     #[cfg(feature="visual-raposa-astra")]rubra:rubra::Renderer,
     #[cfg(feature="visual-urso-polar-astra")]boreal:boreal::Renderer,
+    #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]serra:serra::Renderer,
+    #[cfg(feature="visual-approved-native-rigs")]felpa:felpa::Renderer,
+    #[cfg(feature="visual-approved-native-rigs")]bambu:bambu::Renderer,
+    #[cfg(feature="visual-approved-native-rigs")]duna:duna::Renderer,
     #[cfg(feature="visual-coelho-astra")]lebre:lebre::Renderer,
     #[cfg(feature="visual-enderman-astra")]
     umbra:umbra::Renderer,
@@ -1856,6 +1864,10 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]let ambar=ambar::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-raposa-astra")]let rubra=rubra::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-urso-polar-astra")]let boreal=boreal::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]let serra=serra::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-approved-native-rigs")]let felpa=felpa::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-approved-native-rigs")]let bambu=bambu::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-approved-native-rigs")]let duna=duna::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-coelho-astra")]let lebre=lebre::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-enderman-astra")]
         let umbra=umbra::Renderer::new(&device,format,&pipeline_layout);
@@ -1953,6 +1965,10 @@ impl Gfx {
             #[cfg(feature="visual-abelha-astra")]ambar,
             #[cfg(feature="visual-raposa-astra")]rubra,
             #[cfg(feature="visual-urso-polar-astra")]boreal,
+            #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]serra,
+            #[cfg(feature="visual-approved-native-rigs")]felpa,
+            #[cfg(feature="visual-approved-native-rigs")]bambu,
+            #[cfg(feature="visual-approved-native-rigs")]duna,
             #[cfg(feature="visual-coelho-astra")]lebre,
             #[cfg(feature="visual-enderman-astra")]
             umbra,
@@ -2276,6 +2292,10 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]bee_frame:&ambar::Frame,
         #[cfg(feature="visual-raposa-astra")]fox_frame:&rubra::Frame,
         #[cfg(feature="visual-urso-polar-astra")]bear_frame:&boreal::Frame,
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]serra_frame:&serra::Frame,
+        #[cfg(feature="visual-approved-native-rigs")]felpa_frame:&felpa::Frame,
+        #[cfg(feature="visual-approved-native-rigs")]bambu_frame:&bambu::Frame,
+        #[cfg(feature="visual-approved-native-rigs")]duna_frame:&duna::Frame,
         #[cfg(feature="visual-coelho-astra")]rabbit_frame:&lebre::Frame,
         #[cfg(feature="visual-enderman-astra")]
         sculpted:&umbra::Frame,
@@ -2360,6 +2380,10 @@ impl Gfx {
         #[cfg(feature="visual-abelha-astra")]{stats.entity_vertices+=self.ambar.upload(&self.queue,bee_frame);}
         #[cfg(feature="visual-raposa-astra")]{stats.entity_vertices+=self.rubra.upload(&self.queue,fox_frame);}
         #[cfg(feature="visual-urso-polar-astra")]{stats.entity_vertices+=self.boreal.upload(&self.queue,bear_frame);}
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]{stats.entity_vertices+=self.serra.upload(&self.queue,serra_frame);}
+        #[cfg(feature="visual-approved-native-rigs")]{stats.entity_vertices+=self.felpa.upload(&self.queue,felpa_frame);}
+        #[cfg(feature="visual-approved-native-rigs")]{stats.entity_vertices+=self.bambu.upload(&self.queue,bambu_frame);}
+        #[cfg(feature="visual-approved-native-rigs")]{stats.entity_vertices+=self.duna.upload(&self.queue,duna_frame);}
         #[cfg(feature="visual-coelho-astra")]{stats.entity_vertices+=self.lebre.upload(&self.queue,rabbit_frame);}
         #[cfg(feature="visual-enderman-astra")]
         {stats.entity_vertices+=self.umbra.upload(&self.queue,sculpted);}
@@ -2571,6 +2595,10 @@ impl Gfx {
             #[cfg(feature="visual-abelha-astra")]self.ambar.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-raposa-astra")]self.rubra.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-urso-polar-astra")]self.boreal.draw(&mut pass,&self.bind_group);
+            #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]self.serra.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-approved-native-rigs")]self.felpa.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-approved-native-rigs")]self.bambu.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-approved-native-rigs")]self.duna.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-coelho-astra")]self.lebre.draw(&mut pass,&self.bind_group);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0,&self.bind_group,&[]);
@@ -3107,6 +3135,10 @@ struct App {
     #[cfg(feature="visual-abelha-astra")]ambar:std::cell::RefCell<ambar::Frame>,
     #[cfg(feature="visual-raposa-astra")]rubra:std::cell::RefCell<rubra::Frame>,
     #[cfg(feature="visual-urso-polar-astra")]boreal:std::cell::RefCell<boreal::Frame>,
+    #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]serra:std::cell::RefCell<serra::Frame>,
+    #[cfg(feature="visual-approved-native-rigs")]felpa:std::cell::RefCell<felpa::Frame>,
+    #[cfg(feature="visual-approved-native-rigs")]bambu:std::cell::RefCell<bambu::Frame>,
+    #[cfg(feature="visual-approved-native-rigs")]duna:std::cell::RefCell<duna::Frame>,
     #[cfg(feature="visual-coelho-astra")]lebre:std::cell::RefCell<lebre::Frame>,
     #[cfg(feature="visual-enderman-astra")]
     umbra:std::cell::RefCell<umbra::Frame>,
@@ -3534,6 +3566,10 @@ impl App {
             #[cfg(feature="visual-abelha-astra")]ambar:Default::default(),
             #[cfg(feature="visual-raposa-astra")]rubra:Default::default(),
             #[cfg(feature="visual-urso-polar-astra")]boreal:Default::default(),
+            #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]serra:Default::default(),
+            #[cfg(feature="visual-approved-native-rigs")]felpa:Default::default(),
+            #[cfg(feature="visual-approved-native-rigs")]bambu:Default::default(),
+            #[cfg(feature="visual-approved-native-rigs")]duna:Default::default(),
             #[cfg(feature="visual-coelho-astra")]lebre:Default::default(),
             #[cfg(feature="visual-enderman-astra")]
             umbra:Default::default(),
@@ -16525,6 +16561,10 @@ impl App {
         #[cfg(feature="visual-abelha-astra")]{*self.ambar.get_mut()=Default::default();}
         #[cfg(feature="visual-raposa-astra")]{*self.rubra.get_mut()=Default::default();}
         #[cfg(feature="visual-urso-polar-astra")]{*self.boreal.get_mut()=Default::default();}
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]{*self.serra.get_mut()=Default::default();}
+        #[cfg(feature="visual-approved-native-rigs")]{*self.felpa.get_mut()=Default::default();}
+        #[cfg(feature="visual-approved-native-rigs")]{*self.bambu.get_mut()=Default::default();}
+        #[cfg(feature="visual-approved-native-rigs")]{*self.duna.get_mut()=Default::default();}
         #[cfg(feature="visual-coelho-astra")]{*self.lebre.get_mut()=Default::default();}
         self.visual_scene_dirty=false;
         #[cfg(test)] {self.visual_scene_resets+=1;}
@@ -16545,6 +16585,10 @@ impl App {
         #[cfg(feature="visual-abelha-astra")]self.ambar.get_mut().clear();
         #[cfg(feature="visual-raposa-astra")]self.rubra.get_mut().clear();
         #[cfg(feature="visual-urso-polar-astra")]self.boreal.get_mut().clear();
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]self.serra.get_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.felpa.get_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.bambu.get_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.duna.get_mut().clear();
         #[cfg(feature="visual-coelho-astra")]self.lebre.get_mut().clear();
     }
 
@@ -16729,6 +16773,10 @@ impl App {
         }
         #[cfg(feature="visual-enderman-astra")]
         self.umbra.borrow_mut().clear();
+        #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]self.serra.borrow_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.felpa.borrow_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.bambu.borrow_mut().clear();
+        #[cfg(feature="visual-approved-native-rigs")]self.duna.borrow_mut().clear();
         let mut skipped_max = 0usize;
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
@@ -16842,6 +16890,21 @@ impl App {
             if mob.kind==MobKind::Villager && self.gfx.is_some(){
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.,0.),2.5)){continue;}
                 if self.linen_instance(mob,time){continue;}
+            }
+            #[cfg(feature="visual-approved-native-rigs")]
+            if self.gfx.is_some() && mob.kind==MobKind::Cat{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.45,0.),1.7)){continue;}
+                if self.felpa.borrow_mut().native_cat(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.45,0.))){continue;}
+            }
+            #[cfg(feature="visual-approved-native-rigs")]
+            if self.gfx.is_some() && mob.kind==MobKind::Panda{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,0.7,0.),2.6)){continue;}
+                if self.bambu.borrow_mut().panda(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.7,0.))){continue;}
+            }
+            #[cfg(feature="visual-approved-native-rigs")]
+            if self.gfx.is_some() && mob.kind==MobKind::Camel{
+                if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.,0.),3.0)){continue;}
+                if self.duna.borrow_mut().native_camel(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,1.,0.))){continue;}
             }
             #[cfg(feature="visual-enderman-astra")]
             if mob.kind==MobKind::Enderman&&self.gfx.is_some(){
@@ -19916,6 +19979,10 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-abelha-astra")]&self.ambar.borrow(),
                             #[cfg(feature="visual-raposa-astra")]&self.rubra.borrow(),
                             #[cfg(feature="visual-urso-polar-astra")]&self.boreal.borrow(),
+                            #[cfg(all(feature="visual-approved-native-rigs",feature="qa-aldeia"))]&self.serra.borrow(),
+                            #[cfg(feature="visual-approved-native-rigs")]&self.felpa.borrow(),
+                            #[cfg(feature="visual-approved-native-rigs")]&self.bambu.borrow(),
+                            #[cfg(feature="visual-approved-native-rigs")]&self.duna.borrow(),
                             #[cfg(feature="visual-coelho-astra")]&self.lebre.borrow(),
                             #[cfg(feature="visual-enderman-astra")]
                             &self.umbra.borrow(),
@@ -29362,3 +29429,6 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+#[cfg(all(test,feature="qa-aldeia"))]
+mod approved_visual_199_204;

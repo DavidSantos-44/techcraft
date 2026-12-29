@@ -1,0 +1,112 @@
+name: Approved native visual rigs 199 201 203 204 isolated
+on:
+  push:
+    branches: ['dot/qa-approved-native-rigs-199-204']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  native-rigs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact source scope
+        run: python qa-trabalho/integracao/astra_native_199_204_verify.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux rendering tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev libasound2-dev xvfb xauth
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Feature off full main regression
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --features main-consolidada --lib --tests -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-off.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-off.log"; exit 1; }
+          grep 'test result:' "$RUNNER_TEMP/native-rig-off.log"
+          grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-off.log"
+      - name: Feature on full regression and compiler checks
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib --tests -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
+          grep -E 'NATIVE_RIG_ADMISSION_OK|test result:' "$RUNNER_TEMP/native-rig-on.log"
+          grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-rig-on.log"
+          grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-on.log"
+          cargo build --locked --features main-consolidada,visual-approved-native-rigs --bin jogo-voxel-david
+      - name: Real App native objects, actual Gfx pixels, cold room and save
+        working-directory: jogo
+        shell: bash
+        env:
+          TEXTURAS_MINECRAFT: 'off'
+          DADOS_MINECRAFT: 'off'
+          SONS_MINECRAFT: 'off'
+          TECHCRAFT_UPDATE_URL: 'off'
+          JOGO_SEM_PAUSA: '1'
+        run: |
+          set -euo pipefail
+          export MINECRAFT_HOME="$RUNNER_TEMP/no-java-native-rigs"
+          mkdir -p "$MINECRAFT_HOME"
+          export TECHCRAFT_NATIVE_RIG_SAVE="$RUNNER_TEMP/native-rig-witness.dvxl"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib approved_native_rigs_actual_gfx -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-gfx.log"
+          else
+            cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib approved_native_rigs_actual_gfx -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-gfx.log"
+          fi
+          grep -q NATIVE_RIG_ACTUAL_GFX_OK "$RUNNER_TEMP/native-gfx.log"
+          cargo test --locked --features main-consolidada --lib approved_native_rigs_old_reader -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/native-reader.log"
+          grep -q NATIVE_RIG_OLD_READER_OK "$RUNNER_TEMP/native-reader.log"
+      - name: Windows ordinary launcher first frame with no external assets
+        if: runner.os == 'Windows'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'native-rig-startup'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          Copy-Item qa/g55-focus/Jogar-Geral.cmd $root
+          Copy-Item 'target/debug/jogo-voxel-david.exe' (Join-Path $root 'TechCraft.exe')
+          [IO.File]::WriteAllText((Join-Path $root 'atualizador.txt'),'off',[Text.UTF8Encoding]::new($false))
+          $env:TEXTURAS_MINECRAFT='off';$env:DADOS_MINECRAFT='off';$env:SONS_MINECRAFT='off'
+          $env:TECHCRAFT_UPDATE_URL='off';$env:JOGO_SEM_PAUSA='1'
+          $env:MINECRAFT_HOME=Join-Path $root 'empty-java';$env:APPDATA=Join-Path $root 'empty-appdata'
+          New-Item -ItemType Directory $env:MINECRAFT_HOME,$env:APPDATA -Force|Out-Null
+          $proc=Start-Process cmd.exe -ArgumentList '/d /c Jogar-Geral.cmd' -WorkingDirectory $root -PassThru
+          try {
+            $ok=$false
+            for($i=0;$i -lt 180;$i++){
+              Start-Sleep -Seconds 1;$proc.Refresh()
+              $log=Join-Path $root 'jogo.log'
+              if(Test-Path $log){$s=Get-Content $log -Raw;if($s.Contains('primeiro frame apresentado') -and !$proc.HasExited -and $s -notmatch 'gpu: erro nao capturado|gpu: device perdido'){$ok=$true;break}}
+              if($proc.HasExited){break}
+            }
+            if(Test-Path $log){Get-Content $log|Write-Output}
+            if(!$ok){throw 'Native rig first frame failed'}
+            Write-Output 'NATIVE_RIG_WINDOWS_FIRST_FRAME_OK'
+          } finally { $proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null} }
+      - name: Logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-rig-${{ matrix.os }}-logs
+          path: ${{ runner.temp }}/native-*.log

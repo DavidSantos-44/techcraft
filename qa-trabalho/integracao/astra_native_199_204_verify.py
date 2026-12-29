@@ -1,0 +1,24 @@
+"""Prove narrow source/feature scope instead of relying on a green build."""
+import json, subprocess, tomllib
+from pathlib import Path
+root=Path(__file__).resolve().parents[2]
+m=json.loads((Path(__file__).parent/"astra_native_199_204_manifest.json").read_text(encoding="utf-8"))
+def git(*a):return subprocess.check_output(["git","-C",str(root),*a],text=True,encoding="utf-8").strip()
+def raw(ref,p):return subprocess.check_output(["git","-C",str(root),"show",f"{ref}:{p}"])
+assert git("rev-parse","HEAD^")==m["base"]
+changed=set(git("diff","--name-only",m["base"],"HEAD").splitlines())
+assert changed==set(m["paths"]),(changed-set(m["paths"]),set(m["paths"])-changed)
+for p,e in m["rigs"].items():
+    assert git("rev-parse",f"{e['head']}:{p}")==e["sha"],p
+    assert not git("ls-tree",m["base"],"--",p),p
+    if e["exact"]:assert git("rev-parse",f"HEAD:{p}")==e["sha"],p
+old=tomllib.loads(raw(m["base"],"jogo/Cargo.toml").decode("utf-8"))
+new=tomllib.loads(raw("HEAD","jogo/Cargo.toml").decode("utf-8"))
+assert new["features"].pop("visual-approved-native-rigs")==["render"]
+assert new==old,"changed feature graph or dependency/target"
+assert len(m["rigs"])==24
+assert sum(e["exact"] for e in m["rigs"].values())==20
+assert all(p.endswith((".rs",".wgsl")) for p in m["rigs"])
+for p in ("jogo/src/mobs.rs","jogo/src/farm_save.rs","jogo/src/save.rs","jogo/src/world.rs","jogo/src/aldeia_zumbi.rs","jogo/src/horse.rs","jogo/src/render/cat_arena.rs","jogo/src/mob_model.rs","jogo/src/texture.rs","jogo/src/audio.rs","jogo/src/soundpack.rs","jogo/src/render/pigs_ui.rs","jogo/Cargo.lock"):
+    assert raw(m["base"],p)==raw("HEAD",p),p
+print("NATIVE_RIG_SOURCE_SCOPE_OK originals=24 exact=20 adapted=4 gameplay_files_changed=0 default_feature_unchanged=1 local_cat_qa_unchanged=1")

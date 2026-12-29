@@ -181,6 +181,8 @@ visual-abelha-astra = ["render"]
 visual-raposa-astra = ["render"]
 visual-urso-polar-astra = ["render"]
 visual-coelho-astra = ["render"]
+# Reviewed presentation only; never enables an existing gameplay/QA feature.
+visual-approved-native-rigs = ["render"]
 qa-horse-breeding-core = []
 qa-horse-life-native = ["qa-horse-breeding-core","qa-end-normal-world"]
 qa-horse-body-native = ["qa-horse-life-native","visual-cavalo-astra"]

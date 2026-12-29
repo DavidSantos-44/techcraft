@@ -1,0 +1,159 @@
+{
+  "base": "c1a911cecaddf2100b9d3c090b7474e89445091d",
+  "rigs": {
+    "jogo/src/render/serra/benchmark.rs": {
+      "head": "760cd4e7de53693d4c2f3b4951d12ad45ecfa3ac",
+      "sha": "9f7811e5d598bbd5b7d78e90e047d636fdfc8d93",
+      "exact": true
+    },
+    "jogo/src/render/duna/skin.wgsl": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "778f22c7f8aa77db863224a8d82610e8d0f7c4f8",
+      "exact": true
+    },
+    "jogo/src/render/serra/mod.rs": {
+      "head": "760cd4e7de53693d4c2f3b4951d12ad45ecfa3ac",
+      "sha": "6fcf85d288055109e62fc960524f6af45fd1886a",
+      "exact": false
+    },
+    "jogo/src/render/felpa/skin.wgsl": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "99b22ff4b9b19ca977341ca0de203ef6b5f164ef",
+      "exact": true
+    },
+    "jogo/src/render/duna/gpu.rs": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "5eb4ed7836e7f62ea948828486a2d091dd217770",
+      "exact": true
+    },
+    "jogo/src/render/serra/skin.wgsl": {
+      "head": "760cd4e7de53693d4c2f3b4951d12ad45ecfa3ac",
+      "sha": "da086d30931e745430dc2f4f3af2c7d977edf975",
+      "exact": true
+    },
+    "jogo/src/render/duna/benchmark.rs": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "2f426606e70a9f11d05f69d72c0745b72eeaeb7d",
+      "exact": true
+    },
+    "jogo/src/render/serra/gpu.rs": {
+      "head": "760cd4e7de53693d4c2f3b4951d12ad45ecfa3ac",
+      "sha": "830476af6bfd0249c81ff14dde23f3b6cab01a71",
+      "exact": true
+    },
+    "jogo/src/render/serra/sculpt.rs": {
+      "head": "760cd4e7de53693d4c2f3b4951d12ad45ecfa3ac",
+      "sha": "ed3c0d120267495f9c2898b6070ed388af4865bf",
+      "exact": true
+    },
+    "jogo/src/render/felpa/benchmark.rs": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "d810582c5286c68060c0385e8d15785410809bcc",
+      "exact": true
+    },
+    "jogo/src/render/bambu/gpu.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "3b36bddfa2c6efe1675d7ee4a0ff2ee6333b02ed",
+      "exact": true
+    },
+    "jogo/src/render/bambu/benchmark.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "c44a4f0c200fe97a269f841786ba613eb967aac1",
+      "exact": true
+    },
+    "jogo/src/render/duna/reference.rs": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "d5217eae9f71283e4e65e4ee2e85e7d667a7b24e",
+      "exact": true
+    },
+    "jogo/src/render/felpa/reference.rs": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "e2626e3e6c0c6b8c127e9a1fd5329fb2cfdc19b7",
+      "exact": true
+    },
+    "jogo/src/render/bambu/skin.wgsl": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "fb53bf2ff3f4ed4598fc5a1bf9d2e861df6a3e35",
+      "exact": true
+    },
+    "jogo/src/render/bambu/reference.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "1cbfd60cb515cbca098e4c4d49b9d7bd87d4b964",
+      "exact": true
+    },
+    "jogo/src/render/bambu/sculpt.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "16b7d6e37aa16feb43db72729e718adabb047e0b",
+      "exact": true
+    },
+    "jogo/src/render/bambu/ground.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "ee4a8ecd0fc77d637501404236f36849db211351",
+      "exact": true
+    },
+    "jogo/src/render/bambu/mod.rs": {
+      "head": "c2214d64e9c91113d2bb6104a08960a128b4c35b",
+      "sha": "71582bfce26e53e845e92873bbf33774985e283f",
+      "exact": false
+    },
+    "jogo/src/render/felpa/gpu.rs": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "6db8ad71f223cf67ba6823569e48193a94ed74cf",
+      "exact": true
+    },
+    "jogo/src/render/felpa/mod.rs": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "881ef8d27ae24df319d8e0b99d5f8c85b3f2266a",
+      "exact": false
+    },
+    "jogo/src/render/duna/sculpt.rs": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "929bfda59396d66194d85b500c2e2a2d3b8a6bf4",
+      "exact": true
+    },
+    "jogo/src/render/felpa/sculpt.rs": {
+      "head": "5cb8022cabffad00edbb70938cb0c400b0b1bdc0",
+      "sha": "3825990743b1f811f916b0b3435bf6929b7c30c3",
+      "exact": true
+    },
+    "jogo/src/render/duna/mod.rs": {
+      "head": "60cb04b3de3406e5b67abf64b08e67cefc12770a",
+      "sha": "7e21f7fb6512bd47769ce1cce713e89acaac6cb3",
+      "exact": false
+    }
+  },
+  "paths": [
+    ".github/workflows/audit-approved-native-rigs-199-204.yml",
+    "jogo/Cargo.toml",
+    "jogo/docs/approved-native-rigs-199-204.md",
+    "jogo/src/render/aldeia.rs",
+    "jogo/src/render/approved_visual_199_204.rs",
+    "jogo/src/render/bambu/benchmark.rs",
+    "jogo/src/render/bambu/gpu.rs",
+    "jogo/src/render/bambu/ground.rs",
+    "jogo/src/render/bambu/mod.rs",
+    "jogo/src/render/bambu/reference.rs",
+    "jogo/src/render/bambu/sculpt.rs",
+    "jogo/src/render/bambu/skin.wgsl",
+    "jogo/src/render/duna/benchmark.rs",
+    "jogo/src/render/duna/gpu.rs",
+    "jogo/src/render/duna/mod.rs",
+    "jogo/src/render/duna/reference.rs",
+    "jogo/src/render/duna/sculpt.rs",
+    "jogo/src/render/duna/skin.wgsl",
+    "jogo/src/render/felpa/benchmark.rs",
+    "jogo/src/render/felpa/gpu.rs",
+    "jogo/src/render/felpa/mod.rs",
+    "jogo/src/render/felpa/reference.rs",
+    "jogo/src/render/felpa/sculpt.rs",
+    "jogo/src/render/felpa/skin.wgsl",
+    "jogo/src/render/mod.rs",
+    "jogo/src/render/serra/benchmark.rs",
+    "jogo/src/render/serra/gpu.rs",
+    "jogo/src/render/serra/mod.rs",
+    "jogo/src/render/serra/sculpt.rs",
+    "jogo/src/render/serra/skin.wgsl",
+    "qa-trabalho/integracao/astra_native_199_204_manifest.json",
+    "qa-trabalho/integracao/astra_native_199_204_verify.py"
+  ]
+}
