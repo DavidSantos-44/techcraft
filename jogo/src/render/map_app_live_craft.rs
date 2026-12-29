@@ -11,10 +11,10 @@ pub(super) struct Maps{pub(super) maps:MapStore,pub(super) ids:MapItemIds}
 pub(super) struct Session{
     cap:Capability,active:bool,steps:RasterSteps,last_tick:Option<u64>,active_ticks:u64,inactive_ticks:u64,
     changed:usize,unknown:usize,unloaded:usize,failure:Option<String>,last_frame:String,saves:u32,
-    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,trace_redraws:u8,
+    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,trace_redraws:u8,trace_events:u8,
 }
 impl Session{
-    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None,trace_redraws:0}}
+    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None,trace_redraws:0,trace_events:0}}
     pub(super) fn load_app(&self,path:&Path)->Result<crate::launch_root::map_runtime::app_live_craft::NativeLoaded,String>{
         if path!=self.cap.path()||self.active{return Err("MLC private entry mismatch or already open".into());}
         self.cap.load().map_err(|e|format!("MLC native open {e:?}"))
@@ -488,11 +488,16 @@ impl ApplicationHandler for LiveApp{
     fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
         let w_event=matches!(&event,WindowEvent::KeyboardInput{event,..}if event.physical_key==PhysicalKey::Code(KeyCode::KeyW)&&!event.repeat);
         if w_event&&matches!(&event,WindowEvent::KeyboardInput{event,..}if event.state==ElementState::Pressed){
-            if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=12;}
+            if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=12;s.trace_events=16;}
         }
+        let trace_any=self.app.map_live_session.as_mut().is_some_and(|s|{if s.trace_events==0{return false;}s.trace_events-=1;true});
+        let at=trace_any.then(std::time::Instant::now);
+        if trace_any{match &event{WindowEvent::KeyboardInput{event,..}=>println!("MLC_EVENT_TRACE window keyboard={:?} state={:?} repeat={}",event.physical_key,event.state,event.repeat),WindowEvent::RedrawRequested=>println!("MLC_EVENT_TRACE window redraw"),_=>println!("MLC_EVENT_TRACE window kind={:?}",std::mem::discriminant(&event))}}
         let trace_redraw=matches!(&event,WindowEvent::RedrawRequested)&&self.app.map_live_session.as_ref().is_some_and(|s|s.trace_redraws>0);
         if w_event||trace_redraw{println!("MLC_W_TRACE event_enter w_event={} redraw={} x={:.5} clock={:?}",w_event as u8,trace_redraw as u8,self.app.player.pos.x,self.app.native_clock.map(|c|c.simulated_ticks()));}
-        if self.app.map_live_session.as_ref().is_none_or(|s|s.cap.recheck(false).is_err()){self.stop(e,"MLC stale pre-event lease".into());return;}
+        let refused=self.app.map_live_session.as_ref().is_none_or(|s|s.cap.recheck(false).is_err());
+        if let Some(t)=at{println!("MLC_EVENT_TRACE window lease_elapsed_ms={:.3} allowed={}",t.elapsed().as_secs_f64()*1000.,(!refused) as u8);}
+        if refused{self.stop(e,"MLC stale pre-event lease".into());return;}
         if !self.safe_event(&event){
             if matches!(event,WindowEvent::KeyboardInput{ref event,..}if event.state==ElementState::Pressed&&!event.repeat)||matches!(event,WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::CloseRequested){println!("MLC_UNSUPPORTED_INPUT_REFUSED");}
             return;
@@ -502,6 +507,7 @@ impl ApplicationHandler for LiveApp{
         if w_event||trace_redraw{println!("MLC_W_TRACE event_forward_begin");}
         self.app.window_event(e,id,event);
         if w_event||trace_redraw{println!("MLC_W_TRACE event_forward_end");}
+        if let Some(t)=at{println!("MLC_EVENT_TRACE window forwarding_elapsed_ms={:.3}",t.elapsed().as_secs_f64()*1000.);}
         if let Err(msg)=self.app.mlc_after_native_click(){self.stop(e,msg);return;}
         if let Some(msg)=self.app.map_live_session.as_ref().and_then(|s|s.failure.clone()){self.stop(e,msg);return;}
         if self.app.screen==ShellScreen::Death{self.stop(e,"MLC unsupported death".into());return;}
@@ -510,7 +516,15 @@ impl ApplicationHandler for LiveApp{
         }
         if trace_redraw{if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=s.trace_redraws.saturating_sub(1);}}
     }
-    fn device_event(&mut self,e:&ActiveEventLoop,id:DeviceId,event:DeviceEvent){if self.app.screen==ShellScreen::Playing&&self.app.map_live_session.as_ref().is_some_and(|s|s.cap.recheck(false).is_ok()){self.app.device_event(e,id,event);}}
+    fn device_event(&mut self,e:&ActiveEventLoop,id:DeviceId,event:DeviceEvent){
+        let trace_any=self.app.map_live_session.as_mut().is_some_and(|s|{if s.trace_events==0{return false;}s.trace_events-=1;true});
+        let at=trace_any.then(std::time::Instant::now);
+        if trace_any{println!("MLC_EVENT_TRACE device event={event:?}");}
+        let allowed=self.app.screen==ShellScreen::Playing&&self.app.map_live_session.as_ref().is_some_and(|s|s.cap.recheck(false).is_ok());
+        if let Some(t)=at{println!("MLC_EVENT_TRACE device lease_elapsed_ms={:.3} allowed={}",t.elapsed().as_secs_f64()*1000.,allowed as u8);}
+        if allowed{self.app.device_event(e,id,event);}
+        if let Some(t)=at{println!("MLC_EVENT_TRACE device forwarding_elapsed_ms={:.3}",t.elapsed().as_secs_f64()*1000.);}
+    }
 }
 pub(crate) fn run(cap:Capability)->Result<(),String>{
     let event=EventLoop::new().map_err(|e|e.to_string())?;event.set_control_flow(ControlFlow::Poll);
