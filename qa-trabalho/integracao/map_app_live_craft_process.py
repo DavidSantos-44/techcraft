@@ -215,6 +215,24 @@ def run():
             k=frame("Playing",lambda v:v["selected"]=="0" and v["far"]=="46" and v["nonzero"]=="2032")
             assert k["store_sha"]==frames[2]["store_sha"] and int(k["clock"])>=int(frames[2]["clock"])
             exact(snapshots[2]);ui.key("Escape");frame("Paused");stop(proc);exact(snapshots[2])
+        def held_stale(proc,ui,frame,uf,logs,first,k):
+            prior=snapshots[2]
+            assert k["stage"]==k["durable"]=="2" and first["save_sha"]==sha(prior)
+            k=frame("Playing",lambda v:v["selected"]=="0" and v["far"]=="46" and v["nonzero"]=="2032")
+            x0=float(k["x"])
+            def invalidate_while_held():
+                frame("Playing",lambda v:float(v["x"])>=x0+.10,False)
+                if os.name!="nt":
+                    wait(proc,lambda:any(l.startswith("MLC_HELD_REPEAT_NOOP physical_w=1 already_held=1 forwarded=0") for l in logs()))
+                exact(prior)
+                temp.write_bytes(b"foreign held-W temp")
+                altered=files(p);assert proc.wait(35)!=0
+                assert any("MLC_REFUSED" in l and "stale" in l for l in logs())
+                assert files(p)==altered and save.read_bytes()==prior and temp.read_bytes()==b"foreign held-W temp"
+                temp.unlink();exact(prior)
+            ui.hold_w(invalidate_while_held);exact(prior)
+            print("MLC_HELD_REPEAT_STALE_OK actual_w=1 foreign_temp_preserved=1 next_lease_refused=1 save_unchanged=1",flush=True)
+        session(held_stale)
         session(cold);session(cold)
         def inspect(data,kind):
             r=subprocess.run([author,"inspect",kind],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)

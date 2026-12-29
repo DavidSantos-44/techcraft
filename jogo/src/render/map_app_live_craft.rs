@@ -11,10 +11,10 @@ pub(super) struct Maps{pub(super) maps:MapStore,pub(super) ids:MapItemIds}
 pub(super) struct Session{
     cap:Capability,active:bool,steps:RasterSteps,last_tick:Option<u64>,active_ticks:u64,inactive_ticks:u64,
     changed:usize,unknown:usize,unloaded:usize,failure:Option<String>,last_frame:String,saves:u32,
-    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,trace_redraws:u8,trace_events:u8,
+    presented:Option<UiState>,pending:Option<UiState>,close_expected:Option<crate::item::Inventory>,ui_serial:u64,empty_roi:Option<Vec<u8>>,trace_redraws:u8,trace_events:u8,repeat_marked:bool,
 }
 impl Session{
-    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None,trace_redraws:0,trace_events:0}}
+    fn new(cap:Capability)->Self{Self{cap,active:false,steps:Default::default(),last_tick:None,active_ticks:0,inactive_ticks:0,changed:0,unknown:0,unloaded:0,failure:None,last_frame:String::new(),saves:0,presented:None,pending:None,close_expected:None,ui_serial:0,empty_roi:None,trace_redraws:0,trace_events:0,repeat_marked:false}}
     pub(super) fn load_app(&self,path:&Path)->Result<crate::launch_root::map_runtime::app_live_craft::NativeLoaded,String>{
         if path!=self.cap.path()||self.active{return Err("MLC private entry mismatch or already open".into());}
         self.cap.load().map_err(|e|format!("MLC native open {e:?}"))
@@ -488,13 +488,25 @@ impl ApplicationHandler for LiveApp{
     fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
         let w_event=matches!(&event,WindowEvent::KeyboardInput{event,..}if event.physical_key==PhysicalKey::Code(KeyCode::KeyW)&&!event.repeat);
         if w_event&&matches!(&event,WindowEvent::KeyboardInput{event,..}if event.state==ElementState::Pressed){
-            if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=12;s.trace_events=16;}
+            if let Some(s)=self.app.map_live_session.as_mut(){s.trace_redraws=12;s.trace_events=16;s.repeat_marked=false;}
         }
         let trace_any=self.app.map_live_session.as_mut().is_some_and(|s|{if s.trace_events==0{return false;}s.trace_events-=1;true});
         let at=trace_any.then(std::time::Instant::now);
         if trace_any{match &event{WindowEvent::KeyboardInput{event,..}=>println!("MLC_EVENT_TRACE window keyboard={:?} state={:?} repeat={}",event.physical_key,event.state,event.repeat),WindowEvent::RedrawRequested=>println!("MLC_EVENT_TRACE window redraw"),_=>println!("MLC_EVENT_TRACE window kind={:?}",std::mem::discriminant(&event))}}
         let trace_redraw=matches!(&event,WindowEvent::RedrawRequested)&&self.app.map_live_session.as_ref().is_some_and(|s|s.trace_redraws>0);
         if w_event||trace_redraw{println!("MLC_W_TRACE event_enter w_event={} redraw={} x={:.5} clock={:?}",w_event as u8,trace_redraw as u8,self.app.player.pos.x,self.app.native_clock.map(|c|c.simulated_ticks()));}
+        // Native C movement reads the held-key set (physical press/release).
+        // A repeated already-held W is not an accepted input or a state
+        // transition. Dropping this exact no-op prevents X11 repeat backlog
+        // from starving redraw; every real event/redraw retains full lease.
+        let redundant_w=matches!(&event,WindowEvent::KeyboardInput{event,..}if event.physical_key==PhysicalKey::Code(KeyCode::KeyW)&&event.state==ElementState::Pressed&&event.repeat)
+            &&self.app.screen==ShellScreen::Playing&&!self.app.ui_open&&self.app.keys.contains(&KeyCode::KeyW)
+            &&self.app.map_live_session.as_ref().is_some_and(|s|s.active)
+            &&self.app.map_app_readonly.as_ref().is_some_and(|r|!r.maps.is_empty());
+        if redundant_w{
+            if let Some(s)=self.app.map_live_session.as_mut(){if !s.repeat_marked{s.repeat_marked=true;println!("MLC_HELD_REPEAT_NOOP physical_w=1 already_held=1 forwarded=0");}}
+            return;
+        }
         let refused=self.app.map_live_session.as_ref().is_none_or(|s|s.cap.recheck(false).is_err());
         if let Some(t)=at{println!("MLC_EVENT_TRACE window lease_elapsed_ms={:.3} allowed={}",t.elapsed().as_secs_f64()*1000.,(!refused) as u8);}
         if refused{self.stop(e,"MLC stale pre-event lease".into());return;}
