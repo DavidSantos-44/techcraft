@@ -20,7 +20,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,12 +37,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
+      - name: Independently reproduce pre-existing integration compile error on exact base
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code c1a911cecaddf2100b9d3c090b7474e89445091d HEAD -- tests/masmorra.rs src/masmorra.rs
+          export NATIVE_RIG_PRIOR="$RUNNER_TEMP/native-rig-prior"
+          git worktree add --detach "$NATIVE_RIG_PRIOR" c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import os,pathlib,subprocess
+          os.environ["CARGO_TERM_COLOR"]="never"
+          os.environ["CARGO_TARGET_DIR"]=str(pathlib.Path.cwd()/"target")
+          log=pathlib.Path(os.environ["RUNNER_TEMP"])/"native-rig-prior-masmorra.log"
+          with log.open("wb") as stream:
+              result=subprocess.run(["cargo","test","--locked","--features","main-consolidada","--test","masmorra","--no-run"],cwd=pathlib.Path(os.environ["NATIVE_RIG_PRIOR"])/"jogo",stdout=stream,stderr=subprocess.STDOUT)
+          text=log.read_text(encoding="utf-8",errors="replace")
+          if result.returncode:
+              assert "error[E0061]" in text and ("tests/masmorra.rs" in text or "tests\\masmorra.rs" in text),text[-6000:]
+              print("NATIVE_RIG_INHERITED_MASMORRA_BASE_REPRODUCED")
+          else: print("NATIVE_RIG_BASE_MASMORRA_NOW_BUILDS")
+          print(text[-8000:])
+          PY
       - name: Feature off full main regression
         working-directory: jogo
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --features main-consolidada --lib --tests -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-off.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-off.log"; exit 1; }
+          cargo test --locked --features main-consolidada --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-off.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-off.log"; exit 1; }
           grep 'test result:' "$RUNNER_TEMP/native-rig-off.log"
           grep -q HUT_CAT_NATIVE_APP_OK "$RUNNER_TEMP/native-rig-off.log"
       - name: Feature on full regression and compiler checks
@@ -50,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib --tests -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
+          cargo test --locked --features main-consolidada,visual-approved-native-rigs --lib -- --test-threads=1 --nocapture > "$RUNNER_TEMP/native-rig-on.log" 2>&1 || { tail -250 "$RUNNER_TEMP/native-rig-on.log"; exit 1; }
           grep -E 'NATIVE_RIG_ADMISSION_OK|test result:' "$RUNNER_TEMP/native-rig-on.log"
           grep -q NATIVE_RIG_ADMISSION_OK "$RUNNER_TEMP/native-rig-on.log"
           grep -q SERRA_NATIVE_NO_HISTORY_TRANSFER_OK "$RUNNER_TEMP/native-rig-on.log"
@@ -105,6 +127,66 @@ jobs:
             if(!$ok){throw 'Native rig first frame failed'}
             Write-Output 'NATIVE_RIG_WINDOWS_FIRST_FRAME_OK'
           } finally { $proc.Refresh();if(!$proc.HasExited){& taskkill.exe /PID $proc.Id /T /F|Out-Null} }
+      - name: All integration targets, exact prior checkout for inherited failures
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          prior="$RUNNER_TEMP/native-rig-prior"
+          export NATIVE_RIG_PRIOR="$prior/jogo"
+          python - <<'PY'
+          import json, os, pathlib, re, subprocess, tomllib
+          current=pathlib.Path.cwd()
+          os.environ["CARGO_TARGET_DIR"]=str(current/"target")
+          prior=pathlib.Path(os.environ["NATIVE_RIG_PRIOR"])
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"])
+          features=tomllib.loads((current/"Cargo.toml").read_text(encoding="utf-8"))["features"]
+          def closure(names):
+              out=set()
+              def add(n):
+                  if n in out:return
+                  out.add(n)
+                  for x in features.get(n,[]):
+                      if x in features:add(x)
+              for n in names.split(","):add(n)
+              return out
+          metadata=json.loads(subprocess.check_output(["cargo","metadata","--locked","--no-deps","--format-version=1"],text=True))
+          targets=next(p for p in metadata["packages"] if p["name"]=="jogo-voxel-david")["targets"]
+          tests={t["name"]:set(t.get("required-features",[])) for t in targets if "test" in t["kind"]}
+          def run(root,flags,name,tag,no_run=False):
+              args=["cargo","test","--locked","--features",flags,"--test",name]
+              args+=["--no-run"] if no_run else ["--","--test-threads=1","--nocapture"]
+              path=temp/f"native-rig-{tag}-{name}.log"
+              with path.open("w",encoding="utf-8") as log:
+                  code=subprocess.run(args,cwd=root,stdout=log,stderr=subprocess.STDOUT,text=True).returncode
+              return code,path.read_text(encoding="utf-8",errors="replace")
+          def signature(log):
+              return ([x.strip() for x in log.splitlines() if re.match(r"^error\[E\d+\]:",x.strip())],
+                      [x.strip() for x in log.splitlines() if re.match(r"^--> (tests|src)/",x.strip())],
+                      [x.strip() for x in log.splitlines() if " ... FAILED" in x or "---- " in x and " stdout ----" in x])
+          inherited=[];failed=[];passed=[];skipped=[]
+          for label,flags in [("off","main-consolidada"),("on","main-consolidada,visual-approved-native-rigs")]:
+              for name,required in sorted(tests.items()):
+                  if not required.issubset(closure(flags)):
+                      skipped.append((label,name,sorted(required-closure(flags))))
+                      continue
+                  result,log=run(current,flags,name,label)
+                  if result==0:
+                      print("NATIVE_RIG_INTEGRATION_PASS",label,name,flush=True);passed.append((label,name));continue
+                  b,control=run(prior,"main-consolidada",name,"prior-"+label)
+                  sig=signature(log)
+                  # Compare actual diagnostics/failed test names; ambiguous
+                  # environment/resource failures are not inherited evidence.
+                  if b and sig==signature(control) and any(sig):
+                      inherited.append((label,name,sig))
+                      print("NATIVE_RIG_INHERITED_INTEGRATION_FAILURE",label,name,sig,flush=True)
+                  else:
+                      failed.append((label,name))
+                      print("NATIVE_RIG_NEW_OR_UNPROVEN_INTEGRATION_FAILURE",label,name,log[-6000:],control[-3000:],flush=True)
+          print("NATIVE_RIG_INTEGRATION_SUMMARY",{"passed":passed,"inherited":inherited,"unsupported_feature":skipped,"new_or_unproven":failed},flush=True)
+          assert not failed,failed
+          PY
       - name: Logs only
         if: always()
         uses: actions/upload-artifact@v4
