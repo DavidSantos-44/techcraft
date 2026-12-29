@@ -46,18 +46,31 @@ def run():
     exe_path,author,outer,native,plain,stripped,published,source,*old_files=sys.argv[1:]
     initial,native,plain,stripped=[pathlib.Path(x).read_bytes() for x in [outer,native,plain,stripped]]
     initial_sha=sha(initial);assert initial.startswith(b"MCQ2") and native[:8]==b"DVXLNWC1" and stripped[:8]==b"DVXLMQO2"
+    release=os.environ.get("TC_MLC_RELEASE_MODE")
+    if release is not None:
+        import map_app_live_craft_release as rel
+        assert os.name=="nt" and release in ("cap1","cap0")
+        assert source==rel.SOURCE and initial_sha==rel.INITIAL_SHA
+        reference=pathlib.Path(os.environ["TC_MLC_RELEASE_REFERENCE"])
+    captured=[]
     with tempfile.TemporaryDirectory(prefix="tc-mlc-") as d:
-        tmp=pathlib.Path(d).resolve();p=tmp/"package";p.mkdir()
-        exe=p/("TechCraft.exe" if os.name=="nt" else "TechCraft");shutil.copy2(exe_path,exe)
-        (p/"atualizador.txt").write_bytes(b"off\n")
-        leaf="qa-map-app-live-craft";root=p/leaf;room=root/"mundos"/leaf;room.mkdir(parents=True)
-        save=room/"mundo.dvxl";save.write_bytes(initial);temp=room/"mundo.mlc-tmp"
-        roommark=room/(leaf+"-room.txt");rbytes=b"TECHCRAFT MAP APP LIVE CRAFT ROOM 1\nseed=815431\nscoped native live craft corridor\n";roommark.write_bytes(rbytes)
+        tmp=pathlib.Path(d).resolve();p=tmp/"package"
+        if release=="cap0":
+            p=rel.extract_exact(pathlib.Path(os.environ["TC_MLC_RELEASE_ARCHIVE"]),tmp/"fresh extraction with spaces",pathlib.Path(exe_path),initial)
+        else:p.mkdir()
+        exe=p/("TechCraft.exe" if os.name=="nt" else "TechCraft")
+        if release!="cap0":shutil.copy2(exe_path,exe);(p/"atualizador.txt").write_bytes(b"off\n")
+        leaf="qa-map-app-live-craft";root=p/leaf;room=root/"mundos"/leaf
+        save=room/"mundo.dvxl";temp=room/"mundo.mlc-tmp"
+        roommark=room/(leaf+"-room.txt");rbytes=b"TECHCRAFT MAP APP LIVE CRAFT ROOM 1\nseed=815431\nscoped native live craft corridor\n"
+        if release!="cap0":room.mkdir(parents=True);save.write_bytes(initial);roommark.write_bytes(rbytes)
+        else:assert save.read_bytes()==initial and roommark.read_bytes()==rbytes
         rmark=root/(leaf+"-root.txt");manifest=p/"map-app-live-craft-manifest.txt";esha=sha(exe.read_bytes())
         def bind(hash=esha,init=initial_sha):
             manifest.write_bytes(f"TECHCRAFT MAP APP LIVE CRAFT MANIFEST 1\nsource={source}\nexe_sha256={hash}\ninitial_sha256={init}\nseed=815431\nupdater=off\n".encode())
             rmark.write_bytes(f"TECHCRAFT MAP APP LIVE CRAFT ROOT 1\nmode=MLC\nsource={source}\nexe_sha256={hash}\ninitial_sha256={init}\nseed=815431\nrelative={leaf}\n".encode())
-        bind()
+        if release!="cap0":bind()
+        else:assert files(p)==rel.expected_tree(pathlib.Path(exe_path),initial)
         base={k:v for k,v in os.environ.items() if not k.upper().startswith("TECHCRAFT_") and k not in ["TEXTURAS_MINECRAFT","DADOS_MINECRAFT","SONS_MINECRAFT","MINECRAFT_HOME"]}
         base.update({"TECHCRAFT_UPDATE_URL":"off","TEXTURAS_MINECRAFT":"off","DADOS_MINECRAFT":"off","SONS_MINECRAFT":"off","JOGO_SEM_PAUSA":"1","MINECRAFT_HOME":str(tmp/"missing-java")})
         if os.name!="nt":
@@ -70,6 +83,7 @@ def run():
             assert r.returncode!=0 and b"MLC_REFUSED" in r.stdout,(r.returncode,r.stdout[-2000:])
             assert files(p)==before,"refusal wrote files";rejected+=1
         refused([],base,p);refused([arg],base,p);refused([arg],env,p)
+        if release is not None:refused(["--techcraft-map-app-live-craft-proof"],env,root)
         for a in ["--techcraft-map-app-live","--techcraft-map-app-craft","--techcraft-map-runtime","--techcraft-map-app-readonly","--techcraft-map-app-exploration"]:refused([a],env,root)
         for k,v in {"TECHCRAFT_GERAL_LAUNCH_MODE":"MGL","TECHCRAFT_QA_MAP_APP_LIVE":"1","TECHCRAFT_QA_MAP_APP_LIVE_CRAFT":"0","TECHCRAFT_GERAL_LAUNCH_ROOT":leaf,"TEXTURAS_MINECRAFT":"on","TECHCRAFT_MAP_LIVE_CRAFT_CAPTURE":"unknown","TECHCRAFT_ECOSSISTEMA":"1"}.items():
             refused([arg],dict(env,**{k:v}),root)
@@ -87,7 +101,8 @@ def run():
             nonlocal seq
             seq+=1;out=tmp/f"mlc-{seq}.txt"
             with out.open("wb") as log:
-                proc=subprocess.Popen([str(exe),arg],cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
+                if release=="cap0":proc=rel.LauncherProcess(p,base,log)
+                else:proc=subprocess.Popen([str(exe),arg],cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
                 def logs():return out.read_text(errors="replace").splitlines()
                 def frame(screen=None,pred=lambda k:True,printing=True):
                     def get():
@@ -97,7 +112,7 @@ def run():
                         if (screen is not None and k["screen"]!=screen) or not pred(k):return None
                         if k["screen"]=="Playing":
                             assert k["resident"]==k["active"]=="9" and k["pending"]=="0" and int(k["drawn"])>0 and int(k["quads"])>0
-                            if k["maps"]=="1" and k["selected"]=="0" and k["ui"]=="0":assert k["panel"]=="1" and k["pixels"]=="65536"
+                            if k["maps"]=="1" and k["selected"]=="0" and k["ui"]=="0":assert k["panel"]=="1" and k["pixels"]==("0" if release=="cap0" else "65536")
                             else:assert k["panel"]=="0" and k["pixels"]=="0"
                         if printing:print(rows[-1],flush=True)
                         return k
@@ -111,13 +126,19 @@ def run():
                         print(rows[-1],flush=True);return k
                     return wait(proc,get)
                 try:
-                    first=frame("Title");ui=Input(proc.pid);ui.key("Return");frame("Worlds");ui.key("Return")
+                    first=frame("Title")
+                    if release=="cap0":
+                        owner=wait(proc,lambda:proc.child_pid(logs()));ui=Input(owner);proc.bind_verified_window(ui,owner)
+                    else:ui=Input(proc.pid)
+                    ui.key("Return");frame("Worlds");ui.key("Return")
                     opened=frame("Playing")
                     assert any(x.startswith("MLC_NATIVE_RESIDENTS_OK ") for x in logs())
                     fn(proc,ui,frame,ui_frame,logs,first,opened)
                 except Exception:
                     print(out.read_text(errors="replace")[-60000:],flush=True);raise
-                finally:stop(proc)
+                finally:
+                    stop(proc)
+                    if release=="cap0":proc.close()
         for kind in ["temp","stale"]:
             def corrupt(proc,ui,frame,uf,logs,first,k):
                 exact(initial)
@@ -197,7 +218,12 @@ def run():
             assert (level["stage"],level["durable"],level["maps"],level["nonzero"],level["store_sha"])==("2","1","1","2024",c["store_sha"])
             exact(snapshots[1])
             print("MLC_OS_LEVEL_LOOK_OK pitch="+level["pitch"]+" yaw="+level["yaw"]+" real_position_unchanged=1 native_map_unchanged=1",flush=True)
+            if release is not None:active_roi=rel.screen_map_roi(ui)
             ui.key("2");off=frame("Playing",lambda v:v["selected"]=="1")
+            if release is not None:
+                inactive_roi=rel.screen_map_roi(ui)
+                assert active_roi!=inactive_roi and len(active_roi)==len(inactive_roi)==256*256*3
+                print("MLC_RELEASE_PANEL_SELECTION_OK foreground=1 actual_active_inactive_different=1",flush=True)
             off2=frame("Playing",lambda v:v["selected"]=="1" and int(v["inactive_ticks"])>=int(off["inactive_ticks"])+4)
             assert off2["step"]==off["step"] and off2["store_sha"]==off["store_sha"]
             n=sum("MLC_INPUT_REFUSED" in l for l in logs());ui.mouse_right();wait(proc,lambda:sum("MLC_INPUT_REFUSED" in l for l in logs())>n)
@@ -214,6 +240,12 @@ def run():
             assert first["save_sha"]==sha(snapshots[2]) and k["stage"]==k["durable"]=="2"
             k=frame("Playing",lambda v:v["selected"]=="0" and v["far"]=="46" and v["nonzero"]=="2032")
             assert k["store_sha"]==frames[2]["store_sha"] and int(k["clock"])>=int(frames[2]["clock"])
+            if release is not None:
+                rgb=rel.screen_map_roi(ui)
+                assert len(rgb)==256*256*3 and len(set(zip(rgb[0::3],rgb[1::3],rgb[2::3])))>2
+                captured.append(rgb)
+                if release=="cap0":assert rgb==reference.read_bytes(),"actual release launcher map ROI differs from proved cap1 release"
+                print(f"MLC_RELEASE_COLD_ROI_OK capture={release} actual_pixels=65536 sha={sha(rgb)} same_reference={int(release=='cap0')}",flush=True)
             exact(snapshots[2]);ui.key("Escape");frame("Paused");stop(proc);exact(snapshots[2])
         def held_stale(proc,ui,frame,uf,logs,first,k):
             prior=snapshots[2]
@@ -234,6 +266,12 @@ def run():
             print("MLC_HELD_REPEAT_STALE_OK actual_w=1 foreign_temp_preserved=1 next_lease_refused=1 save_unchanged=1",flush=True)
         session(held_stale)
         session(cold);session(cold)
+        if release is not None:
+            assert len(captured)==2 and captured[0]==captured[1]
+            if release=="cap1":
+                with reference.open("xb") as f:f.write(captured[0])
+            else:assert reference.read_bytes()==captured[0]
+            print(f"MLC_RELEASE_GUI_OK mode={release} actual_native_output=1 actual_screen_map=1 two_cold_exact=1",flush=True)
         def inspect(data,kind):
             r=subprocess.run([author,"inspect",kind],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
             assert r.returncode==0,(r.returncode,r.stderr[-2000:]);return r.stdout

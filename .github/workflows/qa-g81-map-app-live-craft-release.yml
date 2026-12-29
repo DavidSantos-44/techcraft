@@ -1,0 +1,221 @@
+name: MLC exact optimized Windows external launcher validation
+on:
+  push:
+    branches: ['dot/qa-g81-map-app-live-craft-release']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  release-validation:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact source lease and QA-only candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent=e2022ffca274b524b06b966d45488147a28e7c06
+          test "$(git rev-parse HEAD^)" = "$parent"
+          cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
+          .github/workflows/qa-g81-map-app-live-craft-release.yml
+          qa-trabalho/integracao/map-app-live-craft-release.md
+          qa-trabalho/integracao/map_app_live_craft_process.py
+          qa-trabalho/integracao/map_app_live_craft_release.py
+          qa-trabalho/integracao/mlc-launcher.cmd
+          TXT
+          diff -u <(sort "$RUNNER_TEMP/mlc-release-allow.txt") <(git diff --name-only "$parent" HEAD | sort)
+          git worktree add --detach "$RUNNER_TEMP/mlc-runtime" "$parent"
+          test "$(git -C "$RUNNER_TEMP/mlc-runtime" rev-parse HEAD)" = "$parent"
+          test "$(git -C "$RUNNER_TEMP/mlc-runtime" hash-object jogo/src/render/map_app_live.rs)" = b8f8ecb11050c67378a88a1f7dca81a82e9a2246
+          test "$(git -C "$RUNNER_TEMP/mlc-runtime" hash-object jogo/src/launch_root/map_app_live.rs)" = 867c982b88ea3361aeb6db2c7a1f156158cb8a04
+          grep -Fx 'qa-cartography-app-live-craft = ["render","qa-item-components-live","qa-native-world-clock"]' "$RUNNER_TEMP/mlc-runtime/jogo/Cargo.toml"
+          if grep -Eq '^[[:space:]]*qa-cartography-app-live-craft-proof[[:space:]]*=' "$RUNNER_TEMP/mlc-runtime/jogo/Cargo.toml"; then exit 1; fi
+          python -m py_compile qa-trabalho/integracao/map_app_live_craft_process.py qa-trabalho/integracao/map_app_live_craft_release.py
+      - name: Optimized exact source exe and author, no proof feature or default
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p jogo/target "$RUNNER_TEMP/mlc-release"
+          q="$RUNNER_TEMP/mlc-release"
+          export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")"
+          runtime="$RUNNER_TEMP/mlc-runtime/jogo"
+          cargo build --release --locked --manifest-path "$runtime/Cargo.toml" --no-default-features --features qa-cartography-app-live-craft --bin jogo-voxel-david --example map_live_craft_author
+          cp jogo/target/release/jogo-voxel-david.exe "$q/app.exe"
+          cp jogo/target/release/examples/map_live_craft_author.exe "$q/author.exe"
+          "$q/author.exe" plain > "$q/plain-native.dvxl"
+          "$q/author.exe" native > "$q/positive-native.dvxl"
+          "$q/author.exe" outer > "$q/outer.mcq2"
+          "$q/author.exe" stripped > "$q/stripped.dvxl"
+          test "$(sha256sum "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
+          sha256sum "$q/app.exe" "$q/outer.mcq2"
+          for mixed in qa-cartography-app-live qa-cartography-app-craft qa-cartography-map2-app; do
+            if cargo check --locked --manifest-path "$runtime/Cargo.toml" --no-default-features --features "qa-cartography-app-live-craft,$mixed" --bin jogo-voxel-david > "$q/mixed-$mixed.log" 2>&1; then exit 1; fi
+            grep -Fq 'exclusive no-default profile' "$q/mixed-$mixed.log"
+          done
+          python qa-trabalho/integracao/map_app_live_craft_release.py "$(cygpath -w "$q/disposable.zip")" "$(cygpath -w "$q/app.exe")" "$(cygpath -w "$q/outer.mcq2")" | tee "$q/archive.log"
+          grep -Fq 'MLC_RELEASE_ARCHIVE_OK files=7 pristine=8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f' "$q/archive.log"
+          sha256sum "$q/disposable.zip" > "$q/archive.sha256"
+      - uses: actions/checkout@v4
+        with:
+          ref: 7333155dc46b30629995a3933e5b9696beffa53c
+          path: old-mlg
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ba68029b067d20f1da6cff0630dc21eec967b777
+          path: old-mgc
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          path: old-reader
+          persist-credentials: false
+      - name: Exact old native MGL and MGC authored own positive and foreign fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C old-mlg rev-parse HEAD)" = 7333155dc46b30629995a3933e5b9696beffa53c
+          test "$(git -C old-mgc rev-parse HEAD)" = ba68029b067d20f1da6cff0630dc21eec967b777
+          export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")"
+          q="$RUNNER_TEMP/mlc-release"
+          for mode in live craft; do
+            if [[ "$mode" == live ]]; then checkout=old-mlg; author=map_live_author; else checkout=old-mgc; author=map_craft_author; fi
+            mkdir "$q/$mode"
+            cargo build --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --features "qa-cartography-app-$mode" --example "$author"
+            "jogo/target/debug/examples/$author.exe" outer > "$q/$mode/outer.mcq2"
+            "jogo/target/debug/examples/$author.exe" stripped > "$q/$mode/stripped.dvxl"
+          done
+      - name: Same exact optimized exe cap1 full native GUI, then cap0 actual extracted external launcher
+        shell: bash
+        env:
+          TECHCRAFT_QA_MGL_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mlc-release"
+          export TC_MLC_RELEASE_REFERENCE="$(cygpath -w "$q/final-map.rgb")"
+          export TC_MLC_RELEASE_ARCHIVE="$(cygpath -w "$q/disposable.zip")"
+          for mode in cap1 cap0; do
+            export TC_MLC_RELEASE_MODE="$mode"
+            args=("$q/app.exe" "$q/author.exe" "$q/outer.mcq2" "$q/positive-native.dvxl" "$q/plain-native.dvxl" "$q/stripped.dvxl" "$q/states-$mode")
+            foreign=("$q/live/outer.mcq2" "$q/live/stripped.dvxl" "$q/craft/outer.mcq2" "$q/craft/stripped.dvxl")
+            for i in "${!args[@]}"; do args[$i]="$(cygpath -w "${args[$i]}")"; done
+            for i in "${!foreign[@]}"; do foreign[$i]="$(cygpath -w "${foreign[$i]}")"; done
+            python qa-trabalho/integracao/map_app_live_craft_process.py "${args[@]}" e2022ffca274b524b06b966d45488147a28e7c06 "${foreign[@]}" | tee "$q/gui-$mode.log"
+            grep -Fq 'full_client_visible=1' "$q/gui-$mode.log"
+            if grep -Fq 'MGL_CI_DISPLAY_ACTIVE mode=' "$q/gui-$mode.log"; then grep -Fq 'MGL_CI_DISPLAY_RESTORED mode=' "$q/gui-$mode.log"; fi
+            grep -Fq "MLC_RELEASE_GUI_OK mode=$mode actual_native_output=1 actual_screen_map=1 two_cold_exact=1" "$q/gui-$mode.log"
+            grep -Fq 'MLC_RELEASE_PANEL_SELECTION_OK foreground=1 actual_active_inactive_different=1' "$q/gui-$mode.log"
+            test "$(grep -c "MLC_RELEASE_COLD_ROI_OK capture=$mode actual_pixels=65536" "$q/gui-$mode.log")" = 2
+            grep -Fq 'MLC_HELD_REPEAT_STALE_OK actual_w=1 foreign_temp_preserved=1 next_lease_refused=1 save_unchanged=1' "$q/gui-$mode.log"
+            grep -Eq 'MLC_PROCESS_OK rejected=[0-9]+ actual_native_craft=1 actual_output_roi=1 actual_air_use=1 stages_saved_cold=3 actual_atomic_save=3 final_cold=2 stale_temp=2 map_id=0 far46=1 full2032=1 actual_clock=1 native_movement=1 no_ordinary=1' "$q/gui-$mode.log"
+            for st in 0 1 2; do test -s "$q/states-$mode/$st/outer.mcq2" && test -s "$q/states-$mode/$st/positive-native.dvxl" && test -s "$q/states-$mode/$st/stripped.dvxl"; done
+          done
+          grep -Fq 'MLC_RELEASE_EXTRACT_OK fresh_spaced_path=1 exact_archive=1 pristine_root=1' "$q/gui-cap0.log"
+          test "$(grep -c 'MLC_RELEASE_LAUNCHER_OK exact_child_window_owner=1 polluted_env_clean=1 external_cmd=1' "$q/gui-cap0.log")" = 8
+          test "$(stat -c '%s' "$q/final-map.rgb")" = 196608
+      - name: Exact previous G81 and current feature-off readers on both actual optimized A B C states
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C old-reader rev-parse HEAD)" = c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")"
+          current="$RUNNER_TEMP/mlc-runtime"
+          test "$(git -C "$current" rev-parse HEAD)" = e2022ffca274b524b06b966d45488147a28e7c06
+          cat > old-reader/jogo/examples/mlc_previous_reader.rs <<'RS'
+          use jogo_voxel::save;
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_QA_MAP2_WITNESSES").unwrap());
+              let plain=std::fs::read(root.join("plain-native.dvxl")).unwrap();
+              let ordinary=save::game_from_bytes(&plain).unwrap();assert_eq!(save::game_to_bytes(&ordinary.world,ordinary.player.as_ref(),&ordinary.furnaces),plain);
+              let native=std::fs::read(root.join("positive-native.dvxl")).unwrap();assert_eq!(&native[..8],b"DVXLNWC1");
+              #[cfg(not(feature="qa-native-world-clock"))] assert!(save::game_from_bytes(&native).is_err());
+              #[cfg(feature="qa-native-world-clock")]{
+                  let g=save::game_from_bytes(&native).unwrap();assert_eq!(g.base_seed,815431);assert_eq!(g.world.chunk_count(),9);
+                  let clock=jogo_voxel::native_world_clock::archived(&g.world).unwrap();
+                  let extras=save::SaveExtras{furnaces:&g.furnaces,chests:&g.chests,button_timers:&g.button_timers,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing),tech:Some(&g.tech),village:Some(save::VillageSave{state:&g.village_state,mobs:&g.village_mobs}),endgame:Some(&g.endgame),structures:Some(&g.structures),wither:g.wither.as_ref(),beacons:Some(&g.beacons)};
+                  let x:Vec<_>=g.others.iter().map(|d|save::SaveExtras{furnaces:&d.furnaces,chests:&d.chests,button_timers:&d.button_timers,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing),tech:Some(&d.tech),village:Some(save::VillageSave{state:&d.village_state,mobs:&d.village_mobs}),endgame:Some(&d.endgame),structures:Some(&d.structures),wither:d.wither.as_ref(),beacons:Some(&d.beacons)}).collect();
+                  let others:Vec<_>=g.others.iter().zip(&x).map(|(d,e)|(&d.world,e)).collect();
+                  let re=if clock.simulated_ticks()==0{save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces)}else{save::game_to_bytes_with_discoveries(g.base_seed,&g.world,g.player.as_ref().unwrap(),&extras,&others,&g.weather,g.ecossistema.as_deref(),&g.recipe_discovery).unwrap()};
+                  assert_eq!(re,native,"previous native clock bytes changed");
+                  println!("MLC_PREVIOUS_NWC_OK native_roundtrip=1 clock={} residents=9",clock.simulated_ticks());
+              }
+              for file in ["outer.mcq2","stripped.dvxl"]{let p=root.join(file);let b=std::fs::read(&p).unwrap();assert!(save::game_from_bytes(&b).is_err());assert!(save::load_game(&p).is_err());assert_eq!(std::fs::read(&p).unwrap(),b);}
+              assert_eq!(std::fs::read(root.join("positive-native.dvxl")).unwrap(),native);
+              assert!(jogo_voxel::item::ItemRegistry::new().ids().all(|id|!matches!(id.0,65000..=65002)));
+              println!("MLC_PREVIOUS_READER_OK exact_previous=1 plain_native_positive=1 outer_refused=1 stripped_refused=1 files_unchanged=3 registry=0 feature_clock={}",cfg!(feature="qa-native-world-clock") as u8);
+          }
+          RS
+          cp old-reader/jogo/examples/mlc_previous_reader.rs "$current/jogo/examples/"
+          q="$RUNNER_TEMP/mlc-release"
+          for mode in cap1 cap0; do
+            for st in 0 1 2; do
+              export TECHCRAFT_QA_MAP2_WITNESSES="$(cygpath -w "$q/states-$mode/$st")"
+              cargo run --locked --manifest-path old-reader/jogo/Cargo.toml --no-default-features --example mlc_previous_reader | tee "$q/$mode-prev-off-$st.log"
+              grep -Fq 'MLC_PREVIOUS_READER_OK exact_previous=1 plain_native_positive=1 outer_refused=1 stripped_refused=1 files_unchanged=3 registry=0 feature_clock=0' "$q/$mode-prev-off-$st.log"
+              cargo run --locked --manifest-path old-reader/jogo/Cargo.toml --no-default-features --features qa-native-world-clock --example mlc_previous_reader | tee "$q/$mode-prev-on-$st.log"
+              grep -Fq 'MLC_PREVIOUS_NWC_OK native_roundtrip=1 clock=' "$q/$mode-prev-on-$st.log"
+              grep -Fq 'MLC_PREVIOUS_READER_OK exact_previous=1 plain_native_positive=1 outer_refused=1 stripped_refused=1 files_unchanged=3 registry=0 feature_clock=1' "$q/$mode-prev-on-$st.log"
+              cargo run --locked --manifest-path "$current/jogo/Cargo.toml" --no-default-features --example mlc_previous_reader | tee "$q/$mode-current-off-$st.log"
+              grep -Fq 'MLC_PREVIOUS_READER_OK exact_previous=1 plain_native_positive=1 outer_refused=1 stripped_refused=1 files_unchanged=3 registry=0 feature_clock=0' "$q/$mode-current-off-$st.log"
+            done
+          done
+      - name: Exact old MGL and MGC own positive / reciprocal full and stripped both actual optimized sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")"
+          q="$RUNNER_TEMP/mlc-release"
+          for mode in live craft; do
+            if [[ "$mode" == live ]]; then checkout=old-mlg; open=ml_open; else checkout=old-mgc; open=mc_open; fi
+            cat >> "$checkout/jogo/src/launch_root/map_app_$mode.rs" <<'RS'
+          
+          #[cfg(test)]
+          #[test]
+          fn actual_foreign_mlc_three_stages(){
+              let root=PathBuf::from(std::env::var_os("TC_MLC").unwrap());let own=PathBuf::from(std::env::var_os("TC_OWN").unwrap());
+              let (r,i,p)=registry().unwrap();let bytes=std::fs::read(&own).unwrap();
+              assert!(carrier::READER(&bytes,&r,i,&p).is_ok());assert_eq!(std::fs::read(own).unwrap(),bytes);
+              for stage in ["0","1","2"]{
+                  let f=root.join(stage).join("outer.mcq2");let s=root.join(stage).join("stripped.dvxl");
+                  let b=std::fs::read(&f).unwrap();let t=std::fs::read(&s).unwrap();
+                  assert!(carrier::READER(&b,&r,i,&p).is_err()&&carrier::READER(&t,&r,i,&p).is_err());
+                  assert!(save::game_from_bytes(&b).is_err()&&save::game_from_bytes(&t).is_err());
+                  assert_eq!(std::fs::read(f).unwrap(),b);assert_eq!(std::fs::read(s).unwrap(),t);
+              }
+              println!("MLC_RECIPROCAL_OLD_SCOPE_OK own_positive=1 three_full=3 three_stripped=3 unchanged=7");
+          }
+          RS
+            sed -i "s/carrier::READER/carrier::$open/g" "$checkout/jogo/src/launch_root/map_app_$mode.rs"
+            for cap in cap1 cap0; do
+              export TC_MLC="$(cygpath -w "$q/states-$cap")" TC_OWN="$(cygpath -w "$q/$mode/outer.mcq2")"
+              cargo test --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --features "qa-cartography-app-$mode" --lib actual_foreign_mlc_three_stages -- --nocapture --test-threads=1 | tee "$q/$cap-prior-$mode.log"
+              grep -Fq 'MLC_RECIPROCAL_OLD_SCOPE_OK own_positive=1 three_full=3 three_stripped=3 unchanged=7' "$q/$cap-prior-$mode.log"
+            done
+          done
+      - name: Final validation only, no artifact upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mlc-release"
+          test "$(sha256sum "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
+          test -s "$q/disposable.zip"
+          sha256sum -c "$q/archive.sha256"
+          echo MLC_RELEASE_VALIDATION_OK exact_release=1 cap1=1 cap0_external=1 native_a_b_c=2 old_reader_sets=2 reciprocal_sets=2 no_product_source_change=1 no_upload=1
