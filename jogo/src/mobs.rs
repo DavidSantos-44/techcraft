@@ -935,6 +935,7 @@ pub struct Mob {
     /// não está curando). Ao zerar, vira aldeão.
     pub cure_timer:f32,
     /// Camelo sentado (não anda; levanta ao apanhar/montar).
+    pub(crate) camel_fold:f32,
     camel_sitting:bool,
     /// Dash do camelo montado: tempo restante e recarga.
     dash_left:f32,
@@ -1111,6 +1112,7 @@ impl Mob {
             slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
             witch: crate::witch::Runtime::default(),
             witch_seen:0,witch_route:None,witch_retry:0.,beam_charge:0.,fangs:[(Vec3::ZERO,0.);16],fang_count:0,cast_vex_next:false,cure_timer:0.,
+            camel_fold:0.,
             camel_sitting:false,dash_left:0.,dash_cooldown:0.,
             sniff_cooldown:crate::mobs_novos::SNIFFER_DIG_MIN_SECS,sniff_left:0.,
             bogged_sheared:false,creaking_heart:None,creaking_observed:false,creaking_resin_pending:false,
@@ -1268,6 +1270,7 @@ impl Mob {
     pub fn strider_tremendo(&self,world:&World)->bool{
         self.kind==MobKind::Strider&&!sobre_lava(world,self.pos)
     }
+    pub(crate) fn restore_camel_sitting(&mut self){self.camel_sitting=true;self.camel_fold=1.;self.think_timer=8.;}
     pub fn camel_sitting(&self)->bool{self.kind==MobKind::Camel&&self.camel_sitting}
     pub fn camel_dashing(&self)->bool{self.kind==MobKind::Camel&&self.dash_left>0.}
     pub fn sniffer_sniffing(&self)->bool{self.kind==MobKind::Sniffer&&self.sniff_left>0.}
@@ -1516,6 +1519,7 @@ impl Mob {
         let dt=dt.min(0.05);
         self.pig_controlled=true;
         self.camel_sitting=false;
+        if self.camel_fold>0.{self.vel=Vec3::ZERO;return;}
         self.dash_cooldown=(self.dash_cooldown-dt).max(0.);
         if dash&&self.dash_cooldown<=0.&&forward>0.{
             self.dash_left=crate::mobs_novos::CAMEL_DASH_SECS;
@@ -4769,7 +4773,7 @@ fn update_mobs_full_impl(
     // foge de zoglin e caça hoglin, filhotes seguem adultos).
     // Só monta se houver algum deles vivo.
     let fauna_snapshot:Vec<(u64,MobKind,Vec3,bool)>=
-        if mobs.iter().any(|m|m.kind.is_fauna_infernal()&&m.health>0.){
+        if mobs.iter().any(|m|(m.kind.is_fauna_infernal()||m.kind==MobKind::Camel&&m.is_juvenile())&&m.health>0.){
             mobs.iter().filter(|m|m.health>0.)
                 .map(|m|(m.id,m.kind,m.pos,m.is_juvenile())).collect()
         }else{Vec::new()};
@@ -5002,6 +5006,7 @@ fn update_mobs_full_impl(
             crate::bat_native::step(mob,world,player_pos,player_targetable,dt);
             return true; // ambient: no gravity, pressure plates or food AI
         }
+        if mob.kind==MobKind::Camel{mob.camel_fold=(mob.camel_fold+if mob.camel_sitting{dt/1.6}else{-dt/1.6}).clamp(0.,1.);}
         if mob.pig_controlled&&matches!(mob.kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){
             plate_contact(mob);return true; // motion/seat already serviced once by App
         }
@@ -5618,7 +5623,8 @@ fn update_mobs_full_impl(
                     mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
                 }
             }
-            if mob.camel_sitting {
+            if mob.is_juvenile(){if let Some(dir)=fauna_snapshot.iter().filter(|(_,k,_,young)|*k==MobKind::Camel&&!*young).map(|(_,_,p,_)|*p-mob.pos).min_by(|a,b|a.length().total_cmp(&b.length())){if (2.5..24.).contains(&dir.length()){mob.camel_sitting=false;mob.state=MobState::Wander;mob.wander_dir=Vec3::new(dir.x,0.,dir.z).normalized();}}}
+            if mob.camel_sitting || mob.camel_fold>0. {
                 mob.state = MobState::Idle;
                 mob.vel.x = 0.0;
                 mob.vel.z = 0.0;

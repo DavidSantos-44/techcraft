@@ -58,6 +58,7 @@ pub struct FarmRecord {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FarmExtra {
+    CamelRest,
     Goat { horns: u8, screaming: bool },
     Axolotl { variant: u8 },
     Allay {
@@ -186,6 +187,7 @@ fn valid_record(r: FarmRecord,require_extra:bool) -> bool {
             // extra: aceitar None perderia identidade/estado essencial.
             (MobKind::Fox | MobKind::Turtle, None) => !require_extra,
             (_, None) => true,
+            (MobKind::Camel,Some(FarmExtra::CamelRest)) => true,
             (MobKind::Goat, Some(FarmExtra::Goat { horns, .. })) => horns <= 2,
             (MobKind::Axolotl, Some(FarmExtra::Axolotl { variant })) => {
                 variant < crate::mobs_restantes::AXOLOTL_VARIANTS
@@ -286,6 +288,7 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         for (index, extra) in extras {
             out.extend_from_slice(&(index as u16).to_le_bytes());
             match extra {
+                FarmExtra::CamelRest=>out.push(8),
                 FarmExtra::Goat { horns, screaming } => {
                     out.push(1);
                     out.push(horns);
@@ -529,6 +532,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
                 Ok(bytes)
             }
             let extra = match tag {
+                8=>FarmExtra::CamelRest,
                 1 => {
                     let b = take(suffix, &mut pos, 2)?;
                     FarmExtra::Goat { horns: b[0], screaming: b[1] != 0 }
@@ -661,6 +665,7 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 wool_color: mob.wool_color(),
                 egg_seconds_left: mob.egg_remaining_secs(),
                 extra: match mob.kind {
+                    MobKind::Camel if mob.camel_sitting()=>Some(FarmExtra::CamelRest),
                     MobKind::Goat => Some(FarmExtra::Goat {
                         horns: mob.goat_horns(),
                         screaming: mob.goat_screaming(),
@@ -715,6 +720,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         mob.health = r.health;
         if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
         match r.extra {
+            Some(FarmExtra::CamelRest)=>mob.restore_camel_sitting(),
             Some(FarmExtra::Goat { horns, screaming }) => {
                 mob.restore_goat(horns, screaming)
             }

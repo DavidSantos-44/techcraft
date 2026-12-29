@@ -1,21 +1,46 @@
 //! Montaria selável: porco (vara de cenoura), camelo (WASD +
 //! dash no espaço) e strider (vara de fungo distorcido, sobre
-//! a lava). Um assento — singleplayer não tem segundo jogador
-//! para o banco de trás do camelo do clássico. Desmonta com
+//! a lava). O camelo leva um pequeno animal ligado
+//! por corda atrás do condutor. Desmonta com
 //! Control, como nas demais montarias.
 use super::*;
 use crate::item::{ITEM_CARROT_ON_A_STICK,ITEM_SADDLE};
 
 impl App {
     fn pig_seat(mob:&Mob)->Vec3{
-        // Camelo: assento sobre a corcova, um pouco atrás do centro.
-        let back=if mob.kind==MobKind::Camel{0.3}else{0.};
-        mob.pos+Vec3::new(mob.yaw.sin()*back,mob.def().height,mob.yaw.cos()*back)
+        if mob.kind==MobKind::Camel{return Self::camel_seat(mob,false)}
+        mob.pos+Vec3::new(0.,mob.def().height,0.)
+    }
+    fn camel_seat(m:&Mob,rear:bool)->Vec3{
+        let back=if rear{0.58}else{0.02};
+        let h=if rear{1.87}else{1.955};
+        m.pos+Vec3::new(m.yaw.sin()*back,h-0.70*m.camel_fold,m.yaw.cos()*back)
+    }
+    pub(super) fn sync_camel_guest(&mut self){
+        let Some(id)=self.camel_guest else{return};
+        let Some(m)=self.mobs.iter().find(|m|Some(m.id)==self.pig_mount&&m.kind==MobKind::Camel) else{self.camel_guest=None;return};
+        let seat=Self::camel_seat(m,true);
+        if let Some(g)=self.mobs.iter_mut().find(|g|g.id==id&&g.health>0.){
+            g.pos=seat;g.vel=Vec3::ZERO;
+        }else{self.camel_guest=None;}
+    }
+    fn guest_exit(&self,player:Vec3)->Option<Vec3>{
+        let m=self.mobs.iter().find(|m|Some(m.id)==self.pig_mount)?;
+        let seat=Self::camel_seat(m,true);
+        let h=m.pos.y-seat.y;
+        for d in [(1.2,0.),(-1.2,0.),(0.,1.2),(0.,-1.2)]{
+            if let Some(p)=crate::vehicle::dismount_toward(&self.world,seat,&[h,h+0.5,h+1.],[d],|_|false){
+                if (player-p).length()>0.85&&(p-m.pos).length()>0.9{return Some(p)}
+            }
+        }
+        None
     }
     pub(super) fn try_use_pig(&mut self,index:usize)->bool{
         if self.eco.is_some()||self.player.seated||self.pig_mount.is_some()
             ||!matches!(self.mobs[index].kind,MobKind::Pig|MobKind::Camel|MobKind::Strider){return false;}
         let mob=&self.mobs[index];
+        #[cfg(feature="visual-camelo-astra")]
+        if self.duna_world()&&(8300..8306).contains(&mob.id){return true;}
         if mob.is_juvenile()||mob.health<=0.||mob.eco_id.is_some(){return false;}
         let held=self.held_stack();
         if held.is_some_and(|s|crate::breeding::accepts_food(mob.kind,s.item)){return false;}
@@ -30,11 +55,27 @@ impl App {
         if !mob.mount_saddled(){return false;}
         let seat=Self::pig_seat(mob);
         if !crate::vehicle::can_board(&self.world,seat,self.player.pos,4.){return true;}
+        if mob.kind==MobKind::Camel{
+            let mut standing=*mob;
+            standing.camel_fold=0.;
+            if !crate::vehicle::can_board(&self.world,Self::pig_seat(&standing),self.player.pos,4.){return true}
+            let rear=Self::camel_seat(&standing,true);
+            self.camel_guest=self.mobs.iter().find(|g|
+                matches!(g.kind,MobKind::Chicken|MobKind::Rabbit)&&g.health>0.&&
+                matches!(g.leash,Some(crate::vela_corda::LeashAnchor::Player))&&
+                crate::vehicle::can_board(&self.world,rear,g.pos,4.)).map(|g|g.id);
+        }
         self.pig_mount=Some(mob.id);
+        self.sync_camel_guest();
         self.apply_vehicle_seat(seat);
         true
     }
     pub(super) fn detach_pig(&mut self){
+        if let Some(id)=self.camel_guest.take(){
+            if let Some(p)=self.guest_exit(self.player.pos){
+                if let Some(g)=self.mobs.iter_mut().find(|m|m.id==id){g.pos=p;}
+            }
+        }
         if let Some(id)=self.pig_mount.take(){
             if let Some(m)=self.mobs.iter_mut().find(|m|m.id==id){m.pig_controlled=false;}
             self.player.seated=false;
@@ -52,9 +93,10 @@ impl App {
         let seat=Self::pig_seat(&self.mobs[i]);
         let steer=self.grabbed&&!self.ui_open;
         if steer&&sneak_pressed(self.mod_keys()){
-            let h=self.mobs[i].def().height;
+            let h=seat.y-self.mobs[i].pos.y;
             if let Some(p)=crate::vehicle::dismount(&self.world,seat,&[-h,0.5-h,1.-h],|_|false){
-                self.detach_pig();self.player.pos=p;self.player.vel=Vec3::ZERO;self.fall_peak_y=p.y;
+                if self.camel_guest.is_some()&&self.guest_exit(p).is_none(){return true}
+                self.player.pos=p;self.detach_pig();self.player.vel=Vec3::ZERO;self.fall_peak_y=p.y;
                 return true;
             }
         }
@@ -66,7 +108,12 @@ impl App {
             let forward=axis(KeyCode::KeyW,KeyCode::KeyS);
             let side=axis(KeyCode::KeyD,KeyCode::KeyA);
             let dash=steer&&self.keys.contains(&KeyCode::Space);
+            let before=self.mobs[i];
             self.mobs[i].steer_camel(&self.world,self.player.yaw,forward,side,dash,dt);
+            if [false,true].into_iter().any(|rear|(!rear||self.camel_guest.is_some())&&crate::vehicle::blocked(&self.world,crate::vehicle::player_box(Self::camel_seat(&self.mobs[i],rear)),true)){
+                self.mobs[i]=before;
+            }
+            self.sync_camel_guest();
         }else if self.mobs[i].kind==MobKind::Strider{
             let rod=self.held_stack().is_some_and(|s|
                 s.item==crate::fauna_infernal::ITEM_VARA_FUNGO_DISTORCIDO);
