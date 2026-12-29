@@ -10,6 +10,10 @@ const FOOTER:&[u8;4]=b"NEO6";
 const CREATIVE_PREFIX:&[u8;26]=b"TC-NEO5-CREATIVE-V1\0\0\0\0\0\xff\xff";
 #[cfg(feature="qa-normal-egg-creative-app")]
 thread_local!{static FINAL_CREATIVE:Cell<bool>=const{Cell::new(false)};}
+#[cfg(feature="qa-normal-egg-creative-two")]
+const CREATIVE_TWO_PREFIX:&[u8;34]=b"TC-NEO5-CREATIVE-V2\0\0\0\0\0\xff\xff\0\0\0\0\0\0\0\0";
+#[cfg(feature="qa-normal-egg-creative-two")]
+thread_local!{static FINAL_CREATIVE_TWO:Cell<bool>=const{Cell::new(false)};}
 thread_local!{
     static FINAL_SCOPE:Cell<Option<u128>>=const{Cell::new(None)};
     static FINAL_READ:RefCell<Option<HolderLedger>>=const{RefCell::new(None)};
@@ -21,6 +25,7 @@ pub(crate) struct FinalizedScope{_clock:ClockScopeGuard}
 impl Drop for FinalizedScope{fn drop(&mut self){
     #[cfg(feature="qa-normal-egg-hopper-durable")] FINAL_HOPPER.with(|v|v.set(false));
     #[cfg(feature="qa-normal-egg-creative-app")] FINAL_CREATIVE.with(|v|v.set(false));
+    #[cfg(feature="qa-normal-egg-creative-two")] FINAL_CREATIVE_TWO.with(|v|v.set(false));
     FINAL_SCOPE.with(|v|v.set(None));
 }}
 pub(crate) fn begin_finalized_scope(instance:u128)->Result<FinalizedScope,SaveError>{
@@ -45,9 +50,30 @@ pub(crate) fn begin_creative_scope(instance:u128)->Result<FinalizedScope,SaveErr
     if instance!=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5||FINAL_CREATIVE.with(Cell::get){return Err(fail())}
     let scope=begin_finalized_scope(instance)?;FINAL_CREATIVE.with(|v|v.set(true));Ok(scope)
 }
+#[cfg(feature="qa-normal-egg-creative-two")]
+pub(crate) fn begin_creative_two_scope(instance:u128)->Result<FinalizedScope,SaveError>{
+    if instance!=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5||FINAL_CREATIVE_TWO.with(Cell::get){return Err(fail())}
+    let scope=begin_finalized_scope(instance)?;FINAL_CREATIVE_TWO.with(|v|v.set(true));Ok(scope)
+}
+pub(crate) fn creative_two_scope()->bool{
+    #[cfg(feature="qa-normal-egg-creative-two")] {return FINAL_CREATIVE_TWO.with(Cell::get)&&scope_instance().is_some();}
+    #[cfg(not(feature="qa-normal-egg-creative-two"))] false
+}
 pub(crate) fn creative_scope()->bool{
-    #[cfg(feature="qa-normal-egg-creative-app")] {return FINAL_CREATIVE.with(Cell::get)&&scope_instance().is_some();}
+    #[cfg(feature="qa-normal-egg-creative-app")] {return (FINAL_CREATIVE.with(Cell::get)||creative_two_scope())&&scope_instance().is_some();}
     #[cfg(not(feature="qa-normal-egg-creative-app"))] false
+}
+// Exact checked signed native direct/dispenser producer policy, restricted
+// by the caller to a private fresh actual counter0 and two admissions.
+// This is not an ordinary ID allocator or a reserved global namespace.
+#[cfg(feature="qa-normal-egg-creative-two")]
+pub(crate) fn two_counter_id(current:u64)->Option<(u64,u64)>{
+    let counter=current.checked_add(1).filter(|&v|v<(1u64<<45))?;
+    let id=0x0000_6800_0000_0001u64+(counter<<1);
+    if id&1==0||id>u64::MAX>>1{return None}
+    #[cfg(feature="qa-parrot-egg-native")]
+    if !crate::save::spawn_egg_profile::parrot_id(id,counter){return None}
+    Some((counter,id))
 }
 pub(crate) fn scope_instance()->Option<u128>{
     FINAL_SCOPE.with(Cell::get).filter(|i|scoped(*i))
@@ -65,12 +91,15 @@ pub(in crate::save) fn has_game(g:&SaveGame)->bool{
     std::iter::once(&g.world).chain(g.others.iter().map(|d|&d.world)).any(|w|farm_save::finalized_header(w.farm_archive()))
 }
 fn ledger_valid(l:&HolderLedger)->bool{
+    let cap=if creative_two_scope(){2}else{1};
     if creative_scope()&&(l.rows.len()!=4||l.rows.iter().map(|r|u32::from(r.stack.count)).sum::<u32>()!=65
-        ||l.body.highwater>1||l.body.claims.len()!=l.body.highwater as usize){return false}
+        ||l.body.highwater>cap||l.body.claims.len()!=l.body.highwater as usize){return false}
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    if creative_two_scope()&&l.body.claims.iter().enumerate().any(|(i,c)|
+        two_counter_id(i as u64)!=Some((c.token,c.id))){return false}
     l.valid().is_ok()&&scope_instance()==Some(l.body.instance)&&l.body.pending.is_none()
-        // This first private fixture has at most one live OW Cow.
-        // No ordinary cross-dimensional/admission policy is implied.
-        &&l.body.claims.len()<=1&&l.body.claims.iter().all(|c|c.dimension==Dimension::Overworld.id())
+        // Bounded private Cow carriers only. No ordinary cap selected.
+        &&l.body.claims.len()<=cap as usize&&l.body.claims.iter().all(|c|c.dimension==Dimension::Overworld.id())
 }
 fn validate_worlds<'a>(active:&'a World,others:impl IntoIterator<Item=&'a World>,l:&HolderLedger)->Result<(),SaveError>{validate_worlds_mode(active,others,l,None)}
 fn validate_worlds_mode<'a>(active:&'a World,others:impl IntoIterator<Item=&'a World>,l:&HolderLedger,projected:Option<&[u8]>)->Result<(),SaveError>{
@@ -108,6 +137,7 @@ fn validate_worlds_mode<'a>(active:&'a World,others:impl IntoIterator<Item=&'a W
 fn validate_loaded(g:&SaveGame,l:&HolderLedger)->Result<(),SaveError>{
     if g.base_seed!=197||g.dimension!=Dimension::Overworld||g.player.is_none()||g.ecossistema.is_some(){return Err(fail())}
     if creative_scope()&&!g.player.as_ref().is_some_and(|p|p.survival.mode==GameMode::Creative){return Err(fail())}
+    if creative_two_scope()&&!g.player.as_ref().is_some_and(|p|p.survival.use_counter==l.body.highwater){return Err(fail())}
     validate_worlds(&g.world,g.others.iter().map(|d|&d.world),l)?;
     #[cfg(feature="qa-normal-egg-hopper-durable")]
     if hopper_scope(){
@@ -135,7 +165,8 @@ pub(in crate::save) fn write_exact(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<
     #[cfg(not(feature="qa-normal-egg-finalized-app"))]
     let projected=None;
     FINAL_WRITE.with(|v|v.borrow().as_ref().is_some_and(|l|{
-        validate_worlds_mode(w,others.iter().map(|(w,_)|*w),l,projected).is_ok()
+        (!creative_two_scope()||p.is_some_and(|p|p.survival.use_counter==l.body.highwater))
+            &&validate_worlds_mode(w,others.iter().map(|(w,_)|*w),l,projected).is_ok()
             &&native_clock_exact(std::iter::once(w).chain(others.iter().map(|(w,_)|*w)))
             &&live_rows(p,w,e,others).is_ok_and(|r|r==l.rows)
     }))
@@ -161,8 +192,10 @@ fn split(raw:&[u8])->Result<(Vec<u8>,HolderLedger),SaveError>{
     if !(28..=MAX_PAYLOAD).contains(&n)||v!=occupation_profile::VERSION{return Err(fail())}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(fail)?;
     let payload=&raw[start..f];
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    let payload=if creative_two_scope(){payload.strip_prefix(CREATIVE_TWO_PREFIX.as_slice()).ok_or_else(fail)?}else{payload};
     #[cfg(feature="qa-normal-egg-creative-app")]
-    let payload=if creative_scope(){payload.strip_prefix(CREATIVE_PREFIX.as_slice()).ok_or_else(fail)?}else{payload};
+    let payload=if creative_scope()&&!creative_two_scope(){payload.strip_prefix(CREATIVE_PREFIX.as_slice()).ok_or_else(fail)?}else{payload};
     let l=HolderLedger::parse(payload)?;
     let mut base=raw[..start].to_vec();base[4..8].copy_from_slice(&v.to_le_bytes());let crc=crc32(&base);base.extend(crc.to_le_bytes());
     if !inner(&base){return Err(fail())}
@@ -177,8 +210,13 @@ fn split(raw:&[u8])->Result<(Vec<u8>,HolderLedger),SaveError>{
 fn raw_wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{
     if !inner(base)||!ledger_valid(l){return Err(fail())}
     let payload=l.bytes()?;
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    let payload=if creative_two_scope(){
+        let mut prefixed=CREATIVE_TWO_PREFIX.to_vec();prefixed.extend(payload);
+        if prefixed.len()>MAX_PAYLOAD{return Err(fail())}prefixed
+    }else{payload};
     #[cfg(feature="qa-normal-egg-creative-app")]
-    let payload=if creative_scope(){
+    let payload=if creative_scope()&&!creative_two_scope(){
         let mut prefixed=CREATIVE_PREFIX.to_vec();prefixed.extend(payload);
         if prefixed.len()>MAX_PAYLOAD{return Err(fail())}prefixed
     }else{payload};
@@ -294,7 +332,8 @@ fn app_ledger(snapshot:&origin::Snapshot,witness:&B3bWitness)->Result<HolderLedg
 fn app_ledger_mode(snapshot:&origin::Snapshot,witness:&B3bWitness,retired:bool)->Result<HolderLedger,SaveError>{
     if retired&&(creative_scope()||!cfg!(feature="qa-normal-egg-finalized-retirement")||snapshot.highwater!=1||!snapshot.live.is_empty()){return Err(fail())}
     let stock=if creative_scope(){65}else{65-snapshot.highwater.min(1) as u32};
-    if !snapshot.items.is_empty()||snapshot.highwater>1||(!retired&&snapshot.live.len()!=snapshot.highwater as usize)
+    let cap=if creative_two_scope(){2}else{1};
+    if !snapshot.items.is_empty()||snapshot.highwater>cap||(!retired&&snapshot.live.len()!=snapshot.highwater as usize)
         ||snapshot.issued.len()!=snapshot.live.len()||witness.total()!=stock{return Err(fail())}
     let mut shape=witness.len()==4;
     #[cfg(feature="qa-normal-egg-hopper-durable")]
@@ -379,12 +418,29 @@ pub(crate) fn app_persist_mode(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[Fa
     let previous=save_version_of(prior).ok_or_else(fail)?;
     if previous==occupation_profile::VERSION{
         if body.highwater!=0||farm_save::finalized_header(prior_farm){return Err(fail())}
+        if creative_two_scope(){
+            let source=game_from_bytes(prior)?;
+            if !source.player.as_ref().is_some_and(|p|p.survival.mode==GameMode::Creative&&p.survival.use_counter==0)
+                ||p.survival.use_counter!=0{return Err(fail())}
+        }
         let backup=version_backup_path(path,previous);
         if backup.symlink_metadata().is_ok()&&(!regular(&backup)||!std::fs::read(&backup).is_ok_and(|b|b==prior)){return Err(fail())}
     }else if previous==VERSION{
         let saved=if retired{app_read(prior,body.instance.raw()).or_else(|_|app_read_mode(prior,body.instance.raw(),true))?}else{app_read(prior,body.instance.raw())?};
         if saved.anchor.as_slice()!=prior_farm||saved.body.highwater>body.highwater{return Err(fail())}
-        if saved.body.highwater==0&&body.highwater==1{
+        if creative_two_scope(){
+            if retired||p.survival.use_counter!=body.highwater||saved.witness!=*witness{return Err(fail())}
+            if body.highwater==saved.body.highwater.checked_add(1).ok_or_else(fail)?{
+                if body.highwater>2||body.live.len()!=saved.body.live.len()+1||body.issued.len()!=saved.body.issued.len()+1
+                    ||!body.live.starts_with(&saved.body.live)||!body.issued.starts_with(&saved.body.issued)
+                    ||rows.len()!=saved.rows.len()+1||saved.rows.iter().any(|r|!rows.contains(r)){return Err(fail())}
+                let found=saved.witness.owned_rows().iter().filter_map(|r|match r.loc{
+                    Locator::Main(i) if i<9&&r.stack.item==spawn_egg::COW&&r.stack.count==31=>Some((i as usize,r.stack)),_=>None}).collect::<Vec<_>>();
+                if found.len()!=1{return Err(fail())}
+                #[cfg(feature="qa-normal-egg-creative-two")]
+                if app_witness_after_creative(&saved.witness,found[0].0,found[0].1,found[0].1)?!=*witness{return Err(fail())}
+            }else if saved.body!=*body||saved.rows.as_slice()!=rows{return Err(fail())}
+        }else if saved.body.highwater==0&&body.highwater==1{
             if retired{return Err(fail())}
             let candidates:Vec<_>=saved.witness.owned_rows().iter().filter_map(|r|match r.loc{
                 Locator::Main(i) if i<9&&r.stack.item==spawn_egg::COW&&r.stack.count==31=>Some((i as usize,r.stack)),_=>None}).collect();
@@ -928,4 +984,47 @@ fn normal_egg_creative_codec_actual_mode_refusals(){
     }
     assert_eq!(negatives,21);
     println!("NORMAL_EGG_CREATIVE_CODEC_OK prefix_old_count_impossible=1 actual_old_survival_native_mode_refused=1 malformed_prefix21=1 canonical3=1 unchanged3=1");
+}
+
+#[cfg(feature="qa-normal-egg-creative-two")]
+#[test]
+fn normal_egg_creative_two_exact_codec(){
+    let root=std::path::PathBuf::from(std::env::var_os("TC_NORMAL_EGG_CREATIVE_TWO_EXPORT").expect("actual V2 exports"));
+    let single=std::path::PathBuf::from(std::env::var_os("TC_NORMAL_EGG_CREATIVE_TWO_V1").expect("actual V1 exports"));
+    let instance=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5;
+    assert_eq!(two_counter_id(0),Some((1,0x0000_6800_0000_0003)));
+    assert_eq!(two_counter_id(1),Some((2,0x0000_6800_0000_0005)));
+    assert_eq!(two_counter_id((1u64<<45)-2),Some(((1u64<<45)-1,0x0000_a7ff_ffff_ffff)));
+    assert!(two_counter_id((1u64<<45)-1).is_none()&&two_counter_id(u64::MAX).is_none());
+    assert_eq!(&CREATIVE_TWO_PREFIX[26..34],&0u64.to_le_bytes());
+    let read=|r:&std::path::Path,name:&str|std::fs::read(r.join(format!("app-outer-{name}.dvxl"))).unwrap();
+    let _scope=begin_creative_two_scope(instance).unwrap();
+    assert!(begin_creative_scope(instance).is_err()&&begin_finalized_scope(instance).is_err());
+    #[cfg(feature="qa-normal-egg-hopper-durable")] assert!(begin_hopper_scope(instance).is_err());
+    assert!(game_from_bytes(&read(&single,"zero")).is_err());
+    for (label,n) in [("two-zero",0),("two-first",1),("two-second",2)]{
+        let raw=read(&root,label);let (base,l)=split(&raw).unwrap();
+        assert_eq!(raw_wrap(&base,&l).unwrap(),raw);assert_eq!(l.body.highwater,n);
+        let mut g=game_from_bytes(&raw).unwrap();assert_eq!(g.player.as_ref().unwrap().survival.use_counter,n);
+        assert!(validate_loaded(&g,&l).is_ok());
+        // Detached semantic validation of an actually decoded native
+        // player only; never mutate live App counter or source bytes.
+        g.player.as_mut().unwrap().survival.use_counter=n+1;
+        assert!(validate_loaded(&g,&l).is_err());
+        g.player.as_mut().unwrap().survival.use_counter=n;
+        g.player.as_mut().unwrap().survival.mode=GameMode::Survival;
+        assert!(validate_loaded(&g,&l).is_err());
+        let f=raw.len()-16;let len=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;let start=f-len;
+        assert_eq!(&raw[start..start+34],CREATIVE_TWO_PREFIX);
+        for offset in [18,24,25,26,33]{
+            let mut bad=raw.clone();bad[start+offset]^=1;let end=bad.len()-4;let crc=crc32(&bad[..end]);bad[end..].copy_from_slice(&crc.to_le_bytes());
+            assert!(game_from_bytes(&bad).is_err());
+        }
+        if n>0{
+            let mut bad=l.clone();bad.body.claims[0].id^=2;
+            assert!(raw_wrap(&base,&bad).is_err());
+        }
+        assert_eq!(read(&root,label),raw);
+    }
+    println!("NORMAL_EGG_CREATIVE_TWO_CODEC_OK actual_V2_canonical3=1 V1_zero_refused=1 counter_range_bounds=1 prefix_base0_bad15=1 wrong_native_id2=1 wrong_native_counter_mode_detached3=1 source_unchanged=1");
 }

@@ -195,7 +195,8 @@ pub(in crate::render) struct B4cPrepared{
 fn b4c_limits()->core::Limits{
     // Exact one-lifetime fixture, never a normal gameplay cap. Existing
     // physical owners remain surveyed; native FARM CAP is not enlarged.
-    core::Limits{token_limit:1,history_limit:1,live_limit:1,stack_limit:0,
+    let cap=if profile::finalized::creative_two_scope(){2}else{1};
+    core::Limits{token_limit:cap as u64,history_limit:cap,live_limit:cap,stack_limit:0,
         mob_per_dim:[usize::MAX;3],farm_per_dim:[crate::farm_save::CAP;3],horse_per_dim:[0;3]}
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
@@ -265,6 +266,18 @@ impl App{
     }
     pub(in crate::render) fn b4c_prepare_finalized_click(&self,instance:u128,epoch:u64,authority:&Authority,
         input:B4cObservation)->Result<B4cPrepared,String>{
+        if profile::finalized::creative_two_scope(){return Err("single carrier scope".into())}
+        self.b4c_prepare_finalized_key(instance,epoch,authority,input,KEY,1)
+    }
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    pub(in crate::render) fn b4c_prepare_two_click(&self,instance:u128,epoch:u64,authority:&Authority,
+        input:B4cObservation,expected:(u64,u64))->Result<B4cPrepared,String>{
+        if !profile::finalized::creative_two_scope()||self.survival.use_counter>=2
+            ||profile::finalized::two_counter_id(self.survival.use_counter)!=Some(expected){return Err("exact private native counter".into())}
+        self.b4c_prepare_finalized_key(instance,epoch,authority,input,expected.1,expected.0)
+    }
+    fn b4c_prepare_finalized_key(&self,instance:u128,epoch:u64,authority:&Authority,
+        input:B4cObservation,key:u64,token:u64)->Result<B4cPrepared,String>{
         let creative=profile::finalized::creative_scope();
         let required=if creative{GameMode::Creative}else{GameMode::Survival};
         if profile::finalized::scope_instance()!=Some(instance)||!b4c_ordinary_census_scope(self)
@@ -276,7 +289,7 @@ impl App{
         let survey=b4c_survey(self,false,None);
         let c=survey.census(scope,epoch).map_err(|e|format!("body census {e:?} {:?}",survey.blockers))?;
         let mut draw=YawOnly{input:Some(input.0),reads:0};
-        let mut candidate=self.prepare_normal_egg_detached(scope,epoch,authority,Key::Mob(KEY),&mut draw).map_err(|e|format!("ray/body candidate {e:?}"))?;
+        let mut candidate=self.prepare_normal_egg_detached(scope,epoch,authority,Key::Mob(key),&mut draw).map_err(|e|format!("ray/body candidate {e:?}"))?;
         let obs=arithmetic(input.0).ok_or("invalid explicit observations")?;
         let traits=crate::mobs::CowFinalizedTraits::from_bits(obs.modifier_bits,obs.left_handed).ok_or("raw traits invalid")?;
         let stamp=candidate.plan.marker();
@@ -288,7 +301,7 @@ impl App{
         let mut next_authority=authority.clone();
         let claim=next_authority.commit(&c,candidate.plan,b).map_err(|e|format!("detached origin {e:?}"))?;
         let next=candidate.next_inventory.held().ok_or("missing detached slot")?;
-        if claim.token!=1||stamp.token!=1||candidate.receipt.id!=KEY||candidate.body.is_juvenile()||candidate.original.count!=31
+        if claim.token!=token||stamp.token!=token||candidate.receipt.id!=key||candidate.body.is_juvenile()||candidate.original.count!=31
             ||next.count!=if creative{31}else{30}||next.item!=crate::spawn_egg::COW||draw.reads!=1
             ||(creative&&candidate.next_inventory!=self.survival.inventory){return Err("detached conservation mismatch".into())}
         Ok(B4cPrepared{body:candidate.body,next_inventory:candidate.next_inventory,original:candidate.original,selected:candidate.selected,authority:next_authority})
@@ -330,5 +343,18 @@ impl App{
         let c=survey.census(scope,epoch).map_err(|e|format!("retired census {e:?} {:?}",survey.blockers))?;
         let b=authority.checkpoint(&c,&self.items,Coverage::AllOwners,[]).map_err(|e|format!("retired authority {e:?}"))?;
         if b.highwater!=1||!b.live.is_empty()||!b.issued.is_empty(){return Err("retirement conservation".into())}Ok(b)
+    }
+}
+
+#[cfg(feature="qa-normal-egg-creative-two")]
+impl App{
+    // Actual first admitted native body is the duplicate-key control;
+    // no body or key is injected. This is observation, not a second grant.
+    pub(in crate::render) fn two_existing_key_refused(&self,instance:u128,epoch:u64,authority:&Authority,key:u64)->bool{
+        let Some(i)=core::Instance::from_observed(instance)else{return false};
+        let survey=self.normal_egg_owner_survey();
+        survey.blockers.is_empty()&&survey.bodies.contains_key(&Key::Mob(key))
+            &&matches!(survey.preflight(Scope::Ordinary(i),epoch,authority,crate::spawn_egg::COW,Key::Mob(key),self.world.dimension),
+                Err(core::Rejected::Duplicate|core::Rejected::AlreadyIssued))
     }
 }

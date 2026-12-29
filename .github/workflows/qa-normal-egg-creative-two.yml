@@ -1,0 +1,215 @@
+name: Private Creative two distinct native App Cow clicks
+on:
+  push:
+    branches: [dot/qa-normal-egg-creative-two]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+  NO_EGGS: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser'
+  NO_EGGS_COMPAT: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-slime-occupation-native'
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact R3 parent and eight private paths
+        run: |
+          set -euo pipefail
+          cd ..
+          ref=fc6ab7a9d70b991bc208f4520a4aca320509b24f
+          test "$(git rev-parse HEAD^)" = "$ref"
+          git diff --name-only "$ref" HEAD | sort > "$RUNNER_TEMP/two-paths"
+          printf '%s\n' jogo/Cargo.toml jogo/src/render/normal_egg_placement_contract.rs jogo/src/render/normal_egg_finalized_app.rs jogo/src/save/normal_egg_finalized_profile.rs .github/workflows/qa-normal-egg-creative-two.yml docs/QA-OVOS-NORMAIS-CREATIVE-TWO.md jogo/qa/normal_egg_creative_two_prior.rs jogo/tests/qa_normal_egg_creative_two_prior.rs | sort > "$RUNNER_TEMP/two-expected"
+          cmp "$RUNNER_TEMP/two-paths" "$RUNNER_TEMP/two-expected"
+          python - <<'PY'
+          import subprocess
+          old=subprocess.check_output(["git","show","fc6ab7a9d70b991bc208f4520a4aca320509b24f:jogo/Cargo.toml"])
+          new=subprocess.check_output(["git","show","HEAD:jogo/Cargo.toml"])
+          feature=b'qa-normal-egg-creative-two = ["qa-normal-egg-creative-app"] # private cfg(test) two events only\n'
+          assert new.count(feature)==1 and new.replace(feature,b"")==old
+          print("NORMAL_EGG_CREATIVE_TWO_SCOPE_OK exact_R3=1 eight_paths=1 signed_producer_unchanged=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Non-test compile and actual V2 V1 Survival H2 independent input processes
+        run: |
+          set -euo pipefail
+          cargo check --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib --no-run --message-format=json > "$RUNNER_TEMP/two-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/two-process.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"two-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,mode in [("v2","TC_NORMAL_EGG_CREATIVE_TWO_ROOT"),("v1","TC_NORMAL_EGG_CREATIVE_ROOT"),("survival",None),("h2","TC_NORMAL_EGG_H2_ROOT")]:
+              root=temp/("two-process-"+name);root.mkdir();exe=root/("proof.exe" if os.name=="nt" else "proof")
+              shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/("two-export-"+name))
+              if mode: env[mode]=str(root)
+              test="normal_egg_creative_two_actual_process" if name=="v2" else "normal_egg_finalized_app_b4c_actual_process"
+              subprocess.run([str(exe),test,"--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          for marker in NORMAL_EGG_CREATIVE_TWO_ACTUAL_OK NORMAL_EGG_CREATIVE_APP_OK NORMAL_EGG_B4C_ACTUAL_OK NORMAL_EGG_H2_ACTUAL_OK; do grep -q "$marker" "$RUNNER_TEMP/two-process.log"; done
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2" TC_NORMAL_EGG_CREATIVE_TWO_V1="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_TWO_SURVIVAL="$RUNNER_TEMP/two-export-survival" TC_NORMAL_EGG_CREATIVE_TWO_H2="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib normal_egg_creative_two_exact_codec -- --nocapture | tee "$RUNNER_TEMP/two-codec.log"
+          grep -q NORMAL_EGG_CREATIVE_TWO_CODEC_OK "$RUNNER_TEMP/two-codec.log"
+          export TC_NORMAL_EGG_CREATIVE_EXPORT="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_SURVIVAL="$RUNNER_TEMP/two-export-survival"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib normal_egg_creative_codec_actual_mode_refusals -- --nocapture
+          # Exact H3 source test and native markers on the actual H2 process export.
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT="$RUNNER_TEMP/two-h3-native" TC_NORMAL_EGG_ALL_HOPPER_AUDIT_SOURCE="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib normal_egg_all_hopper_anchorless_audit -- --nocapture | tee "$RUNNER_TEMP/two-h3-native.log"
+          grep -q NORMAL_EGG_ALL_HOPPER_NATIVE_CONTROLS_OK "$RUNNER_TEMP/two-h3-native.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib normal_egg_all_hopper_marked_negative_audit -- --nocapture | tee "$RUNNER_TEMP/two-h3-marked.log"
+          grep -q "NORMAL_EGG_ALL_HOPPER_MARKED_REFUSED kind=live total=64" "$RUNNER_TEMP/two-h3-marked.log"
+          grep -q "NORMAL_EGG_ALL_HOPPER_MARKED_REFUSED kind=zero total=65" "$RUNNER_TEMP/two-h3-marked.log"
+          cat qa/normal_egg_creative_two_prior.rs >> src/save/normal_egg_finalized_profile.rs
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --lib normal_egg_creative_two_prior_scope -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PLAIN="$RUNNER_TEMP/two-h3-native"
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=current-on TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=on TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-two,qa-normal-egg-hopper-durable" --test qa_normal_egg_creative_two_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=current-compat-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_two_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=current-plain-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=unsupported
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_two_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: fc6ab7a9d70b991bc208f4520a4aca320509b24f
+          path: prior-r3
+          persist-credentials: false
+      - name: Exact R3 old actual V1 B4C H2 complete byte comparisons and old scopes
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-r3 rev-parse HEAD)" = fc6ab7a9d70b991bc208f4520a4aca320509b24f
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_two_prior.rs >> ../prior-r3/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-r3/jogo
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib --no-run --message-format=json > "$RUNNER_TEMP/two-prior-r3-build.json"
+          python - <<'PY'
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"two-prior-r3-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          for name,mode in [("v1","TC_NORMAL_EGG_CREATIVE_ROOT"),("survival",None),("h2","TC_NORMAL_EGG_H2_ROOT")]:
+              root=temp/("two-prior-r3-"+name);root.mkdir();exe=root/("proof.exe" if os.name=="nt" else "proof")
+              shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+              env=dict(os.environ);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/("two-prior-export-"+name))
+              if mode: env[mode]=str(root)
+              subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+              before=temp/("two-prior-export-"+name);after=temp/("two-export-"+name)
+              b={p.name:p.read_bytes() for p in before.glob("*.dvxl")};a={p.name:p.read_bytes() for p in after.glob("*.dvxl")}
+              assert b and b.keys()==a.keys(),(name,b.keys(),a.keys())
+              assert all(b[k]==a[k] for k in b),name
+          print("NORMAL_EGG_CREATIVE_TWO_PRIOR_R3_BYTES_OK actual_v1_b4c_h2_every_export_exact=1")
+          PY
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2" TC_NORMAL_EGG_CREATIVE_TWO_V1="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_TWO_SURVIVAL="$RUNNER_TEMP/two-export-survival" TC_NORMAL_EGG_CREATIVE_TWO_H2="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-creative-app,qa-normal-egg-hopper-durable" --lib normal_egg_creative_two_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: 971c9e220e73e40368849149ffb2f113526400a2
+          path: prior-b4c
+          persist-credentials: false
+      - name: Exact b4c old scope V2 refusal and old positive reads
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-b4c rev-parse HEAD)" = 971c9e220e73e40368849149ffb2f113526400a2
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_two_prior.rs >> ../prior-b4c/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-b4c/jogo
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2" TC_NORMAL_EGG_CREATIVE_TWO_V1="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_TWO_SURVIVAL="$RUNNER_TEMP/two-export-survival" TC_NORMAL_EGG_CREATIVE_TWO_H2="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-finalized-app" --lib normal_egg_creative_two_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          path: prior-h1
+          persist-credentials: false
+      - name: Exact h1 old scope V2 refusal and old positive reads
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-h1 rev-parse HEAD)" = 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_two_prior.rs >> ../prior-h1/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-h1/jogo
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2" TC_NORMAL_EGG_CREATIVE_TWO_V1="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_TWO_SURVIVAL="$RUNNER_TEMP/two-export-survival" TC_NORMAL_EGG_CREATIVE_TWO_H2="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-ownership" --lib normal_egg_creative_two_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: c592c4470f098540c1a6c181cbd4af0e0ad75081
+          path: prior-h2
+          persist-credentials: false
+      - name: Exact h2 old scope V2 refusal and old positive reads
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-h2 rev-parse HEAD)" = c592c4470f098540c1a6c181cbd4af0e0ad75081
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_creative_two_prior.rs >> ../prior-h2/jogo/src/save/normal_egg_finalized_profile.rs
+          cd ../prior-h2/jogo
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2" TC_NORMAL_EGG_CREATIVE_TWO_V1="$RUNNER_TEMP/two-export-v1" TC_NORMAL_EGG_CREATIVE_TWO_SURVIVAL="$RUNNER_TEMP/two-export-survival" TC_NORMAL_EGG_CREATIVE_TWO_H2="$RUNNER_TEMP/two-export-h2"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib normal_egg_creative_two_prior_scope -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: prior-g81
+          persist-credentials: false
+      - name: Exact G81 prior generic reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_creative_two_prior.rs ../prior-g81/jogo/tests/
+          cd ../prior-g81/jogo
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2"
+          export TC_NORMAL_EGG_CREATIVE_TWO_PLAIN="$RUNNER_TEMP/two-h3-native"
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=g81-on TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=on TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_creative_two_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=g81-compat-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_two_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=g81-plain-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=unsupported
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_two_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: c1a911cecaddf2100b9d3c090b7474e89445091d
+          path: prior-main
+          persist-credentials: false
+      - name: Exact main absent registry prior generic reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../prior-main rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_creative_two_prior.rs ../prior-main/jogo/tests/
+          cd ../prior-main/jogo
+          export TC_NORMAL_EGG_CREATIVE_TWO_EXPORT="$RUNNER_TEMP/two-export-v2"
+          export TC_NORMAL_EGG_CREATIVE_TWO_PLAIN="$RUNNER_TEMP/two-h3-native"
+          # Exact authorized main has the same OCC/NWC-enabled feature closure
+          # with both explicit command lines; both must actually read OCC1.
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=main-compat-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$NO_EGGS_COMPAT" --test qa_normal_egg_creative_two_prior -- --nocapture
+          export TC_NORMAL_EGG_CREATIVE_TWO_PROFILE=main-plain-off TC_NORMAL_EGG_CREATIVE_TWO_REGISTRY=off TC_NORMAL_EGG_CREATIVE_TWO_OCC=positive
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_creative_two_prior -- --nocapture

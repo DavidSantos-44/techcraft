@@ -197,6 +197,7 @@ qa-normal-egg-placement-contract = ["qa-normal-egg-stock-checkpoint"]
 qa-normal-egg-cow-traits-carrier = ["qa-normal-egg-placement-contract"]
 qa-normal-egg-finalized-app = ["qa-normal-egg-cow-traits-carrier"]
 qa-normal-egg-creative-app = ["qa-normal-egg-finalized-app"] # private cfg(test) only
+qa-normal-egg-creative-two = ["qa-normal-egg-creative-app"] # private cfg(test) two events only
 qa-normal-egg-finalized-retirement = ["qa-normal-egg-finalized-app"]
 qa-normal-egg-hopper-ownership = ["qa-normal-egg-finalized-retirement","qa-common-hopper-runtime"]
 qa-normal-egg-hopper-durable = ["qa-normal-egg-hopper-ownership"] # private cfg(test) H2 only

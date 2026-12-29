@@ -5,12 +5,17 @@ use crate::{normal_egg_origin_core as origin,save::normal_egg_profile::{self as 
     farm_save::FarmRecord};
 use crate::render::spawn_egg_app::normal_egg_origin_census::normal_egg_placement_contract::{B4cObservation,B4cPrepared};
 const INSTANCE:u128=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5;
+#[cfg(feature="qa-normal-egg-creative-two")]
+#[derive(Clone,Debug,PartialEq)]
+struct TwoReceipt{app:usize,path:PathBuf,prior:Vec<u8>,epoch:u64,before:u64,next:(u64,u64),
+    ray:(IVec3,IVec3),input:B4cObservation}
 #[derive(Clone)]
 struct Owner{
     root:PathBuf,path:PathBuf,prior:Vec<u8>,app:Option<usize>,permit:Option<usize>,
     committed:Option<finalized::AppCheckpoint>,witness:B3bWitness,authority:origin::Authority,
     epoch:u64,ready:bool,observation:Option<B4cObservation>,
-    creative:bool,
+    creative:bool,two:bool,
+    #[cfg(feature="qa-normal-egg-creative-two")] two_receipt:Option<TwoReceipt>,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:Option<FarmRecord>,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:bool,
     #[cfg(feature="qa-normal-egg-hopper-durable")] h2:bool,
@@ -38,6 +43,7 @@ fn error(e:impl std::fmt::Debug)->String{format!("{e:?}")}
 #[cfg(feature="qa-normal-egg-hopper-durable")]
 fn h2_owned_app(a:&App)->bool{state().is_some_and(|s|s.h2&&(s.app==Some(identity(a))||s.permit==Some(identity(a))))}
 fn owner_scope(s:&Owner)->Result<finalized::FinalizedScope,save::SaveError>{
+    #[cfg(feature="qa-normal-egg-creative-two")] if s.two{return finalized::begin_creative_two_scope(INSTANCE)}
     #[cfg(feature="qa-normal-egg-creative-app")] if s.creative{return finalized::begin_creative_scope(INSTANCE)}
     #[cfg(feature="qa-normal-egg-hopper-durable")] if s.h2{return finalized::begin_hopper_scope(INSTANCE)}
     let _=s;finalized::begin_finalized_scope(INSTANCE)
@@ -73,8 +79,8 @@ fn closed(a:&App)->bool{
         &&a.cpu_grid.iter().all(Option::is_none)&&a.trade_session.inputs.iter().all(Option::is_none)
         &&a.smithing.template.is_none()&&a.smithing.base.is_none()&&a.smithing.addition.is_none()
 }
-fn world_ok(a:&App)->bool{world_ok_mode(a,state().is_some_and(|s|s.creative))}
-fn world_ok_mode(a:&App,creative:bool)->bool{
+fn world_ok(a:&App)->bool{let s=state();world_ok_mode(a,s.as_ref().is_some_and(|s|s.creative),s.as_ref().is_some_and(|s|s.two))}
+fn world_ok_mode(a:&App,creative:bool,two:bool)->bool{
     let required=if creative{GameMode::Creative}else{GameMode::Survival};
     if a.base_seed!=197||a.world.dimension!=Dimension::Overworld||a.native_clock.is_none()||a.spawn_egg_room.is_some()
         ||a.city_profile.is_some()||a.java_end_runtime.is_some()||a.shulker_session.is_some()||a.survival.is_dead()
@@ -102,7 +108,11 @@ fn world_ok_mode(a:&App,creative:bool)->bool{
     if a.world.native_clock!=Some(clock)||!occ.known()||crate::slime_population::EngineOccupation::restore(clock,true,occ.sampled_ticks(),&occ.records()).as_ref()!=Some(occ){return false}
     if a.inactive.len()!=2||a.inactive.iter().any(|d|d.world.native_clock.is_some()||d.world.engine_occupation.is_some()
         ||crate::farm_save::normal_header(d.world.farm_archive())||crate::farm_save::finalized_header(d.world.farm_archive())){return false}
-    if a.mobs.iter().any(|m|m.egg_spawned()||m.mount_saddled()||m.normal_cow_marker().is_some_and(|s|s.instance.raw()!=INSTANCE||s.token!=1
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    if two&&(a.survival.use_counter>2||a.mobs.iter().filter(|m|m.normal_cow_marker().is_some()).count()!=a.survival.use_counter as usize
+        ||a.mobs.iter().any(|m|m.normal_cow_marker().is_some_and(|s|s.token==0||s.token>2||
+            finalized::two_counter_id(s.token-1)!=Some((s.token,m.id))))){return false}
+    if a.mobs.iter().any(|m|m.egg_spawned()||m.mount_saddled()||m.normal_cow_marker().is_some_and(|s|s.instance.raw()!=INSTANCE||(!two&&s.token!=1)
         ||m.kind!=MobKind::Cow||m.health<=0.||m.normal_cow_finalized_traits().is_none()))
         ||a.inactive.iter().flat_map(|d|&d.mobs).any(|m|m.egg_spawned()||m.mount_saddled()||m.normal_cow_marker().is_some()||m.normal_cow_finalized_traits().is_some()){return false}
     if a.mobs.iter().any(|m|m.normal_cow_marker().is_none()&&m.normal_cow_finalized_traits().is_some()){return false}
@@ -136,21 +146,32 @@ fn retired(s:&Owner)->bool{
 fn body_checkpoint(a:&App,s:&Owner)->Result<origin::Snapshot,String>{
     #[cfg(feature="qa-normal-egg-finalized-retirement")]
     if let Some(old)=&s.retired{return a.b4d_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,old)}
-    a.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,bound(s))
+    // V2 never uses the one-body stale mirror exception. Every retained
+    // native row must actually equal its last cold/committed projection.
+    a.b4c_body_checkpoint(INSTANCE,s.epoch,&s.authority,a.screen==ShellScreen::Paused,if s.two{None}else{bound(s)})
 }
-fn begin_session(a:&App)->Result<SessionGuard,String>{begin_session_mode(a,false)}
-fn begin_session_mode(a:&App,creative:bool)->Result<SessionGuard,String>{
-    if creative&&!cfg!(feature="qa-normal-egg-creative-app"){return Err("private Creative mode absent".into())}
-    if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok_mode(a,creative)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
+fn begin_session(a:&App)->Result<SessionGuard,String>{begin_session_mode(a,false,false)}
+fn begin_session_mode(a:&App,creative:bool,two:bool)->Result<SessionGuard,String>{
+    if creative&&!cfg!(feature="qa-normal-egg-creative-app")||two&&(!creative||!cfg!(feature="qa-normal-egg-creative-two")){return Err("private Creative mode absent".into())}
+    if !scope_matches(a)||!owned(a)||a.screen!=ShellScreen::Playing||!world_ok_mode(a,creative,two)||!closed(a)||state().is_some(){return Err("fresh ordinary acquisition ticket required".into())}
     let stock=witness(a)?;if stock.total()!=65||stock.len()!=4||a.survival.inventory.held().is_none_or(|s|s.item!=spawn_egg::COW||s.count!=31){return Err("four exact physical holders required".into())}
     let(root,path,prior)=AUTH.with(|v|{let v=v.borrow();let t=v.as_ref().expect("exact B3 ticket");(t.root.clone(),t.path.clone(),t.initial.clone())});
-    #[cfg(feature="qa-normal-egg-creative-app")]
+    if two{
+        let g=save::game_from_bytes(&prior).map_err(error)?;
+        if a.survival.use_counter!=0||!g.player.as_ref().is_some_and(|p|p.survival.mode==GameMode::Creative&&p.survival.use_counter==0){
+            return Err("actual initial native counter not zero".into())
+        }
+    }
+    #[cfg(feature="qa-normal-egg-creative-two")]
+    let _scope=if two{finalized::begin_creative_two_scope(INSTANCE)}else if creative{finalized::begin_creative_scope(INSTANCE)}else{finalized::begin_finalized_scope(INSTANCE)}.map_err(error)?;
+    #[cfg(all(feature="qa-normal-egg-creative-app",not(feature="qa-normal-egg-creative-two")))]
     let _scope=if creative{finalized::begin_creative_scope(INSTANCE)}else{finalized::begin_finalized_scope(INSTANCE)}.map_err(error)?;
     #[cfg(not(feature="qa-normal-egg-creative-app"))]
     let _scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
     let authority=a.b4c_restore_body_authority(INSTANCE,1,None)?;
     let s=Owner{root,path,prior,app:Some(identity(a)),permit:None,committed:None,witness:stock,authority,
-        epoch:1,ready:false,observation:None,creative,
+        epoch:1,ready:false,observation:None,creative,two,
+        #[cfg(feature="qa-normal-egg-creative-two")] two_receipt:None,
         #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:None,
         #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:false,
         #[cfg(feature="qa-normal-egg-hopper-durable")] h2:false,
@@ -167,6 +188,8 @@ impl App{
         }
         if new_city||!matches!(self.screen,ShellScreen::Playing|ShellScreen::Paused)||!world_ok(self)||!closed(self)
             ||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some(){return Err("stale or incompatible finalized checkpoint".into())}
+        #[cfg(feature="qa-normal-egg-creative-two")]
+        if s.two&&s.two_receipt.is_some(){return Err("unconsumed private V2 observation".into())}
         let stock=witness(self)?;if stock!=s.witness{return Err("changed physical stock witness".into())}
         let scope=owner_scope(&s).map_err(error)?;
         let body=body_checkpoint(self,&s)?;
@@ -179,7 +202,9 @@ impl App{
             shape=true;
         }
         let expected_stock=if s.creative{65}else{65-body.highwater.min(1) as u32};
-        if (s.creative&&retired(&s))||body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=expected_stock||!shape{
+        let cap=if s.two{2}else{1};
+        if (s.creative&&retired(&s))||body.highwater>cap||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=expected_stock||!shape
+            ||s.two&&self.survival.use_counter!=body.highwater{
             return Err("native body/stock conservation mismatch".into())
         }
         let farm=rows(&self.mobs,self.farm_clock);
@@ -258,6 +283,7 @@ impl App{
     pub(in crate::render) fn b4c_use_click(&mut self)->bool{
         let Some(mut s)=state()else{return false};
         if s.app!=Some(identity(self)){return false}
+        #[cfg(feature="qa-normal-egg-creative-two")] if s.two{return self.two_use_click(s)}
         // This exact private owner always consumes the event routing,
         // not the observation or an item, on rejected input.
         if !s.ready||s.committed.as_ref().is_none_or(|c|c.body.highwater!=0)
@@ -291,6 +317,7 @@ fn detach(a:&App){
     #[cfg(feature="qa-normal-egg-hopper-durable")]
     if s.h2{assert!(s.h2_receipts.is_empty());assert_eq!(c.h2_native.as_ref(),Some(&h2_native(a).unwrap()));}
     s.app=None;s.permit=None;s.ready=false;s.observation=None;
+    #[cfg(feature="qa-normal-egg-creative-two")] {s.two_receipt=None;}
     #[cfg(feature="qa-normal-egg-finalized-retirement")] {s.melee_permit=false;}
     replace(s);
 }
@@ -307,7 +334,10 @@ fn cold_open(permit:bool)->Box<App>{
         if s.h2{assert!(s.h2_receipts.is_empty());assert_eq!(c.h2_native.as_ref(),Some(&h2_native(&a).unwrap()));}
         let _scope=owner_scope(&s).unwrap();s.epoch+=1;
         s.authority=a.b4c_restore_body_authority(INSTANCE,s.epoch,Some(c.body.clone())).unwrap();
-        s.app=Some(identity(&a));s.permit=None;s.ready=c.body.highwater==0;s.observation=None;replace(s);
+        if s.two{assert_eq!(a.survival.use_counter,c.body.highwater);}
+        s.app=Some(identity(&a));s.permit=None;s.ready=c.body.highwater<if s.two{2}else{1};s.observation=None;
+        #[cfg(feature="qa-normal-egg-creative-two")] {s.two_receipt=None;}
+        replace(s);
         assert!(!active(&a)&&!a.spawn_egg_active());
     }else{
         for _ in 0..200{if a.screen!=ShellScreen::Loading{break}a.shell_after_draw();}
@@ -340,7 +370,7 @@ fn verify(a:&App,label:&str,highwater:u64,total:u32,hpc:bool){
     let stripped=finalized::app_strip(&c.bytes,INSTANCE).unwrap();let forged=finalized::app_forged_old(&c.bytes,INSTANCE).unwrap();
     assert!(save::game_from_bytes(&stripped).is_err());assert!(save::game_from_bytes(&forged).is_err());
     let numeric=finalized::app_numeric(&c.bytes,INSTANCE).unwrap();
-    if highwater==1{assert_eq!(save::save_version_of(&numeric),Some(save::SAVE_VERSION_NEW_MOBS));let n=numeric.len();assert_eq!(&numeric[n-8..n-4],b"MOB1");}
+    if highwater>0{assert_eq!(save::save_version_of(&numeric),Some(save::SAVE_VERSION_NEW_MOBS));let n=numeric.len();assert_eq!(&numeric[n-8..n-4],b"MOB1");}
     else if !crate::farm_save::new_mobs_format(&c.anchor){assert_ne!(save::save_version_of(&numeric),Some(save::SAVE_VERSION_NEW_MOBS));}
     let f=stripped.len()-16;let n=u32::from_le_bytes(stripped[f..f+4].try_into().unwrap())as usize;let start=f-n;
     assert_eq!(&stripped[f+4..f+8],b"NWC1");assert_eq!(&stripped[start-4..start],b"NWCF");
@@ -408,7 +438,7 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     ui(&mut a,l.inventory[single],false);ui(&mut a,l.chest[27],false);a.close_ui();at(&a,Place::Chest(0,xyz(right),0),1);
     a.drop_key();assert_eq!(a.held_stack().unwrap().count,31);let before=witness(&a).unwrap();assert_eq!(before.total(),65);assert_eq!(before.len(),4);
     if creative{a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Creative);assert_eq!(witness(&a).unwrap(),before);}
-    let _session=if creative{begin_session_mode(&a,true)}else{begin_session(&a)}.unwrap();let farm=a.world.farm_archive().to_vec();
+    let _session=if creative{begin_session_mode(&a,true,false)}else{begin_session(&a)}.unwrap();let farm=a.world.farm_archive().to_vec();
     // Temporary real UI stock: actual save must not close/settle or
     // mutate the prior legacy file/FARM anchor.
     a.open_chest(left);let(l,_)=a.chest_layout_for(true);ui(&mut a,l.chest[27],false);
@@ -1022,4 +1052,154 @@ fn h2_actual(mut a:Box<App>,body_id:u64,hp:IVec3){
     assert_eq!(a.world.chunk_count(),chunks);assert_eq!(state().unwrap().committed.unwrap().body,owner.committed.unwrap().body);
     println!("NORMAL_EGG_H2_ACTUAL_OK actual_UI_hopper_slots5_cold=1 actual_output5_cold=1 actual_tail4_pull_full_cold=1 power_lock_cooldown8_to0=1 exact_all_native_slots_cooldown=1 stock64_one_hopper63_other=1 return_cold_no_regrant=1 no_raw_Cow_or_chunk_load=1");
     println!("NORMAL_EGG_H2_INVALID_OWNER_OK prior_file_FAR8_unchanged=1");
+}
+
+#[cfg(feature="qa-normal-egg-creative-two")]
+fn two_ray(a:&App)->Option<(IVec3,IVec3)>{
+    let crate::spawn_egg_farm::Site::Block{clicked,face}=crate::spawn_egg_farm::ray_site(&a.world,&a.mobs,a.survival.mode,a.player.eye(),a.player.look_dir()).ok()? else{return None};
+    let ray=crate::raycast::raycast_selection(&a.world,a.player.eye(),a.player.look_dir(),5.)?;
+    (face==IVec3::new(0,1,0)&&ray.block==clicked&&ray.normal==face&&a.world.is_resident(clicked)).then_some((clicked,face))
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+fn two_receipt_matches(a:&App,s:&Owner,r:&TwoReceipt)->bool{
+    s.two&&s.creative&&s.ready&&s.app==Some(identity(a))&&r.app==identity(a)&&r.path==s.path&&r.prior==s.prior&&r.epoch==s.epoch
+        &&s.permit.is_none()&&s.observation.is_none()&&a.screen==ShellScreen::Playing&&world_ok(a)&&closed(a)
+        &&path_matches(a,s)&&anchor_matches(a,s)&&attempt().is_none()&&witness(a).ok().as_ref()==Some(&s.witness)
+        &&s.committed.as_ref().is_some_and(|c|c.body.highwater==r.before)&&r.before==a.survival.use_counter&&r.before<2
+        &&finalized::two_counter_id(r.before)==Some(r.next)&&two_ray(a)==Some(r.ray)
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+fn two_install(a:&App,r:TwoReceipt)->Result<(),String>{
+    let mut s=state().ok_or("no exact V2 owner")?;
+    if s.two_receipt.is_some()||!two_receipt_matches(a,&s,&r){return Err("stale or wrong native V2 receipt".into())}
+    s.two_receipt=Some(r);replace(s);Ok(())
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+fn two_offer(a:&App,input:B4cObservation)->Result<TwoReceipt,String>{
+    let s=state().ok_or("no V2 owner")?;
+    let before=a.survival.use_counter;
+    let r=TwoReceipt{app:identity(a),path:s.path.clone(),prior:s.prior.clone(),epoch:s.epoch,before,
+        next:finalized::two_counter_id(before).ok_or("native counter unavailable")?,ray:two_ray(a).ok_or("no actual full-top ray")?,input};
+    two_install(a,r.clone())?;Ok(r)
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+impl App{
+    fn two_use_click(&mut self,mut s:Owner)->bool{
+        let Some(r)=s.two_receipt.clone()else{return true};
+        if !two_receipt_matches(self,&s,&r){return true}
+        let Ok(_scope)=owner_scope(&s)else{return true};
+        let Ok(B4cPrepared{body,next_inventory,original,selected,authority})=self.b4c_prepare_two_click(INSTANCE,s.epoch,&s.authority,r.input,r.next)else{return true};
+        let Some(next)=next_inventory.held()else{return true};
+        let Ok(next_witness)=finalized::app_witness_after_creative(&s.witness,selected,original,next)else{return true};
+        let Some(epoch)=s.epoch.checked_add(1)else{return true};
+        if next_inventory!=self.survival.inventory||next_witness!=s.witness||self.survival.inventory.selected!=selected
+            ||self.survival.inventory.held()!=Some(original)||!two_receipt_matches(self,&s,&r)||self.mobs.try_reserve(1).is_err(){return true}
+        // Actual synchronous App event, same checked native item-use
+        // counter commit boundary as the signed producer. All fallible
+        // observations, owner checks and allocation reserve precede it.
+        s.authority=authority;s.epoch=epoch;s.ready=false;s.two_receipt=None;
+        self.mobs.push(body);self.survival.inventory=next_inventory;self.survival.use_counter=r.next.0;
+        replace(s);true
+    }
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+fn two_unchanged_click(a:&mut App,initial:bool){
+    let s=state().unwrap();let inv=a.survival.inventory.clone();let counter=a.survival.use_counter;
+    let farm=a.world.farm_archive().to_vec();let bytes=std::fs::read(&s.path).unwrap();
+    let bodies=rows(&a.mobs,a.farm_clock);
+    let all:Vec<_>=a.mobs.iter().map(|m|(m.id,m.kind,m.pos,m.health,m.normal_cow_marker(),m.normal_cow_finalized_traits())).collect();
+    a.use_right(initial);
+    let after=state().unwrap();assert_eq!(after.two_receipt,s.two_receipt);assert_eq!(after.epoch,s.epoch);
+    assert_eq!(after.authority,s.authority);assert_eq!(after.witness,s.witness);
+    assert_eq!(a.survival.inventory,inv);assert_eq!(a.survival.use_counter,counter);
+    assert_eq!(rows(&a.mobs,a.farm_clock),bodies);assert_eq!(a.world.farm_archive(),farm.as_slice());
+    assert_eq!(a.mobs.iter().map(|m|(m.id,m.kind,m.pos,m.health,m.normal_cow_marker(),m.normal_cow_finalized_traits())).collect::<Vec<_>>(),all);
+    assert_eq!(std::fs::read(&s.path).unwrap(),bytes);
+}
+#[cfg(feature="qa-normal-egg-creative-two")]
+#[test]
+fn normal_egg_creative_two_actual_process(){
+    let Some(root)=std::env::var_os("TC_NORMAL_EGG_CREATIVE_TWO_ROOT")else{return};
+    let root=PathBuf::from(root).canonicalize().unwrap();let exe=std::env::current_exe().unwrap();
+    assert!(real(&root,true)&&root==std::env::current_dir().unwrap().canonicalize().unwrap()&&real(&exe,false)&&exe.parent().unwrap().canonicalize().unwrap()==root);
+    assert!(!root.join("mundos").exists());let binding=crate::launch_root::select_process().unwrap();
+    assert!(!binding.is_general()&&binding.mode()=="normal"&&binding.root().canonicalize().unwrap()==root);crate::launch_root::install_process_binding(&binding).unwrap();
+    let mut a=create();let path=a.current_world.as_ref().unwrap().save_path.clone();let initial=std::fs::read(&path).unwrap();
+    assert_eq!(a.survival.use_counter,0);assert_eq!(save::game_from_bytes(&initial).unwrap().player.unwrap().survival.use_counter,0);
+    export("ordinary-create.dvxl",&initial);normal_hidden(&mut a);let ticket=begin(&mut a,&root).unwrap();
+    a.open_ui(2,2);catalog_tab(&mut a,CreativeTab::SpawnEggs);assert_eq!(a.creative_filtered().as_ref(),&[CreativeOffer::Item(spawn_egg::COW)]);
+    let l=crate::hud::creative_layout(a.aspect());ui(&mut a,l.catalog[0],true);at(&a,Place::Cursor,1);
+    let one=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();ui(&mut a,l.inventory[one],false);
+    a.keys.insert(KeyCode::ShiftLeft);ui(&mut a,l.catalog[0],false);a.keys.remove(&KeyCode::ShiftLeft);total(&a,65);
+    a.close_ui();a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Survival);
+    let full=select_slot(&a,64);a.open_ui(2,2);let l=a.personal_inventory_layout();ui(&mut a,l.inventory[full],true);
+    let free=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();ui(&mut a,l.inventory[free],false);a.close_ui();
+    a.select_hotbar(free);a.swap_secondary();at(&a,Place::Offhand,32);a.select_hotbar(full);
+    let(left,right,_barrel)=physical_fixture(&mut a);let single=select_slot(&a,1);a.open_chest(left);let(l,_)=a.chest_layout_for(true);
+    ui(&mut a,l.inventory[single],false);ui(&mut a,l.chest[27],false);a.close_ui();at(&a,Place::Chest(0,xyz(right),0),1);
+    a.drop_key();assert_eq!(a.held_stack().unwrap().count,31);let stock=witness(&a).unwrap();assert_eq!(stock.total(),65);assert_eq!(stock.len(),4);
+    a.toggle_mode();assert_eq!(a.survival.mode,GameMode::Creative);assert_eq!(a.survival.use_counter,0);assert_eq!(witness(&a).unwrap(),stock);
+    let _session=begin_session_mode(&a,true,true).unwrap();
+    save_title(&mut a);verify(&a,"two-zero",0,65,false);detach(&a);drop(ticket);drop(a);
+    let foreign=cold_open(false);drop(foreign);
+    let mut a=cold_open(true);assert_eq!(a.survival.use_counter,0);
+    let slot=select_slot(&a,31);a.select_hotbar(slot);let inv=a.survival.inventory.clone();
+    let hp=add_non_egg_hopper(&mut a);check_hopper(&a,hp);
+    let site1=IVec3::new(a.player.pos.block_pos().x,219,a.player.pos.block_pos().z);aim_site(&mut a,site1,crate::block::STONE);
+    two_unchanged_click(&mut a,true);
+    let first=two_offer(&a,B4cObservation::explicit(0.25,0.75,0.125,0.03125)).unwrap();
+    assert_eq!(first.next,(1,0x0000_6800_0000_0003));two_unchanged_click(&mut a,false);
+    let durable=state().unwrap().prior;let meta=std::fs::read(path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    refuse_save(&mut a,&path,&durable,&meta,true);assert_eq!(state().unwrap().two_receipt,Some(first.clone()));
+    assert_eq!(a.survival.use_counter,0);assert_eq!(a.survival.inventory,inv);
+    let prior_count=a.mobs.len();a.use_right(true);assert_eq!(a.mobs.len(),prior_count+1);
+    assert_eq!(a.survival.use_counter,1);assert_eq!(a.survival.inventory,inv);assert_eq!(witness(&a).unwrap(),stock);
+    let first_body=*a.mobs.last().unwrap();let first_stamp=first_body.normal_cow_marker().unwrap();
+    assert_eq!(first_body.id,first.next.1);assert_eq!(first_stamp.token,1);assert_eq!(first_stamp.instance.raw(),INSTANCE);
+    let first_traits=first_body.normal_cow_finalized_traits().unwrap();
+    assert!(first_traits.left_handed()&&!first_body.is_juvenile()&&!first_body.egg_spawned()&&first_body.farm_kept);
+    assert_eq!(first_traits.modifier_bits(),(0.11485000000000001f64*0.625).to_bits());
+    assert_eq!(first_body.yaw.to_bits(),std::f32::consts::FRAC_PI_2.to_bits());
+    assert!(two_install(&a,first.clone()).is_err());two_unchanged_click(&mut a,true);two_unchanged_click(&mut a,false);
+    save_title(&mut a);verify(&a,"two-first",1,65,true);detach(&a);drop(a);
+    let mut a=cold_open(true);assert_eq!(a.survival.use_counter,1);check_hopper(&a,hp);
+    let first_row=rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==first_body.id).unwrap();
+    let live=a.mobs.iter().find(|m|m.id==first_body.id).unwrap();assert_eq!(live.normal_cow_marker(),Some(first_stamp));
+    assert_eq!(live.aabb(),first_body.aabb());assert_eq!(live.normal_cow_finalized_traits(),first_body.normal_cow_finalized_traits());
+    let s=state().unwrap();{let _scope=owner_scope(&s).unwrap();assert!(a.two_existing_key_refused(INSTANCE,s.epoch,&s.authority,first_body.id));}
+    assert!(two_install(&a,first.clone()).is_err());two_unchanged_click(&mut a,true);
+    let site2=site1+IVec3::new(-6,0,0);assert!(a.world.is_resident(site2));aim_site(&mut a,site2,crate::block::STONE);
+    let second=two_offer(&a,B4cObservation::explicit(0.5,0.125,0.75,0.5)).unwrap();
+    assert_eq!(second.next,(2,0x0000_6800_0000_0005));assert_ne!(first.ray,second.ray);assert_ne!(first.epoch,second.epoch);
+    assert!(two_install(&a,first.clone()).is_err());two_unchanged_click(&mut a,false);
+    // Real changed target while a receipt is pending cannot redirect it.
+    let look=(a.player.yaw,a.player.pitch);a.player.yaw+=std::f32::consts::PI;assert_ne!(two_ray(&a),Some(second.ray));
+    two_unchanged_click(&mut a,true);a.player.yaw=look.0;a.player.pitch=look.1;
+    assert_eq!(two_ray(&a),Some(second.ray));
+    let prior_count=a.mobs.len();a.use_right(true);assert_eq!(a.mobs.len(),prior_count+1);
+    assert_eq!(a.survival.use_counter,2);assert_eq!(a.survival.inventory,inv);assert_eq!(witness(&a).unwrap(),stock);
+    let second_body=*a.mobs.last().unwrap();let second_stamp=second_body.normal_cow_marker().unwrap();
+    assert_eq!(second_body.id,second.next.1);assert_eq!(second_stamp.token,2);assert_eq!(second_stamp.instance.raw(),INSTANCE);
+    let second_traits=second_body.normal_cow_finalized_traits().unwrap();
+    assert!(!second_traits.left_handed()&&!second_body.is_juvenile()&&!second_body.egg_spawned()&&second_body.farm_kept);
+    assert_eq!(second_traits.modifier_bits(),(0.11485000000000001f64*(-0.625)).to_bits());
+    assert_eq!(second_body.yaw.to_bits(),0.0f32.to_bits());
+    assert!(!second_body.aabb().intersects(first_body.aabb()));
+    assert_ne!(first_body.normal_cow_finalized_traits(),second_body.normal_cow_finalized_traits());
+    assert_eq!(rows(&a.mobs,a.farm_clock).into_iter().find(|r|r.id==first_body.id).unwrap(),first_row);
+    assert!(two_install(&a,second.clone()).is_err());two_unchanged_click(&mut a,true);
+    let pair=rows(&a.mobs,a.farm_clock);save_title(&mut a);verify(&a,"two-second",2,65,true);detach(&a);drop(a);
+    let mut a=cold_open(true);check_hopper(&a,hp);assert_eq!(a.survival.use_counter,2);assert_eq!(a.survival.inventory,inv);
+    assert_eq!(witness(&a).unwrap(),stock);assert_eq!(rows(&a.mobs,a.farm_clock),pair);
+    for prior in [first_body,second_body]{let m=a.mobs.iter().find(|m|m.id==prior.id).unwrap();assert_eq!(m.aabb(),prior.aabb());
+        assert_eq!(m.normal_cow_marker(),prior.normal_cow_marker());assert_eq!(m.normal_cow_finalized_traits(),prior.normal_cow_finalized_traits());}
+    assert!(two_install(&a,first).is_err()&&two_install(&a,second).is_err());
+    let site3=site1+IVec3::new(0,0,-6);assert!(a.world.is_resident(site3));aim_site(&mut a,site3,crate::block::STONE);
+    assert!(two_ray(&a).is_some());
+    assert!(two_offer(&a,B4cObservation::explicit(0.5,0.125,0.75,0.5)).is_err());
+    two_unchanged_click(&mut a,true);
+    let native=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,true,1.,0.05);
+    assert!(!native.deaths.iter().any(|d|d.id==first_body.id||d.id==second_body.id));
+    assert!(a.mobs.iter().any(|m|m.normal_cow_marker()==Some(first_stamp))&&a.mobs.iter().any(|m|m.normal_cow_marker()==Some(second_stamp)));
+    println!("NORMAL_EGG_CREATIVE_TWO_ACTUAL_OK actual_initial_source_counter0=1 actual_catalog65_four_owners=1 distinct_actual_App_right_rays2=1 fresh_receipts2=1 native_counter0_1_2=1 native_Cow_token1_2=1 inventory_and_stock65_exact=1 first_exact_native_cold_and_second_preserved=1 stale_receipt_held_wrong_ray_duplicate_key_pending_save_refused=1 native_cold_zero_first_second=1 no_third_no_regrant=1 native_postcold_update_only=1 no_RNG_or_ordinary_activation=1");
 }
