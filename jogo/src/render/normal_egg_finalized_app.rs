@@ -12,11 +12,15 @@ struct Owner{
     epoch:u64,ready:bool,observation:Option<B4cObservation>,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:Option<FarmRecord>,
     #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:bool,
+    #[cfg(feature="qa-normal-egg-hopper-durable")] h2:bool,
+    #[cfg(feature="qa-normal-egg-hopper-durable")] h2_receipts:Vec<finalized::H2Receipt>,
 }
 #[derive(Clone)]
 struct Attempt{
     app:usize,path:PathBuf,prior:Vec<u8>,prior_farm:Vec<u8>,rows:Vec<FarmRecord>,
     witness:B3bWitness,body:origin::Snapshot,archive_verified:bool,epoch:u64,
+    #[cfg(feature="qa-normal-egg-hopper-durable")] h2:bool,
+    #[cfg(feature="qa-normal-egg-hopper-durable")] h2_receipts:Vec<finalized::H2Receipt>,
 }
 thread_local!{
     static OWNER:RefCell<Option<Owner>>=const{RefCell::new(None)};
@@ -30,15 +34,33 @@ fn state()->Option<Owner>{OWNER.with(|v|v.borrow().clone())}
 fn replace(s:Owner){OWNER.with(|v|*v.borrow_mut()=Some(s));}
 fn attempt()->Option<Attempt>{ATTEMPT.with(|v|v.borrow().clone())}
 fn error(e:impl std::fmt::Debug)->String{format!("{e:?}")}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_owned_app(a:&App)->bool{state().is_some_and(|s|s.h2&&(s.app==Some(identity(a))||s.permit==Some(identity(a))))}
+fn owner_scope(s:&Owner)->Result<finalized::FinalizedScope,save::SaveError>{
+    #[cfg(feature="qa-normal-egg-hopper-durable")] if s.h2{return finalized::begin_hopper_scope(INSTANCE)}
+    let _=s;finalized::begin_finalized_scope(INSTANCE)
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_native(a:&App)->Result<finalized::H2Native,String>{
+    finalized::h2_native_snapshot(std::iter::once((&a.world,&a.tech)).chain(a.inactive.iter().map(|d|(&d.world,&d.tech)))).map_err(error)
+}
 fn witness(a:&App)->Result<B3bWitness,String>{
-    let r=inspect_app(a);let(rows,bits)=r.frozen().map_err(error)?;
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    let h2=h2_owned_app(a);
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    let r=if h2{h1_inspect_app(a)}else{inspect_app(a)};
+    #[cfg(not(feature="qa-normal-egg-hopper-durable"))]
+    let r=inspect_app(a);
+    let(rows,bits)=r.frozen().map_err(error)?;
     let mut out=vec![];
     for(p,s)in rows{
         let loc=match p{Place::Main(i)=>B3bPlace::Main(i),Place::Offhand=>B3bPlace::Offhand,
             Place::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Place::Drop(d,i)=>B3bPlace::Drop(d,i),
+            #[cfg(feature="qa-normal-egg-hopper-durable")] Place::Hopper(d,p,i) if h2=>B3bPlace::Hopper(d,p,i),
             _=>return Err("unsupported physical owner".into())};
         out.push((loc,s,bits.get(&p).copied()));
     }
+    #[cfg(feature="qa-normal-egg-hopper-durable")] if h2{return B3bWitness::h2_new(out).map_err(error)}
     B3bWitness::new(out).map_err(error)
 }
 fn rows(mobs:&[Mob],now:u64)->Vec<FarmRecord>{
@@ -96,7 +118,9 @@ fn anchor_matches(a:&App,s:&Owner)->bool{
     }else{!crate::farm_save::finalized_header(raw)}
 }
 fn same_checkpoint(a:&finalized::AppCheckpoint,b:&finalized::AppCheckpoint)->bool{
-    a.bytes==b.bytes&&a.anchor==b.anchor&&a.witness==b.witness&&a.body==b.body&&a.rows==b.rows&&a.clock==b.clock&&a.occupation==b.occupation
+    let same=a.bytes==b.bytes&&a.anchor==b.anchor&&a.witness==b.witness&&a.body==b.body&&a.rows==b.rows&&a.clock==b.clock&&a.occupation==b.occupation;
+    #[cfg(feature="qa-normal-egg-hopper-durable")] return same&&a.h2_native==b.h2_native;
+    #[cfg(not(feature="qa-normal-egg-hopper-durable"))] same
 }
 fn bound(s:&Owner)->Option<&FarmRecord>{
     s.committed.as_ref().and_then(|c|c.rows.iter().find(|r|matches!(r.extra,Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{..}))))
@@ -119,7 +143,9 @@ fn begin_session(a:&App)->Result<SessionGuard,String>{
     let s=Owner{root,path,prior,app:Some(identity(a)),permit:None,committed:None,witness:stock,authority,
         epoch:1,ready:false,observation:None,
         #[cfg(feature="qa-normal-egg-finalized-retirement")] retired:None,
-        #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:false};
+        #[cfg(feature="qa-normal-egg-finalized-retirement")] melee_permit:false,
+        #[cfg(feature="qa-normal-egg-hopper-durable")] h2:false,
+        #[cfg(feature="qa-normal-egg-hopper-durable")] h2_receipts:vec![]};
     if !path_matches(a,&s)||!anchor_matches(a,&s){return Err("initial path/anchor changed".into())}
     replace(s);Ok(SessionGuard)
 }
@@ -133,15 +159,25 @@ impl App{
         if new_city||!matches!(self.screen,ShellScreen::Playing|ShellScreen::Paused)||!world_ok(self)||!closed(self)
             ||!path_matches(self,&s)||!anchor_matches(self,&s)||attempt().is_some(){return Err("stale or incompatible finalized checkpoint".into())}
         let stock=witness(self)?;if stock!=s.witness{return Err("changed physical stock witness".into())}
-        let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+        let scope=owner_scope(&s).map_err(error)?;
         let body=body_checkpoint(self,&s)?;
-        if body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=65-body.highwater as u32||stock.len()!=4{
+        let mut shape=stock.len()==4;
+        #[cfg(feature="qa-normal-egg-hopper-durable")]
+        if s.h2{
+            let c=s.committed.as_ref().ok_or("H2 committed stock absent")?;
+            if body.highwater!=1||retired(&s)||!matches!(stock.len(),4|5)||body!=c.body{return Err("H2 actual body or stock shape".into())}
+            finalized::h2_chain(&c.witness,&stock,s.epoch,&s.h2_receipts).map_err(error)?;
+            shape=true;
+        }
+        if body.highwater>1||body.live.len()!=(if retired(&s){0}else{body.highwater as usize})||stock.total()!=65-body.highwater as u32||!shape{
             return Err("native body/stock conservation mismatch".into())
         }
         let farm=rows(&self.mobs,self.farm_clock);
         crate::farm_save::encode_finalized(&farm,INSTANCE).map_err(error)?;
         let prior_farm=self.world.farm_archive().to_vec();
-        ATTEMPT.with(|v|*v.borrow_mut()=Some(Attempt{app:identity(self),path:s.path,prior:s.prior,prior_farm,rows:farm,witness:stock,body,archive_verified:false,epoch:s.epoch}));
+        ATTEMPT.with(|v|*v.borrow_mut()=Some(Attempt{app:identity(self),path:s.path,prior:s.prior,prior_farm,rows:farm,witness:stock,body,archive_verified:false,epoch:s.epoch,
+            #[cfg(feature="qa-normal-egg-hopper-durable")] h2:s.h2,
+            #[cfg(feature="qa-normal-egg-hopper-durable")] h2_receipts:s.h2_receipts.clone()}));
         Ok(Some(SaveAttempt{_scope:scope}))
     }
     pub(in crate::render) fn b4c_save_attempt_active(&self)->bool{attempt().is_some_and(|a|a.app==identity(self))}
@@ -165,6 +201,14 @@ impl App{
                 ||self.world.farm_archive()!=a.prior_farm.as_slice(){return Err("projection changed before native writer".into())}
             let body=body_checkpoint(self,&s)?;
             if body!=a.body{return Err("body authority changed before native writer".into())}
+            #[cfg(feature="qa-normal-egg-hopper-durable")]
+            {
+                if a.h2!=s.h2||a.h2_receipts!=s.h2_receipts{return Err("H2 receipt chain changed before native writer".into())}
+                if s.h2{
+                    return finalized::app_persist_h2(path,&a.prior,&a.prior_farm,&a.rows,&a.body,&a.witness,&self.world,p,e,others,
+                        &self.weather,self.recipe_discovery.archived(),a.epoch,&a.h2_receipts).map_err(error)
+                }
+            }
             finalized::app_persist_mode(path,&a.prior,&a.prior_farm,&a.rows,&a.body,&a.witness,&self.world,p,e,others,&self.weather,self.recipe_discovery.archived(),retired(&s)).map_err(error)
         })())
     }
@@ -178,11 +222,15 @@ impl App{
                 ||c.checkpoint.rows!=a.rows||c.checkpoint.body!=a.body||c.checkpoint.witness!=a.witness
                 ||std::fs::read(&a.path).map_err(error)?!=c.checkpoint.bytes||witness(self)?!=a.witness
                 ||rows(&self.mobs,self.farm_clock)!=a.rows{return Err("durable checkpoint needs actual reopen".into())}
+            #[cfg(feature="qa-normal-egg-hopper-durable")]
+            if s.h2&&(c.checkpoint.h2_native.as_ref()!=Some(&h2_native(self)?)||a.h2_receipts!=s.h2_receipts){return Err("H2 actual native ownership requires reopen".into())}
             self.world.set_finalized_cow_farm_schema(&a.rows,INSTANCE).map_err(error)?;
             if self.world.farm_archive()!=c.checkpoint.anchor.as_slice(){return Err("durable anchor needs actual reopen".into())}
             Ok(())
         })();
         s.prior=c.checkpoint.bytes.clone();s.committed=Some(c.checkpoint);
+        #[cfg(feature="qa-normal-egg-hopper-durable")]
+        if result.is_ok(){s.h2_receipts.clear();}
         if result.is_err(){s.app=None;s.permit=None;s.ready=false;s.observation=None;}
         replace(s);result
     }
@@ -192,7 +240,7 @@ impl App{
         if s.permit!=Some(identity(self)){return if new{Err("exact finalized App permit required".into())}else{Ok(None)}}
         if !new||s.app.is_some()||self.current_world.is_some()||self.screen!=ShellScreen::Loading||has_stock(self)
             ||regular_world(&s.root,path).as_ref()!=Some(&s.path)||raw.as_ref()!=Some(&s.prior){return Err("wrong/stale finalized cold permit".into())}
-        let scope=finalized::begin_finalized_scope(INSTANCE).map_err(error)?;
+        let scope=owner_scope(&s).map_err(error)?;
         let actual=finalized::app_read_mode(&s.prior,INSTANCE,retired(&s)).map_err(error)?;
         if s.committed.as_ref().is_none_or(|c|!same_checkpoint(c,&actual)){return Err("cold checkpoint witness mismatch".into())}
         Ok(Some(scope))
@@ -223,6 +271,8 @@ fn detach(a:&App){
     let mut s=state().unwrap();assert_eq!(s.app,Some(identity(a)));assert_eq!(a.screen,ShellScreen::Title);
     assert!(closed(a)&&path_matches(a,&s)&&anchor_matches(a,&s));assert_eq!(witness(a).unwrap(),s.witness);
     let c=s.committed.as_ref().unwrap();assert_eq!(c.witness,s.witness);assert_eq!(c.bytes,s.prior);
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if s.h2{assert!(s.h2_receipts.is_empty());assert_eq!(c.h2_native.as_ref(),Some(&h2_native(a).unwrap()));}
     s.app=None;s.permit=None;s.ready=false;s.observation=None;
     #[cfg(feature="qa-normal-egg-finalized-retirement")] {s.melee_permit=false;}
     replace(s);
@@ -236,7 +286,9 @@ fn cold_open(permit:bool)->Box<App>{
         frames(&mut a);let mut s=state().unwrap();assert_eq!(s.permit,Some(identity(&a)));assert!(path_matches(&a,&s)&&anchor_matches(&a,&s)&&world_ok(&a));
         let c=s.committed.clone().unwrap();assert_eq!(witness(&a).unwrap(),c.witness);assert_eq!(rows(&a.mobs,a.farm_clock),c.rows);
         assert_eq!(a.native_clock,Some(c.clock));assert_eq!(a.world.engine_occupation.as_ref(),Some(&c.occupation));
-        let _scope=finalized::begin_finalized_scope(INSTANCE).unwrap();s.epoch+=1;
+        #[cfg(feature="qa-normal-egg-hopper-durable")]
+        if s.h2{assert!(s.h2_receipts.is_empty());assert_eq!(c.h2_native.as_ref(),Some(&h2_native(&a).unwrap()));}
+        let _scope=owner_scope(&s).unwrap();s.epoch+=1;
         s.authority=a.b4c_restore_body_authority(INSTANCE,s.epoch,Some(c.body.clone())).unwrap();
         s.app=Some(identity(&a));s.permit=None;s.ready=c.body.highwater==0;s.observation=None;replace(s);
         assert!(!active(&a)&&!a.spawn_egg_active());
@@ -255,11 +307,18 @@ fn export(name:&str,b:&[u8]){
 }
 fn verify(a:&App,label:&str,highwater:u64,total:u32,hpc:bool){
     let s=state().unwrap();assert!(path_matches(a,&s)&&anchor_matches(a,&s));
+    let _scope_owner=s.clone();
     let c=s.committed.unwrap();assert_eq!(c.body.highwater,highwater);assert_eq!(c.body.live.len(),highwater as usize);
-    assert_eq!(c.witness.total(),total);assert_eq!(c.witness.len(),4);assert_eq!(witness(a).unwrap(),c.witness);
+    assert_eq!(c.witness.total(),total);
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if _scope_owner.h2{assert!(matches!(c.witness.len(),4|5));assert_eq!(c.h2_native.as_ref(),Some(&h2_native(a).unwrap()));}
+    else{assert_eq!(c.witness.len(),4);}
+    #[cfg(not(feature="qa-normal-egg-hopper-durable"))]
+    assert_eq!(c.witness.len(),4);
+    assert_eq!(witness(a).unwrap(),c.witness);
     assert_eq!(c.rows,rows(&a.mobs,a.farm_clock));assert_eq!(a.world.farm_archive(),c.anchor.as_slice());
     assert!(save::game_from_bytes(&c.bytes).is_err());
-    let _scope=finalized::begin_finalized_scope(INSTANCE).unwrap();
+    let _scope=owner_scope(&_scope_owner).unwrap();
     let loaded=finalized::app_read(&c.bytes,INSTANCE).unwrap();assert!(same_checkpoint(&loaded,&c));
     let stripped=finalized::app_strip(&c.bytes,INSTANCE).unwrap();let forged=finalized::app_forged_old(&c.bytes,INSTANCE).unwrap();
     assert!(save::game_from_bytes(&stripped).is_err());assert!(save::game_from_bytes(&forged).is_err());
@@ -270,6 +329,13 @@ fn verify(a:&App,label:&str,highwater:u64,total:u32,hpc:bool){
     assert_eq!(&stripped[f+4..f+8],b"NWC1");assert_eq!(&stripped[start-4..start],b"NWCF");
     if hpc{assert_eq!(&stripped[start-8..start-4],b"HPC1");}else{assert_ne!(&stripped[start-8..start-4],b"HPC1");}
     export(&format!("app-outer-{label}.dvxl"),&c.bytes);export(&format!("app-stripped-{label}.dvxl"),&stripped);export(&format!("app-forged-old-{label}.dvxl"),&forged);
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if _scope_owner.h2{
+        export(&format!("app-numeric-{label}.dvxl"),&numeric);
+        if c.h2_native.as_ref().unwrap().iter().any(|r|r.3.iter().flatten().any(|s|egg(*s))){
+            finalized::h2_codec_refusals(&c.bytes).unwrap();
+        }
+    }
 }
 fn observation(a:&App,value:Option<B4cObservation>){
     let mut s=state().unwrap();assert_eq!(s.app,Some(identity(a)));assert!(s.ready);
@@ -404,6 +470,8 @@ fn normal_egg_finalized_app_b4c_actual_process(){
     assert_eq!(a.mobs.iter().filter(|m|m.normal_cow_marker()==Some(stamp)).count(),1);
     println!("NORMAL_EGG_B4C_ACTUAL_OK ordinary_create_acquire65_four_holders=1 pre_click_save_cold_zero=1 actual_initial_ray_append_debit31_to30_token1=1 explicit_one_shot_observations=1 raw_traits_native_update2=1 actual_save_title_cold64_claim1=2 no_regrant_no_duplicate=1 no_source_rng_AI_base_or_default=1");
     println!("NORMAL_EGG_B4C_REFUSALS_OK before_cold_missing_invalid_slab_occupied_blocked_stale_foreign_unsupported_eco_aggregate_temp=1 zero_live_side_effects=1 observation_retained_until_success=1 missing_body_save_refused=1 no_death_or_retirement_claim=1 prior_bytes_anchor_untouched=1");
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if std::env::var_os("TC_NORMAL_EGG_H2_ROOT").is_some(){h2_actual(a,body.id,hp);return;}
     #[cfg(feature="qa-normal-egg-hopper-ownership")]
     if std::env::var_os("TC_NORMAL_EGG_H1_ROOT").is_some(){h1_actual(a,body.id,hp);return;}
     #[cfg(feature="qa-normal-egg-finalized-retirement")]
@@ -720,4 +788,190 @@ fn h1_actual(mut a:Box<App>,body_id:u64,hp:IVec3){
     assert!(a.chests[&src].is_empty());assert!(a.chests[&sink].slots[0].is_none());
     println!("NORMAL_EGG_H1_ACTUAL_OK actual_ray_five_slot_ui_output5_tail4_pull=1 full_destination_power_lock_cooldown8_to0=1 slot0_once_native_tail4 exact_physical64=1 no_raw_cow_or_digital_aggregate=1 native_App_tick_no_chunk_load=1");
     println!("NORMAL_EGG_H1_REFUSALS_OK invalid_native_owner_refused=1 old_save_refuses_all5_and_tail_only=1 prior_file_farm_mirror_untouched=1 original_physical_rows_returned_actual_save_cold_body_traits=1 no_regrant=1 no_schema_or_full_update_claim=1");
+}
+
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_activate(a:&App){
+    let mut s=state().unwrap();assert!(!s.h2&&s.h2_receipts.is_empty());
+    let root=PathBuf::from(std::env::var_os("TC_NORMAL_EGG_H2_ROOT").expect("exact isolated H2 root")).canonicalize().unwrap();
+    assert_eq!(root,s.root);assert_eq!(root,std::env::current_dir().unwrap().canonicalize().unwrap());
+    assert!(std::env::var_os("TC_NORMAL_EGG_H1_ROOT").is_none()&&std::env::var_os("TC_NORMAL_EGG_B4D_ROOT").is_none());
+    assert_eq!(s.app,Some(identity(a)));assert!(world_ok(a)&&closed(a)&&path_matches(a,&s)&&anchor_matches(a,&s));
+    assert!(!s.ready&&s.observation.is_none()&&!retired(&s));
+    let old=s.committed.as_ref().unwrap();assert_eq!(old.body.highwater,1);assert_eq!(old.body.live.len(),1);
+    assert_eq!(old.witness.total(),64);
+    let _scope=finalized::begin_hopper_scope(INSTANCE).unwrap();
+    let loaded=finalized::app_read(&s.prior,INSTANCE).unwrap();let mut expected=old.clone();
+    expected.h2_native=Some(h2_native(a).unwrap());assert!(same_checkpoint(&loaded,&expected));
+    s.committed=Some(loaded);s.h2=true;replace(s);
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_place(p:Place)->B3bPlace{match p{
+    Place::Main(i)=>B3bPlace::Main(i),Place::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Place::Hopper(d,p,i)=>B3bPlace::Hopper(d,p,i),
+    _=>panic!("unsupported H2 transfer place"),}}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_move(a:&mut App,from:Place,to:Place,act:impl FnOnce(&mut App)){
+    let mut s=state().unwrap();
+    assert!(s.h2&&s.app==Some(identity(a))&&s.permit.is_none()&&!s.ready&&!retired(&s)&&s.observation.is_none()
+        &&attempt().is_none()&&a.screen==ShellScreen::Playing&&closed(a)&&world_ok(a)&&path_matches(a,&s)&&anchor_matches(a,&s));
+    let before=witness(a).unwrap();assert_eq!(before,s.witness);
+    let native_before=h2_native(a).unwrap();
+    let receipt=finalized::h2_receipt(&before,h2_place(from),h2_place(to),s.epoch,s.h2_receipts.len()).unwrap();
+    let snap=s.committed.as_ref().unwrap().body.clone();
+    let authority=s.authority.clone();
+    act(a);
+    let post=(||->Result<B3bWitness,String>{
+        if !closed(a)||!world_ok(a)||!path_matches(a,&s)||!anchor_matches(a,&s)||a.screen!=ShellScreen::Playing||attempt().is_some(){return Err("H2 post-action owner mismatch".into())}
+        let now=state().ok_or("H2 owner disappeared")?;
+        if now.app!=s.app||now.prior!=s.prior||now.epoch!=s.epoch||now.authority!=authority||now.committed.as_ref().is_none_or(|c|c.body!=snap)
+            ||now.h2_receipts!=s.h2_receipts||now.witness!=before{return Err("H2 transaction owner changed".into())}
+        let after=witness(a)?;let native_after=h2_native(a)?;
+        if &after!=receipt.after(){return Err("H2 actual physical transfer differs from predicted one-item receipt".into())}
+        for (place,source) in [(from,true),(to,false)]{
+            if let Place::Hopper(d,p,i)=place{
+                let b=native_before.iter().find(|r|r.0==d&&r.1==p).ok_or("missing native source hopper")?;
+                let q=native_after.iter().find(|r|r.0==d&&r.1==p).ok_or("missing native destination hopper")?;
+                let one=Some(ItemStack::new(&a.items,spawn_egg::COW,1));
+                if (source&&(b.3[i as usize]!=one||q.3[i as usize].is_some()))
+                    ||(!source&&(b.3[i as usize].is_some()||q.3[i as usize]!=one))
+                    ||(0..5).any(|j|j!=i as usize&&b.3[j]!=q.3[j]){return Err("H2 native slot/mirror differs".into())}
+            }
+        }
+        Ok(after)
+    })();
+    match post{Ok(after)=>{s.witness=after;s.h2_receipts.push(receipt);replace(s);},
+        Err(e)=>{s.app=None;s.permit=None;s.ready=false;replace(s);panic!("{e}")}}
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_cold(mut a:Box<App>,label:&str,body_id:u64)->Box<App>{
+    let live=*a.mobs.iter().find(|m|m.id==body_id).unwrap();
+    let mark=live.normal_cow_marker();let traits=live.normal_cow_finalized_traits();assert!(mark.is_some()&&traits.is_some());
+    let native=h2_native(&a).unwrap();let stock=witness(&a).unwrap();
+    save_title(&mut a);verify(&a,label,1,64,true);
+    assert!(state().unwrap().h2_receipts.is_empty());detach(&a);drop(a);
+    let a=cold_open(true);
+    assert_eq!(witness(&a).unwrap(),stock);assert_eq!(h2_native(&a).unwrap(),native);
+    assert_eq!(a.mobs.iter().filter(|m|m.id==body_id&&m.normal_cow_marker()==mark&&m.normal_cow_finalized_traits()==traits).count(),1);
+    assert_eq!(a.mobs.iter().filter(|m|m.normal_cow_marker()==mark).count(),1);
+    a
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_actual(mut a:Box<App>,body_id:u64,hp:IVec3){
+    use crate::{block::{AIR,CHEST,HOPPER,LEVER_OFF,LEVER_ON,STONE},item::{ITEM_STONE,ITEM_SEEDS,ITEM_COAL,ITEM_BONE_MEAL}};
+    h2_activate(&a);
+    let owner=state().unwrap();let original=h1_snapshot(&a);let original_witness=witness(&a).unwrap();
+    let one=ItemStack::new(&a.items,spawn_egg::COW,1);
+    let (old_place,old_pos,old_slot)=original.0.iter().find_map(|(&k,&s)|match k{
+        Place::Chest(d,[x,y,z],i) if d==0&&s==one=>Some((k,IVec3::new(x,y,z),i)),_=>None
+    }).expect("existing singleton Cow chest");
+    let d=a.world.dimension.id();let free=a.survival.inventory.slots[..9].iter().position(Option::is_none).unwrap();
+    let empty=a.survival.inventory.slots[..9].iter().enumerate().find(|(i,s)|*i!=free&&s.is_none()).unwrap().0;
+    let inv=Place::Main(free as u16);let start=a.player.pos.block_pos();
+    let near=|p:IVec3,q:IVec3|p.x.abs_diff(q.x)<=4&&p.z.abs_diff(q.z)<=4;
+    let cow_pos=a.mobs.iter().find(|m|m.id==body_id).unwrap().pos.block_pos();
+    let p=[(10,8),(8,10),(-10,8),(10,-8),(-10,-8),(8,-10)].into_iter()
+        .map(|(x,z)|IVec3::new(start.x+x,219,start.z+z)).find(|&p|{
+            !near(p,hp)&&!near(p,old_pos)&&!near(p,cow_pos)
+                &&a.drops.iter().filter(|d|egg(d.stack)).all(|d|!near(p,d.pos.block_pos()))
+                &&(p.x-3..=p.x+1).all(|x|(p.z-1..=p.z+1).all(|z|{
+                    let q=IVec3::new(x,219,z);a.world.is_resident(q)&&a.streamer.is_active(ChunkPos::from_world(x,z))
+                }))
+        }).expect("active resident fixture without chunk load");
+    let src=p+IVec3::new(0,1,0);let sink=p+IVec3::new(0,-1,0);let lever=p+IVec3::new(0,0,1);
+    for x in p.x-3..=p.x+1{for z in p.z-1..=p.z+1{for y in 218..=222{
+        let q=IVec3::new(x,y,z);assert!(a.world.is_resident(q)&&a.streamer.is_active(ChunkPos::from_world(q.x,q.z)));a.world.set_block_quiet(q,AIR);
+    }}}
+    a.world.set_block_quiet(p,HOPPER);a.world.set_block_quiet(src,CHEST);a.world.set_block_quiet(sink,CHEST);a.world.set_block_quiet(lever,LEVER_ON);
+    for q in [src,sink]{a.open_chest(q);a.close_ui();assert!(a.chests[&q].is_empty());}
+    h1_open_hopper(&mut a,p,empty);a.close_ui();
+    assert!(a.tech.kinetic.nodes[&p].common_hopper_valid(&a.items));assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None;5]));
+    let mut chunks=a.world.chunk_count();let sink_place=Place::Chest(d,xyz(sink),0);let src_place=Place::Chest(d,xyz(src),0);
+    // Actual split, not a fixed four-row assumption.
+    let main=select_slot(&a,30);let main_place=Place::Main(main as u16);let h0=Place::Hopper(d,xyz(p),0);
+    h2_move(&mut a,main_place,h0,|a|{
+        h1_open_hopper(a,p,empty);let l=a.hopper_qa_layout();
+        ui(a,l.inventory[main],false);assert_eq!(a.cursor_stack.unwrap().count,30);
+        ui(a,l.chest[0],true);assert_eq!(a.cursor_stack.unwrap().count,29);
+        ui(a,l.inventory[main],false);assert!(a.cursor_stack.is_none());a.close_ui();
+    });
+    assert_eq!(witness(&a).unwrap().len(),5);assert_eq!(a.survival.inventory.slots[main].unwrap().count,29);
+    a=h2_cold(a,"h2-split",body_id);chunks=a.world.chunk_count();
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap()[0],Some(one));
+    h2_move(&mut a,h0,main_place,|a|{
+        h1_open_hopper(a,p,empty);let l=a.hopper_qa_layout();ui(a,l.chest[0],false);h1_cursor(a,one);
+        ui(a,l.inventory[main],false);assert!(a.cursor_stack.is_none());a.close_ui();
+    });
+    assert_eq!(a.survival.inventory.slots[main].unwrap().count,30);assert_eq!(witness(&a).unwrap(),original_witness);
+    a=h2_cold(a,"h2-merged",body_id);chunks=a.world.chunk_count();
+    println!("NORMAL_EGG_H2_SPLIT_OK actual_UI_30_to_29_plus1=1 exact_rows4_5_4=1 cold_both=1");
+    // Same physical singleton used one time per native slot, no raw egg grant.
+    h2_move(&mut a,old_place,inv,|a|h1_chest_move(a,old_pos,old_slot,free,true,one));
+    for slot in 0..5{
+        a.world.set_block_quiet(lever,LEVER_ON);assert!(crate::redstone::power_at(&a.world,p)>0);
+        let dest=Place::Hopper(d,xyz(p),slot as u8);
+        h2_move(&mut a,inv,dest,|a|h1_hopper_move(a,p,slot,free,empty,one));
+        let slots=a.tech.kinetic.nodes[&p].common_hopper_slots().unwrap();assert_eq!(slots[slot],Some(one));assert_eq!(slots.into_iter().flatten().count(),1);
+        if slot==0{
+            let s=state().unwrap();let meta=std::fs::read(s.path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+            let mut bad=s.clone();bad.h2_receipts.clear();replace(bad);
+            refuse_save(&mut a,&s.path,&s.prior,&meta,false);assert_eq!(a.world.farm_archive(),s.committed.as_ref().unwrap().anchor.as_slice());
+            let mut bad=s.clone();bad.h2_receipts.push(bad.h2_receipts[0].clone());replace(bad);
+            refuse_save(&mut a,&s.path,&s.prior,&meta,false);
+            let mut bad=s.clone();assert_eq!(bad.h2_receipts.len(),2);bad.h2_receipts.reverse();replace(bad);
+            refuse_save(&mut a,&s.path,&s.prior,&meta,false);
+            assert!(finalized::h2_chain(&s.committed.as_ref().unwrap().witness,&s.witness,s.epoch+1,&s.h2_receipts).is_err());
+            replace(s.clone());
+            let tmp=s.path.with_extension("tmp");assert!(!tmp.exists());std::fs::write(&tmp,b"H2 disposable occupied temp").unwrap();
+            refuse_save(&mut a,&s.path,&s.prior,&meta,false);assert_eq!(std::fs::read(&tmp).unwrap(),b"H2 disposable occupied temp");std::fs::remove_file(tmp).unwrap();
+            assert_eq!(a.world.farm_archive(),s.committed.as_ref().unwrap().anchor.as_slice());
+            assert_eq!(witness(&a).unwrap(),s.witness);
+            println!("NORMAL_EGG_H2_RECEIPT_REFUSALS_OK missing_chain=1 duplicate_chain=1 reversed_chain=1 stale_epoch=1 occupied_temp=1 prior_file_anchor_preserved=1");
+        }
+        let before=witness(&a).unwrap();h1_tick(&mut a,chunks);assert_eq!(witness(&a).unwrap(),before);
+        assert!(a.chests[&sink].is_empty());
+        a=h2_cold(a,&format!("h2-slot{slot}"),body_id);chunks=a.world.chunk_count();
+        assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some(slots));
+        a.world.set_block_quiet(lever,LEVER_OFF);assert_eq!(crate::redstone::power_at(&a.world,p),0);
+        h2_move(&mut a,dest,sink_place,|a|h1_tick(a,chunks));
+        assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None;5]));assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,8);
+        a=h2_cold(a,&format!("h2-output{slot}"),body_id);chunks=a.world.chunk_count();
+        for left in (0..8).rev(){let stock=witness(&a).unwrap();h1_tick(&mut a,chunks);assert_eq!(witness(&a).unwrap(),stock);assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,left);}
+        h2_move(&mut a,sink_place,inv,|a|h1_chest_move(a,sink,0,free,true,one));
+    }
+    // Non-egg authored blockers are set only while hopper contains no Cow.
+    let blockers=[Some(ItemStack::new(&a.items,ITEM_STONE,1)),Some(ItemStack::new(&a.items,ITEM_SEEDS,1)),
+        Some(ItemStack::new(&a.items,ITEM_COAL,1)),Some(ItemStack::new(&a.items,ITEM_BONE_MEAL,1)),None];
+    assert!(a.tech.kinetic.nodes.get_mut(&p).unwrap().replace_common_hopper_slots(blockers,&a.items));
+    assert!(a.chests[&sink].is_empty());a.chests.get_mut(&sink).unwrap().slots=[Some(ItemStack::new(&a.items,ITEM_STONE,64));27];
+    h2_move(&mut a,inv,src_place,|a|h1_chest_move(a,src,0,free,false,one));
+    a.world.set_block_quiet(lever,LEVER_ON);let stock=witness(&a).unwrap();h1_tick(&mut a,chunks);assert_eq!(witness(&a).unwrap(),stock);
+    a.world.set_block_quiet(lever,LEVER_OFF);let tail=Place::Hopper(d,xyz(p),4);
+    h2_move(&mut a,src_place,tail,|a|h1_tick(a,chunks));
+    let mut exact=blockers;exact[4]=Some(one);assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some(exact));
+    assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,8);
+    a=h2_cold(a,"h2-tail-pull",body_id);chunks=a.world.chunk_count();assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some(exact));
+    assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,8);
+    let s=state().unwrap();let meta=std::fs::read(s.path.parent().unwrap().join(shell::WORLD_META_FILE)).unwrap();
+    a.world.set_block_quiet(p,STONE);assert!(witness(&a).is_err());
+    refuse_save(&mut a,&s.path,&s.prior,&meta,false);a.world.set_block_quiet(p,HOPPER);
+    assert_eq!(witness(&a).unwrap(),s.witness);assert_eq!(a.world.farm_archive(),s.committed.as_ref().unwrap().anchor.as_slice());
+    for left in (0..8).rev(){let stock=witness(&a).unwrap();h1_tick(&mut a,chunks);assert_eq!(witness(&a).unwrap(),stock);assert_eq!(a.tech.kinetic.nodes[&p].hopper_cooldown,left);}
+    h1_open_hopper(&mut a,p,empty);let l=a.hopper_qa_layout();
+    a.keys.insert(KeyCode::ShiftLeft);for i in 0..4{ui(&mut a,l.chest[i],false);}a.keys.remove(&KeyCode::ShiftLeft);a.close_ui();
+    assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None,None,None,None,Some(one)]));
+    let stock=witness(&a).unwrap();h1_tick(&mut a,chunks);assert_eq!(witness(&a).unwrap(),stock);
+    assert_eq!(a.chests[&sink].slots,[Some(ItemStack::new(&a.items,ITEM_STONE,64));27]);
+    a=h2_cold(a,"h2-tail-full",body_id);chunks=a.world.chunk_count();
+    a.open_chest(sink);let(l,_)=a.chest_layout_for(false);
+    a.keys.insert(KeyCode::ShiftLeft);ui(&mut a,l.chest[0],false);a.keys.remove(&KeyCode::ShiftLeft);a.close_ui();
+    h2_move(&mut a,tail,sink_place,|a|h1_tick(a,chunks));assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None;5]));
+    let back=a.survival.inventory.slots.iter().position(Option::is_none).unwrap();let back_place=Place::Main(back as u16);
+    h2_move(&mut a,sink_place,back_place,|a|h1_chest_move(a,sink,0,back,true,one));
+    h2_move(&mut a,back_place,old_place,|a|h1_chest_move(a,old_pos,old_slot,back,false,one));
+    assert_eq!(h1_snapshot(&a),original);assert_eq!(witness(&a).unwrap(),original_witness);
+    a=h2_cold(a,"h2-returned",body_id);chunks=a.world.chunk_count();
+    assert_eq!(witness(&a).unwrap(),original_witness);assert_eq!(a.tech.kinetic.nodes[&p].common_hopper_slots(),Some([None;5]));
+    assert_eq!(a.world.chunk_count(),chunks);assert_eq!(state().unwrap().committed.unwrap().body,owner.committed.unwrap().body);
+    println!("NORMAL_EGG_H2_ACTUAL_OK actual_UI_hopper_slots5_cold=1 actual_output5_cold=1 actual_tail4_pull_full_cold=1 power_lock_cooldown8_to0=1 exact_all_native_slots_cooldown=1 stock64_one_hopper63_other=1 return_cold_no_regrant=1 no_raw_Cow_or_chunk_load=1");
+    println!("NORMAL_EGG_H2_INVALID_OWNER_OK prior_file_FAR8_unchanged=1");
 }

@@ -8,13 +8,30 @@ thread_local!{
     static FINAL_SCOPE:Cell<Option<u128>>=const{Cell::new(None)};
     static FINAL_READ:RefCell<Option<HolderLedger>>=const{RefCell::new(None)};
     static FINAL_WRITE:RefCell<Option<HolderLedger>>=const{RefCell::new(None)};
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    static FINAL_HOPPER:Cell<bool>=const{Cell::new(false)};
 }
 pub(crate) struct FinalizedScope{_clock:ClockScopeGuard}
-impl Drop for FinalizedScope{fn drop(&mut self){FINAL_SCOPE.with(|v|v.set(None));}}
+impl Drop for FinalizedScope{fn drop(&mut self){
+    #[cfg(feature="qa-normal-egg-hopper-durable")] FINAL_HOPPER.with(|v|v.set(false));
+    FINAL_SCOPE.with(|v|v.set(None));
+}}
 pub(crate) fn begin_finalized_scope(instance:u128)->Result<FinalizedScope,SaveError>{
     if instance==0||FINAL_SCOPE.with(|v|v.get().is_some()){return Err(fail())}
     let clock=begin_clock_scope(instance)?;
     FINAL_SCOPE.with(|v|v.set(Some(instance)));Ok(FinalizedScope{_clock:clock})
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn begin_hopper_scope(instance:u128)->Result<FinalizedScope,SaveError>{
+    if instance!=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5||FINAL_HOPPER.with(Cell::get){return Err(fail())}
+    let scope=begin_finalized_scope(instance)?;FINAL_HOPPER.with(|v|v.set(true));Ok(scope)
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn hopper_scope()->bool{FINAL_HOPPER.with(Cell::get)&&scope_instance().is_some()}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(in crate::save) fn h2_expected_tail()->bool{
+    hopper_scope()&&reading()&&FINAL_READ.with(|v|v.borrow().as_ref().is_some_and(|l|
+        l.rows.iter().filter(|r|matches!(r.loc,Locator::Hopper(..))).count()==1))
 }
 pub(crate) fn scope_instance()->Option<u128>{
     FINAL_SCOPE.with(Cell::get).filter(|i|scoped(*i))
@@ -73,6 +90,12 @@ fn validate_worlds_mode<'a>(active:&'a World,others:impl IntoIterator<Item=&'a W
 fn validate_loaded(g:&SaveGame,l:&HolderLedger)->Result<(),SaveError>{
     if g.base_seed!=197||g.dimension!=Dimension::Overworld||g.player.is_none()||g.ecossistema.is_some(){return Err(fail())}
     validate_worlds(&g.world,g.others.iter().map(|d|&d.world),l)?;
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if hopper_scope(){
+        if let Some(projected)=common_hopper_profile::h2_projection(g)?{
+            if h2_loaded_rows(g,&projected)?!=l.rows{return Err(fail())}return Ok(())
+        }
+    }
     if loaded_rows(g)?!=l.rows{return Err(fail())}Ok(())
 }
 fn native_clock_exact<'a>(worlds:impl IntoIterator<Item=&'a World>+Clone)->bool{
@@ -119,7 +142,14 @@ fn split(raw:&[u8])->Result<(Vec<u8>,HolderLedger),SaveError>{
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(fail)?;
     let l=HolderLedger::parse(&raw[start..f])?;
     let mut base=raw[..start].to_vec();base[4..8].copy_from_slice(&v.to_le_bytes());let crc=crc32(&base);base.extend(crc.to_le_bytes());
-    if !inner(&base){return Err(fail())}Ok((base,l))
+    if !inner(&base){return Err(fail())}
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if l.rows.iter().any(|r|matches!(r.loc,Locator::Hopper(..))){
+        let occ=strip_native(&base,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16)?;
+        let clock=strip_native(&occ,native_clock_profile::VERSION,b"NWCF",21,21)?;
+        if save_version_of(&clock)!=Some(common_hopper_profile::VERSION){return Err(fail())}
+    }
+    Ok((base,l))
 }
 fn raw_wrap(base:&[u8],l:&HolderLedger)->Result<Vec<u8>,SaveError>{
     if !inner(base)||!ledger_valid(l){return Err(fail())}
@@ -154,6 +184,12 @@ fn materialize_with(w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&S
     #[cfg(not(feature="qa-normal-egg-finalized-app"))]
     let expected=w.farm_archive();
     if decoded!=*l||g.world.farm_archive()!=expected||g.world.native_clock!=w.native_clock||g.world.engine_occupation!=w.engine_occupation{return Err(fail())}
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if hopper_scope(){
+        let mut dims=vec![(w,e.tech.ok_or_else(fail)?)];
+        for (w,e) in others{dims.push((*w,e.tech.ok_or_else(fail)?));}
+        if common_hopper_profile::h2_snapshot(dims)?!=common_hopper_profile::h2_loaded_snapshot(&g)?{return Err(fail())}
+    }
     Ok((base,full))
 }
 fn regular(path:&Path)->bool{
@@ -196,9 +232,12 @@ pub(in crate::save) fn projected_farm(w:&World,others:&[(&World,&SaveExtras<'_>)
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 fn witness_from_rows(rows:&[OwnedRow])->Result<B3bWitness,SaveError>{
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if hopper_scope()&&(rows.len()==5||rows.iter().any(|r|matches!(r.loc,Locator::Hopper(..)))){return h2_from_rows(rows)}
     B3bWitness::new(rows.iter().map(|r|{
         let place=match r.loc{Locator::Main(i)=>B3bPlace::Main(i),Locator::Offhand=>B3bPlace::Offhand,
-            Locator::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Locator::Drop(d,i)=>B3bPlace::Drop(d,i)};
+            Locator::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Locator::Drop(d,i)=>B3bPlace::Drop(d,i),
+            #[cfg(feature="qa-normal-egg-hopper-durable")] Locator::Hopper(d,p,i)=>B3bPlace::Hopper(d,p,i)};
         (place,r.stack,r.drop)
     }).collect())
 }
@@ -219,7 +258,13 @@ fn app_ledger(snapshot:&origin::Snapshot,witness:&B3bWitness)->Result<HolderLedg
 fn app_ledger_mode(snapshot:&origin::Snapshot,witness:&B3bWitness,retired:bool)->Result<HolderLedger,SaveError>{
     if retired&&(!cfg!(feature="qa-normal-egg-finalized-retirement")||snapshot.highwater!=1||!snapshot.live.is_empty()){return Err(fail())}
     if !snapshot.items.is_empty()||snapshot.highwater>1||(!retired&&snapshot.live.len()!=snapshot.highwater as usize)
-        ||snapshot.issued.len()!=snapshot.live.len()||witness.len()!=4||witness.total()!=65-snapshot.highwater as u32{return Err(fail())}
+        ||snapshot.issued.len()!=snapshot.live.len()||witness.total()!=65-snapshot.highwater as u32{return Err(fail())}
+    let mut shape=witness.len()==4;
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    if hopper_scope()&&snapshot.highwater==1&&!retired{
+        shape=h2_from_rows(witness.owned_rows()).is_ok();
+    }
+    if !shape{return Err(fail())}
     let claims=snapshot.live.iter().zip(&snapshot.issued).map(|(c,i)|{
         let origin::Key::Mob(id)=c.key else{return Err(fail())};
         if c.token!=i.token||c.key!=i.key||c.kind!=origin::Kind::Mob(MobKind::Cow)||c.dimension!=Dimension::Overworld{return Err(fail())}
@@ -234,6 +279,8 @@ pub(crate) struct AppCheckpoint{
     pub(crate) bytes:Vec<u8>,pub(crate) anchor:Vec<u8>,pub(crate) witness:B3bWitness,pub(crate) body:origin::Snapshot,
     pub(crate) rows:Vec<FarmRecord>,pub(crate) clock:crate::native_world_clock::Clock,
     pub(crate) occupation:crate::slime_population::EngineOccupation,
+    #[cfg(feature="qa-normal-egg-hopper-durable")]
+    pub(crate) h2_native:Option<H2Native>,
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_read(raw:&[u8],instance:u128)->Result<AppCheckpoint,SaveError>{
@@ -251,7 +298,9 @@ pub(crate) fn app_read_mode(raw:&[u8],instance:u128,retired:bool)->Result<AppChe
     let witness=witness_from_rows(&l.rows)?;
     if app_ledger_mode(&body,&witness,retired)?!=l{return Err(fail())}
     Ok(AppCheckpoint{bytes:raw.to_vec(),anchor:g.world.farm_archive().to_vec(),rows:g.world.farm_records(),witness,body,
-        clock:g.world.native_clock.ok_or_else(fail)?,occupation:g.world.engine_occupation.clone().ok_or_else(fail)?})
+        clock:g.world.native_clock.ok_or_else(fail)?,occupation:g.world.engine_occupation.clone().ok_or_else(fail)?,
+        #[cfg(feature="qa-normal-egg-hopper-durable")]
+        h2_native:if hopper_scope(){Some(common_hopper_profile::h2_loaded_snapshot(&g)?)}else{None}})
 }
 #[cfg(feature="qa-normal-egg-finalized-app")]
 pub(crate) fn app_strip(raw:&[u8],instance:u128)->Result<Vec<u8>,SaveError>{app_read(raw,instance)?;split(raw).map(|x|x.0)}
@@ -318,6 +367,145 @@ pub(crate) fn app_persist_mode(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[Fa
         ||w.farm_archive()!=prior_farm||!unchanged(path,Some(prior)){return Err(fail())}
     checked_save_write_in_scope(path,&full,&[VERSION])?;
     Ok(AppCommit{checkpoint,previous_farm:prior_farm.to_vec()})
+}
+
+
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) type H2Native=common_hopper_profile::H2Native;
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn h2_native_snapshot<'a>(dims:impl IntoIterator<Item=(&'a World,&'a TechState)>)->Result<H2Native,SaveError>{
+    common_hopper_profile::h2_snapshot(dims)
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_from_rows(rows:&[OwnedRow])->Result<B3bWitness,SaveError>{
+    B3bWitness::h2_new(rows.iter().map(|r|{
+        let p=match r.loc{Locator::Main(i)=>B3bPlace::Main(i),Locator::Offhand=>B3bPlace::Offhand,
+            Locator::Chest(d,p,i)=>B3bPlace::Chest(d,p,i),Locator::Drop(d,i)=>B3bPlace::Drop(d,i),
+            Locator::Hopper(d,p,i)=>B3bPlace::Hopper(d,p,i)};
+        (p,r.stack,r.drop)
+    }).collect())
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_locator(p:B3bPlace)->Result<Locator,SaveError>{
+    match p{B3bPlace::Main(i)=>Ok(Locator::Main(i)),B3bPlace::Chest(d,p,i) if d==0=>Ok(Locator::Chest(d,p,i)),
+        B3bPlace::Hopper(d,p,i) if d==0=>Ok(Locator::Hopper(d,p,i)),_=>Err(fail())}
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_predict(before:&B3bWitness,from:B3bPlace,to:B3bPlace)->Result<B3bWitness,SaveError>{
+    let source=h2_locator(from)?;let target=h2_locator(to)?;
+    if !matches!((source,target),(Locator::Main(_),Locator::Chest(..))|(Locator::Chest(..),Locator::Main(_))
+        |(Locator::Main(_),Locator::Hopper(..))|(Locator::Hopper(..),Locator::Main(_))
+        |(Locator::Chest(..),Locator::Hopper(..))|(Locator::Hopper(..),Locator::Chest(..))){return Err(fail())}
+    h2_from_rows(before.owned_rows())?;
+    let mut rows=before.owned_rows().to_vec();let i=rows.iter().position(|r|r.loc==source).ok_or_else(fail)?;
+    let mut one=rows[i].stack;one.count=1;
+    if rows[i].stack.count==1{rows.remove(i);}else{rows[i].stack.count-=1;}
+    if let Some(r)=rows.iter_mut().find(|r|r.loc==target){
+        if matches!(target,Locator::Hopper(..))||r.stack.count>=64||!valid_stack(r.stack,&ItemRegistry::new()){return Err(fail())}
+        r.stack.count+=1;
+    }else{rows.push(OwnedRow{loc:target,stack:one,drop:None});}
+    h2_from_rows(&rows)
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct H2Receipt{epoch:u64,ordinal:usize,from:B3bPlace,to:B3bPlace,before:B3bWitness,after:B3bWitness}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+impl H2Receipt{pub(crate) fn after(&self)->&B3bWitness{&self.after}}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn h2_receipt(before:&B3bWitness,from:B3bPlace,to:B3bPlace,epoch:u64,ordinal:usize)->Result<H2Receipt,SaveError>{
+    if epoch==0||ordinal>=16{return Err(fail())}
+    let after=h2_predict(before,from,to)?;
+    Ok(H2Receipt{epoch,ordinal,from,to,before:before.clone(),after})
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn h2_chain(start:&B3bWitness,end:&B3bWitness,epoch:u64,receipts:&[H2Receipt])->Result<(),SaveError>{
+    if receipts.len()>16{return Err(fail())}
+    let mut expected=start;
+    for (i,r) in receipts.iter().enumerate(){
+        if r.epoch!=epoch||r.ordinal!=i||&r.before!=expected||h2_predict(expected,r.from,r.to)?!=r.after{return Err(fail())}
+        expected=&r.after;
+    }
+    if expected!=end{return Err(fail())}Ok(())
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn app_persist_h2(path:&Path,prior:&[u8],prior_farm:&[u8],rows:&[FarmRecord],body:&origin::Snapshot,witness:&B3bWitness,
+    w:&World,p:&PlayerSave,e:&SaveExtras<'_>,others:&[(&World,&SaveExtras<'_>)],weather:&Weather,progress:&DiscoverySave,
+    epoch:u64,receipts:&[H2Receipt])->Result<AppCommit,SaveError>{
+    if !hopper_scope()||body.highwater!=1||body.live.len()!=1||save_version_of(prior)!=Some(VERSION)
+        ||!unchanged(path,Some(prior))||w.farm_archive()!=prior_farm||farm_save::normal_header(prior_farm){return Err(fail())}
+    let saved=app_read(prior,body.instance.raw())?;
+    if saved.body!=*body||saved.anchor.as_slice()!=prior_farm{return Err(fail())}
+    h2_chain(&saved.witness,witness,epoch,receipts)?;
+    let l=app_ledger_mode(body,witness,false)?;
+    let next=farm_save::encode_finalized(rows,body.instance.raw()).map_err(|_|fail())?;
+    let _projection=projection(prior_farm,next.clone())?;
+    let (_,full)=materialize_with(w,p,e,others,&l,weather,progress)?;
+    let checkpoint=app_read(&full,body.instance.raw())?;
+    let mut dims=vec![(w,e.tech.ok_or_else(fail)?)];for (w,e) in others{dims.push((*w,e.tech.ok_or_else(fail)?));}
+    if checkpoint.anchor!=next||checkpoint.witness!=*witness||checkpoint.body!=*body||checkpoint.rows!=rows
+        ||checkpoint.h2_native.as_ref()!=Some(&h2_native_snapshot(dims)?)
+        ||w.farm_archive()!=prior_farm||!unchanged(path,Some(prior)){return Err(fail())}
+    checked_save_write_in_scope(path,&full,&[VERSION])?;
+    Ok(AppCommit{checkpoint,previous_farm:prior_farm.to_vec()})
+}
+
+
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_envelope(base:&[u8],version:u32,foot:&[u8;4],payload:&[u8])->Vec<u8>{
+    let inner=save_version_of(base).unwrap();let mut out=base[..base.len()-4].to_vec();
+    out[4..8].copy_from_slice(&version.to_le_bytes());out.extend(payload);out.extend((payload.len()as u32).to_le_bytes());
+    out.extend(inner.to_le_bytes());out.extend(foot);let c=crc32(&out);out.extend(c.to_le_bytes());out
+}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+fn h2_payload(raw:&[u8])->&[u8]{let f=raw.len()-16;let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;&raw[f-n..f]}
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+pub(crate) fn h2_codec_refusals(raw:&[u8])->Result<(),SaveError>{
+    if !hopper_scope(){return Err(fail())}
+    let (base,l)=split(raw)?;let Some(row)=l.rows.last().filter(|r|matches!(r.loc,Locator::Hopper(..)))else{return Err(fail())};
+    let Locator::Hopper(d,p,slot)=row.loc else{return Err(fail())};
+    assert_eq!(d,0);assert_eq!(row.stack.count,1);
+    let original=l.bytes()?;let at=original.len()-27;assert_eq!(original[at],5);assert_eq!(original[at+1],d);assert_eq!(original[at+14],slot);
+    let mut cases=vec![];
+    for (offset,v) in [(at,3),(at+1,1),(at+14,(slot+1)%5),(at+14,5)]{
+        let mut bad=original.clone();bad[offset]=v;cases.push(h2_envelope(&base,VERSION,FOOTER,&bad));
+    }
+    let mut bad=original.clone();let x=p[0].checked_add(1).ok_or_else(fail)?;bad[at+2..at+6].copy_from_slice(&x.to_le_bytes());cases.push(h2_envelope(&base,VERSION,FOOTER,&bad));
+    let mut bad=original.clone();let count_at=26+17*l.body.claims.len();let count=u16::from_le_bytes(bad[count_at..count_at+2].try_into().unwrap());bad[count_at..count_at+2].copy_from_slice(&(count+1).to_le_bytes());bad.extend(&original[at..]);cases.push(h2_envelope(&base,VERSION,FOOTER,&bad));
+    let mut corrupt=raw.to_vec();let end=corrupt.len()-1;corrupt[end]^=1;cases.push(corrupt);
+    let n=strip_native(&base,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16)?;
+    let h=strip_native(&n,native_clock_profile::VERSION,b"NWCF",21,21)?;
+    let core=strip_native(&h,common_hopper_profile::VERSION,b"HPCF",4+13+40,65_536*(13+4*50)+4)?;
+    let chain=|inner:&[u8]|{let n2=h2_envelope(inner,native_clock_profile::VERSION,b"NWCF",h2_payload(&n));let b2=h2_envelope(&n2,occupation_profile::VERSION,b"OCCF",h2_payload(&base));h2_envelope(&b2,VERSION,FOOTER,&original)};
+    cases.push(chain(&core)); // actual tag retained, authenticated HPC removed.
+    let mut hbad=h2_payload(&h).to_vec();hbad[0..4].copy_from_slice(&0u32.to_le_bytes());
+    cases.push(chain(&h2_envelope(&core,common_hopper_profile::VERSION,b"HPCF",&hbad)));
+    let mut trailing=h2_payload(&h).to_vec();trailing.push(0);
+    cases.push(chain(&h2_envelope(&core,common_hopper_profile::VERSION,b"HPCF",&trailing)));
+    // Reencode the actual bounded row payload with one extra/relocated
+    // native tail Cow, keeping all enveloping CRCs valid and ledger unchanged.
+    let payload=h2_payload(&h);let mut r=Reader{data:payload,at:0};let count=r.u32()?;let mut wrong=vec![];wrong.extend(count.to_le_bytes());let mut changed=false;
+    let mut duplicate=vec![];duplicate.extend((count+1).to_le_bytes());
+    for _ in 0..count{
+        let start=r.at;let dd=r.u8()?;let pos=r.ivec3(0)?;let mut tail=[None;4];for s in &mut tail{*s=r.slot(5)?;}
+        let stop=r.at;
+        duplicate.extend(&payload[start..stop]);
+        if dd==d&&[pos.x,pos.y,pos.z]==p {
+            assert!(!changed);changed=true;
+            duplicate.extend(&payload[start..stop]); // duplicate ordered address refusal.
+            wrong.extend(&payload[start..start+13]);
+            if slot>0{assert_eq!(tail[(slot-1)as usize],Some(row.stack));let mut two=row.stack;two.count=2;tail[(slot-1)as usize]=Some(two);}
+            else {let t=tail.iter_mut().find(|s|s.is_none()).ok_or_else(fail)?;*t=Some(row.stack);}
+            for s in tail{write_slot(&mut wrong,s);}
+        }else{wrong.extend(&payload[start..stop]);}
+    }
+    assert!(changed&&r.at==payload.len());
+    cases.push(chain(&h2_envelope(&core,common_hopper_profile::VERSION,b"HPCF",&wrong)));
+    cases.push(chain(&h2_envelope(&core,common_hopper_profile::VERSION,b"HPCF",&duplicate)));
+    for b in &cases{assert!(game_from_bytes(b).is_err(),"H2 malformed native/tag vector accepted");}
+    assert!(game_from_bytes(raw).is_ok());
+    println!("NORMAL_EGG_H2_CODEC_REFUSALS_OK slot={} wrong_tag_dim_pos_slot_duplicate=6 invalid_crc=1 missing_HPC=1 native_count_trailing_wrong_tail_duplicate=4",slot);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -551,3 +739,6 @@ mod tests{
         println!("NORMAL_EGG_B4B_REFUSALS_OK malformed_trait_bool_marker_anchor8_real_wrapped=1 wrong_claim_holder_species_age_duplicate=1 stripped_old_forgery_scope=1 invalid_hopper5_aggregate=1 reversed_native=1 no_trait_downgrade=1 prior_file_unchanged=1");
     }
 }
+
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+include!("../../qa/normal_egg_hopper_durable_prior.rs");

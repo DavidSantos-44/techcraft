@@ -75,6 +75,82 @@ pub(super) fn wrap(mut bytes:Vec<u8>,world:&World,extras:&SaveExtras,others:&[(&
     let len=(bytes.len()-start)as u32;bytes.extend(len.to_le_bytes());bytes.extend(inner.to_le_bytes());bytes.extend(FOOT);
     bytes[4..8].copy_from_slice(&VERSION.to_le_bytes());bytes.extend(crc32(&bytes).to_le_bytes());bytes
 }
+
+// H2 is only the private finalized-holder reader. The ordinary HPC path
+// retains its existing decode order and ownership checks.
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(in crate::save) fn h2_resident(w:&World,p:IVec3)->bool{resident(w,p)}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+type H2Tail=(u8,IVec3,[Option<ItemStack>;4]);
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(crate) type H2Native=Vec<(u8,[i32;3],u32,[Option<ItemStack>;5])>;
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+thread_local!{static H2_TAILS:std::cell::RefCell<Option<Vec<H2Tail>>>=const{std::cell::RefCell::new(None)};}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+struct H2Stage;
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+impl Drop for H2Stage{fn drop(&mut self){H2_TAILS.with(|v|*v.borrow_mut()=None);}}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+fn h2_parse(data:&[u8])->Result<Vec<H2Tail>,SaveError>{
+    let items=ItemRegistry::new();let mut r=Reader{data,at:0};let count=r.u32()? as usize;
+    if count==0||count>CAP||data.len()<4+count*(13+40)||data.len()>4+CAP*(13+4*50){return Err(err())}
+    let mut prior=None;let mut rows=Vec::with_capacity(count);
+    for _ in 0..count{
+        let d=r.u8()?;if Dimension::from_id(d).is_none(){return Err(err())}
+        let p=r.ivec3(0)?;let key=(d,p.x,p.y,p.z);if prior.is_some_and(|k|k>=key){return Err(err())}prior=Some(key);
+        let mut tail=[None;4];for s in &mut tail{
+            let at=r.at;*s=r.slot(5)?;if !canonical(*s,&items){return Err(err())}
+            let mut b=Vec::with_capacity(50);write_slot(&mut b,*s);if r.data[at..r.at]!=b{return Err(err())}
+        }
+        rows.push((d,p,tail));
+    }
+    if r.at!=data.len(){return Err(err())}Ok(rows)
+}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+fn h2_stage(data:&[u8])->Result<H2Stage,SaveError>{
+    if !crate::save::normal_egg_profile::finalized::h2_expected_tail()||H2_TAILS.with(|v|v.borrow().is_some()){return Err(err())}
+    let rows=h2_parse(data)?;H2_TAILS.with(|v|*v.borrow_mut()=Some(rows));Ok(H2Stage)
+}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(in crate::save) fn h2_projection(g:&SaveGame)->Result<Option<Vec<crate::tech::TechState>>,SaveError>{
+    let pending=H2_TAILS.with(|v|v.borrow().clone());let Some(rows)=pending else{return Ok(None)};
+    if !crate::save::normal_egg_profile::finalized::h2_expected_tail(){return Err(err())}
+    let worlds:Vec<_>=std::iter::once(&g.world).chain(g.others.iter().map(|o|&o.world)).collect();
+    let mut tech:Vec<_>=std::iter::once(&g.tech).chain(g.others.iter().map(|o|&o.tech)).cloned().collect();
+    if worlds.len()!=tech.len()||tech.iter().any(|t|t.kinetic.nodes.values().any(|n|n.common_hopper.is_some())){return Err(err())}
+    let items=ItemRegistry::new();
+    for (d,p,tail) in rows {
+        let i=worlds.iter().position(|w|w.dimension.id()==d).ok_or_else(err)?;
+        if !resident(worlds[i],p){return Err(err())}
+        let node=tech[i].kinetic.nodes.get_mut(&p).ok_or_else(err)?;
+        if !node.claim_common_hopper(&items){return Err(err())}
+        // Slot0 and cooldown are owned by the unchanged numeric decoder.
+        let slot0=node.hopper_buffer;let cooldown=node.hopper_cooldown;
+        let [a,b,c,d]=tail;
+        if !node.replace_common_hopper_slots([slot0,a,b,c,d],&items)||!node.common_hopper_valid(&items)
+            ||node.hopper_buffer!=slot0||node.hopper_cooldown!=cooldown{return Err(err())}
+    }
+    #[cfg(feature="qa-common-hopper-oriented-block")]
+    if worlds.iter().zip(&tech).any(|(w,t)|!oriented_world_claims(w,Some(t))){return Err(err())}
+    Ok(Some(tech))
+}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(in crate::save) fn h2_snapshot<'a>(dims:impl IntoIterator<Item=(&'a World,&'a crate::tech::TechState)>)->Result<H2Native,SaveError>{
+    let mut out=vec![];let mut seen=[false;3];let items=ItemRegistry::new();
+    for (w,t) in dims{let d=w.dimension.id();if seen[d as usize]{return Err(err())}seen[d as usize]=true;
+        for (&p,n) in &t.kinetic.nodes{
+            let Some(slots)=n.common_hopper_slots()else{continue};
+            if out.len()>=CAP||!resident(w,p)||!n.common_hopper_valid(&items)||!slots.into_iter().all(|s|canonical(s,&items)){return Err(err())}
+            out.push((d,[p.x,p.y,p.z],n.hopper_cooldown,slots));
+        }
+    }
+    out.sort_unstable_by_key(|r|(r.0,r.1));Ok(out)
+}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(in crate::save) fn h2_loaded_snapshot(g:&SaveGame)->Result<H2Native,SaveError>{
+    h2_snapshot(std::iter::once((&g.world,&g.tech)).chain(g.others.iter().map(|d|(&d.world,&d.tech))))
+}
+
 pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if bytes.len()<8+4+13+40+12+4||save_version_of(bytes)!=Some(VERSION){return Err(err());}
     let end=bytes.len()-4;if crc32(&bytes[..end]).to_le_bytes()!=bytes[end..]{return Err(SaveError::ChecksumMismatch);}
@@ -84,10 +160,20 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if inner==VERSION||!supported_disk_version(inner)||n>CAP*(13+4*50)+4{return Err(err());}
     let start=f.checked_sub(n).filter(|&x|x>=8).ok_or_else(err)?;
     let mut base=bytes[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());base.extend(crc32(&base).to_le_bytes());
+    #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+    let h2_stage=if crate::save::normal_egg_profile::finalized::h2_expected_tail(){Some(h2_stage(&bytes[start..f])?)}else{None};
     #[cfg(not(feature="qa-common-hopper-oriented-block"))]
     let mut game=game_from_bytes(&base)?;
     #[cfg(feature="qa-common-hopper-oriented-block")]
     let mut game=decode_inner(&base)?;
+    #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+    let h2_expected=if h2_stage.is_some(){
+        let tech=h2_projection(&game)?.ok_or_else(err)?;
+        let worlds=std::iter::once(&game.world).chain(game.others.iter().map(|o|&o.world));
+        Some(h2_snapshot(worlds.zip(&tech))?)
+    }else{None};
+    #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+    drop(h2_stage);
     let items=ItemRegistry::new();
     if std::iter::once(&game.tech).chain(game.others.iter().map(|o|&o.tech))
         .any(|t|t.kinetic.nodes.values().any(|n|n.common_hopper.is_some())){return Err(err());}
@@ -112,6 +198,8 @@ pub(super) fn open(bytes:&[u8])->Result<SaveGame,SaveError>{
     if r.at!=r.data.len(){return Err(err());}
     #[cfg(feature="qa-common-hopper-oriented-block")]
     if !oriented_claims_valid(&game){return Err(err());}
+    #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+    if let Some(expected)=h2_expected{if h2_loaded_snapshot(&game)?!=expected{return Err(err())}}
     game.versao=VERSION;Ok(game)
 }
 

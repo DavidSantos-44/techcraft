@@ -10,25 +10,35 @@ const MAX_ROWS:usize=4096;
 const MAX_PAYLOAD:usize=1024*1024;
 fn fail()->SaveError{SaveError::CorruptChunk}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
-enum Locator{Main(u16),Offhand,Chest(u8,[i32;3],u8),Drop(u8,u16)}
+enum Locator{Main(u16),Offhand,Chest(u8,[i32;3],u8),Drop(u8,u16),
+    #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))] Hopper(u8,[i32;3],u8),
+}
 impl Locator{
     fn valid(self)->bool{match self{
         Self::Main(i)=>i<36,Self::Offhand=>true,
         Self::Chest(d,[x,y,z],i)=>Dimension::from_id(d).is_some()&&i<27&&(0..crate::chunk::WORLD_HEIGHT).contains(&y)
             &&x.abs_diff(0)<=30_000_000&&z.abs_diff(0)<=30_000_000,
         Self::Drop(d,i)=>Dimension::from_id(d).is_some()&&usize::from(i)<crate::drops::DROP_ARCHIVE_LIMIT,
+        #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+        Self::Hopper(d,[x,y,z],i)=>d==Dimension::Overworld.id()&&i<5&&(0..crate::chunk::WORLD_HEIGHT).contains(&y)
+            &&x.abs_diff(0)<=30_000_000&&z.abs_diff(0)<=30_000_000,
     }}
     fn encode(self,out:&mut Vec<u8>){match self{
         Self::Main(i)=>{out.push(1);out.extend(i.to_le_bytes())},
         Self::Offhand=>out.push(2),
         Self::Chest(d,p,i)=>{out.extend([3,d]);for v in p{out.extend(v.to_le_bytes())}out.push(i)},
         Self::Drop(d,i)=>{out.extend([4,d]);out.extend(i.to_le_bytes())},
+        #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+        Self::Hopper(d,p,i)=>{out.extend([5,d]);for v in p{out.extend(v.to_le_bytes())}out.push(i)},
     }}
     fn decode(r:&mut Reader<'_>)->Result<Self,SaveError>{
         let loc=match r.u8()?{
             1=>Self::Main(r.u16()?),2=>Self::Offhand,
             3=>{let d=r.u8()?;let mut p=[0i32;3];for v in &mut p{*v=i32::from_le_bytes(r.take(4)?.try_into().unwrap());}Self::Chest(d,p,r.u8()?)},
-            4=>Self::Drop(r.u8()?,r.u16()?),_=>return Err(fail())
+            4=>Self::Drop(r.u8()?,r.u16()?),
+            #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+            5 if finalized::hopper_scope()=>{let d=r.u8()?;let mut p=[0i32;3];for v in &mut p{*v=i32::from_le_bytes(r.take(4)?.try_into().unwrap());}Self::Hopper(d,p,r.u8()?)},
+            _=>return Err(fail())
         };
         if loc.valid(){Ok(loc)}else{Err(fail())}
     }
@@ -52,6 +62,8 @@ impl OwnedRow{
     }
     fn encode(&self,out:&mut Vec<u8>,items:&ItemRegistry)->Result<(),SaveError>{
         if !self.valid(items){return Err(fail())}
+        #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+        if matches!(self.loc,Locator::Hopper(..))&&!finalized::hopper_scope(){return Err(fail())}
         self.loc.encode(out);if let Some(v)=self.drop{for n in v{out.extend(n.to_le_bytes());}}
         let mut b=vec![];write_slot(&mut b,Some(self.stack));
         out.extend((u16::try_from(b.len()).map_err(|_|fail())?).to_le_bytes());out.extend(b);Ok(())
@@ -71,6 +83,13 @@ impl HolderLedger{
     fn valid(&self)->Result<(),SaveError>{
         self.body.validate()?;
         if self.body.pending.is_some()||self.rows.len()>MAX_ROWS{return Err(fail())}
+        #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+        {
+            let h:Vec<_>=self.rows.iter().filter(|r|matches!(r.loc,Locator::Hopper(..))).collect();
+            if !h.is_empty()&&(!finalized::hopper_scope()||h.len()!=1||h[0].stack.count!=1
+                ||self.body.highwater!=1||self.body.claims.len()!=1||!matches!(self.rows.len(),4|5)
+                ||self.rows.iter().map(|r|u32::from(r.stack.count)).sum::<u32>()!=64){return Err(fail())}
+        }
         let items=ItemRegistry::new();let mut prev=None;
         for row in &self.rows{if !row.valid(&items)||prev.is_some_and(|p|p>=row.loc){return Err(fail())}prev=Some(row.loc);}
         Ok(())
@@ -114,7 +133,11 @@ fn no_hidden_egg(t:&TechState)->bool{
         // HPC1 slots 1..4 do not appear in the legacy generic collector.
         // Slot0 mirrors hopper_buffer; any egg in any native slot is
         // refused, never projected into the owned physical table twice.
-        if node.common_hopper_slots().is_some_and(|slots|slots.into_iter().flatten().any(egg)){return false}
+        if node.common_hopper_slots().is_some_and(|slots|slots.into_iter().flatten().any(egg)){
+            #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+            if finalized::hopper_scope(){continue;}
+            return false
+        }
     }
     true
 }
@@ -143,6 +166,23 @@ fn collect(p:Option<&PlayerSave>,dims:&[DimView<'_>])->Result<Vec<OwnedRow>,Save
             if egg(row.stack){let i=u16::try_from(i).map_err(|_|fail())?;insert(Locator::Drop(d,i),Some(row.stack),Some(drop_bits(row)))?;}
         }
         eggs::collect_dim(w,&dim.slots,dim.tech,dim.mobs,dim.end,&mut all,|_|true);
+        #[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+        if finalized::hopper_scope(){
+            if let Some(t)=dim.tech {for (&pos,node) in &t.kinetic.nodes {
+                let Some(slots)=node.common_hopper_slots()else{continue};
+                if !slots.iter().flatten().any(|s|egg(*s)){continue}
+                if d!=Dimension::Overworld.id()||!common_hopper_profile::h2_resident(w,pos)||!node.common_hopper_valid(&reg){return Err(fail())}
+                for (i,&stack) in slots.iter().enumerate(){
+                    if let Some(s)=stack.filter(|s|egg(*s)){
+                        if !valid_stack(s,&reg)||s.count!=1{return Err(fail())}
+                        insert(Locator::Hopper(d,[pos.x,pos.y,pos.z],i as u8),Some(s),None)?;
+                        // Generic collect_dim enumerates actual hopper_buffer (slot0).
+                        // Only authenticated physical tails extend that multiset.
+                        if i>0{all.push(s);}
+                    }
+                }
+            }}
+        }
     }
     // Packed SHK/nested boxes are a separate scope. Unknown nested
     // ownership is never assumed empty; ordinary unscoped parser and
@@ -165,6 +205,13 @@ fn live_rows(p:Option<&PlayerSave>,w:&World,e:&SaveExtras<'_>,others:&[(&World,&
 fn loaded_rows(g:&SaveGame)->Result<Vec<OwnedRow>,SaveError>{
     let mut dims=vec![DimView{world:&g.world,slots:VanillaSavedSlots{furnaces:&g.furnaces,chests:&g.chests,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing)},tech:Some(&g.tech),mobs:&g.village_mobs,end:Some(&g.endgame)}];
     for d in &g.others{dims.push(DimView{world:&d.world,slots:VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)},tech:Some(&d.tech),mobs:&d.village_mobs,end:Some(&d.endgame)});}
+    collect(g.player.as_ref(),&dims)
+}
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+fn h2_loaded_rows(g:&SaveGame,tech:&[TechState])->Result<Vec<OwnedRow>,SaveError>{
+    if tech.len()!=1+g.others.len(){return Err(fail())}
+    let mut dims=vec![DimView{world:&g.world,slots:VanillaSavedSlots{furnaces:&g.furnaces,chests:&g.chests,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing)},tech:Some(&tech[0]),mobs:&g.village_mobs,end:Some(&g.endgame)}];
+    for (i,d) in g.others.iter().enumerate(){dims.push(DimView{world:&d.world,slots:VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)},tech:Some(&tech[i+1]),mobs:&d.village_mobs,end:Some(&d.endgame)});}
     collect(g.player.as_ref(),&dims)
 }
 fn validate(g:&SaveGame,l:&HolderLedger)->Result<(),SaveError>{
@@ -652,7 +699,9 @@ include!("../../qa/normal_egg_holder_clock_prior.rs");
 mod b3b_stock {
     use super::*;
     #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-    pub(crate) enum B3bPlace{Main(u16),Offhand,Chest(u8,[i32;3],u8),Drop(u8,u16)}
+    pub(crate) enum B3bPlace{Main(u16),Offhand,Chest(u8,[i32;3],u8),Drop(u8,u16),
+        #[cfg(feature="qa-normal-egg-hopper-durable")] Hopper(u8,[i32;3],u8),
+    }
     #[derive(Clone,Debug,PartialEq,Eq)]
     pub(crate) struct B3bWitness(Vec<OwnedRow>);
     impl B3bWitness{
@@ -660,11 +709,27 @@ mod b3b_stock {
             let mut out=vec![];let items=ItemRegistry::new();
             for (p,stack,drop) in rows{
                 let loc=match p{B3bPlace::Main(i)=>Locator::Main(i),B3bPlace::Offhand=>Locator::Offhand,
-                    B3bPlace::Chest(d,p,i)=>Locator::Chest(d,p,i),B3bPlace::Drop(d,i)=>Locator::Drop(d,i)};
+                    B3bPlace::Chest(d,p,i)=>Locator::Chest(d,p,i),B3bPlace::Drop(d,i)=>Locator::Drop(d,i),
+                    #[cfg(feature="qa-normal-egg-hopper-durable")] B3bPlace::Hopper(..)=>return Err(fail())};
                 let row=OwnedRow{loc,stack,drop};if !row.valid(&items){return Err(fail())}out.push(row);
             }
             out.sort_by_key(|r|r.loc);
             if out.len()>MAX_ROWS||out.windows(2).any(|w|w[0].loc==w[1].loc){return Err(fail())}
+            Ok(Self(out))
+        }
+        #[cfg(feature="qa-normal-egg-hopper-durable")]
+        pub(crate) fn h2_new(rows:Vec<(B3bPlace,ItemStack,Option<[u32;8]>)>)->Result<Self,SaveError>{
+            let mut out=vec![];let items=ItemRegistry::new();
+            for (p,stack,drop) in rows{
+                let loc=match p{B3bPlace::Main(i)=>Locator::Main(i),B3bPlace::Offhand=>Locator::Offhand,
+                    B3bPlace::Chest(d,p,i)=>Locator::Chest(d,p,i),B3bPlace::Drop(d,i)=>Locator::Drop(d,i),
+                    B3bPlace::Hopper(d,p,i)=>Locator::Hopper(d,p,i)};
+                let row=OwnedRow{loc,stack,drop};if !row.valid(&items){return Err(fail())}out.push(row);
+            }
+            out.sort_by_key(|r|r.loc);
+            let h:Vec<_>=out.iter().filter(|r|matches!(r.loc,Locator::Hopper(..))).collect();
+            if !matches!(out.len(),4|5)||out.windows(2).any(|w|w[0].loc==w[1].loc)||h.len()>1
+                ||h.first().is_some_and(|r|r.stack.count!=1)||out.iter().map(|r|u32::from(r.stack.count)).sum::<u32>()!=64{return Err(fail())}
             Ok(Self(out))
         }
         pub(crate) fn total(&self)->u32{self.0.iter().map(|r|u32::from(r.stack.count)).sum()}
