@@ -270,3 +270,188 @@ fn common_hopper_oriented_old_hpc_reader_refusal(){
         println!("COMMON_HOPPER_ORIENTED_OLD_HPC_REFUSED prior_native_reader=1");
     }
 }
+
+#[cfg(all(test,feature="qa-normal-egg-hopper-durable"))]
+pub(in crate::save) mod h3_audit {
+    //! Detached diagnostic only. Never called by ordinary HPC/open.
+    use super::*;
+    use crate::{drops::DroppedItem,item::{ITEM_STONE,ITEM_SEEDS,ITEM_IRON_PICKAXE,ItemName}};
+    use std::{cell::Cell,path::PathBuf};
+    pub(in crate::save) const POS:IVec3=IVec3::new(-33,169,18);
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub(in crate::save) enum Refusal{Malformed,PrivateEnvelope,UnsupportedEggTail}
+    pub(in crate::save) struct Native {
+        pub(in crate::save) bytes:Vec<u8>,
+        pub(in crate::save) ground:Vec<u8>,
+        pub(in crate::save) slots:[Option<ItemStack>;5],
+    }
+    pub(in crate::save) fn archive<'a>(raw:&'a [u8],version:u32,foot:&[u8;4],min:usize,max:usize)->Result<(Vec<u8>,&'a [u8]),Refusal>{
+        if raw.len()<8+16+min||save_version_of(raw)!=Some(version){return Err(Refusal::Malformed)}
+        let end=raw.len()-4;if crc32(&raw[..end]).to_le_bytes()!=raw[end..]{return Err(Refusal::Malformed)}
+        let f=end-12;if &raw[f+8..end]!=foot{return Err(Refusal::Malformed)}
+        let n=u32::from_le_bytes(raw[f..f+4].try_into().unwrap())as usize;
+        let inner=u32::from_le_bytes(raw[f+4..f+8].try_into().unwrap());
+        if !(min..=max).contains(&n)||inner==version||!supported_disk_version(inner){return Err(Refusal::Malformed)}
+        let start=f.checked_sub(n).filter(|&x|x>=8).ok_or(Refusal::Malformed)?;
+        let mut b=raw[..start].to_vec();b[4..8].copy_from_slice(&inner.to_le_bytes());b.extend(crc32(&b).to_le_bytes());
+        Ok((b,&raw[start..f]))
+    }
+    pub(in crate::save) fn envelope(base:&[u8],version:u32,foot:&[u8;4],payload:&[u8])->Vec<u8>{
+        let inner=save_version_of(base).unwrap();let mut out=base[..base.len()-4].to_vec();
+        out[4..8].copy_from_slice(&version.to_le_bytes());out.extend(payload);out.extend((payload.len()as u32).to_le_bytes());
+        out.extend(inner.to_le_bytes());out.extend(foot);let c=crc32(&out);out.extend(c.to_le_bytes());out
+    }
+    pub(in crate::save) struct Chain{
+        pub(in crate::save) numeric:Vec<u8>,
+        pub(in crate::save) hpc:Vec<u8>,
+        pub(in crate::save) clock:Option<Vec<u8>>,
+        pub(in crate::save) occupation:Option<Vec<u8>>,
+    }
+    pub(in crate::save) fn chain(raw:&[u8])->Result<Chain,Refusal>{
+        // Deliberately only authenticated HPC1 and known native outer order.
+        // No support for private/unknown chains in this unowned diagnostic.
+        let mut data=raw.to_vec();let mut occupation=None;let mut clock=None;
+        if save_version_of(&data)==Some(occupation_profile::VERSION){
+            let (b,p)=archive(&data,occupation_profile::VERSION,b"OCCF",13,13+crate::slime_population::MAX_OCCUPIED_ROWS*16)?;
+            if save_version_of(&b)!=Some(native_clock_profile::VERSION){return Err(Refusal::Malformed)}
+            occupation=Some(p.to_vec());data=b;
+        }
+        if save_version_of(&data)==Some(native_clock_profile::VERSION){
+            let (b,p)=archive(&data,native_clock_profile::VERSION,b"NWCF",21,21)?;
+            clock=Some(p.to_vec());data=b;
+        }
+        if save_version_of(&data)!=Some(VERSION){return Err(Refusal::PrivateEnvelope)}
+        let (numeric,p)=archive(&data,VERSION,FOOT,4+13+40,4+CAP*(13+4*50))?;
+        let v=save_version_of(&numeric).ok_or(Refusal::Malformed)?;
+        if !native_save_version(v)&&v!=SAVE_VERSION_NEW_MOBS{return Err(Refusal::Malformed)}
+        Ok(Chain{numeric,hpc:p.to_vec(),clock,occupation})
+    }
+    pub(in crate::save) fn preflight(raw:&[u8])->Result<(),Refusal>{
+        let c=chain(raw)?;
+        let rows=h2_parse(&c.hpc).map_err(|_|Refusal::Malformed)?;
+        let limit=crate::dimension::WORLD_LIMIT as u32;
+        for (_,p,tail) in rows{
+            if p.x.unsigned_abs()>limit||p.z.unsigned_abs()>limit||!(0..crate::chunk::WORLD_HEIGHT).contains(&p.y){return Err(Refusal::Malformed)}
+            if tail.into_iter().flatten().any(|s|crate::spawn_egg::catalog_by_item(s.item).is_some()){
+                return Err(Refusal::UnsupportedEggTail)
+            }
+        }
+        // This only says native tail bytes have no selected egg. Native
+        // numeric decoder still owns slot0, block, owner and every other guard.
+        Ok(())
+    }
+    pub(in crate::save) fn checked_read(raw:&[u8],calls:&Cell<u8>)->Result<Result<SaveGame,SaveError>,Refusal>{
+        preflight(raw)?;
+        calls.set(calls.get()+1);
+        Ok(game_from_bytes(raw))
+    }
+    pub(in crate::save) fn unique(hay:&[u8],needle:&[u8])->Option<usize>{
+        if needle.is_empty(){return None}
+        let mut hits=hay.windows(needle.len()).enumerate().filter_map(|(i,s)|(s==needle).then_some(i));
+        let at=hits.next()?;if hits.next().is_some(){None}else{Some(at)}
+    }
+    pub(in crate::save) fn native_author(seed:u64,slots:[Option<ItemStack>;5],
+        time:Option<(crate::native_world_clock::Clock,crate::slime_population::EngineOccupation)>,
+        marked:Option<(&[crate::farm_save::FarmRecord],u128,&[u8])>)->Native {
+        // Detached authored native state, no App, inventory grant or user save.
+        // The non-egg ground record is a genuine serializer section boundary.
+        let items=ItemRegistry::new();let mut w=World::new(seed);
+        let nether=World::new_dimension(seed,Dimension::Infernal);let end=World::new_dimension(seed,Dimension::Final);
+        w.set_block_quiet(POS,HOPPER);assert!(resident(&w,POS));
+        let mut tech=TechState::new();tech.ensure_kinetic(POS);
+        let node=tech.kinetic.nodes.get_mut(&POS).unwrap();
+        assert!(node.claim_common_hopper(&items));assert!(node.replace_common_hopper_slots(slots,&items));node.hopper_cooldown=6;
+        let stone=DroppedItem::new(ItemStack::new(&items,ITEM_STONE,7),Vec3::new(-32.25,170.5,18.75),Vec3::ZERO);
+        w.set_drop_records(&[stone],&items).unwrap();
+        if let Some((clock,occupation))=time{w.native_clock=Some(clock);w.engine_occupation=Some(occupation);}
+        if let Some((rows,instance,raw))=marked{
+            w.set_finalized_cow_farm_schema(rows,instance).unwrap();
+            assert_eq!(w.farm_archive(),raw);
+        }else{assert!(w.farm_archive().is_empty());}
+        let (f,c,t,e,v)=(Default::default(),Default::default(),Default::default(),Default::default(),Default::default());
+        let empty=TechState::new();
+        let extras=|tech|SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&v,tech:Some(tech),village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let a=extras(&tech);let b=extras(&empty);let other=[(&nether,&b),(&end,&b)];
+        let eye=Vec3::new(-30.5,171.,18.5);
+        let p=PlayerSave::new(eye,0.,0.,eye,SurvivalState::new());
+        let mut ground=Vec::new();
+        write_ground_archives(&mut ground,DROP_ARCHIVES,&w,&other,World::drop_records,write_drop);
+        assert!(!ground.is_empty());
+        let bytes=game_to_bytes_dimensions(seed,&w,Some(&p),&a,&other);
+        Native{bytes,ground,slots}
+    }
+    pub(in crate::save) fn plain_egg(n:u8)->ItemStack{ItemStack::new(&ItemRegistry::new(),crate::spawn_egg::COW,n)}
+    pub(in crate::save) fn verify_anchorless(n:&Native)->SaveGame{
+        assert!(!n.bytes.is_empty());let c=chain(&n.bytes).unwrap();
+        assert!(unique(&c.numeric,&n.ground).is_some());
+        let g=game_from_bytes(&n.bytes).unwrap();
+        let slots=g.tech.kinetic.nodes[&POS].common_hopper_slots().unwrap();
+        assert_eq!(slots,n.slots);assert_eq!(g.tech.kinetic.nodes[&POS].hopper_cooldown,6);
+        assert!(!spawn_egg_profile::has_claims(&g));
+        assert_eq!(g.tech.kinetic.nodes.len(),1);
+        assert!(g.tech.machines.is_empty()&&g.tech.conduits.is_empty()&&g.tech.digital.drives.is_empty()&&g.tech.digital.interfaces.is_empty()&&g.tech.digital.cpus.is_empty());
+        assert!(g.chests.is_empty()&&g.furnaces.is_empty()&&g.enchanting.is_empty()&&g.anvils.is_empty()&&g.brewing.is_empty());
+        assert!(g.others.iter().all(|o|o.tech.kinetic.nodes.is_empty()&&o.chests.is_empty()&&o.world.drop_records().is_empty()));
+        let p=g.player.as_ref().unwrap();assert!(p.survival.inventory.slots.iter().all(Option::is_none)&&p.survival.offhand().is_none());
+        assert!(g.world.farm_archive().is_empty()&&g.others.iter().all(|o|o.world.farm_archive().is_empty()));
+        assert_eq!(g.world.drop_records().len(),1);
+        assert_eq!(g.world.drop_records()[0].stack.item,ITEM_STONE);
+        let stripped=game_from_bytes(&c.numeric).unwrap();
+        assert!(!spawn_egg_profile::has_claims(&stripped));
+        assert!(stripped.world.farm_archive().is_empty());
+        assert!(stripped.tech.kinetic.nodes[&POS].hopper_buffer.is_none());
+        assert!(stripped.tech.kinetic.nodes[&POS].common_hopper_slots().is_none());
+        assert!(stripped.player.as_ref().unwrap().survival.inventory.slots.iter().all(Option::is_none));
+        g
+    }
+    pub(in crate::save) fn export(name:&str,b:&[u8]){
+        let root=PathBuf::from(std::env::var_os("TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT").expect("scratch export"));
+        std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join(name),b).unwrap();
+    }
+    #[test]
+    fn normal_egg_all_hopper_anchorless_audit(){
+        if std::env::var_os("TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT").is_none(){return}
+        let items=ItemRegistry::new();assert!(items.get(crate::spawn_egg::COW).is_some());assert!(safe_stack(plain_egg(1),&items));
+        for slot in 1..5{
+            let mut slots=[None;5];slots[slot]=Some(plain_egg(1));
+            let n=native_author(73,slots,None,None);
+            assert_eq!(save_version_of(&n.bytes),Some(VERSION));
+            let _=verify_anchorless(&n);
+            let calls=Cell::new(0);assert!(matches!(checked_read(&n.bytes,&calls),Err(Refusal::UnsupportedEggTail)));assert_eq!(calls.get(),0);
+            export(&format!("anchorless-tail{slot}.dvxl"),&n.bytes);
+            println!("NORMAL_EGG_ALL_HOPPER_ANCHORLESS_OBSERVED slot={slot} legacy_native_read=1 numeric_visible_egg=0 private_preflight_refused_before_decode=1 no_ownership_claim=1");
+        }
+        let slots=[None,None,None,None,Some(plain_egg(64))];let n=native_author(73,slots,None,None);
+        let _=verify_anchorless(&n);assert_eq!(preflight(&n.bytes),Err(Refusal::UnsupportedEggTail));
+        export("anchorless-all64.dvxl",&n.bytes);
+        let slots=[None,None,None,Some(plain_egg(1)),Some(plain_egg(64))];let n=native_author(73,slots,None,None);
+        let _=verify_anchorless(&n);assert_eq!(preflight(&n.bytes),Err(Refusal::UnsupportedEggTail));
+        export("anchorless-all65.dvxl",&n.bytes);
+        let slot0=native_author(73,[Some(plain_egg(1)),None,None,None,None],None,None);assert!(slot0.bytes.is_empty());
+        let slot0_signed=native_author(crate::save::spawn_egg_profile::SEED,[Some(plain_egg(1)),None,None,None,None],None,None);
+        assert_eq!(save_version_of(&slot0_signed.bytes),Some(crate::save::spawn_egg_profile::VERSION));
+        let (stripped,_)=archive(&slot0_signed.bytes,crate::save::spawn_egg_profile::VERSION,b"SEGF",1,2*1024*1024).unwrap();
+        assert!(game_from_bytes(&slot0_signed.bytes).is_ok());assert!(preflight(&stripped).is_ok());
+        let calls=Cell::new(0);assert!(checked_read(&stripped,&calls).unwrap().is_err());assert_eq!(calls.get(),1);
+        export("slot0-stripped.dvxl",&stripped);
+        let named=ItemStack{name:ItemName::new("Sementes"),..ItemStack::new(&items,ITEM_SEEDS,7)};
+        let pick=ItemStack{durability:Some(22),..ItemStack::new(&items,ITEM_IRON_PICKAXE,1)};
+        let slots=[None,Some(named),None,Some(pick),None];let n=native_author(73,slots,None,None);
+        let g=verify_anchorless(&n);let calls=Cell::new(0);let read=checked_read(&n.bytes,&calls).unwrap().unwrap();
+        assert_eq!(calls.get(),1);assert_eq!(read.tech.kinetic.nodes[&POS].common_hopper_slots(),g.tech.kinetic.nodes[&POS].common_hopper_slots());
+        assert_eq!(native_author(73,slots,None,None).bytes,n.bytes);export("ordinary-non-egg-native.dvxl",&n.bytes);
+        // Actual malformed native payload with valid outer CRC: duplicate
+        // count/trailing bytes and invalid CRC must fail before decoder too.
+        let mut bad=n.bytes.clone();let end=bad.len()-1;bad[end]^=1;
+        let calls=Cell::new(0);assert!(checked_read(&bad,&calls).is_err());assert_eq!(calls.get(),0);
+        let c=chain(&n.bytes).unwrap();let mut count=c.hpc.clone();count[..4].copy_from_slice(&0u32.to_le_bytes());
+        let mut trailing=c.hpc.clone();trailing.push(0);
+        let mut dim=c.hpc.clone();dim[4]=99;
+        for payload in [count,trailing,dim]{
+            let malformed=envelope(&c.numeric,VERSION,FOOT,&payload);
+            assert!(matches!(checked_read(&malformed,&calls),Err(Refusal::Malformed)));assert_eq!(calls.get(),0);
+            assert!(game_from_bytes(&malformed).is_err());
+        }
+        println!("NORMAL_EGG_ALL_HOPPER_NATIVE_CONTROLS_OK all64_all65_anchorless=1 slot0_ordinary_writer_refused=1 slot0_signed_stripped_native_refused=1 ordinary_non_egg_named_durable_exact=1 malformed_crc_predecode=1 native_count_trailing_dim_predecode=3");
+    }
+}

@@ -742,3 +742,107 @@ mod tests{
 
 #[cfg(feature="qa-normal-egg-hopper-durable")]
 include!("../../qa/normal_egg_hopper_durable_prior.rs");
+
+#[cfg(feature="qa-normal-egg-hopper-durable")]
+#[test]
+fn normal_egg_all_hopper_marked_negative_audit(){
+    use crate::save::common_hopper_profile::h3_audit as audit;
+    use std::cell::Cell;
+    let Some(root)=std::env::var_os("TC_NORMAL_EGG_ALL_HOPPER_AUDIT_SOURCE")else{return};
+    let root=std::path::PathBuf::from(root);
+    let instance=0x1fd9_f642_3ac7_79f2_9973_4fb1_1d46_cab5u128;
+    for (label,kind,total) in [("h2-slot4","live",64u32),("zero","zero",65u32)]{
+        let path=root.join(format!("app-outer-{label}.dvxl"));let source=std::fs::read(&path).unwrap();
+        let (checkpoint,source_numeric,body_ledger)={
+            let _scope=begin_hopper_scope(instance).unwrap();
+            let c=app_read(&source,instance).unwrap();assert_eq!(c.witness.total(),total);
+            let raw=app_numeric(&source,instance).unwrap();
+            let (_,l)=split(&source).unwrap();(c,raw,l.body.bytes().unwrap())
+        };
+        let (rows,anchor,used)=farm_save::decode_finalized(&checkpoint.anchor).unwrap();
+        assert_eq!(anchor,instance);assert_eq!(used,checkpoint.anchor.len());assert_eq!(rows,checkpoint.rows);
+        if kind=="live"{assert_eq!(checkpoint.body.highwater,1);assert_eq!(checkpoint.body.live.len(),1);}
+        else{assert_eq!(checkpoint.body.highwater,0);assert!(checkpoint.body.live.is_empty());assert!(rows.iter().all(|r|!matches!(r.extra,Some(crate::farm_save::FarmExtra::NormalEggCowFinalized{..}))));}
+        // Actual captured archive bytes, re-emitted by the existing native
+        // writer's FAC1 projection, must exist verbatim at exactly one
+        // position in the actual H2 numeric source. No synthetic Cow owner.
+        let dummy=World::new(197);let mut section=Vec::new();
+        write_farm_archives(&mut section,&dummy,&[],Some(&checkpoint.anchor));
+        assert_eq!(&section[..6],b"FAC1\x01\x00");
+        assert_eq!(&section[6..],checkpoint.anchor.as_slice());
+        assert!(audit::unique(&source_numeric,&section).is_some());
+        let slots=if total==64{[None,None,None,None,Some(audit::plain_egg(64))]}
+            else{[None,None,None,Some(audit::plain_egg(1)),Some(audit::plain_egg(64))]};
+        let actual_time=Some((checkpoint.clock,checkpoint.occupation.clone()));
+        let n=audit::native_author(197,slots,actual_time.clone(),None);
+        assert!(!n.bytes.is_empty());let g=audit::verify_anchorless(&n);
+        assert_eq!(g.world.native_clock,Some(checkpoint.clock));
+        assert_eq!(g.world.engine_occupation.as_ref(),Some(&checkpoint.occupation));
+        let chain=audit::chain(&n.bytes).unwrap();assert!(chain.clock.is_some()&&chain.occupation.is_some());
+        assert!(!farm_save::finalized_header(g.world.farm_archive()));
+        assert_eq!(audit::preflight(&n.bytes),Err(audit::Refusal::UnsupportedEggTail));
+        // The ordinary/unauthorized real writer cannot emit a marked all-
+        // Hopper archive. Detached native author, never an App or user world.
+        let marked=audit::native_author(197,slots,actual_time,Some((&rows,instance,&checkpoint.anchor)));
+        assert!(marked.bytes.is_empty(),"unauthorized marked all-Hopper writer admitted");
+        // Negative only: actual native DRP1 writer supplies the whole unique
+        // adjacent section and establishes FAC1's insertion boundary.
+        let at=audit::unique(&chain.numeric,&n.ground).expect("exact native DRP1 section");
+        assert!(at>=8&&at+n.ground.len()<=chain.numeric.len()-4);
+        let old_version=save_version_of(&chain.numeric).unwrap();
+        assert!(native_save_version(old_version)&&old_version!=SAVE_VERSION_NEW_MOBS);
+        let mut numeric=chain.numeric[..chain.numeric.len()-4].to_vec();
+        numeric.splice(at..at,section.iter().copied());
+        let new_mobs=farm_save::new_mobs_format(&checkpoint.anchor);
+        if new_mobs{
+            assert_eq!(save_version_of(&source_numeric),Some(SAVE_VERSION_NEW_MOBS));
+            numeric.extend(old_version.to_le_bytes());numeric.extend(NEW_MOBS_FOOTER);
+            numeric[4..8].copy_from_slice(&SAVE_VERSION_NEW_MOBS.to_le_bytes());
+        }else{assert_ne!(save_version_of(&source_numeric),Some(SAVE_VERSION_NEW_MOBS));}
+        numeric.extend(crc32(&numeric).to_le_bytes());
+        assert_eq!(audit::unique(&numeric,&section),Some(at));
+        assert_eq!(audit::unique(&numeric,&n.ground),Some(at+section.len()));
+        // Roundtrip removal must regenerate every byte of the genuine
+        // anchorless numeric author; no unrelated byte or stock changed.
+        let mut reversed=numeric[..numeric.len()-4].to_vec();
+        reversed.drain(at..at+section.len());
+        if new_mobs{
+            let f=reversed.len()-8;assert_eq!(&reversed[f+4..],NEW_MOBS_FOOTER);
+            assert_eq!(&reversed[f..f+4],&old_version.to_le_bytes());
+            reversed.truncate(f);reversed[4..8].copy_from_slice(&old_version.to_le_bytes());
+        }
+        reversed.extend(crc32(&reversed).to_le_bytes());assert_eq!(reversed,chain.numeric);
+        let h=audit::envelope(&numeric,common_hopper_profile::VERSION,b"HPCF",&chain.hpc);
+        let n2=audit::envelope(&h,native_clock_profile::VERSION,b"NWCF",chain.clock.as_deref().unwrap());
+        let stripped=audit::envelope(&n2,occupation_profile::VERSION,b"OCCF",chain.occupation.as_deref().unwrap());
+        let rebuilt=audit::chain(&stripped).unwrap();assert_eq!(rebuilt.numeric,numeric);assert_eq!(rebuilt.hpc,chain.hpc);
+        assert_eq!(rebuilt.clock,chain.clock);assert_eq!(rebuilt.occupation,chain.occupation);
+        // Deliberately unsupported NEO5 ledger: exact real owner body
+        // bytes, only the constructed all-Hopper locators, canonical slot
+        // bytes. Not a legal H2 writer or an enrollment path.
+        let mut invalid=body_ledger;
+        let count=slots.iter().flatten().count()as u16;invalid.extend(count.to_le_bytes());
+        for (slot,stack) in slots.into_iter().enumerate(){if let Some(stack)=stack{
+            invalid.extend([5,Dimension::Overworld.id()]);for v in [audit::POS.x,audit::POS.y,audit::POS.z]{invalid.extend(v.to_le_bytes());}
+            invalid.push(slot as u8);let mut b=vec![];write_slot(&mut b,Some(stack));assert_eq!(b.len(),10);
+            invalid.extend((b.len()as u16).to_le_bytes());invalid.extend(b);
+        }}
+        let full=audit::envelope(&stripped,VERSION,FOOTER,&invalid);
+        let calls=Cell::new(0);
+        assert!(matches!(audit::checked_read(&stripped,&calls),Err(audit::Refusal::UnsupportedEggTail)));
+        assert!(matches!(audit::checked_read(&full,&calls),Err(audit::Refusal::PrivateEnvelope)));
+        assert_eq!(calls.get(),0);
+        for bytes in [&full,&stripped,&numeric]{assert!(game_from_bytes(bytes).is_err(),"unscoped marked {kind}");}
+        {let _scope=begin_finalized_scope(instance).unwrap();for bytes in [&full,&stripped,&numeric]{assert!(game_from_bytes(bytes).is_err(),"Plain marked {kind}");}}
+        {let _scope=begin_hopper_scope(instance).unwrap();for bytes in [&full,&stripped,&numeric]{assert!(game_from_bytes(bytes).is_err(),"H2 marked {kind}");}
+            let prior=app_read(&source,instance).unwrap();assert_eq!(prior.bytes,checkpoint.bytes);assert_eq!(prior.anchor,checkpoint.anchor);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(),source);
+        audit::export(&format!("marked-{kind}-full-negative.dvxl"),&full);
+        audit::export(&format!("marked-{kind}-stripped-negative.dvxl"),&stripped);
+        audit::export(&format!("marked-{kind}-numeric-negative.dvxl"),&numeric);
+        audit::export(&format!("marked-{kind}-anchorless-control.dvxl"),&n.bytes);
+        audit::export(&format!("marked-{kind}-actual-source.dvxl"),&source);
+        println!("NORMAL_EGG_ALL_HOPPER_MARKED_REFUSED kind={kind} total={total} captured_FAR8_exact=1 native_DRP1_boundary=1 numeric_zero_visible_egg=1 canonical_native_roundtrip=1 unauthorized_writer_refused=1 unscoped_Plain_H2_full_strip_numeric=9 private_preflight_no_decode=1 source_bytes_unchanged=1");
+    }
+}

@@ -1,0 +1,133 @@
+name: Private all-Hopper native legacy diagnostic and marked refusal
+on:
+  push:
+    branches: [dot/qa-normal-egg-all-hopper-audit]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite'
+  NO_EGGS: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser'
+jobs:
+  audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact H2 parent and six test-only paths
+        run: |
+          set -euo pipefail
+          cd ..
+          ref=c592c4470f098540c1a6c181cbd4af0e0ad75081
+          test "$(git rev-parse HEAD^)" = "$ref"
+          git diff --name-only "$ref" HEAD | sort > "$RUNNER_TEMP/h3-paths"
+          printf '%s\n' .github/workflows/qa-normal-egg-all-hopper-audit.yml docs/QA-OVOS-NORMAIS-FUNIL-AUDIT.md jogo/qa/normal_egg_all_hopper_audit_prior.rs jogo/src/save/common_hopper_profile.rs jogo/src/save/normal_egg_finalized_profile.rs jogo/tests/qa_normal_egg_all_hopper_audit_prior.rs | sort > "$RUNNER_TEMP/h3-expected"
+          cmp "$RUNNER_TEMP/h3-paths" "$RUNNER_TEMP/h3-expected"
+          python - <<'PY'
+          import subprocess
+          ref="c592c4470f098540c1a6c181cbd4af0e0ad75081"
+          for path in ("jogo/src/save/common_hopper_profile.rs","jogo/src/save/normal_egg_finalized_profile.rs"):
+              old=subprocess.check_output(["git","show",ref+":"+path])
+              new=subprocess.check_output(["git","show","HEAD:"+path])
+              assert new.startswith(old) and new[len(old):].lstrip().startswith(b"#[cfg("),path
+          print("NORMAL_EGG_ALL_HOPPER_SCOPE_OK exact_H2=1 six_paths=1 appended_test_only=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: general57-mixed
+      - name: Actual unchanged H2 native source and detached anchorless versus marked diagnostic
+        run: |
+          set -euo pipefail
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib --no-run --message-format=json > "$RUNNER_TEMP/h3-build.json"
+          python - <<'PY' | tee "$RUNNER_TEMP/h3-source.log"
+          import json,os,pathlib,shutil,subprocess
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]).resolve()
+          records=[]
+          for line in (temp/"h3-build.json").read_text(encoding="utf-8").splitlines():
+              try: row=json.loads(line)
+              except json.JSONDecodeError: continue
+              if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("executable") and "lib" in row.get("target",{}).get("kind",[]): records.append(pathlib.Path(row["executable"]))
+          assert len(records)==1,records
+          root=temp/"h3-h2-source";root.mkdir();exe=root/("h2-proof.exe" if os.name=="nt" else "h2-proof")
+          shutil.copy2(records[0],exe);(root/"atualizador.txt").write_bytes(b"off\n")
+          env=dict(os.environ);env["TC_NORMAL_EGG_H2_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_ROOT"]=str(root);env["TC_NORMAL_EGG_B4C_EXPORT"]=str(temp/"h2-export")
+          subprocess.run([str(exe),"normal_egg_finalized_app_b4c_actual_process","--nocapture","--test-threads=1"],cwd=root,env=env,check=True)
+          PY
+          grep -q NORMAL_EGG_H2_ACTUAL_OK "$RUNNER_TEMP/h3-source.log"
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_SOURCE="$RUNNER_TEMP/h2-export"
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT="$RUNNER_TEMP/h3-export"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib normal_egg_all_hopper_anchorless_audit -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/h3-anchorless.log"
+          grep -q NORMAL_EGG_ALL_HOPPER_NATIVE_CONTROLS_OK "$RUNNER_TEMP/h3-anchorless.log"
+          for i in 1 2 3 4; do grep -q "NORMAL_EGG_ALL_HOPPER_ANCHORLESS_OBSERVED slot=$i " "$RUNNER_TEMP/h3-anchorless.log"; done
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib normal_egg_all_hopper_marked_negative_audit -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/h3-marked.log"
+          grep -q "NORMAL_EGG_ALL_HOPPER_MARKED_REFUSED kind=live total=64 " "$RUNNER_TEMP/h3-marked.log"
+          grep -q "NORMAL_EGG_ALL_HOPPER_MARKED_REFUSED kind=zero total=65 " "$RUNNER_TEMP/h3-marked.log"
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib common_hopper_native_archive_five_slots_two_dimensions -- --nocapture
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --lib common_hopper_oriented_block_native_archive_and_orphan_refusal -- --nocapture
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_REGISTRY=on
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-durable" --test qa_normal_egg_all_hopper_audit_prior -- --nocapture
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_REGISTRY=off
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_all_hopper_audit_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          path: old-h1
+          persist-credentials: false
+      - name: Exact H1 old scoped and generic native legacy reader
+        run: |
+          set -euo pipefail
+          test "$(git -C ../old-h1 rev-parse HEAD)" = 9c8efe8adb4a5906e2f02be78f93bebf10a4ec6f
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cat qa/normal_egg_all_hopper_audit_prior.rs >> ../old-h1/jogo/src/save/normal_egg_finalized_profile.rs
+          cp tests/qa_normal_egg_all_hopper_audit_prior.rs ../old-h1/jogo/tests/
+          cd ../old-h1/jogo
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT="$RUNNER_TEMP/h3-export"
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_REGISTRY=on
+          cargo test --locked --features "$FEATURES,qa-normal-egg-hopper-ownership" --lib normal_egg_all_hopper_audit_h1_prior_plain -- --nocapture
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_all_hopper_audit_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          path: old-g81
+          persist-credentials: false
+      - name: Exact G81 generic native legacy and marked refusal
+        run: |
+          set -euo pipefail
+          test "$(git -C ../old-g81 rev-parse HEAD)" = a47c79ab927d3e6963060df2cea1dd3e0eab6af9
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_all_hopper_audit_prior.rs ../old-g81/jogo/tests/
+          cd ../old-g81/jogo
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT="$RUNNER_TEMP/h3-export"
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_REGISTRY=on
+          cargo test --locked --features "$FEATURES" --test qa_normal_egg_all_hopper_audit_prior -- --nocapture
+      - uses: actions/checkout@v4
+        with:
+          ref: c1a911cecaddf2100b9d3c090b7474e89445091d
+          path: old-main
+          persist-credentials: false
+      - name: Exact authorized main registry absent and ordinary non-egg positive
+        run: |
+          set -euo pipefail
+          test "$(git -C ../old-main rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export CARGO_TARGET_DIR="$(pwd)/target"
+          cp tests/qa_normal_egg_all_hopper_audit_prior.rs ../old-main/jogo/tests/
+          cd ../old-main/jogo
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_EXPORT="$RUNNER_TEMP/h3-export"
+          export TC_NORMAL_EGG_ALL_HOPPER_AUDIT_REGISTRY=off
+          cargo test --locked --features "$NO_EGGS" --test qa_normal_egg_all_hopper_audit_prior -- --nocapture
