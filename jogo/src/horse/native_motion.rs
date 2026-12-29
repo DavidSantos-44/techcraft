@@ -5,7 +5,7 @@ use super::*;
 use crate::horse_breeding::Attributes;
 
 #[derive(Clone,Copy,Debug,Default)]
-pub(super) struct Ride{phase:f64,vel:[f64;3],charge:u8,held:bool}
+pub(super) struct Ride{phase:f64,vel:[f64;3],pub(super) charge:u8,held:bool}
 const TICK:f64=0.05;
 fn power(packet:u8)->f32{if packet>=90{1.}else{0.4_f32+0.4_f32*f32::from(packet)/90.}}
 fn jump_impulse(strength:f64,packet:u8,factor:f32,boost:f32)->f64{

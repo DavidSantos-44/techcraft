@@ -69,6 +69,7 @@ pub(super) fn variant(kind: MobKind) -> Option<usize> {
 #[derive(Clone, Copy, Default)]
 struct Motion {
     v: usize,
+    riding:bool,
     armor: [u8; 4],
     shorn: bool,
     time: f32,
@@ -166,6 +167,7 @@ fn pose(pos: Vec3, yaw: f32, m: Motion) -> [Joint; N] {
             offset: up + V(0.13 * s, -s * 0.02 * aim, -0.02),
             axes: rot(-25. * swing - 15. * s * aim, 2. * s, 0.),
         };
+        if m.riding{a[leg].axes=rot(72.,-33.*s,0.);}
         let knee = a[leg].at(V(0., 0., -0.44));
         let angle = -6. * swing - 32. * swing.max(0.) + 7. * s * aim;
         let mut shin = rot(angle, 0., 0.);
@@ -176,6 +178,7 @@ fn pose(pos: Vec3, yaw: f32, m: Motion) -> [Joint; N] {
             offset: knee,
             axes: shin,
         };
+        if m.riding{a[leg+1].axes=rot(0.,0.,0.);}
         a[20 + k] = a[leg];
     }
     let grip = a[5].at(V(0., 0., -0.337));
@@ -377,7 +380,8 @@ impl Frame {
                     || t - self.tracks[i].last > 1.
             })
             .unwrap_or(start);
-        let (yaw, m) = self.tracks[idx].sample(h, eye, t, v);
+        let (yaw, mut m) = self.tracks[idx].sample(h, eye, t, v);
+        if crate::horse::mounted(h.id){m.riding=true;m.armor[0]=2;}
         self.pack(lod((h.pos - eye).length()), h.pos, yaw, m, light)
     }
     fn pack(&mut self, l: usize, pos: Vec3, yaw: f32, m: Motion, light: [f32; 2]) -> bool {

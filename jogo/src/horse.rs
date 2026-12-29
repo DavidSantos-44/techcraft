@@ -111,6 +111,7 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
 
 #[derive(Default)]
 pub struct HorseFleet {
+    pub(crate) night:std::collections::BTreeMap<u32,Night>,
     rows: Vec<HorseRecord>,
     ridden: Option<HorseId>,
     timer: f32,
@@ -210,6 +211,7 @@ impl HorseFleet {
             return false;
         }
         self.rows = rows.to_vec();
+        self.night.clear();
         #[cfg(feature="qa-horse-life-native")] {self.native_life=None;}
         #[cfg(feature="qa-horse-birth-native")] self.strong_pairs.clear();
         #[cfg(feature="qa-horse-approach-native")] self.approaches.clear();
@@ -236,6 +238,7 @@ impl HorseFleet {
     }
     #[cfg(feature="qa-horse-life-native")]
     pub(crate) fn feed_native(&mut self,id:HorseId,food:crate::horse_breeding::Food,commit:impl FnOnce()->bool)->bool{
+        if self.night.contains_key(&id){return false;}
         use crate::horse_breeding::{self as n,Body};
         let Some(i)=self.rows.iter().position(|h|h.id==id&&h.health>0.)else{return false;};
         let Some(s)=self.native_life.as_mut()else{return false;};
@@ -286,6 +289,7 @@ impl HorseFleet {
         };
         horse.health = (horse.health - actual).max(0.);
         if horse.health > 0. { return None; }
+        self.night.remove(&id);
         let death = HorseDeath {
             pos: horse.pos,
             saddle: std::mem::take(&mut horse.saddled),
@@ -298,6 +302,7 @@ impl HorseFleet {
     }
 
     pub fn equip_armor(&mut self, id: HorseId, armor: HorseArmor) -> bool {
+        if self.night.contains_key(&id){return false;}
         if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|h| h.id == id && h.health > 0. && h.tamed && h.armor.is_none()) else {
@@ -316,6 +321,7 @@ impl HorseFleet {
         cursor: &mut Option<ItemStack>,
         items: &ItemRegistry,
     ) -> bool {
+        if self.guarded(id)||(slot==HorseEquipmentSlot::Armor&&self.night.contains_key(&id)){return false;}
         if self.juvenile_native(id){return false;}
         let Some(horse) = self.rows.iter_mut()
             .find(|horse| horse.id == id && horse.tamed && horse.health > 0.)
@@ -421,6 +427,7 @@ impl HorseFleet {
     }
     /// Chamador filtra mão vazia e interações de outras montarias.
     pub fn board(&mut self, world: &World, id: HorseId, player: Vec3) -> bool {
+        if self.guarded(id){return false;}
         if self.juvenile_native(id){return false;}
         if self.ridden.is_some() {
             return false;
@@ -448,6 +455,7 @@ impl HorseFleet {
     }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
+        if self.guarded(id){return false;}
         if self.juvenile_native(id){return false;}
         let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.) else {
             return false;
@@ -477,7 +485,9 @@ impl HorseFleet {
         };
         let dt = dt.min(0.1);
         #[cfg(feature="qa-horse-motion-native")]
-        let native=self.native_record(id).copied();
+        let native=if self.night.contains_key(&id){
+            Some(crate::horse_breeding::Attributes{health:15.,movement_speed:0.20,jump_strength:0.70})
+        }else{self.native_record(id).map(|r|r.attributes)};
         let h = &mut self.rows[i];
         let start = h.pos;
         if !h.tamed {
@@ -504,7 +514,7 @@ impl HorseFleet {
         if controlled {
             if let Some(record)=native{
                 if !crate::block::is_fluid(world.get_block(h.pos.block_pos())) {
-                    return self.tick_native_ride(world,i,input,dt,record.attributes);
+                    return self.tick_native_ride(world,i,input,dt,record);
                 }
                 // Fluid travel is a separate future reference contract.
                 self.native_ride=Default::default();
@@ -520,12 +530,12 @@ impl HorseFleet {
         } else {
             Vec3::ZERO
         };
-        let speed = 4.8 + (mix(u64::from(id)) % 950) as f32 / 100.;
+        let speed = if self.night.contains_key(&id){8.81}else{4.8 + (mix(u64::from(id)) % 950) as f32 / 100.};
         if grounded(world, h.pos) && controlled {
             if input.jump {
                 self.jump_charge = (self.jump_charge + dt).min(0.5);
             } else if self.jump_was_held {
-                let jump_height = 1.2 + (mix(u64::from(id) ^ 0x41) % 325) as f32 / 100.;
+                let jump_height = if self.night.contains_key(&id){1.6}else{1.2 + (mix(u64::from(id) ^ 0x41) % 325) as f32 / 100.};
                 let power = 0.4 + 0.6 * (self.jump_charge / 0.5);
                 self.vy = (2. * GRAVITY * jump_height).sqrt() * power;
                 self.jump_charge = 0.;
@@ -581,3 +591,5 @@ impl HorseFleet {
         RidingEvent::None
     }
 }
+mod night;
+pub(crate) use night::{Night,mounted};

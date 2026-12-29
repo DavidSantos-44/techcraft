@@ -1597,9 +1597,9 @@ fn game_to_bytes_body(
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
     write_ground_archives(&mut out, CART_ARCHIVES, world, others, World::cart_records, write_cart);
     if horses_v2 {
-        write_ground_archives(&mut out, HORSE_ARMOR_ARCHIVES, world, others, World::horse_records, write_horse_v2);
+        write_ground_with_world(&mut out, HORSE_ARMOR_ARCHIVES, world, others, World::horse_records, write_horse_v2);
     } else {
-        write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
+        write_ground_with_world(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
     }
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
@@ -2221,19 +2221,22 @@ const SLOT_MAX_BYTES: usize = SLOT_MIN_BYTES + 24; // ItemName no codec de slot
 
 /// Moldura compartilhada: seção opcional, dimensões em ordem de ID,
 /// comprimento explícito e contagem u16. DRP1 mantém seu layout original.
-fn write_ground_archives<T>(
+fn write_ground_archives<T>(out:&mut Vec<u8>,magic:&[u8;4],world:&World,others:&[(&World,&SaveExtras)],records:for<'w> fn(&'w World)->&'w [T],write:fn(&mut Vec<u8>,&T)){
+    write_ground_with_world(out,magic,world,others,records,|out,row,_|write(out,row))
+}
+fn write_ground_with_world<T>(
     out: &mut Vec<u8>,
     magic: &[u8; 4],
     world: &World,
     others: &[(&World, &SaveExtras)],
     records: for<'w> fn(&'w World) -> &'w [T],
-    write_record: fn(&mut Vec<u8>, &T),
+    write_record: impl Fn(&mut Vec<u8>, &T,&World),
 ) {
     let mut sections = [None; 3];
     for w in std::iter::once(world).chain(others.iter().map(|(w, _)| *w)) {
         let rows = records(w);
         if !rows.is_empty() {
-            sections[w.dimension.id() as usize] = Some(rows);
+            sections[w.dimension.id() as usize] = Some((rows,w));
         }
     }
     let count = sections.iter().flatten().count();
@@ -2243,14 +2246,14 @@ fn write_ground_archives<T>(
     out.extend_from_slice(magic);
     out.push(count as u8);
     for (id, rows) in sections.into_iter().enumerate() {
-        let Some(rows) = rows else { continue };
+        let Some((rows,w)) = rows else { continue };
         out.push(id as u8);
         let len_at = out.len();
         out.extend_from_slice(&[0; 4]);
         let from = out.len();
         out.extend_from_slice(&(rows.len() as u16).to_le_bytes());
         for row in rows {
-            write_record(out, row);
+            write_record(out, row,w);
         }
         let size = (out.len() - from) as u32;
         out[len_at..from].copy_from_slice(&size.to_le_bytes());
@@ -2288,17 +2291,17 @@ fn write_boat(out: &mut Vec<u8>, boat: &crate::boat::BoatRecord) {
     write_vehicle(out, boat.id, boat.pos, boat.yaw);
 }
 
-fn write_horse(out: &mut Vec<u8>, h: &crate::horse::HorseRecord) {
+fn write_horse(out: &mut Vec<u8>, h: &crate::horse::HorseRecord, world:&World) {
     write_vehicle(out, h.id, h.pos, h.yaw);
     out.push(h.temper);
     out.push(h.health as u8);
-    out.push(u8::from(h.tamed) | (u8::from(h.saddled) << 1));
+    out.push(u8::from(h.tamed) | (u8::from(h.saddled) << 1) | world.night_horses.get(&h.id).map_or(0,|v|(*v as u8)<<2));
 }
 
-fn write_horse_v2(out: &mut Vec<u8>, h: &crate::horse::HorseRecord) {
+fn write_horse_v2(out: &mut Vec<u8>, h: &crate::horse::HorseRecord, world:&World) {
     write_vehicle(out, h.id, h.pos, h.yaw);
     out.push(h.temper);
-    out.push(u8::from(h.tamed) | (u8::from(h.saddled) << 1));
+    out.push(u8::from(h.tamed) | (u8::from(h.saddled) << 1) | world.night_horses.get(&h.id).map_or(0,|v|(*v as u8)<<2));
     out.extend_from_slice(&h.health.to_le_bytes());
     out.push(h.armor.map_or(0, |armor| armor as u8));
 }
@@ -2477,6 +2480,7 @@ fn read_horse_archives(
     use crate::horse::{HorseArmor, HorseRecord, CAP};
     let len = VEHICLE_ROW_BYTES + if extended { 7 } else { 3 };
     read_ground_archives(reader, world, others, CAP, len, len, |payload, count, dest| {
+        let mut night=std::collections::BTreeMap::new();
         let mut rows = Vec::with_capacity(count);
         for _ in 0..count {
             let (id, pos, yaw) = read_vehicle(payload)?;
@@ -2492,11 +2496,15 @@ fn read_horse_archives(
             } else {
                 (f32::from(payload.u8()?), payload.u8()?, None)
             };
-            if flags & !3 != 0 { return Err(SaveError::CorruptChunk); }
+            if flags>>2!=0{
+                let kind=crate::horse::Night::decode(flags>>2).ok_or(SaveError::CorruptChunk)?;
+                if !kind.valid(flags&3,health,armor.is_some()){return Err(SaveError::CorruptChunk);}
+                night.insert(id,kind);
+            }
             rows.push(HorseRecord { id, pos, yaw, temper, health,
                 tamed: flags & 1 != 0, saddled: flags & 2 != 0, armor });
         }
-        dest.set_horse_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
+        dest.set_horse_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)?;dest.night_horses=night;Ok(())
     })
 }
 

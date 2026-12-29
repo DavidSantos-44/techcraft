@@ -205,6 +205,7 @@ mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+#[cfg(feature="visual-cavalo-astra")]mod vigilia;
 #[cfg(all(test,feature="experimental-jukebox-loot"))]
 mod jukebox_causal_app_tests;
 mod pigs_ui;
@@ -907,6 +908,7 @@ struct Gfx {
     #[cfg(feature="visual-creeper-astra")]brasa:brasa::Renderer,
     #[cfg(feature="visual-aranha-astra")]trama:trama::Renderer,
     #[cfg(feature="visual-cavalo-astra")]alazao:alazao::Renderer,
+    #[cfg(feature="visual-cavalo-astra")]vigilia:vigilia::Renderer,
     #[cfg(feature="visual-esqueleto-astra")]marfim:marfim::Renderer,
     #[cfg(feature="visual-zumbi-astra")]limo:limo::Renderer,
     #[cfg(feature="visual-porco-astra")]marcha:marcha::Renderer,
@@ -1834,6 +1836,7 @@ impl Gfx {
         #[cfg(feature="visual-creeper-astra")]let brasa=brasa::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-aranha-astra")]let trama=trama::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-cavalo-astra")]let alazao=alazao::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-cavalo-astra")]let vigilia=vigilia::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-esqueleto-astra")]let marfim=marfim::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-zumbi-astra")]let limo=limo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-porco-astra")]let marcha=marcha::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1931,6 +1934,7 @@ impl Gfx {
             #[cfg(feature="visual-creeper-astra")]brasa,
             #[cfg(feature="visual-aranha-astra")]trama,
             #[cfg(feature="visual-cavalo-astra")]alazao,
+            #[cfg(feature="visual-cavalo-astra")]vigilia,
             #[cfg(feature="visual-esqueleto-astra")]marfim,
             #[cfg(feature="visual-zumbi-astra")]limo,
             #[cfg(feature="visual-porco-astra")]marcha,
@@ -2254,6 +2258,7 @@ impl Gfx {
         #[cfg(feature="visual-creeper-astra")]moss_frame:&brasa::Frame,
         #[cfg(feature="visual-aranha-astra")]spider_frame:&trama::Frame,
         #[cfg(feature="visual-cavalo-astra")]horse_frame:&alazao::Frame,
+        #[cfg(feature="visual-cavalo-astra")]night_frame:&vigilia::Frame,
         #[cfg(feature="visual-esqueleto-astra")]bone_frame:&marfim::Frame,
         #[cfg(feature="visual-zumbi-astra")]decay_frame:&limo::Frame,
         #[cfg(feature="visual-porco-astra")]pig_frame:&marcha::Frame,
@@ -2338,6 +2343,7 @@ impl Gfx {
         #[cfg(feature="visual-creeper-astra")]{stats.entity_vertices+=self.brasa.upload(&self.queue,moss_frame);}
         #[cfg(feature="visual-aranha-astra")]{stats.entity_vertices+=self.trama.upload(&self.queue,spider_frame);}
         #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.alazao.upload(&self.queue,horse_frame);}
+        #[cfg(feature="visual-cavalo-astra")]{stats.entity_vertices+=self.vigilia.upload(&self.queue,night_frame);}
         #[cfg(feature="visual-esqueleto-astra")]{stats.entity_vertices+=self.marfim.upload(&self.queue,bone_frame);}
         #[cfg(feature="visual-zumbi-astra")]{stats.entity_vertices+=self.limo.upload(&self.queue,decay_frame);}
         #[cfg(feature="visual-porco-astra")]{stats.entity_vertices+=self.marcha.upload(&self.queue,pig_frame);}
@@ -2549,6 +2555,7 @@ impl Gfx {
             #[cfg(feature="visual-creeper-astra")]self.brasa.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-aranha-astra")]self.trama.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-cavalo-astra")]self.alazao.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-cavalo-astra")]self.vigilia.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-esqueleto-astra")]self.marfim.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-zumbi-astra")]self.limo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-porco-astra")]self.marcha.draw(&mut pass,&self.bind_group);
@@ -3085,6 +3092,7 @@ struct App {
     #[cfg(feature="visual-creeper-astra")]brasa:std::cell::RefCell<brasa::Frame>,
     #[cfg(feature="visual-aranha-astra")]trama:std::cell::RefCell<trama::Frame>,
     #[cfg(feature="visual-cavalo-astra")]alazao:std::cell::RefCell<alazao::Frame>,
+    #[cfg(feature="visual-cavalo-astra")]vigilia:std::cell::RefCell<vigilia::Frame>,
     #[cfg(feature="visual-esqueleto-astra")]marfim:std::cell::RefCell<marfim::Frame>,
     #[cfg(feature="visual-zumbi-astra")]limo:std::cell::RefCell<limo::Frame>,
     #[cfg(feature="visual-porco-astra")]marcha:std::cell::RefCell<marcha::Frame>,
@@ -3512,6 +3520,7 @@ impl App {
             #[cfg(feature="visual-creeper-astra")]brasa:Default::default(),
             #[cfg(feature="visual-aranha-astra")]trama:Default::default(),
             #[cfg(feature="visual-cavalo-astra")]alazao:Default::default(),
+            #[cfg(feature="visual-cavalo-astra")]vigilia:Default::default(),
             #[cfg(feature="visual-esqueleto-astra")]marfim:Default::default(),
             #[cfg(feature="visual-zumbi-astra")]limo:Default::default(),
             #[cfg(feature="visual-porco-astra")]marcha:Default::default(),
@@ -4268,6 +4277,7 @@ impl App {
         self.mob_loot_attributed(kind,pos,mob,killed_by_player,grant_xp,killed_by_player);
     }
     fn mob_loot_attributed(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool){
+        if let Some(m)=mob.as_ref(){self.horses.rider_dead(m.id);}
         self.mob_loot_with_context(kind,pos,mob,killed_by_player,grant_xp,advancement_player,None,crate::vanilla_data::global());
     }
     fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,advancement_player:bool,
@@ -12220,6 +12230,7 @@ impl App {
             let ok=world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
                 && world.set_cart_records(&carts.records().collect::<Vec<_>>())
                 && world.set_horse_records(horses.records());
+            if ok{world.night_horses.clone_from(&horses.night);}
             #[cfg(feature="qa-horse-life-native")] return ok&&world.set_horse_life_archive(horses.native_archive());
             #[cfg(not(feature="qa-horse-life-native"))] ok
         };
@@ -13036,6 +13047,7 @@ impl App {
                 debug_assert!(restored, "o leitor de save já validou CRT1");
                 self.horses = crate::horse::HorseFleet::new(self.base_seed);
                 let restored = self.horses.restore(&self.world.take_horse_records());
+                self.horses.night=std::mem::take(&mut self.world.night_horses);
                 debug_assert!(restored, "o leitor de save já validou HOR1");
                 #[cfg(feature="qa-horse-life-native")]
                 assert!(self.horses.restore_native(self.world.take_horse_life_archive()));
@@ -13074,6 +13086,7 @@ impl App {
                         let restored = state.carts.restore(&state.world.take_cart_records());
                         debug_assert!(restored, "o leitor de save já validou CRT1");
                         let restored = state.horses.restore(&state.world.take_horse_records());
+                state.horses.night=std::mem::take(&mut state.world.night_horses);
                         debug_assert!(restored, "o leitor de save já validou HOR1");
                         #[cfg(feature="qa-horse-life-native")]
                         assert!(state.horses.restore_native(state.world.take_horse_life_archive()));
@@ -14303,6 +14316,9 @@ impl App {
                     let surface=self.world.surface_height(strike.x.floor() as i32,strike.z.floor() as i32);
                     crate::mobs::charge_at_strike(&mut self.mobs,Vec3::new(strike.x,surface as f32,strike.z));
                 }
+                if self.weather.kind==WeatherKind::Thunder && (t*193.71).fract()<0.05{
+                    self.horses.storm_steed(&self.world,strike);
+                }
                 self.lightning_pos = Some(strike);
                 self.weather.flash = 1.0;
                 // Trovão com atraso pela distância (v11): ~343 m/s
@@ -14679,6 +14695,9 @@ impl App {
             self.world.cerco.passo(dt, &mut self.mobs);
             self.trade_session.heroi = self.world.cerco.heroi > 0.0;
         }
+        if let Some(pos)=self.horses.riders(&self.world,&mut self.mobs,self.player.pos){
+            self.lightning_pos=Some(pos);self.weather.flash=1.;self.audio.play(Sound::Thunder,1.);
+        }
         // Plantacao pisoteada pelo devastador quebra sem drop.
         for cell in outcome.trampled.iter().copied() {
             if crate::block::is_crop(self.world.get_block(cell)) {
@@ -14766,6 +14785,7 @@ impl App {
                 pos + Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
         for morte in outcome.deaths {
+            self.horses.rider_dead(morte.id);
             if morte.leashed {
                 self.drops.push(DroppedItem::new(
                     ItemStack::new(&self.items, crate::item::ITEM_LEAD, 1),
@@ -16758,6 +16778,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
+        #[cfg(feature="visual-cavalo-astra")]self.vigilia.borrow_mut().clear();
         self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
@@ -19894,6 +19915,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-creeper-astra")]&self.brasa.borrow(),
                             #[cfg(feature="visual-aranha-astra")]&self.trama.borrow(),
                             #[cfg(feature="visual-cavalo-astra")]&self.alazao.borrow(),
+                            #[cfg(feature="visual-cavalo-astra")]&self.vigilia.borrow(),
                             #[cfg(feature="visual-esqueleto-astra")]&self.marfim.borrow(),
                             #[cfg(feature="visual-zumbi-astra")]&self.limo.borrow(),
                             #[cfg(feature="visual-porco-astra")]&self.marcha.borrow(),
