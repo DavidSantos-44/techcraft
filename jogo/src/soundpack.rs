@@ -351,6 +351,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::BowShoot => &["random/bow"],
         Sound::ShieldBlock => &["item/shield/block"],
         Sound::ShieldBreak => &["item/shield/break"],
+        Sound::GoatCry => &[],
         Sound::GoatHorn => &["item/goat_horn/call0"],
         // Genéricos legados; a casca usa MobAmbient(espécie).
         Sound::MobPassive => &["mob/pig/say"],
@@ -512,6 +513,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::BowShoot => &["entity.arrow.shoot"],
         Sound::ShieldBlock => &["item.shield.block"],
         Sound::ShieldBreak => &["item.shield.break"],
+        Sound::GoatCry => &[],
         Sound::GoatHorn => &["item.goat_horn.sound.0"],
         Sound::MobPassive => &["entity.pig.ambient"],
         Sound::MobHostile => &["entity.zombie.ambient"],
@@ -668,6 +670,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::WitchThrow=>"bruxa arremessando".into(),
         Sound::WitchHurt=>"bruxa ferida".into(),
         Sound::WitchDeath=>"bruxa morrendo".into(),
+        Sound::GoatCry=>"grito de cabra".into(),
         Sound::GoatHorn=>"chifre de cabra".into(),
         Sound::HuskHurt=>"husk ferido".into(),Sound::HuskDeath=>"husk morrendo".into(),Sound::HuskConvert=>"husk convertido".into(),Sound::StrayHurt=>"stray ferido".into(),Sound::StrayDeath=>"stray morrendo".into(),Sound::LingeringThrow=>"pocao persistente lancada".into(),Sound::LingeringBreak=>"pocao quebrada".into(),
         Sound::MachineHum => "maquina".into(),
