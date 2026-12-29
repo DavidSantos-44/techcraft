@@ -941,7 +941,7 @@ pub struct Mob {
     dash_cooldown:f32,
     /// Farejador: tempo até farejar de novo e farejando/escavando.
     sniff_cooldown:f32,
-    sniff_left:f32,
+    pub(crate) sniff_left:f32,
     /// Bogged já tosquiado (sem cogumelos nas costas).
     bogged_sheared:bool,
     /// Coração que ancora o creaking (None = sem âncora, morre).
@@ -4240,6 +4240,7 @@ pub struct MobOutcome {
     /// Presas do evocador ativas: (posição, progresso 0..1 até morder).
     pub evoker_fangs:Vec<(Vec3,f32)>,
     /// Sementes antigas escavadas pelo farejador: (posição, item).
+    pub snorts:Vec<Vec3>,
     pub dig_drops:Vec<(Vec3,ItemId)>,
     /// Chifres arrancados da cabra batendo a investida em bloco
     /// sólido: posições onde o item cai.
@@ -4881,6 +4882,13 @@ fn update_mobs_full_impl(
     }else{None};
     #[cfg(feature="qa-barter-escrow")]
     let mut barter_refunds=Vec::new();
+    // Keep the update independent of herd order, without allocating a list per juvenile.
+    let mut guides = [(Vec3::ZERO,0.0);128];
+    let mut guides_len=0;
+    for h in mobs.iter().filter(|h|h.kind==MobKind::Sniffer && h.health>0. && !h.is_juvenile()).take(guides.len()) {
+        guides[guides_len]=(h.pos,h.sniff_left);
+        guides_len+=1;
+    }
     mobs.retain_mut(|mob| {
         #[cfg(feature="qa-endermite-native")]
         if mob.kind==MobKind::Endermite && mob.health>0.{
@@ -5629,17 +5637,38 @@ fn update_mobs_full_impl(
         } else if mob.kind == MobKind::Sniffer {
             // Fareja e escava sementes antigas sobre solo mole; fora
             // dele só passeia. Filhote não escava.
-            if mob.sniff_left > 0.0 {
+            let ahead=Vec3::new(-mob.yaw.sin(),0.,-mob.yaw.cos());
+            let soil=|pos:Vec3|crate::mobs_novos::diggable_soil(world.get_block((pos-Vec3::new(0.,0.2,0.)).block_pos()));
+            let parent=if mob.is_juvenile(){
+                guides[..guides_len].iter().copied().filter(|(p,_)|(*p-mob.pos).length()<12.)
+                    .min_by(|(a,_),(b,_)|(*a-mob.pos).length().total_cmp(&(*b-mob.pos).length()))
+            }else{None};
+            if let Some((p,left))=parent {
+                let delta=p-mob.pos;
+                mob.sniff_left=if left>1.85{left}else{0.};
+                if delta.length()>2.3 {
+                    wish=Vec3::new(delta.x,0.,delta.z).normalized();
+                    mob.state=MobState::Wander;
+                }else{mob.state=MobState::Idle;}
+            }else if mob.sniff_left > 0.0 && !mob.is_juvenile() {
                 mob.state = MobState::Graze;
-                mob.vel.x = 0.0;
-                mob.vel.z = 0.0;
+                let old=mob.sniff_left;
                 mob.sniff_left -= dt;
+                if old>=1.85 && mob.sniff_left<1.85 {
+                    // Pick a short approach with soil under the feet and the future snout.
+                    mob.wander_dir=[ahead,Vec3::new(ahead.z,0.,-ahead.x),Vec3::new(-ahead.z,0.,ahead.x),ahead*(-1.)]
+                        .into_iter().find(|&v|soil(mob.pos+v*0.6)&&soil(mob.pos+v*1.9)).unwrap_or(Vec3::ZERO);
+                }
+                if (1.25..1.85).contains(&mob.sniff_left) {
+                    wish=mob.wander_dir;
+                    speed_scale=0.55;
+                }else{mob.vel.x=0.;mob.vel.z=0.;}
                 if mob.sniff_left <= 0.0 {
-                    let roll = mob.next_rand();
-                    outcome.dig_drops.push((
-                        mob.pos + Vec3::new(0.0, 0.4, 0.0),
-                        crate::mobs_novos::dug_seed(roll),
-                    ));
+                    let point=mob.pos+ahead*1.3;
+                    if soil(point)&&soil(mob.pos)&&mob.vel.y.abs()<0.1{
+                        let roll=mob.next_rand();
+                        outcome.dig_drops.push((point+Vec3::new(0.,0.2,0.),crate::mobs_novos::dug_seed(roll)));
+                    }
                     let span = crate::mobs_novos::SNIFFER_DIG_MAX_SECS
                         - crate::mobs_novos::SNIFFER_DIG_MIN_SECS;
                     mob.sniff_cooldown =
@@ -5654,6 +5683,7 @@ fn update_mobs_full_impl(
                     && crate::mobs_novos::diggable_soil(below)
                 {
                     mob.sniff_left = crate::mobs_novos::SNIFFER_SNIFF_SECS;
+                    outcome.snorts.push(mob.pos);
                     mob.state = MobState::Graze;
                 } else {
                     mob.think_timer -= dt;

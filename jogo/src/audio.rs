@@ -1389,6 +1389,17 @@ impl AudioEngine {
     }
 
     /// Toca um som "na cara" do jogador (UI, comer, dano, XP...).
+    pub(crate) fn snort(&mut self, distance:f32){
+        let gain=(1.-distance/16.).max(0.)*self.config.sfx_gain();
+        if gain<0.001{return}
+        let mut s=Synth::new(self.sample_rate,self.next_seed());
+        let mut samples=s.buffer(1.1);
+        for start in [0.,0.44,0.88]{
+            s.noise_burst(&mut samples,start,0.18,0.24,0.58,12.);
+            s.tone(&mut samples,start,0.13,106.,167.,0.11,16.);
+        }
+        if let Ok(mut mixer)=self.mixer.lock(){mixer.play(samples,gain,0.);}
+    }
     pub fn play(&mut self, sound: Sound, gain: f32) {
         self.play_panned(sound, gain, 0.0);
     }
