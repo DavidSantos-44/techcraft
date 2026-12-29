@@ -67,8 +67,10 @@ pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3
 /// Keep the existing QA scan radius and cadence; no new numeric claims.
 pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
-    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
-        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).chain(extra).collect();
+    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&(m.kind.is_undead()||matches!(m.kind,
+        MobKind::Bogged|MobKind::Stray|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton))).map(|m|m.pos).chain(extra).collect();
+    let spiders:Vec<_>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,MobKind::Spider|MobKind::CaveSpider)).map(|m|m.pos).collect();
+    let adults:Vec<_>=mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.&&!m.is_juvenile()).map(|m|(m.pos,m.hurt_timer>0.)).collect();
     for mob in mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.){
         if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
         let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);
@@ -77,7 +79,11 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
             // the cell containing the center of its feet; no flow computed.
             &&!crate::fluid::water_contact(world,bb,false).0;
         let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
-        let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
+        let pos=mob.pos;
+        mob.tatu_sound=spiders.iter().copied().filter(|p|(*p-pos).length()<12.).min_by(|a,b|(*a-pos).length().total_cmp(&(*b-pos).length()));
+        let parent=adults.iter().filter(|(p,_)|mob.is_juvenile()&&(*p-pos).length()<10.).min_by(|a,b|(a.0-pos).length().total_cmp(&(b.0-pos).length()));
+        mob.tatu_parent=parent.map(|a|a.0);
+        let threat=parent.is_some_and(|a|a.1)||mob.tatu_sound.is_some_and(near)||mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
         mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
     }
 }
