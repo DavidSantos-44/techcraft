@@ -33,7 +33,8 @@ jobs:
           set -euo pipefail
           cd ..
           ref=c592c4470f098540c1a6c181cbd4af0e0ad75081
-          test "$(git rev-parse HEAD^)" = "$ref"
+          test "$(git rev-parse HEAD^)" = "13c3643af9eda4da9ed06d562436592aa05b28ac"
+          test "$(git rev-parse HEAD~2)" = "$ref"
           git diff --name-only "$ref" HEAD | sort > "$RUNNER_TEMP/h3-paths"
           printf '%s\n' .github/workflows/qa-normal-egg-all-hopper-audit.yml docs/QA-OVOS-NORMAIS-FUNIL-AUDIT.md jogo/qa/normal_egg_all_hopper_audit_prior.rs jogo/src/save/common_hopper_profile.rs jogo/src/save/normal_egg_finalized_profile.rs jogo/tests/qa_normal_egg_all_hopper_audit_prior.rs | sort > "$RUNNER_TEMP/h3-expected"
           cmp "$RUNNER_TEMP/h3-paths" "$RUNNER_TEMP/h3-expected"

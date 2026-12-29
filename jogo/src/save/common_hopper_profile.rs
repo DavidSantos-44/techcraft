@@ -365,8 +365,12 @@ pub(in crate::save) mod h3_audit {
         w.set_drop_records(&[stone],&items).unwrap();
         if let Some((clock,occupation))=time{w.native_clock=Some(clock);w.engine_occupation=Some(occupation);}
         if let Some((rows,instance,raw))=marked{
-            w.set_finalized_cow_farm_schema(rows,instance).unwrap();
-            assert_eq!(w.farm_archive(),raw);
+            // Authenticate only the actual captured FAR8 in its exact private owner.
+            // The native writer below must execute after this scope is dropped.
+            { let _scope=crate::save::normal_egg_profile::finalized::begin_hopper_scope(instance).unwrap();
+              w.set_finalized_cow_farm_schema(rows,instance).unwrap();
+              assert_eq!(w.farm_archive(),raw); }
+            assert_eq!(crate::save::normal_egg_profile::finalized::scope_instance(),None);
         }else{assert!(w.farm_archive().is_empty());}
         let (f,c,t,e,v)=(Default::default(),Default::default(),Default::default(),Default::default(),Default::default());
         let empty=TechState::new();
