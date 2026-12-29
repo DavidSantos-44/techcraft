@@ -243,6 +243,15 @@ def run():
             k=frame("Playing",lambda v:v["selected"]=="0" and v["far"]=="46" and v["nonzero"]=="2032")
             assert k["store_sha"]==frames[2]["store_sha"] and int(k["clock"])>=int(frames[2]["clock"])
             if release is not None:
+                # This marker is emitted after a real Gfx present. Wait for one
+                # later distinct native clock frame before a single compositor
+                # sample; never poll pixels or retry a failed ROI.
+                prior=k;before=int(prior["clock"])
+                k=frame("Playing",lambda v:int(v["clock"])>=before+2)
+                same=("stage","durable","ui","selected","x","y","z","yaw","pitch","maps","nonzero","far","unknown_pixel","panel","surface_sha","store_sha","save_sha","saves","source","resident","active","pending")
+                assert all(k[x]==prior[x] for x in same),("cold state changed before later present",prior,k)
+                assert k["stage"]==k["durable"]=="2" and k["maps"]==k["panel"]=="1" and k["selected"]==k["ui"]=="0" and k["surface_sha"]!="none"
+                print(f"MLC_RELEASE_COLD_AFTER_PRESENT_OK capture={release} first_clock={before} later_clock={k['clock']} same_native_state=1 single_roi=1",flush=True)
                 rgb=rel.screen_map_roi(ui,capture_size,release+"-cold")
                 assert len(rgb)==256*256*3 and len(set(zip(rgb[0::3],rgb[1::3],rgb[2::3])))>2
                 captured.append(rgb)
