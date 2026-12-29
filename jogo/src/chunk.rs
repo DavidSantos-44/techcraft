@@ -261,6 +261,8 @@ pub struct Chunk {
     // never manufactures it. The ordinary DPR1 rows persist on save.
     natural_dispensers: Option<Box<Vec<crate::math::IVec3>>>,
     pub pos: ChunkPos,
+    #[cfg(feature="visual-creaking-astra")]
+    pub(crate) hearts: Vec<u32>,
     blocks: Vec<BlockId>,
     surface: SurfaceCache,
     /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
@@ -309,6 +311,7 @@ impl Chunk {
             gritadores_naturais: Vec::new(),
             #[cfg(feature="qa-cidade-ancestral")]
             cidade_qa: false,
+            #[cfg(feature="visual-creaking-astra")] hearts: Vec::new(),
             blocks: vec![AIR; VOLUME],
             surface: SurfaceCache::default(),
             river_columns: None,
@@ -416,6 +419,12 @@ impl Chunk {
                 // Acima ou na superfície pode mudar o primeiro sólido;
                 // abaixo não pode. Geração nova continua sem pré-calcular.
                 if *cached != -2 && y >= i32::from(*cached) {*cached=-2;}
+                #[cfg(feature="visual-creaking-astra")]
+                if id == crate::mobs_novos::CREAKING_HEART {
+                    self.hearts.push(i as u32);
+                } else if old == crate::mobs_novos::CREAKING_HEART {
+                    self.hearts.retain(|&k| k != i as u32);
+                }
                 self.blocks[i] = id;
                 self.dirty = true;
             }
@@ -581,10 +590,13 @@ impl Chunk {
             let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
             #[cfg(feature="qa-cidade-ancestral")]
             let mut ecos = Vec::new();
+            #[cfg(feature="visual-creaking-astra")] let mut hearts = Vec::new();
             let mut reopened_flow_mask = 0u16;
             for (i, &id) in blocks.iter().enumerate() {
                 #[cfg(feature="qa-cidade-ancestral")]
                 if crate::cidade_ancestral::indexado(id) { ecos.push(i as u32); }
+                #[cfg(feature="visual-creaking-astra")]
+                if id == crate::mobs_novos::CREAKING_HEART { hearts.push(i as u32); }
                 let section = i / SECTION_VOLUME;
                 sections[section].add(table, id, 1);
                 if reopened_flow_mask & (1 << section) == 0
@@ -595,6 +607,7 @@ impl Chunk {
             }
             Some(Self {
                 pos,
+                #[cfg(feature="visual-creaking-astra")] hearts,
                 natural_dispensers: None,
                 #[cfg(feature="qa-cidade-ancestral")]
                 ecos,

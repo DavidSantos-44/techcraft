@@ -3763,7 +3763,7 @@ impl BlockRegistry {
                 .hardness(2.0).tool(ToolKind::Axe,0).drop(it::ITEM_PALE_OAK_PLANKS,1,1));
             add(base("bloco de musgo palido",[0.55,0.62,0.50],tex::TILE_PALE_MOSS)
                 .hardness(0.1).tool(ToolKind::Hoe,0).drop(it::ITEM_PALE_MOSS_BLOCK,1,1));
-            add(Def{emission:2,..base("coracao de creaking",[0.85,0.55,0.18],tex::TILE_CREAKING_HEART)}
+            add(Def{emission:if cfg!(feature="visual-creaking-astra"){0}else{2},..base("coracao de creaking",[0.85,0.55,0.18],tex::TILE_CREAKING_HEART)}
                 .hardness(10.0).tool(ToolKind::Axe,0).drop(it::ITEM_CREAKING_HEART,1,1));
             for _ in 0..3 {
                 // Ovo: sólido contido (o clássico é caixa menor).
