@@ -38,10 +38,10 @@ jobs:
           base="414ba73c0043c37875e90a26088d153278639499";a="ecc03bde84d4183a5c4ea53700304cd129c88519"
           def git_raw(*args):return subprocess.check_output(["git",*args])
           def git(*args):return git_raw(*args).decode("utf-8",errors="strict").strip()
-          previous="e1507cdfca87f5b3850710318c217819523c7405"
-          r2="6f2e06cf61ecf7f8a0cf4c97851be0cc2811031a"
-          assert git("rev-parse","HEAD^")==previous and git("rev-parse",previous+"^")==r2 and git("rev-parse",r2+"^")==base
-          assert git("-C","..","diff","--name-only",previous,"HEAD")==".github/workflows/audit-approved-native-visual-composite.yml"
+          previous="597bb39dcc59d15f2067a585de937110b20e2665"
+          r3="e1507cdfca87f5b3850710318c217819523c7405";r2="6f2e06cf61ecf7f8a0cf4c97851be0cc2811031a"
+          assert git("rev-parse","HEAD^")==previous and git("rev-parse",previous+"^")==r3 and git("rev-parse",r3+"^")==r2 and git("rev-parse",r2+"^")==base
+          assert set(git("-C","..","diff","--name-only",previous,"HEAD").splitlines())=={".github/workflows/audit-approved-native-visual-composite.yml","jogo/src/render/approved_visual_composite.rs"}
           rig=["jogo/src/render/bambu/benchmark.rs","jogo/src/render/bambu/gpu.rs","jogo/src/render/bambu/ground.rs","jogo/src/render/bambu/mod.rs","jogo/src/render/bambu/reference.rs","jogo/src/render/bambu/sculpt.rs","jogo/src/render/bambu/skin.wgsl","jogo/src/render/duna/benchmark.rs","jogo/src/render/duna/gpu.rs","jogo/src/render/duna/mod.rs","jogo/src/render/duna/reference.rs","jogo/src/render/duna/sculpt.rs","jogo/src/render/duna/skin.wgsl","jogo/src/render/felpa/benchmark.rs","jogo/src/render/felpa/gpu.rs","jogo/src/render/felpa/mod.rs","jogo/src/render/felpa/reference.rs","jogo/src/render/felpa/sculpt.rs","jogo/src/render/felpa/skin.wgsl","jogo/src/render/serra/benchmark.rs","jogo/src/render/serra/gpu.rs","jogo/src/render/serra/mod.rs","jogo/src/render/serra/sculpt.rs","jogo/src/render/serra/skin.wgsl"]
           allow=set(rig+["jogo/Cargo.toml","jogo/src/render/mod.rs","jogo/src/render/aldeia.rs","jogo/src/texpack.rs","jogo/src/render/approved_visual_composite_scope.rs","jogo/src/render/approved_visual_composite.rs",".github/workflows/audit-approved-native-visual-composite.yml","jogo/docs/approved-native-visual-composite.md"])
           assert set(git("-C","..","diff","--name-only",base,"HEAD").splitlines())==allow

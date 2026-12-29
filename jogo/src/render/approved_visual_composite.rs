@@ -278,11 +278,56 @@ mod on{
         assert!(a.world.aldeia.lhamas[0].vida<hp);assert_eq!(a.particles.len(),7);
         assert!(a.audio.drain_test_events().contains(&Sound::LlamaSpit));
         let _=a.take_entity_frame_with_view(1.3,None);assert!(upload(&mut a)[0]>0);
-        // Observe actual normal native movement, not a synthetic pose
-        // scenario; the fixture is labelled separately from natural spawn.
+        // The actual restored Camel first chooses native sitting; four
+        // seconds alone need not produce a gait. Witness idle, then the
+        // existing normal mounted input route, never set mob motion.
         let old=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase;
-        for _ in 0..80{assert!(a.update_world_if_playing(0.05));if a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase!=old{break;}}
-        assert_ne!(a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().walk_phase,old,"native Camel motion not observed");
+        assert!(a.update_world_if_playing(0.05));
+        let seated=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+        assert!(seated.camel_sitting(),"native first sit not observed: {:?}",seated.state);
+        assert_eq!(seated.walk_phase,old);assert_eq!(seated.vel.x.hypot(seated.vel.z),0.);
+        let idle_pos=seated.pos;let idle_time=seated.think_timer;
+        for _ in 0..5{assert!(a.update_world_if_playing(0.05));}
+        let seated=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+        assert!(seated.camel_sitting()&&seated.think_timer<idle_time);
+        assert_eq!(seated.walk_phase,old);assert_eq!(seated.vel.x.hypot(seated.vel.z),0.);
+        assert!((seated.pos.x-idle_pos.x).hypot(seated.pos.z-idle_pos.z)<0.001);
+        println!("COMPOSITE_CAMEL_IDLE_OK id={CAMEL_ID} phase={old} initial_sit_secs={idle_time} native_ticks=6");
+        draw_mob(&mut a,CAMEL_ID,3,true);
+        let p=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap().pos;
+        aim(&mut a,p+Vec3::new(0.,0.,2.5),p+Vec3::new(0.,1.2,0.));
+        assert!(a.eco.is_none()&&!a.player.seated&&a.pig_mount.is_none()&&a.held_stack().is_none());
+        assert!(a.grabbed&&!a.ui_open&&a.keys.is_empty());
+        let (i,d)=nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),4.).expect("native Camel aim missing");
+        let m=&a.mobs[i];
+        assert_eq!(m.id,CAMEL_ID);assert!(m.mount_saddled()&&m.eco_id.is_none()&&!m.is_juvenile());
+        assert!(raycast(&a.world,a.player.eye(),a.player.look_dir(),4.).is_none_or(|hit|hit.distance>d));
+        let seat=m.pos+Vec3::new(m.yaw.sin()*0.3,m.def().height,m.yaw.cos()*0.3);
+        assert!(crate::vehicle::can_board(&a.world,seat,a.player.pos,4.),"native seat inaccessible: seat={seat:?} player={:?}",a.player.pos);
+        a.use_right(true);assert_eq!(a.pig_mount,Some(CAMEL_ID));assert!(a.player.seated);
+        assert!((a.player.pos-seat).length()<0.001);
+        println!("COMPOSITE_CAMEL_BOARD_OK id={CAMEL_ID} ray_distance={d} exact_seat=1");
+        a.keys.insert(KeyCode::KeyW);
+        let mut distance=0.;let mut previous=p;
+        for _ in 0..12{
+            assert!(a.update_world_if_playing(0.05));assert_eq!(a.pig_mount,Some(CAMEL_ID));assert!(a.player.seated);
+            let m=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+            assert!(!m.camel_sitting()&&m.mount_saddled());
+            distance+=(m.pos.x-previous.x).hypot(m.pos.z-previous.z);previous=m.pos;
+        }
+        let moving=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+        let advance=moving.walk_phase-old;
+        assert!(distance>0.5&&(moving.pos.x-p.x).hypot(moving.pos.z-p.z)>0.5&&moving.vel.x.hypot(moving.vel.z)>0.);
+        assert!(advance>0.&&(advance-distance*2.2).abs()<0.002,"native gait mismatch distance={distance} phase={advance}");
+        let moving_pos=moving.pos;let before=fingerprint(&a);
+        let _=a.take_entity_frame_with_view(1.3,None);assert!(upload(&mut a)[3]>0);
+        assert!(pixels(&a,3,moving_pos+Vec3::new(0.,0.6,0.))>25);assert_eq!(fingerprint(&a),before);
+        a.keys.remove(&KeyCode::KeyW);a.keys.insert(KeyCode::ControlLeft);
+        assert!(a.update_world_if_playing(0.05));a.keys.remove(&KeyCode::ControlLeft);
+        assert!(a.pig_mount.is_none()&&!a.player.seated,"native Control dismount failed");
+        let m=a.mobs.iter().find(|m|m.id==CAMEL_ID).unwrap();
+        assert!(m.mount_saddled()&&m.farm_kept&&m.walk_phase>=old+advance);
+        println!("COMPOSITE_CAMEL_MOTION_OK id={CAMEL_ID} travel={distance} phase_delta={advance} mounted_ticks=12 native_gpu=1 dismount=1 saddle_retained=1");
         draw_mob(&mut a,CAMEL_ID,3,true);
         let state=fingerprint(&a);assert!(a.save_game(),"{}",a.error_message);let bytes=std::fs::read(&fixture.save_path).unwrap();
         let _=a.take_entity_frame_with_view(1.3,None);assert_eq!(fingerprint(&a),state);assert!(a.save_game());assert_eq!(std::fs::read(&fixture.save_path).unwrap(),bytes);
