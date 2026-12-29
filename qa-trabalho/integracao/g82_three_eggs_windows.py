@@ -162,16 +162,31 @@ class Window:
         self.click(.5,.25375+.0775*4)
     def save_title(self):
         self.key(0x1b,.45);self.click(.5,.6225,pause=.3)
+def child_handle(pid,exe):
+    k=ctypes.windll.kernel32
+    k.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD];k.OpenProcess.restype=wintypes.HANDLE
+    k.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    k.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD];k.WaitForSingleObject.restype=wintypes.DWORD
+    k.TerminateProcess.argtypes=[wintypes.HANDLE,wintypes.UINT];k.CloseHandle.argtypes=[wintypes.HANDLE]
+    h=k.OpenProcess(0x00100000|0x1000|1,False,pid);assert h
+    b=ctypes.create_unicode_buffer(32768);n=wintypes.DWORD(len(b))
+    try:
+        assert k.QueryFullProcessImageNameW(h,0,b,ctypes.byref(n))
+        assert Path(b.value).resolve()==exe.resolve(),(b.value,str(exe))
+    except BaseException:
+        k.CloseHandle(h);raise
+    return k,h
 def session(copy,slot,do_click,expected_prior):
     log=copy/"jogo.log";log.unlink(missing_ok=True)
     env=environment(copy,True)
     with (copy/("gui-click.stdout" if do_click else "gui-cold.stdout")).open("xb") as out:
         p=subprocess.Popen(["cmd.exe","/d","/c","Jogar-Geral.cmd"],cwd=copy,env=env,stdout=out,stderr=subprocess.STDOUT)
-        pid=None
+        pid=None;owned=None
         try:
             wait_log(p,log,"primeiro frame apresentado",240)
             pid,command=actual_child(copy/"TechCraft.exe",p.pid)
             assert "--techcraft-" not in command and "--qa-" not in command
+            owned=child_handle(pid,copy/"TechCraft.exe")
             w=Window(pid);w.select()
             s=wait_log(p,log,ROW_MARKER,180)
             assert "GENERAL82_NORMAL_GALLERY_OFF_OK" in s
@@ -191,16 +206,33 @@ def session(copy,slot,do_click,expected_prior):
             assert "TECHCRAFT_LAUNCH_ROOT_REFUSED" not in s
             print(s,flush=True)
             print(f"G82_PHYSICAL_EGG_GUI_SAVE_OK actual_launcher=1 actual_row5=1 clicked={int(do_click)} cold={int(not do_click)}",flush=True)
+            # Actual title's Sair button after verified target save. This native
+            # release may exit before the mouse-up focus check; use a held
+            # verified process handle rather than racing tasklist.
+            k,h=owned
+            if k.WaitForSingleObject(h,0)==258 and w.u.GetForegroundWindow()==w.h:
+                w.position(.5,.69425);w.focus()
+                w.u.mouse_event(2,0,0,0,0);time.sleep(.10);w.u.mouse_event(4,0,0,0,0)
+                status=k.WaitForSingleObject(h,10000);assert status in (0,258),status
+                print("G82_PHYSICAL_EGG_REAL_QUIT attempted=1 exited="+str(int(status==0)),flush=True)
         finally:
-            # Exact CI-owned launcher subtree only; no other processes.
-            result=subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            if owned:
+                k,h=owned
+                try:
+                    status=k.WaitForSingleObject(h,0);assert status in (0,258),status
+                    if status==258:
+                        # Exact already-verified handle to CI-owned executable,
+                        # not a process name/PID search and never a user's PC.
+                        if not k.TerminateProcess(h,1):assert k.WaitForSingleObject(h,0)==0
+                    assert k.WaitForSingleObject(h,20000)==0,"exact child not exited"
+                finally:k.CloseHandle(h)
+            elif p.poll() is None:
+                # Failure before child identification: only own wrapper subtree.
+                subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             try:p.wait(timeout=20)
-            except subprocess.TimeoutExpired:p.kill();p.wait()
+            except subprocess.TimeoutExpired:p.kill();p.wait(timeout=20)
             assert p.poll() is not None
-            if pid:
-                # Resolve the exact executable PID, not a new PID reused by Windows.
-                q=subprocess.run(["tasklist","/FI",f"PID eq {pid}","/FO","CSV"],capture_output=True,encoding="utf8",errors="replace")
-                assert "TechCraft.exe" not in q.stdout, q.stdout
+            print("G82_PHYSICAL_EGG_GUI_CLEANUP_OK held_exact_child="+str(int(owned is not None)),flush=True)
     assert sha(copy/"TechCraft.exe")==verify_exe
 def physical(root,base,exe,species,slot):
     reader(root,base,exe,species,"pristine")

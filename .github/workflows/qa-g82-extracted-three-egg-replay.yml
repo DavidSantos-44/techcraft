@@ -26,8 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           ref=09d29cfb72d3249f16d7d8e4384acd54306c7748
-          test "$(git rev-parse HEAD~2)" = "$ref"
-          test "$(git rev-parse HEAD^)" = 4894ae075850fd269bf5e9c1ada3ab65974a640a
+          test "$(git rev-parse HEAD~3)" = "$ref"
+          test "$(git rev-parse HEAD^)" = 31c1e01cc6b5673aa05ba3560790f1a1f8c542f9
           mapfile -t changed < <(git diff --name-only "$ref" HEAD)
           test "${#changed[@]}" = 3
           printf '%s\n' "${changed[@]}"
