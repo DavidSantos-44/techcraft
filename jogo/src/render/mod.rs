@@ -224,6 +224,7 @@ mod ocaso;
 #[cfg(feature="visual-esqueleto-astra")]mod marfim;
 #[cfg(feature="visual-zumbi-astra")]mod limo;
 #[cfg(feature="visual-porco-astra")]mod marcha;
+mod cinta;
 #[cfg(feature="visual-vaca-astra")]mod malha;
 #[cfg(feature="visual-galinha-astra")]mod pluma;
 #[cfg(feature="visual-ovelha-astra")]mod velo;
@@ -910,6 +911,7 @@ struct Gfx {
     #[cfg(feature="visual-esqueleto-astra")]marfim:marfim::Renderer,
     #[cfg(feature="visual-zumbi-astra")]limo:limo::Renderer,
     #[cfg(feature="visual-porco-astra")]marcha:marcha::Renderer,
+    cinta:cinta::Renderer,
     #[cfg(feature="visual-vaca-astra")]malha:malha::Renderer,
     #[cfg(feature="visual-galinha-astra")]pluma:pluma::Renderer,
     #[cfg(feature="visual-ovelha-astra")]velo:velo::Renderer,
@@ -1837,6 +1839,7 @@ impl Gfx {
         #[cfg(feature="visual-esqueleto-astra")]let marfim=marfim::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-zumbi-astra")]let limo=limo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-porco-astra")]let marcha=marcha::Renderer::new(&device,&queue,format,&bind_layout);
+        let cinta=cinta::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-vaca-astra")]let malha=malha::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-galinha-astra")]let pluma=pluma::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-ovelha-astra")]let velo=velo::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1934,6 +1937,7 @@ impl Gfx {
             #[cfg(feature="visual-esqueleto-astra")]marfim,
             #[cfg(feature="visual-zumbi-astra")]limo,
             #[cfg(feature="visual-porco-astra")]marcha,
+            cinta,
             #[cfg(feature="visual-vaca-astra")]malha,
             #[cfg(feature="visual-galinha-astra")]pluma,
             #[cfg(feature="visual-ovelha-astra")]velo,
@@ -2257,6 +2261,7 @@ impl Gfx {
         #[cfg(feature="visual-esqueleto-astra")]bone_frame:&marfim::Frame,
         #[cfg(feature="visual-zumbi-astra")]decay_frame:&limo::Frame,
         #[cfg(feature="visual-porco-astra")]pig_frame:&marcha::Frame,
+        tatu_frame:&cinta::Frame,
         #[cfg(feature="visual-vaca-astra")]cow_frame:&malha::Frame,
         #[cfg(feature="visual-galinha-astra")]hen_frame:&pluma::Frame,
         #[cfg(feature="visual-ovelha-astra")]flock:&velo::Frame,
@@ -2341,6 +2346,7 @@ impl Gfx {
         #[cfg(feature="visual-esqueleto-astra")]{stats.entity_vertices+=self.marfim.upload(&self.queue,bone_frame);}
         #[cfg(feature="visual-zumbi-astra")]{stats.entity_vertices+=self.limo.upload(&self.queue,decay_frame);}
         #[cfg(feature="visual-porco-astra")]{stats.entity_vertices+=self.marcha.upload(&self.queue,pig_frame);}
+        {stats.entity_vertices+=self.cinta.upload(&self.queue,tatu_frame);}
         #[cfg(feature="visual-vaca-astra")]{stats.entity_vertices+=self.malha.upload(&self.queue,cow_frame);}
         #[cfg(feature="visual-galinha-astra")]{stats.entity_vertices+=self.pluma.upload(&self.queue,hen_frame);}
         #[cfg(feature="visual-ovelha-astra")]{stats.entity_vertices+=self.velo.upload(&self.queue,flock);}
@@ -2552,6 +2558,7 @@ impl Gfx {
             #[cfg(feature="visual-esqueleto-astra")]self.marfim.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-zumbi-astra")]self.limo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-porco-astra")]self.marcha.draw(&mut pass,&self.bind_group);
+            self.cinta.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-vaca-astra")]self.malha.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-galinha-astra")]self.pluma.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-ovelha-astra")]self.velo.draw(&mut pass,&self.bind_group);
@@ -3088,6 +3095,7 @@ struct App {
     #[cfg(feature="visual-esqueleto-astra")]marfim:std::cell::RefCell<marfim::Frame>,
     #[cfg(feature="visual-zumbi-astra")]limo:std::cell::RefCell<limo::Frame>,
     #[cfg(feature="visual-porco-astra")]marcha:std::cell::RefCell<marcha::Frame>,
+    cinta:std::cell::RefCell<cinta::Frame>,
     #[cfg(feature="visual-vaca-astra")]malha:std::cell::RefCell<malha::Frame>,
     #[cfg(feature="visual-galinha-astra")]pluma:std::cell::RefCell<pluma::Frame>,
     #[cfg(feature="visual-ovelha-astra")]velo:std::cell::RefCell<velo::Frame>,
@@ -3515,6 +3523,7 @@ impl App {
             #[cfg(feature="visual-esqueleto-astra")]marfim:Default::default(),
             #[cfg(feature="visual-zumbi-astra")]limo:Default::default(),
             #[cfg(feature="visual-porco-astra")]marcha:Default::default(),
+            cinta:Default::default(),
             #[cfg(feature="visual-vaca-astra")]malha:Default::default(),
             #[cfg(feature="visual-galinha-astra")]pluma:Default::default(),
             #[cfg(feature="visual-ovelha-astra")]velo:Default::default(),
@@ -14586,6 +14595,11 @@ impl App {
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
         self.update_armadillo_threats_qa(dt);
+        for h in self.mobs.iter_mut().filter(|h|h.kind==MobKind::Armadillo&&h.health>0.){
+            if self.world.is_resident(h.pos.block_pos()) && h.shed_scute(dt){
+                self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_ARMADILLO_SCUTE,1),h.pos,Vec3::new(0.,1.,0.)));
+            }
+        }
         self.farm_acc += dt.min(0.1);
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
@@ -14676,6 +14690,14 @@ impl App {
             },
         );
         if self.world.dimension == Dimension::Overworld {
+            if self.base_seed==20270103 && self.current_world.as_ref().is_some_and(|w|w.slug=="astra-cinta"){
+                // Five pose stations. The rest of the herd keeps normal simulation.
+                for m in self.mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&(901..=905).contains(&m.id)){
+                    m.pos=Vec3::new(2.+3.*(m.id-901) as f32,209.,10.);
+                    m.vel=Vec3::ZERO;
+                    m.yaw=0.;
+                }
+            }
             self.world.cerco.passo(dt, &mut self.mobs);
             self.trade_session.heroi = self.world.cerco.heroi > 0.0;
         }
@@ -16758,6 +16780,7 @@ impl App {
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
+        self.cinta.borrow_mut().clear();
         self.horse_vertices(&mut out,time,view);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
@@ -16885,6 +16908,11 @@ impl App {
                     }
                     continue;
                 }
+            }
+            if self.gfx.is_some()&&mob.kind==MobKind::Armadillo {
+                let demo=self.base_seed==20270103&&self.current_world.as_ref().is_some_and(|w|w.slug=="astra-cinta");
+                self.cinta.borrow_mut().add(mob,self.player.eye(),time,self.light_at(mob.pos+Vec3::new(0.,0.4,0.)),demo,mob.tatu_sound);
+                continue;
             }
             #[cfg(feature="visual-porco-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Pig{
@@ -19897,6 +19925,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-esqueleto-astra")]&self.marfim.borrow(),
                             #[cfg(feature="visual-zumbi-astra")]&self.limo.borrow(),
                             #[cfg(feature="visual-porco-astra")]&self.marcha.borrow(),
+                            &self.cinta.borrow(),
                             #[cfg(feature="visual-vaca-astra")]&self.malha.borrow(),
                             #[cfg(feature="visual-galinha-astra")]&self.pluma.borrow(),
                             #[cfg(feature="visual-ovelha-astra")]&self.velo.borrow(),

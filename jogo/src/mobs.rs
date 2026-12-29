@@ -917,6 +917,9 @@ pub struct Mob {
     wolf_tamed:bool,wolf_sitting:bool,wolf_collar:crate::dye_palette::DyeColor,wolf_variant:crate::wolf_variant::WolfVariant,
     wolf_armor:Option<crate::item::ItemStack>,
     armadillo_roll_left:f32,
+    pub(crate) tatu_sound:Option<Vec3>,
+    pub(crate) tatu_parent:Option<Vec3>,
+    scute_left:f32,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
     pub(crate) slime:crate::slime::State,
@@ -1105,7 +1108,7 @@ impl Mob {
             sheared: false,
             pig_saddled: false,pig_controlled:false,
             wolf_tamed:false,wolf_sitting:false,wolf_collar:crate::dye_palette::DyeColor::Red,wolf_variant:crate::wolf_variant::WolfVariant::Pale,wolf_armor:None,
-            armadillo_roll_left:0.,
+            armadillo_roll_left:0.,tatu_sound:None,tatu_parent:None,scute_left:0.,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
             slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
@@ -1580,6 +1583,12 @@ impl Mob {
         self.pos=pos;self.vel=vel;
         let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
     }
+    pub(crate) fn shed_scute(&mut self,dt:f32)->bool{
+        if self.is_juvenile(){return false;}
+        if self.scute_left<=0.{self.scute_left=300.+300.*self.rand_f32();}
+        self.scute_left-=dt;
+        self.scute_left<=0.
+    }
     pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
     pub(crate) fn armadillo_record(&self,now:u64)->Option<crate::armadillo::ArmadilloRecord>{
         let left=|until:u64|until.saturating_sub(now).min(u16::MAX as u64)as u16;
@@ -1920,6 +1929,7 @@ impl Mob {
         if self.kind == MobKind::Camel {
             self.camel_sitting = false;
         }
+        let damage=if self.armadillo_rolled(){((damage-1.)*0.5).max(0.)}else{damage};
         self.health -= damage;
         self.hurt_timer = 0.35;
         if self.def().neutral {
@@ -6051,6 +6061,12 @@ fn update_mobs_full_impl(
             }
         }
 
+        if mob.kind==MobKind::Armadillo && !mob.armadillo_rolled() && !follow_food {
+            if let Some(p)=mob.tatu_parent {
+                let delta=p-mob.pos;
+                if delta.length()>1.4{wish=Vec3::new(delta.x,0.,delta.z).normalized();speed_scale=1.;}
+            }
+        }
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir, Some(mob.id)));
         }
