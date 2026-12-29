@@ -188,6 +188,15 @@ def run():
             wait(proc,lambda:any(l.startswith("MLC_NATIVE_ACTIVATE_OK actual_ray_miss=1 native_hand=1 map_id=0") for l in logs()))
             c=frame("Playing",lambda v:v["stage"]=="2" and int(v["step"])>=16 and v["nonzero"]=="2024")
             assert c["far"]=="0" and c["unknown_pixel"]=="0";exact(snapshots[1])
+            # Natural physical inverse look after air activation; movement uses
+            # the same ordinary horizontal corridor view as MGL, not a forced camera.
+            ui.look(240)
+            level=frame("Playing",lambda v:abs(float(v["pitch"]))<.35)
+            assert float(level["pitch"])<float(c["pitch"]) and abs(float(level["yaw"])-float(c["yaw"]))<.005
+            assert all(abs(float(level[k])-float(c[k]))<.005 for k in ("x","y","z"))
+            assert (level["stage"],level["durable"],level["maps"],level["nonzero"],level["store_sha"])==("2","1","1","2024",c["store_sha"])
+            exact(snapshots[1])
+            print("MLC_OS_LEVEL_LOOK_OK pitch="+level["pitch"]+" yaw="+level["yaw"]+" real_position_unchanged=1 native_map_unchanged=1",flush=True)
             ui.key("2");off=frame("Playing",lambda v:v["selected"]=="1")
             off2=frame("Playing",lambda v:v["selected"]=="1" and int(v["inactive_ticks"])>=int(off["inactive_ticks"])+4)
             assert off2["step"]==off["step"] and off2["store_sha"]==off["store_sha"]
