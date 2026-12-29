@@ -36,14 +36,22 @@ jobs:
           python - <<'PY'
           import subprocess,tomllib
           base="414ba73c0043c37875e90a26088d153278639499";a="ecc03bde84d4183a5c4ea53700304cd129c88519"
-          def git(*args):return subprocess.check_output(["git",*args],text=True).strip()
-          assert git("rev-parse","HEAD^")==base
+          def git_raw(*args):return subprocess.check_output(["git",*args])
+          def git(*args):return git_raw(*args).decode("utf-8",errors="strict").strip()
+          previous="6f2e06cf61ecf7f8a0cf4c97851be0cc2811031a"
+          assert git("rev-parse","HEAD^")==previous and git("rev-parse",previous+"^")==base
+          assert git("-C","..","diff","--name-only",previous,"HEAD")==".github/workflows/audit-approved-native-visual-composite.yml"
           rig=["jogo/src/render/bambu/benchmark.rs","jogo/src/render/bambu/gpu.rs","jogo/src/render/bambu/ground.rs","jogo/src/render/bambu/mod.rs","jogo/src/render/bambu/reference.rs","jogo/src/render/bambu/sculpt.rs","jogo/src/render/bambu/skin.wgsl","jogo/src/render/duna/benchmark.rs","jogo/src/render/duna/gpu.rs","jogo/src/render/duna/mod.rs","jogo/src/render/duna/reference.rs","jogo/src/render/duna/sculpt.rs","jogo/src/render/duna/skin.wgsl","jogo/src/render/felpa/benchmark.rs","jogo/src/render/felpa/gpu.rs","jogo/src/render/felpa/mod.rs","jogo/src/render/felpa/reference.rs","jogo/src/render/felpa/sculpt.rs","jogo/src/render/felpa/skin.wgsl","jogo/src/render/serra/benchmark.rs","jogo/src/render/serra/gpu.rs","jogo/src/render/serra/mod.rs","jogo/src/render/serra/sculpt.rs","jogo/src/render/serra/skin.wgsl"]
           allow=set(rig+["jogo/Cargo.toml","jogo/src/render/mod.rs","jogo/src/render/aldeia.rs","jogo/src/texpack.rs","jogo/src/render/approved_visual_composite_scope.rs","jogo/src/render/approved_visual_composite.rs",".github/workflows/audit-approved-native-visual-composite.yml","jogo/docs/approved-native-visual-composite.md"])
           assert set(git("-C","..","diff","--name-only",base,"HEAD").splitlines())==allow
           for p in rig:assert git("rev-parse",f"HEAD:{p}")==git("rev-parse",f"{a}:{p}"),p
-          old=tomllib.loads(git("show",base+":jogo/Cargo.toml"))
-          new=tomllib.loads(git("show","HEAD:jogo/Cargo.toml"))
+          old_raw=git_raw("show",base+":jogo/Cargo.toml")
+          new_raw=git_raw("show","HEAD:jogo/Cargo.toml")
+          feature=b'visual-approved-native-fallback = ["render"]'
+          appended=feature+b'\n# Optional native visual QA only; ordinary profiles remain unchanged.\nvisual-approved-native-rigs = ["render"]'
+          assert old_raw.count(feature)==1 and new_raw==old_raw.replace(feature,appended,1)
+          old=tomllib.loads(old_raw.decode("utf-8",errors="strict"))
+          new=tomllib.loads(new_raw.decode("utf-8",errors="strict"))
           assert new["features"].pop("visual-approved-native-rigs")==["render"]
           assert new==old
           print("COMPOSITE_SOURCE_SCOPE_OK exact_A_rigs=24 parent_B4=1 paths=32 old_features_exact=1")
