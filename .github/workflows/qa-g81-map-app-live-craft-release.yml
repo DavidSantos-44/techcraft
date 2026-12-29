@@ -33,8 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           parent=e2022ffca274b524b06b966d45488147a28e7c06
-          test "$(git rev-parse HEAD^)" = b5437953840e0029d127156fb1c32788a1847981
-          test "$(git rev-parse HEAD~3)" = "$parent"
+          test "$(git rev-parse HEAD^)" = 3d4055f0799c0ae4aa19f7ff017221258040d609
+          test "$(git rev-parse HEAD~4)" = "$parent"
           cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
           .github/workflows/qa-g81-map-app-live-craft-release.yml
           qa-trabalho/integracao/map-app-live-craft-release.md
@@ -139,6 +139,9 @@ jobs:
           done
           grep -Fq 'MLC_RELEASE_EXTRACT_OK fresh_spaced_path=1 exact_archive=1 pristine_root=1' "$q/gui-cap0.log"
           test "$(grep -c 'MLC_RELEASE_LAUNCHER_OK exact_child_window_owner=1 polluted_env_clean=1 external_cmd=1' "$q/gui-cap0.log")" = 8
+          test "$(grep -c 'MLC_RELEASE_CHILD_EXIT_OK child=' "$q/gui-cap0.log")" = 8
+          grep -Fq 'MLC_RELEASE_CHILD_EXIT_OK child=0 parent=0 exact=1' "$q/gui-cap0.log"
+          grep -Fq 'MLC_RELEASE_CHILD_EXIT_OK child=1 parent=1 exact=1' "$q/gui-cap0.log"
           test "$(stat -c '%s' "$q/final-map.rgb")" = 196608
       - name: Exact previous G81 and current feature-off readers on both actual optimized A B C states
         shell: bash

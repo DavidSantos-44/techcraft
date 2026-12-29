@@ -62,9 +62,9 @@ class LauncherProcess:
         command=os.environ["COMSPEC"]
         env=dict(base,TECHCRAFT_QA_MAP_APP_LIVE="1",TECHCRAFT_ECOSSISTEMA="1",TEXTURAS_MINECRAFT="on",
                  DADOS_MINECRAFT="on",SONS_MINECRAFT="on",MINECRAFT_HOME=str(package/"missing-java"),
-                 TECHCRAFT_UPDATE_URL="unexpected",TECHCRAFT_MAP_LIVE_CRAFT_CAPTURE="1")
+                 TECHCRAFT_UPDATE_URL="unexpected",TECHCRAFT_MAP_LIVE_CRAFT_CAPTURE="1",ERRORLEVEL="0")
         self.parent=subprocess.Popen(f'"{command}" /d /s /c ""{launcher}""',executable=command,cwd=package,env=env,stdout=log,stderr=subprocess.STDOUT)
-        self.handle=None
+        self.handle=None;self.log_path=pathlib.Path(log.name)
     def child_pid(self,rows):
         found=[line.split("=",1)[1] for line in rows if line.startswith("MLC_LAUNCHER_CHILD_PID=")]
         if not found:return None
@@ -85,7 +85,15 @@ class LauncherProcess:
         assert self.handle and k.WaitForSingleObject(self.handle,0)==258
         print("MLC_RELEASE_LAUNCHER_OK exact_child_window_owner=1 polluted_env_clean=1 external_cmd=1",flush=True)
     def poll(self):return self.parent.poll()
-    def wait(self,timeout=None):return self.parent.wait(timeout=timeout)
+    def wait(self,timeout=None):
+        rc=self.parent.wait(timeout=timeout)
+        rows=self.log_path.read_text(errors="replace").splitlines()
+        codes=[x.split("=",1)[1] for x in rows if x.startswith("MLC_LAUNCHER_CHILD_EXIT_CODE=")]
+        assert len(codes)==1 and codes[0].lstrip("-").isdigit(),("missing actual launcher child exit code",rc,codes)
+        own=int(codes[0])
+        assert own==rc,("actual child exit code differs from launcher",own,rc)
+        print(f"MLC_RELEASE_CHILD_EXIT_OK child={own} parent={rc} exact=1",flush=True)
+        return rc
     def terminate(self):
         if self.handle:
             rc=self.k.WaitForSingleObject(self.handle,0)
