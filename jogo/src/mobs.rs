@@ -7345,6 +7345,7 @@ impl Spawner {
             // em outro mob nem gaste um roll extra no spawner comum.
             let seed = self.next_rand();
             let mob=Mob::new(kind,Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5),seed);
+            if kind==MobKind::Creeper&&(crate::physics::aabb_collides(world,mob.aabb())||mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(mob.aabb()))){continue;}
             #[cfg(feature="qa-slime-census-native")]
             let mob={let mut mob=mob;if want_hostile{mob.positive_ordinary_spawn();}mob};
             return Some(mob);
@@ -7539,3 +7540,137 @@ mod ordinary_creeper_block_light_contract {
     }
 }
 // END ordinary Creeper emitted-light regression.
+
+
+// BEGIN ordinary Creeper overlap regression (test only).
+#[cfg(test)]
+mod ordinary_creeper_occupancy_contract {
+    use super::*;
+    use crate::{block::{AIR,STONE,OAK_FENCE,BlockId},chunk::{Chunk,ChunkPos}};
+    const PRIOR_OCCUPANCY:bool=false;
+    const PLAYER:Vec3=Vec3{x:0.5,y:81.,z:0.5};
+
+    fn draw(state:&mut u64)->u64{
+        let mut x=*state;x^=x>>12;x^=x<<25;x^=x>>27;*state=x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn initial(seed:u64)->u64{seed^0x5EED_5EED|1}
+    fn ray(state:&mut u64)->IVec3{
+        let angle=(draw(state)%6283)as f32/1000.;
+        let dist=18.+(draw(state)%1800)as f32/100.;
+        IVec3::new((PLAYER.x+angle.cos()*dist).floor()as i32,81,
+                   (PLAYER.z+angle.sin()*dist).floor()as i32)
+    }
+    fn fixture(seed:u64,kind:MobKind)->([IVec3;6],u64,u64){
+        // Exact numeric prior light witness seeds, selected before inspecting
+        // a world. Existing RNG formula is independent of the admission.
+        let mut s=initial(seed);let roll=draw(&mut s)%100;
+        assert!(match kind{MobKind::Creeper=>(65..85).contains(&roll),
+            MobKind::Enderman=>roll<18,_=>false});
+        let rays=std::array::from_fn(|_|ray(&mut s));
+        assert!(!rays[1..].contains(&rays[0]));
+        assert!(!rays[1..].contains(&(rays[0]+IVec3::new(1,0,0))));
+        let mut s=initial(seed);draw(&mut s);assert_eq!(ray(&mut s),rays[0]);
+        let body=draw(&mut s);(rays,body,s)
+    }
+    fn native_world(rays:[IVec3;6],support:BlockId,neighbor:bool)->World{
+        let at=rays[0];let mut w=World::new(197);
+        let mut chunks=Vec::new();
+        for p in rays.into_iter().chain([at+IVec3::new(1,0,0)]){
+            let cp=ChunkPos::from_world(p.x,p.z);
+            if !chunks.contains(&cp){chunks.push(cp);}
+        }
+        w.insert_chunks_batch(chunks.iter().copied().map(Chunk::new).collect());
+        w.set_block_quiet(at+IVec3::new(0,-1,0),support);
+        if neighbor{w.set_block_quiet(at+IVec3::new(1,-1,0),OAK_FENCE);}
+        w.relight_positions(&chunks);
+        assert!(w.is_resident(at)&&w.is_resident(at+IVec3::new(0,1,0)));
+        assert_eq!(w.get_block(at),AIR);assert_eq!(w.get_block(at+IVec3::new(0,1,0)),AIR);
+        assert_eq!(w.surface_height(at.x,at.z),80);assert_eq!(w.get_light(at).1,0);
+        for p in &rays[1..]{assert_eq!(w.surface_height(p.x,p.z),-1);}
+        w
+    }
+    fn at_vec(p:IVec3)->Vec3{Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5)}
+
+    fn check(label:&str,kind:MobKind,seed:u64,w:&World,mobs:&[Mob],blocked:bool){
+        let (rays,body_seed,expected_rng)=fixture(seed,kind);
+        let mut spawner=Spawner::new(seed);
+        let before=format!("{mobs:?}");
+        let actual=spawner.tick_difficulty_passivos(w,mobs,PLAYER,0.,1.,12,false);
+        assert_eq!(format!("{mobs:?}"),before);
+        assert_eq!(spawner.timer,2.);
+        if blocked&&!PRIOR_OCCUPANCY{
+            assert!(actual.is_none(),"overlap {label} admitted");
+            // First sampled cell passed earlier gates and consumed its
+            // original body seed; following five sampled columns are air.
+            // This is not equality with the prior accepted path.
+            let mut retry=initial(seed);draw(&mut retry);ray(&mut retry);draw(&mut retry);
+            for _ in 1..6{ray(&mut retry);}
+            assert_eq!(spawner.rng,retry);
+            println!("CREEPER_OCCUPANCY_REFUSED prior={} case={label} kind_draws=1 body_seed_draws=1 spatial_attempts=6",PRIOR_OCCUPANCY);
+        }else{
+            let actual=actual.unwrap_or_else(||panic!("{label}: expected body"));
+            let expected=Mob::new(kind,at_vec(rays[0]),body_seed);
+            #[cfg(feature="qa-slime-census-native")]
+            let expected={let mut m=expected;m.positive_ordinary_spawn();m};
+            assert_eq!(format!("{actual:?}"),format!("{expected:?}"));
+            assert_eq!(spawner.rng,expected_rng);
+            println!("CREEPER_OCCUPANCY_BODY_OK prior={} case={label} kind={kind:?} id={} rng={:016x}",PRIOR_OCCUPANCY,actual.id,spawner.rng);
+        }
+    }
+
+    #[test]
+    fn ordinary_creeper_occupancy_native_spawner(){
+        let seed=2;let kind=MobKind::Creeper;let(rays,body_seed,_)=fixture(seed,kind);
+        let p=at_vec(rays[0]);let expected=Mob::new(kind,p,body_seed);let bounds=expected.aabb();
+        let mut w=native_world(rays,STONE,false);
+        assert!(!crate::physics::aabb_collides(&w,bounds));
+        let player=crate::physics::Player::new(PLAYER);
+        assert!(!player.aabb().intersects(bounds));
+        check("dark_stone",kind,seed,&w,&[],false);
+        let live=Mob::new(kind,p,991);assert!(bounds.intersects(live.aabb()));
+        check("live_creeper",kind,seed,&w,&[live],true);
+        let cow=Mob::new(MobKind::Cow,p,993);assert!(bounds.intersects(cow.aabb()));
+        check("live_cow",kind,seed,&w,&[cow],true);
+        // A real native FARM record, round tripped through the world store
+        // and the same restore function invoked by ordinary App loading.
+        let mut retained=cow;retained.farm_kept=true;
+        let records=crate::farm_save::snapshot(&[retained],0);
+        assert_eq!(records.len(),1);
+        w.set_farm_records(&records).unwrap();
+        let mut restored=Vec::new();
+        crate::farm_save::restore(&mut restored,&w.farm_records(),0);
+        assert_eq!(restored.len(),1);assert!(restored[0].farm_kept);
+        assert_eq!(restored[0].id,retained.id);assert_eq!(restored[0].pos,retained.pos);
+        assert!(bounds.intersects(restored[0].aabb()));
+        check("farm_restored",kind,seed,&w,&restored,true);
+        // Remove the retained world mirror before testing other carriers.
+        w.set_farm_records(&[]).unwrap();
+        let mut dead=live;dead.health=0.;
+        check("dead_overlap",kind,seed,&w,&[dead],false);
+        let adjacent=Mob::new(kind,p+Vec3::new(1.,0.,0.),995);
+        assert!(!bounds.intersects(adjacent.aabb()));
+        check("adjacent",kind,seed,&w,&[adjacent],false);
+        let vertical=Mob::new(kind,p+Vec3::new(0.,2.,0.),997);
+        assert!(!bounds.intersects(vertical.aabb()));
+        check("vertical",kind,seed,&w,&[vertical],false);
+        let fence=native_world(rays,OAK_FENCE,false);
+        assert!(!fence.is_solid(rays[0])&&!fence.is_solid(rays[0]+IVec3::new(0,1,0)));
+        assert!(fence.collision_boxes(rays[0]).iter().any(|b|bounds.intersects(*b)));
+        assert!(crate::physics::aabb_collides(&fence,bounds));
+        check("fence_extension",kind,seed,&fence,&[],true);
+        let neighbor=native_world(rays,STONE,true);
+        assert_eq!(neighbor.get_block(rays[0]+IVec3::new(1,-1,0)),OAK_FENCE);
+        assert!(!crate::physics::aabb_collides(&neighbor,bounds));
+        check("neighbor_fence",kind,seed,&neighbor,&[],false);
+        let(other_rays,other_body,_)=fixture(4,MobKind::Enderman);
+        let other_world=native_world(other_rays,STONE,false);
+        let other_p=at_vec(other_rays[0]);
+        let other=Mob::new(MobKind::Enderman,other_p,other_body);
+        let blocker=Mob::new(MobKind::Cow,other_p,999);
+        assert!(other.aabb().intersects(blocker.aabb()));
+        check("other_kind_overlap",MobKind::Enderman,4,&other_world,&[blocker],false);
+        println!("ORDINARY_CREEPER_OCCUPANCY_OK prior={} native_farm=1 native_geometry=2 other_kind=1 player_disjoint=1",PRIOR_OCCUPANCY);
+    }
+}
+// END ordinary Creeper overlap regression.

@@ -1,0 +1,106 @@
+name: Ordinary Creeper native overlap
+on:
+  push:
+    branches: ['dot/qa-ordinary-creeper-occupancy']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-creeper-occupancy
+      - name: Exact prior source and G77 G82 guard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 462124ff9e4c28889be39414940668046b9dd24f
+          git fetch --no-tags --depth=1 origin bcc1dc4cae3c665db0b6c16447101d73d0a062f5 5221573605ecaed7bea28852e49616f0ee2867bf
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          path="jogo/src/mobs.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={path,".github/workflows/gate-ordinary-creeper-occupancy.yml","docs/QA-CREEPER-ORDINARY-OCCUPANCY.md"}
+          marker=b"\n\n// BEGIN ordinary Creeper overlap regression (test only)."
+          old=git("show","HEAD^:"+path)
+          candidate=git("show","HEAD:"+path)
+          prod,fixture=candidate.split(marker,1)
+          anchor=b"            let mob=Mob::new(kind,Vec3::new(x as f32+0.5,ground as f32+1.,z as f32+0.5),seed);\n"
+          guard=b"            if kind==MobKind::Creeper&&(crate::physics::aabb_collides(world,mob.aabb())||mobs.iter().any(|m|m.health>0.&&m.aabb().intersects(mob.aabb()))){continue;}\n"
+          assert old.count(anchor)==1 and prod==old.replace(anchor,anchor+guard,1)
+          assert fixture.count(b"const PRIOR_OCCUPANCY:bool=false;")==1
+          for ref in ("bcc1dc4cae3c665db0b6c16447101d73d0a062f5","5221573605ecaed7bea28852e49616f0ee2867bf"):
+              assert guard in git("show",ref+":"+path)
+          app=git("show","HEAD:jogo/src/render/mod.rs")
+          assert b"self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none())" in app
+          print("ORDINARY_CREEPER_OCCUPANCY_SCOPE_OK exact_parent=1 G77_G82_guard=2 App_entry=1 prior_light_bytes=1")
+          PY
+      - name: Actual native candidate and unchanged emitted-light regression
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib ordinary_creeper_occupancy_native_spawner -- --nocapture | tee "$RUNNER_TEMP/occupancy-current.log"
+          grep -Fq 'ORDINARY_CREEPER_OCCUPANCY_OK prior=false' "$RUNNER_TEMP/occupancy-current.log"
+          test "$(grep -c 'CREEPER_OCCUPANCY_REFUSED prior=false' "$RUNNER_TEMP/occupancy-current.log")" = 4
+          cargo test --locked --no-default-features --features main-consolidada --lib ordinary_creeper_block_light_native_spawner -- --nocapture | tee "$RUNNER_TEMP/occupancy-light.log"
+          grep -Fq 'ORDINARY_CREEPER_BLOCK_LIGHT_OK prior=false' "$RUNNER_TEMP/occupancy-light.log"
+          test "$(grep -c 'CREEPER_BLOCK_LIGHT_REFUSED prior=false' "$RUNNER_TEMP/occupancy-light.log")" = 2
+          cargo test --locked --no-default-features --lib ordinary_creeper_occupancy_native_spawner -- --nocapture | tee "$RUNNER_TEMP/occupancy-bare.log"
+          grep -Fq 'ORDINARY_CREEPER_OCCUPANCY_OK prior=false' "$RUNNER_TEMP/occupancy-bare.log"
+          cargo test --locked --no-default-features --lib ordinary_creeper_block_light_native_spawner -- --nocapture | tee "$RUNNER_TEMP/occupancy-light-bare.log"
+          grep -Fq 'ORDINARY_CREEPER_BLOCK_LIGHT_OK prior=false' "$RUNNER_TEMP/occupancy-light-bare.log"
+      - name: Exact old light runtime with same appended occupancy fixture
+        run: |
+          set -euo pipefail
+          trap 'git show HEAD:jogo/src/mobs.rs > jogo/src/mobs.rs' EXIT
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          def source(ref): return subprocess.check_output(["git","show",ref+":jogo/src/mobs.rs"])
+          marker=b"\n\n// BEGIN ordinary Creeper overlap regression (test only)."
+          fixture=source("HEAD").split(marker,1)[1]
+          assert fixture.count(b"const PRIOR_OCCUPANCY:bool=false;")==1
+          Path("jogo/src/mobs.rs").write_bytes(source("HEAD^")+marker+fixture.replace(b"const PRIOR_OCCUPANCY:bool=false;",b"const PRIOR_OCCUPANCY:bool=true;",1))
+          PY
+          (cd jogo && cargo test --locked --no-default-features --features main-consolidada --lib ordinary_creeper_occupancy_native_spawner -- --nocapture) | tee "$RUNNER_TEMP/occupancy-prior.log"
+          grep -Fq 'ORDINARY_CREEPER_OCCUPANCY_OK prior=true' "$RUNNER_TEMP/occupancy-prior.log"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          def lines(name,prior):
+              return {l.replace("prior="+prior,"prior=normalized") for l in (Path(os.environ["RUNNER_TEMP"])/name).read_text(encoding="utf-8").splitlines() if l.startswith("CREEPER_OCCUPANCY_BODY_OK ")}
+          old=lines("occupancy-prior.log","true");new=lines("occupancy-current.log","false")
+          assert len(old)==10 and len(new)==6 and not new-old
+          cases={l.split("case=",1)[1].split()[0] for l in old-new}
+          assert cases=={"live_creeper","live_cow","farm_restored","fence_extension"}
+          print("ORDINARY_CREEPER_OCCUPANCY_PARENT_CONTROL_OK unchanged_body_and_rng=6 prior_overlap=4 current_refused=4")
+          PY
+      - name: Candidate source restored exactly
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          assert Path("jogo/src/mobs.rs").read_bytes()==subprocess.check_output(["git","show","HEAD:jogo/src/mobs.rs"])
+          PY
