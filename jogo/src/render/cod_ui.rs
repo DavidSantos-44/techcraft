@@ -39,7 +39,7 @@ impl App {
         }
         if self.survival.mode == GameMode::Survival {
             damage_held_tool(&mut self.survival,&self.items);
-            self.survival.add_exhaustion(0.1);
+            self.add_survival_exhaustion(0.1);
         }
         self.break_cooldown=0.25;
         self.breaking.reset();
@@ -124,7 +124,7 @@ impl App {
                 }
             }else if !self.try_shield_block(hit.source-self.player.pos,hit.damage){
                 let (applied,_)=self.survival.damage_reduced(hit.damage,&self.items);
-                if applied>0.{self.survival.add_exhaustion(0.1);
+                if applied>0.{self.add_survival_exhaustion(0.1);
                     if !self.survival.is_dead(){self.survival.effects.apply_java_periodic(EffectKind::Poison,0,hit.poison_ticks);}
                 }
             }

@@ -4911,7 +4911,7 @@ impl App {
                 };
                 if self.survival.mode == GameMode::Survival {
                     crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
-                    self.survival.add_exhaustion(0.1);
+                    self.add_survival_exhaustion(0.1);
                 }
                 if died {
                     self.observe_qa_player_kill("minecraft:wither");
@@ -4944,7 +4944,7 @@ impl App {
                 };
                 if self.survival.mode == GameMode::Survival {
                     crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
-                    self.survival.add_exhaustion(0.1);
+                    self.add_survival_exhaustion(0.1);
                 }
                 if died {
                     self.observe_qa_player_kill("minecraft:ender_dragon");
@@ -5011,7 +5011,7 @@ impl App {
         }
         if self.survival.mode == GameMode::Survival {
             crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
-            self.survival.add_exhaustion(0.1);
+            self.add_survival_exhaustion(0.1);
         }
         if died {
             let mob = self.mobs.remove(index);
@@ -5748,7 +5748,7 @@ impl App {
                 self.apply_shulker_player_hit(i, damage, false);
                 if self.survival.mode==GameMode::Survival {
                     crate::survival::damage_held_on_melee_hit(&mut self.survival,&self.items);
-                    self.survival.add_exhaustion(0.1);
+                    self.add_survival_exhaustion(0.1);
                 }
             }
         }
@@ -5912,7 +5912,7 @@ impl App {
                     self.particles.burst_break(hit.block,def.face_tile(0));
                     self.drops.push(DroppedItem::from_block(stack,hit.block));self.queue_affected(hit.block);
                     self.redstone.notify(hit.block);self.fluids.notify(hit.block);
-                    damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.005);
+                    damage_held_tool(&mut self.survival,&self.items);self.add_survival_exhaustion(0.005);
                     self.check_chorus_neighbors(hit.block);self.pop_unsupported(hit.block);
                 }
                 self.breaking.reset();return;
@@ -6182,7 +6182,7 @@ impl App {
                 self.orbs.extend(split_xp_orbs(xp, center));
             }
             damage_held_tool(&mut self.survival, &self.items);
-            self.survival.add_exhaustion(0.005);
+            self.add_survival_exhaustion(0.005);
         }
         if crate::block::is_stone_plate(hit.id) { self.redstone.notify_stone_plate(hit.block); }
         if hit.id==crate::block::CHORUS_STEM {
@@ -13349,17 +13349,26 @@ impl App {
         }
     }
 
-    fn tick_survival_effects(&mut self, dt:f32) {
-        let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
-            .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
-        let before=nausea_ticks(&self.survival);
+    fn survival_policy(&self)->crate::survival::StarvationPolicy{
         use crate::{shell::Difficulty,survival::StarvationPolicy};
-        let policy=match self.settings.difficulty{
+        match self.settings.difficulty{
             Difficulty::Peaceful=>StarvationPolicy::Peaceful,
             Difficulty::Easy=>StarvationPolicy::Easy,
             Difficulty::Normal=>StarvationPolicy::Normal,
             Difficulty::Hard=>StarvationPolicy::Hard,
-        };
+        }
+    }
+
+    fn add_survival_exhaustion(&mut self,amount:f32){
+        let policy=self.survival_policy();
+        self.survival.add_exhaustion_with_policy(amount,policy);
+    }
+
+    fn tick_survival_effects(&mut self, dt:f32) {
+        let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
+            .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
+        let before=nausea_ticks(&self.survival);
+        let policy=self.survival_policy();
         self.survival.tick_with_starvation(dt,policy);
         let after=nausea_ticks(&self.survival);
         self.nausea_camera.advance_frame(dt,before,after);
@@ -14148,14 +14157,15 @@ impl App {
                 // Conserva o custo existente fora da locomoção seca.
                 if horizontal > 0.0 {
                     let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
-                    self.survival.add_exhaustion(horizontal * per_block);
+                    self.add_survival_exhaustion(horizontal * per_block);
                 }
                 if jump && self.was_on_ground && self.player.vel.y > 0.0 {
-                    self.survival.add_exhaustion(0.05);
+                    self.add_survival_exhaustion(0.05);
                 }
             } else {
-                self.survival.record_land_movement(
-                    horizontal, self.player.sprinting, self.player.on_ground, ground_jump,
+                let policy=self.survival_policy();
+                self.survival.record_land_movement_with_policy(
+                    horizontal, self.player.sprinting, self.player.on_ground, ground_jump,policy,
                 );
             }
         }
@@ -29445,12 +29455,17 @@ mod ordinary_starvation_policy_proof {
             let trace=trace_app(&mut app,d,GameMode::Creative,9.);
             assert_eq!(trace,direct(GameMode::Creative,9.));
             assert!(trace.iter().all(|b|*b==9.0f32.to_bits()));
-            // Ordinary full-hunger regeneration and exhaustion are the
-            // same as the public legacy direct path in every difficulty.
+            // Non-Peaceful regeneration/exhaustion remain the public
+            // legacy path; Peaceful routes the same cadence through its
+            // explicit no-hunger-debit policy. Separate native tests below
+            // verify the actual threshold crossing in regeneration.
             let mut s=SurvivalState::new();s.health=9.;s.saturation=5.;
             let mut expected=s.clone();app.survival=s;app.settings.difficulty=d;
             for _ in 0..200{
-                expected.tick(DT);app.tick_survival_effects(DT);
+                if d==Difficulty::Peaceful{
+                    expected.tick_with_starvation(DT,crate::survival::StarvationPolicy::Peaceful);
+                }else{expected.tick(DT);}
+                app.tick_survival_effects(DT);
                 assert_eq!((app.survival.health,app.survival.hunger,app.survival.saturation,app.survival.exhaustion),
                     (expected.health,expected.hunger,expected.saturation,expected.exhaustion));
             }
@@ -29707,13 +29722,17 @@ mod ordinary_peaceful_hunger_diagnostic {
         out
     }
     #[test]
-    fn ordinary_peaceful_hunger_app_observed(){
+    fn ordinary_peaceful_hunger_policy_app(){
         for saturation in [0.,1.]{
             let normal=run(Difficulty::Normal,GameMode::Survival,saturation,true);
             let peaceful=run(Difficulty::Peaceful,GameMode::Survival,saturation,true);
-            // Diagnose the current behavior exactly, not the desired
-            // policy. Both modes currently take the same movement cost.
-            assert_eq!(peaceful,normal);
+            // Only the hunger debit at zero saturation differs.
+            for (p,n) in peaceful.iter().zip(&normal){
+                assert_eq!(p.pos,n.pos);
+                assert_eq!(p.saturation.to_bits(),n.saturation.to_bits());
+                assert_eq!(p.exhaustion.to_bits(),n.exhaustion.to_bits());
+                assert_eq!(p.hunger,20.);
+            }
             let crossing=normal.iter().position(|t|if saturation==0.{t.hunger<20.}else{t.saturation<saturation}).expect("actual threshold crossing");
             let first=&normal[crossing];
             assert_eq!(first.hunger,if saturation==0.{19.}else{20.});
@@ -29721,7 +29740,8 @@ mod ordinary_peaceful_hunger_diagnostic {
             assert!(first.exhaustion<0.1);
             assert!(normal[..crossing].iter().all(|t|t.hunger==20.&&t.saturation==saturation&&t.exhaustion<4.));
             assert!(normal[crossing..].iter().all(|t|t.hunger==first.hunger&&t.saturation==0.&&t.exhaustion<4.));
-            println!("PEACEFUL_HUNGER_THRESHOLD_OBSERVED initial_sat={saturation} actual_frame={} movement={} final_hunger={} final_sat={} equal_normal=1",crossing+1,normal.last().unwrap().pos.x-FEET.x,first.hunger,first.saturation);
+            assert_eq!(crossing+1,8); // observed exact parent native threshold
+            println!("PEACEFUL_HUNGER_THRESHOLD_POLICY_OK initial_sat={saturation} actual_frame={} movement={} normal_hunger={} peaceful_hunger={} final_sat={} effort_exact=1",crossing+1,normal.last().unwrap().pos.x-FEET.x,first.hunger,peaceful[crossing].hunger,first.saturation);
         }
         for difficulty in [Difficulty::Normal,Difficulty::Peaceful]{
             for (mode,sprint) in [(GameMode::Survival,false),(GameMode::Creative,true)]{
@@ -29730,7 +29750,7 @@ mod ordinary_peaceful_hunger_diagnostic {
                 println!("PEACEFUL_HUNGER_CONTROL_OK difficulty={difficulty:?} mode={mode:?} sprint={sprint} unchanged_food=1");
             }
         }
-        println!("PEACEFUL_HUNGER_NATIVE_DIAGNOSTIC_OK full_app_frames=160 authored_threshold=1 real_held_keys=1 physical_os_claim=0 matching_normal_drain=1 saturation_first_control=1 walking_creative_controls=4");
+        println!("PEACEFUL_HUNGER_NATIVE_POLICY_OK full_app_frames=160 authored_threshold=1 real_held_keys=1 physical_os_claim=0 movement_effort_sat_exact=1 peaceful_zero_sat_no_debit=1 walking_creative_controls=4");
     }
     #[test]
     fn ordinary_peaceful_hunger_low_state_observation(){
@@ -29745,5 +29765,156 @@ mod ordinary_peaceful_hunger_diagnostic {
             println!("PEACEFUL_LOW_RECOVERY_OBSERVATION difficulty={difficulty:?} app_tick_frames=200 health9_to9=1 hunger9_to9=1 not_a_fix=1");
         }
     }
+    fn food(s:&SurvivalState)->(u32,u32,u32){
+        (s.hunger.to_bits(),s.saturation.to_bits(),s.exhaustion.to_bits())
+    }
+    #[test]
+    fn ordinary_peaceful_hunger_policy_costs_and_transitions(){
+        use crate::survival::StarvationPolicy;
+        // Central direct costs from the real callers; these are not
+        // claims of a performed boss/horse/cod/hive/wet/glide action.
+        let costs=[0.005,0.05,0.1,0.2,0.5,4.,6.,5.6*0.1,5.6*0.01];
+        for mode in [GameMode::Survival,GameMode::Creative]{
+            for sat in [0.,1.,5.]{
+                for amount in costs{
+                    let mut direct=SurvivalState::new();
+                    direct.mode=mode;direct.hunger=9.;direct.saturation=sat;direct.exhaustion=3.999;
+                    let mut normal=direct.clone();let mut easy=direct.clone();let mut hard=direct.clone();
+                    let mut peaceful=direct.clone();
+                    direct.add_exhaustion(amount);
+                    normal.add_exhaustion_with_policy(amount,StarvationPolicy::Normal);
+                    easy.add_exhaustion_with_policy(amount,StarvationPolicy::Easy);
+                    hard.add_exhaustion_with_policy(amount,StarvationPolicy::Hard);
+                    peaceful.add_exhaustion_with_policy(amount,StarvationPolicy::Peaceful);
+                    assert_eq!(food(&direct),food(&normal));assert_eq!(food(&easy),food(&normal));assert_eq!(food(&hard),food(&normal));
+                    assert_eq!(peaceful.saturation.to_bits(),normal.saturation.to_bits());
+                    assert_eq!(peaceful.exhaustion.to_bits(),normal.exhaustion.to_bits());
+                    assert_eq!(peaceful.hunger,9.);
+                    if mode==GameMode::Creative{assert_eq!(food(&peaceful),food(&normal));}
+                }
+            }
+        }
+        for mode in [GameMode::Survival,GameMode::Creative]{
+            for sat in [0.,1.]{
+                for (horizontal,sprinting,on_ground,jump) in [
+                    (2.5,true,true,false),(2.5,true,true,true),(2.5,false,true,true),
+                    (2.5,false,true,false),(2.5,true,false,false)]{
+                    let mut direct=SurvivalState::new();direct.mode=mode;
+                    direct.hunger=9.;direct.saturation=sat;direct.exhaustion=3.95;
+                    let mut normal=direct.clone();let mut peaceful=direct.clone();
+                    direct.record_land_movement(horizontal,sprinting,on_ground,jump);
+                    normal.record_land_movement_with_policy(horizontal,sprinting,on_ground,jump,StarvationPolicy::Normal);
+                    peaceful.record_land_movement_with_policy(horizontal,sprinting,on_ground,jump,StarvationPolicy::Peaceful);
+                    assert_eq!(food(&direct),food(&normal));
+                    assert_eq!(peaceful.saturation.to_bits(),normal.saturation.to_bits());
+                    assert_eq!(peaceful.exhaustion.to_bits(),normal.exhaustion.to_bits());
+                    assert_eq!(peaceful.hunger,9.);
+                    if mode==GameMode::Creative{assert_eq!(food(&peaceful),food(&normal));}
+                }
+            }
+        }
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        for sat in [0.,1.]{
+            a.survival=SurvivalState::new();a.survival.hunger=9.;a.survival.saturation=sat;a.survival.exhaustion=3.75;
+            // The actual App policy dispatch reads difficulty for each
+            // cost; synthetic costs exercise transitions without a
+            // fabricated movement, refill or reset of the food state.
+            a.settings.difficulty=Difficulty::Peaceful;a.add_survival_exhaustion(0.5);
+            assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(9.,0.,0.25));
+            a.settings.difficulty=Difficulty::Normal;a.add_survival_exhaustion(4.);
+            assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(8.,0.,0.25));
+            a.settings.difficulty=Difficulty::Peaceful;a.add_survival_exhaustion(4.);
+            assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(8.,0.,0.25));
+        }
+        println!("PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK central_cases=54 dry_cases=20 difficulty_transitions=2 no_refill=1 residual_exact=1 direct_normal=1 creative=1");
+    }
+
+    fn aim(a:&mut App,p:Vec3){
+        let d=p-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    }
+    #[test]
+    fn ordinary_peaceful_hunger_policy_actual_actions(){
+        use crate::item::{ITEM_IRON_SWORD,ITEM_IRON_PICKAXE};
+        let mut contacts=Vec::new();let mut mined=Vec::new();
+        for difficulty in [Difficulty::Normal,Difficulty::Peaceful]{
+            let expected_hunger=if difficulty==Difficulty::Peaceful{20.}else{19.};
+            let mut a=native_fixture(difficulty,GameMode::Survival,0.);
+            a.survival.exhaustion=3.95;
+            a.grabbed=true;
+            a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_IRON_SWORD,1));
+            let initial=a.survival.inventory.held().unwrap().durability.unwrap();
+            let target=Vec3::new(6.5,241.,8.5);
+            let cow=Mob::new(MobKind::Cow,target,197);
+            let hp=cow.health;
+            a.mobs.push(cow);aim(&mut a,target+Vec3::new(0.,0.75,0.));
+            assert!(a.attack_tick());
+            assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].id,197);
+            assert!(a.mobs[0].health<hp&&a.mobs[0].health>0.);
+            assert_eq!(a.survival.inventory.held().unwrap().durability,Some(initial-1));
+            assert_eq!(a.survival.hunger,expected_hunger);assert_eq!(a.survival.saturation,0.);
+            assert!(a.survival.exhaustion>0.&&a.survival.exhaustion<0.1);
+            assert!(a.drops.is_empty());
+            contacts.push((a.mobs[0].health.to_bits(),a.survival.exhaustion.to_bits(),initial-1));
+            println!("PEACEFUL_HUNGER_ACTUAL_MELEE_OK difficulty={difficulty:?} real_ray=1 cow_hp_before={hp} cow_hp_after={} wear=1 hunger={} exhaustion={}",a.mobs[0].health,a.survival.hunger,a.survival.exhaustion);
+            drop(a);
+
+            let mut a=native_fixture(difficulty,GameMode::Survival,0.);
+            a.survival.exhaustion=3.999;
+            a.grabbed=true;a.mouse_left=true;
+            let at=IVec3::new(6,241,8);a.world.set_block_quiet(at,STONE);
+            a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_IRON_PICKAXE,1));
+            let initial=a.survival.inventory.held().unwrap().durability.unwrap();
+            aim(&mut a,Vec3::new(6.0,241.5,8.5));
+            for _ in 0..120{
+                if a.world.get_block(at)==AIR{break;}
+                a.break_tick(DT);
+            }
+            assert_eq!(a.world.get_block(at),AIR);
+            assert_eq!(a.survival.inventory.held().unwrap().durability,Some(initial-1));
+            assert_eq!(a.survival.hunger,expected_hunger);assert_eq!(a.survival.saturation,0.);
+            assert!(a.survival.exhaustion>0.&&a.survival.exhaustion<0.005);
+            assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack.count,1);
+            mined.push((a.drops[0].stack,a.survival.exhaustion.to_bits(),initial-1));
+            println!("PEACEFUL_HUNGER_ACTUAL_MINING_OK difficulty={difficulty:?} held_left=1 real_ray=1 mined=1 drop=1 wear=1 hunger={} exhaustion={}",a.survival.hunger,a.survival.exhaustion);
+        }
+        assert_eq!(contacts[0],contacts[1]);assert_eq!(mined[0],mined[1]);
+    }
+
+    #[test]
+    fn ordinary_peaceful_hunger_policy_effect_regeneration(){
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        let mut effect_trace=Vec::new();let mut regen_trace=Vec::new();
+        for difficulty in [Difficulty::Normal,Difficulty::Peaceful]{
+            a.settings.difficulty=difficulty;a.survival=SurvivalState::new();
+            a.survival.exhaustion=3.999;a.survival.saturation=0.;
+            a.survival.effects.apply(EffectKind::Hunger,0,10.);
+            let mut trace=Vec::new();
+            for _ in 0..20{
+                a.tick_survival_effects(DT);
+                assert_eq!(a.survival.health,20.);assert_eq!(a.survival.saturation,0.);
+                trace.push(a.survival.exhaustion.to_bits());
+            }
+            assert!(a.survival.exhaustion>0.&&a.survival.exhaustion<1.);
+            assert_eq!(a.survival.hunger,if difficulty==Difficulty::Peaceful{20.}else{19.});
+            assert!(a.survival.effects.has(EffectKind::Hunger));
+            effect_trace.push(trace);
+            println!("PEACEFUL_HUNGER_EFFECT_OK difficulty={difficulty:?} actual_effect=1 hunger={} exhaustion={}",a.survival.hunger,a.survival.exhaustion);
+
+            a.survival=SurvivalState::new();a.survival.health=19.;a.survival.hunger=18.;
+            a.survival.saturation=0.;a.survival.exhaustion=0.;
+            let mut trace=Vec::new();
+            for _ in 0..100{
+                a.tick_survival_effects(DT);
+                trace.push((a.survival.health.to_bits(),a.survival.saturation.to_bits(),a.survival.exhaustion.to_bits()));
+            }
+            assert_eq!((a.survival.health,a.survival.saturation,a.survival.exhaustion),(20.,0.,2.));
+            assert_eq!(a.survival.hunger,if difficulty==Difficulty::Peaceful{18.}else{17.});
+            regen_trace.push(trace);
+            println!("PEACEFUL_HUNGER_REGEN_OK difficulty={difficulty:?} native_health19_to20=1 hunger={} exhaustion=2",a.survival.hunger);
+        }
+        assert_eq!(effect_trace[0],effect_trace[1]);assert_eq!(regen_trace[0],regen_trace[1]);
+    }
+
 }
 // END ordinary Peaceful hunger diagnostic.

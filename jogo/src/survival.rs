@@ -40,8 +40,9 @@ impl GameMode {
     }
 }
 
-/// App-selected starvation damage policy. Other food, exhaustion and
-/// regeneration behavior is deliberately unchanged.
+/// App-selected difficulty policy for starvation damage and hunger
+/// debit. Saturation, exhaustion arithmetic and regeneration cadence
+/// are unchanged; no policy is stored in the saved survival state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StarvationPolicy { Peaceful, Easy, Normal, Hard }
 
@@ -186,6 +187,10 @@ impl SurvivalState {
     /// Registra esforço (andar, correr, pular, quebrar). A cada 4 pontos
     /// de exaustão, perde 1 de saturação; sem saturação, perde 1 de fome.
     pub fn add_exhaustion(&mut self, amount: f32) {
+        self.add_exhaustion_with_policy(amount,StarvationPolicy::Normal);
+    }
+
+    pub(crate) fn add_exhaustion_with_policy(&mut self,amount:f32,policy:StarvationPolicy) {
         if self.mode.is_creative() || amount <= 0.0 {
             return;
         }
@@ -194,7 +199,7 @@ impl SurvivalState {
             self.exhaustion -= 4.0;
             if self.saturation > 0.0 {
                 self.saturation = (self.saturation - 1.0).max(0.0);
-            } else {
+            } else if policy!=StarvationPolicy::Peaceful {
                 self.hunger = (self.hunger - 1.0).max(0.0);
             }
         }
@@ -205,11 +210,17 @@ impl SurvivalState {
     pub fn record_land_movement(
         &mut self, horizontal: f32, sprinting: bool, on_ground: bool, ground_jump: bool,
     ) {
+        self.record_land_movement_with_policy(horizontal,sprinting,on_ground,ground_jump,StarvationPolicy::Normal);
+    }
+
+    pub(crate) fn record_land_movement_with_policy(
+        &mut self,horizontal:f32,sprinting:bool,on_ground:bool,ground_jump:bool,policy:StarvationPolicy,
+    ) {
         if ground_jump {
-            self.add_exhaustion(if sprinting { 0.2 } else { 0.05 });
+            self.add_exhaustion_with_policy(if sprinting { 0.2 } else { 0.05 },policy);
         }
         if sprinting && on_ground && horizontal > 0.0 {
-            self.add_exhaustion(horizontal * 0.1);
+            self.add_exhaustion_with_policy(horizontal * 0.1,policy);
         }
     }
 
@@ -305,7 +316,7 @@ impl SurvivalState {
                 }
                 EffectKind::Hunger => {
                     if let Some(level) = hunger_level {
-                        self.add_exhaustion(0.005 * (f32::from(level) + 1.0) * pulses as f32);
+                        self.add_exhaustion_with_policy(0.005 * (f32::from(level) + 1.0) * pulses as f32,policy);
                     }
                 }
                 EffectKind::Saturation => {
@@ -343,15 +354,15 @@ impl SurvivalState {
             self.regen_timer = (self.regen_timer - interval).max(0.0);
             let exhaustion = if fast { self.saturation.min(6.0) } else { 6.0 };
             self.health = (self.health + exhaustion / 6.0).min(MAX_HEALTH);
-            self.add_exhaustion(exhaustion);
+            self.add_exhaustion_with_policy(exhaustion,policy);
         }
         if self.hunger < REGEN_HUNGER || self.health >= MAX_HEALTH {
             self.regen_timer = 0.0;
         }
         // Starvation only: preserve the existing native pulse cadence,
         // damage route and Normal floor. Easy is a pre-damage cutoff;
-        // no new fractional-health clamp is introduced. Peaceful does
-        // not change hunger/exhaustion/regeneration in this policy.
+        // no new fractional-health clamp is introduced. The Peaceful
+        // hunger-debit policy is applied at the existing exhaustion sites.
         let eligible=match policy{
             StarvationPolicy::Peaceful=>false,
             StarvationPolicy::Easy=>self.health>10.0,

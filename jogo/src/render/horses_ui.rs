@@ -152,7 +152,7 @@ impl App {
         self.breaking.reset();
         if self.survival.mode == GameMode::Survival {
             damage_held_tool(&mut self.survival, &self.items);
-            self.survival.add_exhaustion(0.1);
+            self.add_survival_exhaustion(0.1);
             if let Some(death) = death {
                 let pos = death.pos + Vec3::new(0., 0.45, 0.);
                 let items = [
