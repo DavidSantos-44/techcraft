@@ -1,0 +1,140 @@
+name: Offline Spider local factual evidence original synthetic gates
+on:
+  push:
+    branches: [dot/qa-spider-local-source-evidence]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+      DOTNET_NOLOGO: '1'
+      NUGET_XMLDOC_MODE: skip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact prior collector and seven paths, offline source checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=6ea1fd2c43c793f89bec9545d9d157e4da122c42
+          test "$(git rev-parse HEAD^)" = "$ref"
+          git diff --name-only "$ref" HEAD | sort > "$RUNNER_TEMP/spider-paths"
+          printf '%s\n' qa-trabalho/integracao/egg_source_local/LocalEggEvidence.cs qa-trabalho/integracao/egg_source_local/LocalEggEvidence.csproj qa-trabalho/integracao/egg_source_local/LocalSpiderEvidence.cs qa-trabalho/integracao/egg_source_local/SyntheticSpiderEvidence.java qa-trabalho/integracao/egg_source_local/SyntheticSpiderEvidenceTests.cs docs/QA-ARANHA-EVIDENCIA-LOCAL.md .github/workflows/qa-spider-local-source-evidence.yml | sort > "$RUNNER_TEMP/spider-expected"
+          cmp "$RUNNER_TEMP/spider-paths" "$RUNNER_TEMP/spider-expected"
+          cd qa-trabalho/integracao/egg_source_local
+          if grep -En 'System\.Net|HttpClient|WebClient|Process\.Start|Download(File|String)|https?://|ExecutionPolicy|Invoke-WebRequest|curl ' LocalEggEvidence.cs LocalSpiderEvidence.cs Coletar-Evidencias-Java.cmd; then exit 1; fi
+          test "$(grep -c '<clear' NuGet.Config)" = 1
+          command -v javac
+          command -v jar
+          echo LOCAL_SPIDER_EVIDENCE_SCOPE_OK exact_parent=1 seven_paths=1 no_runtime_or_download=1
+      - uses: actions/checkout@v4
+        with:
+          ref: 6ea1fd2c43c793f89bec9545d9d157e4da122c42
+          path: old-collector
+          persist-credentials: false
+      - name: Original synthetic classfiles, old Cow exact report and Spider facts on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: qa-trabalho/integracao/egg_source_local
+        run: |
+          set -euo pipefail
+          command -v dotnet
+          dotnet --list-sdks | grep -q '^8\.'
+          old="$GITHUB_WORKSPACE/old-collector/qa-trabalho/integracao/egg_source_local"
+          test "$(git -C "$GITHUB_WORKSPACE/old-collector" rev-parse HEAD)" = 6ea1fd2c43c793f89bec9545d9d157e4da122c42
+          scratch="$(mktemp -d "$RUNNER_TEMP/spider-local.XXXXXX")"
+          mkdir "$scratch/classes" "$scratch/cow-old" "$scratch/cow-new" "$scratch/spider"
+          javac --release 17 -d "$scratch/classes" SyntheticEvidence.java SyntheticSpiderEvidence.java
+          printf '%s\n' '{"id":"1.21.1"}' > "$scratch/classes/version.json"
+          jar --create --file "$scratch/original-synthetic.jar" -C "$scratch/classes" .
+          ln -s "$scratch/cow-old" "$scratch/link-old"
+          ln -s "$scratch/cow-new" "$scratch/link-new"
+          dotnet restore "$old/LocalEggEvidence.csproj" --configfile "$old/NuGet.Config" -p:NuGetAudit=false -p:RestoreSources= -p:BaseIntermediateOutputPath="$scratch/obj-old/"
+          dotnet build "$old/LocalEggEvidence.csproj" --no-restore --configuration Release -p:StartupObject=SyntheticEvidenceTests -p:BaseIntermediateOutputPath="$scratch/obj-old/" -o "$scratch/bin-old"
+          dotnet "$scratch/bin-old/LocalEggEvidence.dll" "$scratch/original-synthetic.jar" "$scratch/cow-old" "$scratch/link-old" | tee "$scratch/old.log"
+          dotnet restore LocalEggEvidence.csproj --configfile NuGet.Config -p:NuGetAudit=false -p:RestoreSources= -p:BaseIntermediateOutputPath="$scratch/obj-new/"
+          dotnet build LocalEggEvidence.csproj --no-restore --configuration Release -p:StartupObject=SyntheticEvidenceTests -p:BaseIntermediateOutputPath="$scratch/obj-new/" -o "$scratch/bin-new"
+          dotnet "$scratch/bin-new/LocalEggEvidence.dll" "$scratch/original-synthetic.jar" "$scratch/cow-new" "$scratch/link-new" | tee "$scratch/new.log"
+          for log in "$scratch/old.log" "$scratch/new.log"; do grep -q '^LOCAL_EGG_EVIDENCE_SYNTHETIC_OK ' "$log";grep -q '^LOCAL_EGG_EVIDENCE_REFUSALS_OK ' "$log";done
+          cmp "$scratch/cow-old/report.json" "$scratch/cow-new/report.json"
+          echo LOCAL_SPIDER_COW_PRIOR_BYTES_OK default_report_exact=1 old_refusals=1
+          dotnet restore LocalEggEvidence.csproj --configfile NuGet.Config -p:NuGetAudit=false -p:RestoreSources= -p:BaseIntermediateOutputPath="$scratch/obj-spider/"
+          dotnet build LocalEggEvidence.csproj --no-restore --configuration Release -p:StartupObject=SyntheticSpiderEvidenceTests -p:BaseIntermediateOutputPath="$scratch/obj-spider/" -o "$scratch/bin-spider"
+          dotnet "$scratch/bin-spider/LocalEggEvidence.dll" "$scratch/original-synthetic.jar" "$scratch/spider" | tee "$scratch/spider.log"
+          grep -q '^LOCAL_SPIDER_EVIDENCE_SYNTHETIC_OK ' "$scratch/spider.log"
+          grep -q '^LOCAL_SPIDER_EVIDENCE_REFUSALS_OK ' "$scratch/spider.log"
+      - name: Stock Windows framework original synthetic proofs and explicit CLI rejection
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: qa-trabalho/integracao/egg_source_local
+        run: |
+          $ErrorActionPreference='Stop'
+          $old=Join-Path $env:GITHUB_WORKSPACE 'old-collector/qa-trabalho/integracao/egg_source_local'
+          if((& git -C (Join-Path $env:GITHUB_WORKSPACE 'old-collector') rev-parse HEAD) -ne '6ea1fd2c43c793f89bec9545d9d157e4da122c42'){throw 'wrong prior'}
+          $scratch=Join-Path $env:RUNNER_TEMP ("spider-local-"+[Guid]::NewGuid().ToString("N"))
+          $classes=Join-Path $scratch 'classes'; $cowOld=Join-Path $scratch 'cow-old'; $cowNew=Join-Path $scratch 'cow-new'; $spider=Join-Path $scratch 'spider'
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          New-Item -ItemType Directory -Path $classes,$cowOld,$cowNew,$spider | Out-Null
+          & javac --release 17 -d $classes SyntheticEvidence.java SyntheticSpiderEvidence.java
+          if($LASTEXITCODE -ne 0){throw 'Installed javac failed'}
+          [IO.File]::WriteAllText((Join-Path $classes 'version.json'),'{"id":"1.21.1"}',[Text.UTF8Encoding]::new($false))
+          $jar=Join-Path $scratch 'original-synthetic.jar'
+          & jar --create --file $jar -C $classes .
+          if($LASTEXITCODE -ne 0){throw 'Installed jar failed'}
+          $linkOld=Join-Path $scratch 'link-old';$linkNew=Join-Path $scratch 'link-new'
+          New-Item -ItemType Junction -Path $linkOld -Target $cowOld | Out-Null
+          New-Item -ItemType Junction -Path $linkNew -Target $cowNew | Out-Null
+          $framework=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+          $csc=Join-Path $framework 'csc.exe';$compression=Join-Path $framework 'System.IO.Compression.dll';$fs=Join-Path $framework 'System.IO.Compression.FileSystem.dll'
+          if(!(Test-Path $csc) -or !(Test-Path $compression) -or !(Test-Path $fs)){throw 'Installed framework compiler/references unavailable'}
+          $oldExe=Join-Path $scratch 'old.exe';$newExe=Join-Path $scratch 'new.exe';$spiderExe=Join-Path $scratch 'spider.exe'
+          & $csc /nologo /langversion:5 /target:exe "/out:$oldExe" /main:SyntheticEvidenceTests "/r:$compression" "/r:$fs" (Join-Path $old 'LocalEggEvidence.cs') (Join-Path $old 'SyntheticEvidenceTests.cs')
+          if($LASTEXITCODE -ne 0){throw 'Old synthetic compile failed'}
+          & $csc /nologo /langversion:5 /target:exe "/out:$newExe" /main:SyntheticEvidenceTests "/r:$compression" "/r:$fs" LocalEggEvidence.cs LocalSpiderEvidence.cs SyntheticEvidenceTests.cs
+          if($LASTEXITCODE -ne 0){throw 'New Cow synthetic compile failed'}
+          $oldOut=& $oldExe $jar $cowOld $linkOld
+          $oldOut
+          if($LASTEXITCODE -ne 0 -or !($oldOut -match '^LOCAL_EGG_EVIDENCE_SYNTHETIC_OK ') -or !($oldOut -match '^LOCAL_EGG_EVIDENCE_REFUSALS_OK ')){throw 'Old synthetic proof failed'}
+          $newOut=& $newExe $jar $cowNew $linkNew
+          $newOut
+          if($LASTEXITCODE -ne 0 -or !($newOut -match '^LOCAL_EGG_EVIDENCE_SYNTHETIC_OK ') -or !($newOut -match '^LOCAL_EGG_EVIDENCE_REFUSALS_OK ')){throw 'New Cow synthetic proof failed'}
+          $oldHash=(Get-FileHash (Join-Path $cowOld 'report.json') -Algorithm SHA256).Hash
+          $newHash=(Get-FileHash (Join-Path $cowNew 'report.json') -Algorithm SHA256).Hash
+          if($oldHash -ne $newHash){throw 'Cow report bytes changed'}
+          & (Join-Path $env:SystemRoot 'System32/fc.exe') /b (Join-Path $cowOld 'report.json') (Join-Path $cowNew 'report.json')
+          if($LASTEXITCODE -ne 0){throw 'Cow report byte comparison failed'}
+          Write-Output 'LOCAL_SPIDER_COW_PRIOR_BYTES_OK default_report_exact=1 old_refusals=1'
+          & $csc /nologo /langversion:5 /target:exe "/out:$spiderExe" /main:SyntheticSpiderEvidenceTests "/r:$compression" "/r:$fs" LocalEggEvidence.cs LocalSpiderEvidence.cs SyntheticSpiderEvidenceTests.cs
+          if($LASTEXITCODE -ne 0){throw 'Spider synthetic compile failed'}
+          $out=& $spiderExe $jar $spider
+          $out
+          if($LASTEXITCODE -ne 0 -or !($out -match '^LOCAL_SPIDER_EVIDENCE_SYNTHETIC_OK ') -or !($out -match '^LOCAL_SPIDER_EVIDENCE_REFUSALS_OK ')){throw 'Spider synthetic proof failed'}
+          $exe=Join-Path $scratch 'LocalEggEvidence.exe'
+          & $csc /nologo /langversion:5 /target:exe "/out:$exe" /main:TechCraft.LocalEggEvidence.LocalEggEvidence "/r:$compression" "/r:$fs" LocalEggEvidence.cs LocalSpiderEvidence.cs
+          if($LASTEXITCODE -ne 0){throw 'Collector executable compile failed'}
+          Copy-Item Coletar-Evidencias-Java.cmd $scratch
+          $out=& (Join-Path $scratch 'Coletar-Evidencias-Java.cmd') --target spider --invalid-test-argument
+          if($LASTEXITCODE -ne 2 -or $out -ne 'INSUFFICIENT'){throw 'Expected separate safe refusal before local read'}
+          $reports=@(Get-ChildItem $scratch -Filter 'Evidencia-Aranha-Java-*.json' -File)
+          if($reports.Count -ne 1 -or $reports[0].Length -gt 16384){throw 'Bounded Spider report missing'}
+          $r=Get-Content -Raw $reports[0].FullName | ConvertFrom-Json
+          if($r.schema -ne 'tc-spider-local-evidence-v1' -or $r.status -ne 'INSUFFICIENT' -or $r.reasons.Count -ne 1 -or $r.reasons[0] -ne 'arguments' -or $r.source.side -ne 'none'){throw 'Unexpected Spider refusal'}
+          if((Get-Content -Raw $reports[0].FullName).Contains($scratch)){throw 'Local path leaked'}
+          $out=& (Join-Path $scratch 'Coletar-Evidencias-Java.cmd') --invalid-test-argument
+          if($LASTEXITCODE -ne 2 -or $out -ne 'INSUFFICIENT'){throw 'Expected default Cow refusal'}
+          $reports=@(Get-ChildItem $scratch -Filter 'Evidencia-Ovos-Java-*.json' -File)
+          if($reports.Count -ne 1 -or $reports[0].Length -gt 16384){throw 'Bounded Cow report missing'}
+          $r=Get-Content -Raw $reports[0].FullName | ConvertFrom-Json
+          if($r.schema -ne 'tc-egg-local-evidence-v1' -or $r.status -ne 'INSUFFICIENT' -or $r.reasons.Count -ne 1 -or $r.reasons[0] -ne 'arguments' -or $r.source.side -ne 'none'){throw 'Unexpected Cow refusal'}
+          Write-Output 'LOCAL_SPIDER_EVIDENCE_WINDOWS_PROCESS_OK explicit_target_separate=1 invalid_refusal_before_read=1 default_Cow_preserved=1'
+          exit 0

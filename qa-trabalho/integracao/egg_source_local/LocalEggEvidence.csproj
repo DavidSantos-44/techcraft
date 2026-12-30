@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="LocalEggEvidence.cs" />
+    <Compile Include="LocalSpiderEvidence.cs" />
     <Compile Include="SyntheticEvidenceTests.cs" />
+    <Compile Include="SyntheticSpiderEvidenceTests.cs" />
   </ItemGroup>
 </Project>

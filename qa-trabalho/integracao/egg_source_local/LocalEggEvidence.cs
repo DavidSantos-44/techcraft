@@ -254,11 +254,12 @@ internal sealed class Bin {
 internal sealed class CP {
     internal int Tag,A,B;internal ulong Number;internal string S;
 }
+internal sealed class BootstrapDef {internal int Handle;internal int[] Args;}
 internal sealed class MethodDef {
     internal string Name,Desc;internal int Flags,MaxStack,MaxLocals,Exceptions;internal byte[] Code;
 }
 internal sealed class ClassDef {
-    internal string Alias,Super;internal string[] Interfaces;internal CP[] Pool;internal readonly List<MethodDef> Methods=new List<MethodDef>();internal readonly Dictionary<string,int> Fields=new Dictionary<string,int>(StringComparer.Ordinal);
+    internal string Alias,Super;internal string[] Interfaces;internal CP[] Pool;internal BootstrapDef[] Bootstraps;internal readonly List<MethodDef> Methods=new List<MethodDef>();internal readonly Dictionary<string,int> Fields=new Dictionary<string,int>(StringComparer.Ordinal);
     internal CP C(int i){Guard.Need(i>0&&i<Pool.Length&&Pool[i]!=null,"class_format");return Pool[i];}
     internal string U(int i){CP p=C(i);Guard.Need(p.Tag==1,"class_format");return p.S;}
     internal string Class(int i){CP p=C(i);Guard.Need(p.Tag==7,"class_format");return U(p.A);}
@@ -266,7 +267,7 @@ internal sealed class ClassDef {
     internal Tuple<string,string,string> RawMember(int i){
         CP p=Ref(i,0),n=C(p.B);Guard.Need(n.Tag==12,"class_format");return Tuple.Create(Class(p.A),U(n.A),U(n.B));
     }
-    internal static ClassDef Read(byte[] bytes){
+    internal static ClassDef Read(byte[] bytes,bool spider=false){
         var b=new Bin(bytes);Guard.Need(b.U4()==0xcafebabe,"class_format");b.U2();int major=b.U2();
         Guard.Need(major>=45&&major<=65,"class_version");int count=b.U2();Guard.Need(count>0,"class_format");
         var c=new ClassDef{Pool=new CP[count]};
@@ -301,15 +302,33 @@ internal sealed class ClassDef {
                 }else b.Skip(len);
             }c.Methods.Add(m);
         }
-        SkipAttrs(b,c);Guard.Need(b.P==bytes.Length,"class_format");return c;
+        if(spider)SpiderAttrs(b,c);else SkipAttrs(b,c);
+        Guard.Need(b.P==bytes.Length,"class_format");return c;
+    }
+    private static void SpiderAttrs(Bin b,ClassDef c){
+        int n=b.U2();for(int i=0;i<n;i++){
+            string name=c.U(b.U2());int len=b.Size(b.U4(),4*1024*1024);
+            if(name!="BootstrapMethods"){b.Skip(len);continue;}
+            Guard.Need(c.Bootstraps==null,"bootstrap_duplicate");
+            var sub=new Bin(b.Bytes(len));int count=sub.U2();Guard.Need(count<=4096,"bootstrap_size");
+            c.Bootstraps=new BootstrapDef[count];
+            for(int j=0;j<count;j++){
+                int h=sub.U2();Guard.Need(c.C(h).Tag==15,"bootstrap_format");
+                int argc=sub.U2();Guard.Need(argc<=32,"bootstrap_size");var args=new int[argc];
+                for(int k=0;k<argc;k++){args[k]=sub.U2();c.C(args[k]);}
+                c.Bootstraps[j]=new BootstrapDef{Handle=h,Args=args};
+            }
+            Guard.Need(sub.P==sub.B.Length,"bootstrap_format");
+        }
     }
     private static void SkipAttrs(Bin b,ClassDef c){int n=b.U2();for(int i=0;i<n;i++){c.U(b.U2());b.Skip(b.Size(b.U4(),4*1024*1024));}}
     internal MethodDef Exact(string alias,string desc){return Methods.SingleOrDefault(m=>m.Name==alias&&m.Desc==desc);}
 }
 internal sealed class Catalog {
-    internal readonly Names Names;private readonly LocalZip zip;private readonly bool synthetic;private readonly Dictionary<string,ClassDef> cache=new Dictionary<string,ClassDef>(StringComparer.Ordinal);
-    internal Catalog(Names n,LocalZip z,bool syntheticProbe=false){Names=n;zip=z;synthetic=syntheticProbe;}
+    internal readonly Names Names;private readonly LocalZip zip;private readonly bool synthetic;internal readonly bool SpiderMode;private readonly Dictionary<string,ClassDef> cache=new Dictionary<string,ClassDef>(StringComparer.Ordinal);
+    internal Catalog(Names n,LocalZip z,bool syntheticProbe=false,bool spiderMode=false){Names=n;zip=z;synthetic=syntheticProbe;SpiderMode=spiderMode;}
     private bool Allowed(string name){
+        if(SpiderMode)return SpiderEvidence.Allowed(name);
         if(synthetic&&name=="tc/probe/Probe")return true;
         return new[]{Evidence.EntityType,Evidence.EntityType+"$EntityFactory",Evidence.Entity,Evidence.Living,Evidence.Mob,Evidence.Pathfinder,Evidence.Age,Evidence.Animal,Evidence.Cow,Evidence.Group,
             Evidence.Random,"net/minecraft/world/level/levelgen/LegacyRandomSource","net/minecraft/world/level/levelgen/RandomSupport",
@@ -320,7 +339,7 @@ internal sealed class Catalog {
     internal ClassDef Load(string alias){
         ClassDef c;if(cache.TryGetValue(alias,out c))return c;
         Guard.Need(cache.Count<40&&Regex.IsMatch(alias,@"^[A-Za-z0-9_$/]+$")&&Allowed(Names.Original(alias)),"class_scope");
-        c=ClassDef.Read(zip.Read(alias+".class",4*1024*1024));Guard.Need(c.Alias==alias,"class_namespace");cache.Add(alias,c);return c;
+        c=ClassDef.Read(zip.Read(alias+".class",4*1024*1024),SpiderMode);Guard.Need(c.Alias==alias,"class_namespace");cache.Add(alias,c);return c;
     }
     internal Member Resolve(string alias,string name,string desc){
         // Only mapped names or exact Java public names are output. Resolution
@@ -400,7 +419,7 @@ internal sealed class Ins {
     internal int PC,Op,Arg,Arg2,Next;internal int[] Branch;
 }
 internal sealed class Call {
-    internal int PC;internal Member M;internal V Receiver;internal V[] Args;
+    internal int PC;internal Member M;internal V Receiver;internal V[] Args;internal string RawOwner,RawName,RawDesc;
     internal bool Is(string owner,string name){return M!=null&&M.Owner==owner&&M.Name==name;}
     internal string ResultOrigin(){
         if(M==null)return null;string result="call:"+M.Owner+"."+M.Name+"@"+(Receiver==null?"static":Receiver.Origin);
@@ -422,12 +441,15 @@ internal sealed class Flow {
     internal readonly List<Tuple<Member,V,V,int>> Writes=new List<Tuple<Member,V,V,int>>();
     internal readonly List<Tuple<int,V,V,int>> Compares=new List<Tuple<int,V,V,int>>();
     internal readonly List<V> Returns=new List<V>();
+    internal readonly Dictionary<int,Member> DynamicTargets=new Dictionary<int,Member>();
+    internal readonly Dictionary<int,V[]> SpiderBranches=new Dictionary<int,V[]>();
+    internal readonly Dictionary<int,V> SpiderReturns=new Dictionary<int,V>();
     internal string UnknownReason="unsupported_cfg";
     private static int U1(byte[] b,int p){Guard.Need(p>=0&&p<b.Length,"class_format");return b[p];}
     private static int U2(byte[] b,int p){return (U1(b,p)<<8)|U1(b,p+1);}
     private static int I2(byte[] b,int p){return unchecked((short)U2(b,p));}
     private static int I4(byte[] b,int p){return (U2(b,p)<<16)|U2(b,p+2);}
-    private static Ins Decode(byte[] b,int pc){
+    internal static Ins Decode(byte[] b,int pc){
         int op=U1(b,pc),p=pc+1;var x=new Ins{PC=pc,Op=op};
         if(op==16){x.Arg=unchecked((sbyte)U1(b,p));p++;}
         else if(op==17){x.Arg=I2(b,p);p+=2;}
@@ -476,6 +498,16 @@ internal sealed class Flow {
             foreach(int x in Successors(Instructions[n],CodeLength))if(Reach.Contains(x))q.Enqueue(x);}
         return Path(from,to);
     }
+    internal bool OnCycle(int pc){
+        if(!Complete||!Reach.Contains(pc))return true;
+        return Successors(Instructions[pc],CodeLength).Any(x=>Reach.Contains(x)&&Path(x,pc));
+    }
+    internal string SpiderOutcome(int pc,int action){
+        if(!Complete||!Reach.Contains(pc)||!Reach.Contains(action)||!Dominates(pc,action)||OnCycle(pc))return null;
+        Ins i=Instructions[pc];if(i.Branch==null||i.Branch.Length!=1||i.Branch[0]==i.Next)return null;
+        bool take=Path(i.Branch[0],action),fall=Path(i.Next,action);
+        return take==fall?null:(take?"taken":"fallthrough");
+    }
     private bool Path(int from,int to){
         var seen=new HashSet<int>();var q=new Queue<int>();q.Enqueue(from);
         while(q.Count>0){int n=q.Dequeue();if(!seen.Add(n))continue;if(n==to)return true;
@@ -511,12 +543,12 @@ internal sealed class Flow {
     }
     private static V Num(int w,string n){return new V(w,"num:"+n);}
     private static string Fmt(double v){return v.ToString("R",CultureInfo.InvariantCulture);}
-    private V Const(ClassDef c,int i){
+    private V Const(ClassDef c,int i,bool spider){
         CP p=c.C(i);switch(p.Tag){
             case 3:return Num(1,unchecked((int)p.Number).ToString(CultureInfo.InvariantCulture));
-            case 4:return Num(1,((double)BitConverter.ToSingle(BitConverter.GetBytes(unchecked((uint)p.Number)),0)).ToString("R",CultureInfo.InvariantCulture));
+            case 4:if(spider)return new V(1,"f32:"+unchecked((uint)p.Number).ToString("x8",CultureInfo.InvariantCulture));return Num(1,((double)BitConverter.ToSingle(BitConverter.GetBytes(unchecked((uint)p.Number)),0)).ToString("R",CultureInfo.InvariantCulture));
             case 5:return Num(2,unchecked((long)p.Number).ToString(CultureInfo.InvariantCulture));
-            case 6:return Num(2,Fmt(BitConverter.Int64BitsToDouble(unchecked((long)p.Number))));
+            case 6:if(spider)return new V(2,"f64:"+p.Number.ToString("x16",CultureInfo.InvariantCulture));return Num(2,Fmt(BitConverter.Int64BitsToDouble(unchecked((long)p.Number))));
             case 8:string s=c.U(p.A);return s!=null&&s.Length<=128?new V(1,"str:"+s):V.Unknown(1);
             default:ResolvedAll=false;return V.Unknown(1);
         }
@@ -528,10 +560,10 @@ internal sealed class Flow {
         if(op==1){s.Push(new V(1,"null"));return;}
         if(op>=2&&op<=8){s.Push(Num(1,(op-3).ToString(CultureInfo.InvariantCulture)));return;}
         if(op==9||op==10){s.Push(Num(2,(op-9).ToString(CultureInfo.InvariantCulture)));return;}
-        if(op>=11&&op<=13){s.Push(Num(1,(op-11).ToString(CultureInfo.InvariantCulture)));return;}
-        if(op==14||op==15){s.Push(Num(2,(op-14).ToString(CultureInfo.InvariantCulture)));return;}
+        if(op>=11&&op<=13){s.Push(cat.SpiderMode?new V(1,"f32:"+BitConverter.ToUInt32(BitConverter.GetBytes((float)(op-11)),0).ToString("x8",CultureInfo.InvariantCulture)):Num(1,(op-11).ToString(CultureInfo.InvariantCulture)));return;}
+        if(op==14||op==15){s.Push(cat.SpiderMode?new V(2,"f64:"+unchecked((ulong)BitConverter.DoubleToInt64Bits((double)(op-14))).ToString("x16",CultureInfo.InvariantCulture)):Num(2,(op-14).ToString(CultureInfo.InvariantCulture)));return;}
         if(op==16||op==17){s.Push(Num(1,x.Arg.ToString(CultureInfo.InvariantCulture)));return;}
-        if(op>=18&&op<=20){s.Push(Const(c,x.Arg));return;}
+        if(op>=18&&op<=20){s.Push(Const(c,x.Arg,cat.SpiderMode));return;}
         if(op>=21&&op<=25){s.Push(s.Get(x.Arg,LoadW(op,21)));return;}
         if(op>=26&&op<=45){int g=(op-26)/4;s.Push(s.Get((op-26)%4,g==1||g==3?2:1));return;}
         if(op>=46&&op<=53){s.Pop(1);s.Pop(1);s.Push(V.Unknown(op==47||op==49?2:1));return;}
@@ -552,13 +584,13 @@ internal sealed class Flow {
         if(op>=126&&op<=131){int w=(op&1)==1?2:1;s.Pop(w);s.Pop(w);s.Push(V.Unknown(w));return;}
         if(op==132){s.Set(x.Arg,V.Unknown(1));return;}
         if(op>=133&&op<=147){int[] from={1,1,1,2,2,2,1,1,1,2,2,2,1,1,1};int[] to={2,1,2,1,1,2,1,2,2,1,2,1,1,1,1};s.Pop(from[op-133]);s.Push(V.Unknown(to[op-133]));return;}
-        if(op==148||op==151||op==152){V b=s.Pop(2),a=s.Pop(2);Compares.Add(Tuple.Create(op,a,b,x.PC));s.Push(V.Unknown(1));return;}
-        if(op==149||op==150){V b=s.Pop(1),a=s.Pop(1);Compares.Add(Tuple.Create(op,a,b,x.PC));s.Push(V.Unknown(1));return;}
-        if((op>=153&&op<=158)||op==198||op==199){s.Pop(1);return;}
-        if(op>=159&&op<=166){s.Pop(1);s.Pop(1);return;}
+        if(op==148||op==151||op==152){V b=s.Pop(2),a=s.Pop(2);Compares.Add(Tuple.Create(op,a,b,x.PC));s.Push(cat.SpiderMode?new V(1,"cmp:"+x.PC.ToString(CultureInfo.InvariantCulture)):V.Unknown(1));return;}
+        if(op==149||op==150){V b=s.Pop(1),a=s.Pop(1);Compares.Add(Tuple.Create(op,a,b,x.PC));s.Push(cat.SpiderMode?new V(1,"cmp:"+x.PC.ToString(CultureInfo.InvariantCulture)):V.Unknown(1));return;}
+        if((op>=153&&op<=158)||op==198||op==199){V a=s.Pop(1);if(cat.SpiderMode)SpiderBranch(x.PC,new[]{a});return;}
+        if(op>=159&&op<=166){V b=s.Pop(1),a=s.Pop(1);if(cat.SpiderMode)SpiderBranch(x.PC,new[]{a,b});return;}
         if(op==167||op==200)return;
         if(op==170||op==171){s.Pop(1);return;}
-        if(op>=172&&op<=176){Returns.Add(s.Pop(op==173||op==175?2:1));return;}
+        if(op>=172&&op<=176){V a=s.Pop(op==173||op==175?2:1);Returns.Add(a);if(cat.SpiderMode){V old;SpiderReturns[x.PC]=SpiderReturns.TryGetValue(x.PC,out old)?V.Join(old,a):a;}return;}
         if(op==177)return;
         if(op>=178&&op<=181){
             var r=c.RawMember(x.Arg);Member m=cat.Resolve(r.Item1,r.Item2,r.Item3);int w=Sig.W(r.Item3);
@@ -573,7 +605,7 @@ internal sealed class Flow {
             for(int i=args.Length-1;i>=0;i--)args[i]=s.Pop(Sig.W(sig.Args[i]));
             V recv=op==184?null:s.Pop(1);Member m=cat.Resolve(r.Item1,r.Item2,r.Item3);
             if(m==null)ResolvedAll=false;
-            var call=new Call{PC=x.PC,M=m,Receiver=recv,Args=args};Call prev;
+            var call=new Call{PC=x.PC,M=m,Receiver=recv,Args=args,RawOwner=r.Item1,RawName=r.Item2,RawDesc=r.Item3};Call prev;
             if(Calls.TryGetValue(x.PC,out prev))prev.Merge(call);else Calls.Add(x.PC,call);
             int w=Sig.W(sig.Ret);if(w==0)return;
             if(m==null){s.Push(V.Unknown(w));return;}
@@ -581,6 +613,15 @@ internal sealed class Flow {
             if(args.Length>0)result+="("+String.Join(",",args.Select(v=>v.Origin).ToArray())+")";
             if(m.Name=="add"&&m.Owner=="net/minecraft/world/entity/ai/attributes/AttributeSupplier$Builder"&&recv!=null)result=recv.Origin;
             s.Push(new V(w,result));return;
+        }
+        if(op==186&&cat.SpiderMode){
+            CP p=c.C(x.Arg);Guard.Need(p.Tag==18&&x.Arg2==0,"bootstrap_format");
+            CP nt=c.C(p.B);Guard.Need(nt.Tag==12,"bootstrap_format");
+            var sig=Sig.Parse(c.U(nt.B));for(int i=sig.Args.Count-1;i>=0;i--)s.Pop(Sig.W(sig.Args[i]));
+            Member target=SpiderEvidence.DirectStaticReference(cat,c,p);
+            if(target!=null)DynamicTargets[x.PC]=target;else ResolvedAll=false;
+            int w=Sig.W(sig.Ret);if(w>0)s.Push(new V(w,"indy:"+x.PC.ToString(CultureInfo.InvariantCulture)));
+            return;
         }
         if(op==187){string a=cat.Names.Original(c.Class(x.Arg));s.Push(a==null?V.Unknown(1):new V(1,"new:"+a+"#"+x.PC.ToString(CultureInfo.InvariantCulture)));return;}
         if(op==188||op==189){s.Pop(1);s.Push(V.Unknown(1));return;}
@@ -590,6 +631,11 @@ internal sealed class Flow {
         if(op==193){s.Pop(1);s.Push(V.Unknown(1));return;}
         if(op==197){Guard.Need(x.Arg2>0,"cfg_shape");for(int i=0;i<x.Arg2;i++)s.Pop(1);s.Push(V.Unknown(1));return;}
         throw new Refusal("unsupported_cfg");
+    }
+    private void SpiderBranch(int pc,V[] args){
+        V[] old;if(!SpiderBranches.TryGetValue(pc,out old)){SpiderBranches[pc]=args;return;}
+        Guard.Need(old.Length==args.Length,"cfg_shape");
+        for(int i=0;i<args.Length;i++)old[i]=V.Join(old[i],args[i]);
     }
 }
 
@@ -956,6 +1002,8 @@ internal static class Collector {
 internal static class LocalEggEvidence {
     private static Report Problem(string reason){var r=new Report();r.Reasons.Add(reason);return r;}
     public static int Main(string[] args){
+        // Explicit separate target only. Cow default is unchanged.
+        if(args.Length>=2&&args[0]=="--target"&&args[1]=="spider")return LocalSpiderEvidence.Run(args.Skip(2).ToArray());
         Report report;
         try{
             string root=null,map=null;
