@@ -37,7 +37,10 @@ jobs:
         run: |
           set -euo pipefail
           parent=86f2a22f7b53e111c109dbf38634533aa9188e17
-          test "$(git rev-parse HEAD^)" = "$parent"
+          r1=3ba48eb27c64a4a0fe01eed662e0a768ee8d364c
+          test "$(git rev-parse HEAD^)" = "$r1"
+          test "$(git rev-parse "$r1^")" = "$parent"
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-durable.yml qa-trabalho/integracao/cartography-native-table-durable-process.py | sort) <(git diff --name-only "$r1" HEAD | sort)
           cat > "$RUNNER_TEMP/mcd-paths" <<'TXT'
           .github/workflows/qa-cartography-native-table-durable.yml
           jogo/Cargo.toml

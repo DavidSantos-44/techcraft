@@ -88,7 +88,22 @@ def run():
         def no_save_miss(proc,ui,frame,logs,first):
             ui.look(-240);frame(pred=lambda k:k["ray"]=="0")
             input_refused(proc,ui,logs,ui.mouse_right,a);assert frame()["stock"]=="1"
-            ui.look(240);frame(pred=lambda k:k["ray"]=="3" and abs(float(k["pitch"])-float(first["pitch"]))<.005)
+            ui.look(240)
+            if os.name!="nt":
+                # X11 may deliver one or two native relative events. One
+                # real bounded corrective movement from measured residual
+                # is permitted only in this no-save negative control.
+                observed=frame(pred=lambda k:k["ray"]=="3")
+                residual=float(observed["pitch"])-float(first["pitch"])
+                assert abs(float(observed["yaw"])-float(first["yaw"]))<.005
+                if abs(residual)>=.005:
+                    dy=round(residual/.0025)
+                    assert 0<abs(dy)<=240,(residual,dy)
+                    print(f"MCD_OS_ONE_CORRECTIVE_LOOK residual={residual:.5f} actual_dy={dy} no_state_injection=1",flush=True)
+                    ui.look(dy)
+                frame(pred=lambda k:k["ray"]=="3" and abs(float(k["pitch"])-float(first["pitch"]))<.005 and abs(float(k["yaw"])-float(first["yaw"]))<.005)
+            else:
+                frame(pred=lambda k:k["ray"]=="3" and abs(float(k["pitch"])-float(first["pitch"]))<.005)
             for key in ("w","q"):input_refused(proc,ui,logs,lambda key=key:ui.key(key),a)
             n=sum(x.startswith("MCD_SAVE_REFUSED ") for x in logs());navigate_save(ui,frame)
             wait(proc,lambda:sum(x.startswith("MCD_SAVE_REFUSED ") for x in logs())>n)
