@@ -555,7 +555,7 @@ mod on{
     }
     struct HealthDiagnostic {
         a:Box<App>,save:std::path::PathBuf,signed:bool,started:Option<Instant>,
-        frames:u32,done:bool,hit:bool,previous:String,
+        frames:u32,done:bool,hit:bool,previous:String,menu_stage:u8,loading_redraws:u32,
     }
     impl ApplicationHandler for HealthDiagnostic {
         fn resumed(&mut self,e:&ActiveEventLoop){self.a.resumed(e);}
@@ -566,21 +566,41 @@ mod on{
             if !matches!(&event,WindowEvent::RedrawRequested|WindowEvent::Focused(_)|WindowEvent::Resized(_)){return;}
             let redraw=matches!(&event,WindowEvent::RedrawRequested);
             let before_hp=self.a.survival.health;
+            let before_screen=self.a.screen;
             self.a.window_event(e,id,event);
             if !redraw{return;}
             if self.started.is_none(){
+                if before_screen==ShellScreen::Loading{self.loading_redraws+=1;}
                 match self.a.screen {
                     ShellScreen::Title=>{
-                        assert!(self.a.gfx.is_some());
-                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Worlds);
-                        assert_eq!(self.a.worlds.len(),1);
+                        assert_eq!(self.menu_stage,0);assert_eq!(before_screen,ShellScreen::Title);
+                        assert!(self.a.gfx.is_some());assert_eq!(self.a.worlds.len(),1);
                         assert_eq!(self.a.worlds[0].save_path.canonicalize().unwrap(),self.save);
+                        let update=self.a.updater.button_label();
+                        let buttons=crate::shell::title_buttons_with_update(self.a.aspect(),!self.a.worlds.is_empty(),update.as_ref().map(|(label,enabled)|(label.as_str(),*enabled)));
+                        let selected=buttons.get(self.a.menu_nav.selected).unwrap();
+                        assert_eq!(selected.id,crate::shell::ButtonId::Play);assert!(selected.enabled);
+                        println!("COMPOSITE_HEALTH_TITLE_OK native_init=1 play_enabled=1 exact_single_world=1 selected={}",self.a.menu_nav.selected);
+                        self.menu_stage=1;
+                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Worlds);
                     }
                     ShellScreen::Worlds=>{
-                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Loading);
+                        assert_eq!(self.menu_stage,1);assert_eq!(before_screen,ShellScreen::Worlds);
+                        assert_eq!(self.a.worlds.len(),1);assert_eq!(self.a.world_selected,0);
+                        assert_eq!(self.a.worlds[self.a.world_selected].save_path.canonicalize().unwrap(),self.save);
+                        println!("COMPOSITE_HEALTH_WORLDS_OK native_selected=0 exact_path=1");
+                        self.menu_stage=2;
+                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Loading);assert!(self.a.loading.is_some());
                     }
-                    ShellScreen::Loading=>{}
+                    ShellScreen::Loading=>{
+                        assert_eq!(self.menu_stage,2);assert_eq!(before_screen,ShellScreen::Loading);
+                        assert!(self.a.loading.is_some());assert!(self.loading_redraws<=4);
+                    }
                     ShellScreen::Playing=>{
+                        assert_eq!(self.menu_stage,2);assert_eq!(before_screen,ShellScreen::Loading);
+                        assert!(self.loading_redraws>=4);assert!(self.a.loading.is_none());
+                        self.menu_stage=3;
+                        println!("COMPOSITE_HEALTH_NATIVE_LOADING_OK actual_redraws={} one_play=1 one_open=1",self.loading_redraws);
                         assert_eq!(self.a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap(),self.save);
                         assert_eq!(self.a.approved_native_room,self.signed);package_carriers(&self.a,0);
                         assert_eq!(self.a.survival.mode,GameMode::Survival);assert_eq!(self.a.survival.health,20.);
@@ -627,11 +647,13 @@ mod on{
         #[cfg(target_os="windows")] {use winit::platform::windows::EventLoopBuilderExtWindows;b.with_any_thread(true);}
         #[cfg(target_os="linux")] {use winit::platform::x11::EventLoopBuilderExtX11;b.with_x11().with_any_thread(true);}
         let event=b.build().unwrap();event.set_control_flow(ControlFlow::Poll);
-        let mut h=HealthDiagnostic{a:Box::new(App::build(AudioEngine::silent_for_test)),save:save.clone(),signed,started:None,frames:0,done:false,hit:false,previous:String::new()};
+        // Production init_shell is essential: App::build alone intentionally
+        // leaves the world list empty and Jogar disabled in test fixtures.
+        let mut h=HealthDiagnostic{a:Box::new(App::new()),save:save.clone(),signed,started:None,frames:0,done:false,hit:false,previous:String::new(),menu_stage:0,loading_redraws:0};
         event.run_app(&mut h).unwrap();
         crate::survival::composite_health_trace_disarm();
         assert_eq!(std::fs::read(&save).unwrap(),bytes,"diagnostic must not save or modify native world");
-        assert!(h.done&&h.started.is_some()&&h.frames>0,"diagnostic did not complete actual App redraw");
+        assert!(h.done&&h.started.is_some()&&h.frames>0&&h.menu_stage==3&&h.loading_redraws>=4,"diagnostic did not complete actual App redraw");
         assert!(!h.hit,"native health loss observed; inspect exact damage stack and frame");
     }
 }

@@ -29,7 +29,11 @@ jobs:
           import os,subprocess,tomllib
           base="4d35c398858113d7aab34f59bb104e62543d4314"
           def git(*args):return subprocess.check_output(["git",*args])
-          assert git("rev-parse","HEAD^").decode("ascii").strip()==base
+          previous="80b9bbe6b2c707bec26d9d2454ec6032039f7c1f"
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==base
+          assert set(git("-C","..","diff","--name-only",previous,"HEAD").decode("utf-8").splitlines())=={
+              ".github/workflows/diagnose-approved-native-health.yml","jogo/src/render/approved_visual_composite.rs"}
+          assert git("show","HEAD:jogo/src/survival.rs")==git("show",previous+":jogo/src/survival.rs")
           assert set(git("-C","..","diff","--name-only",base,"HEAD").decode("utf-8").splitlines())=={
               ".github/workflows/diagnose-approved-native-health.yml","jogo/src/survival.rs","jogo/src/render/approved_visual_composite.rs"}
           p="jogo/src/render/approved_visual_composite.rs"
@@ -38,6 +42,11 @@ jobs:
           prefix,suffix=old.split(marker)
           assert new.startswith(prefix+b"\n    // Diagnostic only:") and new.endswith(marker+suffix)
           assert new.count(marker)==1
+          prior=git("show",previous+":"+p)
+          start=b"    struct HealthDiagnostic {"
+          assert new[:new.index(start)]==prior[:prior.index(start)]
+          assert new.endswith(marker+suffix) and prior.endswith(marker+suffix)
+          assert b"a:Box::new(App::new())" in new and b"COMPOSITE_HEALTH_NATIVE_LOADING_OK" in new
           p="jogo/src/survival.rs"
           old=git("show",base+":"+p);new=git("show","HEAD:"+p)
           anchor=b"impl SurvivalState {\n"
@@ -110,11 +119,12 @@ jobs:
                   out=output(e.stdout)+output(e.stderr)+"\nCOMPOSITE_HEALTH_TIMEOUT\n";status=-1
               pkg.write(work/(case+".log"),out.encode("utf-8"));print(out,flush=True)
               intact=pkg.sha(pack)==art and pkg.sha(root/relative)==original
-              checks.append((case,status,intact,"COMPOSITE_HEALTH_LOAD_OK" in out,"COMPOSITE_HEALTH_DAMAGE_FRAME" in out,"COMPOSITE_HEALTH_DAMAGE_CORE" in out,"COMPOSITE_HEALTH_NO_HIT" in out))
+              checks.append((case,status,intact,"COMPOSITE_HEALTH_LOAD_OK" in out,"COMPOSITE_HEALTH_DAMAGE_FRAME" in out,"COMPOSITE_HEALTH_DAMAGE_CORE" in out,"COMPOSITE_HEALTH_NO_HIT" in out,"COMPOSITE_HEALTH_NATIVE_LOADING_OK" in out))
           print("COMPOSITE_HEALTH_DUAL_CASE_SUMMARY",checks,"same_native_save_sha="+original,flush=True)
+          print("COMPOSITE_HEALTH_LIMIT single_A_root_does_not_reserve_other_signed_sibling_art=1 expected_wanted16_vs_release22=1 no_full_package_parity_claim=1",flush=True)
           # A hit, unknown, timeout, or missing witness stays red. A no-hit
           # result is a negative reproduction, never a package approval.
-          assert all(s==0 and intact and load and not hit and not core and clear for _,s,intact,load,hit,core,clear in checks),checks
+          assert all(s==0 and intact and load and not hit and not core and clear and native_loading for _,s,intact,load,hit,core,clear,native_loading in checks),checks
           PY
       - uses: actions/upload-artifact@v4
         if: always()
