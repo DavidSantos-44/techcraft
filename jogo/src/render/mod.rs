@@ -29526,3 +29526,217 @@ fn infested_silk_touch_native_app_diagnostic(){
     assert_eq!(cold,2);
     println!("INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2");
 }
+
+// Observes the legacy material-identity discrepancy through actual native
+// infestation mining and the App silverfish scheduler, not a fake mob or
+// direct esconder/mover call. The diagnostic is not an AI correction.
+#[cfg(all(test,feature="qa-masmorra"))]
+#[test]
+fn silverfish_native_hide_material_diagnostic(){
+    use crate::block::{AIR,DIRT,STONE,COBBLESTONE,STONE_BRICKS,MOSSY_COBBLESTONE};
+    use crate::estruturas_menores::MOSSY_STONE_BRICKS;
+    use crate::enchant::Enchantment;
+    use crate::item::{ITEM_DIAMOND_PICKAXE,ITEM_MOSSY_COBBLESTONE,ITEM_MOSSY_STONE_BRICKS};
+    use crate::masmorra::infestada;
+    use crate::shell::Difficulty;
+    let seed=SEED;
+    let p=IVec3::new(8,151,8);
+    let q=p+IVec3::new(1,0,0);
+    let feet=Vec3::new(8.5,151.,11.5);
+    let root=std::env::temp_dir().join(format!("tc-silverfish-hide-diagnostic-{}",std::process::id()));
+    std::fs::create_dir(&root).expect("fresh disposable root (never reuse)");
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());
+    let witness=|name:&str,bytes:&[u8]|{
+        if let Some(folder)=std::env::var_os("TECHCRAFT_SILVERFISH_HIDE_WITNESS"){
+            use std::io::Write;
+            let folder=std::path::PathBuf::from(folder);
+            let meta=std::fs::symlink_metadata(&folder).unwrap();
+            assert!(meta.is_dir()&&!meta.file_type().is_symlink());
+            let marker=folder.join("silverfish-hide-ci.txt");
+            let meta=std::fs::symlink_metadata(&marker).unwrap();
+            assert!(meta.is_file()&&!meta.file_type().is_symlink());
+            assert_eq!(std::fs::read(marker).unwrap(),b"SILVERFISH HIDE CI WITNESS 1\n");
+            let mut out=std::fs::OpenOptions::new().write(true).create_new(true)
+                .open(folder.join(format!("{name}.dvxl"))).unwrap();
+            out.write_all(bytes).unwrap();out.sync_all().unwrap();
+        }
+    };
+    let aim=|app:&mut App,pos:IVec3|{
+        let center=Vec3::new(pos.x as f32+0.5,pos.y as f32+0.5,pos.z as f32+0.5);
+        let d=center-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let hit=raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.).expect("real native selection");
+        assert_eq!(hit.block,pos);assert_eq!(hit.id,app.world.get_block(pos));
+    };
+    let mine=|app:&mut App,pos:IVec3|{
+        aim(app,pos);
+        let before=app.held_stack().unwrap();
+        app.mouse_left=true;
+        let mut ticks=0;
+        for _ in 0..120{
+            app.break_tick(0.05);ticks+=1;
+            if app.world.get_block(pos).is_air(){break;}
+        }
+        app.mouse_left=false;app.break_tick(0.);
+        assert_eq!(app.world.get_block(pos),AIR);
+        let mut after=before;after.durability=after.durability.map(|n|n-1);
+        assert_eq!(app.held_stack(),Some(after));
+        ticks
+    };
+    let walk=|app:&mut App,goal_z:f32,sign:f32|{
+        let initial=app.player.pos;
+        let mut frames=0;
+        for _ in 0..140{
+            if sign*(goal_z-app.player.pos.z)<=0.{break;}
+            let pos=app.player.pos.block_pos();
+            assert!(app.world.is_resident(pos)&&app.world.is_resident(pos+IVec3::new(0,-1,0)));
+            assert_eq!(app.world.get_block(pos+IVec3::new(0,-1,0)),DIRT);
+            app.player.update(&app.world,Vec3::new(0.,0.,sign),false,false,0.05);
+            frames+=1;
+        }
+        app.player.update(&app.world,Vec3::ZERO,false,false,0.05);
+        assert!(sign*(goal_z-app.player.pos.z)<=0.);
+        assert!(app.player.on_ground&&!app.player.flying);
+        assert!((app.player.pos.y-151.).abs()<0.02);
+        assert!((app.player.pos.x-initial.x).abs()<0.02);
+        println!("SILVERFISH_HIDE_SAFE_WALK native_physics_frames={frames} from_z={} to_z={}",initial.z,app.player.pos.z);
+    };
+    let cases=[
+        ("stone",STONE,Some(0usize)),
+        ("cobble",COBBLESTONE,Some(1)),
+        ("stone-bricks",STONE_BRICKS,Some(2)),
+        ("mossy-cobble",MOSSY_COBBLESTONE,Some(3)),
+        ("mossy-bricks",MOSSY_STONE_BRICKS,None),
+        ("dirt",DIRT,None),
+    ];
+    let mut cold_count=0;
+    let mut transmutation_count=0;
+    for (label,ordinary,observed_variant) in cases{
+        let mut app=Box::new(App::build(AudioEngine::silent_for_test));
+        app.base_seed=seed;app.world=World::new(seed);app.eco=None;
+        app.survival=SurvivalState::new();app.survival.mode=GameMode::Survival;
+        app.settings.difficulty=Difficulty::Normal;
+        app.player=Player::new(feet);app.spawn=feet;
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        // Contiguous resident dirt floor and empty corridor, including the
+        // two chunks crossed during native physics movement. Dirt is not
+        // an eligible legacy host. There is exactly one offered side cell.
+        for x in 4..=12{for z in 4..=29{for y in 150..=155{
+            app.world.set_block_quiet(IVec3::new(x,y,z),if y==150{DIRT}else{AIR});
+        }}}
+        app.world.set_block(p,infestada(0));
+        app.world.set_block(q,ordinary);
+        assert_eq!(app.items.get(ITEM_MOSSY_COBBLESTONE).unwrap().places,Some(MOSSY_COBBLESTONE));
+        assert_eq!(app.items.get(ITEM_MOSSY_STONE_BRICKS).unwrap().places,Some(MOSSY_STONE_BRICKS));
+        assert_ne!(MOSSY_COBBLESTONE,MOSSY_STONE_BRICKS);
+        assert_eq!(app.world.get_block(q),ordinary);
+        assert_eq!(app.world.get_block(p+IVec3::new(-1,0,0)),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,0,1)),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,0,-1)),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,-1,0)),DIRT);
+        assert!(app.world.masmorra.peixes.is_empty()&&app.world.masmorra.geradores.is_empty());
+        assert!(app.mobs.is_empty()&&app.drops.is_empty());
+        let plain=ItemStack::new(&app.items,ITEM_DIAMOND_PICKAXE,1);
+        let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
+        app.survival.inventory.slots[0]=Some(plain);app.survival.inventory.slots[1]=Some(silk);
+        assert_eq!(app.held_stack(),Some(plain));
+        println!("SILVERFISH_HIDE_CASE_BEGIN case={label} offered_block={} source={}",ordinary.0,p.y);
+        let break_ticks=mine(&mut app,p);
+        let worn_plain=app.held_stack().unwrap();
+        assert!(app.drops.is_empty());
+        assert_eq!(app.world.masmorra.peixes.len(),1);
+        let real_fish=app.world.masmorra.peixes[0];
+        assert_eq!(real_fish.pos.block_pos(),p);
+        assert_eq!((real_fish.vida,real_fish.ocioso),(8.,0));
+        // Native physics isolates the player relocation from the subsequent
+        // exact scheduler calls; this is not a concurrent Redraw/OS test.
+        walk(&mut app,21.,1.);
+        assert!((app.player.pos-real_fish.pos).length()>10.);
+        assert_eq!(app.world.masmorra.peixes,vec![real_fish]);
+        assert_eq!(app.world.masmorra.tempo,0.);
+        for step in 1..=12{
+            app.tick_masmorra(0.25,true);
+            println!("SILVERFISH_HIDE_IDLE case={label} step={step} host={} fish={} first_idle={:?}",
+                app.world.get_block(q).0,app.world.masmorra.peixes.len(),app.world.masmorra.peixes.first().map(|g|g.ocioso));
+            if step<12{
+                assert_eq!(app.world.get_block(q),ordinary);
+                assert_eq!(app.world.masmorra.peixes.len(),1);
+                let g=app.world.masmorra.peixes[0];
+                assert_eq!(g.ocioso,step);assert_eq!(g.pos,real_fish.pos);
+            }
+        }
+        let actual=app.world.get_block(q);
+        let count=app.world.masmorra.peixes.len();
+        println!("SILVERFISH_HIDE_NATIVE_OBSERVED case={label} ordinary={} final={} fish={count} break_ticks={break_ticks} idle_native_calls=12",ordinary.0,actual.0);
+        let observed=observed_variant.map(infestada).unwrap_or(ordinary);
+        assert_eq!(actual,observed,"legacy native host observation changed: {label}");
+        assert_eq!(app.world.masmorra.peixes.len(),if observed_variant.is_none(){1}else{0});
+        if observed_variant.is_none(){
+            let fish=app.world.masmorra.peixes[0];
+            assert_eq!(fish.pos,real_fish.pos);assert_eq!((fish.vida,fish.ocioso),(8.,0));
+        }
+        assert_eq!(app.world.get_block(p),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,-1,0)),DIRT);
+        assert_eq!(app.world.get_block(p+IVec3::new(-1,0,0)),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,0,1)),AIR);
+        assert_eq!(app.world.get_block(p+IVec3::new(0,0,-1)),AIR);
+        assert!(app.drops.is_empty());assert_eq!(app.survival.health,20.);
+        if label=="mossy-cobble"||label=="mossy-bricks"{
+            let slug=format!("ordinary-{label}");
+            let save_dir=root.join("mundos").join(&slug);std::fs::create_dir_all(&save_dir).unwrap();
+            let path=save_dir.join("mundo.dvxl");
+            let entry=crate::shell::WorldEntry{name:slug.clone(),slug,dir:save_dir,
+                save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+            app.current_world=Some(entry.clone());assert!(!path.exists());
+            let fish=app.world.masmorra.peixes.clone();
+            assert!(app.save_game(),"native save failed: {}",app.error_message);
+            let bytes=std::fs::read(&path).unwrap();
+            let read=save::game_from_bytes(&bytes).expect("native current archive reader");
+            assert_eq!(read.world.get_block(q),observed);assert_eq!(read.world.get_block(p),AIR);
+            assert_eq!(read.world.masmorra.peixes,fish);assert!(read.world.drop_records().is_empty());
+            let player=read.player.unwrap();assert_eq!(player.survival.inventory.held(),Some(worn_plain));
+            assert_eq!(player.survival.inventory.slots[1],Some(silk));
+            witness(label,&bytes);
+            drop(app);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.current_world=Some(entry);cold.load_save_from(&path).expect("fresh actual native App load");
+            assert_eq!(cold.world.get_block(q),observed);assert_eq!(cold.world.get_block(p),AIR);
+            assert_eq!(cold.world.masmorra.peixes,fish);assert!(cold.drops.is_empty());
+            assert_eq!(cold.held_stack(),Some(worn_plain));
+            assert_eq!(cold.survival.inventory.slots[1],Some(silk));
+            assert_eq!(std::fs::read(&path).unwrap(),bytes);
+            cold_count+=1;
+            println!("SILVERFISH_HIDE_COLD case={label} native_current_reader=1 fresh_app=1 carrier_block_tools_exact=1 archive_unchanged=1 bytes={}",bytes.len());
+            if label=="mossy-cobble"{
+                cold.screen=ShellScreen::Playing;cold.grabbed=true;cold.ui_open=false;
+                assert_eq!(cold.survival.mode,GameMode::Survival);
+                walk(&mut cold,11.5,-1.);
+                cold.survival.inventory.set_selected(1);
+                assert_eq!(cold.held_stack(),Some(silk));
+                let ticks=mine(&mut cold,q);
+                assert!(cold.world.masmorra.peixes.is_empty());
+                assert_eq!(cold.drops.len(),1);
+                assert_eq!(cold.drops[0].stack,ItemStack::new(&cold.items,ITEM_MOSSY_STONE_BRICKS,1));
+                assert_ne!(cold.drops[0].stack.item,ITEM_MOSSY_COBBLESTONE);
+                assert_eq!(cold.items.get(cold.drops[0].stack.item).unwrap().places,Some(MOSSY_STONE_BRICKS));
+                assert_eq!(cold.survival.inventory.slots[0],Some(worn_plain));
+                assert!(cold.save_game(),"native save after transmutation failed: {}",cold.error_message);
+                let after=std::fs::read(&path).unwrap();
+                let read=save::game_from_bytes(&after).expect("native current transmutation archive");
+                assert_eq!(read.world.get_block(q),AIR);
+                assert_eq!(read.world.drop_records().len(),1);
+                assert_eq!(read.world.drop_records()[0].stack,ItemStack::new(&cold.items,ITEM_MOSSY_STONE_BRICKS,1));
+                assert!(read.world.masmorra.peixes.is_empty());
+                assert_eq!(read.player.unwrap().survival.inventory.held(),cold.held_stack());
+                witness("mossy-cobble-silk",&after);
+                transmutation_count+=1;
+                println!("SILVERFISH_HIDE_MATERIAL_MISMATCH input_block={} input_item={} hidden_block={} silk_drop={} drop_places={} native_held_left_ticks={ticks} fish=0 native_save=1",
+                    MOSSY_COBBLESTONE.0,ITEM_MOSSY_COBBLESTONE.0,infestada(3).0,ITEM_MOSSY_STONE_BRICKS.0,MOSSY_STONE_BRICKS.0);
+            }
+        }
+    }
+    assert_eq!((cold_count,transmutation_count),(2,1));
+    println!("SILVERFISH_HIDE_DIAGNOSTIC_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_transmutation=1 mossy_bricks_refusal=1 dirt_refusal=1 actual_cold=2");
+}

@@ -1,0 +1,162 @@
+name: Silverfish native hiding material diagnostic only
+on:
+  push:
+    branches: ['dot/qa-silverfish-hide-material-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  silverfish-hide-material:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact R4 parent and append-only test scope
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess
+          base="7dfaa730dd917df3746b0d7f3019626d2a9c47a8"
+          assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          p=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
+          assert p=={"jogo/src/render/mod.rs",".github/workflows/audit-silverfish-hide-material.yml","jogo/docs/silverfish-hide-material-diagnostic.md"},p
+          path="jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","show",base+":"+path])
+          new=subprocess.check_output(["git","show","HEAD:"+path])
+          assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
+          assert new.startswith(old),"existing source/test bytes changed"
+          suffix=new[len(old):]
+          assert suffix.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
+          assert suffix.count(b'#[test]')==1 and suffix.count(b'\nfn ')==1
+          assert suffix.count(b'fn silverfish_native_hide_material_diagnostic(')==1
+          assert b".esconder(" not in suffix and b".mover(" not in suffix
+          for path in ["jogo/src/masmorra.rs","jogo/src/survival.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml"]:
+              assert subprocess.check_output(["git","show",base+":"+path])==subprocess.check_output(["git","show","HEAD:"+path])
+          print("SILVERFISH_HIDE_SOURCE_SCOPE_OK exact_parent=1 paths=3 intact_R4=1 native_code_unchanged=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual native held-left admission, movement, idle hiding and cold archives
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          export TECHCRAFT_SILVERFISH_HIDE_WITNESS="$RUNNER_TEMP/silverfish-hide-witness"
+          mkdir "$TECHCRAFT_SILVERFISH_HIDE_WITNESS"
+          printf 'SILVERFISH HIDE CI WITNESS 1\n' > "$TECHCRAFT_SILVERFISH_HIDE_WITNESS/silverfish-hide-ci.txt"
+          cargo test --locked --no-default-features --features main-consolidada --lib render::silverfish_native_hide_material_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-native.log"
+          grep -q 'SILVERFISH_HIDE_DIAGNOSTIC_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_transmutation=1 mossy_bricks_refusal=1 dirt_refusal=1 actual_cold=2' "$RUNNER_TEMP/silverfish-hide-native.log"
+          [ "$(grep -c 'SILVERFISH_HIDE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/silverfish-hide-native.log")" -eq 6 ]
+          [ "$(grep -c 'SILVERFISH_HIDE_COLD case=' "$RUNNER_TEMP/silverfish-hide-native.log")" -eq 2 ]
+          grep -q 'SILVERFISH_HIDE_MATERIAL_MISMATCH input_block=212 input_item=462 hidden_block=3614 silk_drop=1602 drop_places=1602' "$RUNNER_TEMP/silverfish-hide-native.log"
+          for name in mossy-cobble mossy-bricks mossy-cobble-silk; do
+            test -s "$TECHCRAFT_SILVERFISH_HIDE_WITNESS/$name.dvxl"
+          done
+      - name: Independent exact main native reader on three actual witness archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/silverfish-hide-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git -C "$prior" diff --exit-code
+          cd "$prior/jogo"
+          test ! -e examples/silverfish_hide_prior_reader.rs
+          cat > examples/silverfish_hide_prior_reader.rs <<'RS'
+          use jogo_voxel::{block::AIR,estruturas_menores::MOSSY_STONE_BRICKS,
+              item::{ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE,ITEM_MOSSY_STONE_BRICKS},
+              enchant::Enchantment,math::IVec3,masmorra::infestada,save};
+          fn main(){
+              let folder=std::path::PathBuf::from(std::env::args_os().nth(1).expect("witness root"));
+              assert_eq!(std::fs::read(folder.join("silverfish-hide-ci.txt")).unwrap(),b"SILVERFISH HIDE CI WITNESS 1\n");
+              let p=IVec3::new(8,151,8);let q=p+IVec3::new(1,0,0);
+              let reg=ItemRegistry::new();
+              let plain=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+              let mut worn=plain;worn.durability=worn.durability.map(|n|n-1);
+              let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
+              for (name,host,fish) in [("mossy-cobble",infestada(3),0),("mossy-bricks",MOSSY_STONE_BRICKS,1),("mossy-cobble-silk",AIR,0)]{
+                  let path=folder.join(format!("{name}.dvxl"));let bytes=std::fs::read(&path).unwrap();
+                  let read=save::game_from_bytes(&bytes).expect("exact main native reader");
+                  assert_eq!(read.world.get_block(p),AIR);
+                  assert_eq!(read.world.get_block(q),host);
+                  assert_eq!(read.world.masmorra.peixes.len(),fish);
+                  if fish==1{
+                      assert_eq!(read.world.masmorra.peixes[0].vida,8.);
+                      assert_eq!(read.world.masmorra.peixes[0].pos.block_pos(),p);
+                  }
+                  let inv=read.player.unwrap().survival.inventory;
+                  assert_eq!(inv.slots[0],Some(worn));
+                  if name=="mossy-cobble-silk"{
+                      assert_eq!(read.world.drop_records().len(),1);
+                      assert_eq!(read.world.drop_records()[0].stack,ItemStack::new(&reg,ITEM_MOSSY_STONE_BRICKS,1));
+                      let mut used=silk;used.durability=used.durability.map(|n|n-1);
+                      assert_eq!(inv.held(),Some(used));assert_eq!(inv.slots[1],Some(used));
+                  }else{
+                      assert!(read.world.drop_records().is_empty());
+                      assert_eq!(inv.held(),Some(worn));assert_eq!(inv.slots[1],Some(silk));
+                  }
+                  assert_eq!(std::fs::read(path).unwrap(),bytes);
+                  println!("SILVERFISH_HIDE_PRIOR_READER case={name} native_read=1 exact_material_fish_tools=1 unchanged=1 bytes={}",bytes.len());
+              }
+          }
+          RS
+          git diff --exit-code
+          cargo run --locked --no-default-features --features main-consolidada --example silverfish_hide_prior_reader -- "$RUNNER_TEMP/silverfish-hide-witness" 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-prior-reader.log"
+          for name in mossy-cobble mossy-bricks mossy-cobble-silk; do
+            grep -q "SILVERFISH_HIDE_PRIOR_READER case=$name native_read=1" "$RUNNER_TEMP/silverfish-hide-prior-reader.log"
+          done
+      - name: Unchanged R4 corrected registry and real native App tests
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib survival::infested_silk_touch_native_registry_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-r4-registry.log"
+          grep -q 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK regular_manual=6 runtime_raw_equal=6 prior_nonmanual_contexts=18 regular_stone_control=1' "$RUNNER_TEMP/silverfish-hide-r4-registry.log"
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_silk_touch_native_app_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-r4-app.log"
+          grep -q 'INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2' "$RUNNER_TEMP/silverfish-hide-r4-app.log"
+      - name: Unchanged R4 repaired current masmorra nine existing tests
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-r4-masmorra.log"
+          grep -q 'test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/silverfish-hide-r4-masmorra.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: silverfish-hide-material-${{ matrix.os }}-logs
+          path: |
+            ${{ runner.temp }}/silverfish-hide-native.log
+            ${{ runner.temp }}/silverfish-hide-prior-reader.log
+            ${{ runner.temp }}/silverfish-hide-r4-registry.log
+            ${{ runner.temp }}/silverfish-hide-r4-app.log
+            ${{ runner.temp }}/silverfish-hide-r4-masmorra.log
+          if-no-files-found: warn
