@@ -29543,17 +29543,60 @@ mod ordinary_magma_floor_native_policy{
         assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(10.,2.,0.));
         println!("MAGMA_FLOOR_NATIVE_TRANSITIONS_OK short_exit_reentry_frame={short_reentry} long_outward={outward} inward={inward} short_no_early_hit=1 late_contact=1 control_short_long=2 real_native_movement=1");
     }
+    fn fatal_rows_with_motion(floor:BlockId,witness:&str){
+        let mut a=fixture(floor,GameMode::Survival,false,false);a.survival.health=1.;
+        let death_pos=a.player.pos;
+        // This is the same native guarded update used by RedrawRequested.
+        assert!(a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);
+        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);
+        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);
+        assert_eq!(a.drops.len(),2);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);
+        assert_eq!(a.orbs.len(),0);
+        let dropped=a.drops.clone();let stock=a.survival.inventory.clone();let paused=a.survival.clone();
+        for d in &dropped{
+            assert_eq!(d.pos,death_pos+Vec3::new(0.,0.5,0.));
+            assert_eq!(d.vel,Vec3::new(0.,2.,0.));assert_eq!(d.age,0.);assert_eq!(d.pickup_delay,1.);
+        }
+        // The real shell gate freezes Death. Calling update directly
+        // below is a separate lower-level native motion observation,
+        // deliberately not a claim that a Death redraw runs physics.
+        assert!(!a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);
+        assert_eq!(a.drops,dropped);assert_eq!(a.survival,paused);
+        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);
+        assert_eq!(a.survival.inventory,stock);assert_eq!(a.drops.len(),dropped.len());assert_eq!(a.orbs.len(),0);
+        let mut projection=String::new();
+        for (before,after) in dropped.iter().zip(a.drops.iter()){
+            let mut expected=*before;
+            expected.vel.y=(before.vel.y-18.0*DT).max(-30.0);
+            expected.pos=before.pos+Vec3::new(0.,expected.vel.y,0.)*DT;
+            expected.age=before.age+DT;expected.pickup_delay=(before.pickup_delay-DT).max(0.0);
+            assert_eq!(*after,expected);
+            let delta=after.pos-before.pos;
+            projection.push_str(&format!("{:?} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}\n",
+                after.stack,delta.x.to_bits(),delta.y.to_bits(),delta.z.to_bits(),
+                after.vel.x.to_bits(),after.vel.y.to_bits(),after.vel.z.to_bits(),
+                after.age.to_bits(),after.pickup_delay.to_bits()));
+        }
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);
+        let root=PathBuf::from(std::env::var_os("TC_MAGMA_DEATH_WITNESS").expect("explicit disposable witness directory"));
+        assert!(root.is_absolute()&&root.is_dir());
+        fs::write(root.join(format!("{witness}-death-motion.txt")),projection.as_bytes()).unwrap();
+        println!("MAGMA_FLOOR_DEATH_MOTION_OK case={witness} actual_shell_frozen=1 explicit_lower_level_step=1 native_rows=2 exact_trajectory_age_delay=1 stock_conserved=5 no_duplicate=1");
+    }
+    #[test]
+    fn ordinary_magma_floor_policy_native_legacy_death_rows(){
+        // Existing independent fatal contact, supported at the exact
+        // older diagnostic source as well as this candidate.
+        fatal_rows_with_motion(CAMPFIRE_LIT,"campfire");
+    }
     #[test]
     fn ordinary_magma_floor_policy_native_terminal(){
         use crate::item::ITEM_TOTEM;
-        let mut a=fixture(MAGMA,GameMode::Survival,false,false);a.survival.health=1.;
-        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);
-        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);
-        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);
-        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
-        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);
-        let dropped=a.drops.clone();a.update(DT);assert_eq!(a.screen,ShellScreen::Death);assert_eq!(a.drops,dropped);
-        println!("MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 no_replay=1");
+        fatal_rows_with_motion(MAGMA,"magma");
+        println!("MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 actual_shell_frozen=1 exact_native_motion=1 no_replay=1");
         for offhand in [false,true]{
             let mut a=fixture(MAGMA,GameMode::Survival,false,false);a.survival.health=1.;
             let totem=ItemStack::new(&a.items,ITEM_TOTEM,1);

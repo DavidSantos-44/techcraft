@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Linux native build prerequisites
         if: runner.os == 'Linux'
@@ -47,14 +47,22 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 2898e62f29693dcca1936909a1905d66a70010aa
-          test "$(git rev-parse HEAD~2)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse HEAD^)" = 778f319bd6ccd9fe5afd4cd363bc94cf9600e332
+          test "$(git rev-parse HEAD~2)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          test "$(git rev-parse HEAD~3)" = c1a911cecaddf2100b9d3c090b7474e89445091d
           python - <<'PY'
           import subprocess
           def git(*args): return subprocess.check_output(["git",*args])
           a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
-          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,s,".github/workflows/qa-ordinary-magma-floor-policy.yml","docs/QA-ORDINARY-MAGMA-FLOOR-POLICY.md"}
-          old=git("show","HEAD^:"+s);new=git("show","HEAD:"+s)
+          scope={a,".github/workflows/qa-ordinary-magma-floor-policy.yml","docs/QA-ORDINARY-MAGMA-FLOOR-POLICY.md"}
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())==scope
+          assert set(git("diff","--name-only","HEAD~2","HEAD").decode().splitlines())==scope|{s}
+          assert git("show","HEAD^:"+s)==git("show","HEAD:"+s)
+          prior=git("show","HEAD^:"+a);current=git("show","HEAD:"+a)
+          before=b"    #[test]\n    fn ordinary_magma_floor_policy_native_terminal(){\n        use crate::item::ITEM_TOTEM;\n        let mut a=fixture(MAGMA,GameMode::Survival,false,false);a.survival.health=1.;\n        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);\n        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        let dropped=a.drops.clone();a.update(DT);assert_eq!(a.screen,ShellScreen::Death);assert_eq!(a.drops,dropped);\n        println!(\"MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 no_replay=1\");"
+          after=b"    fn fatal_rows_with_motion(floor:BlockId,witness:&str){\n        let mut a=fixture(floor,GameMode::Survival,false,false);a.survival.health=1.;\n        let death_pos=a.player.pos;\n        // This is the same native guarded update used by RedrawRequested.\n        assert!(a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);\n        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);\n        assert_eq!(a.drops.len(),2);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        assert_eq!(a.orbs.len(),0);\n        let dropped=a.drops.clone();let stock=a.survival.inventory.clone();let paused=a.survival.clone();\n        for d in &dropped{\n            assert_eq!(d.pos,death_pos+Vec3::new(0.,0.5,0.));\n            assert_eq!(d.vel,Vec3::new(0.,2.,0.));assert_eq!(d.age,0.);assert_eq!(d.pickup_delay,1.);\n        }\n        // The real shell gate freezes Death. Calling update directly\n        // below is a separate lower-level native motion observation,\n        // deliberately not a claim that a Death redraw runs physics.\n        assert!(!a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.drops,dropped);assert_eq!(a.survival,paused);\n        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory,stock);assert_eq!(a.drops.len(),dropped.len());assert_eq!(a.orbs.len(),0);\n        let mut projection=String::new();\n        for (before,after) in dropped.iter().zip(a.drops.iter()){\n            let mut expected=*before;\n            expected.vel.y=(before.vel.y-18.0*DT).max(-30.0);\n            expected.pos=before.pos+Vec3::new(0.,expected.vel.y,0.)*DT;\n            expected.age=before.age+DT;expected.pickup_delay=(before.pickup_delay-DT).max(0.0);\n            assert_eq!(*after,expected);\n            let delta=after.pos-before.pos;\n            projection.push_str(&format!(\"{:?} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}\\n\",\n                after.stack,delta.x.to_bits(),delta.y.to_bits(),delta.z.to_bits(),\n                after.vel.x.to_bits(),after.vel.y.to_bits(),after.vel.z.to_bits(),\n                after.age.to_bits(),after.pickup_delay.to_bits()));\n        }\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        let root=PathBuf::from(std::env::var_os(\"TC_MAGMA_DEATH_WITNESS\").expect(\"explicit disposable witness directory\"));\n        assert!(root.is_absolute()&&root.is_dir());\n        fs::write(root.join(format!(\"{witness}-death-motion.txt\")),projection.as_bytes()).unwrap();\n        println!(\"MAGMA_FLOOR_DEATH_MOTION_OK case={witness} actual_shell_frozen=1 explicit_lower_level_step=1 native_rows=2 exact_trajectory_age_delay=1 stock_conserved=5 no_duplicate=1\");\n    }\n    #[test]\n    fn ordinary_magma_floor_policy_native_legacy_death_rows(){\n        // Existing independent fatal contact, supported at the exact\n        // older diagnostic source as well as this candidate.\n        fatal_rows_with_motion(CAMPFIRE_LIT,\"campfire\");\n    }\n    #[test]\n    fn ordinary_magma_floor_policy_native_terminal(){\n        use crate::item::ITEM_TOTEM;\n        fatal_rows_with_motion(MAGMA,\"magma\");\n        println!(\"MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 actual_shell_frozen=1 exact_native_motion=1 no_replay=1\");"
+          assert prior.count(before)==1 and current.count(after)==1 and current==prior.replace(before,after,1)
+          old=git("show","HEAD~2:"+s);new=git("show","HEAD:"+s)
           t=b"\n\n// BEGIN ordinary magma bounded contact controls (test only)."
           assert new.count(t)==1
           pairs=[
@@ -67,7 +75,7 @@ jobs:
               assert old.count(x)==1
               old=old.replace(x,y,1)
           assert new.split(t,1)[0]==old
-          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          old=git("show","HEAD~2:"+a);new=git("show","HEAD:"+a)
           t0=b"\n\n// BEGIN ordinary magma floor contact diagnostic (test only)."
           t1=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
           assert old.count(t0)==1 and new.count(t1)==1
@@ -75,13 +83,15 @@ jobs:
           base=old.split(t0,1)[0]
           assert base.count(anchor)==1
           assert new.split(t1,1)[0]==base.replace(anchor,anchor+b"\n        self.survival.tick_magma_floor(&self.world,&self.player,dt,self.settings.difficulty==crate::shell::Difficulty::Normal);",1)
-          print("MAGMA_FLOOR_POLICY_SCOPE_OK isolated_owner=1 one_app_call=1 other_runtime_exact=1")
+          print("MAGMA_FLOOR_POLICY_SCOPE_OK isolated_owner=1 one_app_call=1 other_runtime_exact=1 r2_death_test_only=1")
           PY
       - name: Actual native cadence, protections, movement, death and cold
         run: |
           set -euo pipefail
           export TC_MAGMA_FLOOR_OLD=0
           export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-current"
+          export TC_MAGMA_DEATH_WITNESS="$RUNNER_TEMP/magma-floor-death-current"
+          mkdir "$TC_MAGMA_DEATH_WITNESS"
           cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_geometry_and_owner_controls -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-geometry.log"
           grep -Fq MAGMA_FLOOR_GEOMETRY_OWNER_OK "$RUNNER_TEMP/magma-floor-geometry.log"
           cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_ -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current.log"
@@ -91,6 +101,10 @@ jobs:
           grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
           grep -Fq MAGMA_FLOOR_NATIVE_TRANSITIONS_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
           grep -Fq MAGMA_FLOOR_NATIVE_DEATH_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          test "$(grep -c MAGMA_FLOOR_DEATH_MOTION_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 2
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=magma ' "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=campfire ' "$RUNNER_TEMP/magma-floor-policy-current.log"
+          cmp "$TC_MAGMA_DEATH_WITNESS/magma-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
           test "$(grep -c MAGMA_FLOOR_NATIVE_TOTEM_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 2
           cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_previous_reader -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
           grep -Fq MAGMA_FLOOR_POLICY_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
@@ -132,6 +146,13 @@ jobs:
           test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 5
           test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 6
           grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          export TC_MAGMA_DEATH_WITNESS="$RUNNER_TEMP/magma-floor-death-prior"
+          mkdir "$TC_MAGMA_DEATH_WITNESS"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_legacy_death_rows -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-death-prior.log"
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=campfire ' "$RUNNER_TEMP/magma-floor-death-prior.log"
+          cmp "$RUNNER_TEMP/magma-floor-death-current/magma-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
+          cmp "$RUNNER_TEMP/magma-floor-death-current/campfire-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
+          echo 'MAGMA_FLOOR_DEATH_PRIOR_EXACT_OK actual_shell_frozen=1 independent_existing_campfire_trajectory=1 conservation=1'
           for name in stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
             for suffix in .dvxl -state.txt; do
               cmp "$RUNNER_TEMP/magma-floor-policy-current/$name$suffix" "$RUNNER_TEMP/magma-floor-policy-prior/$name$suffix"
