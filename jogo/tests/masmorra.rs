@@ -78,8 +78,8 @@ fn luz_distancia_tipos_limite_e_xp() {
     for tipo in TIPOS {
         let mut g = Gerador::novo(tipo);
         let mut mobs = vec![];
-        assert!(!Gerador::ativo(&w, p, j + Vec3::new(17., 0., 0.)));
-        assert!(Gerador::ativo(&w, p, j));
+        assert!(!g.ativo(&w, p, j + Vec3::new(17., 0., 0.)));
+        assert!(g.ativo(&w, p, j));
         g.espera = 0;
         assert!(g.passo(&w, p, j, &mut mobs, 3) > 0);
         assert!(mobs.iter().all(|m| m.kind == tipo));
@@ -95,12 +95,12 @@ fn luz_distancia_tipos_limite_e_xp() {
     }
     let q = p + P::new(1, 0, 0);
     w.set_block(q, TORCH);
-    assert!(!Gerador::ativo(&w, p, j));
     let mut g = Gerador::novo(MobKind::Zombie);
+    assert!(!g.ativo(&w, p, j));
     g.espera = 0;
     assert_eq!(g.passo(&w, p, j, &mut vec![], 4), 0);
     w.set_block(q, AIR);
-    assert!(Gerador::ativo(&w, p, j));
+    assert!(g.ativo(&w, p, j));
     let tool = ItemStack::new(&r, ITEM_DIAMOND_PICKAXE, 1);
     assert!((15..=43).contains(&block_xp_drop(w.registry.get(GERADOR), p, Some(tool), &r)));
 }
@@ -327,7 +327,8 @@ fn previa_natural_seed_sete() {
     let mut j = game_from_bytes(&bytes).unwrap();
     let mut e = std::mem::take(&mut j.world.masmorra);
     let pos = jogador(p);
-    assert!(Gerador::ativo(&j.world, p, pos));
+    let planned = Sala::nova(7, p).tipo;
+    assert!(Gerador::novo(planned).ativo(&j.world, p, pos));
     assert_eq!(
         e.visitar(
             &j.world,
@@ -339,6 +340,8 @@ fn previa_natural_seed_sete() {
         .len(),
         2
     );
-    assert_eq!(e.vizinhos(p).next().unwrap().1.tipo, Sala::nova(7, p).tipo);
+    let (_, indexed) = e.vizinhos(p).find(|(at, _)| *at == p).expect("native indexed dungeon generator");
+    assert_eq!(indexed.tipo, TipoGerador::Mob(planned));
+    assert!(indexed.ativo(&j.world, p, pos));
     assert_eq!(j.world.get_block(p + P::new(0, 0, Sala::nova(7, p).raio + 1)), AIR);
 }

@@ -30,18 +30,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Exact parent and one manual-loot production change
+      - name: Exact lineage and six stale test-call repairs
         id: scope
         shell: bash
         run: |
           python - <<'PY'
           import pathlib,subprocess
-          parent="23ba82d918eb42adf273029f7ecc80d593c844b8"
+          parent="529b4135354cca4c2fa7dc3dbf21d655f773994f"
           base="87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a"
           assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==parent
-          assert subprocess.check_output(["git","rev-parse","HEAD^^"],encoding="utf-8").strip()==base
+          assert subprocess.check_output(["git","rev-parse","HEAD^^"],encoding="utf-8").strip()=="23ba82d918eb42adf273029f7ecc80d593c844b8"
+          assert subprocess.check_output(["git","rev-parse","HEAD^^^"],encoding="utf-8").strip()==base
           latest=set(subprocess.check_output(["git","diff","--name-only",parent,"HEAD"],encoding="utf-8").splitlines())
-          assert latest=={".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},latest
+          assert latest=={".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md","jogo/tests/masmorra.rs"},latest
           paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
           assert paths=={"jogo/src/survival.rs","jogo/src/render/mod.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},paths
           def data(path):
@@ -81,10 +82,25 @@ jobs:
           old,new=data("jogo/tests/masmorra.rs")
           a=b"            ItemId(id.0)\n        );"
           b=b"            [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,\n                ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][i]\n        );"
-          assert old.count(a)==1 and new==old.replace(a,b)
-          print("INFESTED_SILK_CORRECTION_SCOPE_OK exact_parent=1 paths=5 production_branch=1 old_integration_assertion=1")
+          raw=subprocess.check_output(["git","show",parent+":jogo/tests/masmorra.rs"])
+          assert old.count(a)==1 and raw==old.replace(a,b)
+          expected=raw
+          for before,after in [
+              (b"        assert!(!Gerador::ativo(&w, p, j + Vec3::new(17., 0., 0.)));",b"        assert!(!g.ativo(&w, p, j + Vec3::new(17., 0., 0.)));"),
+              (b"        assert!(Gerador::ativo(&w, p, j));",b"        assert!(g.ativo(&w, p, j));"),
+              (b"    w.set_block(q, TORCH);\n    assert!(!Gerador::ativo(&w, p, j));\n    let mut g = Gerador::novo(MobKind::Zombie);",b"    w.set_block(q, TORCH);\n    let mut g = Gerador::novo(MobKind::Zombie);\n    assert!(!g.ativo(&w, p, j));"),
+              (b"    assert!(Gerador::ativo(&w, p, j));",b"    assert!(g.ativo(&w, p, j));"),
+              (b"    assert!(Gerador::ativo(&j.world, p, pos));",b"    let planned = Sala::nova(7, p).tipo;\n    assert!(Gerador::novo(planned).ativo(&j.world, p, pos));"),
+              (b"    assert_eq!(e.vizinhos(p).next().unwrap().1.tipo, Sala::nova(7, p).tipo);",b"    let (_, indexed) = e.vizinhos(p).find(|(at, _)| *at == p).expect(\"native indexed dungeon generator\");\n    assert_eq!(indexed.tipo, TipoGerador::Mob(planned));\n    assert!(indexed.ativo(&j.world, p, pos));"),
+          ]:
+              assert expected.count(before)==1
+              expected=expected.replace(before,after)
+          assert new==expected
+          print("INFESTED_SILK_CORRECTION_SCOPE_OK exact_lineage=1 cumulative_paths=5 latest_paths=3 production_branch=1 old_silk_assertion=1 test_api_repairs=6")
           PY
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
       - name: Linux compile dependencies
         if: runner.os == 'Linux'
         run: |
@@ -93,7 +109,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
-      - name: Prepare exact previous native source in disposable worktree
+      - name: Prepare exact previous and R3 raw source in disposable worktrees
         id: prior
         shell: bash
         run: |
@@ -102,6 +118,10 @@ jobs:
           git worktree add --detach "$old" 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
           test "$(git -C "$old" rev-parse HEAD)" = 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
           git -C "$old" diff --exit-code
+          raw="$RUNNER_TEMP/infested-silk-raw-current"
+          git worktree add --detach "$raw" 529b4135354cca4c2fa7dc3dbf21d655f773994f
+          test "$(git -C "$raw" rev-parse HEAD)" = 529b4135354cca4c2fa7dc3dbf21d655f773994f
+          git -C "$raw" diff --exit-code
       - name: Verbatim previous R2 registry and native App diagnostics
         shell: bash
         run: |
@@ -185,30 +205,122 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --no-default-features --features main-consolidada --test survival -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-survival.log"
-      - name: Exact previous and current masmorra target, preserve all failures
+      - name: Reproduce and retain exact R3 raw inherited RED evidence
+        id: raw
         if: always() && !cancelled() && steps.scope.outcome == 'success' && steps.prior.outcome == 'success'
         shell: bash
         run: |
-          set -uo pipefail
-          old="$RUNNER_TEMP/infested-silk-prior/jogo"
-          current="$GITHUB_WORKSPACE/jogo"
-          # GitHub's bash wrapper enables errexit. Temporarily disable it
-          # for BOTH captured pipelines; otherwise the first red exits early.
+          set -euo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior"
+          raw="$RUNNER_TEMP/infested-silk-raw-current"
+          test "$(git -C "$old" rev-parse HEAD)" = 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
+          test "$(git -C "$raw" rev-parse HEAD)" = 529b4135354cca4c2fa7dc3dbf21d655f773994f
+          git -C "$old" diff --exit-code
+          git -C "$raw" diff --exit-code
+          test "$(rustc --version)" = 'rustc 1.101.0 (4fe83d837 2026-12-22)'
           set +e
-          (cd "$old" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-prior.log"
+          (cd "$old/jogo" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-prior.log"
           prior_status=("${PIPESTATUS[@]}")
-          (cd "$current" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-current.log"
+          (cd "$raw/jogo" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-current.log"
           current_status=("${PIPESTATUS[@]}")
           set -e
           prior_code=${prior_status[0]}
           prior_tee=${prior_status[1]}
           current_code=${current_status[0]}
           current_tee=${current_status[1]}
-          echo "INFESTED_SILK_MASMORRA_STATUS prior=$prior_code current=$current_code prior_tee=$prior_tee current_tee=$current_tee"
-          # No classifier that turns inherited failures green or hides a log failure.
+          echo "INFESTED_SILK_MASMORRA_RAW_STATUS prior=$prior_code current=$current_code prior_tee=$prior_tee current_tee=$current_tee"
+          [ "$prior_code" -eq 101 ] && [ "$current_code" -eq 101 ] && [ "$prior_tee" -eq 0 ] && [ "$current_tee" -eq 0 ] || exit 1
+          python - <<'PY'
+          import hashlib,os,pathlib,re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          platform=os.environ["RUNNER_OS"]
+          # Full rustc payload of immutable R3 run52774800053, not just
+          # a name/count classifier. Transport timestamps were removed
+          # from that result; raw local logs have none. Strip only ANSI
+          # and CRLF here. Relative paths remain platform-exact.
+          hashes={
+              "Linux":("877960a1898ad120a8721278aac05b17e1bc9b4e8afcfb2a317ca09c956ea19d",
+                       "074274f2c3d90af66c8a9f4cb7c10bc120846acfb97cc4d3f4532a69ccb51981"),
+              "Windows":("1aac9427319db4fbbafc6edfa7436794f0e5f5e207e56ee8300dc3ac916df97b",
+                         "60fc4a840c3d89a2b85d0a78d73ec31dadc9f5e0c0dc658840de130811ff24e1"),
+          }
+          summary='error: could not compile `jogo-voxel-david` (test "masmorra") due to 6 previous errors'
+          for i,label in enumerate(("prior","current")):
+              content=(root/f"infested-silk-masmorra-{label}.log").read_bytes().decode("utf-8")
+              clean=re.sub(r"\x1b\[[0-9;]*m","",content).replace("\r\n","\n")
+              lines=clean.split("\n")
+              errors=[x for x in lines if x.startswith("error")]
+              codes=[re.match(r"error\[(E[0-9]+)\]",x).group(1) for x in errors[:-1]]
+              assert codes==["E0061"]*5+["E0308"] and errors[-1]==summary and len(errors)==7,errors
+              start=lines.index(errors[0]);end=lines.index(summary)
+              assert start<end
+              body="\n".join(lines[start:end+1])+"\n"
+              digest=hashlib.sha256(body.encode("utf-8")).hexdigest()
+              assert len(body)==3874 and digest==hashes[platform][i],(label,len(body),digest)
+              locations=[tuple(map(int,m)) for m in re.findall(r"(?m)^\s*--> tests[/\\]masmorra\.rs:(\d+):(\d+)$",body)]
+              expected=[(81,18),(82,17),(98,14),(103,13),(329+i,13),(341+i,54)]
+              assert locations==expected,(label,locations)
+              print(f"INFESTED_SILK_RAW_EXPECTED_RED case={label} compiler_errors=6 full_payload_sha256={digest} chars=3874")
+          PY
+      - name: Repair only detached previous test using prior Silk expectation
+        id: repair
+        if: always() && !cancelled() && steps.scope.outcome == 'success' && steps.raw.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,pathlib,subprocess
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"infested-silk-prior"
+          path="jogo/tests/masmorra.rs"
+          raw=subprocess.check_output(["git","-C",str(root),"show","87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a:"+path])
+          candidate=subprocess.check_output(["git","show","HEAD:"+path])
+          old=b"            ItemId(id.0)\n        );"
+          new=b"            [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,\n                ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][i]\n        );"
+          target=root/path
+          assert target.read_bytes().replace(b"\r\n",b"\n")==raw
+          assert raw.count(old)==1 and candidate.count(new)==1
+          repaired=candidate.replace(new,old)
+          # Exact scope gate already proved current repairs independent
+          # of the Silk assertion; only the historical expectation differs.
+          target.write_bytes(repaired)
+          names=set(subprocess.check_output(["git","-C",str(root),"diff","--name-only"],encoding="utf-8").splitlines())
+          assert names=={path},names
+          assert target.read_bytes()==repaired
+          print("INFESTED_SILK_REPAIRED_PRIOR_SCOPE_OK exact_old_runtime=1 test_only=1 original_silk_expectation=1")
+          PY
+      - name: Independently execute repaired old and current masmorra suites
+        if: always() && !cancelled() && steps.repair.outcome == 'success'
+        shell: bash
+        run: |
+          set -uo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior/jogo"
+          current="$GITHUB_WORKSPACE/jogo"
+          set +e
+          (cd "$old" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-repaired-prior.log"
+          prior_status=("${PIPESTATUS[@]}")
+          (cd "$current" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-repaired-current.log"
+          current_status=("${PIPESTATUS[@]}")
+          set -e
+          prior_code=${prior_status[0]}
+          prior_tee=${prior_status[1]}
+          current_code=${current_status[0]}
+          current_tee=${current_status[1]}
+          echo "INFESTED_SILK_MASMORRA_REPAIRED_STATUS prior=$prior_code current=$current_code prior_tee=$prior_tee current_tee=$current_tee"
           if [ "$prior_code" -ne 0 ] || [ "$current_code" -ne 0 ] || [ "$prior_tee" -ne 0 ] || [ "$current_tee" -ne 0 ]; then
             exit 1
           fi
+          # Both suites must actually run all tests, not just compile.
+          python - <<'PY'
+          import os,pathlib,re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          expected=len(re.findall(r"(?m)^#\[test\]$",pathlib.Path("jogo/tests/masmorra.rs").read_text(encoding="utf-8")))
+          assert expected>0
+          for label in ("prior","current"):
+              log=(root/f"infested-silk-masmorra-repaired-{label}.log").read_text(encoding="utf-8")
+              found=re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;",log)
+              assert found==[str(expected)],(label,expected,found)
+              print(f"INFESTED_SILK_MASMORRA_REPAIRED case={label} tests={expected} all_passed=1")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -222,4 +334,6 @@ jobs:
             ${{ runner.temp }}/infested-silk-survival.log
             ${{ runner.temp }}/infested-silk-masmorra-prior.log
             ${{ runner.temp }}/infested-silk-masmorra-current.log
+            ${{ runner.temp }}/infested-silk-masmorra-repaired-prior.log
+            ${{ runner.temp }}/infested-silk-masmorra-repaired-current.log
           if-no-files-found: warn

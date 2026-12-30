@@ -88,3 +88,46 @@ with errexit disabled during both pipelines and restoring it afterward.
 Both full logs are kept; any nonzero cargo or tee still makes the step
 red. No previous or current compiler failure is waived and no tests
 are repaired in this revision.
+
+## R4 isolated test-API compatibility repair
+
+R3 exact `529b4135354cca4c2fa7dc3dbf21d655f773994f`,
+run 52774800053, both Windows and Linux, captured prior=101/current=101,
+prior_tee=0/current_tee=0. The five E0061 calls and one E0308 assertion
+were inherited, with current natural-test line numbers shifted by one
+because of the approved Silk expectation. All native/reader/survival
+checks before these two compiler exits passed. This is not a runtime
+failure of the corrected native Silk path.
+
+R4 repairs only the six stale test expressions in
+`jogo/tests/masmorra.rs`. Existing type-specific Gerador instances
+are used for the pre-existing distance and light assertions; the
+torch test uses the same native Zombie instance through both checks.
+The real deterministic dungeon plan supplies its native generator
+kind for the previsit active predicate. After the ordinary visit,
+the test checks the exact position's indexed typed generator and
+its actual active predicate, retaining the original chest/loot and
+geometry assertions. No broad API shim, fixture replacement, worldgen
+or runtime change.
+
+The workflow pins rustc 1.101.0 (4fe83d837, 2026-12-22), the exact R3
+compiler. Exact previous R2 and exact raw R3 worktrees rerun the
+unrepaired integration tests and preserve both full raw logs. Their
+expected historical RED status must reproduce 101/101 and six errors
+with exact codes, locations, summary and full 3,874-character SHA-256
+payloads; only ANSI and CRLF are normalized, paths remain platform
+exact (the historical Actions transport timestamps were removed).
+Any extra error, different diagnostic, status, compiler version or
+log-write failure is a failed gate, not classified as inherited.
+These gates explicitly report RAW_EXPECTED_RED rather than calling
+the original unresolved suite green.
+
+After this proof, the previous detached test alone gets exactly the
+same six compatibility repairs, with its original infested-Silk item
+expectation restored. The current checkout retains the corrected
+regular-Silk expectation. The separately executed repaired suites must
+both run all nine existing tests and pass, with both cargo/tee statuses
+recorded and no skip or waiver. The earlier detached original R2 unit
+tests, current native App mining/pickup/right-use, both current cold
+saves, previous-reader witness and survival11 continue unchanged.
+No binaries, archives or media are published; only logs.
