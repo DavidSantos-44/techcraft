@@ -1,0 +1,198 @@
+name: Ordinary Peaceful independent health rate
+on:
+  push:
+    branches: ['dot/qa-ordinary-peaceful-health-rate']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-peaceful-health-rate
+      - name: Exact independent recovery scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git rev-parse HEAD~2)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git rev-parse HEAD~3)" = 936e7c273a8bce2fde31e7fc5968b14d43454355
+          test "$(git rev-parse HEAD~4)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={a,s,".github/workflows/gate-ordinary-peaceful-health-rate.yml","docs/QA-ORDINARY-PEACEFUL-HEALTH-RATE.md"}
+          marker=b"// BEGIN ordinary starvation policy proof (test only)."
+          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          assert old.split(marker,1)[0]==new.split(marker,1)[0]
+          old=git("show","HEAD^:"+s);new=git("show","HEAD:"+s)
+          pairs=[
+              (b"    regen_timer: f64,\n    starve_timer: f32,",b"    regen_timer: f64,\n    // Independent Peaceful recovery, eligible active elapsed time.\n    // Like regen_timer, this phase is deliberately not serialized.\n    peaceful_heal_elapsed: f64,\n    starve_timer: f32,"),
+              (b"            regen_timer: 0.0,\n            starve_timer: 0.0,",b"            regen_timer: 0.0,\n            peaceful_heal_elapsed: 0.0,\n            starve_timer: 0.0,"),
+              (b"        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {\n            return;\n        }\n        // Efeitos de po\xc3\xa7\xc3\xa3o:",b"        if !dt.is_finite() || dt <= 0.0 {\n            return;\n        }\n        if self.is_dead(){\n            self.peaceful_heal_elapsed=0.0;\n            return;\n        }\n        // Efeitos de po\xc3\xa7\xc3\xa3o:"),
+              (b"        if self.mode.is_creative() || self.is_dead() {\n            return;\n        }\n        // Cura natural",b"        if self.mode.is_creative() || self.is_dead() {\n            self.peaceful_heal_elapsed=0.0;\n            return;\n        }\n        // Cura natural"),
+              (b"        } else {\n            self.starve_timer = 0.0;\n        }\n    }\n\n    /// Dano direto.",b"        } else {\n            self.starve_timer = 0.0;\n        }\n        // Documented Peaceful independent recovery rate, using the\n        // ordinary active elapsed-time owner, not Java player-age phase.\n        // Food regeneration and its exhaustion above remain independent.\n        if policy==StarvationPolicy::Peaceful && !self.is_dead() && self.health<MAX_HEALTH{\n            self.peaceful_heal_elapsed+=f64::from(dt.min(4.0));\n            while self.peaceful_heal_elapsed+1e-6>=1.0 && self.health<MAX_HEALTH{\n                self.peaceful_heal_elapsed=(self.peaceful_heal_elapsed-1.0).max(0.0);\n                self.health=(self.health+1.0).min(MAX_HEALTH);\n            }\n        }else{\n            self.peaceful_heal_elapsed=0.0;\n        }\n        if self.health>=MAX_HEALTH{self.peaceful_heal_elapsed=0.0;}\n    }\n\n    /// Dano direto."),
+              (b"        self.regen_timer = 0.0;\n        self.starve_timer = 0.0;",b"        self.regen_timer = 0.0;\n        self.peaceful_heal_elapsed=0.0;\n        self.starve_timer = 0.0;"),
+          ]
+          for before,after in pairs:
+              assert old.count(before)==1
+              old=old.replace(before,after,1)
+          assert old==new
+          print("PEACEFUL_HEALTH_SCOPE_OK exact_runtime_except_transient_clock=1 app_runtime_exact=1 save_unchanged=1")
+          PY
+      - name: Actual independent health rate and native SaveTitle cold
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-native.log"
+          test "$(grep -c PEACEFUL_HEALTH_NATIVE_MOVEMENT_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          test "$(grep -c PEACEFUL_HEALTH_ACTUAL_COLD_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          for marker in PEACEFUL_HEALTH_NATIVE_EDGES_OK PEACEFUL_HEALTH_PAUSE_TRANSITION_OK PEACEFUL_HEALTH_PARTIAL_LIVE_CONTROL_OK; do
+            grep -Fq "$marker" "$RUNNER_TEMP/peaceful-health-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-current-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-current-reader.log"
+      - name: Detached exact previous hunger policy and actual old native reader
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          prior="$RUNNER_TEMP/peaceful-health-prior"
+          git worktree add --detach "$prior" a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git -C "$prior" rev-parse HEAD)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_RECOVERY_OBSERVATION; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-health-prior.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-health-prior.log")" = 4
+          export TC_HEALTH_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary Peaceful health previous native reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["TC_HEALTH_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["TC_HEALTH_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+      - name: Actual native movement, actions, food effects and transitions
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_HEALTH_RATE_OK; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 4
+      - name: Detached exact preceding native diagnostic
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/peaceful-hunger-prior"
+          git worktree add --detach "$prior" 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git -C "$prior" rev-parse HEAD)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_DIAGNOSTIC_OK "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          test "$(grep -c PEACEFUL_HUNGER_THRESHOLD_OBSERVED "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 4
+          test "$(grep -c PEACEFUL_LOW_RECOVERY_OBSERVATION "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+      - name: Actual native setting policy and full ordinary frame death/cold/totem
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_POLICY_SETTINGS_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_NATIVE_DEATH_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_PARTIAL_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          test "$(grep -c STARVATION_NATIVE_TOTEM_OK "$RUNNER_TEMP/starvation-policy.log")" = 2
+      - name: Exact Normal control and detached native parent diagnostic/reader
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1
+          prior="$RUNNER_TEMP/starvation-policy-prior"
+          git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_difficulty_app_observed -- --nocapture) | tee "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          grep -Fq ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          export SP_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary starvation exact prior controls (append-only test only)."
+          candidate=subprocess.check_output(["git","show","HEAD~3:jogo/src/render/mod.rs"])
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["SP_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["SP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1)
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-traces.txt" "$RUNNER_TEMP/starvation-normal-prior/normal-traces.txt"
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-save.dvxl" "$RUNNER_TEMP/starvation-normal-prior/normal-save.dvxl"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/starvation-reader.log"
+          grep -Fq STARVATION_PREVIOUS_READER_OK "$RUNNER_TEMP/starvation-reader.log"
+          echo STARVATION_NATIVE_LEGACY_EXACT_OK normal_trace_bytes=1 normal_save_bytes=1 prior_actual_files=2
+      - name: Existing independent eight control targets
+        run: |
+          set -euo pipefail
+          targets=(survival dot_fome_alimento dot_corrida_fome dot_cura_saturacao dot_efeitos_expiracao dot_leite dot_creeper dot_esqueleto)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/starvation-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "STARVATION_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'STARVATION_ALL_EXISTING_CONTROLS_OK targets=8'
+          else
+            prior="$RUNNER_TEMP/starvation-regression-parent"
+            git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/starvation-parent-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "STARVATION_CONTROL_PARENT target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/starvation-current-$target.log" || true
+            done
+            echo 'STARVATION_EXISTING_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi

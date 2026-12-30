@@ -99,6 +99,9 @@ pub struct SurvivalState {
     pub(crate) hidden_effects:Option<Box<crate::hidden_effects::HiddenEffects>>,
     /// Temporizadores internos de regeneração/fome (segundos).
     regen_timer: f64,
+    // Independent Peaceful recovery, eligible active elapsed time.
+    // Like regen_timer, this phase is deliberately not serialized.
+    peaceful_heal_elapsed: f64,
     starve_timer: f32,
     lava_timer: f32,
     burn_timer: f32,
@@ -142,6 +145,7 @@ impl SurvivalState {
             #[cfg(feature="experimental-hidden-effects")]
             hidden_effects:None,
             regen_timer: 0.0,
+            peaceful_heal_elapsed: 0.0,
             starve_timer: 0.0,
             lava_timer: 0.0,
             burn_timer: 0.0,
@@ -289,7 +293,11 @@ impl SurvivalState {
     }
 
     pub(crate) fn tick_with_starvation(&mut self,dt:f32,policy:StarvationPolicy) {
-        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        if self.is_dead(){
+            self.peaceful_heal_elapsed=0.0;
             return;
         }
         // Efeitos de poção: temporizador corre também no criativo,
@@ -334,6 +342,7 @@ impl SurvivalState {
         }
         if !self.effects.has(EffectKind::Absorption) { self.absorption = 0.0; }
         if self.mode.is_creative() || self.is_dead() {
+            self.peaceful_heal_elapsed=0.0;
             return;
         }
         // Cura natural da Java: com fome cheia e saturação resta
@@ -379,6 +388,19 @@ impl SurvivalState {
         } else {
             self.starve_timer = 0.0;
         }
+        // Documented Peaceful independent recovery rate, using the
+        // ordinary active elapsed-time owner, not Java player-age phase.
+        // Food regeneration and its exhaustion above remain independent.
+        if policy==StarvationPolicy::Peaceful && !self.is_dead() && self.health<MAX_HEALTH{
+            self.peaceful_heal_elapsed+=f64::from(dt.min(4.0));
+            while self.peaceful_heal_elapsed+1e-6>=1.0 && self.health<MAX_HEALTH{
+                self.peaceful_heal_elapsed=(self.peaceful_heal_elapsed-1.0).max(0.0);
+                self.health=(self.health+1.0).min(MAX_HEALTH);
+            }
+        }else{
+            self.peaceful_heal_elapsed=0.0;
+        }
+        if self.health>=MAX_HEALTH{self.peaceful_heal_elapsed=0.0;}
     }
 
     /// Dano direto. Devolve true se morreu com esse dano.
@@ -837,6 +859,7 @@ impl SurvivalState {
         self.saturation = 5.0;
         self.exhaustion = 0.0;
         self.regen_timer = 0.0;
+        self.peaceful_heal_elapsed=0.0;
         self.starve_timer = 0.0;
         self.suffocation_cooldown = 0.0;
         self.clear_effects();
