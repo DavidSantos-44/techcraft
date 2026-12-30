@@ -1,0 +1,511 @@
+name: Isolated ordinary survival infestation native cold risky-room preflight QA
+on:
+  push:
+    branches: ['dot/qa-ordinary-survival-infestation-cold-preflight']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  native-author-reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact initial author parent and test-only cold append
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess
+          def git(*a):return subprocess.check_output(["git",*a])
+          parent="731f62dfb34a6a458153e6bf6627d3eb6d998e50"
+          r1="9e89371474920858c29bdfb491c0d8168ab36313"
+          integrated="32d27ae261515fc42c60cc78fe0d7124ea11b103"
+          assert git("rev-parse","HEAD^").decode().strip()==parent
+          assert git("rev-parse",parent+"^").decode().strip()==r1
+          assert git("rev-parse",r1+"^").decode().strip()==integrated
+          paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
+          assert paths=={"jogo/src/render/mod.rs",".github/workflows/gate-ordinary-survival-infestation-cold-preflight.yml","docs/QA-ORDINARY-SURVIVAL-INFESTATION-COLD-PREFLIGHT.md"},paths
+          p="jogo/src/render/mod.rs";old=git("show",parent+":"+p);new=git("show","HEAD:"+p)
+          assert new.startswith(old) and pathlib.Path(p).read_bytes().replace(b"\r\n",b"\n")==new
+          tail=new[len(old):]
+          assert tail.startswith(b"\n\n// BEGIN ordinary survival infestation cold risky-room preflight (test only).\n#[cfg(all(test,feature=\"render\",feature=\"qa-masmorra\",feature=\"qa-native-world-clock\"))]")
+          assert tail.count(b"#[ignore=")==5
+          assert b".tick_masmorra(" not in tail and b".break_tick(" not in tail and b".load_save_from(" not in tail
+          assert b".player.pos=" not in tail and b".player.yaw=" not in tail and b".player.pitch=" not in tail
+          assert tail.rstrip().endswith(b"// END ordinary survival infestation cold risky-room preflight.")
+          print("SURV_INFEST_PREFLIGHT_SCOPE_OK exact_731_initial_author=1 paths=3 exact_all_old_bytes=1 cfg_test_only=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Fresh initial six exact native authored worlds only
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          export TC_SURV_INFEST_AUTHOR_ROOT="$RUNNER_TEMP/surv-infest-initial-author"
+          mkdir "$TC_SURV_INFEST_AUTHOR_ROOT"
+          printf 'TECHCRAFT SURVIVAL INFESTATION AUTHOR 1\n' > "$TC_SURV_INFEST_AUTHOR_ROOT/qa-survival-infestation-root.txt"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_survival_infestation_initial_author::ordinary_survival_infestation_initial_author -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/surv-infest-initial-author.log"
+          grep -Fq 'SURV_INFEST_INITIAL_AUTHOR_OK native_rooms=6 fresh_markers=6 native_noon=6 zero_initial_fish=6 initial_only=1 hide_swim_physical_unproven=1' "$RUNNER_TEMP/surv-infest-initial-author.log"
+          test "$(grep -c 'SURV_INFEST_TITLE_BEFORE row=.*active_mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0 inactive=2' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_DORMANT row=.*dim=Infernal seed=.*mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_DORMANT row=.*dim=Final seed=.*mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_RESET_OK row=.*proven_empty_stale_title_pair_removed=2 inactive=0 no_body_clear=1' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          for phase in before_stream after_stream; do
+            test "$(grep -c "SURV_INFEST_AUTHORED_EMPTY row=.*phase=$phase mobs=0 fish=0 drops=0 orbs=0 inactive=0 farm=0 archived_drops=0" "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          done
+          test "$(grep -c 'SURV_INFEST_INITIAL_ARCHIVE_DIMENSIONS row=.*active_overworld=1 dormant_archives=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+      - name: Exact initial archive witness manifest (not distributed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-initial-manifest.log"
+          import os,pathlib,hashlib,json,subprocess,stat
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"surv-infest-initial-author"
+          slugs=("01-fome","02-pacifico","03-nado","04-toque-suave","05-prata-tijolos","06-prata-musgo")
+          exp={"qa-survival-infestation-root.txt"}|{f"mundos/{s}/{n}" for s in slugs for n in ("meta.cfg","mundo.dvxl","qa-survival-infestation-room.txt")}
+          dirs={"mundos"}|{f"mundos/{s}" for s in slugs}
+          seen=set();actual_dirs=set();files={}
+          def plain(p,isd):
+              st=p.lstat()
+              assert not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400,p
+              assert (stat.S_ISDIR(st.st_mode) if isd else stat.S_ISREG(st.st_mode)),p
+          plain(root,True)
+          for base,ds,fs_ in os.walk(root,followlinks=False):
+              b=pathlib.Path(base)
+              for d in ds:
+                  p=b/d;plain(p,True);actual_dirs.add(p.relative_to(root).as_posix())
+              for f in fs_:
+                  p=b/f;plain(p,False);key=p.relative_to(root).as_posix()
+                  assert key.casefold() not in seen;seen.add(key.casefold())
+                  raw=p.read_bytes();files[key]={"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+          assert set(files)==exp and actual_dirs==dirs,(set(files),actual_dirs)
+          assert (root/"qa-survival-infestation-root.txt").read_bytes()==b"TECHCRAFT SURVIVAL INFESTATION AUTHOR 1\n"
+          for s in slugs:
+              d=root/"mundos"/s
+              assert (d/"qa-survival-infestation-room.txt").read_bytes()==f"TECHCRAFT SURVIVAL INFESTATION INITIAL 1 {s}\n".encode("ascii")
+              m=dict(x.split("=",1) for x in (d/"meta.cfg").read_text(encoding="utf-8").splitlines() if "=" in x)
+              assert m["seed"]=="197" and m["mode"]=="survival" and files[f"mundos/{s}/mundo.dvxl"]["size"]>64
+          record={"source":subprocess.check_output(["git","rev-parse","HEAD"]).decode().strip(),"integrated_parent":"32d27ae261515fc42c60cc78fe0d7124ea11b103","features":["main-consolidada"],"worlds":list(slugs),"initial_only":True,"files":dict(sorted(files.items()))}
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"surv-infest-initial-manifest.json"
+          with out.open("x",encoding="utf-8",newline="\n") as f:json.dump(record,f,sort_keys=True,indent=2);f.write("\n")
+          print(f"SURV_INFEST_INITIAL_MANIFEST_OK files={len(files)} dirs={len(actual_dirs)} manifest_sha256={hashlib.sha256(out.read_bytes()).hexdigest()} no_release_archive=1")
+          PY
+      - name: Independently built exact current and c1 native read-only initial archive readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/surv-infest-c1-reader"
+          git worktree add --detach "$old" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$old" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git -C "$old" diff --exit-code
+          src="$RUNNER_TEMP/surv-infest-initial-reader.rs"
+          cat > "$src" <<'RS'
+          use jogo_voxel::{block::{AIR,DIRT,GLASS,STONE,WATER,MOSSY_COBBLESTONE},dimension::Dimension,
+              estruturas_menores::MOSSY_STONE_BRICKS,masmorra::infestada,
+              item::{ItemRegistry,ItemStack,ITEM_STONE,ITEM_TORCH,ITEM_DIAMOND_PICKAXE},
+              enchant::Enchantment,math::{IVec3,Vec3},native_world_clock::{self,Clock},
+              physics::Player,raycast::raycast_selection,save,shell,survival::GameMode};
+          use std::{fs,path::{Path,PathBuf}};
+          const SLUGS:[&str;6]=["01-fome","02-pacifico","03-nado","04-toque-suave","05-prata-tijolos","06-prata-musgo"];
+          const NAMES:[&str;6]=["01 Fome","02 Pacifico","03 Nado","04 Toque suave","05 Prata tijolos","06 Prata musgo"];
+          fn plain(p:&Path,dir:bool){
+              let m=fs::symlink_metadata(p).unwrap();
+              assert!(!m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()});
+              #[cfg(windows)]{use std::os::windows::fs::MetadataExt;assert_eq!(m.file_attributes()&0x400,0);}
+          }
+          fn main(){
+              let root=PathBuf::from(std::env::args_os().nth(1).expect("explicit read-only author root"));
+              assert!(root.is_absolute());plain(&root,true);
+              let root=root.canonicalize().unwrap();
+              let mark=root.join("qa-survival-infestation-root.txt");plain(&mark,false);
+              assert_eq!(fs::read(mark).unwrap(),b"TECHCRAFT SURVIVAL INFESTATION AUTHOR 1\n");
+              plain(&root.join("mundos"),true);
+              let native=shell::list_worlds(&root.join("mundos"));
+              assert_eq!(native.len(),6);
+              let reg=ItemRegistry::new();
+              let stats=[(11.,0.,0.,0.),(9.,9.,0.,3.8),(20.,10.,0.,3.8),(20.,20.,0.,0.),(20.,20.,0.,0.),(20.,20.,0.,0.)];
+              let feet=[Vec3::new(8.5,241.,8.5),Vec3::new(8.5,241.,8.5),Vec3::new(4.5,244.5,8.5),
+                  Vec3::new(8.5,150.,11.5),Vec3::new(8.5,153.,9.4),Vec3::new(8.5,153.,9.4)];
+              for n in 0..6{
+                  let e=native.iter().find(|e|e.slug==SLUGS[n]).unwrap();
+                  assert_eq!((e.name.as_str(),e.seed,e.mode.as_deref()),(NAMES[n],Some(197),Some("survival")));
+                  assert_eq!(e.dir,root.join("mundos").join(SLUGS[n]));plain(&e.dir,true);
+                  for file in ["meta.cfg","mundo.dvxl","qa-survival-infestation-room.txt"]{plain(&e.dir.join(file),false);}
+                  assert_eq!(fs::read(e.dir.join("qa-survival-infestation-room.txt")).unwrap(),
+                      format!("TECHCRAFT SURVIVAL INFESTATION INITIAL 1 {}\n",SLUGS[n]).as_bytes());
+                  let raw=fs::read(&e.save_path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+                  assert_eq!((g.base_seed,g.dimension),(197,Dimension::Overworld));
+                  assert!(g.others.is_empty(),"initial archive must contain no stale title dormant dimensions");
+                  let p=g.player.as_ref().unwrap();let s=&p.survival;
+                  assert_eq!(p.pos,feet[n]);assert_eq!(p.spawn,feet[n]);
+                  assert_eq!((s.mode,s.health,s.hunger,s.saturation,s.exhaustion),
+                      (GameMode::Survival,stats[n].0,stats[n].1,stats[n].2,stats[n].3));
+                  assert!(s.effects.is_empty()&&s.armor.iter().all(Option::is_none));
+                  assert_eq!(s.inventory.selected,0);
+                  let mut expected=s.inventory.clone();
+                  expected.slots.fill(None);
+                  let mut offhand=None;
+                  if n==0{expected.slots[0]=Some(ItemStack::new(&reg,ITEM_STONE,3));offhand=Some(ItemStack::new(&reg,ITEM_TORCH,2));}
+                  if n>=3{
+                      let plain=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+                      let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
+                      expected.slots[0]=Some(if n==3{silk}else{plain});expected.slots[1]=Some(if n==3{plain}else{silk});
+                  }
+                  assert_eq!(s.inventory,expected);assert_eq!(s.offhand(),offhand);
+                  assert!(g.world.masmorra.peixes.is_empty()&&g.world.farm_records().is_empty()&&g.world.drop_records().is_empty());
+                  assert_eq!(native_world_clock::archived(&g.world),Some(Clock::from_parts(6000,0,0,true).unwrap()));
+                  if n<=1{
+                      for x in 2..=13{for z in 2..=13{
+                          assert_eq!(g.world.get_block(IVec3::new(x,240,z)),STONE);
+                          assert_eq!(g.world.get_block(IVec3::new(x,241,z)),AIR);
+                      }}
+                  }
+                  if n<=2{assert_eq!(p.yaw,-std::f32::consts::FRAC_PI_2);assert_eq!(p.pitch,0.);}
+                  if n==2{
+                      for x in 2..=29{for z in 2..=13{for y in 220..=248{
+                          let pos=IVec3::new(x,y,z);
+                          let expected=if y==220||((x==2||x==29||z==2||z==13)&&y<248){STONE}
+                              else if y==248{AIR}else{WATER};
+                          assert!(g.world.is_resident(pos));assert_eq!(g.world.get_block(pos),expected);
+                      }}}
+                      for x in 4..=11{for y in 243..=247{
+                          assert_eq!(jogo_voxel::fluid::water_flow_direction(&g.world,IVec3::new(x,y,8)),Vec3::ZERO);
+                      }}
+                  }
+                  if n>=3{
+                      let at=IVec3::new(8,151,8);
+                      assert_eq!(g.world.get_block(at),infestada(if n==3{3}else{0}));
+                      let mut player=Player::new(p.pos);player.yaw=p.yaw;player.pitch=p.pitch;
+                      let hit=raycast_selection(&g.world,player.eye(),player.look_dir(),6.).unwrap();
+                      assert_eq!((hit.block,hit.id),(at,g.world.get_block(at)));
+                      if n>=4{
+                          let host=if n==4{MOSSY_STONE_BRICKS}else{MOSSY_COBBLESTONE};
+                          for x in 7..=9{for z in 7..=9{
+                              assert_eq!(g.world.get_block(IVec3::new(x,150,z)),DIRT);
+                              if x==8&&z==8{assert_eq!(g.world.get_block(IVec3::new(x,152,z)),AIR);continue;}
+                              assert_eq!(g.world.get_block(IVec3::new(x,151,z)),if x==9&&z==8{host}else{DIRT});
+                              assert_eq!(g.world.get_block(IVec3::new(x,152,z)),if x==9&&z==8{GLASS}else{DIRT});
+                              assert!(g.world.is_solid(IVec3::new(x,151,z))&&g.world.is_solid(IVec3::new(x,152,z)));
+                          }}
+                          for x in 7..=9{for z in 10..=29{
+                              assert_eq!(g.world.get_block(IVec3::new(x,152,z)),DIRT);
+                              assert_eq!(g.world.get_block(IVec3::new(x,153,z)),AIR);
+                          }}
+                      }
+                  }
+                  assert_eq!(fs::read(&e.save_path).unwrap(),raw);
+                  println!("SURV_INFEST_INITIAL_READER row={} slug={} seed=197 stats={:?} pos={:?} exact_stock=1 noon=6000 fish=0 native_read=1 bytes_unchanged=1 dormant_archives=0",n,SLUGS[n],stats[n],p.pos);
+              }
+              println!("SURV_INFEST_INITIAL_READER_OK exact_six=6 native_geometry=6 no_input=1 initial_only=1 read_only=1");
+          }
+          RS
+          for label in current prior; do
+            if [ "$label" = current ]; then work="$GITHUB_WORKSPACE/jogo"; else work="$old/jogo"; fi
+            test ! -e "$work/examples/qa_surv_infest_initial_reader.rs"
+            cp "$src" "$work/examples/qa_surv_infest_initial_reader.rs"
+            (cd "$work" && git diff --exit-code && cargo run --locked --no-default-features --features "$FEATURES" --example qa_surv_infest_initial_reader -- "$RUNNER_TEMP/surv-infest-initial-author") 2>&1 | tee "$RUNNER_TEMP/surv-infest-initial-reader-$label.log"
+            grep -Fq 'SURV_INFEST_INITIAL_READER_OK exact_six=6 native_geometry=6 no_input=1 initial_only=1 read_only=1' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log"
+            test "$(grep -c '^SURV_INFEST_INITIAL_READER row=' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log")" = 6
+            test "$(grep -c '^SURV_INFEST_INITIAL_READER row=.*dormant_archives=0' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log")" = 6
+          done
+      - name: Exact initial manifest and native tree unchanged by both readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-initial-final.log"
+          import os,pathlib,hashlib,json,stat
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"]);root=temp/"surv-infest-initial-author"
+          old=json.loads((temp/"surv-infest-initial-manifest.json").read_text(encoding="utf-8"))
+          actual={};dirs=set()
+          for base,ds,fs in os.walk(root,followlinks=False):
+              b=pathlib.Path(base)
+              for d in ds:
+                  p=b/d;st=p.lstat();assert stat.S_ISDIR(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+                  dirs.add(p.relative_to(root).as_posix())
+              for f in fs:
+                  p=b/f;st=p.lstat();assert stat.S_ISREG(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+                  raw=p.read_bytes();actual[p.relative_to(root).as_posix()]={"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+          assert actual==old["files"] and dirs=={"mundos"}|{"mundos/"+s for s in old["worlds"]}
+          print("SURV_INFEST_INITIAL_FINAL_OK native_readers=2 exact_six=6 unchanged_files=19 unchanged_dirs=7 no_package=1 no_physical_claim=1")
+          PY
+      - name: Independent exact pristine initial archive clones (five cases)
+        id: clone
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-preflight-clones.log"
+          import os,pathlib,hashlib,json,stat
+          t=pathlib.Path(os.environ["RUNNER_TEMP"]);src=t/"surv-infest-initial-author";root=t/"surv-infest-preflight"
+          manifest=json.loads((t/"surv-infest-initial-manifest.json").read_text(encoding="utf-8"))
+          # R2 actual both-OS manifest used the identical serializer above;
+          # compare only a copied record with source normalized to exact R2.
+          prior_manifest={**manifest,"source":"731f62dfb34a6a458153e6bf6627d3eb6d998e50"}
+          normalized=(json.dumps(prior_manifest,sort_keys=True,indent=2)+"\n").encode("utf-8")
+          digest=hashlib.sha256(normalized).hexdigest()
+          assert digest=="e5348400e85068c0c2e3e6071b259653f7820be2d365bb2ee410056fb51fb616",digest
+          print(f"SURV_INFEST_PREFLIGHT_R2_INITIAL_EXACT_OK normalized_manifest_sha256={digest} actual_manifest_unmodified=1")
+          labels=("swim-sprint","swim-walk","swim-idle","hide-positive","hide-negative")
+          dirs={"mundos"}|{"mundos/"+s for s in manifest["worlds"]}
+          def plain(p,isd):
+              st=p.lstat();assert not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+              assert (stat.S_ISDIR(st.st_mode) if isd else stat.S_ISREG(st.st_mode)),p
+          def inventory(r):
+              plain(r,True);files={};seen=set();actual_dirs=set()
+              for b,ds,fs in os.walk(r,followlinks=False):
+                  b=pathlib.Path(b)
+                  for d in ds:
+                      p=b/d;plain(p,True);actual_dirs.add(p.relative_to(r).as_posix())
+                  for f in fs:
+                      p=b/f;plain(p,False);k=p.relative_to(r).as_posix();assert k.casefold() not in seen;seen.add(k.casefold())
+                      raw=p.read_bytes();files[k]={"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+              return files,actual_dirs
+          assert inventory(src)==(manifest["files"],dirs)
+          root.mkdir()
+          with (root/"qa-cold-preflight-root.txt").open("xb") as f:f.write(b"TECHCRAFT SURVIVAL INFESTATION COLD PREFLIGHT CLONES 1\n")
+          (root/"witness").mkdir()
+          for label in labels:
+              clone=root/label;clone.mkdir()
+              for d in sorted(dirs,key=lambda s:(s.count("/"),s)):(clone/d).mkdir()
+              for k,data in manifest["files"].items():
+                  p=src/k;plain(p,False);raw=p.read_bytes()
+                  assert len(raw)==data["size"] and hashlib.sha256(raw).hexdigest()==data["sha256"]
+                  with (clone/k).open("xb") as f:f.write(raw)
+              assert inventory(clone)==(manifest["files"],dirs)
+              print(f"SURV_INFEST_PREFLIGHT_CLONE_OK label={label} exact_files=19 exact_dirs=7 initial_source_untouched=1")
+          assert inventory(src)==(manifest["files"],dirs)
+          PY
+      - name: Actual native App cold swim and concurrent hide preflight (five independent tests)
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          export TC_SURV_INFEST_PREFLIGHT_ROOT="$RUNNER_TEMP/surv-infest-preflight"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_survival_infestation_cold_preflight:: -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/surv-infest-preflight-native.log"
+          grep -Fq 'test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured;' "$RUNNER_TEMP/surv-infest-preflight-native.log"
+          for label in swim-sprint swim-walk swim-idle hide-positive hide-negative; do
+            grep -Fq "SURV_INFEST_PREFLIGHT_CASE_OK label=$label native_held_state=1 no_os_claim=1 no_direct_ai=1" "$RUNNER_TEMP/surv-infest-preflight-native.log"
+            grep -Fq "SURV_INFEST_PREFLIGHT_NATIVE_COLD_OK label=$label actual_save_title=1 native_menu_reopen=1 exact_food_air_stock_pose=1 no_input_replay=1 dormant_197=2 bytes_unchanged=1" "$RUNNER_TEMP/surv-infest-preflight-native.log"
+          done
+          test "$(grep -c 'SURV_INFEST_SWIM_NATIVE_OK label=' "$RUNNER_TEMP/surv-infest-preflight-native.log")" = 3
+          grep -Fq 'SURV_INFEST_HIDE_NATIVE_IDLE_COMPLETE positive=1 previous_idle=11 actual_fish=0 host=3614' "$RUNNER_TEMP/surv-infest-preflight-native.log"
+          grep -Fq 'SURV_INFEST_HIDE_NATIVE_IDLE_COMPLETE positive=0 previous_idle=11 actual_fish=1 host=212' "$RUNNER_TEMP/surv-infest-preflight-native.log"
+          test "$(grep -c 'SURV_INFEST_HIDE_NATIVE_BIRTH positive=' "$RUNNER_TEMP/surv-infest-preflight-native.log")" = 2
+      - name: Exact five changed native saves and no unintended clone edits (before prior readers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-preflight-manifest.log"
+          import os,pathlib,hashlib,json,stat
+          t=pathlib.Path(os.environ["RUNNER_TEMP"]);root=t/"surv-infest-preflight"
+          initial=json.loads((t/"surv-infest-initial-manifest.json").read_text(encoding="utf-8"))["files"]
+          labels={"swim-sprint":"03-nado","swim-walk":"03-nado","swim-idle":"03-nado","hide-positive":"05-prata-tijolos","hide-negative":"06-prata-musgo"}
+          assert set(x.name for x in root.iterdir())==set(labels)|{"qa-cold-preflight-root.txt","witness"}
+          def plain(p,isd):
+              st=p.lstat();assert not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+              assert (stat.S_ISDIR(st.st_mode) if isd else stat.S_ISREG(st.st_mode)),p
+          def digest(p):
+              plain(p,False);r=p.read_bytes();return {"size":len(r),"sha256":hashlib.sha256(r).hexdigest()}
+          result={}
+          for label,slug in labels.items():
+              clone=root/label;plain(clone,True);files={};dirs=set()
+              for b,ds,fs in os.walk(clone,followlinks=False):
+                  b=pathlib.Path(b)
+                  for d in ds:
+                      p=b/d;plain(p,True);dirs.add(p.relative_to(clone).as_posix())
+                  for f in fs:
+                      p=b/f;k=p.relative_to(clone).as_posix();files[k]=digest(p)
+              assert dirs=={"mundos"}|{"/".join(k.split("/")[:-1]) for k in initial if "/" in k}
+              assert set(files)==set(initial)|{"configuracoes.cfg"},(label,set(files)-set(initial))
+              target=f"mundos/{slug}/mundo.dvxl"
+              assert files[target]!=initial[target] and all(files[k]==v for k,v in initial.items() if k!=target)
+              cfg=dict(x.split("=",1) for x in (clone/"configuracoes.cfg").read_text(encoding="utf-8").splitlines() if "=" in x)
+              assert cfg["difficulty"]=="normal"
+              result[label]=files
+              print(f"SURV_INFEST_PREFLIGHT_CHANGED_SAVE label={label} target={target} size={files[target]['size']} sha256={files[target]['sha256']} other_initial_unchanged=18")
+          witness=root/"witness";plain(witness,True)
+          assert set(x.name for x in witness.iterdir())=={s+".txt" for s in labels}
+          result["witness"]={p.name:digest(p) for p in witness.iterdir()}
+          result["root_marker"]=digest(root/"qa-cold-preflight-root.txt")
+          with (t/"surv-infest-preflight-manifest.json").open("x",encoding="utf-8",newline="\n") as f:json.dump(result,f,sort_keys=True,indent=2);f.write("\n")
+          PY
+      - name: Independently compiled current and exact c1 readers of five actual post-activity archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/surv-infest-c1-reader"
+          test "$(git -C "$old" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git -C "$old" diff --exit-code
+          src="$RUNNER_TEMP/surv-infest-preflight-reader.rs"
+          cat > "$src" <<'RS'
+          use jogo_voxel::{block::{AIR,MOSSY_COBBLESTONE},dimension::Dimension,estruturas_menores::MOSSY_STONE_BRICKS,
+              masmorra::infestada,item::{Inventory,ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE},enchant::Enchantment,
+              math::{IVec3,Vec3},native_world_clock,save,survival::GameMode,shell::{Difficulty,Settings}};
+          use std::{fs,path::{Path,PathBuf}};
+          fn plain(p:&Path,dir:bool){
+              let m=fs::symlink_metadata(p).unwrap();assert!(!m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()});
+              #[cfg(windows)]{use std::os::windows::fs::MetadataExt;assert_eq!(m.file_attributes()&0x400,0);}
+          }
+          fn main(){
+              let base=PathBuf::from(std::env::args_os().nth(1).expect("explicit scratch clones"));
+              assert!(base.is_absolute());plain(&base,true);
+              let base=base.canonicalize().unwrap();let marker=base.join("qa-cold-preflight-root.txt");plain(&marker,false);
+              assert_eq!(fs::read(marker).unwrap(),b"TECHCRAFT SURVIVAL INFESTATION COLD PREFLIGHT CLONES 1\n");
+              let reg=ItemRegistry::new();
+              for label in ["swim-sprint","swim-walk","swim-idle","hide-positive","hide-negative"]{
+                  let root=base.join(label);plain(&root,true);
+                  let slug=match label{"hide-positive"=>"05-prata-tijolos","hide-negative"=>"06-prata-musgo",_=>"03-nado"};
+                  let dir=root.join("mundos").join(slug);plain(&dir,true);
+                  let marker=dir.join("qa-survival-infestation-room.txt");plain(&marker,false);
+                  assert_eq!(fs::read(marker).unwrap(),format!("TECHCRAFT SURVIVAL INFESTATION INITIAL 1 {slug}\n").as_bytes());
+                  let cfg=root.join("configuracoes.cfg");plain(&cfg,false);assert_eq!(Settings::load(&cfg).difficulty,Difficulty::Normal);
+                  let path=dir.join("mundo.dvxl");plain(&path,false);
+                  let raw=fs::read(&path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+                  assert_eq!((g.base_seed,g.world.seed,g.dimension),(197,197,Dimension::Overworld));
+                  assert_eq!(g.others.len(),2);
+                  for (d,dim) in g.others.iter().zip([Dimension::Infernal,Dimension::Final]){
+                      assert_eq!((d.dimension,d.world.dimension,d.world.seed),(dim,dim,dim.seed_for(197)));
+                      assert!(d.world.masmorra.peixes.is_empty()&&d.world.farm_records().is_empty()&&d.world.drop_records().is_empty());
+                  }
+                  let rec=base.join("witness").join(format!("{label}.txt"));plain(&rec,false);
+                  let text=fs::read_to_string(rec).unwrap();let f:Vec<_>=text.split_whitespace().collect();assert_eq!(f.len(),15);
+                  let bits:Vec<_>=f[..10].iter().map(|x|u32::from_str_radix(x,16).unwrap()).collect();
+                  let nums:Vec<_>=f[10..].iter().map(|x|x.parse::<u64>().unwrap()).collect();
+                  let p=g.player.as_ref().unwrap();let s=&p.survival;
+                  assert_eq!([p.pos.x,p.pos.y,p.pos.z,p.yaw,p.pitch,s.health,s.hunger,s.saturation,s.exhaustion,s.air_timer].map(f32::to_bits).as_slice(),bits.as_slice());
+                  assert_eq!(s.mode,GameMode::Survival);assert_eq!(s.health,20.);assert_eq!(s.saturation,0.);
+                  assert!(s.effects.is_empty()&&s.armor.iter().all(Option::is_none)&&s.offhand().is_none());
+                  assert!(g.world.drop_records().is_empty()&&g.world.farm_records().is_empty());
+                  let clock=native_world_clock::archived(&g.world).unwrap();
+                  assert_eq!([clock.day_ticks(),clock.simulated_ticks(),u64::from(clock.remainder())],nums[..3]);
+                  assert!(clock.daylight()&&clock.simulated_ticks()>0&&clock.day_ticks()==6000+clock.simulated_ticks());
+                  assert_eq!(g.world.masmorra.peixes.len() as u64,nums[3]);
+                  let mut inventory=Inventory::new();
+                  if label.starts_with("swim-"){
+                      assert_eq!(s.hunger,10.);assert!(s.air_timer>0.&&s.air_timer<15.);
+                      assert_eq!(p.spawn,Vec3::new(4.5,244.5,8.5));assert_eq!((p.yaw,p.pitch),(-std::f32::consts::FRAC_PI_2,0.));
+                      assert!(p.pos.y>221.&&p.pos.y<244.5&&(p.pos.z-8.5).abs()<0.02);
+                      if label=="swim-idle"{assert_eq!(p.pos.x,4.5);assert_eq!(s.exhaustion,3.8);}
+                      else{
+                          assert!(s.exhaustion>3.8&&s.exhaustion<4.);
+                          let bounds=if label=="swim-sprint"{4.0..=6.0}else{1.5..=3.5};
+                          assert!(bounds.contains(&(p.pos.x-4.5)));
+                      }
+                      assert!(g.world.masmorra.peixes.is_empty());assert_eq!(nums[4],0);
+                  }else{
+                      assert_eq!((s.hunger,s.exhaustion),(20.,0.005));
+                      assert_eq!(p.spawn,Vec3::new(8.5,153.,9.4));
+                      assert!((p.pos.x-8.5).abs()<0.03&&(p.pos.y-153.).abs()<0.03&&(21.0..28.0).contains(&p.pos.z));
+                      let mut plain=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+                      let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
+                      plain.durability=plain.durability.map(|d|d-1);
+                      inventory.slots[0]=Some(plain);inventory.slots[1]=Some(silk);
+                      assert_eq!(g.world.get_block(IVec3::new(8,151,8)),AIR);
+                      let host=g.world.get_block(IVec3::new(9,151,8));assert_eq!(u64::from(host.0),nums[4]);
+                      if label=="hide-positive"{
+                          assert_eq!(host,infestada(3));assert!(g.world.masmorra.peixes.is_empty());
+                          assert_ne!(host,MOSSY_STONE_BRICKS);
+                      }else{
+                          assert_eq!(host,MOSSY_COBBLESTONE);assert_eq!(g.world.masmorra.peixes.len(),1);
+                          let fish=g.world.masmorra.peixes[0];assert_eq!((fish.pos,fish.vida,fish.ocioso),(Vec3::new(8.5,151.,8.5),8.,0));
+                      }
+                  }
+                  assert_eq!(s.inventory,inventory);
+                  assert_eq!(fs::read(&path).unwrap(),raw);
+                  println!("SURV_INFEST_PREFLIGHT_READER label={label} exact_receipt=1 native_state=1 dormant_197=2 fish={} bytes_unchanged=1",nums[3]);
+              }
+              println!("SURV_INFEST_PREFLIGHT_READER_OK actual_native_archives=5 exact_receipts=5 no_input=1 read_only=1");
+          }
+          RS
+          for label in current prior; do
+            if [ "$label" = current ]; then work="$GITHUB_WORKSPACE/jogo"; else work="$old/jogo"; fi
+            test ! -e "$work/examples/qa_surv_infest_preflight_reader.rs"
+            cp "$src" "$work/examples/qa_surv_infest_preflight_reader.rs"
+            (cd "$work" && git diff --exit-code && cargo run --locked --no-default-features --features "$FEATURES" --example qa_surv_infest_preflight_reader -- "$RUNNER_TEMP/surv-infest-preflight") 2>&1 | tee "$RUNNER_TEMP/surv-infest-preflight-reader-$label.log"
+            grep -Fq 'SURV_INFEST_PREFLIGHT_READER_OK actual_native_archives=5 exact_receipts=5 no_input=1 read_only=1' "$RUNNER_TEMP/surv-infest-preflight-reader-$label.log"
+            test "$(grep -c '^SURV_INFEST_PREFLIGHT_READER label=' "$RUNNER_TEMP/surv-infest-preflight-reader-$label.log")" = 5
+          done
+      - name: Exact changed clone archives and receipts remain read-only after both readers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-preflight-final.log"
+          import os,pathlib,hashlib,json,stat
+          t=pathlib.Path(os.environ["RUNNER_TEMP"]);root=t/"surv-infest-preflight"
+          old=json.loads((t/"surv-infest-preflight-manifest.json").read_text(encoding="utf-8"));new={}
+          def digest(p):
+              st=p.lstat();assert stat.S_ISREG(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+              raw=p.read_bytes();return {"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+          assert set(p.name for p in root.iterdir())==set(old)-{"root_marker"}|{"qa-cold-preflight-root.txt"}
+          for label in ("swim-sprint","swim-walk","swim-idle","hide-positive","hide-negative","witness"):
+              d=root/label;files={}
+              for b,ds,fs in os.walk(d,followlinks=False):
+                  b=pathlib.Path(b)
+                  for n in ds:
+                      p=b/n;st=p.lstat();assert stat.S_ISDIR(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+                  for f in fs:
+                      p=b/f;files[p.relative_to(d).as_posix()]=digest(p)
+              new[label]=files
+          new["root_marker"]=digest(root/"qa-cold-preflight-root.txt")
+          assert new==old
+          print("SURV_INFEST_PREFLIGHT_FINAL_OK actual_swim=3 actual_hide=2 native_save_cold=5 independent_readers=2 exact_changed_archives=5 no_os_claim=1")
+          PY
+      - name: Pristine initial author tree unchanged even if a preflight case failed
+        if: always() && steps.clone.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/surv-infest-pristine-final.log"
+          import os,pathlib,hashlib,json,stat
+          t=pathlib.Path(os.environ["RUNNER_TEMP"]);root=t/"surv-infest-initial-author"
+          old=json.loads((t/"surv-infest-initial-manifest.json").read_text(encoding="utf-8"));actual={};dirs=set()
+          for b,ds,fs in os.walk(root,followlinks=False):
+              b=pathlib.Path(b)
+              for n in ds:
+                  p=b/n;st=p.lstat();assert stat.S_ISDIR(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+                  dirs.add(p.relative_to(root).as_posix())
+              for f in fs:
+                  p=b/f;st=p.lstat();assert stat.S_ISREG(st.st_mode) and not p.is_symlink() and not getattr(st,"st_file_attributes",0)&0x400
+                  raw=p.read_bytes();actual[p.relative_to(root).as_posix()]={"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+          assert actual==old["files"] and dirs=={"mundos"}|{"mundos/"+s for s in old["worlds"]}
+          print("SURV_INFEST_PREFLIGHT_PRISTINE_OK unchanged_initial_files=19 unchanged_dirs=7")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-survival-infestation-cold-preflight-${{ matrix.os }}-logs
+          path: |
+            ${{ runner.temp }}/surv-infest-initial-*.log
+            ${{ runner.temp }}/surv-infest-initial-manifest.json
+            ${{ runner.temp }}/surv-infest-preflight-*.log
+            ${{ runner.temp }}/surv-infest-preflight-manifest.json
+            ${{ runner.temp }}/surv-infest-pristine-final.log
+          if-no-files-found: warn

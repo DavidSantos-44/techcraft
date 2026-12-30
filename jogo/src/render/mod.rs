@@ -31929,3 +31929,296 @@ mod ordinary_survival_infestation_initial_author {
     }
 }
 // END ordinary survival + infestation fresh initial room author.
+
+
+// BEGIN ordinary survival infestation cold risky-room preflight (test only).
+#[cfg(all(test,feature="render",feature="qa-masmorra",feature="qa-native-world-clock"))]
+mod ordinary_survival_infestation_cold_preflight {
+    use super::*;
+    use crate::block::{AIR,DIRT,MOSSY_COBBLESTONE};
+    use crate::estruturas_menores::MOSSY_STONE_BRICKS;
+    use crate::shell::Difficulty;
+    use crate::native_world_clock::{self,Clock};
+    use std::{fs,path::PathBuf,io::Write};
+    const DT:f32=0.05;
+    const LABELS:[&str;5]=["swim-sprint","swim-walk","swim-idle","hide-positive","hide-negative"];
+    const SLUGS:[&str;6]=["01-fome","02-pacifico","03-nado","04-toque-suave","05-prata-tijolos","06-prata-musgo"];
+    const ROOT_MARKER:&str="qa-survival-infestation-root.txt";
+    const ROOT_SIGN:&[u8]=b"TECHCRAFT SURVIVAL INFESTATION AUTHOR 1\n";
+    const CLONE_SIGN:&[u8]=b"TECHCRAFT SURVIVAL INFESTATION COLD PREFLIGHT CLONES 1\n";
+    const P:IVec3=IVec3{x:8,y:151,z:8};
+    const Q:IVec3=IVec3{x:9,y:151,z:8};
+    fn plain(p:&Path,dir:bool){
+        let m=fs::symlink_metadata(p).unwrap();
+        assert!(!m.file_type().is_symlink()&&if dir{m.is_dir()}else{m.is_file()});
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;assert_eq!(m.file_attributes()&0x400,0);}
+    }
+    fn list(p:&Path)->Vec<String>{
+        let mut r:Vec<_>=fs::read_dir(p).unwrap().map(|e|e.unwrap().file_name().into_string().unwrap()).collect();r.sort();r
+    }
+    fn exclusive(path:&Path,bytes:&[u8]){
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        f.write_all(bytes).unwrap();f.sync_all().unwrap();
+    }
+    fn binding(root:&Path){
+        plain(root,true);plain(&root.join(ROOT_MARKER),false);
+        assert_eq!(fs::read(root.join(ROOT_MARKER)).unwrap(),ROOT_SIGN);
+        let worlds=root.join("mundos");plain(&worlds,true);
+        assert_eq!(list(&worlds),SLUGS.map(str::to_string).to_vec());
+        for slug in SLUGS{
+            let d=worlds.join(slug);plain(&d,true);
+            assert_eq!(list(&d),vec!["meta.cfg".to_string(),"mundo.dvxl".to_string(),"qa-survival-infestation-room.txt".to_string()]);
+            for f in ["meta.cfg","mundo.dvxl","qa-survival-infestation-room.txt"]{plain(&d.join(f),false);}
+            assert_eq!(fs::read(d.join("qa-survival-infestation-room.txt")).unwrap(),
+                format!("TECHCRAFT SURVIVAL INFESTATION INITIAL 1 {slug}\n").as_bytes());
+        }
+    }
+    fn dims(a:&App){
+        assert_eq!(a.base_seed,197);assert_eq!(a.world.dimension,Dimension::Overworld);assert_eq!(a.world.seed,197);
+        assert_eq!(a.inactive.len(),2);
+        for (state,dim) in a.inactive.iter().zip([Dimension::Infernal,Dimension::Final]){
+            assert_eq!((state.dimension,state.world.dimension,state.world.seed),(dim,dim,dim.seed_for(197)));
+            assert!(state.mobs.is_empty()&&state.world.masmorra.peixes.is_empty()&&state.drops.is_empty()&&state.orbs.is_empty());
+            assert!(state.world.farm_records().is_empty()&&state.world.drop_records().is_empty());
+        }
+    }
+    fn key(a:&mut App,k:KeyCode){assert!(!a.shell_key(k));}
+    fn app_open(slug:&str,first:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.init_shell();
+        assert_eq!(a.screen,ShellScreen::Title);assert_eq!(a.worlds.len(),6);
+        assert_eq!(a.menu_nav.selected,0);
+        if first{
+            assert_eq!(a.settings.difficulty,Difficulty::Normal);
+            key(&mut a,KeyCode::ArrowDown);key(&mut a,KeyCode::ArrowDown);key(&mut a,KeyCode::Enter);
+            assert_eq!(a.screen,ShellScreen::Settings);assert_eq!(a.settings_selected,0);
+            for _ in 0..9{key(&mut a,KeyCode::ArrowDown);}
+            assert_eq!(a.settings_selected,9);
+            key(&mut a,KeyCode::ArrowLeft);assert_eq!(a.settings.difficulty,Difficulty::Easy);
+            assert_eq!(Settings::load(Path::new("configuracoes.cfg")).difficulty,Difficulty::Easy);
+            key(&mut a,KeyCode::ArrowRight);assert_eq!(a.settings.difficulty,Difficulty::Normal);
+            assert_eq!(Settings::load(Path::new("configuracoes.cfg")).difficulty,Difficulty::Normal);
+            key(&mut a,KeyCode::Escape);assert_eq!(a.screen,ShellScreen::Title);
+        }
+        assert_eq!(a.settings.difficulty,Difficulty::Normal);
+        assert_eq!(Settings::load(Path::new("configuracoes.cfg")).difficulty,Difficulty::Normal);
+        key(&mut a,KeyCode::Enter);assert_eq!(a.screen,ShellScreen::Worlds);
+        let target=a.worlds.iter().position(|w|w.slug==slug).expect("native menu row");
+        for _ in 0..6{
+            if a.world_selected==target{break;}
+            let k=if a.world_selected<target{KeyCode::ArrowDown}else{KeyCode::ArrowUp};
+            key(&mut a,k);
+            assert_eq!(a.worlds[target].slug,slug,"native order changed during selection");
+        }
+        assert_eq!(a.world_selected,target);
+        assert_eq!(a.worlds[target].slug,slug);
+        key(&mut a,KeyCode::Enter);assert_eq!(a.screen,ShellScreen::Loading);
+        for _ in 0..4{assert_eq!(a.screen,ShellScreen::Loading);a.shell_after_draw();}
+        assert_eq!(a.screen,ShellScreen::Loading);a.shell_after_draw();
+        assert_eq!(a.screen,ShellScreen::Playing,"{}",a.error_message);
+        let path=a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap();
+        assert_eq!(path,Path::new("mundos").join(slug).join("mundo.dvxl").canonicalize().unwrap());
+        assert!(a.grabbed&&!a.ui_open&&a.keys.is_empty()&&!a.mouse_left&&!a.mouse_right&&a.eco.is_none());
+        assert_eq!(a.survival.mode,GameMode::Survival);dims(&a);
+        println!("SURV_INFEST_PREFLIGHT_OPEN slug={slug} first={first} actual_shell_menu=1 loading_turns=5 normal_cfg=1 dormant_197=2");
+        a
+    }
+    fn full(a:&mut App){
+        assert!(a.update_world_if_playing(DT));
+        assert_eq!(a.screen,ShellScreen::Playing,"unexpected death/error: {}",a.error_message);
+        assert_eq!(a.survival.health,20.);
+        assert!(a.survival.effects.is_empty()&&a.drops.is_empty()&&a.orbs.is_empty());
+    }
+    fn swim_step(a:&mut App,expected:&mut f32,old:&mut f32,sprint:bool,move_:bool)->f32{
+        let before=a.player.pos;
+        let pre_air=a.survival.air_timer;
+        let pre_flow=crate::fluid::water_contact(&a.world,a.player.aabb(),true);
+        assert!(pre_flow.0&&pre_flow.1==Vec3::ZERO);
+        full(a);
+        let d=a.player.pos-before;let horizontal=(d.x*d.x+d.z*d.z).sqrt();
+        let post_flow=crate::fluid::water_contact(&a.world,a.player.aabb(),true);
+        assert!(post_flow.0&&post_flow.1==Vec3::ZERO);
+        assert!(App::still_source_swim_segment(&a.world,before,a.player.pos));
+        assert!(a.player.in_water&&a.player.head_in_water&&!a.player.in_lava&&!a.player.on_ground&&!a.player.on_ladder&&!a.player.on_scaffold&&!a.player.seated&&!a.player.flying&&!a.player.gliding);
+        assert_eq!(a.player.knockback,Vec3::ZERO);
+        assert_eq!(a.player.sprinting,sprint);
+        assert!(a.survival.air_timer>0.&&a.survival.air_timer<pre_air);
+        if move_{assert!(horizontal>0.);*expected+=horizontal*0.01;*old+=horizontal*if sprint{0.1}else{0.01};}
+        else{assert_eq!(horizontal,0.);}
+        assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(10.,0.,*expected));
+        assert!(a.player.pos.y>221.&&a.player.eye().y<248.&&a.player.pos.x>=4.49&&a.player.pos.x<11.);
+        assert!((a.player.pos.z-8.5).abs()<0.02);
+        println!("SURV_INFEST_SWIM_FRAME sprint={sprint} moving={move_} pos={:?} dxz={horizontal} dy={} air={} effort={} old_projection={old}",a.player.pos,d.y,a.survival.air_timer,a.survival.exhaustion);
+        horizontal
+    }
+    fn swim(a:&mut App,label:&str){
+        assert_eq!(a.player.pos,Vec3::new(4.5,244.5,8.5));assert_eq!((a.player.yaw,a.player.pitch),(-std::f32::consts::FRAC_PI_2,0.));
+        assert_eq!((a.survival.health,a.survival.hunger,a.survival.saturation,a.survival.exhaustion,a.survival.air_timer),(20.,10.,0.,3.8,15.));
+        assert!(a.survival.inventory.slots.iter().all(Option::is_none)&&a.survival.offhand().is_none());
+        let stock=a.survival.inventory.clone();
+        let mut expected=3.8f32;let mut old=3.8f32;let mut distance=0.;
+        for _ in 0..10{swim_step(a,&mut expected,&mut old,false,false);}
+        assert!(a.player.pos.y<244.5);
+        let moving=label!="swim-idle";let sprint=label=="swim-sprint";
+        if moving{a.keys.insert(KeyCode::KeyW);}if sprint{a.keys.insert(KeyCode::ShiftLeft);}
+        for _ in 0..20{
+            assert!(!a.keys.contains(&KeyCode::Space)&&!a.keys.contains(&KeyCode::ControlLeft));
+            distance+=swim_step(a,&mut expected,&mut old,sprint,moving);
+        }
+        a.keys.remove(&KeyCode::KeyW);a.keys.remove(&KeyCode::ShiftLeft);
+        assert!(a.keys.is_empty());assert_eq!(a.survival.inventory,stock);
+        if sprint{assert!((4.0..=6.0).contains(&distance)&&old>=4.);}
+        else if moving{assert!((1.5..=3.5).contains(&distance)&&old<4.);}
+        else{assert_eq!(distance,0.);assert_eq!(expected,3.8);}
+        assert!(expected<4.&&a.survival.air_timer>0.);
+        println!("SURV_INFEST_SWIM_NATIVE_OK label={label} duration_frames=30 initial_idle=10 distance={distance} effort={expected} old_projection={old} hp=20 hunger=10 sat=0 air={} input_released=1",a.survival.air_timer);
+    }
+    fn idle_observation(a:&mut App,host:BlockId,positive:bool)->bool{
+        let before=a.world.masmorra.peixes.clone();
+        assert_eq!(before.len(),1);
+        let fish=before[0];assert_eq!(fish.pos,Vec3::new(8.5,151.,8.5));assert_eq!(fish.vida,8.);
+        assert_eq!(a.world.get_block(Q),host);
+        full(a);
+        let after=&a.world.masmorra.peixes;
+        let host_after=a.world.get_block(Q);
+        let distance=(a.player.pos-fish.pos).length();
+        if after.is_empty(){
+            assert!(positive&&fish.ocioso==11&&distance>10.);
+            assert_eq!(host_after,crate::masmorra::infestada(3));
+            println!("SURV_INFEST_HIDE_NATIVE_IDLE_COMPLETE positive=1 previous_idle=11 actual_fish=0 host={} distance={distance}",host_after.0);
+            return true;
+        }
+        assert_eq!(after.len(),1);assert_eq!(after[0].pos,fish.pos);assert_eq!(after[0].vida,fish.vida);
+        assert_eq!(host_after,host);
+        let idle=after[0].ocioso;
+        if idle!=fish.ocioso{
+            println!("SURV_INFEST_HIDE_NATIVE_IDLE_STEP positive={positive} previous={} actual={idle} distance={distance} host={}",fish.ocioso,host_after.0);
+            if distance>10.&&fish.ocioso==11&&idle==0{
+                assert!(!positive);
+                println!("SURV_INFEST_HIDE_NATIVE_IDLE_COMPLETE positive=0 previous_idle=11 actual_fish=1 host={} distance={distance}",host_after.0);
+                return true;
+            }
+            if distance>10.{assert_eq!(idle,fish.ocioso+1);}else{assert_eq!(idle,0);}
+        }
+        false
+    }
+    fn hide(a:&mut App,positive:bool){
+        let host=if positive{MOSSY_STONE_BRICKS}else{MOSSY_COBBLESTONE};
+        assert_eq!(a.player.pos,Vec3::new(8.5,153.,9.4));assert_eq!(a.player.yaw,0.);
+        assert_eq!(a.world.get_block(P),crate::masmorra::infestada(0));assert_eq!(a.world.get_block(Q),host);
+        assert!(a.world.masmorra.peixes.is_empty()&&a.drops.is_empty());
+        let ray=raycast_selection(&a.world,a.player.eye(),a.player.look_dir(),6.).expect("real cold selection ray");
+        assert_eq!((ray.block,ray.id),(P,a.world.get_block(P)));
+        let original=a.survival.inventory.clone();
+        let plain=a.held_stack().unwrap();assert_eq!(plain.enchants.level(crate::enchant::Enchantment::SilkTouch),0);
+        // Native held-state, not an OS click. Full App update orders normal
+        // scheduler and break_tick; no direct mining or AI helper calls.
+        a.mouse_left=true;
+        let mut mined=0;
+        for _ in 0..120{
+            full(a);mined+=1;
+            if a.world.get_block(P)==AIR{break;}
+            assert!(a.world.masmorra.peixes.is_empty());
+        }
+        a.mouse_left=false;a.egg_attack_locked=false;a.breaking.reset();
+        assert_eq!(a.world.get_block(P),AIR);assert_eq!(a.world.masmorra.peixes.len(),1);
+        let born=a.world.masmorra.peixes[0];assert_eq!((born.pos,born.vida,born.ocioso),(Vec3::new(8.5,151.,8.5),8.,0));
+        let mut worn=plain;worn.durability=worn.durability.map(|d|d-1);
+        let mut stock=original.clone();stock.slots[0]=Some(worn);
+        assert_eq!(a.survival.inventory,stock);assert_eq!(a.held_stack(),Some(worn));
+        println!("SURV_INFEST_HIDE_NATIVE_BIRTH positive={positive} frames={mined} fish=1 health=8 source_air=1 one_wear=1 held_release=1");
+        a.keys.insert(KeyCode::KeyS);
+        let mut done=false;let mut retreat=0;
+        for _ in 0..160{
+            if a.player.pos.z>=21.{break;}
+            assert!(!done,"actual idle completed before intended retreat checkpoint");
+            done=idle_observation(a,host,positive);retreat+=1;
+            assert!((a.player.pos.x-8.5).abs()<0.03&&(a.player.pos.y-153.).abs()<0.03&&a.player.on_ground);
+        }
+        a.keys.remove(&KeyCode::KeyS);assert!(a.keys.is_empty());
+        assert!(a.player.pos.z>=21.&&a.player.pos.z<28.);
+        assert!((a.player.pos-born.pos).length()>10.);
+        for _ in 0..100{
+            if done{break;}
+            done=idle_observation(a,host,positive);
+        }
+        assert!(done,"native concurrent idle transition not observed");
+        assert_eq!(a.world.get_block(Q),if positive{crate::masmorra::infestada(3)}else{host});
+        assert_eq!(a.world.masmorra.peixes.len(),if positive{0}else{1});
+        assert_eq!(a.survival.inventory,stock);
+        assert_eq!((a.survival.health,a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(20.,20.,0.,0.005));
+        println!("SURV_INFEST_HIDE_NATIVE_OK positive={positive} retreat_frames={retreat} final={:?} actual_host={} fish={} no_direct_ai=1 stock_exact=1",a.player.pos,a.world.get_block(Q).0,a.world.masmorra.peixes.len());
+    }
+    fn save_cold(a:&mut App,slug:&str,label:&str,witness:&Path){
+        assert!(a.keys.is_empty()&&!a.mouse_left&&!a.mouse_right);
+        let pos=a.player.pos;let spawn=a.spawn;let yaw=a.player.yaw;let pitch=a.player.pitch;
+        let surv=a.survival.clone();let fish=a.world.masmorra.peixes.clone();
+        let clock=a.native_clock.unwrap();assert!(clock.simulated_ticks()>0&&clock.daylight()&&clock.day_ticks()==6000+clock.simulated_ticks());
+        let path=a.current_world.as_ref().unwrap().save_path.clone();
+        let original=fs::read(&path).unwrap();
+        // Same App pause action as native Esc branch, then actual shell
+        // navigation -> SaveAndTitle. Not a hardware key/OS event claim.
+        a.set_grab(false);a.goto(ShellScreen::Paused);
+        key(a,KeyCode::ArrowDown);key(a,KeyCode::ArrowDown);key(a,KeyCode::Enter);
+        assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+        let raw=fs::read(&path).unwrap();assert_ne!(raw,original);
+        let g=save::game_from_bytes(&raw).unwrap();let p=g.player.as_ref().unwrap();
+        assert_eq!((p.pos,p.spawn,p.yaw,p.pitch),(pos,spawn,yaw,pitch));
+        assert_eq!((p.survival.health,p.survival.hunger,p.survival.saturation,p.survival.exhaustion,p.survival.air_timer),
+            (surv.health,surv.hunger,surv.saturation,surv.exhaustion,surv.air_timer));
+        assert_eq!(p.survival.inventory,surv.inventory);assert_eq!(p.survival.offhand(),surv.offhand());
+        assert_eq!(g.world.masmorra.peixes,fish);
+        assert_eq!(native_world_clock::archived(&g.world),Some(clock));
+        assert_eq!(g.others.len(),2);
+        let cold=app_open(slug,false);
+        assert_eq!((cold.player.pos,cold.spawn,cold.player.yaw,cold.player.pitch),(pos,spawn,yaw,pitch));
+        assert_eq!((cold.survival.health,cold.survival.hunger,cold.survival.saturation,cold.survival.exhaustion,cold.survival.air_timer),
+            (surv.health,surv.hunger,surv.saturation,surv.exhaustion,surv.air_timer));
+        assert_eq!(cold.survival.inventory,surv.inventory);assert_eq!(cold.survival.offhand(),surv.offhand());
+        assert_eq!(cold.world.masmorra.peixes,fish);assert_eq!(cold.native_clock,Some(clock));
+        assert_eq!(cold.player.vel,Vec3::ZERO);assert!(cold.keys.is_empty()&&!cold.mouse_left);
+        if label.starts_with("hide-"){assert_eq!(cold.world.get_block(P),AIR);assert_eq!(cold.world.get_block(Q),g.world.get_block(Q));}
+        assert_eq!(fs::read(&path).unwrap(),raw);
+        let values=[pos.x,pos.y,pos.z,yaw,pitch,surv.health,surv.hunger,surv.saturation,surv.exhaustion,surv.air_timer];
+        let mut receipt=values.map(|v|format!("{:08x}",v.to_bits())).join(" ");
+        receipt.push_str(&format!(" {} {} {} {} {}\n",clock.day_ticks(),clock.simulated_ticks(),clock.remainder(),fish.len(),if label.starts_with("hide-"){g.world.get_block(Q).0}else{0}));
+        exclusive(&witness.join(format!("{label}.txt")),receipt.as_bytes());
+        println!("SURV_INFEST_PREFLIGHT_NATIVE_COLD_OK label={label} actual_save_title=1 native_menu_reopen=1 exact_food_air_stock_pose=1 no_input_replay=1 dormant_197=2 bytes_unchanged=1");
+    }
+    fn case(label:&str){
+        assert!(LABELS.contains(&label));
+        let root=PathBuf::from(std::env::var_os("TC_SURV_INFEST_PREFLIGHT_ROOT").expect("explicit cloned disposable root"));
+        assert!(root.is_absolute());plain(&root,true);let root=root.canonicalize().unwrap();
+        let marker=root.join("qa-cold-preflight-root.txt");plain(&marker,false);assert_eq!(fs::read(marker).unwrap(),CLONE_SIGN);
+        let mut expected=LABELS.map(str::to_string).to_vec();expected.push("qa-cold-preflight-root.txt".to_string());expected.push("witness".to_string());expected.sort();
+        assert_eq!(list(&root),expected);
+        let witness=root.join("witness");plain(&witness,true);
+        assert!(fs::symlink_metadata(witness.join(format!("{label}.txt"))).is_err_and(|e|e.kind()==std::io::ErrorKind::NotFound));
+        struct Restore(PathBuf);impl Drop for Restore{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let old=std::env::current_dir().unwrap();let _restore=Restore(old);
+        let clone=root.join(label);binding(&clone);
+        assert_eq!(list(&clone),vec!["mundos".to_string(),ROOT_MARKER.to_string()]);
+        std::env::set_current_dir(&clone).unwrap();
+        let slug=match label{"hide-positive"=>"05-prata-tijolos","hide-negative"=>"06-prata-musgo",_=>"03-nado"};
+        let mut a=app_open(slug,true);
+        assert_eq!(a.native_clock,Some(Clock::from_parts(6000,0,0,true).unwrap()));
+        if label.starts_with("swim-"){swim(&mut a,label);}else{hide(&mut a,label=="hide-positive");}
+        save_cold(&mut a,slug,label,&witness);
+        println!("SURV_INFEST_PREFLIGHT_CASE_OK label={label} native_held_state=1 no_os_claim=1 no_direct_ai=1");
+    }
+    #[test]
+    #[ignore="native held-state preflight, exact disposable clone only"]
+    fn swim_sprint(){case("swim-sprint");}
+    #[test]
+    #[ignore="native held-state preflight, exact disposable clone only"]
+    fn swim_walk(){case("swim-walk");}
+    #[test]
+    #[ignore="native held-state preflight, exact disposable clone only"]
+    fn swim_idle(){case("swim-idle");}
+    #[test]
+    #[ignore="native held-state preflight, exact disposable clone only"]
+    fn hide_positive(){case("hide-positive");}
+    #[test]
+    #[ignore="native held-state preflight, exact disposable clone only"]
+    fn hide_negative(){case("hide-negative");}
+}
+// END ordinary survival infestation cold risky-room preflight.
