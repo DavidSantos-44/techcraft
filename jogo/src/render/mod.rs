@@ -13364,6 +13364,35 @@ impl App {
         self.survival.add_exhaustion_with_policy(amount,policy);
     }
 
+    // Strict bounded source-water swept body. Do not treat a net-zero
+    // contact vector as still: native river metadata or opposing flows
+    // can move through source-water cells. No physics/flow mutation.
+    fn still_source_swim_segment(world:&World,before:Vec3,after:Vec3)->bool{
+        use crate::physics::{PLAYER_HALF_WIDTH,PLAYER_HEIGHT};
+        let d=after-before;
+        if ![before.x,before.y,before.z,after.x,after.y,after.z,d.x,d.y,d.z].iter().all(|v|v.is_finite())
+            ||d.x.abs()>1.0||d.y.abs()>1.0||d.z.abs()>1.0{return false;}
+        let lo=Vec3::new(before.x.min(after.x)-PLAYER_HALF_WIDTH,before.y.min(after.y),
+            before.z.min(after.z)-PLAYER_HALF_WIDTH).block_pos();
+        let hi=Vec3::new(before.x.max(after.x)+PLAYER_HALF_WIDTH,before.y.max(after.y)+PLAYER_HEIGHT,
+            before.z.max(after.z)+PLAYER_HALF_WIDTH).block_pos();
+        if lo.x<=i32::MIN+1||lo.z<=i32::MIN+1||hi.x>=i32::MAX-1||hi.z>=i32::MAX-1
+            ||lo.y<1||hi.y>=crate::chunk::WORLD_HEIGHT-1{return false;}
+        // All relevant neighboring and diagonal cells must be resident;
+        // an absent native chunk may otherwise look like empty water
+        // surroundings to the flow query. Grid is bounded by the above.
+        for z in lo.z-1..=hi.z+1{for x in lo.x-1..=hi.x+1{
+            if !world.is_resident(IVec3::new(x,lo.y,z)){return false;}
+        }}
+        for z in lo.z..=hi.z{for x in lo.x..=hi.x{for y in lo.y..=hi.y{
+            let at=IVec3::new(x,y,z);
+            if world.get_block(at)!=crate::block::WATER
+                ||world.get_block(at+IVec3::new(0,1,0))!=crate::block::WATER
+                ||crate::fluid::water_flow_direction(world,at)!=Vec3::ZERO{return false;}
+        }}}
+        true
+    }
+
     fn has_single_native_zombie_melee(&self,outcome:&crate::mobs::MobOutcome)->bool{
         let Some(id)=outcome.single_native_zombie_melee_source()else{return false;};
         let mut matches=self.mobs.iter().filter(|m|m.id==id);
@@ -14059,6 +14088,8 @@ impl App {
         let was_flying = self.player.flying;
         let was_gliding = self.player.gliding;
         let pre_vel_y = self.player.vel.y;
+        let swim_was_grounded=self.player.on_ground;
+        let swim_before_knockback=self.player.knockback;
         // Efeitos de poção no corpo: velocidade/lentidão e salto.
         self.player.speed_multiplier = self.survival.effects.speed_multiplier()
             * if using_held && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
@@ -14165,7 +14196,16 @@ impl App {
             if self.player.in_water || self.player.in_lava || self.player.on_ladder || was_gliding {
                 // Conserva o custo existente fora da locomoção seca.
                 if horizontal > 0.0 {
-                    let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
+                    let still_submerged_sprint=self.player.sprinting
+                        &&self.survival.mode==GameMode::Survival&&!self.survival.is_dead()
+                        &&self.player.in_water&&self.player.head_in_water&&!self.player.in_lava
+                        &&!self.player.on_ladder&&!self.player.on_scaffold&&!was_gliding
+                        &&!self.player.gliding&&!self.player.flying&&!swim_was_grounded&&!self.player.on_ground
+                        &&!in_boat&&!in_cart&&!on_horse&&!on_pig
+                        &&wish!=Vec3::ZERO&&!jump&&!down
+                        &&swim_before_knockback==Vec3::ZERO&&self.player.knockback==Vec3::ZERO
+                        &&Self::still_source_swim_segment(&self.world,before,self.player.pos);
+                    let per_block = if self.player.sprinting&&!still_submerged_sprint { 0.1 } else { 0.01 };
                     self.add_survival_exhaustion(horizontal * per_block);
                 }
                 if jump && self.was_on_ground && self.player.vel.y > 0.0 {
@@ -30571,10 +30611,10 @@ mod ordinary_swim_exhaustion_diagnostic{
             let moved=a.player.pos-before;
             let dxz=(moved.x*moved.x+moved.z*moved.z).sqrt();
             horizontal+=dxz;vertical+=moved.y.abs();
-            let rate=if a.player.sprinting{0.1}else{0.01};
-            // Predictor for the *current* native horizontal effort,
-            // based on actual observed movement and existing food
-            // arithmetic. Not a Java 3-D/rounding/tick-phase claim.
+            // Every measured movement in this exact stable fixture
+            // is the newly scoped horizontal swim rate, not dry sprint.
+            let rate=0.01;
+            // Not a Java 3-D/rounding/tick-phase claim.
             if mode==GameMode::Survival&&dxz>0.0{
                 e+=dxz*rate;
                 while e>=4.{
@@ -30604,14 +30644,14 @@ mod ordinary_swim_exhaustion_diagnostic{
         for sprint in [false,true]{
             let zero=observed(GameMode::Survival,0.,0.,true,sprint);
             assert_eq!(zero.first,None);
-            assert!((zero.exhaustion/zero.horizontal-if sprint{0.1}else{0.01}).abs()<1e-6);
+            assert!((zero.exhaustion/zero.horizontal-0.01).abs()<1e-6);
             assert_eq!((zero.hunger,zero.saturation),(10.,0.));
-            println!("SWIM_EXHAUSTION_RATE_OBSERVED sprint={sprint} horizontal={} vertical={} effort={} per_horizontal_meter={}",zero.horizontal,zero.vertical,zero.exhaustion,zero.exhaustion/zero.horizontal);
+            println!("SWIM_STILL_EXHAUSTION_RATE_OK sprint={sprint} horizontal={} vertical={} effort={} per_horizontal_meter={}",zero.horizontal,zero.vertical,zero.exhaustion,zero.exhaustion/zero.horizontal);
             for sat in [0.,1.]{
                 let near=observed(GameMode::Survival,sat,3.8,true,sprint);
                 assert_eq!(near.horizontal.to_bits(),zero.horizontal.to_bits());
                 assert_eq!(near.vertical.to_bits(),zero.vertical.to_bits());
-                let measured=near.horizontal*if sprint{0.1}else{0.01};
+                let measured=near.horizontal*0.01;
                 // This assertion follows measured actual movement,
                 // not an invented fixed crossing ordinal.
                 assert_eq!(near.first.is_some(),3.8+measured>=4.);
@@ -30621,8 +30661,20 @@ mod ordinary_swim_exhaustion_diagnostic{
                     assert_eq!((near.hunger,near.saturation),(10.,sat));
                 }
                 assert!(3.8+near.horizontal*0.01<4.);
-                println!("SWIM_EXHAUSTION_THRESHOLD_OBSERVED sprint={sprint} initial_sat={sat} horizontal={} first={:?} actual_hunger={} actual_sat={} actual_effort={} documented_swim_rate_no_cross=1",near.horizontal,near.first,near.hunger,near.saturation,near.exhaustion);
+                assert!(near.first.is_none());
+                println!("SWIM_STILL_EXHAUSTION_THRESHOLD_OK sprint={sprint} initial_sat={sat} horizontal={} first={:?} actual_hunger={} actual_sat={} actual_effort={} documented_swim_rate_no_cross=1",near.horizontal,near.first,near.hunger,near.saturation,near.exhaustion);
             }
+        }
+    }
+    #[test]
+    fn ordinary_swim_exhaustion_positive_threshold(){
+        for sat in [0.,1.]{
+            let near=observed(GameMode::Survival,sat,3.98,true,true);
+            assert!(3.98+near.horizontal*0.01>4.);
+            assert!(near.first.is_some());
+            assert_eq!((near.hunger,near.saturation),(if sat==0.{9.}else{10.},0.));
+            assert!(near.exhaustion>0.&&near.exhaustion<0.1);
+            println!("SWIM_STILL_POSITIVE_THRESHOLD_OK initial_sat={sat} horizontal={} actual_first={:?} hunger={} saturation={} residual={}",near.horizontal,near.first,near.hunger,near.saturation,near.exhaustion);
         }
     }
     #[test]
@@ -30638,3 +30690,214 @@ mod ordinary_swim_exhaustion_diagnostic{
     }
 }
 // END ordinary submerged swimming exhaustion diagnostic.
+
+
+// BEGIN still-source swim native comparison matrix (test only).
+#[cfg(all(test,feature="render"))]
+mod still_swim_native_matrix{
+    use super::*;
+    use crate::{block::{AIR,WATER,FluidKind},shell::Difficulty,item::ITEM_STONE};
+    use std::{fs,path::PathBuf};
+    pub(super) const FEET:Vec3=Vec3{x:4.5,y:244.5,z:8.5};
+    const DT:f32=0.05;
+
+    pub(super) fn fixture(sat:f32,effort:f32)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=248{
+            let id=if y==240||((x==2||x==13||z==2||z==13)&&y<248){STONE}
+                else if y==248{AIR}else{WATER};
+            a.world.set_block_quiet(IVec3::new(x,y,z),id);
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=false;
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.health=20.;a.survival.hunger=10.;a.survival.saturation=sat;a.survival.exhaustion=effort;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();assert!(a.current_world.is_none());a
+    }
+    fn old_profile()->bool{
+        match std::env::var("TC_STILL_SWIM_OLD").unwrap().as_str(){"1"=>true,"0"=>false,_=>panic!("exact profile")}
+    }
+    fn move_keys(a:&mut App,sprint:bool,jump:bool){
+        a.keys.insert(KeyCode::KeyW);
+        if sprint{a.keys.insert(KeyCode::ShiftLeft);}
+        if jump{a.keys.insert(KeyCode::Space);}
+    }
+    fn food(a:&App)->(f32,f32,f32){(a.survival.hunger,a.survival.saturation,a.survival.exhaustion)}
+    fn flow(a:&App)->(bool,Vec3){crate::fluid::water_contact(&a.world,a.player.aabb(),true)}
+    fn mark_river(a:&mut App){
+        let cell=IVec3::new(4,244,8);
+        let column=(8*16+4) as u8;let code=(244u16<<4)|1;
+        assert!(a.world.restore_river_surface(ChunkPos::new(0,0),column,code));
+        assert_ne!(crate::fluid::water_flow_direction(&a.world,cell),Vec3::ZERO);
+        assert_ne!(flow(a).1,Vec3::ZERO);
+    }
+    fn effort_step(f:&mut(f32,f32,f32),distance:f32,rate:f32){
+        if distance>0.{
+            f.2+=distance*rate;
+            while f.2>=4.{
+                f.2-=4.;
+                if f.1>0.{f.1=(f.1-1.).max(0.);}else{f.0=(f.0-1.).max(0.);}
+            }
+        }
+    }
+    fn one(a:&mut App)->(f32,f32){
+        let before=a.player.pos;assert!(a.update_world_if_playing(DT));
+        assert_eq!(a.screen,ShellScreen::Playing);
+        assert!(a.player.in_water&&!a.player.in_lava&&!a.player.on_ground&&!a.player.on_ladder);
+        assert!(!a.player.gliding&&!a.player.flying&&!a.player.seated);
+        assert_eq!(a.survival.health,20.);
+        let d=a.player.pos-before;
+        ((d.x*d.x+d.z*d.z).sqrt(),d.y)
+    }
+    #[test]
+    fn still_swim_policy_native_projection(){
+        let old=old_profile();
+        let root=PathBuf::from(std::env::var_os("TC_STILL_SWIM_WITNESS").expect("explicit witness"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let mut output=String::new();
+        for (name,sat,effort,frames) in [
+            ("stable_zero",0.,3.98,20),("stable_sat",1.,3.98,20),
+            ("normal",1.,3.8,20),("creative",1.,3.8,20),("idle",1.,3.8,20),
+            ("partial",0.,3.8,1),("river",0.,3.8,1),("jump",0.,3.8,1)]{
+            let mut a=fixture(sat,effort);
+            let positive=name=="stable_zero"||name=="stable_sat";
+            if name=="partial"{a.player.pos.y=247.4;a.fall_peak_y=a.player.pos.y;}
+            if name=="river"{mark_river(&mut a);}
+            if name=="creative"{a.survival.mode=GameMode::Creative;}
+            if name!="idle"{move_keys(&mut a,name!="normal",name=="jump");}
+            let stock=a.survival.inventory.clone();
+            let mut expected=food(&a);let mut first=None;
+            let mut distance=0.;let mut vertical=0.;
+            for frame in 1..=frames{
+                let pre=flow(&a);assert!(pre.0);
+                let (dxz,dy)=one(&mut a);
+                let post=flow(&a);assert!(post.0);
+                if name=="partial"{assert!(!a.player.head_in_water);}
+                else{assert!(a.player.head_in_water);}
+                if name=="river"{assert_ne!(pre.1,Vec3::ZERO);}
+                else{assert_eq!(pre.1,Vec3::ZERO);assert_eq!(post.1,Vec3::ZERO);}
+                if name=="jump"{assert!(dy>0.);}
+                let rate=if positive&&!old||name=="normal"{0.01}else{0.1};
+                if name!="creative"{effort_step(&mut expected,dxz,rate);}
+                assert_eq!(food(&a),expected);
+                if first.is_none()&&(expected.0!=10.||expected.1!=sat){first=Some(frame);}
+                assert_eq!(a.survival.inventory,stock);assert!(a.survival.armor.iter().all(Option::is_none));
+                distance+=dxz;vertical+=dy.abs();
+                output.push_str(&format!("{name} {frame} pos={:?} vel={:?} flow={pre:?}/{post:?} head={} sprint={} hp={:08x} stock={:?}\n",a.player.pos,a.player.vel,a.player.head_in_water,a.player.sprinting,a.survival.health.to_bits(),a.survival.inventory.slots));
+                if !positive{output.push_str(&format!("food {:?}\n",food(&a)));}
+            }
+            if positive{
+                assert!(distance>4.5&&first.is_some()&&vertical>0.);
+                assert_eq!((expected.0,expected.1),(if sat==0.{9.}else{10.},0.));
+            }else if name=="idle"{assert_eq!(distance,0.);assert_eq!(expected,(10.,1.,3.8));}
+            else{assert!(distance>0.);}
+            println!("STILL_SWIM_NATIVE_CASE_OK old={old} scenario={name} horizontal={distance} vertical={vertical} first={first:?} food={expected:?}");
+        }
+        fs::write(root.join("native-projection.txt"),output.as_bytes()).unwrap();
+        println!("STILL_SWIM_NATIVE_PROJECTION_OK old={old} positive=2 unchanged=6 actual_frames=1_or_20");
+    }
+
+    #[test]
+    fn still_swim_policy_native_save_cold(){
+        let old=old_profile();
+        let root=PathBuf::from(std::env::var_os("TC_STILL_SWIM_SAVE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let root=root.canonicalize().unwrap();fs::write(root.join("still-swim-disposable.txt"),b"TECHCRAFT STILL SWIM DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,sat) in [("zero",0.),("positive",1.)]{
+            let mut a=fixture(sat,3.98);move_keys(&mut a,true,false);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let stone=ItemStack::new(&a.items,ITEM_STONE,3);
+            let mut expected=food(&a);
+            for _ in 0..20{
+                let pre=flow(&a);assert!(pre.0&&pre.1==Vec3::ZERO);
+                let (dxz,_)=one(&mut a);assert!(a.player.head_in_water);
+                effort_step(&mut expected,dxz,if old{0.1}else{0.01});
+                assert_eq!(food(&a),expected);
+            }
+            assert_eq!((expected.0,expected.1),(if sat==0.{9.}else{10.},0.));
+            let pos=a.player.pos;
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let g=save::game_from_bytes(&raw).unwrap();
+            fs::write(root.join(format!("{name}-world.dvxl")),save::game_to_bytes(&g.world,None,&Default::default())).unwrap();
+            let p=g.player.unwrap();assert_eq!(p.pos,pos);
+            assert_eq!((p.survival.health,p.survival.hunger,p.survival.saturation,p.survival.exhaustion),(20.,expected.0,expected.1,expected.2));
+            assert_eq!(p.survival.inventory.slots[0],Some(stone));
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.player.pos,pos);assert_eq!(food(&cold),expected);
+            assert_eq!(cold.survival.inventory.slots[0],Some(stone));
+            assert!(!cold.keys.contains(&KeyCode::KeyW)&&!cold.keys.contains(&KeyCode::ShiftLeft));
+            let (dxz,_dy)=one(&mut cold);assert_eq!(dxz,0.);assert_eq!(food(&cold),expected);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            // Sidecar is an exact, independently asserted projection of
+            // the measured native cost, not a substitute for saved bytes.
+            fs::write(root.join(format!("{name}-food.txt")),format!("{:08x} {:08x} {:08x} {:08x} {:08x} {:08x}\n",expected.0.to_bits(),expected.1.to_bits(),expected.2.to_bits(),pos.x.to_bits(),pos.y.to_bits(),pos.z.to_bits())).unwrap();
+            println!("STILL_SWIM_NATIVE_COLD_OK old={old} name={name} food={expected:?} actual_save_title=1 position_exact=1 stock_exact=1 no_input_replay=1 raw_unchanged=1");
+        }
+    }
+}
+// END still-source swim native comparison matrix.
+
+
+// BEGIN still-source swim bounded segment negatives (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn still_swim_policy_segment_refusals(){
+    use crate::block::{AIR,WATER};
+    let mut a=still_swim_native_matrix::fixture(0.,0.);
+    let before=still_swim_native_matrix::FEET;let after=before+Vec3::new(0.24,-0.02,0.);
+    assert!(App::still_source_swim_segment(&a.world,before,after));
+    assert!(!App::still_source_swim_segment(&a.world,before,before+Vec3::new(1.01,0.,0.)));
+    assert!(!App::still_source_swim_segment(&a.world,before,Vec3::new(f32::NAN,before.y,before.z)));
+    let above=IVec3::new(4,247,8);
+    a.world.set_block_quiet(above,AIR);
+    assert!(!App::still_source_swim_segment(&a.world,before,after));
+    a.world.set_block_quiet(above,WATER);
+    assert!(App::still_source_swim_segment(&a.world,before,after));
+    // A real current marker on source water, not a fabricated flow.
+    assert!(a.world.restore_river_surface(ChunkPos::new(0,0),(8*16+4) as u8,(244u16<<4)|1));
+    assert_ne!(crate::fluid::water_flow_direction(&a.world,IVec3::new(4,244,8)),Vec3::ZERO);
+    assert!(!App::still_source_swim_segment(&a.world,before,after));
+    let empty=World::new(197);
+    assert!(!App::still_source_swim_segment(&empty,before,after));
+    println!("STILL_SWIM_SEGMENT_REFUSALS_OK source_positive=1 too_far=1 nonfinite=1 partial=1 marked_current=1 nonresident=1");
+}
+// END still-source swim bounded segment negatives.
+
+
+// BEGIN still-source swim previous native reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn still_swim_previous_reader_actual(){
+    use crate::item::ITEM_STONE;
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_STILL_SWIM_SAVE_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("still-swim-disposable.txt")).unwrap(),b"TECHCRAFT STILL SWIM DISPOSABLE 1\n");
+    for name in ["zero","positive"]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();
+        let measured=fs::read_to_string(root.join(format!("{name}-food.txt"))).unwrap();
+        let bits=measured.split_whitespace().map(|s|u32::from_str_radix(s,16).unwrap()).collect::<Vec<_>>();
+        assert_eq!(bits.len(),6);
+        let g=save::game_from_bytes(&raw).unwrap();
+        assert_eq!(save::game_to_bytes(&g.world,None,&Default::default()),fs::read(root.join(format!("{name}-world.dvxl"))).unwrap());
+        let p=g.player.unwrap();
+        assert_eq!(p.survival.health,20.);
+        let actual=[p.survival.hunger.to_bits(),p.survival.saturation.to_bits(),p.survival.exhaustion.to_bits(),p.pos.x.to_bits(),p.pos.y.to_bits(),p.pos.z.to_bits()];
+        assert_eq!(actual.as_slice(),bits.as_slice());
+        assert_eq!(p.survival.inventory.slots[0],Some(ItemStack::new(&ItemRegistry::new(),ITEM_STONE,3)));
+        assert_eq!(fs::read(&path).unwrap(),raw);
+    }
+    println!("STILL_SWIM_PREVIOUS_READER_OK actual_native_files=2 food_position_stock_world_exact=1 raw_unchanged=2");
+}
+// END still-source swim previous native reader.
