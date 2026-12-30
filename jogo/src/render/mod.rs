@@ -13364,6 +13364,15 @@ impl App {
         self.survival.add_exhaustion_with_policy(amount,policy);
     }
 
+    fn has_single_native_zombie_melee(&self,outcome:&crate::mobs::MobOutcome)->bool{
+        let Some(id)=outcome.single_native_zombie_melee_source()else{return false;};
+        let mut matches=self.mobs.iter().filter(|m|m.id==id);
+        let Some(mob)=matches.next()else{return false;};
+        matches.next().is_none()&&mob.kind==MobKind::Zombie&&mob.eco_id.is_none()&&!mob.is_juvenile()
+            &&mob.health.is_finite()&&mob.health>0.0&&self.world.is_resident(mob.pos.block_pos())
+            &&mob.pos==outcome.player_strikes[0].source&&mob.attack_cooldown==1.0
+    }
+
     fn tick_survival_effects(&mut self, dt:f32) {
         let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
             .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
@@ -14731,9 +14740,25 @@ impl App {
             ));
         }
         if outcome.player_damage > 0.0 {
-            let (applied, _) = self
+            let raw=self.hostile_damage(outcome.player_damage);
+            let before_hp=self.survival.health;
+            let owned_melee=self.survival.mode==GameMode::Survival
+                &&self.settings.difficulty!=crate::shell::Difficulty::Peaceful
+                &&raw.is_finite()&&raw>0.0&&before_hp.is_finite()&&before_hp>0.0
+                &&self.survival.absorption()==0.0&&!self.survival.effects.has(EffectKind::Absorption)
+                &&self.has_single_native_zombie_melee(&outcome);
+            let (applied,died) = self
                 .survival
-                .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
+                .damage_reduced(raw, &self.items);
+            // Only a terminal positive nonlethal HP decrement of the
+            // authenticated singleton is charged. The old generic
+            // aggregate, damage reduction and other sources are intact.
+            if owned_melee&&!died&&applied.is_finite()&&applied>0.0
+                &&self.survival.health>0.0&&self.survival.health<before_hp
+                &&self.survival.health==before_hp-applied
+                &&self.survival.absorption()==0.0&&!self.survival.effects.has(EffectKind::Absorption){
+                self.add_survival_exhaustion(0.1);
+            }
             self.player.knockback = self.player.knockback + outcome.player_knockback;
             self.apply_husk_hunger(&outcome,applied);
             self.apply_cave_spider_poison(&outcome,applied);
@@ -30136,12 +30161,15 @@ mod ordinary_incoming_melee_exhaustion_diagnostic {
         a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
         a
     }
-    fn native_frame(a:&mut App,saturation:f32){
+    fn native_frame(a:&mut App,saturation:f32,charged:bool){
         assert!(a.update_world_if_playing(DT));
         assert_eq!(a.screen,ShellScreen::Playing);
         assert!(a.player.on_ground&&!a.player.in_water&&!a.player.in_lava&&!a.player.sprinting);
         assert_eq!(a.player.pos,FEET);
-        assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(10.,saturation,3.9));
+        let expected=if charged{
+            (if saturation==0.{9.}else{10.},0.,0.)
+        }else{(10.,saturation,3.9)};
+        assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),expected);
         assert!(a.survival.armor.iter().all(Option::is_none));
         assert!(a.survival.offhand().is_none());
         assert_eq!(a.mobs.len(),1);assert_eq!((a.mobs[0].id,a.mobs[0].kind),(ZOMBIE_ID,MobKind::Zombie));
@@ -30157,13 +30185,13 @@ mod ordinary_incoming_melee_exhaustion_diagnostic {
                 let inventory=a.survival.inventory.clone();
                 // One actual ordinary frame with a single authored
                 // resident native Zombie; no injected or replayed strike.
-                native_frame(&mut a,saturation);
+                native_frame(&mut a,saturation,near);
                 assert_eq!(a.survival.inventory,inventory);
                 if near{
                     assert_eq!(a.survival.health,17.);
                     assert_eq!(a.mobs[0].attack_cooldown,1.);
                     assert!(a.player.knockback.length()>0.);
-                    println!("INCOMING_MELEE_EXHAUSTION_ACCEPTED_OBSERVED initial_sat={saturation} actual_frame=1 one_native_zombie=1 cooldown0_to1=1 hp20_to17=1 knockback=1 exhaustion3_9_unchanged=1 hunger10_unchanged=1 inventory_exact=1");
+                    println!("ZOMBIE_MELEE_EXHAUSTION_ACCEPTED_OK initial_sat={saturation} actual_frame=1 one_native_zombie=1 cooldown0_to1=1 hp20_to17=1 knockback=1 threshold_debit=1 hunger={} saturation={} exhaustion={} inventory_exact=1",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);
                 }else{
                     assert_eq!(a.survival.health,20.);
                     assert_eq!(a.mobs[0].attack_cooldown,0.);
@@ -30177,7 +30205,7 @@ mod ordinary_incoming_melee_exhaustion_diagnostic {
     fn ordinary_incoming_melee_exhaustion_native_rejections(){
         let mut creative=fixture(0.,GameMode::Creative,true);
         let inventory=creative.survival.inventory.clone();
-        native_frame(&mut creative,0.);
+        native_frame(&mut creative,0.,false);
         assert_eq!(creative.survival.health,20.);
         assert_eq!(creative.mobs[0].attack_cooldown,0.);
         assert_eq!(creative.survival.inventory,inventory);
@@ -30193,7 +30221,7 @@ mod ordinary_incoming_melee_exhaustion_diagnostic {
         assert!(blocked.shield.begin_in_hand(&blocked.survival,crate::shield::ShieldHand::Main));
         for _ in 0..5{blocked.shield.advance_hands(&blocked.survival,DT);}
         assert!(blocked.shield.is_blocking_in_hands(&blocked.survival));
-        native_frame(&mut blocked,0.);
+        native_frame(&mut blocked,0.,false);
         assert_eq!(blocked.survival.health,20.);
         assert_eq!(blocked.mobs[0].attack_cooldown,1.);
         assert_eq!(blocked.player.knockback,Vec3::ZERO);
@@ -30203,3 +30231,273 @@ mod ordinary_incoming_melee_exhaustion_diagnostic {
     }
 }
 // END ordinary incoming melee exhaustion diagnostic.
+
+
+// BEGIN singleton Zombie melee native matrix (test only).
+#[cfg(all(test,feature="render"))]
+mod zombie_melee_native_matrix {
+    use super::*;
+    use crate::{block::AIR,shell::Difficulty,item::{ITEM_STONE,ITEM_SHIELD,ITEM_IRON_CHESTPLATE,ITEM_TORCH,ITEM_TOTEM}};
+    use std::{fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const DT:f32=0.05;
+    const ID:u64=197;
+
+    pub(super) fn fixture(sat:f32)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.hunger=10.;a.survival.saturation=sat;a.survival.exhaustion=3.9;
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.75;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();assert!(a.current_world.is_none());
+        a.mobs.push(Mob::new(MobKind::Zombie,FEET+Vec3::new(1.25,0.,0.),ID));
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a
+    }
+    pub(super) fn update(a:&mut App){
+        assert!(a.update_world_if_playing(DT));
+    }
+    pub(super) fn food(a:&App)->(f32,f32,f32){
+        (a.survival.hunger,a.survival.saturation,a.survival.exhaustion)
+    }
+    fn positive_food(sat:f32,effort:f32,old:bool)->(f32,f32,f32){
+        if old{(10.,sat,effort)}else{(if sat==0.{9.}else{10.},0.,(effort+0.1)-4.)}
+    }
+    fn projection(out:&mut String,label:&str,a:&App,include_food:bool){
+        // Native gameplay controls, byte-comparable to the exact prior
+        // with the identical test fixture. The intended debit alone is
+        // omitted on positive rows and separately asserted.
+        out.push_str(&format!("{label} screen={:?} hp={:08x} abs={:08x} player={:?} vel={:?} kb={:?} inventory={:?} armor={:?} offhand={:?} effects={:?} drops={:?} orbs={:?}\n",
+            a.screen,a.survival.health.to_bits(),a.survival.absorption().to_bits(),a.player.pos,a.player.vel,
+            a.player.knockback,a.survival.inventory.slots,a.survival.armor,a.survival.offhand(),a.survival.effects,a.drops,a.orbs));
+        for m in &a.mobs{
+            out.push_str(&format!("mob {} {:?} {:?} {:?} {:08x} {:08x}\n",m.id,m.kind,m.pos,m.vel,m.health.to_bits(),m.attack_cooldown.to_bits()));
+        }
+        if include_food{out.push_str(&format!("food {:?}\n",food(a)));}
+    }
+    fn raised(a:&mut App)->u16{
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_SHIELD,1));
+        let before=a.survival.inventory.held().unwrap().durability.unwrap();
+        a.grabbed=true;a.mouse_right=true;
+        assert!(a.shield.begin_in_hand(&a.survival,crate::shield::ShieldHand::Main));
+        for _ in 0..5{a.shield.advance_hands(&a.survival,DT);}
+        assert!(a.shield.is_blocking_in_hands(&a.survival));before
+    }
+    #[test]
+    fn zombie_melee_policy_native_matrix(){
+        let old=match std::env::var("TC_ZOMBIE_WITNESS_OLD").unwrap().as_str(){"1"=>true,"0"=>false,_=>panic!("exact profile")};
+        let root=PathBuf::from(std::env::var_os("TC_ZOMBIE_WITNESS_ROOT").expect("new witness path"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let mut projection_bytes=String::new();
+        for (difficulty,armor,sat,effort) in [
+            (Difficulty::Normal,false,0.,3.9),(Difficulty::Normal,false,1.,3.9),
+            (Difficulty::Hard,true,0.,3.9),(Difficulty::Hard,true,1.,3.9),
+            (Difficulty::Easy,false,0.,3.95)]{
+            let mut a=fixture(sat);
+            a.settings.difficulty=difficulty;a.survival.exhaustion=effort;
+            let before_wear=if armor{
+                let item=ItemStack::new(&a.items,ITEM_IRON_CHESTPLATE,1);
+                a.survival.armor[1]=Some(item);item.durability
+            }else{None};
+            let raw=a.hostile_damage(3.);
+            let expected_hp=20.-raw*a.survival.damage_factor_for(raw,&a.items);
+            let stock=a.survival.inventory.clone();
+            update(&mut a);
+            assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.player.pos,FEET);
+            assert_eq!(a.survival.health,expected_hp);assert!(expected_hp<20.&&expected_hp>0.);
+            assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].id,ID);assert_eq!(a.mobs[0].attack_cooldown,1.);
+            assert!(a.player.knockback.length()>0.);
+            assert_eq!(a.survival.inventory,stock);assert_eq!(food(&a),positive_food(sat,effort,old));
+            if let Some(wear)=before_wear{assert_eq!(a.survival.armor[1].unwrap().durability,Some(wear-1));}
+            projection(&mut projection_bytes,&format!("accepted {difficulty:?} {armor} {sat} {effort}"),&a,false);
+            println!("ZOMBIE_MELEE_ACTUAL_ACCEPTED_OK old={old} difficulty={difficulty:?} armor={armor} sat={sat} hp={} raw={raw} food={:?}",a.survival.health,food(&a));
+            let hp=a.survival.health;let f=food(&a);
+            update(&mut a);
+            assert_eq!(a.survival.health,hp);assert_eq!(food(&a),f);
+            assert!(a.mobs[0].attack_cooldown>0.&&a.mobs[0].attack_cooldown<1.);
+            projection(&mut projection_bytes,"next_no_replay",&a,false);
+        }
+
+        for scenario in ["distant","creative","peaceful","shield","resistance","absorb_full","absorb_partial","spider","double_zombie","zombie_spider","mixed_shield","lethal","totem"]{
+            let mut a=fixture(0.);
+            let mut shield_before=None;
+            match scenario{
+                "distant"=>a.mobs[0].pos=FEET+Vec3::new(5.,0.,0.),
+                "creative"=>a.survival.mode=GameMode::Creative,
+                "peaceful"=>a.settings.difficulty=Difficulty::Peaceful,
+                "shield"=>shield_before=Some(raised(&mut a)),
+                "resistance"=>a.survival.effects.apply(EffectKind::Resistance,4,10.),
+                "absorb_full"|"absorb_partial"=>{
+                    a.survival.effects.apply(EffectKind::Absorption,0,90.);
+                    assert!(a.survival.restore_absorption(if scenario=="absorb_full"{4.}else{1.}));
+                }
+                "spider"=>a.mobs[0]=Mob::new(MobKind::Spider,FEET+Vec3::new(1.25,0.,0.),ID),
+                "double_zombie"|"zombie_spider"|"mixed_shield"=>{
+                    let kind=if scenario=="zombie_spider"{MobKind::Spider}else{MobKind::Zombie};
+                    a.mobs.push(Mob::new(kind,FEET-Vec3::new(1.25,0.,0.),ID+1));
+                    if scenario=="mixed_shield"{shield_before=Some(raised(&mut a));}
+                }
+                "lethal"=>{
+                    a.survival.health=2.;
+                    a.survival.set_offhand(Some(ItemStack::new(&a.items,ITEM_TORCH,2)),&a.items).unwrap();
+                }
+                "totem"=>{
+                    a.survival.health=1.;
+                    a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_TOTEM,1));
+                }
+                _=>unreachable!(),
+            }
+            update(&mut a);
+            match scenario{
+                "distant"|"creative"=>{
+                    assert_eq!(a.survival.health,20.);
+                    assert_eq!(a.mobs[0].attack_cooldown,0.);
+                }
+                "peaceful"=>assert_eq!(a.survival.health,20.),
+                "shield"|"resistance"=>{
+                    assert_eq!(a.survival.health,20.);assert_eq!(a.mobs[0].attack_cooldown,1.);
+                }
+                "absorb_full"=>{
+                    assert_eq!((a.survival.health,a.survival.absorption()),(20.,1.));
+                    assert_eq!(a.mobs[0].attack_cooldown,1.);
+                }
+                "absorb_partial"=>{
+                    assert_eq!((a.survival.health,a.survival.absorption()),(18.,0.));
+                    assert_eq!(a.mobs[0].attack_cooldown,1.);
+                }
+                "spider"=>{assert_eq!(a.survival.health,18.);assert_eq!(a.mobs[0].attack_cooldown,1.);}
+                "double_zombie"|"zombie_spider"|"mixed_shield"=>{
+                    assert_eq!(a.mobs.len(),2);assert!(a.mobs.iter().all(|m|m.attack_cooldown==1.));
+                    let hp=match scenario{"double_zombie"=>14.,"zombie_spider"=>15.,_=>17.};
+                    assert_eq!(a.survival.health,hp);
+                }
+                "lethal"=>{
+                    assert_eq!(a.screen,ShellScreen::Death);
+                    assert_eq!((a.survival.health,a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(20.,20.,5.,0.));
+                    assert_eq!(a.drops.len(),2);assert!(a.survival.inventory.slots.iter().all(Option::is_none));
+                    assert!(a.survival.offhand().is_none());
+                    let rows=a.drops.clone();assert!(!a.update_world_if_playing(DT));assert_eq!(a.drops,rows);
+                }
+                "totem"=>{
+                    assert_eq!(a.screen,ShellScreen::Playing);assert!(!a.survival.is_dead());
+                    assert_eq!(a.survival.inventory.count_item(ITEM_TOTEM),0);
+                    assert!(a.survival.effects.has(EffectKind::Regeneration)&&a.survival.effects.has(EffectKind::Absorption)&&a.survival.effects.has(EffectKind::FireResistance));
+                    assert!(a.survival.absorption()>0.);assert!(a.drops.is_empty());
+                }
+                _=>unreachable!(),
+            }
+            if let Some(wear)=shield_before{assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-4));}
+            if scenario!="lethal"{assert_eq!(food(&a),(10.,0.,3.9));}
+            projection(&mut projection_bytes,scenario,&a,true);
+            println!("ZOMBIE_MELEE_ACTUAL_UNCHANGED_OK old={old} scenario={scenario} hp={} food={:?}",a.survival.health,food(&a));
+        }
+        let path=root.join("native-projection.txt");
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        use std::io::Write;f.write_all(projection_bytes.as_bytes()).unwrap();f.sync_all().unwrap();
+        println!("ZOMBIE_MELEE_NATIVE_PROJECTION_OK old={old} accepted=5 next_no_replay=5 unchanged=13");
+    }
+    #[test]
+    fn zombie_melee_policy_native_save_cold_projection(){
+        let old=match std::env::var("TC_ZOMBIE_WITNESS_OLD").unwrap().as_str(){"1"=>true,"0"=>false,_=>panic!("exact profile")};
+        let root=PathBuf::from(std::env::var_os("TC_ZOMBIE_SAVE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let root=root.canonicalize().unwrap();fs::write(root.join("zombie-melee-disposable.txt"),b"TECHCRAFT ZOMBIE MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let before=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(before);
+        for (name,sat) in [("zero",0.),("positive",1.)]{
+            let mut a=fixture(sat);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let stone=ItemStack::new(&a.items,ITEM_STONE,3);let torch=ItemStack::new(&a.items,ITEM_TORCH,2);
+            a.survival.set_offhand(Some(torch),&a.items).unwrap();
+            update(&mut a);
+            assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.survival.health,17.);
+            assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].id,ID);assert_eq!(a.mobs[0].attack_cooldown,1.);
+            assert!(!a.mobs[0].farm_kept&&a.mobs[0].eco_id.is_none());
+            let expected=positive_food(sat,3.9,old);assert_eq!(food(&a),expected);
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let g=save::game_from_bytes(&raw).unwrap();
+            // Ordinary non-FARM Zombie is not a persisted source, on
+            // either exact profile. Compare the native world projection
+            // independently of the intended player food delta.
+            assert!(g.world.farm_records().is_empty()&&g.world.drop_records().is_empty());
+            let world_bytes=save::game_to_bytes(&g.world,None,&Default::default());
+            fs::write(root.join(format!("{name}-world.dvxl")),world_bytes).unwrap();
+            let p=g.player.unwrap().survival;
+            assert_eq!((p.health,p.hunger,p.saturation,p.exhaustion),(17.,expected.0,expected.1,expected.2));
+            assert_eq!(p.inventory.slots[0],Some(stone));assert_eq!(p.offhand(),Some(torch));
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.survival.health,17.);assert_eq!(food(&cold),expected);
+            assert_eq!(cold.survival.inventory.slots[0],Some(stone));assert_eq!(cold.survival.offhand(),Some(torch));
+            assert!(!cold.mobs.iter().any(|m|m.id==ID));
+            update(&mut cold);
+            assert_eq!(cold.survival.health,17.);assert_eq!(food(&cold),expected);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            println!("ZOMBIE_MELEE_ACTUAL_COLD_OK old={old} name={name} source_before=1 farm_absent=1 cold_source_absent=1 stock_exact=1 food={expected:?} native_save_title=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+
+}
+// END singleton Zombie melee native matrix.
+
+
+// BEGIN singleton Zombie melee actual provenance negatives (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn zombie_melee_policy_native_receipt_refusals(){
+    let mut a=zombie_melee_native_matrix::fixture(0.);
+    // Genuine one native engine update returns the row; the following
+    // deliberate mutations exercise only receipt validation, not a
+    // fabricated native App attack or damage application.
+    let out=crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,true,-0.3,0.05);
+    assert_eq!(out.player_strikes.len(),1);
+    assert_eq!(out.single_native_zombie_melee_source(),Some(197));
+    assert!(a.has_single_native_zombie_melee(&out));
+    let witness=a.mobs[0].clone();
+    a.mobs.clear();assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs.push(witness.clone());a.mobs.push(witness.clone());
+    assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs.truncate(1);a.mobs[0].kind=MobKind::Spider;assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs[0]=witness.clone();a.mobs[0].pos.x+=0.1;assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs[0]=witness.clone();a.mobs[0].attack_cooldown=0.;assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs[0]=witness.clone();a.mobs[0].health=0.;assert!(!a.has_single_native_zombie_melee(&out));
+    a.mobs[0]=witness;assert!(a.has_single_native_zombie_melee(&out));
+    a.world=World::new(197);assert!(!a.has_single_native_zombie_melee(&out));
+    assert_eq!((a.survival.health,zombie_melee_native_matrix::food(&a)),(20.,(10.,0.,3.9)));
+    println!("ZOMBIE_MELEE_NATIVE_RECEIPT_REFUSALS_OK real_producer=1 missing=1 duplicate=1 kind=1 stale_pose=1 stale_cooldown=1 dead=1 nonresident=1 no_damage_or_food_write=1");
+}
+// END singleton Zombie melee actual provenance negatives.
+
+// BEGIN singleton Zombie melee previous native reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn zombie_melee_previous_reader_actual(){
+    use crate::item::{ITEM_STONE,ITEM_TORCH};
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_ZOMBIE_SAVE_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("zombie-melee-disposable.txt")).unwrap(),b"TECHCRAFT ZOMBIE MELEE DISPOSABLE 1\n");
+    for (name,hunger) in [("zero",9.),("positive",10.)]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();
+        let g=save::game_from_bytes(&raw).unwrap();
+        assert!(g.world.farm_records().is_empty()&&g.world.drop_records().is_empty());
+        assert_eq!(save::game_to_bytes(&g.world,None,&Default::default()),fs::read(root.join(format!("{name}-world.dvxl"))).unwrap());
+        let s=g.player.unwrap().survival;let r=ItemRegistry::new();
+        assert_eq!((s.health,s.hunger,s.saturation,s.exhaustion),(17.,hunger,0.,0.));
+        assert_eq!(s.inventory.slots[0],Some(ItemStack::new(&r,ITEM_STONE,3)));
+        assert_eq!(s.offhand(),Some(ItemStack::new(&r,ITEM_TORCH,2)));
+        assert_eq!(fs::read(&path).unwrap(),raw);
+    }
+    println!("ZOMBIE_MELEE_PREVIOUS_READER_OK actual_native_files=2 exact_health_food_stock_world=1 raw_unchanged=2");
+}
+// END singleton Zombie melee previous native reader.

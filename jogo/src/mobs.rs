@@ -4195,9 +4195,18 @@ pub struct PlayerStrike {
     pub cave_spider_bite:bool,
 }
 
+/// Transient provenance for the single supported native melee
+/// producer. It does not identify a Java damage type or persist.
+#[derive(Clone, Copy, Debug)]
+struct NativeZombieMeleeOwner{
+    id:u64,
+    strike:PlayerStrike,
+}
+
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
 #[derive(Clone, Debug, Default)]
 pub struct MobOutcome {
+    native_zombie_melee_owner:Option<NativeZombieMeleeOwner>,
     /// Dano total ao jogador neste passo.
     pub player_damage: f32,
     pub player_strikes: Vec<PlayerStrike>,
@@ -4269,16 +4278,41 @@ pub struct MobOutcome {
 
 impl MobOutcome {
     pub fn add_player_strike(&mut self, strike: PlayerStrike) {
+        // Every additional or other producer invalidates singleton
+        // provenance, even if a later shield filter leaves one row.
+        self.native_zombie_melee_owner=None;
         self.player_strikes.push(strike);
         self.player_damage += strike.damage;
         self.player_knockback = self.player_knockback + strike.knockback;
         self.player_wither_secs = self.player_wither_secs.max(strike.wither_secs);
     }
 
+    fn add_native_zombie_melee_strike(&mut self,id:u64,strike:PlayerStrike){
+        let empty=self.player_strikes.is_empty()&&self.player_damage==0.0
+            &&self.player_knockback==Vec3::ZERO&&self.player_wither_secs==0.0;
+        self.add_player_strike(strike);
+        if empty{self.native_zombie_melee_owner=Some(NativeZombieMeleeOwner{id,strike});}
+    }
+
+    pub(crate) fn single_native_zombie_melee_source(&self)->Option<u64>{
+        let owner=self.native_zombie_melee_owner?;
+        let s=owner.strike;
+        if self.player_strikes.len()!=1||self.player_strikes[0]!=s
+            ||!s.damage.is_finite()||s.damage<=0.0||self.player_damage!=s.damage
+            ||!s.source.x.is_finite()||!s.source.y.is_finite()||!s.source.z.is_finite()
+            ||!s.knockback.x.is_finite()||!s.knockback.y.is_finite()||!s.knockback.z.is_finite()
+            ||self.player_knockback!=s.knockback||self.player_wither_secs!=0.0
+            ||s.wither_secs!=0.0||s.husk_unarmed||s.cave_spider_bite{return None;}
+        Some(owner.id)
+    }
+
     /// `blocked` só recebe os contatos de mob desta batida; dano de
     /// outros sistemas fica fora desta função.
     pub fn filter_player_strikes(&mut self, mut blocked: impl FnMut(&PlayerStrike) -> bool) {
-        if self.player_strikes.is_empty() { return; }
+        if self.player_strikes.is_empty() {
+            self.native_zombie_melee_owner=None;
+            return;
+        }
         let mut damage = 0.0;
         let mut knockback = Vec3::ZERO;
         let mut wither_secs = 0.0_f32;
@@ -4292,6 +4326,7 @@ impl MobOutcome {
         self.player_damage = damage;
         self.player_knockback = knockback;
         self.player_wither_secs = wither_secs;
+        if self.single_native_zombie_melee_source().is_none(){self.native_zombie_melee_owner=None;}
     }
 }
 
@@ -6207,7 +6242,7 @@ fn update_mobs_full_impl(
             mob.attack_cooldown = def.attack_cooldown_secs;
             let damage = (def.damage + mob.effects.attack_bonus()).max(0.0);
             let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-            outcome.add_player_strike(PlayerStrike {
+            let strike=PlayerStrike {
                 source: mob.pos,
                 damage,
                 knockback: if mob.kind == MobKind::Ravager {
@@ -6220,7 +6255,13 @@ fn update_mobs_full_impl(
                 wither_secs: if mob.kind == MobKind::WitherSkeleton {
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
-            });
+            };
+            if mob.kind==MobKind::Zombie && mob.eco_id.is_none() && !mob.is_juvenile()
+                &&mob.health.is_finite()&&mob.health>0.0&&world.is_resident(mob.pos.block_pos()){
+                outcome.add_native_zombie_melee_strike(mob.id,strike);
+            }else{
+                outcome.add_player_strike(strike);
+            }
         }
         if mob.kind == MobKind::Ravager && mob.state == MobState::Chase {
             // Pisoteio: plantacao sob o corpo quebra (a casca
@@ -7417,3 +7458,45 @@ pub fn charge_at_strike(mobs:&mut [Mob],strike:Vec3){
         }
     }
 }
+
+
+// BEGIN singleton native Zombie melee receipt controls (test only).
+#[cfg(test)]
+mod zombie_melee_owner_controls{
+    use super::*;
+    fn row()->PlayerStrike{
+        PlayerStrike{source:Vec3::new(4.,90.,5.),damage:3.,knockback:Vec3::new(1.,3.,0.),
+            wither_secs:0.,husk_unarmed:false,cave_spider_bite:false}
+    }
+    fn owned()->MobOutcome{
+        let mut o=MobOutcome::default();o.add_native_zombie_melee_strike(17,row());o
+    }
+    #[test]
+    fn zombie_melee_owner_controls_private_refusals(){
+        let mut positive=owned();assert_eq!(positive.single_native_zombie_melee_source(),Some(17));
+        positive.filter_player_strikes(|_|false);assert_eq!(positive.single_native_zombie_melee_source(),Some(17));
+        let mut generic=MobOutcome::default();generic.add_player_strike(row());
+        assert!(generic.single_native_zombie_melee_source().is_none());
+        let mut mixed=owned();mixed.add_player_strike(row());
+        assert!(mixed.single_native_zombie_melee_source().is_none());
+        let mut calls=0;mixed.filter_player_strikes(|_|{calls+=1;calls==1});
+        assert_eq!(mixed.player_strikes.len(),1);assert!(mixed.single_native_zombie_melee_source().is_none());
+        let mut two=owned();two.add_native_zombie_melee_strike(18,row());
+        assert!(two.single_native_zombie_melee_source().is_none());
+        let mut blocked=owned();blocked.filter_player_strikes(|_|true);
+        assert!(blocked.player_strikes.is_empty()&&blocked.single_native_zombie_melee_source().is_none());
+        assert!(blocked.native_zombie_melee_owner.is_none());
+        let mut duplicated=owned();duplicated.player_strikes.push(row());
+        assert!(duplicated.single_native_zombie_melee_source().is_none());
+        let mut replaced=owned();replaced.player_strikes[0].source.x+=1.;
+        assert!(replaced.single_native_zombie_melee_source().is_none());
+        let mut total=owned();total.player_damage+=1.;assert!(total.single_native_zombie_melee_source().is_none());
+        let mut wrong=owned();wrong.player_knockback=Vec3::ZERO;assert!(wrong.single_native_zombie_melee_source().is_none());
+        let mut nonfinite=MobOutcome::default();let mut bad=row();bad.source.x=f32::NAN;
+        nonfinite.add_native_zombie_melee_strike(17,bad);assert!(nonfinite.single_native_zombie_melee_source().is_none());
+        let mut cleared=owned();cleared.player_strikes.clear();cleared.filter_player_strikes(|_|false);
+        assert!(cleared.native_zombie_melee_owner.is_none());
+        println!("ZOMBIE_MELEE_PRIVATE_OWNER_OK singleton_keep=1 generic_none=1 mixed=2 blocked=1 malformed=4 cleared=1");
+    }
+}
+// END singleton native Zombie melee receipt controls.
