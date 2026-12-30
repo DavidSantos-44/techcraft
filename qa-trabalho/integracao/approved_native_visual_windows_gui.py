@@ -147,12 +147,17 @@ def run(root,out,env,rows,tag):
     with stdout.open("xb") as f:
         p=subprocess.Popen(["cmd.exe","/d","/c","Jogar-Modelos.cmd"],cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT)
         try:
+            wait(p,lambda:"COMPOSITE_LAUNCHER_PREFLIGHT_OK updater_exact_off=1" in read(stdout),60)
             wait(p,lambda:"primeiro frame apresentado" in read(log),240)
             pid=wait(p,lambda:child(exe,p.pid),90);h=wait(p,lambda:hwnd_for(pid),90);focus(h)
             title=screenshot(h,out/(tag+"-title.png"))
             for n,row in enumerate(rows):enter(p,h,root,row,stdout,out,f"{tag}-{n}")
             assert u.PostMessageW(h,0x0010,0,0)
             p.wait(timeout=45);assert p.returncode==0
+        except Exception:
+            print("COMPOSITE_RELEASE_FAILED_STDOUT\n"+read(stdout),flush=True)
+            print("COMPOSITE_RELEASE_FAILED_GAME_LOG\n"+read(log),flush=True)
+            raise
         finally:
             if p.poll() is None:
                 subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],capture_output=True);p.wait(timeout=20)
@@ -161,6 +166,35 @@ def run(root,out,env,rows,tag):
     assert sha(exe)==digest
     copy(log,out/(tag+"-game.log"))
     print(f"COMPOSITE_RELEASE_PHYSICAL_PROCESS_OK tag={tag} same_pid={pid} rows={len(rows)} clean_close=1 title_sha={title}",flush=True)
+
+def guard_negatives(root,out,env):
+    # Exercise the SAME delivered .cmd on an isolated extracted clone.
+    # Restore exact bytes before the first positive physical launch.
+    before=inventory(root)
+    manifest=root/"manifesto-modelos.json";backup=out/"guard-manifest-saved.json"
+    updater=root/"atualizador.txt";updater_bytes=updater.read_bytes()
+    assert updater_bytes==b"off\n"
+    def rejected(tag,marker):
+        path=out/(tag+"-guard-stdout.log")
+        with path.open("xb") as f:
+            p=subprocess.Popen(["cmd.exe","/d","/c","Jogar-Modelos.cmd"],cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT)
+            try:p.wait(timeout=30)
+            finally:
+                if p.poll() is None:
+                    subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],capture_output=True);p.wait(timeout=20)
+        data=read(path);print(data,flush=True)
+        assert p.returncode==1 and marker in data and "COMPOSITE_LAUNCHER_PREFLIGHT_OK" not in data,(tag,p.returncode,data)
+        assert not (root/"jogo.log").exists(),"negative guard started player"
+    manifest.rename(backup)
+    try:rejected("missing-manifest","COMPOSITE_LAUNCHER_REFUSED manifest")
+    finally:backup.rename(manifest)
+    for tag,b in (("updater-extra",b"off\nextra\n"),("updater-crlf",b"off\r\n")):
+        try:
+            updater.write_bytes(b)
+            rejected(tag,"COMPOSITE_LAUNCHER_REFUSED updater_exact_bytes")
+        finally:updater.write_bytes(updater_bytes)
+    assert inventory(root)==before
+    print("COMPOSITE_LAUNCHER_NEGATIVE_GUARDS_OK missing_manifest=1 updater_extra=1 updater_crlf=1 exact_restore=1",flush=True)
 
 def main(archive,work,on,off):
     assert os.name=="nt";work.mkdir()
@@ -181,6 +215,8 @@ def main(archive,work,on,off):
         # absent case. The delivered launcher must preserve either.
         if art=="absent":env["TEXTURAS_MINECRAFT"]=str(pack)
         out=case/"evidence";out.mkdir()
+        guard_negatives(root,out,env)
+        assert inventory(outside)==before and sha(pack)==digest
         run(root,out,env,ROWS+[ROWS[0]],art+"-same-app")
         run(root,out,env,ROWS,art+"-cold")
         assert sha(pack)==digest and inventory(outside)==before and inventory(case/"empty-appdata")==external_appdata

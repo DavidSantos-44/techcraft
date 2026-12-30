@@ -34,10 +34,11 @@ jobs:
           import json,os,pathlib,subprocess,tomllib
           base="16f1b85c4f093c4505ca9924772940ae12ecdd6b"
           def git(*args):return subprocess.check_output(["git",*args])
-          previous="c001067ef743b3d847007eb4c19bf618877744a8"
-          assert git("rev-parse","HEAD^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==base
+          previous="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
           assert set(git("-C","..","diff","--name-only",previous,"HEAD").decode("utf-8").splitlines())=={
-              ".github/workflows/package-approved-native-visuals.yml","qa-trabalho/integracao/approved_native_visual_package.py"}
+              ".github/workflows/package-approved-native-visuals.yml","jogo/qa/approved-native-visual/Jogar-Modelos.cmd",
+              "qa-trabalho/integracao/approved_native_visual_windows_gui.py"}
           allow={".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs",
                  "qa-trabalho/integracao/approved_native_visual_package.py","qa-trabalho/integracao/approved_native_visual_windows_gui.py",
                  "jogo/qa/approved-native-visual/Jogar-Modelos.cmd","jogo/qa/approved-native-visual/LEIA-TESTE.txt",
