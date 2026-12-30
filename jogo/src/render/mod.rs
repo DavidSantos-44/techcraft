@@ -30556,7 +30556,7 @@ mod ordinary_swim_exhaustion_diagnostic{
         // physical keyboard delivery claims.
         if moving{a.keys.insert(KeyCode::KeyW);}
         if sprint{a.keys.insert(KeyCode::ShiftLeft);}
-        let (mut h,mut s,mut e)=(10.,sat,initial);
+        let (mut h,mut s,mut e)=(10.0_f32,sat,initial);
         let (mut horizontal,mut vertical)=(0.,0.);
         let mut first=None;let mut actual_first=None;
         for frame in 1..=FRAMES{

@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 9
+          fetch-depth: 10
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -41,21 +41,26 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c8f6059d162b604b9454baf8e8c46706ea014285
-          test "$(git rev-parse HEAD~2)" = a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
-          test "$(git rev-parse HEAD~3)" = 73e5bf7d47b96a582b13fbe4f7863bf6909c6622
-          test "$(git rev-parse HEAD~4)" = 595674768e50c697471a4c778994f075ec49200a
-          test "$(git rev-parse HEAD~5)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
-          test "$(git rev-parse HEAD~6)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
-          test "$(git rev-parse HEAD~7)" = 936e7c273a8bce2fde31e7fc5968b14d43454355
-          test "$(git rev-parse HEAD~8)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          test "$(git rev-parse HEAD^)" = da90f460935bc7a2f556163546c3822d49321c50
+          test "$(git rev-parse HEAD~2)" = c8f6059d162b604b9454baf8e8c46706ea014285
+          test "$(git rev-parse HEAD~3)" = a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          test "$(git rev-parse HEAD~4)" = 73e5bf7d47b96a582b13fbe4f7863bf6909c6622
+          test "$(git rev-parse HEAD~5)" = 595674768e50c697471a4c778994f075ec49200a
+          test "$(git rev-parse HEAD~6)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git rev-parse HEAD~7)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git rev-parse HEAD~8)" = 936e7c273a8bce2fde31e7fc5968b14d43454355
+          test "$(git rev-parse HEAD~9)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
           python - <<'PY'
           import subprocess
           def git(*args): return subprocess.check_output(["git",*args])
           a="jogo/src/render/mod.rs"
-          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,".github/workflows/qa-ordinary-swim-exhaustion.yml"}
+          paths=set(git("diff","--name-only","HEAD~2","HEAD").decode().splitlines())
           assert paths=={a,".github/workflows/qa-ordinary-swim-exhaustion.yml","docs/QA-ORDINARY-SWIM-EXHAUSTION.md"}
-          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          prior=git("show","HEAD^:"+a);old=git("show","HEAD~2:"+a);new=git("show","HEAD:"+a)
+          before=b"        let (mut h,mut s,mut e)=(10.,sat,initial);"
+          after=b"        let (mut h,mut s,mut e)=(10.0_f32,sat,initial);"
+          assert prior.count(before)==1 and new==prior.replace(before,after,1)
           marker=b"\n\n// BEGIN ordinary submerged swimming exhaustion diagnostic (test only)."
           assert new.startswith(old+marker) and new.count(marker)==1
           print("SWIM_EXHAUSTION_SCOPE_OK append_only_test=1 prior_runtime_and_tests_exact=1 physics_fluid_exact=1")
@@ -163,7 +168,7 @@ jobs:
           import os,subprocess
           from pathlib import Path
           marker=b"\n\n// BEGIN ordinary Peaceful health previous native reader (test only)."
-          candidate=subprocess.check_output(["git","show","HEAD~3:jogo/src/render/mod.rs"])
+          candidate=subprocess.check_output(["git","show","HEAD~4:jogo/src/render/mod.rs"])
           assert candidate.count(marker)==1
           fixture=marker+candidate.split(marker,1)[1]
           p=Path(os.environ["TC_HEALTH_PRIOR"])/"jogo/src/render/mod.rs"
@@ -233,7 +238,7 @@ jobs:
           import os,subprocess
           from pathlib import Path
           marker=b"\n\n// BEGIN ordinary starvation exact prior controls (append-only test only)."
-          candidate=subprocess.check_output(["git","show","HEAD~7:jogo/src/render/mod.rs"])
+          candidate=subprocess.check_output(["git","show","HEAD~8:jogo/src/render/mod.rs"])
           fixture=marker+candidate.split(marker,1)[1]
           p=Path(os.environ["SP_PRIOR"])/"jogo/src/render/mod.rs"
           old=subprocess.check_output(["git","-C",os.environ["SP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
