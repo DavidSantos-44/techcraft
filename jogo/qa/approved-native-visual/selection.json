@@ -1,0 +1,87 @@
+{
+  "source": "16f1b85c4f093c4505ca9924772940ae12ecdd6b",
+  "technical_run": 52636228296,
+  "worlds": [
+    {
+      "slug": "qa-modelos-nativos-199-204",
+      "name": "QA modelos nativos 199 204",
+      "seed": 73,
+      "author": "fixture",
+      "root_marker": "approved-rigs-visual-root.txt",
+      "root_sign": "TECHCRAFT APPROVED NATIVE VISUAL ROOT 1\n",
+      "room_marker": "approved-rigs-visual-room.txt",
+      "room_sign": "TECHCRAFT APPROVED NATIVE VISUAL FIXTURE 1\n"
+    },
+    {
+      "slug": "burro-e-mula-bau-e-inventario",
+      "name": "Burro e mula - bau e inventario",
+      "seed": 953,
+      "author": "qa_equine_cargo_stage",
+      "root_marker": "equine-cargo-bancada.cfg",
+      "root_sign": "TECHCRAFT EQUINE CARGO DISPOSABLE ROOT 1\n",
+      "room_marker": "equine-cargo-cena.cfg",
+      "room_sign": "TECHCRAFT EQUINE CARGO ROOM 1\n"
+    },
+    {
+      "slug": "equinos-burro-mula-e-cruzamento",
+      "name": "Equinos - burro mula e cruzamento",
+      "seed": 954,
+      "author": "qa_equine_breed_stage",
+      "root_marker": "equine-breed-bancada.cfg",
+      "root_sign": "TECHCRAFT EQUINE BREED DISPOSABLE ROOT 1\n",
+      "room_marker": "equine-breed-cena.cfg",
+      "room_sign": "TECHCRAFT EQUINE BREED ROOM 1\n"
+    },
+    {
+      "slug": "jaguatiricas-filhote-e-crescimento",
+      "name": "Jaguatiricas - filhote e crescimento",
+      "seed": 936,
+      "author": "qa_ocelot_breed_stage",
+      "root_marker": "ocelot-breed-bancada.cfg",
+      "root_sign": "TECHCRAFT OCELOT BREED DISPOSABLE ROOT 1\n",
+      "room_marker": "ocelot-breed-cena.cfg",
+      "room_sign": "TECHCRAFT OCELOT BREED ROOM 1\n"
+    },
+    {
+      "slug": "cavalo-esqueleto-armadilha-e-cavaleiros",
+      "name": "Cavalo esqueleto - armadilha e cavaleiros",
+      "seed": 956,
+      "author": "qa_skeleton_trap_stage",
+      "root_marker": "skeleton-trap-bancada.cfg",
+      "root_sign": "TECHCRAFT SKELETON TRAP DISPOSABLE ROOT 1\n",
+      "room_marker": "skeleton-trap-cena.cfg",
+      "room_sign": "TECHCRAFT SKELETON TRAP ROOM 1\n"
+    },
+    {
+      "slug": "cabana-trepadeiras-e-relogio",
+      "name": "Cabana, trepadeiras e relogio",
+      "seed": 191,
+      "author": "qa_general53_native_hut_clock_stage",
+      "root_marker": "approved-rigs-visual-root.txt",
+      "root_sign": "TECHCRAFT APPROVED NATIVE VISUAL ROOT 1\n",
+      "room_marker": "approved-rigs-visual-room.txt",
+      "room_sign": "TECHCRAFT APPROVED NATIVE VISUAL HUT 1\n"
+    }
+  ],
+  "features": [
+    "main-consolidada",
+    "qa-common-hopper-brewing",
+    "qa-common-hopper-dispenser",
+    "qa-hut-cat-native",
+    "qa-vine-worldgen",
+    "qa-native-clock-new-world",
+    "qa-grindstone-native",
+    "qa-stonecutter-native",
+    "qa-recovery-death-native",
+    "qa-recovery-native-items",
+    "qa-monster-mix-shared-cap",
+    "qa-general81-ordinary-composite",
+    "qa-g82-approved-main-visual-port",
+    "qa-g82-approved-ten-visuals",
+    "qa-irisara-native-visual",
+    "visual-shulker-astra",
+    "visual-morcego-astra",
+    "visual-approved-native-fallback",
+    "visual-approved-native-rigs"
+  ]
+}

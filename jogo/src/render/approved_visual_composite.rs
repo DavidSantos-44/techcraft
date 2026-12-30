@@ -366,4 +366,172 @@ mod on{
         assert_eq!(upload(&mut a),[0;7]);
         println!("COMPOSITE_ACTUAL_OK art={art} native_fixture=1 natural_hut=1 same_app_boundaries=4 native_motion=1 native_receipt=1 exact_cold=2 no_normal_activation=1");
     }
+
+    // Package-only author and actual all-sibling proof. These functions
+    // exist only in the test lib; the release binary contains no author.
+    #[test]
+    #[ignore="fresh private package author, never the distributed executable"]
+    fn approved_composite_package_author(){
+        let root=std::path::PathBuf::from(std::env::var_os("COMPOSITE_PACKAGE_AUTHOR_ROOT").unwrap());
+        assert!(root.is_absolute());std::fs::create_dir(&root).unwrap();
+        put(&root.join(scope::ROOT_MARKER),scope::ROOT_SIGN);
+        let e=prepare(&root,FIXTURE,true);
+        assert_eq!(entry(&root,FIXTURE).save_path,e.save_path);
+        assert_eq!(crate::shell::list_worlds(&root.join("mundos")).len(),1);
+        println!("COMPOSITE_PACKAGE_AUTHOR_OK one_fresh_fixture=1 native_farm=3 native_alz=1 no_product_write=1");
+    }
+    fn package_b_draw(a:&mut App,kind:usize,hid:Option<u32>,mid:Option<u64>,local:bool){
+        let (pos,expected)=if let Some(id)=hid{
+            let h=*a.horses.records().iter().find(|h|h.id==id).unwrap();
+            let v=a.horses.equine(id).unwrap();
+            let mut out=Vec::new();let scale=a.horses.native_visual(id).unwrap().0;
+            let(stride,amount)=a.horses.visual_stride(id);
+            equine_visual::vertices(&mut out,&h,v.species(),v.slots().is_some(),scale,stride,amount,
+                a.gfx.as_ref().unwrap().equine_atlas_start,a.light_at(h.pos+Vec3::new(0.,0.8,0.)));
+            (h.pos,out)
+        }else{
+            let m=a.mobs.iter().find(|m|Some(m.id)==mid).unwrap();assert_eq!(m.kind,MobKind::Ocelot);
+            let mut out=Vec::new();a.mob_vertices(&mut out,m);(m.pos,out)
+        };
+        assert!(!expected.is_empty()&&a.world.is_resident(pos.block_pos()));
+        aim(a,pos+Vec3::new(0.,0.,3.),pos+Vec3::new(0.,0.5,0.));
+        let before=package_state(a);
+        let all=a.take_entity_frame_with_view(1.25,None);let counts=upload(a);
+        let exact=|verts:&[GpuVertex]|verts.windows(expected.len()).any(|part|bytemuck::cast_slice::<_,u8>(part)==bytemuck::cast_slice::<_,u8>(&expected));
+        assert_eq!(&counts[..4],&[0;4]);
+        if local {
+            assert_eq!(&counts[4..],&[0;3]);assert!(exact(&all));
+            assert!(a.cangalha.borrow().is_none()&&a.roseta.borrow().is_none()&&a.vigilia.borrow().is_none());
+        }else{
+            assert!(counts[kind]>0&&!exact(&all));
+            let g=a.gfx.as_mut().unwrap();
+            let(mut c,mut r,mut v)=(g.cangalha.take(),g.roseta.take(),g.vigilia.take());
+            let original=a.take_entity_frame_with_view(1.25,None);
+            assert!(exact(&original));
+            let g=a.gfx.as_mut().unwrap();g.cangalha=c.take();g.roseta=r.take();g.vigilia=v.take();
+        }
+        assert_eq!(package_state(a),before);
+        println!("COMPOSITE_PACKAGE_B_DRAW_OK kind={kind} local={local} count={} exact_native_route=1",counts[kind]);
+    }
+    #[test]
+    #[ignore="actual Gfx all six sibling roots on an extracted quarantine clone"]
+    fn approved_composite_package_aggregate(){
+        let root=bound_root();assert!(scope::root_authenticated());
+        let names=PACKAGE_NAMES;
+        assert_eq!(crate::shell::list_worlds(&root.join("mundos")).len(),names.len());
+        let local=match std::env::var("COMPOSITE_PACKAGE_ART").unwrap().as_str(){"local"=>true,"absent"=>false,_=>panic!("art case")};
+        let(_event,w)=window();let mut a=Box::new(App::build(AudioEngine::silent_for_test));a.gfx=Some(Gfx::new(w).unwrap());
+        let g=a.gfx.as_ref().unwrap();assert_eq!(g.panda_native_art,[Some(local);2]);
+        assert_eq!(g.equine_native_local_art,Some(local));assert_eq!(g.ocelot_native_local_art,Some(local));
+        let mut first=true;
+        for (n,name) in names.into_iter().enumerate(){
+            let e=entry(&root,name);
+            if first{equine_egg_app::menu_open(&mut a,name,&e.save_path).unwrap();first=false;}
+            else{open_again(&mut a,&e);}
+            assert_eq!(a.approved_native_room,n==0||n==5);
+            assert!(a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap()==e.save_path.canonicalize().unwrap());
+            package_carriers(&a,n);
+            match n{
+                0=>{
+                    draw_mob(&mut a,PANDA_NORMAL,2,!local);draw_mob(&mut a,PANDA_BROWN,2,!local);
+                    draw_mob(&mut a,CAMEL_ID,3,true);
+                    let p=a.world.aldeia.lhamas[0].pos;aim(&mut a,p+Vec3::new(0.,0.,3.),p+Vec3::new(0.,0.6,0.));
+                    let _=a.take_entity_frame_with_view(1.25,None);assert!(upload(&mut a)[0]>0);assert!(pixels(&a,0,p+Vec3::new(0.,0.8,0.))>25);
+                }
+                1|2=>{
+                    let id=a.horses.records().iter().find(|h|a.horses.equine(h.id).is_some()).unwrap().id;
+                    package_b_draw(&mut a,4,Some(id),None,local);
+                }
+                4=>{
+                    // Identical native arm/approach from the accepted B4
+                    // proof: no rider/equipment created by this harness.
+                    assert_eq!(a.horses.records().len(),1);assert!(a.mobs.is_empty());
+                    a.player.pos=Vec3::new(16.5,220.,25.5);a.player.on_ground=true;assert!(a.update_world_if_playing(0.05));
+                    assert_eq!(a.horses.records().len(),4);
+                    assert_eq!(a.mobs.iter().filter(|m|m.trap_rider&&m.trap_mount.is_some()).count(),4);
+                    assert!(a.mobs.iter().all(|m|m.trap_equipment.as_ref().is_some_and(|g|g.bow().0.item==crate::item::ITEM_BOW&&g.helmet().is_some())));
+                    let ids=a.horses.records().iter().map(|h|h.id).collect::<Vec<_>>();
+                    for id in ids{package_b_draw(&mut a,6,Some(id),None,local);}
+                }
+                3=>{let id=a.mobs.iter().find(|m|m.kind==MobKind::Ocelot).unwrap().id;package_b_draw(&mut a,5,None,Some(id),local);}
+                5=>{
+                    let plan=(-5..=5).flat_map(|z|(-5..=5).map(move|x|(x,z)))
+                        .find_map(|r|crate::estruturas_menores::minor_plan(191,r,crate::estruturas_menores::MinorKind::WitchHut)).unwrap();
+                    let cat_at=plan.mobs.iter().find(|(k,_)|*k==MobKind::Cat).unwrap().1;
+                    a.world.generate_area(ChunkPos::from_world(plan.center.x,plan.center.z),2);
+                    a.player.pos=Vec3::new(plan.center.x as f32+0.5,plan.center.y as f32+4.,plan.center.z as f32+0.5);
+                    a.eco=None;a.village_timer=0.;assert!(a.update_world_if_playing(0.05));
+                    let id=a.mobs.iter().find(|m|m.kind==MobKind::Cat&&m.home_center==Some(plan.center)).unwrap().id;
+                    assert!(a.structures.delivered.contains(&cat_at));
+                    draw_mob(&mut a,id,1,true);
+                }
+                _=>unreachable!(),
+            }
+            let state=package_state(&a);save_title(&mut a);
+            let bytes=std::fs::read(&e.save_path).unwrap();
+            put(&root.join(format!("package-state-{n}.txt")),state.as_bytes());
+            put(&root.join(format!("package-save-{n}.dvxl")),&bytes);
+            open_again(&mut a,&e);assert_eq!(package_state(&a),state);
+            assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);assert_eq!(upload(&mut a),[0;7]);
+            save_title(&mut a);
+            // Re-save may update native metadata, but the persistable
+            // state must be exactly the witness after the cold open.
+            assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);
+            println!("COMPOSITE_PACKAGE_SIBLING_OK row={n} seed={} local={local} cold=1 title_zero=1",e.seed.unwrap());
+        }
+        let e=entry(&root,FIXTURE);open_again(&mut a,&e);assert!(a.approved_native_room);
+        assert_eq!(package_state(&a),std::fs::read_to_string(root.join("package-state-0.txt")).unwrap());
+        save_title(&mut a);
+        // Negative is created only AFTER all six packaged siblings have
+        // been observed, and only on this private aggregate copy.
+        let c=prepare(&root,CONTROL,false);open_again(&mut a,&c);assert!(!a.approved_native_room);
+        let _=a.take_entity_frame_with_view(1.25,None);assert_eq!(upload(&mut a),[0;7]);save_title(&mut a);
+        println!("COMPOSITE_PACKAGE_AGGREGATE_OK six_native_siblings=6 cold=6 return_to_A=1 unmarked_zero=1 local={local}");
+    }
+}
+
+const PACKAGE_NAMES:[&str;6]=[FIXTURE,"Burro e mula - bau e inventario","Equinos - burro mula e cruzamento",
+    "Jaguatiricas - filhote e crescimento","Cavalo esqueleto - armadilha e cavaleiros",HUT];
+const PACKAGE_SEEDS:[u64;6]=[73,953,954,936,956,191];
+fn package_carriers(a:&App,n:usize){
+    use crate::equine_cargo::Species;
+    assert_eq!(a.base_seed,PACKAGE_SEEDS[n]);assert_eq!(a.world.dimension,Dimension::Overworld);
+    assert!(a.horses.records().iter().all(|h|a.horses.equine(h.id).is_none_or(|v|v.species()!=Species::Zombie)));
+    match n{
+        0=>{
+            assert!(a.mobs.iter().any(|m|m.id==PANDA_NORMAL&&m.kind==MobKind::Panda));
+            assert!(a.mobs.iter().any(|m|m.id==PANDA_BROWN&&m.kind==MobKind::Panda&&m.is_juvenile()));
+            assert!(a.mobs.iter().any(|m|m.id==CAMEL_ID&&m.kind==MobKind::Camel&&m.mount_saddled()));
+            assert_eq!(a.world.aldeia.lhamas.len(),1);assert!(a.world.aldeia.lhamas[0].bau);
+        }
+        1=>{assert_eq!(a.horses.records().len(),2);for(id,sp)in[(953101,Species::Donkey),(953103,Species::Mule)]{assert_eq!(a.horses.equine(id).unwrap().species(),sp);}}
+        2=>{assert!((6..=8).contains(&a.horses.records().len()));for(id,sp)in[(954101,Species::Donkey),(954102,Species::Donkey),(954103,Species::Donkey),(954105,Species::Mule),(954106,Species::Mule)]{assert_eq!(a.horses.equine(id).unwrap().species(),sp);}}
+        3=>{for id in [931101,931103]{assert!(a.mobs.iter().any(|m|m.id==id&&m.kind==MobKind::Ocelot&&!m.is_juvenile()));}}
+        4=>{assert!((1..=4).contains(&a.horses.records().len()));assert!(a.horses.records().iter().all(|h|a.horses.equine(h.id).is_some_and(|v|v.species()==Species::Skeleton)));}
+        5=>{assert!(a.mobs.iter().filter(|m|m.kind==MobKind::Cat).all(|m|m.home_center.is_some()));}
+        _=>unreachable!(),
+    }
+}
+fn package_state(a:&App)->String{
+    format!("{} {:?} {:?} {:?} {:?} {:?} {:?}",fingerprint(a),a.horses.records(),a.horses.native_archive(),
+        a.horses.equine_archive(&a.items).unwrap(),crate::ocelot_record::snapshot(&a.mobs),crate::ocelot_lifecycle::snapshot(&a.mobs),
+        a.mobs.iter().filter(|m|m.trap_rider).map(|m|(m.id,m.trap_mount)).collect::<Vec<_>>())
+}
+#[test]
+#[ignore="private native reader of actual aggregate or extracted release saves"]
+fn approved_composite_package_reader(){
+    let root=bound_root();
+    let witness=match std::env::var("COMPOSITE_PACKAGE_READER").unwrap().as_str(){"aggregate"=>true,"release"=>false,_=>panic!("reader mode")};
+    for(n,name)in PACKAGE_NAMES.into_iter().enumerate(){
+        let e=entry(&root,name);let bytes=std::fs::read(&e.save_path).unwrap();
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        equine_egg_app::menu_open(&mut a,name,&e.save_path).unwrap();package_carriers(&a,n);
+        if witness{
+            assert_eq!(bytes,std::fs::read(root.join(format!("package-save-{n}.dvxl"))).unwrap());
+            assert_eq!(package_state(&a),std::fs::read_to_string(root.join(format!("package-state-{n}.txt"))).unwrap());
+        }
+        assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);
+        println!("COMPOSITE_PACKAGE_READER_ROOM_OK row={n} seed={} witness={witness} unchanged=1",PACKAGE_SEEDS[n]);
+    }
+    println!("COMPOSITE_PACKAGE_READER_OK six_native=6 bytes_unchanged=6 witness={witness}");
 }

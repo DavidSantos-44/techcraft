@@ -1,0 +1,23 @@
+TECHCRAFT - MODELOS NATIVOS 199-206 (previa isolada)
+Extraia em uma NOVA pasta. Coloque seu textures.zip ao lado do executavel
+como de costume, sem substituir seu jogo ou seus mundos pessoais.
+Abra Jogar-Modelos.cmd. Este pacote tem seis mundos de teste e um jogo;
+o atualizador fica desligado. Nao copie os mundos para outras instalacoes.
+
+O que conferir (so o visual que mudou):
+1. QA modelos nativos 199 204: lhama (bau, tapete e movimento); camelo
+   sentado/em movimento e com sela. O panda normal e marrom novo aparece
+   apenas se a arte local correspondente realmente estiver ausente.
+2. Cabana, trepadeiras e relogio: procure o gato nativo da cabana natural
+   nas coordenadas de ROTA-GATO.txt. Nao precisa testar cama ou trepadeiras.
+3. Nos outros quatro mundos, confira SOMENTE os modelos de burro/mula,
+   jaguatirica e cavalo-esqueleto quando a arte local correspondente
+   estiver ausente. Carga, adulto/filhote e cavaleiro mostram o visual em
+   estados reais; nao e necessario retestar a mecanica ja aprovada.
+   Com arte local presente ou indeterminada, o visual antigo local e
+   mantido: pule esses itens. Nao remova nem desative seu pacote de arte.
+4. Diga quais modelos mudaram e se algum ficou deformado, sumiu, duplicou
+   ou apresentou animacao errada. Salvar/sair e reabrir um mundo e opcional.
+
+Os modelos dos rascunhos 205 (cabra) e cavalo-zumbi nao fazem parte.
+Nao e uma liberacao em mundos comuns e nao substitui a Geral anterior.
