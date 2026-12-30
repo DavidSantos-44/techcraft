@@ -70,3 +70,21 @@ unresolved behavior question, not changed here.
 Only five paths: narrow production branch and existing new test in
 survival.rs, existing new test-only render suffix, exact original
 erroneous test assertion, this documentation and isolated workflow.
+
+## R3 harness continuation (no runtime or test change)
+
+Exact previous correction `23ba82d918eb42adf273029f7ecc80d593c844b8`,
+run 52770958617. Both operating systems passed the detached historical
+unit diagnostics, corrected induction/actual mining and native
+pickup/right-use, both current cold loads, the independent previous
+reader and all 11 existing survival tests. The overall jobs remained
+red: previous masmorra target exited 101 (five E0061 stale
+`Gerador::ativo` static calls and one E0308 typed-generator assertion).
+The wrapper invokes bash with errexit enabled; the earlier script
+`set -uo pipefail` did not disable it, so the second target did **not**
+execute. No current-target result was established. R3 changes only this
+workflow and ledger, explicitly capturing both cargo and tee statuses
+with errexit disabled during both pipelines and restoring it afterward.
+Both full logs are kept; any nonzero cargo or tee still makes the step
+red. No previous or current compiler failure is waived and no tests
+are repaired in this revision.

@@ -36,8 +36,12 @@ jobs:
         run: |
           python - <<'PY'
           import pathlib,subprocess
+          parent="23ba82d918eb42adf273029f7ecc80d593c844b8"
           base="87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a"
-          assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==parent
+          assert subprocess.check_output(["git","rev-parse","HEAD^^"],encoding="utf-8").strip()==base
+          latest=set(subprocess.check_output(["git","diff","--name-only",parent,"HEAD"],encoding="utf-8").splitlines())
+          assert latest=={".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},latest
           paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
           assert paths=={"jogo/src/survival.rs","jogo/src/render/mod.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},paths
           def data(path):
@@ -188,13 +192,23 @@ jobs:
           set -uo pipefail
           old="$RUNNER_TEMP/infested-silk-prior/jogo"
           current="$GITHUB_WORKSPACE/jogo"
+          # GitHub's bash wrapper enables errexit. Temporarily disable it
+          # for BOTH captured pipelines; otherwise the first red exits early.
+          set +e
           (cd "$old" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-prior.log"
-          prior_code=${PIPESTATUS[0]}
+          prior_status=("${PIPESTATUS[@]}")
           (cd "$current" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-current.log"
-          current_code=${PIPESTATUS[0]}
-          echo "INFESTED_SILK_MASMORRA_STATUS prior=$prior_code current=$current_code"
-          # No classifier that turns inherited failures green.
-          [ "$prior_code" -eq 0 ] && [ "$current_code" -eq 0 ]
+          current_status=("${PIPESTATUS[@]}")
+          set -e
+          prior_code=${prior_status[0]}
+          prior_tee=${prior_status[1]}
+          current_code=${current_status[0]}
+          current_tee=${current_status[1]}
+          echo "INFESTED_SILK_MASMORRA_STATUS prior=$prior_code current=$current_code prior_tee=$prior_tee current_tee=$current_tee"
+          # No classifier that turns inherited failures green or hides a log failure.
+          if [ "$prior_code" -ne 0 ] || [ "$current_code" -ne 0 ] || [ "$prior_tee" -ne 0 ] || [ "$current_tee" -ne 0 ]; then
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
