@@ -29362,3 +29362,119 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+// This is evidence of an ordinary native mining discrepancy, not a new
+// player capability. Each authored case is independent and uses real
+// selection, held-left break_tick, native drop/wear and Peixe admission.
+#[cfg(all(test,feature="qa-masmorra"))]
+#[test]
+fn infested_silk_touch_native_app_diagnostic(){
+    use crate::block::{AIR,STONE};
+    use crate::enchant::Enchantment;
+    use crate::item::{ItemId,ITEM_DIAMOND_PICKAXE,ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,
+        ITEM_MOSSY_STONE_BRICKS,ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS};
+    use crate::masmorra::infestada;
+    use crate::shell::Difficulty;
+    let seed=SEED;
+    let at=IVec3::new(8,151,8);
+    let feet=Vec3::new(8.5,150.,11.5);
+    let regular=[ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,
+        ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS];
+    let root=std::env::temp_dir().join(format!("tc-infest-silk-diagnostic-{}",std::process::id()));
+    std::fs::create_dir(&root).expect("fresh disposable root (never reuse)");
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());
+    // All six silk variants plus distinct plain/hand/peaceful/creative
+    // controls of the same real carrier, and ordinary stone.
+    let mut cases: Vec<(&str,BlockId,GameMode,Difficulty,Option<bool>,Option<ItemId>,usize,bool)>=
+        regular.into_iter().enumerate().map(|(i,expected)|{
+            let id=infestada(i);
+            assert_ne!(ItemId(id.0),expected);
+            ("silk",id,GameMode::Survival,Difficulty::Normal,Some(true),Some(ItemId(id.0)),0,i==0)
+        }).collect();
+    cases.extend([
+        ("plain",infestada(0),GameMode::Survival,Difficulty::Normal,Some(false),None,1,true),
+        ("hand",infestada(0),GameMode::Survival,Difficulty::Normal,None,None,1,false),
+        ("peaceful",infestada(0),GameMode::Survival,Difficulty::Peaceful,Some(false),None,0,false),
+        ("creative",infestada(0),GameMode::Creative,Difficulty::Normal,Some(false),None,0,false),
+        ("ordinary",STONE,GameMode::Survival,Difficulty::Normal,Some(true),Some(ITEM_STONE),0,false),
+    ]);
+    let mut cold=0;
+    for (i,(label,id,mode,difficulty,tool,drop_item,fish_count,cold_case)) in cases.into_iter().enumerate(){
+        let mut app=Box::new(App::build(AudioEngine::silent_for_test));
+        app.base_seed=seed;app.world=World::new(seed);app.eco=None;
+        app.survival=SurvivalState::new();app.survival.mode=mode;app.settings.difficulty=difficulty;
+        app.player=Player::new(feet);app.spawn=feet;
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        for x in 4..=12{for z in 4..=12{for y in 149..=154{
+            app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});
+        }}}
+        app.world.set_block(at,id);
+        assert!(app.world.is_resident(at));assert_eq!(app.world.get_block(at),id);
+        assert!(app.world.masmorra.peixes.is_empty());assert!(app.drops.is_empty());
+        assert!(app.mobs.is_empty(),"no other creature admission in authored mining fixture");
+        let dir=Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5)-app.player.eye();
+        app.player.yaw=(-dir.x).atan2(-dir.z);app.player.pitch=dir.y.atan2(dir.x.hypot(dir.z));
+        let hit=raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.).expect("actual selection");
+        assert_eq!((hit.block,hit.id),(at,id));
+        app.survival.inventory.slots[0]=tool.map(|silk|{
+            let mut stack=ItemStack::new(&app.items,ITEM_DIAMOND_PICKAXE,1);
+            if silk{stack.enchants.set(Enchantment::SilkTouch,1);}
+            stack
+        });
+        let before=app.held_stack();
+        app.mouse_left=true;let mut ticks=0;
+        for _ in 0..120{
+            app.break_tick(0.05);ticks+=1;
+            if app.world.get_block(at).is_air(){break;}
+        }
+        app.mouse_left=false;app.break_tick(0.);assert_eq!(app.world.get_block(at),AIR);
+        let after=app.held_stack();
+        let wear=if tool.is_some()&&mode==GameMode::Survival{1}else{0};
+        if let Some(mut expected)=before{
+            expected.durability=expected.durability.map(|d|d-wear);
+            assert_eq!(after,Some(expected));
+        }else{assert!(after.is_none());}
+        let actual:Vec<_>=app.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect();
+        let expected:Vec<_>=drop_item.into_iter().map(|item|(item,1)).collect();
+        assert_eq!(actual,expected);
+        assert_eq!(app.world.masmorra.peixes.len(),fish_count);
+        if fish_count==1{
+            let fish=app.world.masmorra.peixes[0];
+            assert_eq!(fish.vida,8.);assert_eq!(fish.pos.block_pos(),at);
+        }
+        println!("INFESTED_SILK_APP_NATIVE case={label} block={} actual_ticks={ticks} observed_drop={actual:?} fish={fish_count} wear={wear} ray=1",id.0);
+        if cold_case{
+            // Ordinary native Save game, exact existing file reader, then
+            // a *new* App load. No fake scope, no direct save serialization of
+            // the post-break result, no game/title click or OS-input claim.
+            let slug=format!("ordinary-{i}");
+            let save_dir=root.join("mundos").join(&slug);std::fs::create_dir_all(&save_dir).unwrap();
+            let path=save_dir.join("mundo.dvxl");
+            let entry=crate::shell::WorldEntry{name:slug.clone(),slug,dir:save_dir,
+                save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+            app.current_world=Some(entry.clone());
+            assert!(!path.exists());
+            let fish=app.world.masmorra.peixes.clone();
+            assert!(app.save_game(),"native save failed: {}",app.error_message);
+            let bytes=std::fs::read(&path).unwrap();
+            let read=save::game_from_bytes(&bytes).expect("current native archive reader");
+            assert_eq!(read.world.get_block(at),AIR);
+            assert_eq!(read.world.masmorra.peixes,fish);
+            assert_eq!(read.world.drop_records().iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),expected);
+            assert_eq!(read.player.unwrap().survival.inventory.held(),after);
+            drop(app);
+            let mut reopened=Box::new(App::build(AudioEngine::silent_for_test));
+            reopened.current_world=Some(entry);reopened.load_save_from(&path).expect("cold native App load");
+            assert_eq!(reopened.world.get_block(at),AIR);
+            assert_eq!(reopened.world.masmorra.peixes,fish);
+            assert_eq!(reopened.drops.iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),expected);
+            assert_eq!(reopened.held_stack(),after);
+            assert_eq!(std::fs::read(&path).unwrap(),bytes,"cold load must not rewrite save");
+            cold+=1;println!("INFESTED_SILK_APP_COLD case={label} current_reader=1 fresh_app=1 item_wear_exact=1 unchanged_archive=1 bytes={}",bytes.len());
+        }
+    }
+    assert_eq!(cold,2);
+    println!("INFESTED_SILK_APP_DIAGNOSTIC_OK observed_mismatches=6 controls=5 actual_held_left=11 native_cold=2");
+}

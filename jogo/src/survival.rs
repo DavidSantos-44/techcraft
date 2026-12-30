@@ -1433,3 +1433,54 @@ pub fn block_drops(
         has_entity,
     )
 }
+
+// Read-only behavioral diagnostic: this test records the exact historical
+// output, not desired behavior. See docs/infested-silk-touch-diagnostic.md.
+#[cfg(all(test,feature="qa-masmorra"))]
+#[test]
+fn infested_silk_touch_native_registry_diagnostic() {
+    use crate::block::{BlockRegistry, STONE, COBBLESTONE, STONE_BRICKS};
+    use crate::enchant::Enchantment;
+    use crate::item::{ItemId, ITEM_DIAMOND_PICKAXE, ITEM_STONE, ITEM_COBBLESTONE,
+        ITEM_STONE_BRICKS, ITEM_MOSSY_STONE_BRICKS, ITEM_CRACKED_STONE_BRICKS,
+        ITEM_CHISELED_STONE_BRICKS};
+    use crate::masmorra::infestada;
+    use crate::estruturas_menores::{MOSSY_STONE_BRICKS, CHISELED_STONE_BRICKS};
+    use crate::estruturas_restantes::CRACKED_STONE_BRICKS;
+    let blocks=BlockRegistry::new();
+    let items=ItemRegistry::new();
+    let plain=ItemStack::new(&items,ITEM_DIAMOND_PICKAXE,1);
+    let mut silk=plain; silk.enchants.set(Enchantment::SilkTouch,1);
+    let p=IVec3::new(8,151,8);
+    let regular=[
+        (STONE,ITEM_STONE),(COBBLESTONE,ITEM_COBBLESTONE),
+        (STONE_BRICKS,ITEM_STONE_BRICKS),(MOSSY_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS),
+        (CRACKED_STONE_BRICKS,ITEM_CRACKED_STONE_BRICKS),
+        (CHISELED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS),
+    ];
+    for (i,(ordinary,expected)) in regular.into_iter().enumerate() {
+        let id=infestada(i);
+        let historical=ItemId(id.0);
+        assert_ne!(historical,expected);
+        assert_eq!(items.get(expected).unwrap().places,Some(ordinary));
+        assert_eq!(items.get(historical).unwrap().places,Some(id));
+        assert_eq!(items.item_for_block(ordinary),Some(expected));
+        let d=blocks.get(id);
+        for held in [None,Some(plain)] {
+            assert!(block_drops_with(None,id,d,p,held,&items,None,true).is_empty());
+            assert!(block_drops(id,d,p,held,&items,None,true).is_empty());
+        }
+        let raw=block_drops_with(None,id,d,p,Some(silk),&items,None,true);
+        let actual=block_drops(id,d,p,Some(silk),&items,None,true);
+        assert_eq!(actual,raw);
+        assert_eq!(actual,vec![ItemStack::new(&items,historical,1)]);
+        assert_ne!(actual[0].item,expected,"diagnostic must not claim a correction");
+        let time=break_time(d,Some(plain),&items,GameMode::Survival).unwrap();
+        let ordinary_time=break_time(blocks.get(ordinary),Some(plain),&items,GameMode::Survival).unwrap();
+        assert!(time<ordinary_time);
+        println!("INFESTED_SILK_REGISTRY_MISMATCH variant={i} infested_block={} observed_item={} observed_places={} expected_item={} expected_places={} count=1 plain_empty=1 hand_empty=1 break_time={time:.5} ordinary_time={ordinary_time:.5}",id.0,actual[0].item.0,items.get(actual[0].item).unwrap().places.unwrap().0,expected.0,ordinary.0);
+    }
+    let stone=block_drops_with(None,STONE,blocks.get(STONE),p,Some(silk),&items,None,true);
+    assert_eq!(stone,vec![ItemStack::new(&items,ITEM_STONE,1)]);
+    println!("INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK observed_mismatches=6 runtime_raw_equal=6 regular_stone_control=1");
+}

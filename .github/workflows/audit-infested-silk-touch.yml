@@ -1,0 +1,87 @@
+name: Infested Silk Touch native discrepancy diagnostic only
+on:
+  push:
+    branches: ['dot/qa-infested-silk-touch-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  infested-silk-touch-diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact parent and test-only append scope
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess
+          base="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
+          assert paths=={"jogo/src/survival.rs","jogo/src/render/mod.rs",".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},paths
+          for path,fun in [
+              ("jogo/src/survival.rs",b"infested_silk_touch_native_registry_diagnostic"),
+              ("jogo/src/render/mod.rs",b"infested_silk_touch_native_app_diagnostic"),
+          ]:
+              old=subprocess.check_output(["git","show",base+":"+path])
+              new=subprocess.check_output(["git","show","HEAD:"+path])
+              working=pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")
+              assert working==new and new.startswith(old),"existing source bytes changed: "+path
+              append=new[len(old):]
+              assert append.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
+              assert append.count(b'#[test]')==1 and append.count(b'fn '+fun+b'(')==1
+              assert append.count(b'\nfn ')==1
+          print("INFESTED_SILK_SOURCE_SCOPE_OK exact_parent=1 paths=4 production_prefixes_exact=2")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Six exact registry and native runtime loot receipts
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib survival::infested_silk_touch_native_registry_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-registry.log"
+          [ "$(grep -c 'INFESTED_SILK_REGISTRY_MISMATCH variant=' "$RUNNER_TEMP/infested-silk-registry.log")" -eq 6 ]
+          grep -q 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK observed_mismatches=6 runtime_raw_equal=6 regular_stone_control=1' "$RUNNER_TEMP/infested-silk-registry.log"
+      - name: Real App held-left mining and current native archive cold load
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_silk_touch_native_app_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-app.log"
+          grep -q 'INFESTED_SILK_APP_DIAGNOSTIC_OK observed_mismatches=6 controls=5 actual_held_left=11 native_cold=2' "$RUNNER_TEMP/infested-silk-app.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: infested-silk-diagnostic-${{ matrix.os }}-logs
+          path: |
+            ${{ runner.temp }}/infested-silk-registry.log
+            ${{ runner.temp }}/infested-silk-app.log
+          if-no-files-found: warn
