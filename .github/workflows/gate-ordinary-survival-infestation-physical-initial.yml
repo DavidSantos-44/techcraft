@@ -35,8 +35,12 @@ jobs:
           def git(*a):return subprocess.check_output(["git",*a])
           parent="0d023cc989044c7c147b14a613e5d35ddbab1f76"
           r2="731f62dfb34a6a458153e6bf6627d3eb6d998e50"
-          assert git("rev-parse","HEAD^").decode().strip()==parent
+          physical_r1="db0155a18b4d9bd6c4486db3ee565ceb07d70145"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r1
+          assert git("rev-parse",physical_r1+"^").decode().strip()==parent
           assert git("rev-parse",parent+"^").decode().strip()==r2
+          delta=set(git("diff","--name-only",physical_r1,"HEAD").decode().splitlines())
+          assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
               ".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml",
@@ -53,6 +57,16 @@ jobs:
           old_end=b"\n      - name: Independent exact pristine initial archive clones"
           new_end=b"\n      - name: Build actual optimized release and native read-only foreground witnesses"
           assert old[old.index(start):old.index(old_end)]==new[new.index(start):new.index(new_end)]
+          p="qa-trabalho/integracao/ordinary_survival_physical_windows.py"
+          old_py=git("show",physical_r1+":"+p);new_py=git("show","HEAD:"+p)
+          key_start=b"\ndef key(hwnd,vk):"
+          key_end=b"\ndef wait(p,predicate,seconds=180):"
+          assert old_py[:old_py.index(key_start)]==new_py[:new_py.index(key_start)]
+          assert old_py[old_py.index(key_end):]==new_py[new_py.index(key_end):]
+          key=new_py[new_py.index(key_start):new_py.index(key_end)]
+          assert b"arrows={37:0xe04b,38:0xe048,39:0xe04d,40:0xe050}" in key
+          assert b"u.MapVirtualKeyW(extended,3)" in key and b"flags==9 and (flags|2)==11" in key
+          print("SURV_PHYSICAL_R2_ARROW_SCOPE_OK exact_db_parent=1 only_key_helper_changed=1 r1_actual_down_base50_red=1")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py
@@ -283,6 +297,11 @@ jobs:
           grep -Fq "SURV_PHYSICAL_INITIAL_FINAL_OK actual_same_app_six=6 actual_cold_six=6 out_of_order_reset_normal=1 readers_each=2 pristine_exact=1 no_full_gameplay_package_claim=1" "$RUNNER_TEMP/surv-physical-initial.log"
           grep -Fq "SURV_PHYSICAL_OUT_OF_ORDER_OK peaceful_exit_relaunch=1 visible_reset_normal=1 actual_normal_starvation_save=1" "$RUNNER_TEMP/surv-physical-initial.log"
           test "$(grep -c 'SURV_PHYSICAL_SAVE_OK slug=' "$RUNNER_TEMP/surv-physical-initial.log")" = 13
+          for pair in 37:e04b 39:e04d 40:e050; do
+            vk="${pair%:*}"; scan="${pair#*:}"
+            grep -Eq "SURV_PHYSICAL_ARROW_MAPPING vk=$vk .*extended=$scan reverse=$vk" "$RUNNER_TEMP/surv-physical-initial.log"
+            grep -Fq "SURV_PHYSICAL_ARROW_INPUT_OK vk=$vk scan=$scan flags=9/11 async_down_up=1 foreground=1" "$RUNNER_TEMP/surv-physical-initial.log"
+          done
       - name: Independent pristine initial author archive tree unchanged even if physical gate fails
         if: always() && steps.physical.outcome != 'skipped'
         shell: bash

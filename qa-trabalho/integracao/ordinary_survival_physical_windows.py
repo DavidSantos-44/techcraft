@@ -98,7 +98,20 @@ def key(hwnd,vk):
     assert u.GetForegroundWindow()==hwnd
     scan=u.MapVirtualKeyW(vk,4);assert scan
     assert u.MapVirtualKeyW(scan,3)==vk,(vk,scan)
+    # A generic VK can map to a nonextended keypad scan (R1 actual
+    # Down -> 0x50). Winit dispatches PhysicalKey::Code, so the four
+    # dedicated navigation arrows require their E0 prefix instead.
+    arrows={37:0xe04b,38:0xe048,39:0xe04d,40:0xe050}
+    if vk in arrows:
+        extended=arrows[vk];base=extended&255
+        assert scan in (base,extended),(vk,scan,extended)
+        base_reverse=u.MapVirtualKeyW(base,3)
+        reverse=u.MapVirtualKeyW(extended,3)
+        assert reverse==vk,(vk,extended,reverse)
+        print(f"SURV_PHYSICAL_ARROW_MAPPING vk={vk} mapped={scan:x} base={base:x} base_reverse={base_reverse} extended={extended:x} reverse={reverse}",flush=True)
+        scan=extended
     flags=8|(1 if scan>>8==0xe0 else 0);assert scan>>8 in (0,0xe0)
+    if vk in arrows:assert flags==9 and (flags|2)==11
     assert not u.GetAsyncKeyState(vk)&0x8000,("key already held",vk)
     def emit(f):
         i=INPUT();i.type=1;i.union.ki=KEYBDINPUT(0,scan&255,f,0,0)
@@ -109,6 +122,7 @@ def key(hwnd,vk):
     finally:emit(flags|2)
     time.sleep(.32);assert u.GetForegroundWindow()==hwnd and not u.GetAsyncKeyState(vk)&0x8000
     print(f"SURV_PHYSICAL_KEY_OK vk={vk} scan={scan:x} async_down_up=1",flush=True)
+    if vk in arrows:print(f"SURV_PHYSICAL_ARROW_INPUT_OK vk={vk} scan={scan:x} flags=9/11 async_down_up=1 foreground=1",flush=True)
 
 def wait(p,predicate,seconds=180):
     for _ in range(seconds*2):
