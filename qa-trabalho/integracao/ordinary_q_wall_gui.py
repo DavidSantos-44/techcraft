@@ -340,7 +340,7 @@ def main():
                 s.wait("QW_Q_RECEIPT", 30)
                 s.wait("QW_BACKED", 40)
                 keys.up("s")
-                s.wait("QW_FIRST_PENETRATION", 40)
+                s.wait("QW_FIRST_WALL_STOP", 40)
                 s.wait("QW_LANDED", 80)
                 keys.tap("Escape")
                 s.wait("QW_PAUSED")

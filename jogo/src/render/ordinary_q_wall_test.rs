@@ -1,4 +1,4 @@
-//! Diagnostic only: real OS events into original App, observe native state.
+//! Test-only real OS events into App, observe native state after dry toss fix.
 //! Never called or compiled by a normal executable.
 use super::*;
 use crate::{block::AIR,item::{ITEM_STONE,ITEM_TORCH},save::{PlayerSave,SaveExtras}};
@@ -134,7 +134,7 @@ fn depth(w:&World,d:&DroppedItem)->f32{
 struct Observer{
     app:Box<App>,path:PathBuf,initial:Vec<u8>,cold:Option<DroppedItem>,
     title_seen:bool,worlds_seen:bool,ready:bool,q:u32,q_up:bool,s_down:bool,s_up:bool,
-    previous:Option<DroppedItem>,penetrated:bool,crossed_center:bool,crossed_full:bool,
+    previous:Option<DroppedItem>,wall_stopped:bool,crossed_center:bool,crossed_full:bool,
     backed:bool,rest:u32,landed:bool,saved:bool,finished:bool,frames:u32,start:Instant,
 }
 impl Observer{
@@ -156,6 +156,7 @@ impl Observer{
             assert_eq!(self.app.survival.mode,GameMode::Survival);
             if let Some(row)=self.cold{
                 assert_eq!(self.only_drop(),row,"cold first native callback");
+                assert_eq!(depth(&self.app.world,&row),0.);assert!(row.pos.x+0.15<=6.);
                 assert_eq!(fs::read(&self.path).unwrap(),self.initial);
                 self.finished=true;say("QW_COLD_OK native_menu=1 exact_row=1 stock=2 unchanged_file=1");
                 // End this disposable observer after the exact cold sample.
@@ -172,13 +173,22 @@ impl Observer{
         let d=self.only_drop();
         assert_eq!(crate::fluid::water_contact_body(&self.app.world,d.pos-Vec3::new(0.,0.15,0.),0.125,0.25),Vec3::ZERO);
         self.frames+=1;
-        if !self.penetrated&&depth(&self.app.world,&d)>0.{
+        assert_eq!(depth(&self.app.world,&d),0.,"native Q wall overlap on frame {}",self.frames);
+        if !self.wall_stopped{
             let prev=self.previous.expect("native prior frame");
-            assert_eq!(depth(&self.app.world,&prev),0.);
-            assert!(crate::drops::overlaps_solid(&self.app.world,d.pos,0.15));
-            self.penetrated=true;
-            say(&format!("QW_FIRST_PENETRATION frame={} previous={} current={} depth={} actual_drop_dt={} age={} delay={}",
-                self.frames,prev.pos.x,d.pos.x,depth(&self.app.world,&d),d.age-prev.age,d.age,d.pickup_delay));
+            let actual_dt=d.age-prev.age;
+            assert!(actual_dt>=0.&&actual_dt<=0.050001);
+            // Detached predicted horizontal candidate only; never applied
+            // to App. Uses the actual completed drop age delta.
+            let mut would=prev;would.pos.x=prev.pos.x+prev.vel.x*actual_dt;
+            if prev.vel.x>0.&&depth(&self.app.world,&would)>0.{
+                assert!(crate::drops::overlaps_solid(&self.app.world,would.pos,0.15));
+                assert_eq!(d.pos.x.to_bits(),prev.pos.x.to_bits());
+                assert_eq!(d.vel.x,0.);assert!(d.pos.x+0.15<=6.);
+                self.wall_stopped=true;
+                say(&format!("QW_FIRST_WALL_STOP frame={} previous={} would={} actual={} would_depth={} actual_depth=0 native_vx={} actual_drop_dt={}",
+                    self.frames,prev.pos.x,would.pos.x,d.pos.x,depth(&self.app.world,&would),d.vel.x,actual_dt));
+            }
         }
         self.crossed_center|=d.pos.x>6.;
         self.crossed_full|=d.pos.x-0.15>=7.;
@@ -186,10 +196,11 @@ impl Observer{
             assert!(self.s_down);self.backed=true;
             say(&format!("QW_BACKED native_distance={}",(self.app.player.pos-START).length()));
         }
-        if self.penetrated&&d.vel==Vec3::ZERO&&self.previous.is_some_and(|p|p.pos==d.pos){
+        if self.wall_stopped&&d.vel==Vec3::ZERO&&self.previous.is_some_and(|p|p.pos==d.pos){
             self.rest+=1;
         }else{self.rest=0;}
         if !self.landed&&self.rest>=3&&self.backed&&self.s_up{
+            assert!(!self.crossed_center&&!self.crossed_full&&d.pos.x+0.15<=6.);
             self.landed=true;
             say(&format!("QW_LANDED frames={} pos={:?} center_crossed={} fully_crossed={} wall_depth={} stock=2 one_drop=1",
                 self.frames,d.pos,self.crossed_center,self.crossed_full,depth(&self.app.world,&d)));
@@ -258,7 +269,7 @@ impl ApplicationHandler for Observer{
         }
         if pre_save&&self.app.screen==ShellScreen::Title{
             let old=row.unwrap();let g=read_game(&self.path);
-            assert_eq!(saved_row(&g),old);
+            assert_eq!(saved_row(&g),old);assert_eq!(depth(&g.world,&old),0.);assert!(old.pos.x+0.15<=6.);
             assert_ne!(fs::read(&self.path).unwrap(),self.initial);
             write_new(&self.path.parent().unwrap().parent().unwrap().parent().unwrap().join("q-wall-landing.txt"),receipt(&old).as_bytes());
             self.saved=true;self.finished=true;
@@ -288,11 +299,11 @@ fn ordinary_q_wall_native_gui(){
     let event_loop=builder.build().unwrap();event_loop.set_control_flow(ControlFlow::Poll);
     let mut app=Box::new(App::build(AudioEngine::silent_for_test));app.init_shell();
     let mut o=Observer{app,path,initial,cold,title_seen:false,worlds_seen:false,ready:false,q:0,q_up:false,s_down:false,s_up:false,
-        previous:None,penetrated:false,crossed_center:false,crossed_full:false,backed:false,rest:0,landed:false,saved:false,finished:false,frames:0,start:Instant::now()};
+        previous:None,wall_stopped:false,crossed_center:false,crossed_full:false,backed:false,rest:0,landed:false,saved:false,finished:false,frames:0,start:Instant::now()};
     event_loop.run_app(&mut o).unwrap();
     assert!(o.finished&&o.title_seen&&o.worlds_seen&&o.ready);
     assert!(o.app.startup_error.is_none());
-    if o.cold.is_none(){assert!(o.saved&&o.penetrated&&o.landed&&o.q==1&&o.q_up&&o.s_up);}
+    if o.cold.is_none(){assert!(o.saved&&o.wall_stopped&&o.landed&&o.q==1&&o.q_up&&o.s_up);}
     else{assert_eq!(fs::read(&o.path).unwrap(),o.initial);}
     say("QW_GUI_PROCESS_OK");
 }
@@ -305,7 +316,87 @@ fn ordinary_q_wall_prior_reader(){
     let before=(fs::read(&old).unwrap(),fs::read(&new).unwrap());
     let o=read_game(&old);assert!(o.world.drop_records().is_empty());check_stock(&o.player.unwrap().survival,3);
     let n=read_game(&new);let row=saved_row(&n);
+    assert_eq!(depth(&n.world,&row),0.);assert!(row.pos.x+0.15<=6.);
     assert_eq!(fs::read_to_string(root.join("q-wall-landing.txt")).unwrap(),receipt(&row));
     assert_eq!((fs::read(old).unwrap(),fs::read(new).unwrap()),before);
     say("QW_PRIOR_READER_OK exact_native_row=1 pristine_stock=3 final_stock=2 no_writes=1");
+}
+
+
+// Differential native-motion controls only. These detached authored
+// bodies are deliberately NOT the actual OS Q witness above.
+#[test]
+fn ordinary_q_wall_motion_controls(){
+    use crate::{block::{fluid_block,FluidKind,WATER,LAVA,WATER_FALLING},chunk::Chunk,item::Inventory};
+    let output=PathBuf::from(std::env::var_os("TC_QW_CONTROLS").expect("explicit controls output"));
+    assert!(output.is_absolute());
+    assert!(!output.exists());
+    let r=ItemRegistry::new();
+    // Bound actual native Q direction projection on the f32 yaw/pitch grid.
+    let mut max_bits=0u32;
+    for i in 0..4096{
+        let mut p=Player::new(START);p.yaw=(i as f32)*std::f32::consts::TAU/4096.;
+        for pitch in [-1.54,-1.0,-0.5,0.,0.5,1.0,1.54]{
+            p.pitch=pitch;let dir=p.look_dir();
+            let x=dir.x*4.;let z=dir.z*4.;let bits=(x*x+z*z).to_bits();
+            max_bits=max_bits.max(bits);
+        }
+    }
+    assert!(max_bits<=16.0f32.to_bits()+4,"native Q projection bound");
+    let mut out=format!("native_q_projection_max_bits={max_bits:08x}\n");
+    for name in ["open","stationary","embedded","fast","still_water","flowing_canal","vertical_water","lava","unknown_neighbor"]{
+        let mut w=World::new(SEED);w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+        for x in 0..16{for z in 0..16{w.set_block_quiet(IVec3::new(x,80,z),STONE);}}
+        let mut pos=Vec3::new(4.5,82.62,8.5);let mut vel=Vec3::new(4.,1.5,0.);
+        let mut steps=20;
+        if ["embedded","fast","still_water","vertical_water","lava"].contains(&name){
+            for z in 5..=11{for y in 81..=84{w.set_block_quiet(IVec3::new(6,y,z),STONE);}}
+        }
+        match name{
+            "open"=>{},
+            "stationary"=>{pos.y=81.15;vel=Vec3::ZERO;},
+            "embedded"=>{pos.x=6.10;assert!(crate::drops::overlaps_solid(&w,pos,0.15));steps=5;},
+            "fast"=>{pos.x=5.84;vel.x=8.;steps=3;},
+            "still_water"|"vertical_water"|"lava"=>{
+                pos=Vec3::new(5.84,81.15,8.5);vel=Vec3::new(4.,0.,0.);steps=3;
+                let material=match name{"still_water"=>WATER,"vertical_water"=>WATER_FALLING,_=>LAVA};
+                for x in 2..=5{for z in 5..=11{w.set_block_quiet(IVec3::new(x,81,z),material);}}
+            },
+            "flowing_canal"=>{
+                for x in 7..16{for z in [7,9]{for y in 81..=82{w.set_block_quiet(IVec3::new(x,y,z),STONE);}}}
+                for y in 81..=82{w.set_block_quiet(IVec3::new(7,y,8),STONE);}
+                w.set_block_quiet(IVec3::new(8,81,8),WATER);
+                for i in 1..=7{w.set_block_quiet(IVec3::new(8+i,81,8),fluid_block(FluidKind::Water,i as u8,false));}
+                pos=Vec3::new(10.5,81.15,8.5);vel=Vec3::ZERO;
+            },
+            "unknown_neighbor"=>{pos.x=15.84;steps=3;assert!(!w.is_resident(IVec3::new(16,82,8)));},
+            _=>unreachable!()
+        }
+        let feet=pos-Vec3::new(0.,0.15,0.);
+        let (wet,flow)=crate::fluid::water_contact(&w,crate::math::Aabb{
+            min:feet-Vec3::new(0.125,0.,0.125),max:feet+Vec3::new(0.125,0.25,0.125)},true);
+        assert_eq!(flow,crate::fluid::water_contact_body(&w,feet,0.125,0.25));
+        match name{
+            "still_water"=>assert!(wet&&flow==Vec3::ZERO),
+            "flowing_canal"=>assert!(wet&&flow.x>0.),
+            "vertical_water"=>assert!(wet&&flow.x==0.&&flow.z==0.&&flow.y<0.),
+            "lava"=>assert!(!wet&&crate::block::is_lava(w.get_block(pos.block_pos()))),
+            _=>assert!(!wet)
+        }
+        let mut inventory=Inventory::new();inventory.slots[5]=Some(ItemStack::new(&r,ITEM_TORCH,2));
+        let initial_slots=inventory.slots;
+        let mut drop=DroppedItem::new(ItemStack::new(&r,ITEM_STONE,1),pos,vel);
+        drop.pickup_delay=1.;
+        let far=Vec3::new(40.,81.,40.);let mut drops=vec![drop];
+        for i in 0..steps{
+            let dt=[0.05,0.016,0.033,0.05][i%4];
+            assert_eq!(update_drops(&mut drops,&w,far,&mut inventory,&r,dt),0);
+            assert_eq!(drops.len(),1);check_drop(&drops[0]);
+            assert_eq!(inventory.slots,initial_slots);assert_eq!(inventory.selected,0);
+            out.push_str(&format!("{name} frame={i} {}",receipt(&drops[0])));
+            out.push_str(&format!("slots={:?} selected={}\n",inventory.slots,inventory.selected));
+        }
+    }
+    write_new(&output,out.as_bytes());
+    say("QW_MOTION_CONTROLS_OK free=1 stationary=1 embedded=1 fast=1 still=1 flowing=1 vertical=1 lava=1 unknown=1 q_grid=28672");
 }

@@ -141,6 +141,24 @@ fn move_horizontal(world: &World, pos: Vec3, vel: &mut Vec3, dt: f32, half: f32)
     next
 }
 
+// Ordinary dry toss only: native Q moves at most 4 m/s horizontally,
+// allowing four float ULPs in its squared speed for sin/cos rounding.
+// Leave water (even with no horizontal current), lava, unknown cells,
+// embedded items, faster archive velocities and zero-dt paths unchanged.
+fn ordinary_dry_horizontal_eligible(world:&World,pos:Vec3,vel:Vec3,dt:f32,in_water:bool)->bool{
+    let speed2=vel.x*vel.x+vel.z*vel.z;
+    if in_water||!(speed2>0.&&speed2<=f32::from_bits(16.0f32.to_bits()+4))
+        ||!(dt>0.&&dt<=0.05){return false;}
+    let end=Vec3::new(pos.x+vel.x*dt,pos.y,pos.z+vel.z*dt);
+    let min=Vec3::new(pos.x.min(end.x)-0.15,pos.y-0.15,pos.z.min(end.z)-0.15).block_pos();
+    let max=Vec3::new(pos.x.max(end.x)+0.15,pos.y+0.15,pos.z.max(end.z)+0.15).block_pos();
+    for y in min.y..=max.y{for z in min.z..=max.z{for x in min.x..=max.x{
+        let p=crate::math::IVec3::new(x,y,z);
+        if !world.is_resident(p)||crate::block::is_fluid(world.get_block(p)){return false;}
+    }}}
+    !overlaps_solid(world,pos,0.15)
+}
+
 /// Atualiza todos os drops e coleta os que encostaram no jogador.
 /// Devolve quantos itens (unidades) foram coletados neste passo.
 pub fn update_drops(
@@ -161,9 +179,13 @@ pub fn update_drops(
         }
         // Correnteza transporta o item (inclusive pousado no piso);
         // água parada não empurra. Sem fluxo, comportamento de sempre.
-        let flow = crate::fluid::water_contact_body(
-            world, drop.pos - Vec3::new(0.0, 0.15, 0.0), 0.125, 0.25,
-        );
+        // Exact same native contact body as water_contact_body, with
+        // its contact boolean retained even for motionless water.
+        let feet=drop.pos-Vec3::new(0.0,0.15,0.0);
+        let (in_water,flow)=crate::fluid::water_contact(world,crate::math::Aabb{
+            min:feet-Vec3::new(0.125,0.0,0.125),
+            max:feet+Vec3::new(0.125,0.25,0.125),
+        },true);
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
         if in_flow {
             drop.vel.x = flow.x;
@@ -175,8 +197,8 @@ pub fn update_drops(
             drop.vel.y = flow.y;
         }
         let mut next = drop.pos + Vec3::new(0.0, drop.vel.y, 0.0) * dt;
-        if in_flow {
-            // Horizontal eixo a eixo: parede segura, não atravessa.
+        if in_flow || ordinary_dry_horizontal_eligible(world,drop.pos,drop.vel,dt,in_water) {
+            // Horizontal eixo a eixo: correnteza e lançamento seco ordinário.
             let moved = move_horizontal(world, drop.pos, &mut drop.vel, dt, 0.15);
             next.x = moved.x;
             next.z = moved.z;
