@@ -31816,6 +31816,27 @@ mod ordinary_survival_infestation_initial_author {
     }
     fn fixture(n:usize)->Box<App>{
         let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        // App::build owns the title panorama's two empty dormant dimensions
+        // for SEED, not this separately authored Overworld seed. This is
+        // a disposable author-only reset, as in the f8 native fixtures.
+        // Never clear a real opened world or a nonempty carrier.
+        println!("SURV_INFEST_TITLE_BEFORE row={n} active_mobs={} fish={} drops={} orbs={} farm={} archived_drops={} inactive={}",
+            a.mobs.len(),a.world.masmorra.peixes.len(),a.drops.len(),a.orbs.len(),a.world.farm_records().len(),a.world.drop_records().len(),a.inactive.len());
+        assert_eq!((a.base_seed,a.world.seed,a.world.dimension),(SEED,SEED,Dimension::Overworld));
+        assert!(a.mobs.is_empty()&&a.world.masmorra.peixes.is_empty()&&a.drops.is_empty()&&a.orbs.is_empty());
+        assert!(a.world.farm_records().is_empty()&&a.world.drop_records().is_empty());
+        assert_eq!(a.inactive.len(),2);
+        for (state,dim) in a.inactive.iter().zip([Dimension::Infernal,Dimension::Final]){
+            println!("SURV_INFEST_TITLE_DORMANT row={n} dim={dim:?} seed={} mobs={} fish={} drops={} orbs={} farm={} archived_drops={}",
+                state.world.seed,state.mobs.len(),state.world.masmorra.peixes.len(),state.drops.len(),state.orbs.len(),
+                state.world.farm_records().len(),state.world.drop_records().len());
+            assert_eq!((state.dimension,state.world.dimension,state.world.seed),(dim,dim,dim.seed_for(SEED)));
+            assert!(state.mobs.is_empty()&&state.world.masmorra.peixes.is_empty()&&state.drops.is_empty()&&state.orbs.is_empty());
+            assert!(state.world.farm_records().is_empty()&&state.world.drop_records().is_empty());
+        }
+        a.inactive.clear();
+        assert!(a.inactive.is_empty());
+        println!("SURV_INFEST_TITLE_RESET_OK row={n} proven_empty_stale_title_pair_removed=2 inactive=0 no_body_clear=1");
         a.base_seed=SEED_QA;a.world=World::new(SEED_QA);a.world.generate_area(ChunkPos::new(0,0),1);
         a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
         a.survival.saturation=0.;a.survival.exhaustion=0.;
@@ -31845,6 +31866,8 @@ mod ordinary_survival_infestation_initial_author {
         // Ordinary difficulty remains a global native menu setting.
         a.settings.difficulty=crate::shell::Difficulty::Normal;
         a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        println!("SURV_INFEST_AUTHORED_EMPTY row={n} phase=before_stream mobs={} fish={} drops={} orbs={} inactive={} farm={} archived_drops={}",
+            a.mobs.len(),a.world.masmorra.peixes.len(),a.drops.len(),a.orbs.len(),a.inactive.len(),a.world.farm_records().len(),a.world.drop_records().len());
         assert!(a.mobs.is_empty()&&a.world.masmorra.peixes.is_empty()&&a.drops.is_empty()&&a.orbs.is_empty()&&a.inactive.is_empty());
         assert!(a.world.farm_records().is_empty()&&a.world.drop_records().is_empty());
         let clock=crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap();
@@ -31855,7 +31878,10 @@ mod ordinary_survival_infestation_initial_author {
         a.world.relight_chunk(ChunkPos::new(1,0));
         a.world.relight_chunk(ChunkPos::new(0,1));
         a.reset_streaming_around_player();
+        println!("SURV_INFEST_AUTHORED_EMPTY row={n} phase=after_stream mobs={} fish={} drops={} orbs={} inactive={} farm={} archived_drops={}",
+            a.mobs.len(),a.world.masmorra.peixes.len(),a.drops.len(),a.orbs.len(),a.inactive.len(),a.world.farm_records().len(),a.world.drop_records().len());
         assert!(a.mobs.is_empty()&&a.world.masmorra.peixes.is_empty()&&a.drops.is_empty()&&a.orbs.is_empty()&&a.inactive.is_empty());
+        assert!(a.world.farm_records().is_empty()&&a.world.drop_records().is_empty());
         a
     }
 
@@ -31881,6 +31907,8 @@ mod ordinary_survival_infestation_initial_author {
             assert!(a.save_game(),"native author save {}",a.error_message);
             let raw=fs::read(&entry.save_path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
             assert_eq!((g.base_seed,g.dimension),(SEED_QA,Dimension::Overworld));
+            assert!(g.others.is_empty(),"no stale title dimensions in initial native archive");
+            println!("SURV_INFEST_INITIAL_ARCHIVE_DIMENSIONS row={n} active_overworld=1 dormant_archives=0");
             let p=g.player.as_ref().unwrap();
             assert_eq!((p.pos,p.spawn,p.yaw,p.pitch),(a.player.pos,a.spawn,a.player.yaw,a.player.pitch));
             assert_eq!((p.survival.mode,p.survival.health,p.survival.hunger,p.survival.saturation,p.survival.exhaustion),

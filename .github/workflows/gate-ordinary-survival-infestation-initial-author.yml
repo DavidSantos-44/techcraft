@@ -37,9 +37,12 @@ jobs:
           import pathlib,subprocess
           def git(*a):return subprocess.check_output(["git",*a])
           parent="32d27ae261515fc42c60cc78fe0d7124ea11b103"
-          assert git("rev-parse","HEAD^").decode().strip()==parent
+          prior="9e89371474920858c29bdfb491c0d8168ab36313"
+          assert git("rev-parse","HEAD^").decode().strip()==prior
+          assert git("rev-parse",prior+"^").decode().strip()==parent
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
-          assert paths=={"jogo/src/render/mod.rs",".github/workflows/gate-ordinary-survival-infestation-initial-author.yml","docs/QA-ORDINARY-SURVIVAL-INFESTATION-INITIAL-AUTHOR.md"},paths
+          delta=set(git("diff","--name-only",prior,"HEAD").decode().splitlines())
+          assert delta==paths=={"jogo/src/render/mod.rs",".github/workflows/gate-ordinary-survival-infestation-initial-author.yml","docs/QA-ORDINARY-SURVIVAL-INFESTATION-INITIAL-AUTHOR.md"},(paths,delta)
           p="jogo/src/render/mod.rs"
           old=git("show",parent+":"+p);new=git("show","HEAD:"+p)
           assert new.startswith(old) and pathlib.Path(p).read_bytes().replace(b"\r\n",b"\n")==new
@@ -48,6 +51,8 @@ jobs:
           assert tail.count(b"#[ignore=")==1
           assert tail.count(b"fn ordinary_survival_infestation_initial_author(")==1
           assert tail.rstrip().endswith(b"// END ordinary survival + infestation fresh initial room author.")
+          assert tail.count(b"a.inactive.clear();")==1 and tail.count(b"proven_empty_stale_title_pair_removed=2")==1
+          assert tail.count(b"g.others.is_empty()")==1
           print("SURV_INFEST_INITIAL_AUTHOR_SCOPE_OK exact_integrated_parent=1 paths=3 production_prefix_exact=1 cfg_test_only=1")
           PY
       - uses: dtolnay/rust-toolchain@stable
@@ -71,6 +76,14 @@ jobs:
           printf 'TECHCRAFT SURVIVAL INFESTATION AUTHOR 1\n' > "$TC_SURV_INFEST_AUTHOR_ROOT/qa-survival-infestation-root.txt"
           cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_survival_infestation_initial_author::ordinary_survival_infestation_initial_author -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/surv-infest-initial-author.log"
           grep -Fq 'SURV_INFEST_INITIAL_AUTHOR_OK native_rooms=6 fresh_markers=6 native_noon=6 zero_initial_fish=6 initial_only=1 hide_swim_physical_unproven=1' "$RUNNER_TEMP/surv-infest-initial-author.log"
+          test "$(grep -c 'SURV_INFEST_TITLE_BEFORE row=.*active_mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0 inactive=2' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_DORMANT row=.*dim=Infernal seed=.*mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_DORMANT row=.*dim=Final seed=.*mobs=0 fish=0 drops=0 orbs=0 farm=0 archived_drops=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          test "$(grep -c 'SURV_INFEST_TITLE_RESET_OK row=.*proven_empty_stale_title_pair_removed=2 inactive=0 no_body_clear=1' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          for phase in before_stream after_stream; do
+            test "$(grep -c "SURV_INFEST_AUTHORED_EMPTY row=.*phase=$phase mobs=0 fish=0 drops=0 orbs=0 inactive=0 farm=0 archived_drops=0" "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
+          done
+          test "$(grep -c 'SURV_INFEST_INITIAL_ARCHIVE_DIMENSIONS row=.*active_overworld=1 dormant_archives=0' "$RUNNER_TEMP/surv-infest-initial-author.log")" = 6
       - name: Exact initial archive witness manifest (not distributed)
         shell: bash
         run: |
@@ -152,6 +165,7 @@ jobs:
                       format!("TECHCRAFT SURVIVAL INFESTATION INITIAL 1 {}\n",SLUGS[n]).as_bytes());
                   let raw=fs::read(&e.save_path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
                   assert_eq!((g.base_seed,g.dimension),(197,Dimension::Overworld));
+                  assert!(g.others.is_empty(),"initial archive must contain no stale title dormant dimensions");
                   let p=g.player.as_ref().unwrap();let s=&p.survival;
                   assert_eq!(p.pos,feet[n]);assert_eq!(p.spawn,feet[n]);
                   assert_eq!((s.mode,s.health,s.hunger,s.saturation,s.exhaustion),
@@ -210,7 +224,7 @@ jobs:
                       }
                   }
                   assert_eq!(fs::read(&e.save_path).unwrap(),raw);
-                  println!("SURV_INFEST_INITIAL_READER row={} slug={} seed=197 stats={:?} pos={:?} exact_stock=1 noon=6000 fish=0 native_read=1 bytes_unchanged=1",n,SLUGS[n],stats[n],p.pos);
+                  println!("SURV_INFEST_INITIAL_READER row={} slug={} seed=197 stats={:?} pos={:?} exact_stock=1 noon=6000 fish=0 native_read=1 bytes_unchanged=1 dormant_archives=0",n,SLUGS[n],stats[n],p.pos);
               }
               println!("SURV_INFEST_INITIAL_READER_OK exact_six=6 native_geometry=6 no_input=1 initial_only=1 read_only=1");
           }
@@ -222,6 +236,7 @@ jobs:
             (cd "$work" && git diff --exit-code && cargo run --locked --no-default-features --features "$FEATURES" --example qa_surv_infest_initial_reader -- "$RUNNER_TEMP/surv-infest-initial-author") 2>&1 | tee "$RUNNER_TEMP/surv-infest-initial-reader-$label.log"
             grep -Fq 'SURV_INFEST_INITIAL_READER_OK exact_six=6 native_geometry=6 no_input=1 initial_only=1 read_only=1' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log"
             test "$(grep -c '^SURV_INFEST_INITIAL_READER row=' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log")" = 6
+            test "$(grep -c '^SURV_INFEST_INITIAL_READER row=.*dormant_archives=0' "$RUNNER_TEMP/surv-infest-initial-reader-$label.log")" = 6
           done
       - name: Exact initial manifest and native tree unchanged by both readers
         shell: bash
