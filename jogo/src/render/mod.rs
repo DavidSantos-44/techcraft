@@ -29362,3 +29362,157 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+
+// BEGIN ordinary magma floor contact diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_magma_floor_diagnostic{
+    use super::*;
+    use crate::{block::{AIR,BlockId,CAMPFIRE_LIT,MAGMA},item::{ITEM_STONE,ITEM_TORCH},shell::Difficulty};
+    use std::{fs,path::PathBuf};
+    const SUPPORT:IVec3=IVec3{x:8,y:240,z:8};
+    const DT:f32=0.05;
+
+    fn fixture(floor:BlockId,mode:GameMode,sneak:bool,resist:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 3..=13{for z in 3..=13{for y in 238..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y<=239{STONE}else{AIR});
+        }}}
+        a.world.set_block_quiet(SUPPORT,floor);a.world.relight_chunk(ChunkPos::new(0,0));
+        assert!(a.world.is_resident(SUPPORT));assert_eq!(a.world.get_block(SUPPORT),floor);
+        let y=a.world.collision_top(SUPPORT).expect("native floor top");
+        assert_eq!(y,if floor==CAMPFIRE_LIT{240.+crate::campfire::CONTACT_TOP}else{241.});
+        let feet=Vec3::new(8.5,y,8.5);
+        a.player=Player::new(feet);a.spawn=feet;a.world_spawn=feet;
+        a.fall_peak_y=feet.y;a.was_on_ground=true;
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();a.survival.mode=mode;
+        a.survival.hunger=10.;a.survival.saturation=2.;a.survival.exhaustion=0.;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_TORCH,2));
+        // Authored pre-active effect, not a claim of potion consumption.
+        if resist{a.survival.effects.apply(EffectKind::FireResistance,0,90.);}
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();assert!(a.current_world.is_none()&&!a.ui_open);
+        if sneak{a.keys.insert(KeyCode::ControlLeft);}
+        assert_eq!(sneak_pressed(a.mod_keys()),sneak);
+        a
+    }
+    fn bits(state:&SurvivalState)->[u32;6]{
+        [state.health.to_bits(),state.hunger.to_bits(),state.saturation.to_bits(),state.exhaustion.to_bits(),
+            state.fire_timer.to_bits(),state.effects.get(EffectKind::FireResistance).map(|e|e.remaining.to_bits()).unwrap_or(0)]
+    }
+
+    #[test]
+    fn ordinary_magma_floor_diagnostic_native(){
+        let root=PathBuf::from(std::env::var_os("TC_MAGMA_FLOOR_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("magma-floor-disposable.txt"),b"TECHCRAFT MAGMA FLOOR DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,floor,mode,sneak,resist) in [
+            ("magma-normal",MAGMA,GameMode::Survival,false,false),
+            ("stone-normal",STONE,GameMode::Survival,false,false),
+            ("magma-sneak",MAGMA,GameMode::Survival,true,false),
+            ("magma-resist",MAGMA,GameMode::Survival,false,true),
+            ("magma-creative",MAGMA,GameMode::Creative,false,false),
+            ("campfire-positive",CAMPFIRE_LIT,GameMode::Survival,false,false)
+        ]{
+            let mut a=fixture(floor,mode,sneak,resist);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,mode.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let stock=a.survival.inventory.clone();let feet=a.player.pos;
+            let initial_counter=a.survival.use_counter;
+            assert_eq!(a.survival.health,20.);assert!(a.survival.armor.iter().all(Option::is_none));
+            let mut hits=Vec::new();let mut prior_hp=20.;
+            for frame in 1..=60{
+                assert_eq!(a.keys.contains(&KeyCode::ControlLeft),sneak);
+                assert_eq!(sneak_pressed(a.mod_keys()),sneak);
+                // Actual ordinary App physics and environment scheduler,
+                // not directly calling damage or forcing contact.
+                a.update(DT);
+                assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.survival.mode,mode);
+                assert_eq!(a.player.pos,feet);assert!(a.player.on_ground&&!a.player.flying);
+                assert_eq!(a.player.sneaking,sneak);
+                assert!(!a.player.in_water&&!a.player.head_in_water&&!a.player.in_lava);
+                let b=a.player.aabb();assert_eq!(b.min.y,feet.y);
+                assert!(b.min.x>8.&&b.max.x<9.&&b.min.z>8.&&b.max.z<9.);
+                assert!(a.world.is_resident(SUPPORT));assert_eq!(a.world.get_block(SUPPORT),floor);
+                assert_eq!(a.world.collision_top(SUPPORT),Some(b.min.y));
+                if floor==CAMPFIRE_LIT{assert!(crate::campfire::touches_lit_top(&a.world,b));}
+                assert_eq!(a.survival.effects.has(EffectKind::FireResistance),resist);
+                assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(10.,2.,0.));
+                assert_eq!(a.survival.inventory,stock);assert_eq!(a.survival.use_counter,initial_counter);
+                assert!(a.survival.armor.iter().all(Option::is_none));assert_eq!(a.survival.fire_timer,0.);
+                assert!(a.drops.is_empty()&&a.orbs.is_empty());
+                if a.survival.health!=prior_hp{
+                    assert_eq!(a.survival.health,prior_hp-1.);hits.push(frame);prior_hp=a.survival.health;
+                }
+            }
+            if floor==CAMPFIRE_LIT{
+                assert_eq!(hits.len(),6);assert!(hits.windows(2).all(|w|w[1]-w[0]==10));
+                assert_eq!(a.survival.health,14.);
+                println!("MAGMA_FLOOR_EXISTING_CONTACT_POSITIVE_OK case={name} actual_hp=14 hits={hits:?} fire0=1");
+            }else{
+                assert!(hits.is_empty());assert_eq!(a.survival.health,20.);
+                println!("MAGMA_FLOOR_NATIVE_OBSERVED case={name} native_frames=60 native_ground=1 support={} sneak={sneak} resist={resist} hp=20 hits=0 food_stock_fire_exact=1",floor.0);
+            }
+            let expected=bits(&a.survival);let effects=a.survival.effects;
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let g=save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.get_block(SUPPORT),floor);
+            let p=g.player.unwrap();assert_eq!(p.pos,feet);assert_eq!(p.survival.mode,mode);
+            assert_eq!(bits(&p.survival),expected);assert_eq!(p.survival.effects,effects);
+            assert_eq!(p.survival.inventory,stock);assert_eq!(p.survival.use_counter,initial_counter);
+            fs::write(root.join(format!("{name}-state.txt")),expected.iter().map(|n|format!("{n:08x}")).collect::<Vec<_>>().join(" ").as_bytes()).unwrap();
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();
+            assert_eq!(cold.player.pos,feet);assert_eq!(cold.survival.mode,mode);
+            assert_eq!(bits(&cold.survival),expected);assert_eq!(cold.survival.effects,effects);
+            assert_eq!(cold.survival.inventory,stock);assert_eq!(cold.survival.use_counter,initial_counter);
+            assert_eq!(cold.world.get_block(SUPPORT),floor);assert!(!cold.keys.contains(&KeyCode::ControlLeft));
+            // Contact cooldown is not asserted across cold; no extra frame
+            // is run on the still-hot campfire in the persistence test.
+            assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            println!("MAGMA_FLOOR_NATIVE_COLD_OK case={name} actual_save_title=1 floor_pos_health_effect_stock_exact=1 no_input_regrant=1 raw_unchanged=1");
+        }
+    }
+}
+// END ordinary magma floor contact diagnostic.
+
+
+// BEGIN ordinary magma floor previous native reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_magma_floor_previous_reader(){
+    use crate::{block::{MAGMA,CAMPFIRE_LIT},item::{ITEM_STONE,ITEM_TORCH}};
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_MAGMA_FLOOR_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("magma-floor-disposable.txt")).unwrap(),b"TECHCRAFT MAGMA FLOOR DISPOSABLE 1\n");
+    let items=ItemRegistry::new();
+    for (name,floor,mode,hp,resist) in [
+        ("magma-normal",MAGMA,GameMode::Survival,20.,false),("stone-normal",STONE,GameMode::Survival,20.,false),
+        ("magma-sneak",MAGMA,GameMode::Survival,20.,false),("magma-resist",MAGMA,GameMode::Survival,20.,true),
+        ("magma-creative",MAGMA,GameMode::Creative,20.,false),("campfire-positive",CAMPFIRE_LIT,GameMode::Survival,14.,false)
+    ]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+        assert_eq!(g.world.get_block(IVec3::new(8,240,8)),floor);
+        let p=g.player.unwrap();let s=p.survival;
+        assert_eq!(p.pos,Vec3::new(8.5,if floor==CAMPFIRE_LIT{240.+crate::campfire::CONTACT_TOP}else{241.},8.5));
+        assert_eq!(s.mode,mode);assert_eq!(s.health,hp);assert_eq!((s.hunger,s.saturation,s.exhaustion,s.fire_timer),(10.,2.,0.,0.));
+        assert_eq!(s.effects.has(EffectKind::FireResistance),resist);
+        let measured=fs::read_to_string(root.join(format!("{name}-state.txt"))).unwrap().split_whitespace().map(|t|u32::from_str_radix(t,16).unwrap()).collect::<Vec<_>>();
+        let actual=[s.health.to_bits(),s.hunger.to_bits(),s.saturation.to_bits(),s.exhaustion.to_bits(),s.fire_timer.to_bits(),s.effects.get(EffectKind::FireResistance).map(|e|e.remaining.to_bits()).unwrap_or(0)];
+        assert_eq!(actual.as_slice(),measured.as_slice());
+        assert!(s.armor.iter().all(Option::is_none));
+        assert_eq!(s.inventory.slots[0],Some(ItemStack::new(&items,ITEM_STONE,3)));
+        assert_eq!(s.inventory.slots[1],Some(ItemStack::new(&items,ITEM_TORCH,2)));
+        assert_eq!(s.use_counter,SurvivalState::new().use_counter);
+        assert_eq!(fs::read(&path).unwrap(),raw);
+    }
+    println!("MAGMA_FLOOR_PREVIOUS_READER_OK actual_archives=6 native_state_bits=6 floor_stock_exact=6 raw_unchanged=6");
+}
+// END ordinary magma floor previous native reader.

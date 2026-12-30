@@ -1,0 +1,131 @@
+name: Ordinary magma floor contact diagnostic
+on:
+  push:
+    branches: ['dot/qa-ordinary-magma-floor-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-magma-floor-diagnostic
+      - name: Exact diagnostic-only scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,".github/workflows/qa-ordinary-magma-floor-diagnostic.yml","docs/QA-ORDINARY-MAGMA-FLOOR-DIAGNOSTIC.md"}
+          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          marker=b"\n\n// BEGIN ordinary magma floor contact diagnostic (test only)."
+          assert new.startswith(old+marker) and new.count(marker)==1
+          print("MAGMA_FLOOR_DIAGNOSTIC_SCOPE_OK append_only=1 native_runtime_exact=1")
+          PY
+      - name: Actual native floor contact, positive existing contact and cold
+        run: |
+          set -euo pipefail
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_diagnostic_native -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-native.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_OBSERVED "$RUNNER_TEMP/magma-floor-native.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_EXISTING_CONTACT_POSITIVE_OK "$RUNNER_TEMP/magma-floor-native.log")" = 1
+          test "$(grep -c MAGMA_FLOOR_NATIVE_COLD_OK "$RUNNER_TEMP/magma-floor-native.log")" = 6
+          for name in magma-normal stone-normal magma-sneak magma-resist magma-creative; do
+            grep -Fq "MAGMA_FLOOR_NATIVE_OBSERVED case=$name " "$RUNNER_TEMP/magma-floor-native.log"
+            grep -Fq "MAGMA_FLOOR_NATIVE_COLD_OK case=$name " "$RUNNER_TEMP/magma-floor-native.log"
+          done
+          grep -Fq 'MAGMA_FLOOR_EXISTING_CONTACT_POSITIVE_OK case=campfire-positive ' "$RUNNER_TEMP/magma-floor-native.log"
+          grep -Fq 'MAGMA_FLOOR_NATIVE_COLD_OK case=campfire-positive ' "$RUNNER_TEMP/magma-floor-native.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_previous_reader -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-current-reader.log"
+          grep -Fq MAGMA_FLOOR_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-current-reader.log"
+      - name: Exact prior native reader of actual current archives
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export TC_MAGMA_FLOOR_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary magma floor previous native reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          reader=marker+candidate.split(marker,1)[1]
+          base=subprocess.check_output(["git","-C",os.environ["TC_MAGMA_FLOOR_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_MAGMA_FLOOR_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+reader)
+          assert p.read_bytes()==base+reader
+          PY
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-native"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-prior-reader.log"
+          grep -Fq MAGMA_FLOOR_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-prior-reader.log"
+      - name: Independent inherited environmental controls
+        run: |
+          set -euo pipefail
+          targets=(dot_cacto_jogador dot_contato_fogueira dot_fogueira survival dot_queda_agua)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/magma-floor-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "MAGMA_FLOOR_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'MAGMA_FLOOR_EXISTING_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/magma-floor-prior"
+            test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/magma-floor-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "MAGMA_FLOOR_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/magma-floor-current-$target.log" || true
+            done
+            echo 'MAGMA_FLOOR_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Retain diagnostic and control text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: magma-floor-diagnostic-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/magma-floor-*.log
+          if-no-files-found: warn
+          retention-days: 7
