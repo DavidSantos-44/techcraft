@@ -1,4 +1,4 @@
-# Silverfish native hiding material discrepancy — diagnostic only
+# Silverfish native hiding material discrepancy and narrow correction
 
 Exact R4 parent: `7dfaa730dd917df3746b0d7f3019626d2a9c47a8`
 (run 52780396694 both final success; the isolated raw historical red
@@ -6,7 +6,7 @@ evidence was retained and both separately repaired nine-test targets
 passed). Main remains the older `c1a911cecaddf2100b9d3c090b7474e89445091d`.
 This diagnostic adds no correction, main change, package or default.
 
-## Factual and native source evidence
+## Historical diagnostic and factual/native source evidence
 
 [Mojang, Block of the Month: Infested Block (2023)](https://www.minecraft.net/en-us/article/block-month--infested-block)
 describes infestation counterparts of stone, cobblestone, deepslate
@@ -74,3 +74,49 @@ workflow also reruns its corrected registry+App tests and nine
 current repaired masmorra controls. It does not invoke or relabel
 the older raw R4 inherited-red comparison as green. A successful
 diagnostic reproduces the historical mismatch, not a corrected AI.
+
+## Exact native variant-3 material correction
+
+Historical diagnostic exact `d243c23d501ccb79dbd36dd15673b79a81f7517a`,
+run 52787090547, both operating systems final success. It observed
+212→3614→1602, one carrier consumed incorrectly, ordinary mossy bricks
+1602 rejected, actual cold witness bytes 1154/1172 and third archive
+1196, individually read with the exact c1 native reader. The three
+existing positive controls, dirt refusal and R4 registry/App/nine
+tests also passed. Historical diagnostic remains verifiably separate.
+
+The only production change is replacing the variant-3 match in
+`Estado::esconder` from `MOSSY_COBBLESTONE` to the existing fully
+qualified `crate::estruturas_menores::MOSSY_STONE_BRICKS`. No change
+to the other host matches, selection order, timing, movement,
+Attacks, texture, registry, worldgen, archive format, spawn policy or
+global AI rules. In particular no other host family was added and
+the historical variant-3 texture remains an independent issue.
+
+The exact unmodified diagnostic is rerun from its detached parent
+and its observed legacy mismatch must remain present. The same
+current authored six-case test, with only the new expectations and
+stock/wear receipts, verifies mossy cobblestone 212 remains 212 with
+its native Peixe still resident, while true mossy bricks 1602 change
+to infested3614 with the carrier disappearing. Both cases save and
+cold load using actual native game methods. After cold the player
+uses native physics to return, selects the same originally supplied
+Silk pickaxe, performs native mining and receives exactly one
+regular Item1602 placing Block1602, no new Peixe or extra inventory
+item. Both tools remain, one wear on the original plain tool and one
+wear on Silk; actual post-mining save and a separately compiled exact
+c1 reader verify the archive. Existing three positive/dirt negative
+cases remain unchanged.
+
+A fail-closed baseline comparison parses all 6 exact observed
+results, 72 idle observations per original/current run and 7
+native physics walks per run. All 66 preterminal idle receipts,
+four unaffected terminal receipts, original mining tick counts
+and native movement receipts must be identical, only the two
+variant-3 terminal outcomes may change. Six current tool/stock
+receipts must be exact. Original and current logs are retained
+separately, no blind positive classifier or broader Java behavior
+claim. The unchanged R4 corrected registry/native App and current
+repaired nine masmorra tests are rerun. Original R4's separate
+raw inherited-red results retain their original meaning.
+No main, default, user package, external media or old fixture edits.

@@ -29527,9 +29527,9 @@ fn infested_silk_touch_native_app_diagnostic(){
     println!("INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2");
 }
 
-// Observes the legacy material-identity discrepancy through actual native
-// infestation mining and the App silverfish scheduler, not a fake mob or
-// direct esconder/mover call. The diagnostic is not an AI correction.
+// Verifies the narrow variant-3 material correction through actual native
+// infestation mining and the unchanged App silverfish scheduler, not a
+// fake mob or direct esconder/mover call.
 #[cfg(all(test,feature="qa-masmorra"))]
 #[test]
 fn silverfish_native_hide_material_diagnostic(){
@@ -29607,12 +29607,12 @@ fn silverfish_native_hide_material_diagnostic(){
         ("stone",STONE,Some(0usize)),
         ("cobble",COBBLESTONE,Some(1)),
         ("stone-bricks",STONE_BRICKS,Some(2)),
-        ("mossy-cobble",MOSSY_COBBLESTONE,Some(3)),
-        ("mossy-bricks",MOSSY_STONE_BRICKS,None),
+        ("mossy-cobble",MOSSY_COBBLESTONE,None),
+        ("mossy-bricks",MOSSY_STONE_BRICKS,Some(3)),
         ("dirt",DIRT,None),
     ];
     let mut cold_count=0;
-    let mut transmutation_count=0;
+    let mut conservation_count=0;
     for (label,ordinary,observed_variant) in cases{
         let mut app=Box::new(App::build(AudioEngine::silent_for_test));
         app.base_seed=seed;app.world=World::new(seed);app.eco=None;
@@ -29671,7 +29671,7 @@ fn silverfish_native_hide_material_diagnostic(){
         let count=app.world.masmorra.peixes.len();
         println!("SILVERFISH_HIDE_NATIVE_OBSERVED case={label} ordinary={} final={} fish={count} break_ticks={break_ticks} idle_native_calls=12",ordinary.0,actual.0);
         let observed=observed_variant.map(infestada).unwrap_or(ordinary);
-        assert_eq!(actual,observed,"legacy native host observation changed: {label}");
+        assert_eq!(actual,observed,"native host correction observation changed: {label}");
         assert_eq!(app.world.masmorra.peixes.len(),if observed_variant.is_none(){1}else{0});
         if observed_variant.is_none(){
             let fish=app.world.masmorra.peixes[0];
@@ -29683,6 +29683,10 @@ fn silverfish_native_hide_material_diagnostic(){
         assert_eq!(app.world.get_block(p+IVec3::new(0,0,1)),AIR);
         assert_eq!(app.world.get_block(p+IVec3::new(0,0,-1)),AIR);
         assert!(app.drops.is_empty());assert_eq!(app.survival.health,20.);
+        assert_eq!(app.survival.inventory.slots[0],Some(worn_plain));
+        assert_eq!(app.survival.inventory.slots[1],Some(silk));
+        assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND_PICKAXE),2);
+        println!("SILVERFISH_HIDE_CASE_STOCK case={label} tool_slots=2 plain_wear=1 silk_pristine=1 drops=0 health=20");
         if label=="mossy-cobble"||label=="mossy-bricks"{
             let slug=format!("ordinary-{label}");
             let save_dir=root.join("mundos").join(&slug);std::fs::create_dir_all(&save_dir).unwrap();
@@ -29709,7 +29713,7 @@ fn silverfish_native_hide_material_diagnostic(){
             assert_eq!(std::fs::read(&path).unwrap(),bytes);
             cold_count+=1;
             println!("SILVERFISH_HIDE_COLD case={label} native_current_reader=1 fresh_app=1 carrier_block_tools_exact=1 archive_unchanged=1 bytes={}",bytes.len());
-            if label=="mossy-cobble"{
+            if label=="mossy-bricks"{
                 cold.screen=ShellScreen::Playing;cold.grabbed=true;cold.ui_open=false;
                 assert_eq!(cold.survival.mode,GameMode::Survival);
                 walk(&mut cold,11.5,-1.);
@@ -29722,21 +29726,23 @@ fn silverfish_native_hide_material_diagnostic(){
                 assert_ne!(cold.drops[0].stack.item,ITEM_MOSSY_COBBLESTONE);
                 assert_eq!(cold.items.get(cold.drops[0].stack.item).unwrap().places,Some(MOSSY_STONE_BRICKS));
                 assert_eq!(cold.survival.inventory.slots[0],Some(worn_plain));
-                assert!(cold.save_game(),"native save after transmutation failed: {}",cold.error_message);
+                assert_eq!(cold.survival.inventory.count_item(ITEM_DIAMOND_PICKAXE),2);
+                assert_eq!(cold.survival.inventory.count_item(ITEM_MOSSY_STONE_BRICKS),0);
+                assert!(cold.save_game(),"native save after material conservation failed: {}",cold.error_message);
                 let after=std::fs::read(&path).unwrap();
-                let read=save::game_from_bytes(&after).expect("native current transmutation archive");
+                let read=save::game_from_bytes(&after).expect("native current material conservation archive");
                 assert_eq!(read.world.get_block(q),AIR);
                 assert_eq!(read.world.drop_records().len(),1);
                 assert_eq!(read.world.drop_records()[0].stack,ItemStack::new(&cold.items,ITEM_MOSSY_STONE_BRICKS,1));
                 assert!(read.world.masmorra.peixes.is_empty());
                 assert_eq!(read.player.unwrap().survival.inventory.held(),cold.held_stack());
-                witness("mossy-cobble-silk",&after);
-                transmutation_count+=1;
-                println!("SILVERFISH_HIDE_MATERIAL_MISMATCH input_block={} input_item={} hidden_block={} silk_drop={} drop_places={} native_held_left_ticks={ticks} fish=0 native_save=1",
-                    MOSSY_COBBLESTONE.0,ITEM_MOSSY_COBBLESTONE.0,infestada(3).0,ITEM_MOSSY_STONE_BRICKS.0,MOSSY_STONE_BRICKS.0);
+                witness("mossy-bricks-silk",&after);
+                conservation_count+=1;
+                println!("SILVERFISH_HIDE_MATERIAL_CONSERVED input_block={} input_item={} hidden_block={} silk_drop={} drop_places={} native_held_left_ticks={ticks} fish=0 native_save=1",
+                    MOSSY_STONE_BRICKS.0,ITEM_MOSSY_STONE_BRICKS.0,infestada(3).0,ITEM_MOSSY_STONE_BRICKS.0,MOSSY_STONE_BRICKS.0);
             }
         }
     }
-    assert_eq!((cold_count,transmutation_count),(2,1));
-    println!("SILVERFISH_HIDE_DIAGNOSTIC_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_transmutation=1 mossy_bricks_refusal=1 dirt_refusal=1 actual_cold=2");
+    assert_eq!((cold_count,conservation_count),(2,1));
+    println!("SILVERFISH_HIDE_CORRECTION_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_refusal=1 mossy_bricks_conservation=1 dirt_refusal=1 actual_cold=2");
 }

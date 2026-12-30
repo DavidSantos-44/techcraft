@@ -1,7 +1,7 @@
-name: Silverfish native hiding material diagnostic only
+name: Silverfish native hiding variant-3 correction QA
 on:
   push:
-    branches: ['dot/qa-silverfish-hide-material-diagnostic']
+    branches: ['dot/qa-silverfish-hide-material-fix']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,28 +30,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Exact R4 parent and append-only test scope
+      - name: Exact diagnostic parent and one native variant-3 match
         shell: bash
         run: |
           python - <<'PY'
           import pathlib,subprocess
-          base="7dfaa730dd917df3746b0d7f3019626d2a9c47a8"
+          base="d243c23d501ccb79dbd36dd15673b79a81f7517a"
+          r4="7dfaa730dd917df3746b0d7f3019626d2a9c47a8"
           assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          assert subprocess.check_output(["git","rev-parse","HEAD^^"],encoding="utf-8").strip()==r4
           p=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
-          assert p=={"jogo/src/render/mod.rs",".github/workflows/audit-silverfish-hide-material.yml","jogo/docs/silverfish-hide-material-diagnostic.md"},p
+          assert p=={"jogo/src/masmorra.rs","jogo/src/render/mod.rs",".github/workflows/audit-silverfish-hide-material.yml","jogo/docs/silverfish-hide-material-diagnostic.md"},p
+          def data(path):
+              old=subprocess.check_output(["git","show",base+":"+path])
+              new=subprocess.check_output(["git","show","HEAD:"+path])
+              assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
+              return old,new
+          old,new=data("jogo/src/masmorra.rs")
+          a=b"                MOSSY_COBBLESTONE => 3,"
+          b=b"                crate::estruturas_menores::MOSSY_STONE_BRICKS => 3,"
+          assert old.count(a)==1 and new==old.replace(a,b)
           path="jogo/src/render/mod.rs"
-          old=subprocess.check_output(["git","show",base+":"+path])
-          new=subprocess.check_output(["git","show","HEAD:"+path])
-          assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
-          assert new.startswith(old),"existing source/test bytes changed"
-          suffix=new[len(old):]
+          old,new=data(path)
+          original=subprocess.check_output(["git","show",r4+":"+path])
+          assert old.startswith(original) and new.startswith(original),"existing source/test bytes changed"
+          suffix=new[len(original):]
           assert suffix.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
           assert suffix.count(b'#[test]')==1 and suffix.count(b'\nfn ')==1
           assert suffix.count(b'fn silverfish_native_hide_material_diagnostic(')==1
           assert b".esconder(" not in suffix and b".mover(" not in suffix
-          for path in ["jogo/src/masmorra.rs","jogo/src/survival.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml"]:
+          for path in ["jogo/src/survival.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml"]:
               assert subprocess.check_output(["git","show",base+":"+path])==subprocess.check_output(["git","show","HEAD:"+path])
-          print("SILVERFISH_HIDE_SOURCE_SCOPE_OK exact_parent=1 paths=3 intact_R4=1 native_code_unchanged=1")
+          print("SILVERFISH_HIDE_SOURCE_SCOPE_OK exact_parent=1 paths=4 intact_R4=1 one_variant3_match=1")
           PY
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -64,6 +74,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
+      - name: Verbatim exact original diagnostic detached, observed historical mismatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          original="$RUNNER_TEMP/silverfish-hide-original"
+          git worktree add --detach "$original" d243c23d501ccb79dbd36dd15673b79a81f7517a
+          test "$(git -C "$original" rev-parse HEAD)" = d243c23d501ccb79dbd36dd15673b79a81f7517a
+          git -C "$original" diff --exit-code
+          cd "$original/jogo"
+          cargo test --locked --no-default-features --features main-consolidada --lib render::silverfish_native_hide_material_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-original.log"
+          grep -q 'SILVERFISH_HIDE_DIAGNOSTIC_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_transmutation=1 mossy_bricks_refusal=1 dirt_refusal=1 actual_cold=2' "$RUNNER_TEMP/silverfish-hide-original.log"
+          grep -q 'SILVERFISH_HIDE_MATERIAL_MISMATCH input_block=212 input_item=462 hidden_block=3614 silk_drop=1602 drop_places=1602' "$RUNNER_TEMP/silverfish-hide-original.log"
+          git diff --exit-code
       - name: Actual native held-left admission, movement, idle hiding and cold archives
         shell: bash
         working-directory: jogo
@@ -73,13 +96,50 @@ jobs:
           mkdir "$TECHCRAFT_SILVERFISH_HIDE_WITNESS"
           printf 'SILVERFISH HIDE CI WITNESS 1\n' > "$TECHCRAFT_SILVERFISH_HIDE_WITNESS/silverfish-hide-ci.txt"
           cargo test --locked --no-default-features --features main-consolidada --lib render::silverfish_native_hide_material_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-native.log"
-          grep -q 'SILVERFISH_HIDE_DIAGNOSTIC_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_transmutation=1 mossy_bricks_refusal=1 dirt_refusal=1 actual_cold=2' "$RUNNER_TEMP/silverfish-hide-native.log"
+          grep -q 'SILVERFISH_HIDE_CORRECTION_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_refusal=1 mossy_bricks_conservation=1 dirt_refusal=1 actual_cold=2' "$RUNNER_TEMP/silverfish-hide-native.log"
           [ "$(grep -c 'SILVERFISH_HIDE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/silverfish-hide-native.log")" -eq 6 ]
           [ "$(grep -c 'SILVERFISH_HIDE_COLD case=' "$RUNNER_TEMP/silverfish-hide-native.log")" -eq 2 ]
-          grep -q 'SILVERFISH_HIDE_MATERIAL_MISMATCH input_block=212 input_item=462 hidden_block=3614 silk_drop=1602 drop_places=1602' "$RUNNER_TEMP/silverfish-hide-native.log"
-          for name in mossy-cobble mossy-bricks mossy-cobble-silk; do
+          grep -q 'SILVERFISH_HIDE_MATERIAL_CONSERVED input_block=1602 input_item=1602 hidden_block=3614 silk_drop=1602 drop_places=1602' "$RUNNER_TEMP/silverfish-hide-native.log"
+          for name in mossy-cobble mossy-bricks mossy-bricks-silk; do
             test -s "$TECHCRAFT_SILVERFISH_HIDE_WITNESS/$name.dvxl"
           done
+      - name: Compare original and corrected exact native chronology
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import collections,os,pathlib,re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          def parse(name):
+              log=(root/name).read_text(encoding="utf-8")
+              obs=re.findall(r"(?m)^SILVERFISH_HIDE_NATIVE_OBSERVED case=([\w-]+) ordinary=(\d+) final=(\d+) fish=(\d+) break_ticks=(\d+) idle_native_calls=(\d+)$",log)
+              idle=re.findall(r"(?m)^SILVERFISH_HIDE_IDLE case=([\w-]+) step=(\d+) host=(\d+) fish=(\d+) first_idle=(None|Some\(\d+\))$",log)
+              walks=re.findall(r"(?m)^SILVERFISH_HIDE_SAFE_WALK native_physics_frames=(\d+) from_z=([\d.]+) to_z=([\d.]+)$",log)
+              assert len(obs)==6 and len(idle)==72 and len(walks)==7
+              obs={k:tuple(map(int,x)) for k,*x in obs}
+              idle={(k,int(s)):(int(h),int(f),o) for k,s,h,f,o in idle}
+              assert len(obs)==6 and len(idle)==72
+              return log,obs,idle,collections.Counter(walks)
+          _,old,oi,ow=parse("silverfish-hide-original.log")
+          log,new,ni,nw=parse("silverfish-hide-native.log")
+          unchanged={"stone":(3,3611,0,1,12),"cobble":(11,3612,0,1,12),
+                     "stone-bricks":(185,3613,0,1,12),"dirt":(2,2,1,1,12)}
+          assert old==dict(unchanged,**{"mossy-cobble":(212,3614,0,1,12),"mossy-bricks":(1602,1602,1,1,12)})
+          assert new==dict(unchanged,**{"mossy-cobble":(212,212,1,1,12),"mossy-bricks":(1602,3614,0,1,12)})
+          for case in old:
+              for step in range(1,12):
+                  expected=(old[case][0],1,f"Some({step})")
+                  assert oi[(case,step)]==ni[(case,step)]==expected,(case,step)
+              if case in unchanged: assert oi[(case,12)]==ni[(case,12)]
+          assert oi[("mossy-cobble",12)]==(3614,0,"None")
+          assert ni[("mossy-cobble",12)]==(212,1,"Some(0)")
+          assert oi[("mossy-bricks",12)]==(1602,1,"Some(0)")
+          assert ni[("mossy-bricks",12)]==(3614,0,"None")
+          assert ow==nw==collections.Counter({("45","11.5","21.175007"):6,("45","21.175007","11.5"):1})
+          stock=re.findall(r"(?m)^SILVERFISH_HIDE_CASE_STOCK case=([\w-]+) tool_slots=2 plain_wear=1 silk_pristine=1 drops=0 health=20$",log)
+          assert len(stock)==6 and set(stock)==set(new)
+          print("SILVERFISH_HIDE_BASELINE_COMPARE_OK unchanged_cases=4 identical_preterminal_idle=66 identical_native_walks=7 plain_mining_ticks_exact=6 current_stock_wear_exact=6 only_variant3_terminal_changes=2")
+          PY
       - name: Independent exact main native reader on three actual witness archives
         shell: bash
         run: |
@@ -91,7 +151,7 @@ jobs:
           cd "$prior/jogo"
           test ! -e examples/silverfish_hide_prior_reader.rs
           cat > examples/silverfish_hide_prior_reader.rs <<'RS'
-          use jogo_voxel::{block::AIR,estruturas_menores::MOSSY_STONE_BRICKS,
+          use jogo_voxel::{block::{AIR,MOSSY_COBBLESTONE},estruturas_menores::MOSSY_STONE_BRICKS,
               item::{ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE,ITEM_MOSSY_STONE_BRICKS},
               enchant::Enchantment,math::IVec3,masmorra::infestada,save};
           fn main(){
@@ -99,10 +159,11 @@ jobs:
               assert_eq!(std::fs::read(folder.join("silverfish-hide-ci.txt")).unwrap(),b"SILVERFISH HIDE CI WITNESS 1\n");
               let p=IVec3::new(8,151,8);let q=p+IVec3::new(1,0,0);
               let reg=ItemRegistry::new();
+              assert_eq!(reg.get(ITEM_MOSSY_STONE_BRICKS).unwrap().places,Some(MOSSY_STONE_BRICKS));
               let plain=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
               let mut worn=plain;worn.durability=worn.durability.map(|n|n-1);
               let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
-              for (name,host,fish) in [("mossy-cobble",infestada(3),0),("mossy-bricks",MOSSY_STONE_BRICKS,1),("mossy-cobble-silk",AIR,0)]{
+              for (name,host,fish) in [("mossy-cobble",MOSSY_COBBLESTONE,1),("mossy-bricks",infestada(3),0),("mossy-bricks-silk",AIR,0)]{
                   let path=folder.join(format!("{name}.dvxl"));let bytes=std::fs::read(&path).unwrap();
                   let read=save::game_from_bytes(&bytes).expect("exact main native reader");
                   assert_eq!(read.world.get_block(p),AIR);
@@ -114,7 +175,7 @@ jobs:
                   }
                   let inv=read.player.unwrap().survival.inventory;
                   assert_eq!(inv.slots[0],Some(worn));
-                  if name=="mossy-cobble-silk"{
+                  if name=="mossy-bricks-silk"{
                       assert_eq!(read.world.drop_records().len(),1);
                       assert_eq!(read.world.drop_records()[0].stack,ItemStack::new(&reg,ITEM_MOSSY_STONE_BRICKS,1));
                       let mut used=silk;used.durability=used.durability.map(|n|n-1);
@@ -130,7 +191,7 @@ jobs:
           RS
           git diff --exit-code
           cargo run --locked --no-default-features --features main-consolidada --example silverfish_hide_prior_reader -- "$RUNNER_TEMP/silverfish-hide-witness" 2>&1 | tee "$RUNNER_TEMP/silverfish-hide-prior-reader.log"
-          for name in mossy-cobble mossy-bricks mossy-cobble-silk; do
+          for name in mossy-cobble mossy-bricks mossy-bricks-silk; do
             grep -q "SILVERFISH_HIDE_PRIOR_READER case=$name native_read=1" "$RUNNER_TEMP/silverfish-hide-prior-reader.log"
           done
       - name: Unchanged R4 corrected registry and real native App tests
@@ -154,6 +215,7 @@ jobs:
         with:
           name: silverfish-hide-material-${{ matrix.os }}-logs
           path: |
+            ${{ runner.temp }}/silverfish-hide-original.log
             ${{ runner.temp }}/silverfish-hide-native.log
             ${{ runner.temp }}/silverfish-hide-prior-reader.log
             ${{ runner.temp }}/silverfish-hide-r4-registry.log

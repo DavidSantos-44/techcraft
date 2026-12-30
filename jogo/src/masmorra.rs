@@ -579,7 +579,7 @@ impl Estado {
                 STONE => 0,
                 COBBLESTONE => 1,
                 STONE_BRICKS => 2,
-                MOSSY_COBBLESTONE => 3,
+                crate::estruturas_menores::MOSSY_STONE_BRICKS => 3,
                 _ => continue,
             };
             w.set_block_quiet(q, infestada(n));
