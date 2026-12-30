@@ -34,10 +34,10 @@ jobs:
           import json,os,pathlib,subprocess,tomllib
           base="16f1b85c4f093c4505ca9924772940ae12ecdd6b"
           def git(*args):return subprocess.check_output(["git",*args])
-          r6_head="4d35c398858113d7aab34f59bb104e62543d4314";previous="78ac8befddebd087c46ad54cd513d16a710f0a54";r4_head="b48cb9ea72554b95ff1bf74005db6efc796c6117";r3="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
-          assert git("rev-parse","HEAD^").decode("ascii").strip()==r6_head and git("rev-parse",r6_head+"^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r4_head and git("rev-parse",r4_head+"^").decode("ascii").strip()==r3 and git("rev-parse",r3+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
-          assert set(git("-C","..","diff","--name-only",r6_head,"HEAD").decode("utf-8").splitlines())=={
-              ".github/workflows/package-approved-native-visuals.yml","qa-trabalho/integracao/approved_native_visual_windows_gui.py","jogo/src/render/approved_visual_composite.rs"}
+          r7_head="65efe897892b940641a3427cd68b6af2487b7588";r6_head="4d35c398858113d7aab34f59bb104e62543d4314";previous="78ac8befddebd087c46ad54cd513d16a710f0a54";r4_head="b48cb9ea72554b95ff1bf74005db6efc796c6117";r3="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==r7_head and git("rev-parse",r7_head+"^").decode("ascii").strip()==r6_head and git("rev-parse",r6_head+"^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r4_head and git("rev-parse",r4_head+"^").decode("ascii").strip()==r3 and git("rev-parse",r3+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
+          assert set(git("-C","..","diff","--name-only",r7_head,"HEAD").decode("utf-8").splitlines())=={
+              ".github/workflows/package-approved-native-visuals.yml","qa-trabalho/integracao/approved_native_visual_windows_gui.py"}
           allow={".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs",
                  "qa-trabalho/integracao/approved_native_visual_package.py","qa-trabalho/integracao/approved_native_visual_windows_gui.py",
                  "jogo/qa/approved-native-visual/Jogar-Modelos.cmd","jogo/qa/approved-native-visual/LEIA-TESTE.txt",
@@ -53,14 +53,18 @@ jobs:
           assert git("rev-parse",r4_head+":"+p).decode("ascii").strip()=="b79232dc53c53403600cbd632bc8adb6496bd466"
           assert r6.startswith(r4) and r6[len(r4):].startswith(b"\n#[test]\n#[ignore=\"read-only native menu ordering witness")
           assert git("rev-parse",r6_head+":"+p).decode("ascii").strip()=="747ff5ba8c08bb8615571f468a74743426772baa" and r6==git("show",previous+":"+p)
-          assert git("rev-parse","HEAD:"+p).decode("ascii").strip()=="4a9aac1f6ce4c603cab9e17baa35117b2e28e649"
+          assert git("rev-parse","HEAD:"+p).decode("ascii").strip()=="4a9aac1f6ce4c603cab9e17baa35117b2e28e649" and new==git("show",r7_head+":"+p)
           assert b"prepare_at_clock(root,name,sign,crate::native_world_clock::Clock::from_parts(0,0,0,true).unwrap())" in new
           assert b"prepare_at_clock(&root,FIXTURE,true,crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap())" in new
           assert b"COMPOSITE_PACKAGE_A_NOON_BYTES_OK only_native_day_and_crc=1" in new and b"COMPOSITE_PACKAGE_A_RELEASE_READER_OK" in new
           gui="qa-trabalho/integracao/approved_native_visual_windows_gui.py"
-          old_gui=git("show",previous+":"+gui);r6_gui=git("show",r6_head+":"+gui);new_gui=git("show","HEAD:"+gui)
+          old_gui=git("show",previous+":"+gui);r6_gui=git("show",r6_head+":"+gui);r7_gui=git("show",r7_head+":"+gui);new_gui=git("show","HEAD:"+gui)
           assert old_gui.count(b"cwd=on.parent(),env=options")==1 and r6_gui==old_gui.replace(b"cwd=on.parent(),env=options",b"cwd=on.parent,env=options")
-          assert git("rev-parse","HEAD:"+gui).decode("ascii").strip()=="d5402ca7963460e253a91618ce3225de711a3678"
+          assert git("rev-parse",r7_head+":"+gui).decode("ascii").strip()=="d5402ca7963460e253a91618ce3225de711a3678"
+          assert git("rev-parse","HEAD:"+gui).decode("ascii").strip()=="5cead090cea8ad68ca9f1d14c432e3dce063fcff"
+          assert b"COMPOSITE_PHYSICAL_ESCAPE_OK" in new_gui and b"COMPOSITE_PHYSICAL_PAUSE_OBSERVED" in new_gui
+          assert b"COMPOSITE_PHYSICAL_PAUSE_SAVE_CLICK" in new_gui and b"key(h,27);time.sleep(1.4);key(h,40);key(h,40);key(h,13)" not in new_gui
+          print("COMPOSITE_PHYSICAL_PAUSE_SCOPE_OK one_escape=1 observed_target=1 one_click=1 fixture_unchanged=1")
           assert b"COMPOSITE_PHYSICAL_A_SURVIVAL_OK" in new_gui and "Você morreu.".encode("utf-8") in new_gui
           print("COMPOSITE_PACKAGE_A_NOON_SCOPE_OK only_test_author=1 historical_fixture_dawn=1 native_read_only_health_clock=1")
           native_path=pathlib.PureWindowsPath("D:/test/out/Package_ON.exe")

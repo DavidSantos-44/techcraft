@@ -22,6 +22,8 @@ u.SetCursorPos.argtypes=[ctypes.c_int,ctypes.c_int]
 u.SetCursorPos.restype=wintypes.BOOL
 u.GetCursorPos.argtypes=[ctypes.POINTER(wintypes.POINT)]
 u.GetCursorPos.restype=wintypes.BOOL
+u.GetAsyncKeyState.argtypes=[ctypes.c_int]
+u.GetAsyncKeyState.restype=ctypes.c_short
 class MOUSEINPUT(ctypes.Structure):
     _fields_=[("dx",wintypes.LONG),("dy",wintypes.LONG),("mouseData",wintypes.DWORD),("dwFlags",wintypes.DWORD),("time",wintypes.DWORD),("dwExtraInfo",ctypes.c_size_t)]
 class KEYBDINPUT(ctypes.Structure):
@@ -90,7 +92,8 @@ def focus(h):
     sw,sh=u.GetSystemMetrics(0),u.GetSystemMetrics(1)
     u.SetWindowPos(h,None,4,4,min(1040,sw-8),min(750,sh-8),0x44);time.sleep(.8)
 
-def screenshot(h,path,menu=False):
+def screenshot(h,path,menu=False,pause=False):
+    assert not(menu and pause)
     assert u.GetForegroundWindow()==h
     rect=wintypes.RECT();p=wintypes.POINT();assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(p))
     w,height=rect.right-rect.left,rect.bottom-rect.top
@@ -110,6 +113,25 @@ def screenshot(h,path,menu=False):
                 for dy in (-3,0,3):
                     sampling+=f'$px=$b.GetPixel({x+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
         sampling+="Write-Output ($samples -join ';')\n"
+    elif pause:
+        # Native centered_buttons: 3 enabled cards, width=clamp(1.02/aspect,.36,1.84),
+        # h=.11, gap=.035, top=.10. Body samples avoid bevel and fitted text.
+        # Native right diamond center is x1+.034/aspect and uses white
+        # only for an unselected, actually hovered button.
+        aspect=w/height;width=max(.36,min(1.84,1.02/aspect))
+        x=int(w*(1+width/2)/2-.012*height)
+        # Round to the closest pixel so each 3x3 diamond sample stays
+        # inside its native .010 vertical-radius white inner diamond.
+        assert height*.010/2>3.,("pause diamond too small",w,height)
+        diamond=round(w*(1+width/2+.034/aspect)/2)
+        sampling="$samples=@()\n"
+        for sample_x,deltas in ((x,(-2,0,2)),(diamond,(-1,0,1))):
+            for i in range(3):
+                y=round(height*(.4775+.0725*i))
+                for dx in deltas:
+                    for dy in deltas:
+                        sampling+=f'$px=$b.GetPixel({sample_x+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
+        sampling+="Write-Output ($samples -join ';')\n"
     # Actual visible HWND pixels (not fixture or renderer test image).
     cmd=f"""Add-Type -AssemblyName System.Drawing
 $b=New-Object Drawing.Bitmap({w},{height})
@@ -121,10 +143,10 @@ $b.Save('{str(path).replace("'","''")}',[Drawing.Imaging.ImageFormat]::Png)
 $colors.Count
 {sampling}
 $g.Dispose();$b.Dispose()"""
-    result=subprocess.check_output(["powershell.exe","-NoProfile","-Command",cmd],text=True).strip().splitlines()
+    result=subprocess.check_output(["powershell.exe","-NoProfile","-Command",cmd],text=True,timeout=30).strip().splitlines()
     colors=int(result[0]);assert colors>=32 and plain(path).stat().st_size>1000,(path,colors)
     digest=sha(path)
-    if not menu:return digest
+    if not(menu or pause):return digest
     assert len(result)==2,(path,result)
     pixels=[tuple(map(int,x.split(","))) for x in result[1].split(";")]
     assert len(pixels)==54 and all(len(p)==3 and all(0<=v<=255 for v in p) for p in pixels)
@@ -133,6 +155,12 @@ $g.Dispose();$b.Dispose()"""
         if g-r>=20 and g-b>=20:return "active"
         if b-g>=12 and g-r>=12:return "blue" # includes hover
         return "ambiguous"
+    if pause:
+        body=[pixels[i*9:(i+1)*9] for i in range(3)]
+        diamonds=[pixels[(i+3)*9:(i+4)*9] for i in range(3)]
+        rows=[{category(p) for p in row} for row in body]
+        print(f"COMPOSITE_PHYSICAL_PAUSE_PIXELS file={path.name} rows={rows} body={body} diamonds={diamonds}",flush=True)
+        return digest,rows,body,diamonds
     rows=[{category(p) for p in pixels[i*9:(i+1)*9]} for i in range(6)]
     print(f"COMPOSITE_PHYSICAL_WORLD_CARD_COLORS file={path.name} rows={rows} samples={pixels}",flush=True)
     assert rows.count({"active"})==1 and rows.count({"blue"})==5,(path,rows)
@@ -196,6 +224,106 @@ def wait_path(p,stdout,marker,path,offset):
                 return True
         return False
     wait(p,get,240)
+
+def physical_escape_once(h):
+    # Same native physical scan path as prior keys, plus actual OS
+    # async transition witness used in the accepted Bow physical proof.
+    vk=27;assert u.GetForegroundWindow()==h
+    assert not (u.GetAsyncKeyState(vk)&0x8000),"Escape already held"
+    scan=u.MapVirtualKeyW(vk,4);assert scan==0x01 and u.MapVirtualKeyW(scan,3)==vk
+    def emit(flags):
+        i=INPUT();i.type=1;i.union.ki=KEYBDINPUT(0,scan,flags,0,0)
+        assert u.SendInput(1,ctypes.byref(i),ctypes.sizeof(i))==1
+    emit(8)
+    try:
+        time.sleep(.18)
+        assert u.GetForegroundWindow()==h and u.GetAsyncKeyState(vk)&0x8000,"OS Escape press not observed"
+    finally:
+        emit(10)
+    time.sleep(.32)
+    assert u.GetForegroundWindow()==h and not(u.GetAsyncKeyState(vk)&0x8000),"OS Escape release not observed"
+    print("COMPOSITE_PHYSICAL_ESCAPE_OK scan=01 reverse=27 flags=8/10 async_down_up=1 foreground=1 queued=2",flush=True)
+
+def pause_pointer(h,fx,fy):
+    assert u.GetForegroundWindow()==h
+    rect=wintypes.RECT();origin=wintypes.POINT()
+    assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(origin))
+    x=origin.x+int((rect.right-rect.left)*fx)
+    y=origin.y+int((rect.bottom-rect.top)*fy)
+    assert u.SetCursorPos(x,y);time.sleep(.4)
+    actual=wintypes.POINT()
+    assert u.GetCursorPos(ctypes.byref(actual)) and (actual.x,actual.y)==(x,y) and u.GetForegroundWindow()==h
+    return x,y
+
+def observe_pause(h,screens,label,phase,baseline=None):
+    # Only observe, never repeat a key/click. A stale/ambiguous real
+    # presentation fails after bounded samples and retains every PNG.
+    def median(row,channel):
+        return sorted(p[channel] for p in row)[len(row)//2]
+    def white(row):
+        return all(min(rgb)>=180 for rgb in row)
+    for attempt in range(6):
+        digest,rows,body,diamonds=screenshot(h,screens/(f"{label}-pause-{phase}-{attempt}.png"),pause=True)
+        correct=rows==[{"active"},{"blue"},{"blue"}]
+        if correct and phase=="clear":
+            correct=not white(diamonds[2])
+        if correct and phase=="target":
+            assert baseline is not None
+            old_body,old_diamonds=baseline
+            # Native hover is brighter blue (G/B both increase), plus
+            # a white right-side diamond absent in the clear observation.
+            correct=(not white(old_diamonds[2]) and white(diamonds[2])
+                and all(median(body[2],c)-median(old_body[2],c)>=8 for c in (1,2)))
+        if correct:
+            print(f"COMPOSITE_PHYSICAL_PAUSE_OBSERVED phase={phase} selected=0 target=2 sha={digest} attempt={attempt} verified_native_pixels=1",flush=True)
+            return body,diamonds
+        time.sleep(.5)
+    raise AssertionError(f"actual pause presentation/hover ambiguous: {label} phase={phase}; no further input")
+
+def click_pause_save_once(h,cursor):
+    assert u.GetForegroundWindow()==h
+    rect=wintypes.RECT();origin=wintypes.POINT()
+    assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(origin))
+    expected=(origin.x+(rect.right-rect.left)//2,origin.y+int((rect.bottom-rect.top)*.6225))
+    assert cursor==expected,"pause target moved since hover observation"
+    actual=wintypes.POINT();assert u.GetCursorPos(ctypes.byref(actual)) and (actual.x,actual.y)==cursor
+    def emit(flag):
+        i=INPUT();i.type=0;i.union.mi=MOUSEINPUT(0,0,0,flag,0,0)
+        assert u.SendInput(1,ctypes.byref(i),ctypes.sizeof(i))==1
+    emit(2)
+    try:
+        time.sleep(.18)
+        assert u.GetForegroundWindow()==h
+    finally:
+        emit(4)
+    time.sleep(.7)
+    print(f"COMPOSITE_PHYSICAL_PAUSE_SAVE_CLICK verified_hover=1 one_click=1 cursor={cursor[0]},{cursor[1]}",flush=True)
+
+def observed_save_title(p,h,stdout,path,offset,screens,label):
+    try:
+        physical_escape_once(h)
+        observe_pause(h,screens,label,"initial")
+        # Move clear of all three native cards first, no click; then
+        # hover exact SaveAndTitle center and prove the native state.
+        pause_pointer(h,.10,.40)
+        clear=observe_pause(h,screens,label,"clear")
+        target=pause_pointer(h,.50,.6225)
+        observe_pause(h,screens,label,"target",clear)
+        click_pause_save_once(h,target)
+        screenshot(h,screens/(label+"-post-save-click.png"))
+        wait_path(p,stdout,"Mundo e jogador salvos em ",path,offset)
+    except Exception:
+        # Preserve actual final screen, including an engine error screen,
+        # before parent kills the isolated process. Never submit again.
+        try:
+            if p.poll() is None and u.GetForegroundWindow()==h:
+                screenshot(h,screens/(label+"-pause-final-failure.png"))
+            else:
+                print(f"COMPOSITE_PHYSICAL_PAUSE_FAILURE_CAPTURE_UNAVAILABLE launcher={p.poll()} foreground={u.GetForegroundWindow()==h}",flush=True)
+        except Exception as err:
+            print(f"COMPOSITE_PHYSICAL_PAUSE_FAILURE_CAPTURE_ERROR {err}",flush=True)
+        raise
+
 def enter(p,h,root,row,stdout,screens,label,on,env):
     before=save_map(root);offset=len(read(stdout));play_offset=offset;path=root/"mundos"/row["slug"]/"mundo.dvxl"
     key(h,13);time.sleep(1.4) # Title Play -> actual native Worlds
@@ -216,8 +344,7 @@ def enter(p,h,root,row,stdout,screens,label,on,env):
     assert "Você morreu." not in read(stdout)[play_offset:],"native player died in actual playing interval"
     assert save_map(root)==before,"open unexpectedly modified save"
     offset=len(read(stdout))
-    key(h,27);time.sleep(1.4);key(h,40);key(h,40);key(h,13)
-    wait_path(p,stdout,"Mundo e jogador salvos em ",path,offset);time.sleep(2)
+    observed_save_title(p,h,stdout,path,offset,screens,label);time.sleep(2)
     screenshot(h,screens/(label+"-saved-title.png"))
     now=save_map(root)
     assert all(before[k]==now[k] for k in before if k!=row["slug"])
