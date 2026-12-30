@@ -7586,3 +7586,30 @@ fn recovery_native_hud_fallback_dynamic(){
     assert!(!a.is_empty()&&!b.is_empty());assert_ne!(bytemuck::cast_slice::<HudVertex,u8>(&a),bytemuck::cast_slice::<HudVertex,u8>(&b));
     println!("RECOVERY_NATIVE_HUD_FALLBACK_OK frames=2 different=1");
 }
+
+// Test-only actual personal/creative fallback geometry for the protected
+// variant3 capacity case. No fake GPU activation or local-user art claim.
+#[cfg(all(test,feature="qa-masmorra"))]
+pub(crate) fn qa_variant3_menu_fallback_geometry(pack:&crate::texpack::TexturePack,view:SlotView)->(usize,usize,u32,u32){
+    let name=view.name.expect("actual variant3 name");
+    assert_eq!(name,crate::masmorra::NOMES[3]);
+    assert!(pack.menu_icon_atlas_uv(name).is_none());
+    let personal=pack.inventory_model_sprite(name).expect("retained local placement raster");
+    let creative=pack.creative_model_sprite(name).expect("retained local creative raster");
+    assert_eq!((personal.width,personal.height),(16,16));
+    assert_eq!((creative.width,creative.height),(16,16));
+    let rect=(-0.2,-0.2,0.2,0.2);
+    let mut expected_personal=Vec::new();let mut expected_creative=Vec::new();
+    push_baked_hud_sprite(&mut expected_personal,rect,personal);
+    push_baked_hud_sprite(&mut expected_creative,rect,creative);
+    let mut actual_personal=Vec::new();let mut actual_creative=Vec::new();
+    push_menu_item_visual(&mut actual_personal,rect,view,Some(pack));
+    push_catalog_item(&mut actual_creative,rect,view,Some(pack));
+    assert!(!actual_personal.is_empty()&&!actual_creative.is_empty());
+    assert_eq!(actual_personal,expected_personal);
+    assert_eq!(actual_creative,expected_creative);
+    assert!(actual_personal.iter().chain(actual_creative.iter()).all(|v|v.color[3]>=0.));
+    assert!(actual_personal.iter().any(|v|v.color[2]>v.color[0]));
+    assert!(actual_creative.iter().any(|v|v.color[2]>v.color[0]));
+    (actual_personal.len(),actual_creative.len(),personal.width,creative.width)
+}

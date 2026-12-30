@@ -47,7 +47,7 @@ pub fn textura(i: usize) -> u16 {
         TILE_STONE,
         TILE_COBBLESTONE,
         TILE_STONE_BRICKS,
-        TILE_MOSSY_COBBLESTONE,
+        TILE_MOSSY_STONE_BRICKS,
         tile(1),
         tile(2),
     ][i]
@@ -579,7 +579,7 @@ impl Estado {
                 STONE => 0,
                 COBBLESTONE => 1,
                 STONE_BRICKS => 2,
-                MOSSY_COBBLESTONE => 3,
+                crate::estruturas_menores::MOSSY_STONE_BRICKS => 3,
                 _ => continue,
             };
             w.set_block_quiet(q, infestada(n));

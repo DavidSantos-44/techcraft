@@ -686,3 +686,318 @@ mod raster_tests {
         assert_ne!(dense.rects,old.rects);
     }
 }
+
+// Actual corrected importer versus a targeted historical reverse projection,
+// plus the real targeted guard at capacity. Synthetic PNGs distinguish
+// material routes without recreating any external artwork.
+#[cfg(all(test,feature="qa-masmorra"))]
+#[test]
+fn infested_variant3_local_menu_projection_diagnostic(){
+    use crate::block::BlockRegistry;
+    use crate::item::{ItemId,ItemRegistry};
+    use crate::texture::{TILE_MOSSY_COBBLESTONE as old,TILE_MOSSY_STONE_BRICKS as new,
+        TILE_STONE,TILE_SIZE,VARIANT_TILES,VARIANT_BASE};
+    use super::{CreativeIconArt,TexturePack};
+    fn png(image:&Image)->Vec<u8>{
+        fn chunk(out:&mut Vec<u8>,name:&[u8;4],data:&[u8]){
+            out.extend((data.len() as u32).to_be_bytes());
+            let start=out.len();out.extend(name);out.extend(data);
+            out.extend(super::crc32(&out[start..]).to_be_bytes());
+        }
+        let mut raw=Vec::new();
+        for y in 0..image.height{
+            raw.push(0);let start=(y*image.width*4) as usize;
+            raw.extend_from_slice(&image.rgba[start..start+(image.width*4) as usize]);
+        }
+        let (mut a,mut b)=(1u32,0u32);
+        for &byte in &raw{a=(a+u32::from(byte))%65521;b=(b+a)%65521;}
+        assert!(raw.len()<65536);
+        let n=raw.len() as u16;
+        let mut idat=vec![0x78,0x01,0x01];idat.extend(n.to_le_bytes());idat.extend((!n).to_le_bytes());
+        idat.extend(&raw);idat.extend(((b<<16)|a).to_be_bytes());
+        let mut out=b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut h=Vec::new();h.extend(image.width.to_be_bytes());h.extend(image.height.to_be_bytes());
+        h.extend([8,6,0,0,0]);chunk(&mut out,b"IHDR",&h);chunk(&mut out,b"IDAT",&idat);chunk(&mut out,b"IEND",&[]);
+        out
+    }
+    fn solid(size:u32,color:[u8;4])->Image{
+        Image{width:size,height:size,rgba:(0..size*size).flat_map(|_|color).collect()}
+    }
+    fn equal_mesh(a:&HudSpriteMesh,b:&HudSpriteMesh)->bool{
+        a.width==b.width&&a.height==b.height&&a.rects==b.rects
+    }
+    fn equal_pixels(a:&InventoryModelSprite,b:&InventoryModelSprite)->bool{
+        equal_mesh(&a.inventory,&b.inventory)&&a.atlas_image==b.atlas_image&&
+            match (&a.dense_grid,&b.dense_grid){
+                (Some(x),Some(y))=>equal_mesh(x,y),(None,None)=>true,_=>false
+            }
+    }
+    fn crop(atlas:Option<&Image>,uv:Option<[f32;4]>)->Option<Vec<u8>>{
+        let a=atlas?;let [x,y,r,b]=uv?.map(|n|n as usize);
+        assert_eq!((r-x,b-y),(48,48));
+        let mut pixels=Vec::new();
+        for row in y..b{
+            let start=(row*a.width as usize+x)*4;
+            pixels.extend_from_slice(&a.rgba[start..start+48*4]);
+        }
+        Some(pixels)
+    }
+    fn actual_art(pack:&TexturePack,id:ItemId)->CreativeIconArt{
+        pack.report.creative_icons.iter().find(|e|e.id==id).expect("actual creative item").art
+    }
+    fn dummy()->InventoryModelSprite{
+        let image=solid(16,[37,199,73,255]);
+        InventoryModelSprite{inventory:HudSpriteMesh::bake(&image),
+            dense_grid:Some(HudSpriteMesh::bake(&image)),atlas_image:Some(solid(48,[37,199,73,255])),atlas_uv:None}
+    }
+    let root=std::env::temp_dir().join(format!("tc-mossy-variant3-art-diagnostic-{}",std::process::id()));
+    std::fs::create_dir(&root).expect("fresh disposable synthetic source");
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _clean=Clean(root.clone());
+    let registry=BlockRegistry::new();
+    let projected=registry.qa_project_legacy_mossy_infestation_visual();
+    let block=crate::masmorra::infestada(3);let item=ItemId(block.0);
+    let items=ItemRegistry::new();let name=items.get(item).unwrap().name;
+    assert_eq!(name,"Tijolos musgosos infestados");
+    assert!(ITEM_ICON_SPECS.iter().all(|s|s.name!=name));
+    assert!(crate::icones::icone_plano_do_nome(name).is_none()&&crate::icones::maquina_do_nome(name).is_none());
+    assert_eq!(crate::vanilla_loot::block_vanilla_id(block),None);
+    assert!(!crate::vanilla_model::block_mappings().iter().any(|m|m.block==block));
+    let base=crate::texture::generate_atlas();
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    assert_eq!(base.len()%(tile_bytes),0);
+    let mut both_tiles=None;
+    for (label,cobble,bricks) in [("both",true,true),("neither",false,false),("cobble-only",true,false),("bricks-only",false,true)]{
+        let folder=root.join(label);std::fs::create_dir(&folder).unwrap();
+        for (enabled,path,color) in [
+            (true,"block/stone",[47,181,51,255]),
+            (cobble,"block/mossy_cobblestone",[211,31,37,255]),
+            (bricks,"block/mossy_stone_bricks",[29,47,223,255]),
+        ]{
+            if enabled{
+                let file=folder.join(texture_rel(path));
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file,png(&solid(16,color))).unwrap();
+            }
+        }
+        let pack=super::load_from_path(&folder).expect("actual ordinary importer on synthetic local source");
+        assert_eq!(pack.tile(TILE_STONE).unwrap().pixel(0,0),[47,181,51,255]);
+        assert_eq!(pack.tile(old).map(|i|i.pixel(0,0)),cobble.then_some([211,31,37,255]));
+        assert_eq!(pack.tile(new).map(|i|i.pixel(0,0)),bricks.then_some([29,47,223,255]));
+        assert!(pack.item_icon(name).is_none()); // hotbar fallback is procedural
+        assert_eq!(actual_art(&pack,item),if bricks{CreativeIconArt::LocalLegacy}else{CreativeIconArt::Procedural});
+        let mut applied=base.clone();super::apply_pack_to_atlas(&pack,&mut applied);
+        let mut expected=base.clone();
+        for (&tile,image) in &pack.tiles{
+            let mut slot=|layer:usize|{
+                let start=layer*tile_bytes;
+                if let Some(dst)=expected.get_mut(start..start+tile_bytes){dst.copy_from_slice(&image.rgba);}
+            };
+            slot(usize::from(tile));
+            if let Some(index)=VARIANT_TILES.iter().position(|&x|x==tile){
+                for variant in 0..3{slot(VARIANT_BASE as usize+index*3+variant);}
+            }
+        }
+        for (from,to) in [(crate::texture::TILE_PLANKS,crate::texture::TILE_NOTE_BLOCK),
+            (crate::texture::TILE_BARREL_TOP,crate::texture::TILE_BARREL_OPEN)]{
+            if !pack.tiles.contains_key(&to){
+                let from=usize::from(from)*tile_bytes;let to=usize::from(to)*tile_bytes;
+                if from+tile_bytes<=expected.len()&&to+tile_bytes<=expected.len(){
+                    expected.copy_within(from..from+tile_bytes,to);
+                }
+            }
+        }
+        for (&sheet,image) in &pack.sheets{
+            let start=sheet.layer() as usize*tile_bytes;
+            if start+tile_bytes<=expected.len(){expected[start..start+tile_bytes].copy_from_slice(&image.rgba);}
+        }
+        assert!(applied==expected,"exact importer atlas bytes");assert_eq!(applied.len(),base.len());
+        for (tile,present,color) in [(old,cobble,[211,31,37,255]),(new,bricks,[29,47,223,255])]{
+            let start=usize::from(tile)*tile_bytes;
+            let bytes=&applied[start..start+tile_bytes];
+            if present{assert!(bytes.chunks_exact(4).all(|p|p==color));}
+            else{assert_eq!(bytes,&base[start..start+tile_bytes]);}
+        }
+        // Re-bake original raw model map from the very same real importer
+        // source/tiles. Only the projected variant3 placement fallback is
+        // substituted in another raw map; all other entries are actual.
+        let source=Source::open(&folder).unwrap();
+        let mut actual=bake(&source,&pack.tiles);
+        let mut proposal=bake(&source,&pack.tiles);
+        assert_eq!(actual.placement.contains(name),bricks);
+        assert_eq!(actual.icons.contains_key(name),bricks);
+        assert_eq!(pack.inventory_model_sprite(name).is_some(),bricks);
+        if let Some(icon)=actual.icons.get(name){
+            assert!(equal_mesh(&icon.inventory,pack.inventory_model_sprite(name).unwrap()));
+            assert!(icon.inventory.rects.iter().any(|r|r.color[2]>r.color[0]));
+        }
+        let current_again=placement_fallback(block,&registry,&pack.tiles,&mut HashMap::new());
+        assert_eq!(current_again.is_some(),bricks);
+        if let Some(icon)=current_again.as_ref(){assert!(equal_pixels(icon,&actual.icons[name]));}
+        let replacement=placement_fallback(block,&projected,&pack.tiles,&mut HashMap::new());
+        assert_eq!(replacement.is_some(),cobble);
+        proposal.icons.remove(name);proposal.placement.remove(name);
+        if let Some(icon)=replacement{
+            assert!(icon.inventory.rects.iter().any(|r|r.color[0]>r.color[2]));
+            proposal.icons.insert(name,icon);proposal.placement.insert(name);
+        }
+        if cobble&&bricks{
+            assert!(!equal_pixels(&actual.icons[name],&proposal.icons[name]));
+        }
+        let original_names:HashSet<_>=actual.icons.keys().copied().filter(|n|*n!=name).collect();
+        let projected_names:HashSet<_>=proposal.icons.keys().copied().filter(|n|*n!=name).collect();
+        assert_eq!(original_names,projected_names);
+        for n in &original_names{
+            assert!(equal_pixels(&actual.icons[n],&proposal.icons[n]),"unrelated source pixels: {n}");
+            assert_eq!(actual.placement.contains(n),proposal.placement.contains(n));
+        }
+        assert!(!super::preserve_infested_variant3_menu_cap(&pack.tiles,&actual.placement,&mut actual.icons));
+        if label=="both"{both_tiles=Some(pack.tiles.clone());}
+        let actual_atlas=super::pack_menu_icon_atlas(&mut actual.icons);
+        let projected_atlas=super::pack_menu_icon_atlas(&mut proposal.icons);
+        assert_eq!(actual_atlas.as_ref(),pack.menu_icon_atlas(),"re-bake must equal actual importer");
+        let mut moved=0;
+        for n in &original_names{
+            let prior=actual.icons[n].atlas_uv;let after=proposal.icons[n].atlas_uv;
+            assert_eq!(prior,pack.menu_icon_atlas_uv(n));
+            assert_eq!(crop(actual_atlas.as_ref(),prior),crop(projected_atlas.as_ref(),after));
+            assert!(equal_pixels(&actual.icons[n],&proposal.icons[n]));
+            if prior!=after{moved+=1;}
+        }
+        let prior=actual.icons.get(name).and_then(|s|s.atlas_uv);
+        let after=proposal.icons.get(name).and_then(|s|s.atlas_uv);
+        assert_eq!(prior,pack.menu_icon_atlas_uv(name));
+        if cobble==bricks{assert_eq!(prior,after);assert_eq!(moved,0);}
+        else{assert!(moved>0,"stone control should witness dynamic UV relocation");}
+        if !cobble&&!bricks{assert_eq!(actual_atlas,projected_atlas);}
+        if cobble&&bricks{
+            assert_ne!(crop(actual_atlas.as_ref(),prior),crop(projected_atlas.as_ref(),after));
+        }
+        assert!(applied==expected); // disposable projection never touches the base/local atlas
+        println!("INFESTED_VARIANT3_MENU_PROJECTION case={label} actual_local={} legacy_projection_local={} unrelated_pixels_equal={} unrelated_uv_moved={moved} actual_importer_rebake_equal=1 terrain_atlas_exact=1",u8::from(bricks),u8::from(cobble),original_names.len());
+    }
+    // Distinct, high-frequency synthetic local material for actual native
+    // raster resolution/capacity tests. These colors are deliberately not
+    // a rendition of anyone's texture pack.
+    let folder=root.join("capacity-pattern");std::fs::create_dir(&folder).unwrap();
+    let patterned=Image{width:16,height:16,rgba:(0..16u32).flat_map(|y|
+        (0..16u32).flat_map(move|x|if (x+y)%2==0{[29,47,223,255]}else{[63,105,179,255]})).collect()};
+    let file=folder.join(texture_rel("block/mossy_stone_bricks"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();std::fs::write(file,png(&patterned)).unwrap();
+    let mut pack=super::load_from_path(&folder).expect("actual corrected high-frequency local source");
+    assert_eq!(actual_art(&pack,item),CreativeIconArt::LocalLegacy);
+    assert!(pack.menu_icon_atlas_uv(name).is_some());
+    assert!(pack.tile(old).is_none()&&pack.tile(new).is_some());
+    fn upscale16(mesh:&HudSpriteMesh)->Vec<u8>{
+        assert_eq!((mesh.width,mesh.height),(16,16));
+        let mut px=vec![[0u8;4];16*16];
+        for r in &mesh.rects{
+            let [x0,y0,x1,y1]=r.xyxy;
+            for y in y0..y1{for x in x0..x1{px[(y*16+x) as usize]=r.color;}}
+        }
+        let mut out=Vec::with_capacity(48*48*4);
+        for y in 0..48usize{for x in 0..48usize{out.extend_from_slice(&px[(y/3)*16+x/3]);}}
+        out
+    }
+    let target=||placement_fallback(block,&registry,&pack.tiles,&mut HashMap::new())
+        .expect("actual native corrected local raster");
+    let ordinary=||placement_fallback(crate::estruturas_menores::MOSSY_STONE_BRICKS,&registry,&pack.tiles,&mut HashMap::new())
+        .expect("actual unrelated local raster");
+    let target_sample=target();
+    assert_ne!(upscale16(&target_sample.inventory),target_sample.atlas_image.as_ref().unwrap().rgba);
+    let ordinary_sample=ordinary();
+    assert_ne!(upscale16(&ordinary_sample.inventory),ordinary_sample.atlas_image.as_ref().unwrap().rgba);
+    let names_for=|before:usize,after:usize|->Vec<&'static str>{
+        [("A-cap",before),("z-cap",after)].into_iter().flat_map(|(prefix,n)|
+            (0..n).map(move|i|{
+                let text:&'static mut str=Box::leak(format!("{prefix}-{i:03}").into_boxed_str());
+                &*text
+            })).collect()
+    };
+    let map_for=|names:&[&'static str]|->HashMap<&'static str,InventoryModelSprite>{
+        let last=names.last().copied();
+        names.iter().map(|&n|(n,if Some(n)==last{ordinary()}else{dummy()})).collect()
+    };
+    let placement=HashSet::from([name]);
+    let mut protected_full=None;
+    for (label,before,after,protect,packed_target) in [
+        ("under",0,511,false,true),("full",0,512,true,false),("over",0,513,true,false),
+        ("preceding511",511,1,true,false),("preceding512",512,0,false,false),
+    ]{
+        let names=names_for(before,after);
+        assert_eq!(names.iter().filter(|&&n|n<name).count(),before);
+        let mut baseline=map_for(&names);
+        let mut corrected=map_for(&names);corrected.insert(name,target());
+        assert_eq!(super::preserve_infested_variant3_menu_cap(&pack.tiles,&placement,&mut corrected),protect);
+        let baseline_atlas=super::pack_menu_icon_atlas(&mut baseline);
+        let corrected_atlas=super::pack_menu_icon_atlas(&mut corrected);
+        assert_eq!(corrected[name].atlas_uv.is_some(),packed_target);
+        let mut retained=0;
+        for &n in &names{
+            let a=&baseline[n];let b=&corrected[n];
+            assert!(equal_pixels(a,b),"unrelated raster changed: {n}");
+            if a.atlas_uv.is_some(){
+                assert!(b.atlas_uv.is_some(),"unrelated packed visibility lost: {n}");
+                assert_eq!(crop(baseline_atlas.as_ref(),a.atlas_uv),crop(corrected_atlas.as_ref(),b.atlas_uv));
+                retained+=1;
+            }
+            if protect||label=="preceding512"{assert_eq!(a.atlas_uv,b.atlas_uv);}
+        }
+        assert_eq!(retained,names.len().min(512));
+        if protect||label=="preceding512"{assert_eq!(baseline_atlas,corrected_atlas);}
+        if label=="full"{
+            // Real old packer without protection on the same inputs:
+            // a formerly packed unrelated actual native raster loses UV
+            // and must use 16px fallback, unlike its original 48px cell.
+            let mut unprotected=map_for(&names);unprotected.insert(name,target());
+            let _=super::pack_menu_icon_atlas(&mut unprotected);
+            let last=*names.last().unwrap();
+            let before=&baseline[last];let lost=&unprotected[last];
+            assert!(before.atlas_uv.is_some()&&lost.atlas_uv.is_none());
+            assert!(equal_pixels(before,lost));
+            assert_ne!(crop(baseline_atlas.as_ref(),before.atlas_uv).unwrap(),upscale16(&lost.inventory));
+            protected_full=Some((corrected,corrected_atlas));
+        }
+        println!("INFESTED_VARIANT3_CAP_CORRECTED case={label} other={} protected={} target_packed={} unrelated_packed_retained={retained} unrelated_rasters_exact={}",names.len(),u8::from(protect),u8::from(packed_target),names.len());
+    }
+    // Both local materials: target was already eligible historically.
+    // Same native packer subsets and UV; only its material changes.
+    let both=both_tiles.expect("actual both-material synthetic importer");
+    let names=names_for(0,512);
+    let mut previous=map_for(&names);let mut current=map_for(&names);
+    previous.insert(name,placement_fallback(block,&projected,&both,&mut HashMap::new()).unwrap());
+    current.insert(name,placement_fallback(block,&registry,&both,&mut HashMap::new()).unwrap());
+    assert!(!super::preserve_infested_variant3_menu_cap(&both,&placement,&mut current));
+    let pa=super::pack_menu_icon_atlas(&mut previous);
+    let ca=super::pack_menu_icon_atlas(&mut current);
+    assert!(previous[name].atlas_uv.is_some());assert_eq!(previous[name].atlas_uv,current[name].atlas_uv);
+    assert_ne!(crop(pa.as_ref(),previous[name].atlas_uv),crop(ca.as_ref(),current[name].atlas_uv));
+    for &n in &names{
+        assert!(equal_pixels(&previous[n],&current[n]));assert_eq!(previous[n].atlas_uv,current[n].atlas_uv);
+        assert_eq!(crop(pa.as_ref(),previous[n].atlas_uv),crop(ca.as_ref(),current[n].atlas_uv));
+    }
+    // Nonplacement, missing-material and already-ineligible inputs cannot
+    // engage the targeted guard even at the capacity threshold.
+    let mut nonplacement=map_for(&names);nonplacement.insert(name,target());
+    assert!(!super::preserve_infested_variant3_menu_cap(&pack.tiles,&HashSet::new(),&mut nonplacement));
+    assert!(nonplacement[name].atlas_image.is_some());
+    assert!(!super::preserve_infested_variant3_menu_cap(&HashMap::new(),&placement,&mut nonplacement));
+    nonplacement.get_mut(name).unwrap().atlas_image=None;
+    assert!(!super::preserve_infested_variant3_menu_cap(&pack.tiles,&placement,&mut nonplacement));
+    // Use actual HUD private paths on the exact retained local raster after
+    // protected packing. UV None makes the fallback independent of GPU
+    // menu activation; no fake pointer/upload is used by this diagnostic.
+    let (models,atlas)=protected_full.expect("full protected map");
+    pack.inventory_models=models;pack.menu_icon_atlas=atlas;
+    assert_eq!(actual_art(&pack,item),CreativeIconArt::LocalLegacy);
+    let def=items.get(item).unwrap();let color=def.color;
+    let top=registry.get(block).face_color(1);
+    let view=crate::hud::SlotView{name:Some(name),tile:def.tile,count:1,
+        icon:crate::hud::IconKind::Block,color:Some([color[0],color[1],color[2],1.]),
+        accent:Some([top[0],top[1],top[2],1.]),..Default::default()};
+    let (personal,creative,pw,cw)=crate::hud::qa_variant3_menu_fallback_geometry(&pack,view);
+    assert!(personal>6&&creative>6);
+    println!("INFESTED_VARIANT3_CAP_FALLBACK_OK target_local=1 personal_width={pw} creative_width={cw} personal_vertices={personal} creative_vertices={creative} packed_width=48 resolution_difference=1 unrelated_unprotected_displacement_exposed=1 gpu_claim=0");
+    println!("INFESTED_VARIANT3_LOCAL_CORRECTION_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_cases=5 both_cap_nontrigger=1 route_guards=3 no_user_art=1");
+}

@@ -3286,16 +3286,49 @@ pub struct TexturePack {
 
 // Padding transparente de 1 px evita cruzar células no limite
 // dos triângulos. Dimensões RGBA8 limitadas a 800x1600 (5,12 MB).
+const MENU_ICON_ATLAS_CAPACITY:usize=16*32;
+
+fn menu_icon_atlas_eligible(model:&inventory_models::InventoryModelSprite)->bool{
+    model.atlas_image.as_ref().is_some_and(|img|img.width==48&&img.height==48
+        &&img.rgba.chunks_exact(4).any(|p|p[3]!=0))
+}
+
+#[cfg(feature="qa-masmorra")]
+fn preserve_infested_variant3_menu_cap(
+    tiles:&HashMap<u16,Image>,
+    placement:&std::collections::HashSet<&'static str>,
+    models:&mut HashMap<&'static str,inventory_models::InventoryModelSprite>,
+)->bool{
+    let name=crate::masmorra::NOMES[3];
+    // Only the newly eligible local placement raster can displace an
+    // unrelated name. Retain its existing small native raster at capacity.
+    if tiles.contains_key(&tex::TILE_MOSSY_COBBLESTONE)
+        || !tiles.contains_key(&tex::TILE_MOSSY_STONE_BRICKS)
+        || !placement.contains(name)
+        || !models.get(name).is_some_and(menu_icon_atlas_eligible){
+        return false;
+    }
+    let mut other=0usize;let mut preceding=0usize;
+    for (&key,model) in models.iter(){
+        if key!=name&&menu_icon_atlas_eligible(model){
+            other+=1;if key<name{preceding+=1;}
+        }
+    }
+    if other<MENU_ICON_ATLAS_CAPACITY||preceding>=MENU_ICON_ATLAS_CAPACITY{return false;}
+    let Some(model)=models.get_mut(name)else{return false;};
+    model.atlas_image=None;
+    true
+}
+
 fn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::InventoryModelSprite>) -> Option<Image> {
     const SIZE:usize=48;
     const PITCH:usize=50;
     const COLS:usize=16;
     let mut names: Vec<_>=models.iter().filter_map(|(&name,model)|
-        model.atlas_image.as_ref().filter(|img| img.width==48 && img.height==48
-            && img.rgba.chunks_exact(4).any(|p|p[3]!=0)).map(|_|name)).collect();
+        menu_icon_atlas_eligible(model).then_some(name)).collect();
     names.sort_unstable();
     if names.is_empty() { return None; }
-    names.truncate(COLS*32);
+    names.truncate(MENU_ICON_ATLAS_CAPACITY);
     let width=names.len().min(COLS)*PITCH;
     let height=names.len().div_ceil(COLS)*PITCH;
     let mut rgba=vec![0;width*height*4];
@@ -4487,6 +4520,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             sprite.atlas_image=None;sprite.atlas_uv=None;inventory_models.insert(name,sprite);
         }
     }
+    #[cfg(feature="qa-masmorra")]
+    preserve_infested_variant3_menu_cap(&tiles,&baked.placement,&mut inventory_models);
     let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
     report.inventory_placement_icons = baked.placement.len();
     report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
