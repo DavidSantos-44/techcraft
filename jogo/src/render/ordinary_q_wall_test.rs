@@ -203,15 +203,34 @@ impl ApplicationHandler for Observer{
     fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
         assert!(self.start.elapsed()<Duration::from_secs(240),"native UI watchdog");
         let before=self.app.screen;
+        let before_menu=self.app.menu_nav.selected;
         let redraw=matches!(&event,WindowEvent::RedrawRequested);
         let key=if let WindowEvent::KeyboardInput{event,is_synthetic,..}=&event{
             if let PhysicalKey::Code(code)=event.physical_key{Some((code,event.state,event.repeat,*is_synthetic))}else{None}
         }else{None};
         let pre_save=before==ShellScreen::Paused&&self.landed&&key.is_some_and(|(c,s,repeat,synthetic)|c==KeyCode::Enter&&s==ElementState::Pressed&&!repeat&&!synthetic);
+        if pre_save{assert_eq!(before_menu,2,"actual SaveTitle must be selected");}
+        if before==ShellScreen::Title&&self.saved&&key.is_some_and(|(c,s,repeat,synthetic)|c==KeyCode::Enter&&s==ElementState::Pressed&&!repeat&&!synthetic){
+            assert_eq!(before_menu,3,"actual title Quit must be selected");
+        }
         let row=pre_save.then(||self.only_drop());
         // Delegate exactly once. This is the original native App handler.
         self.app.window_event(e,id,event);
         if let Some((code,state,repeat,synthetic))=key{
+            // Observe actual native menu movement, not merely an OS queue.
+            // Each next arrow/Enter is gated by its prior press and release.
+            if code==KeyCode::ArrowDown&&(before==ShellScreen::Paused||(before==ShellScreen::Title&&self.saved)){
+                assert!(!synthetic&&!repeat);
+                let label=if before==ShellScreen::Paused{"QW_NAV_PAUSE"}else{"QW_NAV_TITLE"};
+                let after=self.app.menu_nav.selected;
+                if state==ElementState::Pressed{
+                    assert_eq!(after,before_menu+1,"actual native menu Down");
+                    say(&format!("{label}_PRESS from={before_menu} to={after}"));
+                }else{
+                    assert_eq!(after,before_menu);
+                    say(&format!("{label}_RELEASE selected={after}"));
+                }
+            }
             if code==KeyCode::KeyQ&&before==ShellScreen::Playing{
                 assert!(self.ready&&self.cold.is_none()&&!synthetic);
                 if state==ElementState::Pressed{

@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -34,16 +34,19 @@ jobs:
       - name: Exact main runtime and test-only paths
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse HEAD^)" = ea49e66a9dbdcf6c958fc9a9aa94542e3d8b1a3f
+          test "$(git rev-parse HEAD~2)" = c1a911cecaddf2100b9d3c090b7474e89445091d
           python - <<'PY'
           import subprocess
           def git(*args): return subprocess.check_output(["git",*args])
           path="jogo/src/render/mod.rs"
-          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          paths=set(git("diff","--name-only","HEAD~2","HEAD").decode().splitlines())
           assert paths=={path,"jogo/src/render/ordinary_q_wall_test.rs","qa-trabalho/integracao/ordinary_q_wall_gui.py",".github/workflows/qa-ordinary-q-wall.yml"}
           add=b'\n// Disposable native input diagnostic, absent from every normal executable.\n#[cfg(all(test,feature="render"))]\nmod ordinary_q_wall_test;\n'
-          assert git("show","HEAD:"+path)==git("show","HEAD^:"+path)+add
-          print("QW_EXACT_MAIN_RUNTIME_SCOPE_OK four_paths=1 append_test_only=1")
+          assert git("show","HEAD:"+path)==git("show","HEAD~2:"+path)+add
+          revised=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert revised=={"jogo/src/render/ordinary_q_wall_test.rs","qa-trabalho/integracao/ordinary_q_wall_gui.py",".github/workflows/qa-ordinary-q-wall.yml"}
+          print("QW_EXACT_MAIN_RUNTIME_SCOPE_OK four_paths=1 append_test_only=1 native_nav_repair=1")
           PY
       - name: Existing floor item, save and approved water regression
         run: |

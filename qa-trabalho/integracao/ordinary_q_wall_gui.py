@@ -233,11 +233,19 @@ class WindowsKeys:
         vk = self.VK[key]
         raw = self.u.MapVirtualKeyW(vk, 4)
         assert raw and (raw >> 8) in (0, 0xe0)
-        assert self.u.MapVirtualKeyW(raw, 3) == vk
-        flags = 8 | (1 if raw >> 8 == 0xe0 else 0) | (2 if release else 0)
+        # The physical navigation arrow is extended even if Win's mode4
+        # reports base 0050. E050 reverse resolution is mandatory.
+        physical = raw
+        if key == "Down":
+            assert raw in (0x0050, 0xe050)
+            physical = 0xe050
+        assert self.u.MapVirtualKeyW(physical, 3) == vk
+        flags = 8 | (1 if physical >> 8 == 0xe0 else 0) | (2 if release else 0)
+        if key == "Down":
+            assert flags == (11 if release else 9)
         inp = self.INPUT()
         inp.type = 1
-        inp.u.ki = self.KEYBDINPUT(0, raw & 255, flags, 0, 0)
+        inp.u.ki = self.KEYBDINPUT(0, physical & 255, flags, 0, 0)
         assert self.u.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp)) == 1
         self.focus()
         for _ in range(30):
@@ -245,7 +253,7 @@ class WindowsKeys:
                 break
             time.sleep(.002)
         assert bool(self.u.GetAsyncKeyState(vk) & 0x8000) != release
-        print("QW_OS_SCAN", key, "raw", hex(raw), "vk", hex(vk), "flags", flags,
+        print("QW_OS_SCAN", key, "raw", hex(raw), "physical", hex(physical), "vk", hex(vk), "flags", flags,
               "wVk=0", "foreground=1", flush=True)
 
     def down(self, key):
@@ -280,6 +288,12 @@ def menu(session, keys, cold=False):
     session.wait("QW_WORLDS")
     keys.tap("Return")
     session.wait("QW_COLD_OK" if cold else "QW_PLAY_READY")
+
+
+def nav_down(session, keys, screen, before):
+    keys.tap("Down")
+    session.wait(f"QW_NAV_{screen}_PRESS from={before} to={before+1}")
+    session.wait(f"QW_NAV_{screen}_RELEASE selected={before+1}")
 
 
 def sole_save(root):
@@ -330,8 +344,8 @@ def main():
                 s.wait("QW_LANDED", 80)
                 keys.tap("Escape")
                 s.wait("QW_PAUSED")
-                keys.tap("Down")
-                keys.tap("Down")
+                nav_down(s, keys, "PAUSE", 0)
+                nav_down(s, keys, "PAUSE", 1)
                 keys.tap("Return")
                 s.wait("QW_SAVE_TITLE_OK")
                 assert digest(original) == original_digest
@@ -339,8 +353,8 @@ def main():
                 assert landed_digest != original_digest
                 assert (live / "q-wall-landing.txt").is_file()
                 # Actual title menu Quit; no silent exit during the first run.
-                for _ in range(3):
-                    keys.tap("Down")
+                for before in range(3):
+                    nav_down(s, keys, "TITLE", before)
                 keys.tap("Return")
                 s.finish()
             finally:
