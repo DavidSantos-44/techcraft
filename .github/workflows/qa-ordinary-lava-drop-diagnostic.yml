@@ -1,0 +1,129 @@
+name: Ordinary lava drop diagnostic
+on:
+  push:
+    branches: ['dot/qa-ordinary-lava-drop-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-lava-drop-diagnostic
+      - name: Exact diagnostic-only scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,".github/workflows/qa-ordinary-lava-drop-diagnostic.yml","docs/QA-ORDINARY-LAVA-DROP-DIAGNOSTIC.md"}
+          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          marker=b"\n\n// BEGIN ordinary lava drop diagnostic (test only)."
+          assert new.startswith(old+marker) and new.count(marker)==1
+          assert git("rev-parse","HEAD:jogo/src/drops.rs").strip()==b"bd8ecbfc556bdb50f26f5577778bf5acc92ce8fc"
+          print("LAVA_DROP_DIAGNOSTIC_SCOPE_OK append_only=1 exact_native_drops=1")
+          PY
+      - name: Actual ordinary Q drop and native App contact and archive
+        run: |
+          set -euo pipefail
+          export TC_LAVA_DROP_ROOT="$RUNNER_TEMP/lava-drop-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_lava_drop_diagnostic_native -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/lava-drop-native.log"
+          test "$(grep -c LAVA_DROP_NATIVE_OBSERVED "$RUNNER_TEMP/lava-drop-native.log")" = 4
+          test "$(grep -c LAVA_DROP_NATIVE_COLD_OK "$RUNNER_TEMP/lava-drop-native.log")" = 4
+          for name in stone-lava ingot-lava stone-dry stone-water; do
+            grep -Fq "LAVA_DROP_NATIVE_OBSERVED case=$name " "$RUNNER_TEMP/lava-drop-native.log"
+            grep -Fq "LAVA_DROP_NATIVE_COLD_OK case=$name " "$RUNNER_TEMP/lava-drop-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_lava_drop_previous_reader -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/lava-drop-current-reader.log"
+          grep -Fq LAVA_DROP_NATIVE_PREVIOUS_READER_OK "$RUNNER_TEMP/lava-drop-current-reader.log"
+      - name: Exact prior native reader of actual current archives
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/lava-drop-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export TC_LAVA_DROP_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary lava drop exact previous reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          reader=marker+candidate.split(marker,1)[1]
+          base=subprocess.check_output(["git","-C",os.environ["TC_LAVA_DROP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_LAVA_DROP_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+reader)
+          assert p.read_bytes()==base+reader
+          PY
+          export TC_LAVA_DROP_ROOT="$RUNNER_TEMP/lava-drop-native"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_lava_drop_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/lava-drop-prior-reader.log"
+          grep -Fq LAVA_DROP_NATIVE_PREVIOUS_READER_OK "$RUNNER_TEMP/lava-drop-prior-reader.log"
+      - name: Independent inherited drop and fluid controls
+        run: |
+          set -euo pipefail
+          targets=(dot_drops_save dot_drop_zero dot_agua_java_empurrao agua_vanilla dot_fornalha_lava)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/lava-drop-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "LAVA_DROP_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'LAVA_DROP_EXISTING_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/lava-drop-prior"
+            test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/lava-drop-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "LAVA_DROP_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/lava-drop-current-$target.log" || true
+            done
+            echo 'LAVA_DROP_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Retain diagnostic and control text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lava-drop-diagnostic-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/lava-drop-*.log
+          if-no-files-found: warn
+          retention-days: 7
