@@ -1,0 +1,87 @@
+name: Diagnostic ordinary Q dry-wall native input
+on:
+  push:
+    branches: ['dot/qa-ordinary-q-wall']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact main runtime and test-only paths
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          path="jogo/src/render/mod.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={path,"jogo/src/render/ordinary_q_wall_test.rs","qa-trabalho/integracao/ordinary_q_wall_gui.py",".github/workflows/qa-ordinary-q-wall.yml"}
+          add=b'\n// Disposable native input diagnostic, absent from every normal executable.\n#[cfg(all(test,feature="render"))]\nmod ordinary_q_wall_test;\n'
+          assert git("show","HEAD:"+path)==git("show","HEAD^:"+path)+add
+          print("QW_EXACT_MAIN_RUNTIME_SCOPE_OK four_paths=1 append_test_only=1")
+          PY
+      - name: Existing floor item, save and approved water regression
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path jogo/Cargo.toml --no-default-features --features "$FEATURES" --test dot_drop_zero --test dot_drops_save --test agua_vanilla -- --test-threads=1
+      - name: Build exact main test observer executable
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path jogo/Cargo.toml --no-default-features --features "$FEATURES" --lib --no-run --message-format=json > "$RUNNER_TEMP/q-wall-cargo.jsonl"
+      - name: Install native X11 CI display and software Vulkan
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y xvfb xdotool openbox libxkbcommon-x11-0 mesa-vulkan-drivers
+      - name: Native physical Q, movement, SaveTitle and cold Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/q-wall-xdg"
+          mkdir -p "$XDG_RUNTIME_DIR";chmod 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a -s "-screen 0 1280x720x24" python qa-trabalho/integracao/ordinary_q_wall_gui.py "$RUNNER_TEMP/q-wall-cargo.jsonl" "$RUNNER_TEMP/q-wall-witness" | tee "$RUNNER_TEMP/q-wall-gui.log"
+          grep -Fq QW_FIRST_PENETRATION "$RUNNER_TEMP/q-wall-gui.log"
+          grep -Fq QW_OS_NATIVE_OK "$RUNNER_TEMP/q-wall-gui.log"
+      - name: Native physical Q, movement, SaveTitle and cold Windows
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          python qa-trabalho/integracao/ordinary_q_wall_gui.py "$RUNNER_TEMP/q-wall-cargo.jsonl" "$RUNNER_TEMP/q-wall-witness" | tee "$RUNNER_TEMP/q-wall-gui.log"
+          grep -Fq QW_FIRST_PENETRATION "$RUNNER_TEMP/q-wall-gui.log"
+          grep -Fq QW_OS_NATIVE_OK "$RUNNER_TEMP/q-wall-gui.log"
+      - name: Exact detached previous main native save reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/q-wall-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          cp jogo/src/render/ordinary_q_wall_test.rs "$prior/jogo/src/render/ordinary_q_wall_test.rs"
+          git show HEAD:jogo/src/render/mod.rs > "$prior/jogo/src/render/mod.rs"
+          export TC_QW_WITNESS="$RUNNER_TEMP/q-wall-witness"
+          cargo test --locked --manifest-path "$prior/jogo/Cargo.toml" --no-default-features --features "$FEATURES" --lib render::ordinary_q_wall_test::ordinary_q_wall_prior_reader -- --exact --nocapture | tee "$RUNNER_TEMP/q-wall-prior.log"
+          grep -Fq QW_PRIOR_READER_OK "$RUNNER_TEMP/q-wall-prior.log"
