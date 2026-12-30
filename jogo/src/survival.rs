@@ -110,6 +110,35 @@ impl Default for SurvivalState {
     }
 }
 
+
+#[cfg(test)]
+thread_local! {
+    static COMPOSITE_HEALTH_TRACE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+pub(crate) fn composite_health_trace_arm() {
+    COMPOSITE_HEALTH_TRACE.with(|v| { assert_eq!(v.replace(1), 0); });
+}
+#[cfg(test)]
+pub(crate) fn composite_health_trace_hit() -> bool {
+    COMPOSITE_HEALTH_TRACE.with(|v| v.get() == 2)
+}
+#[cfg(test)]
+pub(crate) fn composite_health_trace_disarm() {
+    COMPOSITE_HEALTH_TRACE.with(|v| v.set(0));
+}
+#[cfg(test)]
+#[inline(never)]
+fn composite_health_trace_capture(before: f32, after: f32, amount: f32, absorbed: f32) {
+    if after >= before { return; }
+    COMPOSITE_HEALTH_TRACE.with(|v| {
+        if v.get() != 1 { return; }
+        v.set(2);
+        let stack = std::backtrace::Backtrace::force_capture();
+        println!("COMPOSITE_HEALTH_DAMAGE_CORE before={before} after={after} raw={amount} absorbed={absorbed} status={:?}\n{stack}", stack.status());
+    });
+}
+
 impl SurvivalState {
     pub fn new() -> Self {
         Self {
@@ -368,7 +397,9 @@ impl SurvivalState {
         }
         let absorbed = self.absorption().min(amount);
         if absorbed > 0.0 { self.absorption -= absorbed; }
+        #[cfg(test)] let trace_before = self.health;
         self.health -= amount - absorbed;
+        #[cfg(test)] composite_health_trace_capture(trace_before, self.health, amount, absorbed);
         if self.is_dead() && self.try_totem() {
             return false;
         }

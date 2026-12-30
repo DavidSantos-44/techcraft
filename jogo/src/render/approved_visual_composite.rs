@@ -538,6 +538,102 @@ mod on{
         let _=a.take_entity_frame_with_view(1.25,None);assert_eq!(upload(&mut a),[0;7]);save_title(&mut a);
         println!("COMPOSITE_PACKAGE_AGGREGATE_OK six_native_siblings=6 cold=6 return_to_A=1 unmarked_zero=1 local={local}");
     }
+
+    // Diagnostic only: no player/clock/body writes, no manual streaming
+    // injection. The existing App receives real winit RedrawRequested.
+    fn health_snapshot(a:&App)->String{
+        let feet=a.player.pos.block_pos();let below=IVec3::new(feet.x,(a.player.pos.y-0.01).floor() as i32,feet.z);
+        let eyes=a.player.eye().block_pos();
+        format!("health={} hunger={} saturation={} absorption={} pos={:?} vel={:?} ground={} previous_ground={} fall_peak={} feet={feet:?}:{:?} below={below:?}:{:?} eyes={eyes:?}:{:?} resident={} active={} suffocating={} water={} head_water={} lava={} fire={} air={} plants={:?} effects={:?} day={} mobs={:?} llama={:?} projectiles={:?} signed={} screen={:?}",
+            a.survival.health,a.survival.hunger,a.survival.saturation,a.survival.absorption(),a.player.pos,a.player.vel,a.player.on_ground,
+            a.was_on_ground,a.fall_peak_y,a.world.get_block(feet),a.world.get_block(below),a.world.get_block(eyes),
+            a.world.is_resident(feet),a.streamer.is_active(ChunkPos::from_world(feet.x,feet.z)),a.player.eyes_inside_wall(&a.world),
+            a.player.in_water,a.player.head_in_water,a.player.in_lava,a.survival.fire_timer,a.survival.air_timer,
+            a.player.plant_contacts(&a.world),a.survival.effects,a.day.time_of_day,
+            a.mobs.iter().map(|m|(m.kind,m.id,m.pos)).collect::<Vec<_>>(),a.world.aldeia.lhamas,
+            a.endgame.projectiles.iter().map(|p|(p.kind,p.pos)).collect::<Vec<_>>(),a.approved_native_room,a.screen)
+    }
+    struct HealthDiagnostic {
+        a:Box<App>,save:std::path::PathBuf,signed:bool,started:Option<Instant>,
+        frames:u32,done:bool,hit:bool,previous:String,
+    }
+    impl ApplicationHandler for HealthDiagnostic {
+        fn resumed(&mut self,e:&ActiveEventLoop){self.a.resumed(e);}
+        fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
+            if matches!(&event,WindowEvent::CloseRequested){e.exit();return;}
+            // No game input is delivered. Focus and resize are ordinary OS
+            // window events; render and timing are the existing production path.
+            if !matches!(&event,WindowEvent::RedrawRequested|WindowEvent::Focused(_)|WindowEvent::Resized(_)){return;}
+            let redraw=matches!(&event,WindowEvent::RedrawRequested);
+            let before_hp=self.a.survival.health;
+            self.a.window_event(e,id,event);
+            if !redraw{return;}
+            if self.started.is_none(){
+                match self.a.screen {
+                    ShellScreen::Title=>{
+                        assert!(self.a.gfx.is_some());
+                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Worlds);
+                        assert_eq!(self.a.worlds.len(),1);
+                        assert_eq!(self.a.worlds[0].save_path.canonicalize().unwrap(),self.save);
+                    }
+                    ShellScreen::Worlds=>{
+                        assert!(!self.a.shell_key(KeyCode::Enter));assert_eq!(self.a.screen,ShellScreen::Loading);
+                    }
+                    ShellScreen::Loading=>{}
+                    ShellScreen::Playing=>{
+                        assert_eq!(self.a.current_world.as_ref().unwrap().save_path.canonicalize().unwrap(),self.save);
+                        assert_eq!(self.a.approved_native_room,self.signed);package_carriers(&self.a,0);
+                        assert_eq!(self.a.survival.mode,GameMode::Survival);assert_eq!(self.a.survival.health,20.);
+                        assert_eq!(self.a.player.pos,Vec3::new(9.5,220.,18.5));assert!(self.a.keys.is_empty());
+                        self.previous=health_snapshot(&self.a);
+                        println!("COMPOSITE_HEALTH_LOAD_OK signed={} native_menu=1 actual_redraw=1 exact_spawn=1 {}",self.signed,self.previous);
+                        crate::survival::composite_health_trace_arm();self.started=Some(Instant::now());
+                    }
+                    other=>panic!("unexpected diagnostic screen: {other:?}"),
+                }
+                return;
+            }
+            let elapsed=self.started.unwrap().elapsed().as_secs_f64();
+            self.frames+=1;
+            let current=health_snapshot(&self.a);
+            assert!(self.a.keys.is_empty(),"diagnostic gameplay input");
+            if crate::survival::composite_health_trace_hit()||self.a.survival.health<before_hp{
+                self.hit=true;self.done=true;
+                println!("COMPOSITE_HEALTH_DAMAGE_FRAME signed={} elapsed={elapsed:.6} frames={} traced={} prior=[{}] current=[{current}]",self.signed,self.frames,crate::survival::composite_health_trace_hit(),self.previous);
+                e.exit();return;
+            }
+            self.previous=current;
+            if elapsed>=12.0{
+                self.done=true;
+                println!("COMPOSITE_HEALTH_NO_HIT signed={} elapsed={elapsed:.6} frames={} current=[{}]",self.signed,self.frames,self.previous);
+                e.exit();
+            }
+        }
+    }
+    #[test]
+    #[ignore="exact R6 private scratch-only native survival health diagnostic"]
+    fn approved_composite_health_diagnostic(){
+        let root=bound_root().canonicalize().unwrap();
+        assert_eq!(root,std::path::PathBuf::from(std::env::var_os("COMPOSITE_HEALTH_DIAGNOSTIC_ROOT").unwrap()).canonicalize().unwrap());
+        assert_eq!(root,std::env::current_dir().unwrap().canonicalize().unwrap());
+        assert_eq!(root,std::env::current_exe().unwrap().parent().unwrap().canonicalize().unwrap());
+        assert_eq!(std::fs::read(root.join("health-diagnostic-private.cfg")).unwrap(),b"TECHCRAFT PRIVATE HEALTH DIAGNOSTIC R6 1\n");
+        assert!(scope::root_authenticated());
+        let signed=match std::env::var("COMPOSITE_HEALTH_DIAGNOSTIC_CASE").unwrap().as_str(){"signed"=>true,"baseline"=>false,_=>panic!("case")};
+        let en=entry(&root,FIXTURE);assert_eq!(crate::shell::list_worlds(&root.join("mundos")).len(),1);
+        let save=en.save_path.canonicalize().unwrap();assert_eq!(scope::signed_room(&save),signed);
+        let bytes=std::fs::read(&save).unwrap();
+        let mut b=winit::event_loop::EventLoop::builder();
+        #[cfg(target_os="windows")] {use winit::platform::windows::EventLoopBuilderExtWindows;b.with_any_thread(true);}
+        #[cfg(target_os="linux")] {use winit::platform::x11::EventLoopBuilderExtX11;b.with_x11().with_any_thread(true);}
+        let event=b.build().unwrap();event.set_control_flow(ControlFlow::Poll);
+        let mut h=HealthDiagnostic{a:Box::new(App::build(AudioEngine::silent_for_test)),save:save.clone(),signed,started:None,frames:0,done:false,hit:false,previous:String::new()};
+        event.run_app(&mut h).unwrap();
+        crate::survival::composite_health_trace_disarm();
+        assert_eq!(std::fs::read(&save).unwrap(),bytes,"diagnostic must not save or modify native world");
+        assert!(h.done&&h.started.is_some()&&h.frames>0,"diagnostic did not complete actual App redraw");
+        assert!(!h.hit,"native health loss observed; inspect exact damage stack and frame");
+    }
 }
 
 const PACKAGE_NAMES:[&str;6]=[FIXTURE,"Burro e mula - bau e inventario","Equinos - burro mula e cruzamento",

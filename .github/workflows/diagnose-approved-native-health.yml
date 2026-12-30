@@ -1,0 +1,124 @@
+name: Private R6 native health diagnostic
+on:
+  push:
+    branches: ['dot/qa-approved-native-health-diagnostic']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_RELEASE_DEBUG: '1'
+  FEATURES: 'main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra,visual-approved-native-fallback,visual-approved-native-rigs'
+jobs:
+  real-native-health:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact R6 parent and diagnostic-only changes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,subprocess,tomllib
+          base="4d35c398858113d7aab34f59bb104e62543d4314"
+          def git(*args):return subprocess.check_output(["git",*args])
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==base
+          assert set(git("-C","..","diff","--name-only",base,"HEAD").decode("utf-8").splitlines())=={
+              ".github/workflows/diagnose-approved-native-health.yml","jogo/src/survival.rs","jogo/src/render/approved_visual_composite.rs"}
+          p="jogo/src/render/approved_visual_composite.rs"
+          old=git("show",base+":"+p);new=git("show","HEAD:"+p)
+          marker=b"}\n\nconst PACKAGE_NAMES:"
+          prefix,suffix=old.split(marker)
+          assert new.startswith(prefix+b"\n    // Diagnostic only:") and new.endswith(marker+suffix)
+          assert new.count(marker)==1
+          p="jogo/src/survival.rs"
+          old=git("show",base+":"+p);new=git("show","HEAD:"+p)
+          anchor=b"impl SurvivalState {\n"
+          prefix,suffix=old.split(anchor)
+          insert=b"\n#[cfg(test)]\nthread_local! {"
+          assert new.startswith(prefix+insert)
+          revised=new.split(anchor,1)[1]
+          assert revised==suffix.replace(b"        self.health -= amount - absorbed;\n",
+              b"        #[cfg(test)] let trace_before = self.health;\n        self.health -= amount - absorbed;\n        #[cfg(test)] composite_health_trace_capture(trace_before, self.health, amount, absorbed);\n")
+          assert git("show","HEAD:jogo/Cargo.toml")==git("show",base+":jogo/Cargo.toml")
+          c=tomllib.loads(git("show","HEAD:jogo/Cargo.toml").decode("utf-8"))
+          assert c["features"]["default"]==[] and c["profile"]["release"]["opt-level"]==3
+          print("COMPOSITE_HEALTH_SCOPE_OK source_R6_exact=1 author_unchanged=1 test_only_damage_probe=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build test-only diagnostic with release optimization and symbolic stacks
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --no-default-features --features "$FEATURES" --lib --no-run --message-format=json > "$RUNNER_TEMP/r6-health.jsonl"
+          python - <<'PY'
+          import json,os,pathlib
+          rows=[json.loads(x) for x in (pathlib.Path(os.environ["RUNNER_TEMP"])/"r6-health.jsonl").read_text(encoding="utf-8").splitlines()]
+          exe=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("profile",{}).get("test") and "lib" in r["target"]["kind"] and r.get("executable")]
+          assert len(exe)==1,exe
+          with pathlib.Path(os.environ["GITHUB_ENV"]).open("a",encoding="utf-8") as f:f.write("HEALTH_PROOF="+exe[0]+"\n")
+          PY
+      - name: Actual native Redraw diagnostic signed A and same-save baseline
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,pathlib,shutil,subprocess,sys
+          sys.path.insert(0,str(pathlib.Path("../qa-trabalho/integracao").resolve()))
+          import approved_native_visual_package as pkg
+          work=(pathlib.Path(os.environ["RUNNER_TEMP"])/"r6-health-private").resolve()
+          work.mkdir()
+          env={k:v for k,v in pkg.clean_env(work).items() if not k.upper().startswith("COMPOSITE_")}
+          exe=pathlib.Path(os.environ["HEALTH_PROOF"]).resolve()
+          author=work/"author"
+          msg=pkg.process(exe,"approved_composite_package_author",work,dict(env,COMPOSITE_PACKAGE_AUTHOR_ROOT=str(author)),work/"author.log")
+          assert "COMPOSITE_PACKAGE_AUTHOR_OK" in msg
+          row=pkg.ROWS[0]
+          assert row["slug"]=="qa-modelos-nativos-199-204" and row["seed"]==73
+          pkg.assert_room(author,row)
+          relative=pathlib.Path("mundos")/row["slug"]/"mundo.dvxl"
+          original=pkg.sha(author/relative)
+          checks=[]
+          for case in ("signed","baseline"):
+              root=work/case;shutil.copytree(author,root)
+              if case=="baseline":
+                  marker=root/relative.parent/row["room_marker"]
+                  assert marker.read_bytes()==(author/relative.parent/row["room_marker"]).read_bytes()
+                  marker.unlink()
+              assert pkg.sha(root/relative)==original
+              pkg.write(root/"atualizador.txt",b"off\n")
+              pkg.write(root/pkg.PRIVATE,pkg.PRIVATE_BYTES)
+              pkg.write(root/"health-diagnostic-private.cfg",b"TECHCRAFT PRIVATE HEALTH DIAGNOSTIC R6 1\n")
+              pack=root/"textures.zip";art=pkg.synthetic(pack,True)
+              test=root/"HealthDiagnostic.exe";pkg.copy(exe,test)
+              # MSVC debug symbols are required for the first actual damage stack.
+              pdb=exe.with_suffix(".pdb")
+              assert pdb.is_file(),"symbolic test PDB missing"
+              pkg.copy(pdb,test.with_suffix(".pdb"))
+              options=dict(env,TEXTURAS_MINECRAFT=str(pack),COMPOSITE_HEALTH_DIAGNOSTIC_ROOT=str(root),COMPOSITE_HEALTH_DIAGNOSTIC_CASE=case)
+              cmd=[str(test),"approved_composite_health_diagnostic","--ignored","--nocapture","--test-threads=1"]
+              try:
+                  r=subprocess.run(cmd,cwd=root,env=options,capture_output=True,encoding="utf-8",errors="strict",timeout=300)
+                  out=r.stdout+r.stderr;status=r.returncode
+              except subprocess.TimeoutExpired as e:
+                  output=lambda x:(x.decode("utf-8","strict") if isinstance(x,bytes) else x or "")
+                  out=output(e.stdout)+output(e.stderr)+"\nCOMPOSITE_HEALTH_TIMEOUT\n";status=-1
+              pkg.write(work/(case+".log"),out.encode("utf-8"));print(out,flush=True)
+              intact=pkg.sha(pack)==art and pkg.sha(root/relative)==original
+              checks.append((case,status,intact,"COMPOSITE_HEALTH_LOAD_OK" in out,"COMPOSITE_HEALTH_DAMAGE_FRAME" in out,"COMPOSITE_HEALTH_DAMAGE_CORE" in out,"COMPOSITE_HEALTH_NO_HIT" in out))
+          print("COMPOSITE_HEALTH_DUAL_CASE_SUMMARY",checks,"same_native_save_sha="+original,flush=True)
+          # A hit, unknown, timeout, or missing witness stays red. A no-hit
+          # result is a negative reproduction, never a package approval.
+          assert all(s==0 and intact and load and not hit and not core and clear for _,s,intact,load,hit,core,clear in checks),checks
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-native-health-diagnostic-logs
+          path: ${{ runner.temp }}/r6-health-private/*.log
+          if-no-files-found: ignore
