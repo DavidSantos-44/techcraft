@@ -109,6 +109,7 @@ qa-cartography-app-exploration = ["render","qa-item-components-live"]
 qa-cartography-app-live = ["render","qa-item-components-live","qa-native-world-clock"]
 qa-cartography-app-live-craft = ["render","qa-item-components-live","qa-native-world-clock"]
 qa-cartography-table-native-app = ["render"]
+qa-cartography-table-native-durable = ["qa-cartography-table-native-app"]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
 qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]

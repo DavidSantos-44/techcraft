@@ -1,0 +1,302 @@
+name: MCD exclusive marked durable native cartography-table actual App
+on:
+  push:
+    branches: ['dot/qa-cartography-native-table-durable']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact MCT R4 source parent and MCD private path scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent=86f2a22f7b53e111c109dbf38634533aa9188e17
+          test "$(git rev-parse HEAD^)" = "$parent"
+          cat > "$RUNNER_TEMP/mcd-paths" <<'TXT'
+          .github/workflows/qa-cartography-native-table-durable.yml
+          jogo/Cargo.toml
+          jogo/build.rs
+          jogo/src/main.rs
+          jogo/src/cartography_table_native.rs
+          jogo/src/launch_root/cartography_table_native.rs
+          jogo/src/render/mod.rs
+          jogo/src/render/cartography_table_native_app.rs
+          jogo/src/render/shell_ui.rs
+          jogo/src/world.rs
+          jogo/src/streaming.rs
+          jogo/examples/cartography_native_table_author.rs
+          qa-trabalho/integracao/cartography-native-table-durable-process.py
+          qa-trabalho/integracao/cartography-native-table-durable-contract.md
+          TXT
+          diff -u <(sort "$RUNNER_TEMP/mcd-paths") <(git diff --name-only "$parent" HEAD | sort)
+          for unchanged in jogo/src/save.rs jogo/src/block.rs jogo/src/item.rs jogo/src/texture.rs jogo/src/viewmodel.rs jogo/src/render/map_app_live_craft.rs jogo/src/launch_root/map_app_live_craft.rs jogo/src/cartography_table_session.rs qa-trabalho/integracao/cartography-native-table-process.py;do
+            test "$(git hash-object "$unchanged")" = "$(git rev-parse "$parent:$unchanged")"
+          done
+          python -m py_compile qa-trabalho/integracao/cartography-native-table-durable-process.py
+      - name: Ordinary no-default render build and private ID absent
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/mct"
+          cargo test --locked --no-default-features --features render --lib stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1
+          cargo build --locked --no-default-features --features render --bin jogo-voxel-david
+          exe=target/debug/jogo-voxel-david
+          if [[ "$RUNNER_OS" == Windows ]];then exe="$exe.exe";fi
+          dest="$RUNNER_TEMP/mct/ordinary"
+          if [[ "$RUNNER_OS" == Windows ]];then dest="$dest.exe";fi
+          cp "$exe" "$dest"
+      - name: MCT private registries, holes, signed author, actual ordinary crafting route and inert legacy map core
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features qa-cartography-table-native-app --lib mct_registry_holes_and_signed_origin -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mct/origin.log"
+          grep -Fq 'MCT_REGISTRY_ORIGIN_OK baseline=3634 private=4207 holes=572 holes_refused=572 prefix=1 atlas_suffix=3 native_positive=1 full_marked_refused=2 ray=1 no_ordinary=1' "$RUNNER_TEMP/mct/origin.log"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-app --lib mct_ordinary_crafting_route_unchanged -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mct/ordinary-route.log"
+          grep -Fq 'MCT_ORDINARY_CRAFT_CONTROL_OK actual_native_ray=1 ordinary_grid=3x3 no_private_registry=1' "$RUNNER_TEMP/mct/ordinary-route.log"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-app --lib cartography_session_registry_inert -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mct/inert.log"
+          grep -Fq 'CARTOGRAPHY_SESSION_REGISTRY_INERT_OK legacy_treasure=1809 candidate_ids_absent=7 ordinary_recipe_unchanged=1 registration=0' "$RUNNER_TEMP/mct/inert.log"
+          cargo build --locked --no-default-features --features qa-cartography-table-native-app --bin jogo-voxel-david --example cartography_native_table_author
+          exe=target/debug/jogo-voxel-david; author=target/debug/examples/cartography_native_table_author
+          dest="$RUNNER_TEMP/mct/app"
+          if [[ "$RUNNER_OS" == Windows ]];then exe="$exe.exe";author="$author.exe";dest="$dest.exe";fi
+          cp "$exe" "$dest"
+          "$author" plain > "$RUNNER_TEMP/mct/plain.dvxl"
+          "$author" marked > "$RUNNER_TEMP/mct/marked.dvxl"
+          "$author" outer > "$RUNNER_TEMP/mct/outer.mct"
+          for f in plain.dvxl marked.dvxl outer.mct;do sha256sum < "$RUNNER_TEMP/mct/$f";done
+          for mixed in qa-cartography-app-live-craft qa-cartography-app-transaction qa-stonecutter-native qa-native-world-clock;do
+            if cargo check --locked --no-default-features --features "qa-cartography-table-native-app,$mixed" --bin jogo-voxel-david > "$RUNNER_TEMP/mct/mixed-$mixed.log" 2>&1;then exit 1;fi
+            grep -Fq 'exclusive no-default profile' "$RUNNER_TEMP/mct/mixed-$mixed.log"
+          done
+      - name: Actual OS placement native mesh/read-only menu GPU, refusal and close/cold unchanged
+        shell: bash
+        env:
+          TECHCRAFT_QA_MCT_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct"
+          if [[ "$RUNNER_OS" == Linux ]];then
+            sudo apt-get update -qq
+            sudo apt-get install -y xvfb xauth libxkbcommon-x11-dev mesa-vulkan-drivers xdotool
+            xvfb-run -a python qa-trabalho/integracao/cartography-native-table-process.py "$q/app" "$q/ordinary" "$q/outer.mct" "$q/marked.dvxl" "$q/plain.dvxl" "$GITHUB_SHA" | tee "$q/gui.log"
+          else
+            python qa-trabalho/integracao/cartography-native-table-process.py "$(cygpath -w "$q/app.exe")" "$(cygpath -w "$q/ordinary.exe")" "$(cygpath -w "$q/outer.mct")" "$(cygpath -w "$q/marked.dvxl")" "$(cygpath -w "$q/plain.dvxl")" "$GITHUB_SHA" | tee "$q/gui.log"
+            test "$(grep -c 'MCT_OS_CAPTURED_WINDOW_OK .*foreground=1 cursor_owner=1 full_client=1 no_move_or_unclip=1' "$q/gui.log")" = 3
+            if grep -Fq 'MCT_CI_DISPLAY_ACTIVE mode=(1920, 1080,' "$q/gui.log";then grep -Fq 'MCT_CI_DISPLAY_RESTORED mode=' "$q/gui.log";else grep -Fq 'MCT_CI_DISPLAY_KEEP supported_actual_bounds=1' "$q/gui.log";fi
+          fi
+          grep -Eq 'MCT_PROCESS_OK rejected=[0-9]+ actual_native_place=1 survival_debit=1 actual_native_ray=1 actual_readonly_gpu_menu=2 native_close=1 cold_pristine=1 stale_unchanged=1 no_save=1 no_ordinary=1' "$q/gui.log"
+      - name: MCD canonical stage codec, exhaustive closed World projection and exclusive build
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_stage_codec_exact -- --nocapture --test-threads=1 | tee "$q/mcd-codec.log"
+          grep -Fq 'MCD_CODEC_OK canonical_stages=2 receipt_bound=1 replay_refused=1 crc_correct_refusals=42 prior_mct_refused=1 ordinary_exact=1 no_raw_private=1' "$q/mcd-codec.log"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_closed_projection_exact_and_nonempty_claims_refuse -- --nocapture --test-threads=1 | tee "$q/mcd-projection.log"
+          grep -Fq 'MCD_CLOSED_PROJECTION_OK active_fields=51 sole_clone_mask=1 actual_plain_exact=1 unsupported_claims_refused=7 no_live_mutation=1' "$q/mcd-projection.log"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mct_registry_holes_and_signed_origin -- --nocapture --test-threads=1 | tee "$q/mcd-inherited-registry.log"
+          grep -Fq 'MCT_REGISTRY_ORIGIN_OK baseline=3634 private=4207 holes=572 holes_refused=572 prefix=1 atlas_suffix=3 native_positive=1 full_marked_refused=2 ray=1 no_ordinary=1' "$q/mcd-inherited-registry.log"
+          cargo build --locked --no-default-features --features qa-cartography-table-native-durable --bin jogo-voxel-david --example cartography_native_table_author
+          exe=target/debug/jogo-voxel-david;author=target/debug/examples/cartography_native_table_author;dest="$q/mcd-app"
+          if [[ "$RUNNER_OS" == Windows ]];then exe="$exe.exe";author="$author.exe";dest="$dest.exe";fi
+          cp "$exe" "$dest"
+          "$author" durable-initial > "$q/mcd-initial.mctd"
+          "$author" plain > "$q/mcd-plain.dvxl";cmp "$q/mcd-plain.dvxl" "$q/plain.dvxl"
+          "$author" outer > "$q/mcd-pristine.mct";cmp "$q/mcd-pristine.mct" "$q/outer.mct"
+          "$author" marked > "$q/mcd-old-marked.dvxl";cmp "$q/mcd-old-marked.dvxl" "$q/marked.dvxl"
+          test "$(sha256sum < "$q/outer.mct" | cut -d' ' -f1)" = 5366d95163e4ab1d32d3a1f51104a987750caa45a037b82b2ff0fa7e8e487b32
+          for mixed in qa-cartography-app-live-craft qa-cartography-app-transaction qa-stonecutter-native qa-native-world-clock;do
+            if cargo check --locked --no-default-features --features "qa-cartography-table-native-durable,$mixed" --bin jogo-voxel-david > "$q/mcd-mixed-$mixed.log" 2>&1;then exit 1;fi
+            grep -Fq 'exclusive no-default profile' "$q/mcd-mixed-$mixed.log"
+          done
+      - name: Actual OS MCD native place/debit and selected SaveTitle, cold B twice and refusal exact
+        shell: bash
+        env:
+          TECHCRAFT_QA_MCT_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct"
+          if [[ "$RUNNER_OS" == Linux ]];then
+            xvfb-run -a python qa-trabalho/integracao/cartography-native-table-durable-process.py "$q/mcd-app" "$q/ordinary" "$q/app" "$q/outer.mct" "$q/mcd-initial.mctd" "$q/plain.dvxl" "$q/marked.dvxl" "$GITHUB_SHA" "$q" | tee "$q/mcd-gui.log"
+            export TC_MCD_WITNESSES="$q"
+          else
+            python qa-trabalho/integracao/cartography-native-table-durable-process.py "$(cygpath -w "$q/mcd-app.exe")" "$(cygpath -w "$q/ordinary.exe")" "$(cygpath -w "$q/app.exe")" "$(cygpath -w "$q/outer.mct")" "$(cygpath -w "$q/mcd-initial.mctd")" "$(cygpath -w "$q/plain.dvxl")" "$(cygpath -w "$q/marked.dvxl")" "$GITHUB_SHA" "$(cygpath -w "$q")" | tee "$q/mcd-gui.log"
+            test "$(grep -c 'MCT_OS_CAPTURED_WINDOW_OK .*foreground=1 cursor_owner=1 full_client=1 no_move_or_unclip=1' "$q/mcd-gui.log")" = 6
+            if grep -Fq 'MCT_CI_DISPLAY_ACTIVE mode=(1920, 1080,' "$q/mcd-gui.log";then grep -Fq 'MCT_CI_DISPLAY_RESTORED mode=' "$q/mcd-gui.log";else grep -Fq 'MCT_CI_DISPLAY_KEEP supported_actual_bounds=1' "$q/mcd-gui.log";fi
+            export TC_MCD_WITNESSES="$(cygpath -w "$q")"
+          fi
+          grep -Eq 'MCD_PROCESS_OK rejected=[0-9]+ actual_native_place=1 debit=1 actual_save_title=1 cold_b=2 actual_gpu_menus=4 replay_refused=2 stale_precommit=1 stale_unchanged=1 plain_exact=1 no_raw_private=1 no_ordinary=1' "$q/mcd-gui.log"
+          cmp "$q/actual-a.mctd" "$q/mcd-initial.mctd"
+          cmp "$q/actual-a-marked.dvxl" "$q/actual-b-marked.dvxl"
+          test -s "$q/actual-b.mctd"
+          cd jogo
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_actual_committed_reader -- --ignored --nocapture --test-threads=1 | tee "$q/mcd-actual-reader.log"
+          grep -Fq 'MCD_ACTUAL_READER_OK a_b_exact=2 native_table_stock_exact=2 ordinary_body_exact=2 unchanged=2 old_mct_refused=2' "$q/mcd-actual-reader.log"
+      - uses: actions/checkout@v4
+        with:
+          ref: c1a911cecaddf2100b9d3c090b7474e89445091d
+          path: old-main
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          path: old-g81
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7333155dc46b30629995a3933e5b9696beffa53c
+          path: old-mgl
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ba68029b067d20f1da6cff0630dc21eec967b777
+          path: old-mgc
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3
+          path: old-mgt
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 86f2a22f7b53e111c109dbf38634533aa9188e17
+          path: old-mct
+          persist-credentials: false
+      - name: Actual prior and current normal readers reject MCT and MCD full and marked, plain exact positive
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct";current="$RUNNER_TEMP/mct-current"
+          git worktree add --detach "$current" "$GITHUB_SHA"
+          if [[ "$RUNNER_OS" == Windows ]];then export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")" TC_MCT_WITNESSES="$(cygpath -w "$q")";else export CARGO_TARGET_DIR="$(realpath jogo/target)" TC_MCT_WITNESSES="$q";fi
+          test "$(git -C old-main rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C old-g81 rev-parse HEAD)" = c56b9bb05ea5a463320cbd6c12882c4c86c77d8d
+          test "$(git -C old-mgl rev-parse HEAD)" = 7333155dc46b30629995a3933e5b9696beffa53c
+          test "$(git -C old-mgc rev-parse HEAD)" = ba68029b067d20f1da6cff0630dc21eec967b777
+          test "$(git -C old-mgt rev-parse HEAD)" = 713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3
+          test "$(git -C old-mct rev-parse HEAD)" = 86f2a22f7b53e111c109dbf38634533aa9188e17
+          cat > "$q/mct_previous_reader.rs" <<'RS'
+          use jogo_voxel::save;
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCT_WITNESSES").unwrap());
+              let plain=std::fs::read(root.join("plain.dvxl")).unwrap();
+              let g=save::game_from_bytes(&plain).unwrap();assert_eq!(g.base_seed,815432);assert_eq!(g.world.chunk_count(),1);
+              assert_eq!(save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),plain);
+              for file in ["outer.mct","marked.dvxl"]{
+                  let path=root.join(file);let b=std::fs::read(&path).unwrap();
+                  if file=="outer.mct"{assert_eq!(&b[..4],b"MCT1");assert!(matches!(save::game_from_bytes(&b),Err(save::SaveError::BadMagic)));}else{assert_eq!(&b[..8],b"DVXLMCO1");assert!(matches!(save::game_from_bytes(&b),Err(save::SaveError::UnsupportedVersion(v)) if v==u32::from_le_bytes(*b"MCO1")));}
+                  assert!(save::load_game(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),b);
+              }
+              assert_eq!(std::fs::read(root.join("plain.dvxl")).unwrap(),plain);
+              assert!(jogo_voxel::item::ItemRegistry::new().get(jogo_voxel::item::ItemId(4206)).is_none());
+              println!("MCT_OLD_READER_OK plain_exact=1 full_refused=1 marked_refused=1 unchanged=3 ordinary_registry_absent=1");
+              for f in ["actual-a.mctd","actual-b.mctd","actual-a-marked.dvxl","actual-b-marked.dvxl"]{
+                  let path=root.join(f);let b=std::fs::read(&path).unwrap();
+                  if f.ends_with(".mctd"){assert_eq!(&b[..4],b"MCT2");assert!(matches!(save::game_from_bytes(&b),Err(save::SaveError::BadMagic)));}
+                  else{assert_eq!(&b[..8],b"DVXLMCO2");assert!(matches!(save::game_from_bytes(&b),Err(save::SaveError::UnsupportedVersion(v)) if v==u32::from_le_bytes(*b"MCO2")));}
+                  assert!(save::load_game(&path).is_err());assert_eq!(std::fs::read(&path).unwrap(),b);
+              }
+              println!("MCD_OLD_READER_OK full_refused=2 marked_refused=2 unchanged=4 ordinary_plain_exact=1");
+          }
+          RS
+          for checkout in old-main old-g81 old-mgl old-mgc old-mgt old-mct "$current";do
+            cp "$q/mct_previous_reader.rs" "$checkout/jogo/examples/"
+            cargo run --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --example mct_previous_reader | tee "$q/reader-$(basename "$checkout").log"
+            grep -Fq 'MCT_OLD_READER_OK plain_exact=1 full_refused=1 marked_refused=1 unchanged=3 ordinary_registry_absent=1' "$q/reader-$(basename "$checkout").log"
+            grep -Fq 'MCD_OLD_READER_OK full_refused=2 marked_refused=2 unchanged=4 ordinary_plain_exact=1' "$q/reader-$(basename "$checkout").log"
+          done
+      - name: Exact old map scope own positive and reciprocal MCT full and marked negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct"
+          if [[ "$RUNNER_OS" == Windows ]];then export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")" TC_MCT_WITNESSES="$(cygpath -w "$q")";else export CARGO_TARGET_DIR="$(realpath jogo/target)" TC_MCT_WITNESSES="$q";fi
+          for mode in live craft transaction;do
+            if [[ "$mode" == live ]];then checkout=old-mgl; open=ml_open;elif [[ "$mode" == craft ]];then checkout=old-mgc; open=mc_open;else checkout=old-mgt; open=tx_open;fi
+            cat >> "$checkout/jogo/src/launch_root/map_app_$mode.rs" <<'RS'
+
+          #[cfg(test)]
+          #[test]
+          fn mct_foreign_marker_reciprocal(){
+              let root=PathBuf::from(std::env::var_os("TC_MCT_WITNESSES").unwrap());
+              let(r,i,p)=registry().unwrap();let own=author_witness("outer").unwrap();
+              assert!(carrier::READER(&own,&r,i,&p).is_ok());
+              for f in ["outer.mct","marked.dvxl"]{
+                  let file=root.join(f);let b=std::fs::read(&file).unwrap();
+                  assert!(carrier::READER(&b,&r,i,&p).is_err()&&save::game_from_bytes(&b).is_err());
+                  assert_eq!(std::fs::read(file).unwrap(),b);
+              }
+              println!("MCT_RECIPROCAL_OLD_MAP_OK own_positive=1 full_marked_refused=2 unchanged=2");
+              for f in ["actual-a.mctd","actual-b.mctd","actual-a-marked.dvxl","actual-b-marked.dvxl"]{
+                  let file=root.join(f);let b=std::fs::read(&file).unwrap();
+                  assert!(carrier::READER(&b,&r,i,&p).is_err()&&save::game_from_bytes(&b).is_err());assert_eq!(std::fs::read(file).unwrap(),b);
+              }
+              println!("MCD_RECIPROCAL_OLD_MAP_OK own_positive=1 full_marked_refused=4 unchanged=4");
+          }
+          RS
+            sed -i "s/carrier::READER/carrier::$open/g" "$checkout/jogo/src/launch_root/map_app_$mode.rs"
+            cargo test --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --features "qa-cartography-app-$mode" --lib mct_foreign_marker_reciprocal -- --nocapture --test-threads=1 | tee "$q/reciprocal-$mode.log"
+            grep -Fq 'MCT_RECIPROCAL_OLD_MAP_OK own_positive=1 full_marked_refused=2 unchanged=2' "$q/reciprocal-$mode.log"
+            grep -Fq 'MCD_RECIPROCAL_OLD_MAP_OK own_positive=1 full_marked_refused=4 unchanged=4' "$q/reciprocal-$mode.log"
+          done
+      - name: Exact prior MCT private native reader own positive and MCD full/marked negative
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mct"
+          if [[ "$RUNNER_OS" == Windows ]];then export CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")" TC_MCT_WITNESSES="$(cygpath -w "$q")";else export CARGO_TARGET_DIR="$(realpath jogo/target)" TC_MCT_WITNESSES="$q";fi
+          cat >> old-mct/jogo/src/cartography_table_native.rs <<'RS'
+
+          #[cfg(test)]
+          #[test]
+          fn mcd_foreign_private_reader(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCT_WITNESSES").unwrap());
+              let permit=crate::launch_root::cartography_table_native::test_permit();
+              let own=std::fs::read(root.join("outer.mct")).unwrap();assert_eq!(own,author("outer").unwrap());
+              assert!(open_exact(&own,&permit).is_ok());
+              for f in ["actual-a.mctd","actual-b.mctd","actual-a-marked.dvxl","actual-b-marked.dvxl"]{
+                  let path=root.join(f);let b=std::fs::read(&path).unwrap();
+                  assert!(open_exact(&b,&permit).is_err()&&save::game_from_bytes(&b).is_err());assert_eq!(std::fs::read(path).unwrap(),b);
+              }
+              println!("MCD_PRIOR_MCT_READER_OK own_native_positive=1 full_marked_refused=4 unchanged=4");
+          }
+          RS
+          cargo test --locked --manifest-path old-mct/jogo/Cargo.toml --no-default-features --features qa-cartography-table-native-app --lib mcd_foreign_private_reader -- --nocapture --test-threads=1 | tee "$q/old-mct-reciprocal.log"
+          grep -Fq 'MCD_PRIOR_MCT_READER_OK own_native_positive=1 full_marked_refused=4 unchanged=4' "$q/old-mct-reciprocal.log"
+      - name: Current prior MLC native corridor source regression
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features qa-cartography-app-live-craft --lib mlc_native_corridor_independent_motion_and_unknown -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/mct/previous-mlc.log"
+          grep -Fq 'MLC_CORRIDOR_REFERENCE_OK resident=9 far_before=0 far_after=46' "$RUNNER_TEMP/mct/previous-mlc.log"
+          echo MCD_MARKED_DURABLE_VALIDATION_OK native_place=1 actual_save_title=1 cold2=1 old_full_marked_refused=1 ordinary_plain_exact=1 no_raw_private=1 no_ordinary=1

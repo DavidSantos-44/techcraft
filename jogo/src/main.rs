@@ -32,7 +32,17 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
-    #[cfg(feature="qa-cartography-table-native-app")]
+    #[cfg(feature="qa-cartography-table-native-durable")]
+    {
+        use jogo_voxel::launch_root::cartography_table_native as mcd;
+        if args.len()!=1||args[0]!=mcd::MCD_ARG{eprintln!("MCD_REFUSED explicit mode required");std::process::exit(1);}
+        let cap=match mcd::validate_durable_process(){Ok(v)=>v,Err(e)=>{eprintln!("MCD_REFUSED {e}");std::process::exit(1);}};
+        if let Err(e)=mcd::run_app(cap){eprintln!("MCD_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-table-native-durable"))]
+    if args.iter().any(|a|a=="--techcraft-cartography-table-native-durable")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MCD"))||std::env::var_os("TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE").is_some(){eprintln!("MCD_REFUSED feature unavailable");std::process::exit(1);}
+    #[cfg(all(feature="qa-cartography-table-native-app",not(feature="qa-cartography-table-native-durable")))]
     {
         use jogo_voxel::launch_root::cartography_table_native as mct;
         if args.len()!=1||args[0]!=mct::ARG{eprintln!("MCT_REFUSED explicit mode required");std::process::exit(1);}

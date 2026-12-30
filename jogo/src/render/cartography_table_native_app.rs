@@ -9,9 +9,17 @@ use wgpu as g;
 pub(super) struct Session{
     pub(super) cap:Capability,placed:bool,pending_place:bool,menu:Option<model::Session>,menu_proven:bool,
     serial:u32,failure:Option<String>,quads:usize,last_frame:String,
+    #[cfg(feature="qa-cartography-table-native-durable")] receipt:Option<table::DurableReceipt>,
+    #[cfg(feature="qa-cartography-table-native-durable")] saves:u32,
 }
 impl Session{
-    fn new(cap:Capability)->Self{Self{cap,placed:false,pending_place:false,menu:None,menu_proven:false,serial:0,failure:None,quads:0,last_frame:String::new()}}
+    fn new(cap:Capability)->Self{
+        #[cfg(feature="qa-cartography-table-native-durable")] let placed=cap.is_durable()&&cap.durable_stage()==1;
+        #[cfg(not(feature="qa-cartography-table-native-durable"))] let placed=false;
+        Self{cap,placed,pending_place:false,menu:None,menu_proven:false,serial:0,failure:None,quads:0,last_frame:String::new(),
+            #[cfg(feature="qa-cartography-table-native-durable")] receipt:None,
+            #[cfg(feature="qa-cartography-table-native-durable")] saves:0}
+    }
     pub(super) fn wants_capture(&self)->bool{self.menu.is_some()&&!self.menu_proven}
 }
 impl App{
@@ -36,11 +44,19 @@ impl App{
     fn mct_fail(&mut self,msg:impl Into<String>){let msg=msg.into();if let Some(s)=self.mct_session.as_mut(){s.failure=Some(msg);}}
     fn mct_valid(&self)->Result<(),String>{
         let s=self.mct_session.as_ref().ok_or("MCT no private session")?;
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        if s.cap.is_durable(){if let Some(e)=&s.failure{if e.starts_with("POST_RENAME"){return Err(e.clone());}}}
         s.cap.recheck()?;
         if let Some(e)=&s.failure{return Err(e.clone());}
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        let screen_ok=if s.cap.is_durable(){
+            match self.screen{ShellScreen::Playing=>true,ShellScreen::Paused=>s.menu.is_none()&&!self.ui_open,
+                ShellScreen::Title=>s.cap.durable_stage()==1&&s.saves==1&&s.menu.is_none()&&!self.ui_open,_=>false}
+        }else{self.screen==ShellScreen::Playing};
+        #[cfg(not(feature="qa-cartography-table-native-durable"))] let screen_ok=self.screen==ShellScreen::Playing;
         if s.pending_place||!table::world_shape(&self.world,s.placed)||!table::stock(&self.survival,&self.items,s.placed)
             ||self.world.registry.len()!=4207||self.items.get(table::ITEM).and_then(|d|d.places)!=Some(table::BLOCK)
-            ||self.base_seed!=table::SEED||self.current_world.is_some()||self.screen!=ShellScreen::Playing
+            ||self.base_seed!=table::SEED||self.current_world.is_some()||!screen_ok
             ||self.player.pos!=table::start()||!self.player.yaw.is_finite()||!self.player.pitch.is_finite()
             ||self.player.flying||self.player.seated||!self.inactive.is_empty()||self.eco.is_some()||self.eco_texto.is_some()
             ||!self.generation.is_dormant_map_readonly()||!self.meshing.is_dormant_map_readonly()
@@ -55,7 +71,7 @@ impl App{
     }
     pub(super) fn mct_preflight_right(&mut self,initial:bool)->bool{
         if let Err(e)=self.mct_valid(){self.mct_fail(e);return false;}
-        if !initial||self.ui_open{println!("MCT_INPUT_REFUSED repeat_or_menu");return false;}
+        if !initial||self.ui_open||self.screen!=ShellScreen::Playing{println!("MCT_INPUT_REFUSED repeat_or_menu");return false;}
         let s=self.mct_session.as_ref().unwrap();
         let hit=raycast(&self.world,self.player.eye(),self.player.look_dir(),6.0);
         let allowed=if s.placed{
@@ -72,7 +88,16 @@ impl App{
         if self.mct_session.as_ref().is_some_and(|s|s.pending_place){
             if !table::world_shape(&self.world,true)||!table::stock(&self.survival,&self.items,true){self.mct_fail("MCT native placement did not conserve stock/world");return;}
             let s=self.mct_session.as_mut().unwrap();s.pending_place=false;s.placed=true;
-            if let Err(e)=self.mct_upload(true){self.mct_fail(e);return;}
+            if let Err(e)=self.mct_upload(true,true){self.mct_fail(e);return;}
+            #[cfg(feature="qa-cartography-table-native-durable")]
+            if self.mcd_is_durable(){
+                let result=(||{let s=self.mct_session.as_ref().ok_or("MCD missing placement owner")?;
+                    if s.cap.durable_stage()!=0||s.receipt.is_some(){return Err("MCD repeat native placement receipt".into());}
+                    table::durable_receipt(&self.world,&self.survival,&self.items,s.cap.durable_digest().ok_or("MCD missing prior digest")?)
+                })();
+                match result{Ok(receipt)=>{self.mct_session.as_mut().unwrap().receipt=Some(receipt);println!("MCD_NATIVE_RECEIPT_OK actual_native_place=1 debit=1 prior_stage=0 mesh=1");},
+                    Err(e)=>{self.mct_fail(e);return;}}
+            }
             println!("MCT_NATIVE_PLACE_OK support=stone actual_voxel=4206 target=5,150,5 survival_debit=1 sentinel=1 no_save=1");
         }
         if let Err(e)=self.mct_valid(){self.mct_fail(e);}
@@ -96,11 +121,11 @@ impl App{
         println!("MCT_INPUT_REFUSED readonly_menu_click");
         if let Err(e)=self.mct_valid(){self.mct_fail(e);}
     }
-    fn mct_upload(&mut self,placed:bool)->Result<(),String>{
+    fn mct_upload(&mut self,placed:bool,after_placement:bool)->Result<(),String>{
         if !table::world_shape(&self.world,placed)||!self.generation.is_dormant_map_readonly()||!self.meshing.is_dormant_map_readonly()||!self.mesh_ready.is_empty(){return Err("MCT mesh preflight".into());}
         let cp=table::CP;
-        if placed{
-            if self.mesh_queue.len()!=1||self.mesh_queue.front()!=Some(&cp)||self.mesh_queued.len()!=1||!self.mesh_queued.contains(&cp){return Err("MCT missing native placement remesh request".into());}
+        if after_placement{
+            if !placed||self.mesh_queue.len()!=1||self.mesh_queue.front()!=Some(&cp)||self.mesh_queued.len()!=1||!self.mesh_queued.contains(&cp){return Err("MCT missing native placement remesh request".into());}
             self.mesh_queue.pop_front();self.mesh_queued.remove(&cp);
         }else if !self.mesh_queue.is_empty()||!self.mesh_queued.is_empty(){return Err("MCT initial mesh queue".into());}
         let c=self.world.chunk(cp).ok_or("MCT missing resident")?;
@@ -112,7 +137,7 @@ impl App{
         let side=sections.iter().flat_map(|m|m.vertices.iter()).filter(|v|v.tile==u32::from(table::SIDE)).count();
         if quads==0||(!placed&&(top!=0||side!=0))||(placed&&(top==0||side==0)){return Err("MCT native table mesh faces".into());}
         let s=self.mct_session.as_mut().ok_or("MCT mesh owner")?;
-        let prior=s.quads;if placed&&prior==quads{return Err("MCT native mesh did not change".into());}
+        let prior=s.quads;if after_placement&&prior==quads{return Err("MCT native mesh did not change".into());}
         let gfx=self.gfx.as_mut().ok_or("MCT no real Gfx")?;
         gfx.upload_chunk(cp,&sections,connections);if gfx.chunks.len()!=1{return Err("MCT uploaded resident count".into());}
         s.quads=quads;
@@ -133,6 +158,9 @@ impl App{
         let ray=raycast(&self.world,self.player.eye(),self.player.look_dir(),6.).map_or(0,|h|h.id.0);
         let line=format!("MCT_FRAME_OK placed={} menu={} menu_proven={} serial={} stock={} ray={} yaw={:.5} pitch={:.5} mesh={} resident={} drawn={} quads={} size={}x{} saves=0 input_sha={} source={}",
             s.placed as u8,s.menu.is_some()as u8,s.menu_proven as u8,s.serial,self.survival.inventory.slots[0].map_or(0,|x|x.count),ray,self.player.yaw,self.player.pitch,s.quads,self.world.chunk_count(),self.last_draw.chunks_drawn,self.last_draw.quads_drawn,gfx.config.width,gfx.config.height,s.cap.input_sha(),s.cap.source());
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        let line=if s.cap.is_durable(){format!("MCD_FRAME_OK screen={:?} nav={} placed={} menu={} menu_proven={} serial={} stock={} ray={} yaw={:.5} pitch={:.5} mesh={} resident={} drawn={} quads={} size={}x{} durable={} saves={} receipt={} input_sha={} save_sha={} source={}",
+            self.screen,self.menu_nav.selected,s.placed as u8,s.menu.is_some()as u8,s.menu_proven as u8,s.serial,self.survival.inventory.slots[0].map_or(0,|x|x.count),ray,self.player.yaw,self.player.pitch,s.quads,self.world.chunk_count(),self.last_draw.chunks_drawn,self.last_draw.quads_drawn,gfx.config.width,gfx.config.height,s.cap.durable_stage(),s.saves,s.receipt.is_some()as u8,s.cap.input_sha(),s.cap.durable_digest().ok_or("MCD missing frame digest")?,s.cap.source())}else{line};
         if line!=s.last_frame{s.last_frame=line.clone();println!("{line}");}
         Ok(())
     }
@@ -170,6 +198,28 @@ struct NativeApp{app:App,error:Option<String>}
 impl NativeApp{
     fn stop(&mut self,e:&ActiveEventLoop,msg:String){self.error=Some(msg);e.exit();}
     fn safe(&self,event:&WindowEvent)->bool{
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        if self.app.mcd_is_durable(){
+            return match event{
+                WindowEvent::KeyboardInput{event,..}=>{
+                    let key=event.physical_key;
+                    if self.app.screen==ShellScreen::Playing{key==PhysicalKey::Code(KeyCode::Escape)&&!event.repeat}
+                    else if self.app.screen==ShellScreen::Paused{
+                        let release=event.state==ElementState::Released;
+                        !event.repeat&&match key{
+                            PhysicalKey::Code(KeyCode::Escape)=>true,
+                            PhysicalKey::Code(KeyCode::KeyS)=>release||self.app.menu_nav.selected<2,
+                            PhysicalKey::Code(KeyCode::Enter)=>release||self.app.menu_nav.selected==2,
+                            _=>false,
+                        }
+                    }else{false}
+                }
+                WindowEvent::MouseInput{button,..}=>self.app.screen==ShellScreen::Playing&&(*button==MouseButton::Right||self.app.ui_open&&*button==MouseButton::Left),
+                WindowEvent::CloseRequested=>!self.app.ui_open,
+                WindowEvent::Focused(_)|WindowEvent::Resized(_)|WindowEvent::ScaleFactorChanged{..}|WindowEvent::CursorMoved{..}|WindowEvent::RedrawRequested=>true,
+                _=>false,
+            };
+        }
         match event{
             WindowEvent::KeyboardInput{event,..}=>event.physical_key==PhysicalKey::Code(KeyCode::Escape)&&(event.state==ElementState::Released||self.app.ui_open),
             WindowEvent::MouseInput{button,..}=>*button==MouseButton::Right||self.app.ui_open&&*button==MouseButton::Left,
@@ -185,10 +235,20 @@ impl ApplicationHandler for NativeApp{
         if self.app.gfx.is_some(){return;}
         self.app.resumed(e);
         if self.app.gfx.is_none(){return;}
-        if let Some(gfx)=self.app.gfx.as_ref(){gfx.window.set_title("TechCraft MCT QA - bancada nativa");}
-        let permit=self.app.mct_session.as_ref().unwrap().cap.permit();
-        if !self.app.streamer.activate_mct_resident(&self.app.world,permit){self.stop(e,"MCT resident admission".into());return;}
-        if let Err(err)=self.app.mct_upload(false){self.stop(e,err);return;}
+        #[cfg(feature="qa-cartography-table-native-durable")] let title=if self.app.mcd_is_durable(){"TechCraft MCD QA - bancada duravel"}else{"TechCraft MCT QA - bancada nativa"};
+        #[cfg(not(feature="qa-cartography-table-native-durable"))] let title="TechCraft MCT QA - bancada nativa";
+        if let Some(gfx)=self.app.gfx.as_ref(){gfx.window.set_title(title);}
+        let s=self.app.mct_session.as_ref().unwrap();
+        let placed=s.placed;
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        let admitted=if s.cap.is_durable()&&placed{self.app.streamer.activate_mcd_cold_resident(&self.app.world,&s.cap)}
+            else{self.app.streamer.activate_mct_resident(&self.app.world,s.cap.permit())};
+        #[cfg(not(feature="qa-cartography-table-native-durable"))]
+        let admitted=self.app.streamer.activate_mct_resident(&self.app.world,s.cap.permit());
+        if !admitted{self.stop(e,"MCT/MCD exact resident admission".into());return;}
+        if let Err(err)=self.app.mct_upload(placed,false){self.stop(e,err);return;}
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        if self.app.mcd_is_durable()&&placed{println!("MCD_COLD_MESH_OK native_table=1 stock=0 no_placement_queue=1 no_regrant=1");}
         self.app.set_grab(true);
     }
     fn window_event(&mut self,e:&ActiveEventLoop,id:WindowId,event:WindowEvent){
@@ -204,17 +264,23 @@ impl ApplicationHandler for NativeApp{
         if redraw&&self.app.gfx.as_ref().is_some_and(|g|g.frames_presented>before){
             if let Err(err)=self.app.mct_after_frame(){self.stop(e,err);}
         }
-        if close{println!("MCT_NATIVE_CLOSE_OK pristine_unchanged=1 saves=0");}
+        if close{
+            #[cfg(feature="qa-cartography-table-native-durable")]
+            if self.app.mcd_is_durable(){let s=self.app.mct_session.as_ref().unwrap();println!("MCD_NATIVE_CLOSE_OK durable={} saves={} no_close_write=1",s.cap.durable_stage(),s.saves);return;}
+            println!("MCT_NATIVE_CLOSE_OK pristine_unchanged=1 saves=0");
+        }
     }
     fn device_event(&mut self,e:&ActiveEventLoop,id:DeviceId,event:DeviceEvent){
         if let Err(err)=self.app.mct_valid(){self.stop(e,err);return;}
-        if !self.app.ui_open&&matches!(event,DeviceEvent::MouseMotion{..}){self.app.device_event(e,id,event);}
+        if self.app.screen==ShellScreen::Playing&&!self.app.ui_open&&matches!(event,DeviceEvent::MouseMotion{..}){self.app.device_event(e,id,event);}
     }
 }
 pub(crate) fn run(cap:Capability)->Result<(),String>{
     let initial=cap.load()?;
     let audio=cap.root().join("mct-audio.cfg");
     let mut app=App::build_inner(||AudioEngine::without_output_for_qa(audio),Some(initial));
+    #[cfg(feature="qa-cartography-table-native-durable")]
+    if cap.is_durable(){app.weather=table::durable_weather()?;}
     app.mct_session=Some(Session::new(cap));app.settings.difficulty=crate::shell::Difficulty::Peaceful;
     app.screen=ShellScreen::Playing;app.current_world=None;
     // Direct private playing room, no shell initialization, no ordinary
@@ -240,4 +306,72 @@ fn mct_ordinary_crafting_route_unchanged(){
     a.use_right(true);assert!(a.ui_open&&a.craft_grid.width==3&&a.craft_grid.height==3&&!a.mct_menu_active());
     a.close_ui();assert!(!a.ui_open&&a.world.get_block(table::TARGET)==crate::block::CRAFTING_TABLE);
     println!("MCT_ORDINARY_CRAFT_CONTROL_OK actual_native_ray=1 ordinary_grid=3x3 no_private_registry=1");
+}
+
+
+#[cfg(feature="qa-cartography-table-native-durable")]
+impl App{
+    pub(super) fn mcd_is_durable(&self)->bool{self.mct_session.as_ref().is_some_and(|s|s.cap.is_durable())}
+    fn mcd_project(&self)->Result<Vec<u8>,String>{
+        self.mct_valid()?;
+        let s=self.mct_session.as_ref().ok_or("MCD no owner")?;
+        if !s.cap.is_durable()||s.cap.durable_stage()!=0||!s.placed||s.receipt.is_none()||s.saves!=0
+            ||self.screen!=ShellScreen::Paused||self.menu_nav.selected!=2||self.ui_open||s.menu.is_some(){
+            return Err("MCD only one actual paused SaveAndTitle after placement".into());}
+        // The ordinary native App writer would archive these live lists.
+        // Nothing may disappear in this closed fixture projection.
+        if !self.drops.is_empty()||!self.orbs.is_empty()||!self.mobs.is_empty()||!self.falling.saved_records(&self.world).is_some_and(|v|v.is_empty())
+            ||self.boats.records().next().is_some()||self.carts.records().next().is_some()||!self.horses.records().is_empty()
+            ||self.campfires.records().next().is_some()||!self.cod.archive().is_empty()||!self.inactive.is_empty()
+            ||!self.furnaces.is_empty()||!self.chests.is_empty()||!self.redstone.button_timers().is_empty()||!self.enchanting.is_empty()
+            ||!self.anvils.is_empty()||!self.brewing.is_empty()||!self.tech.machines.is_empty()||!self.tech.conduits.is_empty()
+            ||self.wither.is_some()||!self.beacons.is_empty()||self.eco.is_some()||self.eco_texto.is_some(){
+            return Err("MCD unsupported live archive or extras".into());}
+        let plain=table::author("plain")?;
+        let canonical=save::game_from_bytes(&plain).map_err(|e|e.to_string())?;
+        let player=save::PlayerSave::new(self.player.pos,self.player.yaw,self.player.pitch,self.spawn,self.survival.clone());
+        if canonical.player.as_ref()!=Some(&player){return Err("MCD actual ordinary player differs from canonical after debit".into());}
+        let projected=self.world.mcd_plain_projection(s.cap.permit())?;
+        let extras=save::SaveExtras{furnaces:&self.furnaces,chests:&self.chests,button_timers:self.redstone.button_timers(),
+            enchanting:&self.enchanting,anvils:&self.anvils,brewing:Some(&self.brewing),tech:Some(&self.tech),
+            village:Some(save::VillageSave{state:&self.village,mobs:&self.mobs}),endgame:Some(&self.endgame),
+            structures:Some(&self.structures),wither:self.wither.as_ref(),beacons:Some(&self.beacons)};
+        // The signed native body contained two exact empty inactive
+        // dimensions; the private App never instantiates their workers.
+        // Retain their actual canonical decoded world/extras, not defaults.
+        if canonical.others.len()!=2||canonical.others.iter().any(|d|d.world.chunk_count()!=0){return Err("MCD canonical inactive dimensions".into());}
+        let other_extras:Vec<_>=canonical.others.iter().map(|d|save::SaveExtras{
+            furnaces:&d.furnaces,chests:&d.chests,button_timers:&d.button_timers,enchanting:&d.enchanting,anvils:&d.anvils,
+            brewing:Some(&d.brewing),tech:Some(&d.tech),village:Some(save::VillageSave{state:&d.village_state,mobs:&d.village_mobs}),
+            endgame:Some(&d.endgame),structures:Some(&d.structures),wither:d.wither.as_ref(),beacons:Some(&d.beacons)}).collect();
+        let others:Vec<_>=canonical.others.iter().zip(other_extras.iter()).map(|(d,e)|(&d.world,e)).collect();
+        let bytes=save::game_to_bytes_with_discoveries(self.base_seed,&projected,&player,&extras,&others,&self.weather,
+            self.eco_texto.as_deref(),self.recipe_discovery.archived()).map_err(|e|e.to_string())?;
+        if bytes!=plain{return Err(format!("MCD actual complete native projection differs len={} expected={} sha={}",bytes.len(),plain.len(),crate::updater::sha256_hex(&bytes)));}
+        let opened=save::game_from_bytes(&bytes).map_err(|e|e.to_string())?;
+        if !table::world_shape(&opened.world,false)||opened.player.as_ref()!=Some(&player)
+            ||save::game_to_bytes(&opened.world,opened.player.as_ref(),&opened.furnaces)!=bytes{return Err("MCD ordinary reader/reencode mismatch".into());}
+        Ok(bytes)
+    }
+    pub(super) fn mcd_save(&mut self)->bool{
+        let result=(||{
+            let bytes=self.mcd_project()?;
+            let body_sha=crate::updater::sha256_hex(&bytes);
+            let s=self.mct_session.as_mut().ok_or("MCD missing native receipt owner")?;
+            let receipt=s.receipt.as_ref().ok_or("MCD missing native receipt")?;
+            let prior=s.cap.durable_digest().ok_or("MCD missing prior digest")?.to_owned();
+            s.cap.durable_commit(&bytes,receipt)?;
+            s.receipt=None;s.saves+=1;
+            println!("MCD_SAVE_OK actual_pause_selected=2 actual_native_receipt=1 plain_exact=1 raw_private=0 stage=1 saves=1 prior_sha={prior} body_sha={body_sha} save_sha={}",s.cap.durable_digest().ok_or("POST_RENAME MCD missing committed digest")?);
+            Ok::<(),String>(())
+        })();
+        match result{
+            Ok(())=>true,
+            Err(e) if e.starts_with("POST_RENAME")=>{
+                println!("MCD_POST_RENAME_UNCERTAIN committed_or_uncertain=1 no_replay=1 no_rollback=1 error={e}");
+                self.mct_fail(e);false
+            }
+            Err(e)=>{println!("MCD_SAVE_REFUSED {e}");false}
+        }
+    }
 }

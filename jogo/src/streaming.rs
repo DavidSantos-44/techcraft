@@ -307,6 +307,15 @@ impl ChunkStreamer {
         self.active.insert(cp);true
     }
 
+    #[cfg(feature="qa-cartography-table-native-durable")]
+    pub(crate) fn activate_mcd_cold_resident(&mut self,world:&World,cap:&crate::launch_root::cartography_table_native::Capability)->bool{
+        let cp=crate::cartography_table_native::CP;
+        if !cap.is_durable()||cap.durable_stage()!=1||cap.recheck().is_err()
+            ||!self.active.is_empty()||!self.loading.is_empty()||!self.pending.is_empty()||self.center.is_some()||self.focus.is_some()
+            ||!crate::cartography_table_native::world_shape(world,true)||world.chunk(cp).is_none(){return false;}
+        self.active.insert(cp);true
+    }
+
     pub fn config(&self) -> StreamConfig {
         self.config
     }

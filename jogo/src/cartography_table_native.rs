@@ -89,7 +89,7 @@ fn witness()->Result<Witness,String>{
     Ok(Witness{plain,marked,outer})
 }
 pub fn author(kind:&str)->Result<Vec<u8>,String>{
-    let w=witness()?;match kind{"plain"=>Ok(w.plain),"marked"=>Ok(w.marked),"outer"=>Ok(w.outer),_=>Err("MCT witness kind".into())}
+    let w=witness()?;match kind{"plain"=>Ok(w.plain),"marked"=>Ok(w.marked),"outer"=>Ok(w.outer),#[cfg(feature="qa-cartography-table-native-durable")] "durable-initial"=>durable_expected(0),_=>Err("MCT witness kind".into())}
 }
 pub(crate) struct Initial{pub world:World,pub player:PlayerSave,pub registry:ItemRegistry}
 pub(crate) fn open_exact(bytes:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<Initial,String>{
@@ -140,4 +140,125 @@ fn mct_registry_holes_and_signed_origin(){
     for i in [0,6,22,24,26,27,HEADER, w.outer.len()-8]{let mut x=w.outer.clone();x[i]^=1;assert!(open_exact(&x,&permit).is_err());}
     assert!(open_exact(&w.plain,&permit).is_err()&&open_exact(&w.marked,&permit).is_err());
     println!("MCT_REGISTRY_ORIGIN_OK baseline=3634 private=4207 holes=572 holes_refused=572 prefix=1 atlas_suffix=3 native_positive=1 full_marked_refused=2 ray=1 no_ordinary=1");
+}
+
+
+// MCD: the ordinary body never contains private block or item IDs. It is
+// exactly the canonical already-debited ordinary projection; only the
+// bounded typed envelope distinguishes stock A from placed B.
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) const DURABLE_MARKED:u32=u32::from_le_bytes(*b"MCO2");
+#[cfg(feature="qa-cartography-table-native-durable")]
+fn durable_encode(plain:&[u8],stage:u8,prior:&str)->Result<Vec<u8>,String>{
+    let witness=witness()?;
+    if plain!=witness.plain||stage>1||prior.len()!=64{return Err("MCD noncanonical ordinary projection".into());}
+    let version=save::save_version_of(plain).filter(|&v|save::native_save_version(v)).ok_or("MCD native version")?;
+    let marked=mark_version(plain.to_vec(),DURABLE_MARKED)?;
+    let mut out=Vec::new();
+    out.extend(b"MCT2");out.extend(2u16.to_le_bytes());out.push(stage);out.push(stage);
+    out.extend(SEED.to_le_bytes());out.extend(version.to_le_bytes());out.extend((marked.len()as u32).to_le_bytes());
+    out.extend(crate::updater::sha256_hex(&witness.outer).as_bytes());out.extend(prior.as_bytes());
+    out.extend(crate::updater::sha256_hex(&marked).as_bytes());
+    out.extend(0u16.to_le_bytes());out.extend(ITEM.0.to_le_bytes());out.push(1);out.push(1-stage);
+    for coord in [TARGET.x,TARGET.y,TARGET.z]{out.extend(coord.to_le_bytes());}
+    out.extend(AIR.0.to_le_bytes());out.extend((if stage==0{AIR}else{BLOCK}).0.to_le_bytes());
+    if out.len()!=238{return Err("MCD typed header length".into());}
+    out.extend(marked);out.extend(b"MCDF");out.extend(crc(&out).to_le_bytes());Ok(out)
+}
+#[cfg(feature="qa-cartography-table-native-durable")]
+fn durable_expected(stage:u8)->Result<Vec<u8>,String>{
+    let plain=witness()?.plain;
+    let a=durable_encode(&plain,0,&"0".repeat(64))?;
+    match stage{0=>Ok(a),1=>durable_encode(&plain,1,&crate::updater::sha256_hex(&a)),_=>Err("MCD bad stage".into())}
+}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) struct DurableLoaded{pub initial:Initial,pub stage:u8}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) fn durable_open(bytes:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<DurableLoaded,String>{
+    if bytes.len()>MAX||bytes.len()<246||&bytes[..4]!=b"MCT2"||&bytes[bytes.len()-8..bytes.len()-4]!=b"MCDF"||!crc_ok(bytes){return Err("MCD envelope".into());}
+    let stage=bytes[6];
+    if bytes!=durable_expected(stage)?{return Err("MCD noncanonical typed row or receipt".into());}
+    let len=u32::from_le_bytes(bytes[20..24].try_into().unwrap())as usize;
+    if 238usize.checked_add(len).and_then(|n|n.checked_add(8))!=Some(bytes.len()){return Err("MCD native range".into());}
+    let marked=&bytes[238..238+len];
+    if save::save_version_of(marked)!=Some(DURABLE_MARKED)||crate::updater::sha256_hex(marked).as_bytes()!=&bytes[152..216]{return Err("MCD marked origin".into());}
+    let native_version=u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+    let plain=mark_version(marked.to_vec(),native_version)?;
+    if plain!=witness()?.plain{return Err("MCD canonical ordinary body".into());}
+    let mut g=save::game_from_bytes(&plain).map_err(|e|e.to_string())?;
+    if !world_shape(&g.world,false)||g.base_seed!=SEED||g.others.iter().any(|d|d.world.chunk_count()!=0){return Err("MCD ordinary world".into());}
+    let mut player=g.player.take().ok_or("MCD ordinary player")?;
+    if player.pos!=start()||player.spawn!=start()||player.yaw!=yaw()||player.pitch!=pitch()||player.survival.inventory.slots[0].is_some(){return Err("MCD ordinary player/stock".into());}
+    let registry=ItemRegistry::mct_private(permit)?;
+    g.world.registry=BlockRegistry::mct_private(permit)?;
+    if stage==0{player.survival.inventory.slots[0]=Some(ItemStack::new(&registry,ITEM,1));}
+    else{g.world.set_block_quiet(TARGET,BLOCK);}
+    if !world_shape(&g.world,stage==1)||!stock(&player.survival,&registry,stage==1){return Err("MCD typed restore".into());}
+    Ok(DurableLoaded{initial:Initial{world:g.world,player,registry},stage})
+}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) struct DurableReceipt{prior:String}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) fn durable_receipt(w:&World,s:&SurvivalState,reg:&ItemRegistry,prior:&str)->Result<DurableReceipt,String>{
+    if !world_shape(w,true)||!stock(s,reg,true)||prior!=crate::updater::sha256_hex(&durable_expected(0)?){return Err("MCD actual placement receipt".into());}
+    Ok(DurableReceipt{prior:prior.to_owned()})
+}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) fn durable_committed_bytes(plain:&[u8],receipt:&DurableReceipt,prior:&str)->Result<Vec<u8>,String>{
+    if receipt.prior!=prior||prior!=crate::updater::sha256_hex(&durable_expected(0)?){return Err("MCD stale or replayed receipt".into());}
+    let b=durable_encode(plain,1,prior)?;
+    if b!=durable_expected(1)?{return Err("MCD committed exact witness".into());}Ok(b)
+}
+#[cfg(feature="qa-cartography-table-native-durable")]
+pub(crate) fn durable_weather()->Result<crate::weather::Weather,String>{
+    Ok(save::game_from_bytes(&witness()?.plain).map_err(|e|e.to_string())?.weather)
+}
+#[cfg(all(test,feature="qa-cartography-table-native-durable"))]
+#[test]
+fn mcd_stage_codec_exact(){
+    let permit=crate::launch_root::cartography_table_native::test_permit();
+    let w=witness().unwrap();let a=durable_expected(0).unwrap();let prior=crate::updater::sha256_hex(&a);
+    let mut native=durable_open(&a,&permit).unwrap();
+    assert_eq!(native.stage,0);assert!(stock(&native.initial.player.survival,&native.initial.registry,false));
+    assert!(durable_receipt(&native.initial.world,&native.initial.player.survival,&native.initial.registry,&prior).is_err());
+    native.initial.world.set_block_quiet(TARGET,BLOCK);native.initial.player.survival.inventory.slots[0]=None;
+    let receipt=durable_receipt(&native.initial.world,&native.initial.player.survival,&native.initial.registry,&prior).unwrap();
+    let b=durable_committed_bytes(&w.plain,&receipt,&prior).unwrap();assert_eq!(b,durable_expected(1).unwrap());
+    let cold=durable_open(&b,&permit).unwrap();assert_eq!(cold.stage,1);assert!(world_shape(&cold.initial.world,true)&&stock(&cold.initial.player.survival,&cold.initial.registry,true));
+    assert!(durable_committed_bytes(&w.plain,&receipt,&crate::updater::sha256_hex(&b)).is_err());
+    for data in [&a,&b]{
+        let len=u32::from_le_bytes(data[20..24].try_into().unwrap())as usize;
+        let marked=&data[238..238+len];
+        assert!(matches!(save::game_from_bytes(data),Err(save::SaveError::BadMagic)));
+        assert!(matches!(save::game_from_bytes(marked),Err(save::SaveError::UnsupportedVersion(DURABLE_MARKED))));
+        assert!(open_exact(data,&permit).is_err()&&open_exact(marked,&permit).is_err());
+        for i in [4,6,7,8,16,20,24,88,152,216,218,220,221,222,226,230,234,236,238,data.len()-8]{
+            let mut bad=data.clone();bad[i]^=1;bad.truncate(bad.len()-4);bad.extend(crc(&bad).to_le_bytes());assert!(durable_open(&bad,&permit).is_err(),"mutation {i}");
+        }
+        let mut duplicate=data.clone();duplicate.splice(238..238,[0u8;22]);duplicate.truncate(duplicate.len()-4);duplicate.extend(crc(&duplicate).to_le_bytes());assert!(durable_open(&duplicate,&permit).is_err());
+    }
+    assert!(durable_open(&w.outer,&permit).is_err()&&durable_open(&w.marked,&permit).is_err()&&durable_open(&w.plain,&permit).is_err());
+    let p=save::game_from_bytes(&w.plain).unwrap();assert_eq!(save::game_to_bytes(&p.world,p.player.as_ref(),&p.furnaces),w.plain);
+    println!("MCD_CODEC_OK canonical_stages=2 receipt_bound=1 replay_refused=1 crc_correct_refusals=42 prior_mct_refused=1 ordinary_exact=1 no_raw_private=1");
+}
+
+
+#[cfg(all(test,feature="qa-cartography-table-native-durable"))]
+#[test]
+#[ignore="requires exact actual disposable OS-created MCD witnesses"]
+fn mcd_actual_committed_reader(){
+    let root=std::path::PathBuf::from(std::env::var_os("TC_MCD_WITNESSES").unwrap());
+    let permit=crate::launch_root::cartography_table_native::test_permit();
+    let plain=author("plain").unwrap();
+    for (name,stage) in [("actual-a.mctd",0),("actual-b.mctd",1)]{
+        let path=root.join(name);let bytes=std::fs::read(&path).unwrap();
+        assert_eq!(bytes,durable_expected(stage).unwrap());
+        let native=durable_open(&bytes,&permit).unwrap();assert_eq!(native.stage,stage);
+        assert!(world_shape(&native.initial.world,stage==1)&&stock(&native.initial.player.survival,&native.initial.registry,stage==1));
+        let len=u32::from_le_bytes(bytes[20..24].try_into().unwrap())as usize;
+        let body=mark_version(bytes[238..238+len].to_vec(),u32::from_le_bytes(bytes[16..20].try_into().unwrap())).unwrap();assert_eq!(body,plain);
+        assert_eq!(std::fs::read(path).unwrap(),bytes);
+        assert!(open_exact(&bytes,&permit).is_err());
+    }
+    println!("MCD_ACTUAL_READER_OK a_b_exact=2 native_table_stock_exact=2 ordinary_body_exact=2 unchanged=2 old_mct_refused=2");
 }

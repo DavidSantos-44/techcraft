@@ -2258,3 +2258,118 @@ impl World{
         let map=rows.iter().map(|&r|(Self::egg_spawner_key(r.anchor),r)).collect();self.egg_spawner_clocks=map;true
     }
 }
+
+
+// Exclusive MCD read-only ordinary projection. Exhaustive literal over all
+// 51 active World fields; adding an active field must break this compile,
+// not silently omit a new persistent claim. Do not mutate the live World.
+#[cfg(feature="qa-cartography-table-native-durable")]
+impl World{
+    pub(crate) fn mcd_plain_projection(&self,_permit:&crate::launch_root::cartography_table_native::Permit)->Result<Self,String>{
+        use crate::cartography_table_native as t;
+        if !t::world_shape(self,true){return Err("MCD live table geometry".into());}
+        let registry=BlockRegistry::new();if registry.len()!=3634||self.registry.len()!=4207
+            ||(0..3634).any(|id|registry.get(BlockId(id))!=self.registry.get(BlockId(id))){return Err("MCD ordinary registry prefix".into());}
+        let c=self.chunks.get(&t::CP).ok_or("MCD resident chunk")?;
+        // Chunk::set can clear stamps at the edited cell. Require exact
+        // authored absence before cloning and masking the sole private ID.
+        if !c.edited||c.natural_dispensers().next().is_some()||c.river_columns().is_some()||c.aquifer_perimeter().is_some(){return Err("MCD unexpected chunk provenance".into());}
+        // These two runtime queues intentionally have no production Clone.
+        // Their native serializer-visible entries/timers are all required
+        // empty, with no pending inventory/orphan/brewing side effect.
+        if !self.observers.is_empty()||self.observers.records().next().is_some()||!self.observers.dirty_outputs.is_empty()||!self.observers.brewing_edits.is_empty()
+            ||!self.observers.valid(|p|self.get_block(p))||!self.dispensers.inventories.is_empty()||!self.dispensers.orphaned.is_empty()
+            ||self.dispensers.records().next().is_some()||!self.dispensers.valid(self,&crate::item::ItemRegistry::new()){
+            return Err("MCD unsupported observer/dispenser records".into());}
+        if self.restock_clock.is_some()||self.villager_farm.is_some()||self.villager_breed.is_some()||self.end_city_plan.is_some()
+            ||self.cerco!=crate::cerco::Estado::default()||!self.condutores.is_empty()||self.bees!=crate::bee::Colony::default()
+            ||!self.farm_archive.is_empty()||!self.pig_saddle_ids.is_empty()||!self.wolf_archive.is_empty()||!self.armadillo_archive.is_empty()||!self.witch_archive.is_empty()
+            ||!self.slime_archive.is_empty()||!self.husk_archive.is_empty()||!self.cave_spider_archive.is_empty()||!self.stray_archive.is_empty()
+            ||!self.drop_archive.is_empty()||!self.orb_archive.is_empty()||!self.boat_archive.is_empty()||!self.horse_archive.is_empty()
+            ||!self.cart_archive.is_empty()||!self.cod_archive.is_empty()||!self.squid_archive.is_empty()||!self.campfire_archive.is_empty()
+            ||!self.falling_archive.is_empty()||!self.item_frames.is_empty()||!self.paintings.is_empty()||!self.sign_texts.is_empty()
+            ||!self.candle_colors.is_empty()||!self.lit_candles.is_empty()||!self.cobre_estados.is_empty()||!self.para_raios.is_empty()
+            ||!self.cobre_pendentes.is_empty()||self.cobre_relogio!=0.||!self.leash_archive.is_empty()||!self.armor_stands.is_empty()||!self.ship_treasures.is_empty(){
+            return Err("MCD unexpected serializable World claims".into());}
+        let mut chunks=self.chunks.clone();
+        chunks.get_mut(&t::CP).unwrap().set(t::TARGET.x,t::TARGET.y,t::TARGET.z,AIR);
+        let projected=Self{
+            cerco:self.cerco.clone(),
+            condutores:self.condutores.clone(),
+            seed:self.seed.clone(),
+            dimension:self.dimension.clone(),
+            restock_clock:self.restock_clock.clone(),
+            villager_farm:self.villager_farm.clone(),
+            villager_breed:self.villager_breed.clone(),
+            open_barrel:self.open_barrel.clone(),
+            lit_furnace_cells:self.lit_furnace_cells.clone(),
+            end_city_plan:self.end_city_plan.clone(),
+            chorus_pending_support:self.chorus_pending_support.clone(),
+            farm_archive:self.farm_archive.clone(),
+            pig_saddle_ids:self.pig_saddle_ids.clone(),
+            wolf_archive:self.wolf_archive.clone(),
+            armadillo_archive:self.armadillo_archive.clone(),
+            witch_archive:self.witch_archive.clone(),
+            slime_archive:self.slime_archive.clone(),
+            husk_archive:self.husk_archive.clone(),
+            cave_spider_archive:self.cave_spider_archive.clone(),
+            stray_archive:self.stray_archive.clone(),
+            drop_archive:self.drop_archive.clone(),
+            orb_archive:self.orb_archive.clone(),
+            boat_archive:self.boat_archive.clone(),
+            horse_archive:self.horse_archive.clone(),
+            cart_archive:self.cart_archive.clone(),
+            cod_archive:self.cod_archive.clone(),
+            squid_archive:self.squid_archive.clone(),
+            campfire_archive:self.campfire_archive.clone(),
+            bees:self.bees.clone(),
+            falling_archive:self.falling_archive.clone(),
+            item_frames:self.item_frames.clone(),
+            paintings:self.paintings.clone(),
+            sign_texts:self.sign_texts.clone(),
+            candle_colors:self.candle_colors.clone(),
+            lit_candles:self.lit_candles.clone(),
+            cobre_estados:self.cobre_estados.clone(),
+            para_raios:self.para_raios.clone(),
+            cobre_pendentes:self.cobre_pendentes.clone(),
+            cobre_relogio:self.cobre_relogio.clone(),
+            leash_archive:self.leash_archive.clone(),
+            armor_stands:self.armor_stands.clone(),
+            ship_treasures:self.ship_treasures.clone(),
+            external_light_revisions:self.external_light_revisions.clone(),
+            next_light_revision:self.next_light_revision.clone(),
+            arrival_light_remesh:self.arrival_light_remesh.clone(),
+            mudancas:self.mudancas.clone(),
+            mudancas_estouraram:self.mudancas_estouraram.clone(),
+            registry,chunks,observers:Default::default(),dispensers:Default::default(),
+        };
+        if !t::world_shape(&projected,false)||!t::world_shape(self,true){return Err("MCD exact projection mask".into());}
+        Ok(projected)
+    }
+}
+
+
+#[cfg(all(test,feature="qa-cartography-table-native-durable"))]
+#[test]
+fn mcd_closed_projection_exact_and_nonempty_claims_refuse(){
+    use crate::cartography_table_native as t;
+    let permit=crate::launch_root::cartography_table_native::test_permit();
+    let a=t::author("durable-initial").unwrap();let mut initial=t::durable_open(&a,&permit).unwrap().initial;
+    // Codec projection fixture only; user-facing placement is proved by
+    // actual native ray/use_right/debit/remesh in the separate OS process.
+    initial.world.set_block_quiet(t::TARGET,t::BLOCK);
+    initial.player.survival.inventory.slots[0]=None;
+    let w=&mut initial.world;
+    let projected=w.mcd_plain_projection(&permit).unwrap();
+    assert!(t::world_shape(w,true)&&t::world_shape(&projected,false));
+    assert_eq!(crate::save::game_to_bytes(&projected,Some(&initial.player),&HashMap::new()),t::author("plain").unwrap());
+    w.cerco.pressagio=1.;assert!(w.mcd_plain_projection(&permit).is_err());w.cerco=Default::default();
+    w.bees.next_id=1;assert!(w.mcd_plain_projection(&permit).is_err());w.bees=Default::default();
+    w.cobre_relogio=1.;assert!(w.mcd_plain_projection(&permit).is_err());w.cobre_relogio=0.;
+    w.candle_colors.insert(t::TARGET,1);assert!(w.mcd_plain_projection(&permit).is_err());w.candle_colors.clear();
+    w.observers.insert(t::TARGET,0);assert!(w.mcd_plain_projection(&permit).is_err());w.observers=Default::default();
+    w.dispensers.inventories.insert(t::TARGET,Default::default());assert!(w.mcd_plain_projection(&permit).is_err());w.dispensers=Default::default();
+    w.dispensers.orphaned.push((t::TARGET,crate::item::ItemStack::new(&initial.registry,t::ITEM,1)));assert!(w.mcd_plain_projection(&permit).is_err());w.dispensers.orphaned.clear();
+    assert!(t::world_shape(w,true));assert_eq!(crate::save::game_to_bytes(&w.mcd_plain_projection(&permit).unwrap(),Some(&initial.player),&HashMap::new()),t::author("plain").unwrap());
+    println!("MCD_CLOSED_PROJECTION_OK active_fields=51 sole_clone_mask=1 actual_plain_exact=1 unsupported_claims_refused=7 no_live_mutation=1");
+}

@@ -12267,6 +12267,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-cartography-table-native-durable")]
+        if self.mcd_is_durable(){if new_city.is_some(){println!("MCD_SAVE_REFUSED foreign city");return false;}return self.mcd_save();}
         #[cfg(feature="qa-cartography-table-native-app")]
         if self.mct_session.is_some(){println!("MCT_SAVE_REFUSED transient_no_save=1");return false;}
         #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
@@ -19155,7 +19157,7 @@ impl ApplicationHandler for App {
                     if self.light_hybrid_probe.as_ref().is_some_and(|p|p.pending()&&self.current_world.as_ref().is_some_and(|w|w.slug==p.entry.slug&&w.name==p.entry.name)){
                         self.day.time_of_day=0.32;self.weather.kind=WeatherKind::Clear;self.weather.remaining=360.;self.weather.intensity=0.;self.weather.flash=0.;
                     }
-                } else if self.in_title_background() {
+                } else if !mct_transient&&self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
                     self.audio.set_rain(0.0);
                     self.audio.update(dt);
@@ -19203,7 +19205,7 @@ impl ApplicationHandler for App {
                         .as_ref()
                         .map(|g| g.config.width as f32 / g.config.height as f32)
                         .unwrap_or(16.0 / 9.0);
-                    let (eye, look_dir) = if self.in_title_background() {
+                    let (eye, look_dir) = if !mct_transient&&self.in_title_background() {
                         self.panorama_camera()
                     } else {
                         (self.player.eye(), self.player.look_dir())
