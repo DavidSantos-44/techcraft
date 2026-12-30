@@ -359,6 +359,100 @@ def enter(p,h,root,row,stdout,screens,label,on,env):
         print(f"COMPOSITE_PHYSICAL_A_SURVIVAL_OK label={label} health=20 daylight=1 before={a_ticks_before} after={a_ticks_after} no_death=1",flush=True)
     print(f"COMPOSITE_RELEASE_PHYSICAL_ROOM_OK slug={row['slug']} native_rank={index} true_open_save_title=1",flush=True)
 
+
+# wgpu 22.1.0 invokes the registered callback on Device::drop. The
+# renderer records every callback at ERRO, including that clean terminal
+# notification. Only the identical native terminal sequence is admitted;
+# live errors, another reason, or an incomplete/changed log are fatal.
+LOOP_END="event loop encerrado sem erro de inicializacao"
+DROP_END="gpu: device perdido (Dropped): Device dropped."
+NORMAL_END="encerramento normal"
+DIAG_LINE=re.compile(r"\[unix=([0-9]+) \+([0-9]+)\.([0-9]{3})s\] \[(INFO|ERRO|AVISO)\] (.*)")
+def diagnostic_lines(raw):
+    assert raw and raw.endswith(b"\n"),"missing or incomplete diagnostic bytes"
+    text=raw.decode("utf-8","strict").replace("\r\n","\n")
+    assert "\r" not in text
+    return text[:-1].split("\n")
+def native_diag(line):
+    m=DIAG_LINE.fullmatch(line)
+    assert m is not None,("not an exact complete native diagnostic line",line)
+    unix,seconds,fraction,level,msg=m.groups()
+    return int(unix),1000*int(seconds)+int(fraction),level,msg
+def preclose_guard(raw):
+    lines=diagnostic_lines(raw)
+    forbidden=("[ERRO]","gpu: erro nao capturado","gpu: device perdido","TECHCRAFT_LAUNCH_ROOT_REFUSED","Você morreu.",LOOP_END,NORMAL_END)
+    assert not any(token in line for token in forbidden for line in lines),"pre-close live error, death, root refusal or premature termination"
+    records=[native_diag(line) for line in lines if line.startswith("[unix=")]
+    assert records,"native diagnostics absent before close"
+    return max(r[0] for r in records),max(r[1] for r in records)
+def terminal_suffix(before,after):
+    last_unix,last_elapsed=preclose_guard(before)
+    assert after.startswith(before),"raw pre-close log prefix changed"
+    records=[native_diag(line) for line in diagnostic_lines(after[len(before):])]
+    payload=[(r[2],r[3]) for r in records]
+    assert payload in ([("INFO",LOOP_END),("INFO",NORMAL_END)],
+        [("INFO",LOOP_END),("ERRO",DROP_END),("INFO",NORMAL_END)]),("unrecognized terminal diagnostic sequence",payload)
+    for unix,elapsed,level,msg in records:
+        assert unix>=last_unix and elapsed>last_elapsed,("nonmonotonic terminal diagnostic",unix,elapsed,last_unix,last_elapsed)
+        last_unix,last_elapsed=unix,elapsed
+    return records
+def verify_shutdown_pair(pre_game,post_game,pre_stdout,post_stdout):
+    game=terminal_suffix(pre_game,post_game)
+    stdout=terminal_suffix(pre_stdout,post_stdout)
+    assert game==stdout,"file and process terminal diagnostic sequences differ"
+    assert post_game[len(pre_game):]==post_stdout[len(pre_stdout):],"raw terminal diagnostic bytes differ"
+    return len(game)==3
+def shutdown_policy_self_test():
+    # Pure classifier controls; no executable or external artifact is
+    # needed in CI for these refusals. Actual historical log replay is
+    # independent QA evidence, not a retroactive pass for an old run.
+    prefix=b"[unix=100 +1.000s] [INFO] actual frame fixture\n"
+    begin=b"[unix=102 +2.000s] [INFO] event loop encerrado sem erro de inicializacao\n"
+    dropped=b"[unix=102 +2.100s] [ERRO] gpu: device perdido (Dropped): Device dropped.\n"
+    end=b"[unix=102 +2.200s] [INFO] encerramento normal\n"
+    suffix=begin+dropped+end
+    assert verify_shutdown_pair(prefix,prefix+suffix,prefix,prefix+suffix)
+    assert not verify_shutdown_pair(prefix,prefix+begin+end,prefix,prefix+begin+end)
+    refuses=[
+        (prefix+dropped,prefix+dropped+begin+end), # live/premature drop
+        (prefix+b"TECHCRAFT_LAUNCH_ROOT_REFUSED Flags\n",prefix+b"TECHCRAFT_LAUNCH_ROOT_REFUSED Flags\n"+suffix),
+        (prefix+b"[unix=101 +1.100s] [ERRO] gpu: erro nao capturado do wgpu: validation\n",prefix+b"[unix=101 +1.100s] [ERRO] gpu: erro nao capturado do wgpu: validation\n"+suffix),
+        (prefix,prefix+begin+dropped.replace(b"Dropped",b"Unknown")+end),
+        (prefix,prefix+begin+dropped.replace(b"Device dropped.",b"Device is dying.")+end),
+        (prefix,prefix+begin+dropped+dropped+end),
+        (prefix,prefix+dropped+begin+end),
+        (prefix,prefix+begin+dropped),
+        (prefix,prefix+begin+dropped+b"extra\n"+end),
+        (prefix,prefix+begin+dropped.replace(b"+2.100s",b"+1.900s")+end),
+        (prefix,prefix+begin+dropped.replace(b"unix=102",b"unix=99")+end),
+        (prefix,prefix+begin+dropped+end+b"extra\n"),
+        (prefix,prefix.replace(b"actual",b"edited")+suffix),
+        (prefix,prefix+begin+dropped+end.rstrip(b"\n")),
+    ]
+    for before,after in refuses:
+        try:terminal_suffix(before,after)
+        except AssertionError:pass
+        else:raise AssertionError("terminal policy negative unexpectedly accepted")
+    try:verify_shutdown_pair(prefix,prefix+suffix,prefix,prefix+begin+end)
+    except AssertionError:pass
+    else:raise AssertionError("different file/stdout terminal sequences accepted")
+    try:verify_shutdown_pair(prefix,prefix+suffix,prefix,prefix+suffix.replace(b"\n",b"\r\n"))
+    except AssertionError:pass
+    else:raise AssertionError("different raw terminal bytes accepted")
+    print(f"COMPOSITE_SHUTDOWN_POLICY_CONTROL_OK exact_positive=2 refusals={len(refuses)+2} no_live_error_waiver=1",flush=True)
+def preclose_exact_paths(raw,root,rows):
+    wanted=[]
+    for row in rows:
+        path=(root/"mundos"/row["slug"]/"mundo.dvxl").resolve()
+        wanted.extend((("Mundo carregado de ",path),("Mundo e jogador salvos em ",path)))
+    actual=[]
+    for line in diagnostic_lines(raw):
+        for marker in ("Mundo carregado de ","Mundo e jogador salvos em "):
+            if line.startswith(marker):
+                path=Path(line[len(marker):].strip())
+                actual.append((marker,(path if path.is_absolute() else root/path).resolve()))
+    assert actual==wanted,("physical native load/save pair order changed",actual,wanted)
+
 def run(root,out,env,rows,tag,on):
     stdout=out/(tag+"-stdout.log");log=root/"jogo.log"
     exe=root/EXE;digest=sha(exe)
@@ -371,6 +465,13 @@ def run(root,out,env,rows,tag,on):
             pid=wait(p,lambda:child(exe,p.pid),90);h=wait(p,lambda:hwnd_for(pid),90);focus(h)
             title=screenshot(h,out/(tag+"-title.png"))
             for n,row in enumerate(rows):enter(p,h,root,row,stdout,out,f"{tag}-{n}",on,env)
+            assert p.poll() is None and u.GetForegroundWindow()==h and child(exe,p.pid)==pid
+            pre_game=log.read_bytes();pre_stdout=stdout.read_bytes()
+            write(out/(tag+"-preclose-game.log"),pre_game)
+            write(out/(tag+"-preclose-stdout.log"),pre_stdout)
+            preclose_guard(pre_game);preclose_guard(pre_stdout);preclose_exact_paths(pre_stdout,root,rows)
+            pre_saves=save_map(root)
+            print(f"COMPOSITE_PHYSICAL_PRECLOSE_OK tag={tag} same_pid={pid} exact_pairs={len(rows)} live_errors=0 raw_game_sha={hashlib.sha256(pre_game).hexdigest()} raw_stdout_sha={hashlib.sha256(pre_stdout).hexdigest()}",flush=True)
             assert u.PostMessageW(h,0x0010,0,0)
             p.wait(timeout=45);assert p.returncode==0
         except Exception:
@@ -380,10 +481,16 @@ def run(root,out,env,rows,tag,on):
         finally:
             if p.poll() is None:
                 subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],capture_output=True);p.wait(timeout=20)
-    s=read(log);assert "gpu: erro nao capturado" not in s and "gpu: device perdido" not in s and "TECHCRAFT_LAUNCH_ROOT_REFUSED" not in s
+            # Preserve the full raw game log on both success and refusal.
+            if log.is_file():copy(log,out/(tag+"-game.log"))
+    post_game=log.read_bytes();post_stdout=stdout.read_bytes()
+    assert (out/(tag+"-game.log")).read_bytes()==post_game
+    dropped=verify_shutdown_pair(pre_game,post_game,pre_stdout,post_stdout)
+    assert p.returncode==0 and save_map(root)==pre_saves
+    s=post_game.decode("utf-8","strict")
     assert "texturas externas:" in s and "carregado:" in s and "textures.zip" in s
     assert sha(exe)==digest
-    copy(log,out/(tag+"-game.log"))
+    print(f"COMPOSITE_NATIVE_TERMINAL_SHUTDOWN_OK tag={tag} exit0=1 exact_prefixes=2 exact_terminal_dropped={int(dropped)} live_errors=0 unchanged_saves=1",flush=True)
     print(f"COMPOSITE_RELEASE_PHYSICAL_PROCESS_OK tag={tag} same_pid={pid} rows={len(rows)} clean_close=1 title_sha={title}",flush=True)
 
 def guard_negatives(root,out,env):
@@ -416,7 +523,7 @@ def guard_negatives(root,out,env):
     print("COMPOSITE_LAUNCHER_NEGATIVE_GUARDS_OK missing_manifest=1 updater_extra=1 updater_crlf=1 exact_restore=1",flush=True)
 
 def main(archive,work,on,off):
-    assert os.name=="nt";work.mkdir()
+    assert os.name=="nt";shutdown_policy_self_test();work.mkdir()
     for art in ("local","absent"):
         case=work/art;case.mkdir();root=extract(archive,case/"extracted")
         # Deliberately hostile inherited QA flags point at an isolated
