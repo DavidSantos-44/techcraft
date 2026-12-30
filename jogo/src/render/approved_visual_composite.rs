@@ -61,6 +61,10 @@ mod on{
         f.write_all(data).unwrap();f.sync_all().unwrap();
     }
     fn prepare(root:&Path,name:&str,sign:bool)->crate::shell::WorldEntry{
+        // Historical proof/control remains at its original dawn clock.
+        prepare_at_clock(root,name,sign,crate::native_world_clock::Clock::from_parts(0,0,0,true).unwrap())
+    }
+    fn prepare_at_clock(root:&Path,name:&str,sign:bool,clock:crate::native_world_clock::Clock)->crate::shell::WorldEntry{
         let seed=73u64;let mut w=World::new(seed);
         // Disposable visual fixture floor; not a natural spawn claim.
         for z in 0..32{for x in 0..32{
@@ -83,15 +87,45 @@ mod on{
         // demonstration. Identity stays the actual native ALZ row.
         l.carga.push(ItemStack::new(&crate::item::ItemRegistry::new(),ITEM_WHEAT,3));
         w.aldeia.lhamas.push(l);
-        let clock=crate::native_world_clock::Clock::from_parts(0,0,0,true).unwrap();
         assert!(crate::native_world_clock::prepare_ordinary_preview(&mut w,clock));
         let p=Vec3::new(9.5,220.,18.5);let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
         let player=crate::save::PlayerSave::new(p,0.,0.,p,survival);
         let e=crate::shell::create_world_entry(&root.join("mundos"),name,seed,GameMode::Survival.name()).unwrap();
         let bytes=crate::save::game_to_bytes(&w,Some(&player),&Default::default());
+        if clock.day_ticks()==6000{
+            // Compare the native serialization of this same authored
+            // object at dawn and noon. Only the NWC1 day field and its
+            // existing CRC may differ; never patch the on-disk archive.
+            assert_eq!(clock,crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap());
+            let dawn=crate::native_world_clock::Clock::fresh();
+            w.native_clock=Some(dawn);
+            let before=crate::save::game_to_bytes(&w,Some(&player),&Default::default());
+            w.native_clock=Some(clock);
+            assert_eq!(bytes.len(),before.len());
+            assert_eq!(&bytes[4..8],b"NWC1");assert_eq!(&before[4..8],b"NWC1");
+            let end=bytes.len()-4;let f=end-12;let at=f-21;
+            assert_eq!(&bytes[f+8..end],b"NWCF");assert_eq!(&bytes[f..f+4],&21u32.to_le_bytes());
+            assert_eq!(&before[..at],&bytes[..at]);
+            assert_eq!(&before[at..at+8],&0u64.to_le_bytes());
+            assert_eq!(&bytes[at..at+8],&6000u64.to_le_bytes());
+            assert_eq!(&before[at+8..end],&bytes[at+8..end]);
+            let original=crate::save::game_from_bytes(&before).unwrap();
+            assert_eq!(crate::native_world_clock::archived(&original.world),Some(dawn));
+            println!("COMPOSITE_PACKAGE_A_NOON_BYTES_OK only_native_day_and_crc=1 prior_day=0 new_day=6000 archive_nwc1=1");
+        }
         put(&e.save_path,&bytes);
         let loaded=crate::save::game_from_bytes(&bytes).unwrap();
         assert_eq!(loaded.world.farm_records(),rows);assert_eq!(loaded.world.aldeia.lhamas,w.aldeia.lhamas);
+        assert_eq!(crate::native_world_clock::archived(&loaded.world),Some(clock));
+        if clock.day_ticks()==6000{
+            let native_player=loaded.player.as_ref().unwrap();
+            assert_eq!(native_player.pos,p);assert_eq!(native_player.spawn,p);
+            assert_eq!(native_player.survival.mode,GameMode::Survival);
+            assert_eq!((native_player.survival.health,native_player.survival.hunger),(20.,20.));
+            assert_eq!(loaded.world.get_block(IVec3::new(9,219,18)),STONE);
+            assert_eq!(loaded.world.get_block(IVec3::new(9,220,18)),AIR);
+            assert_eq!(loaded.world.get_block(IVec3::new(9,221,18)),AIR);
+        }
         if sign{put(&e.dir.join(scope::ROOM_MARKER),scope::FIXTURE_SIGN);}
         e
     }
@@ -425,7 +459,13 @@ mod on{
         let root=std::path::PathBuf::from(std::env::var_os("COMPOSITE_PACKAGE_AUTHOR_ROOT").unwrap());
         assert!(root.is_absolute());std::fs::create_dir(&root).unwrap();
         put(&root.join(scope::ROOT_MARKER),scope::ROOT_SIGN);
-        let e=prepare(&root,FIXTURE,true);
+        // Package-only visual observation starts at ordinary noon. Keep
+        // Survival, advancing daylight, all native bodies and spawners.
+        let e=prepare_at_clock(&root,FIXTURE,true,crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap());
+        let bytes=std::fs::read(&e.save_path).unwrap();
+        let authored=package_a_clock(&bytes);
+        assert_eq!(authored.simulated_ticks(),0);assert_eq!(authored.remainder(),0);
+        println!("COMPOSITE_PACKAGE_A_AUTHOR_CLOCK_OK day=6000 simulated=0 daylight=1 health=20");
         assert_eq!(entry(&root,FIXTURE).save_path,e.save_path);
         assert_eq!(crate::shell::list_worlds(&root.join("mundos")).len(),1);
         println!("COMPOSITE_PACKAGE_AUTHOR_OK one_fresh_fixture=1 native_farm=3 native_alz=1 no_product_write=1");
@@ -567,6 +607,15 @@ fn package_state(a:&App)->String{
         a.horses.equine_archive(&a.items).unwrap(),crate::ocelot_record::snapshot(&a.mobs),crate::ocelot_lifecycle::snapshot(&a.mobs),
         a.mobs.iter().filter(|m|m.trap_rider).map(|m|(m.id,m.trap_mount)).collect::<Vec<_>>())
 }
+fn package_a_clock(bytes:&[u8])->crate::native_world_clock::Clock{
+    let native=crate::save::game_from_bytes(bytes).unwrap();
+    let player=native.player.as_ref().unwrap();
+    let clock=crate::native_world_clock::archived(&native.world).unwrap();
+    assert_eq!(native.world.seed,73);assert_eq!(native.world.dimension,Dimension::Overworld);
+    assert_eq!(player.survival.mode,GameMode::Survival);assert_eq!(player.survival.health,20.);
+    assert!(clock.daylight());assert_eq!(clock.day_ticks(),6000u64.checked_add(clock.simulated_ticks()).unwrap());
+    clock
+}
 #[test]
 #[ignore="private native reader of actual aggregate or extracted release saves"]
 fn approved_composite_package_reader(){
@@ -579,6 +628,11 @@ fn approved_composite_package_reader(){
         if witness{
             assert_eq!(bytes,std::fs::read(root.join(format!("package-save-{n}.dvxl"))).unwrap());
             assert_eq!(package_state(&a),std::fs::read_to_string(root.join(format!("package-state-{n}.txt"))).unwrap());
+        }
+        if n==0&&!witness{
+            let clock=package_a_clock(&bytes);assert!(clock.simulated_ticks()>0);
+            assert_eq!(a.native_clock,Some(clock));assert_eq!(a.survival.health,20.);
+            println!("COMPOSITE_PACKAGE_A_RELEASE_READER_OK health=20 daylight=1 day={} simulated={} remainder={} exact_native_load=1",clock.day_ticks(),clock.simulated_ticks(),clock.remainder());
         }
         assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);
         println!("COMPOSITE_PACKAGE_READER_ROOM_OK row={n} seed={} witness={witness} unchanged=1",PACKAGE_SEEDS[n]);
@@ -617,6 +671,14 @@ fn approved_composite_package_menu_order(){
         plain(&e.dir,true);plain(&e.save_path,false);plain(&e.dir.join("meta.cfg"),false);
         absent(&e.dir.join("qa-recovery-world.txt"));
         assert_eq!(e.dir.canonicalize().unwrap(),worlds.canonicalize().unwrap().join(&e.slug));
+        if n==0{
+            // Read the exact save via the native decoder, outside the
+            // extraction, without an App or any save/write authority.
+            let bytes=std::fs::read(&e.save_path).unwrap();
+            let clock=package_a_clock(&bytes);
+            println!("COMPOSITE_PACKAGE_A_NATIVE_CLOCK health=20 daylight=1 day={} simulated={} remainder={} read_only=1",clock.day_ticks(),clock.simulated_ticks(),clock.remainder());
+            assert_eq!(std::fs::read(&e.save_path).unwrap(),bytes);
+        }
         println!("COMPOSITE_PACKAGE_MENU_ROW rank={rank} slug={} seed={} mtime={} name={}",e.slug,PACKAGE_SEEDS[n],e.modified_unix.expect("native save mtime"),e.name);
     }
     assert_eq!(seen.len(),PACKAGE_NAMES.len());

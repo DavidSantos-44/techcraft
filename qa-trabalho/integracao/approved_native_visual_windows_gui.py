@@ -160,8 +160,12 @@ def order(root,on,env,out,label):
         assert int(seed)==row["seed"] and name.strip()==row["name"] and int(mtime)>0,(slug,seed,name)
         result.append(row)
     assert len({r["slug"] for r in result})==6
+    clock=re.findall(r"COMPOSITE_PACKAGE_A_NATIVE_CLOCK health=20 daylight=1 day=(\d+) simulated=(\d+) remainder=(\d+) read_only=1",contents)
+    assert len(clock)==1,clock
+    day,ticks,remainder=map(int,clock[0])
+    assert day==6000+ticks and 0<=remainder<1_000_000_000
     print(f"COMPOSITE_PHYSICAL_NATIVE_ORDER_OK unchanged_tree=1 actual_native_order={[r['slug'] for r in result]}",flush=True)
-    return result
+    return result,ticks
 
 def click_world_row(h,row):
     assert 0<=row<6 and u.GetForegroundWindow()==h
@@ -182,7 +186,9 @@ def save_map(root):
     return {r["slug"]:sha(root/"mundos"/r["slug"]/"mundo.dvxl") for r in ROWS}
 def wait_path(p,stdout,marker,path,offset):
     def get():
-        for line in read(stdout)[offset:].splitlines():
+        step_log=read(stdout)[offset:]
+        assert "Você morreu." not in step_log,"native player died before requested physical transition"
+        for line in step_log.splitlines():
             if marker in line:
                 value=line.split(marker,1)[1].strip()
                 actual=Path(value);actual=actual if actual.is_absolute() else path.parents[2]/actual
@@ -191,9 +197,14 @@ def wait_path(p,stdout,marker,path,offset):
         return False
     wait(p,get,240)
 def enter(p,h,root,row,stdout,screens,label,on,env):
-    before=save_map(root);offset=len(read(stdout));path=root/"mundos"/row["slug"]/"mundo.dvxl"
+    before=save_map(root);offset=len(read(stdout));play_offset=offset;path=root/"mundos"/row["slug"]/"mundo.dvxl"
     key(h,13);time.sleep(1.4) # Title Play -> actual native Worlds
-    index=order(root,on,env,screens,label).index(row)
+    native_order,a_ticks_before=order(root,on,env,screens,label)
+    index=native_order.index(row)
+    is_a=row["slug"]=="qa-modelos-nativos-199-204"
+    if is_a:
+        if label.endswith("-same-app-0"):assert a_ticks_before==0
+        else:assert a_ticks_before>0
     _,selected=screenshot(h,screens/(label+"-menu-before.png"),menu=True)
     if selected!=index:click_world_row(h,index)
     _,selected_after=screenshot(h,screens/(label+"-menu.png"),menu=True)
@@ -202,6 +213,7 @@ def enter(p,h,root,row,stdout,screens,label,on,env):
     key(h,13);wait_path(p,stdout,"Mundo carregado de ",path,offset)
     time.sleep(7)
     screenshot(h,screens/(label+"-playing.png"))
+    assert "Você morreu." not in read(stdout)[play_offset:],"native player died in actual playing interval"
     assert save_map(root)==before,"open unexpectedly modified save"
     offset=len(read(stdout))
     key(h,27);time.sleep(1.4);key(h,40);key(h,40);key(h,13)
@@ -209,6 +221,15 @@ def enter(p,h,root,row,stdout,screens,label,on,env):
     screenshot(h,screens/(label+"-saved-title.png"))
     now=save_map(root)
     assert all(before[k]==now[k] for k in before if k!=row["slug"])
+    assert "Você morreu." not in read(stdout)[play_offset:],"native player died before physical save/title"
+    if is_a:
+        # Same read-only native witness outside the extraction: verify
+        # the actual release saved full health and advanced daylight,
+        # without loading a second App or writing the extracted save.
+        _,a_ticks_after=order(root,on,env,screens,label+"-post-a")
+        assert a_ticks_after>a_ticks_before,(label,a_ticks_before,a_ticks_after)
+        assert save_map(root)==now
+        print(f"COMPOSITE_PHYSICAL_A_SURVIVAL_OK label={label} health=20 daylight=1 before={a_ticks_before} after={a_ticks_after} no_death=1",flush=True)
     print(f"COMPOSITE_RELEASE_PHYSICAL_ROOM_OK slug={row['slug']} native_rank={index} true_open_save_title=1",flush=True)
 
 def run(root,out,env,rows,tag,on):
@@ -299,6 +320,7 @@ def main(archive,work,on,off):
             ex=root/(label+"-reader.exe");copy(reader,ex)
             msg=process(ex,"approved_composite_package_reader",root,dict(reader_env,COMPOSITE_PACKAGE_READER="release"),out/(label+"-reader.log"))
             assert "COMPOSITE_PACKAGE_READER_OK" in msg
+            assert "COMPOSITE_PACKAGE_A_RELEASE_READER_OK health=20 daylight=1" in msg
         assert inventory(outside)==before and sha(pack)==digest
         assert {p.name for p in (root/"mundos").iterdir()}=={r["slug"] for r in ROWS}
         print(f"COMPOSITE_RELEASE_EXTRACTED_OK art={art} all_six_same_app=6 all_six_cold=6 inherited_flags_cleared=1 outside_unchanged=1",flush=True)
