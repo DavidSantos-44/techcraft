@@ -1,0 +1,1343 @@
+{
+  "candidate": "16f1b85c4f093c4505ca9924772940ae12ecdd6b",
+  "prior": "414ba73c0043c37875e90a26088d153278639499",
+  "original_run": 52636228296,
+  "original_job": 162886536552,
+  "original_artifact": 18203348739,
+  "original_archive_sha256": "12481cc4a8499fad7112aa1a443685f77517b8c932e3adc33819907b75f6d1d6",
+  "original_archive_bytes": 2475793,
+  "original_archive_entries": 229,
+  "features": "main-consolidada,qa-common-hopper-brewing,qa-common-hopper-dispenser,qa-hut-cat-native,qa-vine-worldgen,qa-native-clock-new-world,qa-grindstone-native,qa-stonecutter-native,qa-recovery-death-native,qa-recovery-native-items,qa-monster-mix-shared-cap,qa-general81-ordinary-composite,qa-g82-approved-main-visual-port,qa-g82-approved-ten-visuals,qa-irisara-native-visual,visual-shulker-astra,visual-morcego-astra",
+  "expected_targets": [
+    "agua_vanilla",
+    "aldeia_zumbi",
+    "aldeoes",
+    "alquimia",
+    "ambience_v11",
+    "approved_visual_186_198_prior_reader",
+    "arvores_vanilla",
+    "astra_esqueleto",
+    "atualizador",
+    "audio",
+    "base2",
+    "base3",
+    "biomas",
+    "blocos_v12",
+    "camaras",
+    "camaras_normal_recusa",
+    "casca",
+    "cavernas_especiais",
+    "cidade_ancestral",
+    "cinetica",
+    "composter_local_effects",
+    "construcao",
+    "core",
+    "correcoes_pos_v12",
+    "correcoes_worldgen_v14",
+    "criativo_mouse_voo",
+    "dados_vanilla",
+    "digital",
+    "dimensao",
+    "dot_abobora",
+    "dot_agua_cpu",
+    "dot_agua_gelo_juntos",
+    "dot_agua_java_empurrao",
+    "dot_agua_java_referencia",
+    "dot_agua_java_render",
+    "dot_agua_laminar_java",
+    "dot_aldeao_reivindicacoes",
+    "dot_aldeao_reposicao",
+    "dot_aldeao_restock_dia",
+    "dot_altura_superficie",
+    "dot_aquiferos_profundos",
+    "dot_arco",
+    "dot_armadillo",
+    "dot_ativador",
+    "dot_bacalhau",
+    "dot_backup_versoes",
+    "dot_bagas_doces",
+    "dot_bagas_luminosas",
+    "dot_baiacu",
+    "dot_baiacu_vivo",
+    "dot_barco",
+    "dot_barco_margem",
+    "dot_batata",
+    "dot_batata_venenosa",
+    "dot_bau_duplo",
+    "dot_bau_versao",
+    "dot_beterraba",
+    "dot_blaze_proximidade",
+    "dot_bolo",
+    "dot_borda_agachado",
+    "dot_botao_pulso",
+    "dot_bussola",
+    "dot_bussola_hud",
+    "dot_cacau",
+    "dot_cacto_jogador",
+    "dot_caixa_shulker",
+    "dot_caldeirao",
+    "dot_caldeirao_visual",
+    "dot_cama_dia",
+    "dot_cama_removida",
+    "dot_carrinho",
+    "dot_cavalo",
+    "dot_cavalo_equipamento",
+    "dot_chorus_cooldown",
+    "dot_coelho_dente_leao",
+    "dot_cogumelos",
+    "dot_comer",
+    "dot_comparador_bau",
+    "dot_comparador_forno",
+    "dot_comparador_item_versao",
+    "dot_comparador_versao",
+    "dot_contato_fogueira",
+    "dot_contato_render",
+    "dot_coracoes",
+    "dot_corrente_entidades",
+    "dot_corrida_fome",
+    "dot_cortejo",
+    "dot_cpu_stages",
+    "dot_creeper",
+    "dot_criacao",
+    "dot_cura_saturacao",
+    "dot_curral_codec",
+    "dot_defumador",
+    "dot_defumador_versao",
+    "dot_descoberta_audio",
+    "dot_detector",
+    "dot_drop_zero",
+    "dot_drops_save",
+    "dot_efeitos_expiracao",
+    "dot_efeitos_java",
+    "dot_energizado",
+    "dot_escada",
+    "dot_escada_face_firme",
+    "dot_escudo",
+    "dot_espada_ancora",
+    "dot_espada_diagonal",
+    "dot_esqueleto",
+    "dot_f3_locations",
+    "dot_farinha",
+    "dot_ferramentas_terreno",
+    "dot_fluido_fronteira_orfao",
+    "dot_fluido_reabertura_interior",
+    "dot_fogueira",
+    "dot_folego",
+    "dot_fome_alimento",
+    "dot_food_reference_registry",
+    "dot_fornalha_lava",
+    "dot_forno_xp",
+    "dot_galinha",
+    "dot_gelo_continuo",
+    "dot_gravidade_blocos",
+    "dot_gravidade_runtime",
+    "dot_gravidade_save",
+    "dot_integracao_estado_puffer_moldura",
+    "dot_integracao_rio_tesoura",
+    "dot_leite",
+    "dot_lobo",
+    "dot_lobo_armadura",
+    "dot_lobo_variantes",
+    "dot_maca_absorcao",
+    "dot_mira_alcapao",
+    "dot_mira_laje",
+    "dot_mooshroom",
+    "dot_morte_menu",
+    "dot_obsidiana_gerada",
+    "dot_olho_aranha",
+    "dot_orbe_pouso",
+    "dot_orbes_save",
+    "dot_ovos",
+    "dot_paleta_cores",
+    "dot_peixe_tropical",
+    "dot_pele_coelho",
+    "dot_perfil_arvores",
+    "dot_pesca",
+    "dot_pesca_drops_save",
+    "dot_pesca_itens",
+    "dot_picareta_combate",
+    "dot_pistao_cadeia",
+    "dot_placa_pressao",
+    "dot_porco_montaria",
+    "dot_porta_apoio",
+    "dot_porta_redstone",
+    "dot_portal_cantos",
+    "dot_portao_costura",
+    "dot_postura_save",
+    "dot_queda_agua",
+    "dot_rampa",
+    "dot_recipientes",
+    "dot_redstone_solidos",
+    "dot_reflexo_aquifero",
+    "dot_reluz_bordas",
+    "dot_reluz_rascunho",
+    "dot_remesh_luz",
+    "dot_renomear_pilhas",
+    "dot_repetidor",
+    "dot_rio_continuidade",
+    "dot_rio_margem_contida",
+    "dot_rio_proveniencia",
+    "dot_rota_nethernatural",
+    "dot_rota_nethernatural_percurso",
+    "dot_salmao",
+    "dot_secundaria",
+    "dot_seguir_comida",
+    "dot_shulker_perfil",
+    "dot_sons_nado",
+    "dot_spawn_seco",
+    "dot_sufoco_caverna",
+    "dot_tesoura",
+    "dot_tocha_redstone",
+    "dot_trigo_fortuna",
+    "dot_vaca",
+    "dot_vila_apoio_cumulativa",
+    "dot_villager_breed",
+    "dot_villager_farm",
+    "dot_villager_poi_route",
+    "dot_visao_submersa",
+    "dot_voo_streaming",
+    "dot_xp_morte",
+    "ecossistema_v10",
+    "encantamento",
+    "final",
+    "fortaleza",
+    "geografia_v8",
+    "geometria_plantas",
+    "icones_viewmodel_v9",
+    "interface",
+    "jukebox_arrow_causal",
+    "jukebox_disc_loot",
+    "jukebox_world_save",
+    "livro_descobertas",
+    "livro_receitas",
+    "loot_tags_receitas",
+    "masmorra",
+    "migracao_v16",
+    "modelos_bloco",
+    "modelos_mobs",
+    "omen_qa",
+    "omen_stage_normal_recusa",
+    "pacote_texturas",
+    "perf_streaming_v15",
+    "perf_textura_cor",
+    "perf_visual",
+    "progressao",
+    "promocao_estruturas",
+    "qa_school_root",
+    "regressao_mundo_viewmodel",
+    "relight_corner_152",
+    "shelf_runtime_process",
+    "sons_externos",
+    "survival",
+    "tech",
+    "teclas_tela_cheia",
+    "telas_chefes",
+    "trader_llama_local_audio",
+    "tridente",
+    "vilas_v13",
+    "visual_anim",
+    "visual_ceu",
+    "visual_hud",
+    "visual_texturas",
+    "visual_v7",
+    "wither_farol_voo"
+  ],
+  "completed_off": [
+    {
+      "name": "agua_vanilla",
+      "status": "pass"
+    },
+    {
+      "name": "aldeia_zumbi",
+      "status": "pass"
+    },
+    {
+      "name": "aldeoes",
+      "status": "compiler_inherited"
+    },
+    {
+      "name": "alquimia",
+      "status": "pass"
+    },
+    {
+      "name": "ambience_v11",
+      "status": "pass"
+    },
+    {
+      "name": "approved_visual_186_198_prior_reader",
+      "status": "pass"
+    },
+    {
+      "name": "arvores_vanilla",
+      "status": "pass"
+    },
+    {
+      "name": "astra_esqueleto",
+      "status": "pass"
+    },
+    {
+      "name": "atualizador",
+      "status": "pass"
+    },
+    {
+      "name": "audio",
+      "status": "pass"
+    },
+    {
+      "name": "base2",
+      "status": "pass"
+    },
+    {
+      "name": "base3",
+      "status": "pass"
+    },
+    {
+      "name": "biomas",
+      "status": "pass"
+    },
+    {
+      "name": "blocos_v12",
+      "status": "pass"
+    },
+    {
+      "name": "camaras",
+      "status": "pass"
+    },
+    {
+      "name": "camaras_normal_recusa",
+      "status": "pass"
+    },
+    {
+      "name": "casca",
+      "status": "pass"
+    },
+    {
+      "name": "cavernas_especiais",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "cidade_ancestral",
+      "status": "pass"
+    },
+    {
+      "name": "cinetica",
+      "status": "pass"
+    },
+    {
+      "name": "composter_local_effects",
+      "status": "pass"
+    },
+    {
+      "name": "construcao",
+      "status": "pass"
+    },
+    {
+      "name": "core",
+      "status": "pass"
+    },
+    {
+      "name": "correcoes_pos_v12",
+      "status": "pass"
+    },
+    {
+      "name": "correcoes_worldgen_v14",
+      "status": "pass"
+    },
+    {
+      "name": "criativo_mouse_voo",
+      "status": "pass"
+    },
+    {
+      "name": "dados_vanilla",
+      "status": "pass"
+    },
+    {
+      "name": "digital",
+      "status": "pass"
+    },
+    {
+      "name": "dimensao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_abobora",
+      "status": "pass"
+    },
+    {
+      "name": "dot_agua_cpu",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_agua_gelo_juntos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_agua_java_empurrao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_agua_java_referencia",
+      "status": "pass"
+    },
+    {
+      "name": "dot_agua_java_render",
+      "status": "pass"
+    },
+    {
+      "name": "dot_agua_laminar_java",
+      "status": "pass"
+    },
+    {
+      "name": "dot_aldeao_reivindicacoes",
+      "status": "pass"
+    },
+    {
+      "name": "dot_aldeao_reposicao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_aldeao_restock_dia",
+      "status": "pass"
+    },
+    {
+      "name": "dot_altura_superficie",
+      "status": "pass"
+    },
+    {
+      "name": "dot_aquiferos_profundos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_arco",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_armadillo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_ativador",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bacalhau",
+      "status": "pass"
+    },
+    {
+      "name": "dot_backup_versoes",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bagas_doces",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bagas_luminosas",
+      "status": "pass"
+    },
+    {
+      "name": "dot_baiacu",
+      "status": "pass"
+    },
+    {
+      "name": "dot_baiacu_vivo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_barco",
+      "status": "pass"
+    },
+    {
+      "name": "dot_barco_margem",
+      "status": "pass"
+    },
+    {
+      "name": "dot_batata",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_batata_venenosa",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bau_duplo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bau_versao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_beterraba",
+      "status": "pass"
+    },
+    {
+      "name": "dot_blaze_proximidade",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bolo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_borda_agachado",
+      "status": "pass"
+    },
+    {
+      "name": "dot_botao_pulso",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bussola",
+      "status": "pass"
+    },
+    {
+      "name": "dot_bussola_hud",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cacau",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cacto_jogador",
+      "status": "pass"
+    },
+    {
+      "name": "dot_caixa_shulker",
+      "status": "pass"
+    },
+    {
+      "name": "dot_caldeirao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_caldeirao_visual",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cama_dia",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cama_removida",
+      "status": "pass"
+    },
+    {
+      "name": "dot_carrinho",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cavalo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cavalo_equipamento",
+      "status": "pass"
+    },
+    {
+      "name": "dot_chorus_cooldown",
+      "status": "pass"
+    },
+    {
+      "name": "dot_coelho_dente_leao",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_cogumelos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_comer",
+      "status": "pass"
+    },
+    {
+      "name": "dot_comparador_bau",
+      "status": "pass"
+    },
+    {
+      "name": "dot_comparador_forno",
+      "status": "pass"
+    },
+    {
+      "name": "dot_comparador_item_versao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_comparador_versao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_contato_fogueira",
+      "status": "pass"
+    },
+    {
+      "name": "dot_contato_render",
+      "status": "pass"
+    },
+    {
+      "name": "dot_coracoes",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_corrente_entidades",
+      "status": "pass"
+    },
+    {
+      "name": "dot_corrida_fome",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cortejo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_cpu_stages",
+      "status": "pass"
+    },
+    {
+      "name": "dot_creeper",
+      "status": "pass"
+    },
+    {
+      "name": "dot_criacao",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_cura_saturacao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_curral_codec",
+      "status": "pass"
+    },
+    {
+      "name": "dot_defumador",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_defumador_versao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_descoberta_audio",
+      "status": "pass"
+    },
+    {
+      "name": "dot_detector",
+      "status": "pass"
+    },
+    {
+      "name": "dot_drop_zero",
+      "status": "pass"
+    },
+    {
+      "name": "dot_drops_save",
+      "status": "pass"
+    },
+    {
+      "name": "dot_efeitos_expiracao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_efeitos_java",
+      "status": "pass"
+    },
+    {
+      "name": "dot_energizado",
+      "status": "pass"
+    },
+    {
+      "name": "dot_escada",
+      "status": "pass"
+    },
+    {
+      "name": "dot_escada_face_firme",
+      "status": "pass"
+    },
+    {
+      "name": "dot_escudo",
+      "status": "compiler_inherited"
+    },
+    {
+      "name": "dot_espada_ancora",
+      "status": "pass"
+    },
+    {
+      "name": "dot_espada_diagonal",
+      "status": "pass"
+    },
+    {
+      "name": "dot_esqueleto",
+      "status": "pass"
+    },
+    {
+      "name": "dot_f3_locations",
+      "status": "pass"
+    },
+    {
+      "name": "dot_farinha",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_ferramentas_terreno",
+      "status": "pass"
+    },
+    {
+      "name": "dot_fluido_fronteira_orfao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_fluido_reabertura_interior",
+      "status": "pass"
+    },
+    {
+      "name": "dot_fogueira",
+      "status": "pass"
+    },
+    {
+      "name": "dot_folego",
+      "status": "pass"
+    },
+    {
+      "name": "dot_fome_alimento",
+      "status": "pass"
+    },
+    {
+      "name": "dot_food_reference_registry",
+      "status": "pass"
+    },
+    {
+      "name": "dot_fornalha_lava",
+      "status": "pass"
+    },
+    {
+      "name": "dot_forno_xp",
+      "status": "pass"
+    },
+    {
+      "name": "dot_galinha",
+      "status": "pass"
+    },
+    {
+      "name": "dot_gelo_continuo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_gravidade_blocos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_gravidade_runtime",
+      "status": "pass"
+    },
+    {
+      "name": "dot_gravidade_save",
+      "status": "pass"
+    },
+    {
+      "name": "dot_integracao_estado_puffer_moldura",
+      "status": "pass"
+    },
+    {
+      "name": "dot_integracao_rio_tesoura",
+      "status": "pass"
+    },
+    {
+      "name": "dot_leite",
+      "status": "pass"
+    },
+    {
+      "name": "dot_lobo",
+      "status": "pass"
+    },
+    {
+      "name": "dot_lobo_armadura",
+      "status": "pass"
+    },
+    {
+      "name": "dot_lobo_variantes",
+      "status": "pass"
+    },
+    {
+      "name": "dot_maca_absorcao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_mira_alcapao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_mira_laje",
+      "status": "pass"
+    },
+    {
+      "name": "dot_mooshroom",
+      "status": "pass"
+    },
+    {
+      "name": "dot_morte_menu",
+      "status": "pass"
+    },
+    {
+      "name": "dot_obsidiana_gerada",
+      "status": "pass"
+    },
+    {
+      "name": "dot_olho_aranha",
+      "status": "pass"
+    },
+    {
+      "name": "dot_orbe_pouso",
+      "status": "pass"
+    },
+    {
+      "name": "dot_orbes_save",
+      "status": "pass"
+    },
+    {
+      "name": "dot_ovos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_paleta_cores",
+      "status": "pass"
+    },
+    {
+      "name": "dot_peixe_tropical",
+      "status": "pass"
+    },
+    {
+      "name": "dot_pele_coelho",
+      "status": "pass"
+    },
+    {
+      "name": "dot_perfil_arvores",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_pesca",
+      "status": "pass"
+    },
+    {
+      "name": "dot_pesca_drops_save",
+      "status": "pass"
+    },
+    {
+      "name": "dot_pesca_itens",
+      "status": "pass"
+    },
+    {
+      "name": "dot_picareta_combate",
+      "status": "pass"
+    },
+    {
+      "name": "dot_pistao_cadeia",
+      "status": "pass"
+    },
+    {
+      "name": "dot_placa_pressao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_porco_montaria",
+      "status": "pass"
+    },
+    {
+      "name": "dot_porta_apoio",
+      "status": "pass"
+    },
+    {
+      "name": "dot_porta_redstone",
+      "status": "pass"
+    },
+    {
+      "name": "dot_portal_cantos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_portao_costura",
+      "status": "pass"
+    },
+    {
+      "name": "dot_postura_save",
+      "status": "pass"
+    },
+    {
+      "name": "dot_queda_agua",
+      "status": "pass"
+    },
+    {
+      "name": "dot_rampa",
+      "status": "pass"
+    },
+    {
+      "name": "dot_recipientes",
+      "status": "pass"
+    },
+    {
+      "name": "dot_redstone_solidos",
+      "status": "pass"
+    },
+    {
+      "name": "dot_reflexo_aquifero",
+      "status": "pass"
+    },
+    {
+      "name": "dot_reluz_bordas",
+      "status": "pass"
+    },
+    {
+      "name": "dot_reluz_rascunho",
+      "status": "pass"
+    },
+    {
+      "name": "dot_remesh_luz",
+      "status": "pass"
+    },
+    {
+      "name": "dot_renomear_pilhas",
+      "status": "pass"
+    },
+    {
+      "name": "dot_repetidor",
+      "status": "pass"
+    },
+    {
+      "name": "dot_rio_continuidade",
+      "status": "pass"
+    },
+    {
+      "name": "dot_rio_margem_contida",
+      "status": "pass"
+    },
+    {
+      "name": "dot_rio_proveniencia",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_rota_nethernatural",
+      "status": "pass"
+    },
+    {
+      "name": "dot_rota_nethernatural_percurso",
+      "status": "pass"
+    },
+    {
+      "name": "dot_salmao",
+      "status": "pass"
+    },
+    {
+      "name": "dot_secundaria",
+      "status": "pass"
+    },
+    {
+      "name": "dot_seguir_comida",
+      "status": "pass"
+    },
+    {
+      "name": "dot_shulker_perfil",
+      "status": "pass"
+    },
+    {
+      "name": "dot_sons_nado",
+      "status": "pass"
+    },
+    {
+      "name": "dot_spawn_seco",
+      "status": "pass"
+    },
+    {
+      "name": "dot_sufoco_caverna",
+      "status": "pass"
+    },
+    {
+      "name": "dot_tesoura",
+      "status": "pass"
+    },
+    {
+      "name": "dot_tocha_redstone",
+      "status": "pass"
+    },
+    {
+      "name": "dot_trigo_fortuna",
+      "status": "pass"
+    },
+    {
+      "name": "dot_vaca",
+      "status": "pass"
+    },
+    {
+      "name": "dot_vila_apoio_cumulativa",
+      "status": "pass"
+    },
+    {
+      "name": "dot_villager_breed",
+      "status": "pass"
+    },
+    {
+      "name": "dot_villager_farm",
+      "status": "pass"
+    },
+    {
+      "name": "dot_villager_poi_route",
+      "status": "pass"
+    },
+    {
+      "name": "dot_visao_submersa",
+      "status": "pass"
+    },
+    {
+      "name": "dot_voo_streaming",
+      "status": "runtime_inherited"
+    },
+    {
+      "name": "dot_xp_morte",
+      "status": "pass"
+    },
+    {
+      "name": "ecossistema_v10",
+      "status": "pass"
+    },
+    {
+      "name": "encantamento",
+      "status": "pass"
+    },
+    {
+      "name": "final",
+      "status": "pass"
+    },
+    {
+      "name": "fortaleza",
+      "status": "pass"
+    },
+    {
+      "name": "geografia_v8",
+      "status": "pass"
+    },
+    {
+      "name": "geometria_plantas",
+      "status": "pass"
+    },
+    {
+      "name": "icones_viewmodel_v9",
+      "status": "pass"
+    },
+    {
+      "name": "interface",
+      "status": "compiler_inherited"
+    },
+    {
+      "name": "jukebox_arrow_causal",
+      "status": "pass"
+    },
+    {
+      "name": "jukebox_disc_loot",
+      "status": "pass"
+    },
+    {
+      "name": "jukebox_world_save",
+      "status": "pass"
+    },
+    {
+      "name": "livro_descobertas",
+      "status": "pass"
+    },
+    {
+      "name": "livro_receitas",
+      "status": "pass"
+    },
+    {
+      "name": "loot_tags_receitas",
+      "status": "pass"
+    },
+    {
+      "name": "masmorra",
+      "status": "compiler_inherited"
+    }
+  ],
+  "partial_off": "migracao_v16",
+  "shards": {
+    "off-tail": {
+      "mode": "off",
+      "targets": [
+        "migracao_v16",
+        "modelos_bloco",
+        "modelos_mobs",
+        "omen_qa",
+        "omen_stage_normal_recusa",
+        "pacote_texturas",
+        "perf_streaming_v15",
+        "perf_textura_cor",
+        "perf_visual",
+        "progressao",
+        "promocao_estruturas",
+        "qa_school_root",
+        "regressao_mundo_viewmodel",
+        "relight_corner_152",
+        "shelf_runtime_process",
+        "sons_externos",
+        "survival",
+        "tech",
+        "teclas_tela_cheia",
+        "telas_chefes",
+        "trader_llama_local_audio",
+        "tridente",
+        "vilas_v13",
+        "visual_anim",
+        "visual_ceu",
+        "visual_hud",
+        "visual_texturas",
+        "visual_v7",
+        "wither_farol_voo"
+      ]
+    },
+    "on-1": {
+      "mode": "on",
+      "targets": [
+        "agua_vanilla",
+        "aldeia_zumbi",
+        "aldeoes",
+        "alquimia",
+        "ambience_v11",
+        "approved_visual_186_198_prior_reader",
+        "arvores_vanilla",
+        "astra_esqueleto",
+        "atualizador",
+        "audio",
+        "base2",
+        "base3",
+        "biomas",
+        "blocos_v12",
+        "camaras",
+        "camaras_normal_recusa",
+        "casca",
+        "cavernas_especiais",
+        "cidade_ancestral",
+        "cinetica",
+        "composter_local_effects",
+        "construcao",
+        "core",
+        "correcoes_pos_v12",
+        "correcoes_worldgen_v14",
+        "criativo_mouse_voo",
+        "dados_vanilla",
+        "digital",
+        "dimensao",
+        "dot_abobora",
+        "dot_agua_cpu",
+        "dot_agua_gelo_juntos",
+        "dot_agua_java_empurrao",
+        "dot_agua_java_referencia",
+        "dot_agua_java_render",
+        "dot_agua_laminar_java",
+        "dot_aldeao_reivindicacoes",
+        "dot_aldeao_reposicao",
+        "dot_aldeao_restock_dia",
+        "dot_altura_superficie",
+        "dot_aquiferos_profundos",
+        "dot_arco",
+        "dot_armadillo",
+        "dot_ativador",
+        "dot_bacalhau",
+        "dot_backup_versoes",
+        "dot_bagas_doces",
+        "dot_bagas_luminosas",
+        "dot_baiacu",
+        "dot_baiacu_vivo",
+        "dot_barco",
+        "dot_barco_margem",
+        "dot_batata",
+        "dot_batata_venenosa",
+        "dot_bau_duplo",
+        "dot_bau_versao",
+        "dot_beterraba",
+        "dot_blaze_proximidade",
+        "dot_bolo",
+        "dot_borda_agachado",
+        "dot_botao_pulso",
+        "dot_bussola",
+        "dot_bussola_hud",
+        "dot_cacau",
+        "dot_cacto_jogador",
+        "dot_caixa_shulker",
+        "dot_caldeirao",
+        "dot_caldeirao_visual",
+        "dot_cama_dia",
+        "dot_cama_removida",
+        "dot_carrinho",
+        "dot_cavalo",
+        "dot_cavalo_equipamento",
+        "dot_chorus_cooldown",
+        "dot_coelho_dente_leao",
+        "dot_cogumelos",
+        "dot_comer",
+        "dot_comparador_bau"
+      ]
+    },
+    "on-2": {
+      "mode": "on",
+      "targets": [
+        "dot_comparador_forno",
+        "dot_comparador_item_versao",
+        "dot_comparador_versao",
+        "dot_contato_fogueira",
+        "dot_contato_render",
+        "dot_coracoes",
+        "dot_corrente_entidades",
+        "dot_corrida_fome",
+        "dot_cortejo",
+        "dot_cpu_stages",
+        "dot_creeper",
+        "dot_criacao",
+        "dot_cura_saturacao",
+        "dot_curral_codec",
+        "dot_defumador",
+        "dot_defumador_versao",
+        "dot_descoberta_audio",
+        "dot_detector",
+        "dot_drop_zero",
+        "dot_drops_save",
+        "dot_efeitos_expiracao",
+        "dot_efeitos_java",
+        "dot_energizado",
+        "dot_escada",
+        "dot_escada_face_firme",
+        "dot_escudo",
+        "dot_espada_ancora",
+        "dot_espada_diagonal",
+        "dot_esqueleto",
+        "dot_f3_locations",
+        "dot_farinha",
+        "dot_ferramentas_terreno",
+        "dot_fluido_fronteira_orfao",
+        "dot_fluido_reabertura_interior",
+        "dot_fogueira",
+        "dot_folego",
+        "dot_fome_alimento",
+        "dot_food_reference_registry",
+        "dot_fornalha_lava",
+        "dot_forno_xp",
+        "dot_galinha",
+        "dot_gelo_continuo",
+        "dot_gravidade_blocos",
+        "dot_gravidade_runtime",
+        "dot_gravidade_save",
+        "dot_integracao_estado_puffer_moldura",
+        "dot_integracao_rio_tesoura",
+        "dot_leite",
+        "dot_lobo",
+        "dot_lobo_armadura",
+        "dot_lobo_variantes",
+        "dot_maca_absorcao",
+        "dot_mira_alcapao",
+        "dot_mira_laje",
+        "dot_mooshroom",
+        "dot_morte_menu",
+        "dot_obsidiana_gerada",
+        "dot_olho_aranha",
+        "dot_orbe_pouso",
+        "dot_orbes_save",
+        "dot_ovos",
+        "dot_paleta_cores",
+        "dot_peixe_tropical",
+        "dot_pele_coelho",
+        "dot_perfil_arvores",
+        "dot_pesca",
+        "dot_pesca_drops_save",
+        "dot_pesca_itens",
+        "dot_picareta_combate",
+        "dot_pistao_cadeia",
+        "dot_placa_pressao",
+        "dot_porco_montaria",
+        "dot_porta_apoio",
+        "dot_porta_redstone",
+        "dot_portal_cantos",
+        "dot_portao_costura",
+        "dot_postura_save",
+        "dot_queda_agua"
+      ]
+    },
+    "on-3": {
+      "mode": "on",
+      "targets": [
+        "dot_rampa",
+        "dot_recipientes",
+        "dot_redstone_solidos",
+        "dot_reflexo_aquifero",
+        "dot_reluz_bordas",
+        "dot_reluz_rascunho",
+        "dot_remesh_luz",
+        "dot_renomear_pilhas",
+        "dot_repetidor",
+        "dot_rio_continuidade",
+        "dot_rio_margem_contida",
+        "dot_rio_proveniencia",
+        "dot_rota_nethernatural",
+        "dot_rota_nethernatural_percurso",
+        "dot_salmao",
+        "dot_secundaria",
+        "dot_seguir_comida",
+        "dot_shulker_perfil",
+        "dot_sons_nado",
+        "dot_spawn_seco",
+        "dot_sufoco_caverna",
+        "dot_tesoura",
+        "dot_tocha_redstone",
+        "dot_trigo_fortuna",
+        "dot_vaca",
+        "dot_vila_apoio_cumulativa",
+        "dot_villager_breed",
+        "dot_villager_farm",
+        "dot_villager_poi_route",
+        "dot_visao_submersa",
+        "dot_voo_streaming",
+        "dot_xp_morte",
+        "ecossistema_v10",
+        "encantamento",
+        "final",
+        "fortaleza",
+        "geografia_v8",
+        "geometria_plantas",
+        "icones_viewmodel_v9",
+        "interface",
+        "jukebox_arrow_causal",
+        "jukebox_disc_loot",
+        "jukebox_world_save",
+        "livro_descobertas",
+        "livro_receitas",
+        "loot_tags_receitas",
+        "masmorra",
+        "migracao_v16",
+        "modelos_bloco",
+        "modelos_mobs",
+        "omen_qa",
+        "omen_stage_normal_recusa",
+        "pacote_texturas",
+        "perf_streaming_v15",
+        "perf_textura_cor",
+        "perf_visual",
+        "progressao",
+        "promocao_estruturas",
+        "qa_school_root",
+        "regressao_mundo_viewmodel",
+        "relight_corner_152",
+        "shelf_runtime_process",
+        "sons_externos",
+        "survival",
+        "tech",
+        "teclas_tela_cheia",
+        "telas_chefes",
+        "trader_llama_local_audio",
+        "tridente",
+        "vilas_v13",
+        "visual_anim",
+        "visual_ceu",
+        "visual_hud",
+        "visual_texturas",
+        "visual_v7",
+        "wither_farol_voo"
+      ]
+    }
+  }
+}

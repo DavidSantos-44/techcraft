@@ -1,0 +1,89 @@
+name: Exact R5 Windows integration continuation
+on:
+  push:
+    branches: ['dot/qa-approved-native-visual-windows-continuation']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  continuation:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [off-tail, on-1, on-2, on-3]
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact isolated R5 parent and continuation-only scope
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,pathlib,subprocess
+          m=json.loads(pathlib.Path("qa-trabalho/integracao/c1_r5_windows_continuation_manifest.json").read_text(encoding="utf-8"))
+          r5="16f1b85c4f093c4505ca9924772940ae12ecdd6b";b4="414ba73c0043c37875e90a26088d153278639499"
+          def git(*args):return subprocess.check_output(["git",*args]).decode("utf-8",errors="strict").strip()
+          assert m["candidate"]==r5 and m["prior"]==b4 and git("rev-parse","HEAD^")==r5
+          assert set(git("diff","--name-only",r5,"HEAD").splitlines())=={
+              ".github/workflows/audit-approved-native-visual-windows-continuation.yml",
+              "qa-trabalho/integracao/c1_r5_windows_continuation.py",
+              "qa-trabalho/integracao/c1_r5_windows_continuation_manifest.json"}
+          assert m["original_run"]==52636228296 and m["original_job"]==162886536552 and m["original_artifact"]==18203348739
+          print("C1_R5_WINDOWS_CONTINUATION_SCOPE_OK exact_R5=1 exact_B4=1 paths=3 runtime_unchanged=1")
+          PY
+          python -m py_compile qa-trabalho/integracao/c1_r5_windows_continuation.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Separate exact source checkouts (never shared target origin)
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/r5" 16f1b85c4f093c4505ca9924772940ae12ecdd6b
+          git worktree add --detach "$RUNNER_TEMP/b4" 414ba73c0043c37875e90a26088d153278639499
+      - name: Complete missing exact target shard
+        run: |
+          set -euo pipefail
+          python qa-trabalho/integracao/c1_r5_windows_continuation.py shard "${{ matrix.shard }}" "$RUNNER_TEMP/r5/jogo" "$RUNNER_TEMP/b4/jogo" "$RUNNER_TEMP/c1-targets" "$RUNNER_TEMP/c1-results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c1-r5-win-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/c1-results/
+          if-no-files-found: error
+  exact-union:
+    needs: continuation
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact cancelled R5 Windows archive (no write permissions)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/actions/artifacts/18203348739/zip" > "$RUNNER_TEMP/c1-original.zip"
+          printf '12481cc4a8499fad7112aa1a443685f77517b8c932e3adc33819907b75f6d1d6  %s\n' "$RUNNER_TEMP/c1-original.zip" | sha256sum --check
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c1-r5-win-shard-*
+          path: ${{ runner.temp }}/c1-shards
+      - name: Independently reparse original plus all exact missing outcomes (inherited remains red)
+        run: |
+          set -euo pipefail
+          python qa-trabalho/integracao/c1_r5_windows_continuation.py aggregate "$RUNNER_TEMP/c1-original.zip" "$RUNNER_TEMP/c1-shards"
