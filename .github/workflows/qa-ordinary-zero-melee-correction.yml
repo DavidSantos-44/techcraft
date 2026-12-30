@@ -1,0 +1,473 @@
+name: Ordinary zero-effective melee exhaustion correction
+on:
+  push:
+    branches: ['dot/qa-ordinary-zero-melee-correction']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 13
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-zero-melee-correction
+      - name: Exact narrow correction scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 06633448a976c4db232146bb746e92664276fd63
+          test "$(git rev-parse HEAD~2)" = c5bc5ff739c89212ec6779fb4adde449a043fa45
+          test "$(git rev-parse HEAD~3)" = f1e511df848e355ee13cb4924a7efbda008a9678
+          test "$(git rev-parse HEAD~4)" = da90f460935bc7a2f556163546c3822d49321c50
+          test "$(git rev-parse HEAD~5)" = c8f6059d162b604b9454baf8e8c46706ea014285
+          test "$(git rev-parse HEAD~6)" = a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          test "$(git rev-parse HEAD~7)" = 73e5bf7d47b96a582b13fbe4f7863bf6909c6622
+          test "$(git rev-parse HEAD~8)" = 595674768e50c697471a4c778994f075ec49200a
+          test "$(git rev-parse HEAD~9)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git rev-parse HEAD~10)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git rev-parse HEAD~11)" = 936e7c273a8bce2fde31e7fc5968b14d43454355
+          test "$(git rev-parse HEAD~12)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,".github/workflows/qa-ordinary-zero-melee-correction.yml","docs/QA-ORDINARY-ZERO-MELEE-CORRECTION.md"}
+          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          guard=b"        // A living ordinary Cow cannot accept this exact unenchanted\n        // wooden-sword / Weakness I zero-damage contact. Consume the\n        // existing ray and cooldown, but do not emit a successful hit.\n        if damage==0.0&&self.survival.mode==GameMode::Survival&&self.eco.is_none()\n            &&self.survival.effects.amplifier(EffectKind::Weakness)==Some(0)\n            &&!self.survival.effects.has(EffectKind::Strength)\n            &&self.survival.effects.attack_bonus()==-4.0\n            &&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_WOODEN_SWORD\n                &&s.count==1&&s.durability.is_some_and(|wear|wear>0)\n                &&s.enchants.is_empty()&&attack_damage(Some(s),&self.items)==4.0)\n            &&self.mobs[index].kind==MobKind::Cow&&self.mobs[index].health.is_finite()\n            &&self.mobs[index].health>0.0&&!self.mobs[index].is_juvenile()\n            &&!self.mobs[index].farm_kept&&self.mobs[index].eco_id.is_none()\n            &&self.world.is_resident(self.mobs[index].pos.block_pos()){\n            return true;\n        }\n"
+          prev=b"                assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-1));\n                assert_eq!(a.survival.inventory.held().unwrap().item,weapon);\n                assert_eq!(a.survival.inventory.slots[1],unaffected);\n                assert_eq!(a.survival.use_counter,counter+1);\n                assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));\n                if effective==0.{\n                    assert_eq!(body(&a),before);\n                    println!(\"ZERO_MELEE_EXHAUSTION_OBSERVED initial_sat={sat} actual_held_left=1 real_ray={dist} weak_i=1 base4_effective0=1 target_hp_hurt_vel_pos_exact=1 wear1=1 use_counter1=1 hunger={} saturation={} exhaustion={}\",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);\n                }else{"
+          next=b"                assert_eq!(a.survival.inventory.held().unwrap().item,weapon);\n                assert_eq!(a.survival.inventory.slots[1],unaffected);\n                if effective==0.{\n                    assert_eq!(body(&a),before);\n                    assert_eq!(a.survival.inventory.held(),Some(held));\n                    assert_eq!(a.survival.use_counter,counter);\n                    assert_eq!(food(&a),(10.,sat,3.9));\n                    println!(\"ZERO_MELEE_EXHAUSTION_REFUSED_OK initial_sat={sat} actual_held_left=1 real_ray={dist} weak_i=1 base4_effective0=1 target_hp_hurt_vel_pos_exact=1 wear0=1 use_counter0=1 hunger={} saturation={} exhaustion={}\",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);\n                }else{\n                    assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-1));\n                    assert_eq!(a.survival.use_counter,counter+1);\n                    assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));"
+          marker=b"\n\n// BEGIN ordinary zero melee native correction matrix (test only)."
+          assert old.count(prev)==1 and new.count(next)==1 and new.count(guard)==1 and new.count(marker)==1
+          assert new.split(marker,1)[0]==old.replace(prev,next).replace(b"        self.attack_cooldown = 0.4;\n        self.breaking.reset();\n        #[cfg(feature=\"qa-camaras\")]\n        let maca =",b"        self.attack_cooldown = 0.4;\n        self.breaking.reset();\n"+guard+b"        #[cfg(feature=\"qa-camaras\")]\n        let maca =",1)
+          print("ZERO_MELEE_CORRECTION_SCOPE_OK one_guard=1 one_diagnostic_expectation=1 appended_test_only=1 prior_source_exact=1")
+          PY
+      - name: Actual held zero damage and positive native melee controls
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_zero_melee_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-corrected.log"
+          test "$(grep -c ZERO_MELEE_EXHAUSTION_REFUSED_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 2
+          test "$(grep -c ZERO_MELEE_POSITIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 4
+          test "$(grep -c ZERO_MELEE_COOLDOWN_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 6
+          test "$(grep -c ZERO_MELEE_RAY_REJECTION_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 2
+          grep -Fq ZERO_MELEE_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log"
+          export TC_ZERO_MELEE_OLD=0
+          export TC_ZERO_MELEE_PROJECTION="$RUNNER_TEMP/zero-melee-projection-current"
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-native-current.log"
+          test "$(grep -c ZERO_MELEE_NATIVE_REFUSED_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 2
+          test "$(grep -c ZERO_MELEE_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 16
+          test "$(grep -c ZERO_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 2
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_previous_reader -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-current-reader.log"
+          grep -Fq ZERO_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-current-reader.log"
+      - name: Exact detached original zero diagnostic and new native witness and reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zero-melee-original-diagnostic"
+          git worktree add --detach "$prior" 06633448a976c4db232146bb746e92664276fd63
+          test "$(git -C "$prior" rev-parse HEAD)" = 06633448a976c4db232146bb746e92664276fd63
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_zero_melee_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-original.log"
+          test "$(grep -c ZERO_MELEE_EXHAUSTION_OBSERVED "$RUNNER_TEMP/zero-melee-original.log")" = 2
+          test "$(grep -c ZERO_MELEE_POSITIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log")" = 4
+          test "$(grep -c ZERO_MELEE_COOLDOWN_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log")" = 6
+          test "$(grep -c ZERO_MELEE_RAY_REJECTION_OK "$RUNNER_TEMP/zero-melee-original.log")" = 2
+          grep -Fq ZERO_MELEE_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log"
+          export TC_ZERO_MELEE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary zero melee native correction matrix (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          tests=marker+candidate.split(marker,1)[1]
+          assert tests.count(b"// BEGIN ordinary zero melee previous native reader (test only).")==1
+          base=subprocess.check_output(["git","-C",os.environ["TC_ZERO_MELEE_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_ZERO_MELEE_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+tests)
+          assert p.read_bytes()==base+tests
+          PY
+          export TC_ZERO_MELEE_OLD=1
+          export TC_ZERO_MELEE_PROJECTION="$RUNNER_TEMP/zero-melee-projection-prior"
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_native_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-native-prior.log"
+          test "$(grep -c ZERO_MELEE_NATIVE_OLD_WITNESS_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 2
+          test "$(grep -c ZERO_MELEE_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 16
+          test "$(grep -c ZERO_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 2
+          cmp "$RUNNER_TEMP/zero-melee-projection-current/native-projection.txt" "$RUNNER_TEMP/zero-melee-projection-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/zero-melee-save-current/$name-world.dvxl" "$RUNNER_TEMP/zero-melee-save-prior/$name-world.dvxl"
+          done
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_previous_reader -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-prior-reader.log"
+          grep -Fq ZERO_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-prior-reader.log"
+          echo ZERO_MELEE_PRIOR_EXACT_OK projection=16 native_world_bytes=2 exact_old_reader_files=2
+      - name: Actual submerged movement rate and bounded exclusions
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-current.log"
+          test "$(grep -c SWIM_STILL_EXHAUSTION_RATE_OK "$RUNNER_TEMP/still-swim-current.log")" = 2
+          test "$(grep -c SWIM_STILL_EXHAUSTION_THRESHOLD_OK "$RUNNER_TEMP/still-swim-current.log")" = 4
+          test "$(grep -c SWIM_STILL_POSITIVE_THRESHOLD_OK "$RUNNER_TEMP/still-swim-current.log")" = 2
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/still-swim-current.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/still-swim-current.log"
+          export TC_STILL_SWIM_OLD=0
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/still-swim-native-current"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-native-current.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/still-swim-native-current.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/still-swim-native-current.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/still-swim-native-current.log"
+          grep -Fq STILL_SWIM_SEGMENT_REFUSALS_OK "$RUNNER_TEMP/still-swim-native-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-current-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/still-swim-current-reader.log"
+      - name: Detached exact current still-swim positive and native projections
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zero-melee-current-parent"
+          git worktree add --detach "$prior" c5bc5ff739c89212ec6779fb4adde449a043fa45
+          test "$(git -C "$prior" rev-parse HEAD)" = c5bc5ff739c89212ec6779fb4adde449a043fa45
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          test "$(grep -c SWIM_STILL_EXHAUSTION_RATE_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 2
+          test "$(grep -c SWIM_STILL_EXHAUSTION_THRESHOLD_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 4
+          test "$(grep -c SWIM_STILL_POSITIVE_THRESHOLD_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 2
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          export TC_STILL_SWIM_OLD=0
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/zero-melee-parent-native-swim"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/zero-melee-parent-save-swim"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-native.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/zero-melee-parent-native.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/zero-melee-parent-native.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zero-melee-parent-native.log"
+          grep -Fq STILL_SWIM_SEGMENT_REFUSALS_OK "$RUNNER_TEMP/zero-melee-parent-native.log"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-parent-reader.log"
+          cmp "$RUNNER_TEMP/still-swim-native-current/native-projection.txt" "$RUNNER_TEMP/zero-melee-parent-native-swim/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-world.dvxl" "$RUNNER_TEMP/zero-melee-parent-save-swim/$name-world.dvxl"
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-food.txt" "$RUNNER_TEMP/zero-melee-parent-save-swim/$name-food.txt"
+          done
+          echo ZERO_MELEE_PARENT_SWIM_EXACT_OK native_projection=1 native_world_bytes=2 food_position_bytes=2
+      - name: Exact detached old swim diagnostic and native projections/reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/still-swim-prior"
+          git worktree add --detach "$prior" f1e511df848e355ee13cb4924a7efbda008a9678
+          test "$(git -C "$prior" rev-parse HEAD)" = f1e511df848e355ee13cb4924a7efbda008a9678
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          test "$(grep -c SWIM_EXHAUSTION_RATE_OBSERVED "$RUNNER_TEMP/still-swim-old-diagnostic.log")" = 2
+          test "$(grep -c SWIM_EXHAUSTION_THRESHOLD_OBSERVED "$RUNNER_TEMP/still-swim-old-diagnostic.log")" = 4
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          export TC_STILL_SWIM_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          def fixture(start,end):
+              assert candidate.count(start)==candidate.count(end)==1
+              i=candidate.index(start);j=candidate.index(end,i)+len(end)
+              return candidate[i:j]+b"\n"
+          matrix=fixture(b"\n\n// BEGIN still-source swim native comparison matrix (test only).",b"// END still-source swim native comparison matrix.")
+          reader=fixture(b"\n\n// BEGIN still-source swim previous native reader (test only).",b"// END still-source swim previous native reader.")
+          base=subprocess.check_output(["git","-C",os.environ["TC_STILL_SWIM_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_STILL_SWIM_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+matrix+reader)
+          assert p.read_bytes()==base+matrix+reader
+          PY
+          export TC_STILL_SWIM_OLD=1
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/still-swim-native-prior"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-native-prior.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/still-swim-native-prior.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/still-swim-native-prior.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/still-swim-native-prior.log"
+          cmp "$RUNNER_TEMP/still-swim-native-current/native-projection.txt" "$RUNNER_TEMP/still-swim-native-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-world.dvxl" "$RUNNER_TEMP/still-swim-save-prior/$name-world.dvxl"
+          done
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-prior-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/still-swim-prior-reader.log"
+          echo STILL_SWIM_PRIOR_EXACT_OK native_projection=1 native_world_bytes=2 old_reader_actual_files=2
+      - name: Actual native singleton, owner and rejection matrix
+        run: |
+          set -euo pipefail
+          export TC_ZOMBIE_WITNESS_OLD=0
+          export TC_ZOMBIE_WITNESS_ROOT="$RUNNER_TEMP/zombie-current"
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_incoming_melee_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          test "$(grep -c ZOMBIE_MELEE_EXHAUSTION_ACCEPTED_OK "$RUNNER_TEMP/zombie-diagnostic-current.log")" = 2
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_NO_CONTACT_OK "$RUNNER_TEMP/zombie-diagnostic-current.log")" = 2
+          grep -Fq INCOMING_MELEE_EXHAUSTION_CREATIVE_OK "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          grep -Fq INCOMING_MELEE_EXHAUSTION_SHIELD_OK "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_owner_controls_private_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-private-owner.log"
+          grep -Fq ZOMBIE_MELEE_PRIVATE_OWNER_OK "$RUNNER_TEMP/zombie-private-owner.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_policy_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-native-current.log"
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_ACCEPTED_OK "$RUNNER_TEMP/zombie-native-current.log")" = 5
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_UNCHANGED_OK "$RUNNER_TEMP/zombie-native-current.log")" = 13
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zombie-native-current.log")" = 2
+          grep -Fq ZOMBIE_MELEE_NATIVE_RECEIPT_REFUSALS_OK "$RUNNER_TEMP/zombie-native-current.log"
+          grep -Fq ZOMBIE_MELEE_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zombie-native-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_previous_reader_actual -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-current-reader.log"
+          grep -Fq ZOMBIE_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zombie-current-reader.log"
+      - name: Exact detached diagnostic and native prior matrix/reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zombie-melee-prior"
+          git worktree add --detach "$prior" a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          test "$(git -C "$prior" rev-parse HEAD)" = a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_incoming_melee_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_ACCEPTED_OBSERVED "$RUNNER_TEMP/zombie-diagnostic-prior.log")" = 2
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_NO_CONTACT_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log")" = 2
+          grep -Fq INCOMING_MELEE_EXHAUSTION_CREATIVE_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          grep -Fq INCOMING_MELEE_EXHAUSTION_SHIELD_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          export TC_ZOMBIE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          def fixture(start,end):
+              assert candidate.count(start)==candidate.count(end)==1
+              i=candidate.index(start);j=candidate.index(end,i)+len(end)
+              return candidate[i:j]+b"\n"
+          matrix=fixture(b"\n\n// BEGIN singleton Zombie melee native matrix (test only).",b"// END singleton Zombie melee native matrix.")
+          reader=fixture(b"\n\n// BEGIN singleton Zombie melee previous native reader (test only).",b"// END singleton Zombie melee previous native reader.")
+          base=subprocess.check_output(["git","-C",os.environ["TC_ZOMBIE_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_ZOMBIE_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+matrix+reader)
+          assert p.read_bytes()==base+matrix+reader
+          PY
+          export TC_ZOMBIE_WITNESS_OLD=1
+          export TC_ZOMBIE_WITNESS_ROOT="$RUNNER_TEMP/zombie-prior"
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_policy_native_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-native-prior.log"
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_ACCEPTED_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 5
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_UNCHANGED_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 13
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 2
+          grep -Fq ZOMBIE_MELEE_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zombie-native-prior.log"
+          cmp "$RUNNER_TEMP/zombie-current/native-projection.txt" "$RUNNER_TEMP/zombie-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/zombie-save-current/$name-world.dvxl" "$RUNNER_TEMP/zombie-save-prior/$name-world.dvxl"
+          done
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-prior-reader.log"
+          grep -Fq ZOMBIE_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zombie-prior-reader.log"
+          echo ZOMBIE_MELEE_PRIOR_EXACT_OK native_projection=1 native_world_bytes=2 old_reader_actual_native_files=2
+      - name: Actual independent health rate and native SaveTitle cold
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-native.log"
+          test "$(grep -c PEACEFUL_HEALTH_NATIVE_MOVEMENT_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          test "$(grep -c PEACEFUL_HEALTH_ACTUAL_COLD_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          for marker in PEACEFUL_HEALTH_NATIVE_EDGES_OK PEACEFUL_HEALTH_PAUSE_TRANSITION_OK PEACEFUL_HEALTH_PARTIAL_LIVE_CONTROL_OK; do
+            grep -Fq "$marker" "$RUNNER_TEMP/peaceful-health-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-current-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-current-reader.log"
+      - name: Detached exact previous hunger policy and actual old native reader
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          prior="$RUNNER_TEMP/peaceful-health-prior"
+          git worktree add --detach "$prior" a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git -C "$prior" rev-parse HEAD)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_RECOVERY_OBSERVATION; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-health-prior.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-health-prior.log")" = 4
+          export TC_HEALTH_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary Peaceful health previous native reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD~7:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["TC_HEALTH_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["TC_HEALTH_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+      - name: Actual native movement, actions, food effects and transitions
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          tests=(
+            ordinary_peaceful_hunger_low_state_observation
+            ordinary_peaceful_hunger_policy_actual_actions
+            ordinary_peaceful_hunger_policy_app
+            ordinary_peaceful_hunger_policy_costs_and_transitions
+            ordinary_peaceful_hunger_policy_effect_regeneration
+          )
+          for name in "${tests[@]}"; do
+            test_path="render::ordinary_peaceful_hunger_diagnostic::$name"
+            one="$RUNNER_TEMP/$name.log"
+            cargo test --locked --no-default-features --features "$FEATURES" --lib "$test_path" -- --exact --nocapture --test-threads=1 | tee "$one"
+            grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$one"
+            cat "$one" >> "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          done
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_HEALTH_RATE_OK; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 4
+      - name: Detached exact preceding native diagnostic
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/peaceful-hunger-prior"
+          git worktree add --detach "$prior" 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git -C "$prior" rev-parse HEAD)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_DIAGNOSTIC_OK "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          test "$(grep -c PEACEFUL_HUNGER_THRESHOLD_OBSERVED "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 4
+          test "$(grep -c PEACEFUL_LOW_RECOVERY_OBSERVATION "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+      - name: Actual native setting policy and full ordinary frame death/cold/totem
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_POLICY_SETTINGS_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_NATIVE_DEATH_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_PARTIAL_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          test "$(grep -c STARVATION_NATIVE_TOTEM_OK "$RUNNER_TEMP/starvation-policy.log")" = 2
+      - name: Exact Normal control and detached native parent diagnostic/reader
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1
+          prior="$RUNNER_TEMP/starvation-policy-prior"
+          git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_difficulty_app_observed -- --nocapture) | tee "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          grep -Fq ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          export SP_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary starvation exact prior controls (append-only test only)."
+          candidate=subprocess.check_output(["git","show","HEAD~11:jogo/src/render/mod.rs"])
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["SP_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["SP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1)
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-traces.txt" "$RUNNER_TEMP/starvation-normal-prior/normal-traces.txt"
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-save.dvxl" "$RUNNER_TEMP/starvation-normal-prior/normal-save.dvxl"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/starvation-reader.log"
+          grep -Fq STARVATION_PREVIOUS_READER_OK "$RUNNER_TEMP/starvation-reader.log"
+          echo STARVATION_NATIVE_LEGACY_EXACT_OK normal_trace_bytes=1 normal_save_bytes=1 prior_actual_files=2
+      - name: Existing independent eight controls and shield target
+        run: |
+          set -euo pipefail
+          targets=(survival dot_fome_alimento dot_corrida_fome dot_cura_saturacao dot_efeitos_expiracao dot_leite dot_creeper dot_esqueleto dot_escudo)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/starvation-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "STARVATION_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'STARVATION_ALL_EXISTING_CONTROLS_OK targets=9'
+          else
+            prior="$RUNNER_TEMP/starvation-regression-parent"
+            git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/starvation-parent-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "STARVATION_CONTROL_PARENT target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/starvation-current-$target.log" || true
+            done
+            echo 'STARVATION_EXISTING_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Existing independent water and ladder controls
+        run: |
+          set -euo pipefail
+          targets=(agua_vanilla dot_agua_java_empurrao dot_sons_nado dot_escada dot_escada_face_firme)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/swim-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "SWIM_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'SWIM_WATER_LADDER_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/swim-water-control-prior"
+            git worktree add --detach "$prior" c8f6059d162b604b9454baf8e8c46706ea014285
+            test "$(git -C "$prior" rev-parse HEAD)" = c8f6059d162b604b9454baf8e8c46706ea014285
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/swim-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "SWIM_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/swim-current-$target.log" || true
+            done
+            echo 'SWIM_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Existing independent equipment and effect controls
+        run: |
+          set -euo pipefail
+          targets=(alquimia aldeia_zumbi dot_picareta_combate encantamento progressao)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/zero-melee-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "ZERO_MELEE_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'ZERO_MELEE_EQUIPMENT_EFFECT_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/zero-melee-current-parent"
+            test "$(git -C "$prior" rev-parse HEAD)" = c5bc5ff739c89212ec6779fb4adde449a043fa45
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/zero-melee-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "ZERO_MELEE_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/zero-melee-current-$target.log" || true
+            done
+            echo 'ZERO_MELEE_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi

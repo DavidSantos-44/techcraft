@@ -4987,6 +4987,22 @@ impl App {
         let wolf_absorbed=false;
         self.attack_cooldown = 0.4;
         self.breaking.reset();
+        // A living ordinary Cow cannot accept this exact unenchanted
+        // wooden-sword / Weakness I zero-damage contact. Consume the
+        // existing ray and cooldown, but do not emit a successful hit.
+        if damage==0.0&&self.survival.mode==GameMode::Survival&&self.eco.is_none()
+            &&self.survival.effects.amplifier(EffectKind::Weakness)==Some(0)
+            &&!self.survival.effects.has(EffectKind::Strength)
+            &&self.survival.effects.attack_bonus()==-4.0
+            &&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_WOODEN_SWORD
+                &&s.count==1&&s.durability.is_some_and(|wear|wear>0)
+                &&s.enchants.is_empty()&&attack_damage(Some(s),&self.items)==4.0)
+            &&self.mobs[index].kind==MobKind::Cow&&self.mobs[index].health.is_finite()
+            &&self.mobs[index].health>0.0&&!self.mobs[index].is_juvenile()
+            &&!self.mobs[index].farm_kept&&self.mobs[index].eco_id.is_none()
+            &&self.world.is_resident(self.mobs[index].pos.block_pos()){
+            return true;
+        }
         #[cfg(feature="qa-camaras")]
         let maca = self.held_stack().filter(|s|s.item==crate::camara_desafio::MACA && !self.survival.mode.is_creative());
         let hit_pos = self.mobs[index].pos + Vec3::new(0.0, 0.9, 0.0);
@@ -30981,15 +30997,18 @@ mod ordinary_zero_melee_exhaustion_diagnostic{
                 assert_eq!(a.attack_cooldown,0.4);
                 assert_eq!(a.mobs.len(),1);assert!(a.drops.is_empty()&&a.orbs.is_empty());
                 assert_eq!(a.survival.health,20.);
-                assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-1));
                 assert_eq!(a.survival.inventory.held().unwrap().item,weapon);
                 assert_eq!(a.survival.inventory.slots[1],unaffected);
-                assert_eq!(a.survival.use_counter,counter+1);
-                assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));
                 if effective==0.{
                     assert_eq!(body(&a),before);
-                    println!("ZERO_MELEE_EXHAUSTION_OBSERVED initial_sat={sat} actual_held_left=1 real_ray={dist} weak_i=1 base4_effective0=1 target_hp_hurt_vel_pos_exact=1 wear1=1 use_counter1=1 hunger={} saturation={} exhaustion={}",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);
+                    assert_eq!(a.survival.inventory.held(),Some(held));
+                    assert_eq!(a.survival.use_counter,counter);
+                    assert_eq!(food(&a),(10.,sat,3.9));
+                    println!("ZERO_MELEE_EXHAUSTION_REFUSED_OK initial_sat={sat} actual_held_left=1 real_ray={dist} weak_i=1 base4_effective0=1 target_hp_hurt_vel_pos_exact=1 wear0=1 use_counter0=1 hunger={} saturation={} exhaustion={}",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);
                 }else{
+                    assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-1));
+                    assert_eq!(a.survival.use_counter,counter+1);
+                    assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));
                     assert_eq!(a.mobs[0].health,before.2-effective);
                     assert!(a.mobs[0].hurt_timer>before.3&&a.mobs[0].vel!=before.1);
                     println!("ZERO_MELEE_POSITIVE_CONTROL_OK initial_sat={sat} weapon={} weak={weak} base={base} effective={effective} hp={} wear1=1 food_debit=1",weapon.0,a.mobs[0].health);
@@ -31040,3 +31059,193 @@ mod ordinary_zero_melee_exhaustion_diagnostic{
     }
 }
 // END ordinary zero-effective melee exhaustion diagnostic.
+
+
+// BEGIN ordinary zero melee native correction matrix (test only).
+#[cfg(all(test,feature="render"))]
+mod zero_melee_correction_matrix{
+    use super::*;
+    use std::{fs,path::PathBuf};
+    use crate::{block::AIR,shell::Difficulty,item::{ITEM_WOODEN_SWORD,ITEM_IRON_SWORD,ITEM_STONE,ItemId}};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const TARGET:Vec3=Vec3{x:6.5,y:241.,z:8.5};
+    const ID:u64=197;
+    const DT:f32=0.05;
+
+    fn fixture(saturation:f32,weapon:ItemId,weak:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;
+        a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        let delta=TARGET+Vec3::new(0.,0.75,0.)-a.player.eye();
+        a.player.yaw=(-delta.x).atan2(-delta.z);
+        a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.mode=GameMode::Survival;
+        a.survival.health=20.;a.survival.hunger=10.;
+        // Legitimate authored near-threshold food and active effect;
+        // no claim of prior natural effort or potion consumption.
+        a.survival.saturation=saturation;a.survival.exhaustion=3.9;
+        if weak{a.survival.effects.apply(EffectKind::Weakness,0,90.);}
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,weapon,1));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        assert!(a.survival.inventory.held().unwrap().enchants.is_empty());
+        a.screen=ShellScreen::Playing;a.keys.clear();a.grabbed=true;a.mouse_left=true;
+        a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();assert!(a.current_world.is_none());
+        a.mobs.push(Mob::new(MobKind::Cow,TARGET,ID));
+        assert!(a.world.is_resident(TARGET.block_pos()));
+        assert_eq!(a.mobs[0].id,ID);assert_eq!(a.mobs[0].health,10.);
+        assert!(a.mouse_left&&a.grabbed&&!a.ui_open);
+        a
+    }
+    fn ray_contact(a:&App)->f32{
+        let eye=a.player.eye();let direction=a.player.look_dir();
+        let (index,dist)=nearest_mob_hit(&a.mobs,eye,direction,3.8).expect("real native Cow ray");
+        assert_eq!(a.mobs[index].id,ID);assert!(dist>0.&&dist<3.8);
+        dist
+    }
+    fn food(a:&App)->(f32,f32,f32){(a.survival.hunger,a.survival.saturation,a.survival.exhaustion)}
+    fn body(a:&App)->(Vec3,Vec3,f32,f32){
+        let m=&a.mobs[0];assert_eq!(m.id,ID);assert_eq!(m.kind,MobKind::Cow);
+        (m.pos,m.vel,m.health,m.hurt_timer)
+    }
+
+    fn old_profile()->bool{match std::env::var("TC_ZERO_MELEE_OLD").unwrap().as_str(){"0"=>false,"1"=>true,_=>panic!("exact profile")}}
+    fn prepare(a:&mut App){
+        a.particles.clear();a.particles.set_density(1.);
+        assert!(a.particles.cap()>=8);let _=a.audio.drain_test_events();
+        let dist=ray_contact(a);assert!(!raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_some_and(|b|b.distance<dist));
+    }
+    fn exact_effect(a:&App)->(Option<u8>,f32){(a.survival.effects.amplifier(EffectKind::Weakness),a.survival.effects.attack_bonus())}
+    #[test]
+    fn zero_melee_correction_native_matrix(){
+        let old=old_profile();
+        let root=PathBuf::from(std::env::var_os("TC_ZERO_MELEE_PROJECTION").expect("explicit new disposable projection"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let mut output=String::new();
+        for sat in [0.,1.]{
+            for case in ["zero","wood","iron","strength","enchanted","pig","retained","eco","juvenile"]{
+                let weak=case!="wood";let weapon=if case=="iron"{ITEM_IRON_SWORD}else{ITEM_WOODEN_SWORD};
+                let mut a=fixture(sat,weapon,weak);
+                match case{
+                    "strength"=>a.survival.effects.apply(EffectKind::Strength,0,90.),
+                    "enchanted"=>a.survival.inventory.slots[0].as_mut().unwrap().enchants.set(crate::enchant::Enchantment::Unbreaking,1),
+                    "pig"=>a.mobs[0]=Mob::new(MobKind::Pig,TARGET,ID),
+                    "retained"=>a.mobs[0].farm_kept=true,
+                    "eco"=>a.mobs[0].eco_id=Some(197),
+                    "juvenile"=>a.mobs[0].make_juvenile(),
+                    _=>{},
+                }
+                if case=="pig"||case=="juvenile"{
+                    let delta=TARGET+Vec3::new(0.,0.25,0.)-a.player.eye();
+                    a.player.yaw=(-delta.x).atan2(-delta.z);a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));
+                }
+                let before=(a.mobs[0].pos,a.mobs[0].vel,a.mobs[0].health,a.mobs[0].hurt_timer);
+                let stock=a.survival.inventory.clone();let counter=a.survival.use_counter;
+                let effect=exact_effect(&a);let damage=(attack_damage(a.held_stack(),&a.items)+effect.1).max(0.);
+                let expected_voice=App::mob_voice(a.mobs[0].kind);
+                prepare(&mut a);a.break_tick(DT);
+                let voices=a.audio.drain_test_events();let particles=a.particles.len();
+                assert_eq!(a.attack_cooldown,0.4);assert_eq!(a.mobs.len(),1);
+                assert_eq!(a.mobs[0].id,ID);assert_eq!(exact_effect(&a),effect);
+                assert_eq!(a.survival.health,20.);assert!(a.drops.is_empty()&&a.orbs.is_empty());
+                let after=(a.mobs[0].pos,a.mobs[0].vel,a.mobs[0].health,a.mobs[0].hurt_timer);
+                if damage==0.{assert_eq!(after,before);}
+                else{assert_eq!(after.2,before.2-damage);assert!(after.3>before.3&&after.1!=before.1);}
+                if case=="zero"&&!old{
+                    assert_eq!(a.survival.inventory,stock);assert_eq!(a.survival.use_counter,counter);
+                    assert_eq!(food(&a),(10.,sat,3.9));assert_eq!(particles,0);assert!(voices.is_empty());
+                    println!("ZERO_MELEE_NATIVE_REFUSED_OK sat={sat} target_exact=1 stock_exact=1 effect_exact=1 food_exact=1 no_hit_particles_voice=1 ray_consumed=1");
+                }else{
+                    assert_eq!(a.survival.use_counter,counter+1);
+                    assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));
+                    assert_eq!(particles,8);assert_eq!(voices,vec![expected_voice]);
+                    assert_eq!(a.survival.inventory.slots[1],stock.slots[1]);
+                    if case!="enchanted"{assert_eq!(a.held_stack().unwrap().durability,Some(stock.held().unwrap().durability.unwrap()-1));}
+                    if case=="zero"{println!("ZERO_MELEE_NATIVE_OLD_WITNESS_OK sat={sat} target_exact=1 wear1=1 effort_debit=1 hit_particles_voice=1");}
+                    else{
+                        output.push_str(&format!("{case} {sat} {damage:?} {after:?} {:?} {:?} {} {particles} {voices:?}\n",food(&a),a.held_stack(),a.survival.use_counter));
+                        println!("ZERO_MELEE_NATIVE_UNCHANGED_OK case={case} sat={sat} damage={damage} particles={particles} voice1=1");
+                    }
+                }
+                let food_after=food(&a);let stock_after=a.survival.inventory.clone();let counter_after=a.survival.use_counter;
+                a.break_tick(DT);assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.4);
+                assert_eq!(food(&a),food_after);assert_eq!(a.survival.inventory,stock_after);assert_eq!(a.survival.use_counter,counter_after);
+                assert_eq!(a.particles.len(),particles);assert!(a.audio.drain_test_events().is_empty());
+                assert_eq!((a.mobs[0].pos,a.mobs[0].vel,a.mobs[0].health,a.mobs[0].hurt_timer),after);
+            }
+        }
+        fs::write(root.join("native-projection.txt"),output.as_bytes()).unwrap();
+    }
+    #[test]
+    fn zero_melee_correction_native_save_cold(){
+        let old=old_profile();
+        let root=PathBuf::from(std::env::var_os("TC_ZERO_MELEE_SAVE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("zero-melee-disposable.txt"),b"TECHCRAFT ZERO MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,sat) in [("zero",0.),("positive",1.)]{
+            let mut a=fixture(sat,ITEM_WOODEN_SWORD,true);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let initial=a.survival.inventory.clone();let counter=a.survival.use_counter;let effects=a.survival.effects;
+            prepare(&mut a);let before=body(&a);a.break_tick(DT);assert_eq!(body(&a),before);
+            assert_eq!(a.attack_cooldown,0.4);assert_eq!(a.mobs.len(),1);assert!(!a.mobs[0].farm_kept&&a.mobs[0].eco_id.is_none());
+            let expected=if old{(if sat==0.{9.}else{10.},0.,0.)}else{(10.,sat,3.9)};
+            let mut stock=initial.clone();if old{stock.slots[0].as_mut().unwrap().durability=Some(initial.held().unwrap().durability.unwrap()-1);}
+            assert_eq!(a.survival.inventory,stock);assert_eq!(food(&a),expected);assert_eq!(a.survival.use_counter,counter+u64::from(old));
+            assert_eq!(a.survival.effects,effects);let pos=a.player.pos;
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let g=save::game_from_bytes(&raw).unwrap();assert!(g.world.farm_records().is_empty()&&g.world.drop_records().is_empty());
+            fs::write(root.join(format!("{name}-world.dvxl")),save::game_to_bytes(&g.world,None,&Default::default())).unwrap();
+            let p=g.player.unwrap();assert_eq!(p.pos,pos);
+            assert_eq!((p.survival.health,p.survival.hunger,p.survival.saturation,p.survival.exhaustion),(20.,expected.0,expected.1,expected.2));
+            assert_eq!(p.survival.inventory,stock);assert_eq!(p.survival.use_counter,counter+u64::from(old));assert_eq!(p.survival.effects,effects);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.player.pos,pos);assert_eq!(food(&cold),expected);assert_eq!(cold.survival.inventory,stock);
+            assert_eq!(cold.survival.use_counter,counter+u64::from(old));assert_eq!(cold.survival.effects,effects);
+            assert!(!cold.mouse_left&&!cold.mobs.iter().any(|m|m.id==ID));cold.break_tick(DT);
+            assert_eq!(food(&cold),expected);assert_eq!(cold.survival.inventory,stock);assert_eq!(cold.survival.use_counter,counter+u64::from(old));
+            assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            println!("ZERO_MELEE_ACTUAL_COLD_OK old={old} name={name} actual_save_title=1 stock_effect_food_exact=1 farm_absent=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+}
+// END ordinary zero melee native correction matrix.
+
+
+// BEGIN ordinary zero melee previous native reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn zero_melee_correction_previous_reader(){
+    use std::{fs,path::PathBuf};
+    use crate::item::{ITEM_STONE,ITEM_WOODEN_SWORD};
+    let root=PathBuf::from(std::env::var_os("TC_ZERO_MELEE_SAVE_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("zero-melee-disposable.txt")).unwrap(),b"TECHCRAFT ZERO MELEE DISPOSABLE 1\n");
+    let items=ItemRegistry::new();
+    for (name,sat) in [("zero",0.),("positive",1.)]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+        assert_eq!(save::game_to_bytes(&g.world,None,&Default::default()),fs::read(root.join(format!("{name}-world.dvxl"))).unwrap());
+        assert!(g.world.farm_records().is_empty()&&g.world.drop_records().is_empty());
+        let p=g.player.unwrap();assert_eq!(p.pos,Vec3::new(4.5,241.,8.5));
+        assert_eq!((p.survival.health,p.survival.hunger,p.survival.saturation,p.survival.exhaustion),(20.,10.,sat,3.9));
+        assert_eq!(p.survival.inventory.slots[0],Some(ItemStack::new(&items,ITEM_WOODEN_SWORD,1)));
+        assert_eq!(p.survival.inventory.slots[1],Some(ItemStack::new(&items,ITEM_STONE,3)));
+        assert_eq!(p.survival.use_counter,SurvivalState::new().use_counter);
+        assert_eq!(p.survival.effects.amplifier(EffectKind::Weakness),Some(0));assert_eq!(p.survival.effects.attack_bonus(),-4.);
+        assert_eq!(fs::read(&path).unwrap(),raw);
+    }
+    println!("ZERO_MELEE_PREVIOUS_READER_OK actual_native_files=2 food_stock_effect_counter_world_exact=1 raw_unchanged=2");
+}
+// END ordinary zero melee previous native reader.
