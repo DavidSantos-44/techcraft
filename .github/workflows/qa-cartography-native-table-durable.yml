@@ -38,9 +38,12 @@ jobs:
           set -euo pipefail
           parent=86f2a22f7b53e111c109dbf38634533aa9188e17
           r1=3ba48eb27c64a4a0fe01eed662e0a768ee8d364c
-          test "$(git rev-parse HEAD^)" = "$r1"
+          r2=6f34034398c3bcea0c090645861a7cae84c72061
+          test "$(git rev-parse HEAD^)" = "$r2"
+          test "$(git rev-parse "$r2^")" = "$r1"
           test "$(git rev-parse "$r1^")" = "$parent"
-          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-durable.yml qa-trabalho/integracao/cartography-native-table-durable-process.py | sort) <(git diff --name-only "$r1" HEAD | sort)
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-durable.yml qa-trabalho/integracao/cartography-native-table-durable-process.py | sort) <(git diff --name-only "$r2" HEAD | sort)
+          diff -u <(printf "%s\n" .github/workflows/qa-cartography-native-table-durable.yml qa-trabalho/integracao/cartography-native-table-durable-process.py | sort) <(git diff --name-only "$r1" "$r2" | sort)
           cat > "$RUNNER_TEMP/mcd-paths" <<'TXT'
           .github/workflows/qa-cartography-native-table-durable.yml
           jogo/Cargo.toml
@@ -157,6 +160,7 @@ jobs:
             if grep -Fq 'MCT_CI_DISPLAY_ACTIVE mode=(1920, 1080,' "$q/mcd-gui.log";then grep -Fq 'MCT_CI_DISPLAY_RESTORED mode=' "$q/mcd-gui.log";else grep -Fq 'MCT_CI_DISPLAY_KEEP supported_actual_bounds=1' "$q/mcd-gui.log";fi
             export TC_MCD_WITNESSES="$(cygpath -w "$q")"
           fi
+          grep -Fq 'MCD_POSITIVE_NATIVE_DURABLE_OK independent_root=1 actual_save_title=1 cold_b=2' "$q/mcd-gui.log"
           grep -Eq 'MCD_PROCESS_OK rejected=[0-9]+ actual_native_place=1 debit=1 actual_save_title=1 cold_b=2 actual_gpu_menus=4 replay_refused=2 stale_precommit=1 stale_unchanged=1 plain_exact=1 no_raw_private=1 no_ordinary=1' "$q/mcd-gui.log"
           cmp "$q/actual-a.mctd" "$q/mcd-initial.mctd"
           cmp "$q/actual-a-marked.dvxl" "$q/actual-b-marked.dvxl"

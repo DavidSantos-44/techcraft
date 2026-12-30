@@ -31,26 +31,40 @@ def run():
         if os.name!="nt":
             xdg=tmp/"xdg";xdg.mkdir(mode=0o700);base["XDG_RUNTIME_DIR"]=str(xdg)
         env=dict(base,TECHCRAFT_GERAL_LAUNCH_MODE="MCD",TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE="1")
+        # Positive and negative controls never share writable package roots.
+        # Both start from an independently copied exact authored A; B controls
+        # later use an exact copy of the actual committed positive B.
+        positive=p;positive_before=files(p);positive_save=save
+        negative_a=tmp/"negative-a";shutil.copytree(positive,negative_a);assert files(negative_a)==positive_before
+        before=files(p);rel=str(save.relative_to(p))
+        def select_package(package):
+            nonlocal p,exe,root,prior,save,temp,mark,manifest,env,before,rel
+            p=package;exe=p/("TechCraft.exe" if os.name=="nt" else "TechCraft")
+            root=p/LEAF;prior=root/"pristine.mct";save=root/"mundo.mctd";temp=root/"mundo.mctd-tmp"
+            mark=root/(LEAF+"-root.txt");manifest=p/"cartography-table-native-durable-manifest.txt"
+            env=dict(base,TECHCRAFT_GERAL_LAUNCH_MODE="MCD",TECHCRAFT_GERAL_LAUNCH_ROOT=str(root),TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE="1")
+            before=files(p);rel=str(save.relative_to(p))
         rejected=0
-        def refuse(args,e,cwd,binary=exe):
+        def refuse(args,e,cwd,binary=None):
             nonlocal rejected
-            before=files(p);r=subprocess.run([str(binary),*args],cwd=cwd,env=e,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=35)
-            assert r.returncode!=0 and b"MCD_REFUSED" in r.stdout,(r.returncode,r.stdout[-3000:]);assert files(p)==before;rejected+=1
-        refuse([],base,p);refuse([ARG],base,root);refuse([ARG],env,p)
-        refuse([ARG],env,root,pathlib.Path(ordinary).resolve());refuse([ARG],env,root,pathlib.Path(transient).resolve())
-        for bad in ("--techcraft-cartography-table-native","--techcraft-map-app-live-craft","--techcraft-map-app-transaction"):refuse([bad],env,root)
-        for k,v in {"TECHCRAFT_GERAL_LAUNCH_MODE":"MCT","TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE":"1","TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE":"0","TECHCRAFT_GERAL_LAUNCH_ROOT":LEAF,"TEXTURAS_MINECRAFT":"on","TECHCRAFT_ECOSSISTEMA":"1","MINECRAFT_HOME":str(tmp/"fake-java")}.items():refuse([ARG],dict(env,**{k:v}),root)
-        bind("0"*64);refuse([ARG],env,root);bind()
-        bind(esha,"0"*64);refuse([ARG],env,root);bind()
-        bind(esha,psha,"0"*64);refuse([ARG],env,root);bind()
-        marker=mark.read_bytes();mark.write_bytes(b"foreign");refuse([ARG],env,root);mark.write_bytes(marker)
-        prior.write_bytes(plain);refuse([ARG],env,root);prior.write_bytes(pristine)
+            if binary is None:binary=exe
+            snapshot=files(p);r=subprocess.run([str(binary),*args],cwd=cwd,env=e,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=35)
+            assert r.returncode!=0 and b"MCD_REFUSED" in r.stdout,(r.returncode,r.stdout[-3000:]);assert files(p)==snapshot;rejected+=1
         def changed_crc(data,i):
             x=bytearray(data);x[i]^=1;x[-4:]=zlib.crc32(x[:-4]).to_bytes(4,"little");return bytes(x)
-        for b in [pristine,plain,old,ma,a[:-1]+bytes([a[-1]^1])]+[changed_crc(a,i) for i in (6,7,24,88,152,216,220,221,222,234,236,238)]:
-            save.write_bytes(b);refuse([ARG],env,root)
-        save.write_bytes(a);temp.write_bytes(b"foreign temp");refuse([ARG],env,root);assert temp.read_bytes()==b"foreign temp";temp.unlink()
-        before=files(p);rel=str(save.relative_to(p))
+        def prelaunch_refusals():
+            refuse([],base,p);refuse([ARG],base,root);refuse([ARG],env,p)
+            refuse([ARG],env,root,pathlib.Path(ordinary).resolve());refuse([ARG],env,root,pathlib.Path(transient).resolve())
+            for bad in ("--techcraft-cartography-table-native","--techcraft-map-app-live-craft","--techcraft-map-app-transaction"):refuse([bad],env,root)
+            for k,v in {"TECHCRAFT_GERAL_LAUNCH_MODE":"MCT","TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE":"1","TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE":"0","TECHCRAFT_GERAL_LAUNCH_ROOT":LEAF,"TEXTURAS_MINECRAFT":"on","TECHCRAFT_ECOSSISTEMA":"1","MINECRAFT_HOME":str(tmp/"fake-java")}.items():refuse([ARG],dict(env,**{k:v}),root)
+            bind("0"*64);refuse([ARG],env,root);bind()
+            bind(esha,"0"*64);refuse([ARG],env,root);bind()
+            bind(esha,psha,"0"*64);refuse([ARG],env,root);bind()
+            marker=mark.read_bytes();mark.write_bytes(b"foreign");refuse([ARG],env,root);mark.write_bytes(marker)
+            prior.write_bytes(plain);refuse([ARG],env,root);prior.write_bytes(pristine)
+            for bad in [pristine,plain,old,ma,a[:-1]+bytes([a[-1]^1])]+[changed_crc(a,i) for i in (6,7,24,88,152,216,220,221,222,234,236,238)]:
+                save.write_bytes(bad);refuse([ARG],env,root)
+            save.write_bytes(a);temp.write_bytes(b"foreign temp");refuse([ARG],env,root);assert temp.read_bytes()==b"foreign temp";temp.unlink();exact(a)
         def exact(data):assert files(p)==dict(before,**{rel:sha(data)}) and save.read_bytes()==data and prior.read_bytes()==pristine and not temp.exists()
         seq=0;b=None
         def session(fn,data,stage):
@@ -87,19 +101,21 @@ def run():
             ui.key("Return")
         def no_save_miss(proc,ui,frame,logs,first):
             ui.look(-240);frame(pred=lambda k:k["ray"]=="0")
-            input_refused(proc,ui,logs,ui.mouse_right,a);assert frame()["stock"]=="1"
+            input_refused(proc,ui,logs,ui.mouse_right,a);miss=frame(pred=lambda k:k["ray"]=="0");assert miss["stock"]=="1"
             ui.look(240)
             if os.name!="nt":
                 # X11 may deliver one or two native relative events. One
                 # real bounded corrective movement from measured residual
                 # is permitted only in this no-save negative control.
-                observed=frame(pred=lambda k:k["ray"]=="3")
+                observed=frame(pred=lambda k:float(k["pitch"])<float(miss["pitch"])-.005)
                 residual=float(observed["pitch"])-float(first["pitch"])
+                gain=(float(miss["pitch"])-float(observed["pitch"]))/240
+                assert min(abs(gain-.0025),abs(gain-.005))<=.00005,(gain,miss,observed)
                 assert abs(float(observed["yaw"])-float(first["yaw"]))<.005
                 if abs(residual)>=.005:
-                    dy=round(residual/.0025)
-                    assert 0<abs(dy)<=240,(residual,dy)
-                    print(f"MCD_OS_ONE_CORRECTIVE_LOOK residual={residual:.5f} actual_dy={dy} no_state_injection=1",flush=True)
+                    dy=round(residual/gain)
+                    assert 0<abs(dy)<=240,(residual,gain,dy)
+                    print(f"MCD_OS_ONE_CORRECTIVE_LOOK residual={residual:.5f} delivered_gain={gain:.5f} actual_dy={dy} no_state_injection=1",flush=True)
                     ui.look(dy)
                 frame(pred=lambda k:k["ray"]=="3" and abs(float(k["pitch"])-float(first["pitch"]))<.005 and abs(float(k["yaw"])-float(first["yaw"]))<.005)
             else:
@@ -109,7 +125,6 @@ def run():
             wait(proc,lambda:sum(x.startswith("MCD_SAVE_REFUSED ") for x in logs())>n)
             frame("Paused",lambda k:k["durable"]=="0" and k["saves"]=="0" and k["receipt"]=="0");exact(a)
             ui.key("Escape");frame();close(proc,ui,logs,a)
-        session(no_save_miss,a,0)
         def stale_before_commit(proc,ui,frame,logs,first):
             ui.mouse_right();frame(pred=lambda k:k["placed"]=="1" and k["stock"]=="0" and k["receipt"]=="1" and k["durable"]=="0")
             ui.key("Escape");frame("Paused",lambda k:k["nav"]=="0")
@@ -119,7 +134,6 @@ def run():
             assert proc.wait(35)!=0 and any("MCD_REFUSED" in x for x in logs());assert files(p)==altered and temp.read_bytes()==b"foreign before native commit"
             assert not any(x.startswith("MCD_SAVE_OK") for x in logs());temp.unlink();exact(a)
             print("MCD_PRECOMMIT_STALE_OK actual_native_receipt=1 selected_save=2 old_stage_a_exact=1 foreign_temp_preserved=1",flush=True)
-        session(stale_before_commit,a,0)
         def commit(proc,ui,frame,logs,first):
             nonlocal b
             # Untouched authored camera: actual native right ray, no forced
@@ -152,15 +166,25 @@ def run():
             frame("Paused",lambda k:k["durable"]=="1" and k["saves"]=="0" and k["receipt"]=="0");exact(b)
             ui.key("Escape");frame();close(proc,ui,logs,b)
         session(cold,b,1);session(cold,b,1)
+        exact(b)
+        positive_after=files(positive);positive_rel=str(positive_save.relative_to(positive))
+        assert positive_after==dict(positive_before,**{positive_rel:sha(b)})
+        negative_b=tmp/"negative-b";shutil.copytree(positive,negative_b);assert files(negative_b)==positive_after
+        pub=pathlib.Path(published);pub.mkdir(exist_ok=True)
+        for name,data in [("actual-a.mctd",a),("actual-b.mctd",b),("actual-a-marked.dvxl",ma),("actual-b-marked.dvxl",marked(b))]:(pub/name).write_bytes(data)
+        print(f"MCD_POSITIVE_NATIVE_DURABLE_OK independent_root=1 actual_save_title=1 cold_b=2 a_sha={asha} b_sha={sha(b)}",flush=True)
         def stale(proc,ui,frame,logs,first):
             exact(b);temp.write_bytes(b"foreign live temp");altered=files(p)
             assert proc.wait(35)!=0 and any("MCD_REFUSED" in x for x in logs());assert files(p)==altered and temp.read_bytes()==b"foreign live temp";temp.unlink();exact(b)
-        session(stale,b,1)
-        for bad in [marked(b),changed_crc(b,6),changed_crc(b,88),changed_crc(b,221),changed_crc(b,236)]:
-            save.write_bytes(bad);refuse([ARG],env,root)
-        save.write_bytes(b);exact(b)
-        pub=pathlib.Path(published);pub.mkdir(exist_ok=True)
-        for name,data in [("actual-a.mctd",a),("actual-b.mctd",b),("actual-a-marked.dvxl",ma),("actual-b-marked.dvxl",marked(b))]:(pub/name).write_bytes(data)
+        try:
+            select_package(negative_a);exact(a);prelaunch_refusals()
+            session(no_save_miss,a,0);session(stale_before_commit,a,0);exact(a)
+            select_package(negative_b);exact(b);session(stale,b,1)
+            for bad in [marked(b),changed_crc(b,6),changed_crc(b,88),changed_crc(b,221),changed_crc(b,236)]:
+                save.write_bytes(bad);refuse([ARG],env,root)
+            save.write_bytes(b);exact(b)
+        finally:
+            assert files(positive)==positive_after and positive_save.read_bytes()==b
         print(f"MCD_PROCESS_OK rejected={rejected} actual_native_place=1 debit=1 actual_save_title=1 cold_b=2 actual_gpu_menus=4 replay_refused=2 stale_precommit=1 stale_unchanged=1 plain_exact=1 no_raw_private=1 no_ordinary=1 a_sha={asha} b_sha={sha(b)}",flush=True)
 if __name__=="__main__":
     mct.run=run
