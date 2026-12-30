@@ -4349,3 +4349,25 @@ fn common_hopper_oriented_block_registry_and_model_contract(){
     assert_eq!(oriented_hopper(Down),HOPPER);assert_eq!(hopper_facing(HOPPER),Some(Down));assert!(hopper_facing(BlockId(4194)).is_none());
     println!("COMMON_HOPPER_ORIENTED_REGISTRY_OK ids=4 old179=1 model_states=4 side_bounds=4 no_other_asset=1");
 }
+
+// Test-only, disposable registry projection of the proposed one-line
+// material mapping. The actual registry constructor remains unchanged.
+#[cfg(all(test,feature="qa-masmorra"))]
+impl BlockRegistry {
+    pub(crate) fn qa_project_mossy_infestation_visual(&self)->Self {
+        let id=crate::masmorra::infestada(3);
+        let old=crate::texture::TILE_MOSSY_COBBLESTONE;
+        let new=crate::texture::TILE_MOSSY_STONE_BRICKS;
+        assert_eq!(self.get(id).tiles,[old;3]);
+        assert_eq!(self.get(crate::estruturas_menores::MOSSY_STONE_BRICKS).tiles,[new;3]);
+        let mut copy=self.clone();
+        copy.defs[usize::from(id.0)].tiles=[new;3];
+        assert_eq!(self.defs.len(),copy.defs.len());
+        for (i,(before,after)) in self.defs.iter().zip(&copy.defs).enumerate(){
+            let mut expected=*before;
+            if i==usize::from(id.0){expected.tiles=[new;3];}
+            assert_eq!(&expected,after);
+        }
+        copy
+    }
+}

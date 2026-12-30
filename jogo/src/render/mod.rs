@@ -29746,3 +29746,99 @@ fn silverfish_native_hide_material_diagnostic(){
     assert_eq!((cold_count,conservation_count),(2,1));
     println!("SILVERFISH_HIDE_CORRECTION_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_refusal=1 mossy_bricks_conservation=1 dirt_refusal=1 actual_cold=2");
 }
+
+// Native vertex/registry diagnosis of the current variant-3 material.
+// The other registry is a local test-only projection, not a production fix.
+#[cfg(all(test,feature="qa-masmorra"))]
+#[test]
+fn infested_variant3_native_visual_projection_diagnostic(){
+    use crate::block::{AIR,MOSSY_COBBLESTONE};
+    use crate::chunk::Chunk;
+    use crate::estruturas_menores::MOSSY_STONE_BRICKS;
+    use crate::item::{ItemId,ITEM_MOSSY_COBBLESTONE,ITEM_MOSSY_STONE_BRICKS};
+    use crate::texture::{TILE_MOSSY_COBBLESTONE as old,TILE_MOSSY_STONE_BRICKS as new,TILE_SIZE};
+    use crate::viewmodel::{Categoria,SpriteAtlas};
+    let block=crate::masmorra::infestada(3);
+    let item=ItemId(block.0);
+    assert_ne!(old,new);
+    let mut app=Box::new(App::build(AudioEngine::silent_for_test));
+    app.world=World::new(SEED);
+    app.survival=SurvivalState::new();
+    let original=&app.world.registry;
+    let projected=original.qa_project_mossy_infestation_visual();
+    let projected_items=app.items.qa_project_mossy_infestation_visual();
+    assert_eq!(original.get(block).tiles,[old;3]);
+    assert_eq!(projected.get(block).tiles,[new;3]);
+    assert_eq!(original.get(MOSSY_COBBLESTONE).tiles,[old;3]);
+    assert_eq!(original.get(MOSSY_STONE_BRICKS).tiles,[new;3]);
+    assert_eq!(app.items.get(item).unwrap().places,Some(block));
+    assert_eq!(app.items.get(item).unwrap().tile,old);
+    assert_eq!(projected_items.get(item).unwrap().tile,new);
+    assert_eq!(app.items.get(ITEM_MOSSY_COBBLESTONE).unwrap().tile,old);
+    assert_eq!(app.items.get(ITEM_MOSSY_STONE_BRICKS).unwrap().tile,new);
+    assert_eq!(crate::vanilla_loot::block_vanilla_id(block),None);
+    assert!(!crate::vanilla_model::block_mappings().iter().any(|m|m.block==block));
+    assert_eq!(crate::viewmodel::categoria(app.items.get(item).unwrap()),Categoria::Bloco);
+    assert_eq!(crate::viewmodel::categoria(projected_items.get(item).unwrap()),Categoria::Bloco);
+    let blocks=(0..6).map(crate::masmorra::infestada).chain([MOSSY_COBBLESTONE,MOSSY_STONE_BRICKS]);
+    let mut changed=0;
+    for id in blocks{
+        let mut chunk=Chunk::new(ChunkPos::new(0,0));chunk.set(8,151,8,id);
+        let terrain=crate::meshing::mesh_chunk(&chunk,original,|_|AIR,|_|(15,0));
+        let projected_terrain=crate::meshing::mesh_chunk(&chunk,&projected,|_|AIR,|_|(15,0));
+        let inventory=crate::meshing::mesh_inventory_block(id,original);
+        let projected_inventory=crate::meshing::mesh_inventory_block(id,&projected);
+        for (name,mut actual,proposed) in [("terrain",terrain,projected_terrain),("inventory",inventory,projected_inventory)]{
+            assert_eq!(actual.quad_count(),6);assert_eq!(actual.vertices.len(),24);
+            assert!(actual.transparent_vertices.is_empty());
+            if id==block{
+                assert!(actual.vertices.iter().all(|v|v.tile==u32::from(old)));
+                assert!(proposed.vertices.iter().all(|v|v.tile==u32::from(new)));
+                for v in &mut actual.vertices{v.tile=u32::from(new);}
+                changed+=1;
+            }
+            assert_eq!(actual,proposed,"native mesh delta outside variant3: {name} {}",id.0);
+        }
+    }
+    assert_eq!(changed,2);
+    let mut drop_before=Vec::new();let mut drop_after=Vec::new();
+    push_dropped_item_bounded(&mut drop_before,app.items.get(item),original,None,Vec3::ZERO,0.,[1.,1.],u32::MAX);
+    push_dropped_item_bounded(&mut drop_after,projected_items.get(item),&projected,None,Vec3::ZERO,0.,[1.,1.],u32::MAX);
+    let compare_vertices=|before:&[GpuVertex],after:&[GpuVertex]|{
+        assert_eq!(before.len(),after.len());
+        let mut count=0;
+        for (a,b) in before.iter().zip(after){
+            let mut expected=*a;
+            if a.tile==u32::from(old){expected.tile=u32::from(new);count+=1;}
+            assert_eq!(bytemuck::bytes_of(&expected),bytemuck::bytes_of(b));
+        }
+        count
+    };
+    assert_eq!(compare_vertices(&drop_before,&drop_after),36);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,item,1));
+    let before_slot=app.slot_view(app.held_stack());
+    let (held_before,_)=app.viewmodel_vertices(16./9.,0.);
+    app.world.registry=projected;
+    app.items=projected_items;
+    let after_slot=app.slot_view(app.held_stack());
+    let (held_after,_)=app.viewmodel_vertices(16./9.,0.);
+    assert_eq!(compare_vertices(&held_before,&held_after),36);
+    assert_eq!(before_slot.tile,old);assert_eq!(after_slot.tile,new);
+    assert_eq!(before_slot.name,after_slot.name);assert_eq!(before_slot.color,after_slot.color);
+    assert_eq!(before_slot.accent,after_slot.accent);assert_eq!(before_slot.count,after_slot.count);
+    assert_eq!(before_slot.icon,IconKind::Block);assert_eq!(after_slot.icon,IconKind::Block);
+    // Actual procedural hotbar icon helper consumes the tile as a seed,
+    // not as a local texture image. Do not claim local-art pixels.
+    let hb=crate::hud::build_item_icon((-0.2,-0.2,0.2,0.2),before_slot.icon,before_slot.color,before_slot.accent,before_slot.tile);
+    let ha=crate::hud::build_item_icon((-0.2,-0.2,0.2,0.2),after_slot.icon,after_slot.color,after_slot.accent,after_slot.tile);
+    assert_eq!(hb.len(),ha.len());assert_ne!(hb,ha);
+    let atlas=crate::texture::generate_atlas();
+    let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    assert!(atlas.len()>=bytes*(usize::from(old.max(new))+1));
+    assert_ne!(&atlas[usize::from(old)*bytes..(usize::from(old)+1)*bytes],
+        &atlas[usize::from(new)*bytes..(usize::from(new)+1)*bytes]);
+    let sprite=SpriteAtlas::com_pacote(&atlas,None);
+    assert!(!sprite.itens.contains_key(&item));assert!(!sprite.drop_layers.contains_key(&item));
+    assert_eq!(sprite.primeira_camada,crate::texture::atlas_layers());
+    println!("INFESTED_VARIANT3_NATIVE_PROJECTION_OK actual_tile={old} projected_tile={new} native_terrain=24 native_inventory=24 native_drop=36 native_held=36 unchanged_mesh_controls=14 hotbar_seed_only=1 cube_no_sprite_allocation=1 base_layers={} sprite_total={} projection_only=1",sprite.primeira_camada,sprite.total_camadas());
+}

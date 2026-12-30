@@ -1,0 +1,95 @@
+name: Infested variant-3 native material and menu cap diagnostic only
+on:
+  push:
+    branches: ['dot/qa-infested-variant3-visual-diagnostic']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+jobs:
+  native-visual-diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact parent and four test-only source suffixes
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess
+          base="d0aeb8cdfa2e98ec9ca3a6ca60652529227f16cb"
+          assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
+          assert paths=={"jogo/src/block.rs","jogo/src/item.rs","jogo/src/render/mod.rs",
+                         "jogo/src/texpack_inventory_models.rs",".github/workflows/audit-infested-variant3-visual.yml",
+                         "jogo/docs/infested-variant3-visual-diagnostic.md"},paths
+          for path,helper in [
+              ("jogo/src/block.rs",b"impl BlockRegistry"),
+              ("jogo/src/item.rs",b"impl ItemRegistry"),
+              ("jogo/src/render/mod.rs",b"fn infested_variant3_native_visual_projection_diagnostic("),
+              ("jogo/src/texpack_inventory_models.rs",b"fn infested_variant3_local_menu_projection_diagnostic("),
+          ]:
+              old=subprocess.check_output(["git","show",base+":"+path])
+              new=subprocess.check_output(["git","show","HEAD:"+path])
+              assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
+              assert new.startswith(old),"existing bytes changed: "+path
+              suffix=new[len(old):]
+              assert suffix.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
+              assert suffix.count(helper)==1
+          for path in ["jogo/src/masmorra.rs","jogo/src/texture.rs","jogo/src/texpack.rs","jogo/src/hud.rs","jogo/src/meshing.rs","jogo/src/viewmodel.rs"]:
+              assert subprocess.check_output(["git","show",base+":"+path])==subprocess.check_output(["git","show","HEAD:"+path])
+          print("INFESTED_VARIANT3_VISUAL_SOURCE_SCOPE_OK exact_parent=1 paths=6 source_prefixes_exact=4 production_unchanged=1")
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Actual native terrain inventory drop held routes and local registry projection
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_variant3_native_visual_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-variant3-native.log"
+          grep -q 'INFESTED_VARIANT3_NATIVE_PROJECTION_OK' "$RUNNER_TEMP/infested-variant3-native.log"
+      - name: Four synthetic actual importer cases and actual menu capacity projection
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib texpack::inventory_models::infested_variant3_local_menu_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-variant3-local.log"
+          [ "$(grep -c 'INFESTED_VARIANT3_MENU_PROJECTION case=' "$RUNNER_TEMP/infested-variant3-local.log")" -eq 4 ]
+          grep -q 'INFESTED_VARIANT3_MENU_CAP_DIAGNOSTIC_OK names_before=512 names_projected=513 unrelated_packed_displaced=1 unrelated_packed_shifted=511 fallback_pixels_retained=512 projection_only=1' "$RUNNER_TEMP/infested-variant3-local.log"
+          grep -q 'INFESTED_VARIANT3_LOCAL_DIAGNOSTIC_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_real_packer=1 no_user_art=1' "$RUNNER_TEMP/infested-variant3-local.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: infested-variant3-visual-${{ matrix.os }}-logs
+          path: |
+            ${{ runner.temp }}/infested-variant3-native.log
+            ${{ runner.temp }}/infested-variant3-local.log
+          if-no-files-found: warn

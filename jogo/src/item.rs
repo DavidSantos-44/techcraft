@@ -2857,3 +2857,28 @@ mod breeze_rod_alias_tests {
         println!("BREEZE_ROD_ALIAS_OK native2143=1 legacy1102=1 icon=1 mace=2 flow=2 raw_reopen=1 bytes_exact=1");
     }
 }
+
+// Test-only, disposable item registry projection; no global renderer or
+// item constructor is changed by this diagnostic.
+#[cfg(all(test,feature="qa-masmorra"))]
+impl ItemRegistry {
+    pub(crate) fn qa_project_mossy_infestation_visual(&self)->Self {
+        let id=ItemId(crate::masmorra::infestada(3).0);
+        let old=crate::texture::TILE_MOSSY_COBBLESTONE;
+        let new=crate::texture::TILE_MOSSY_STONE_BRICKS;
+        assert_eq!(self.get(id).unwrap().tile,old);
+        assert_eq!(self.get(ITEM_MOSSY_STONE_BRICKS).unwrap().tile,new);
+        let mut copy=Self{defs:self.defs.clone()};
+        let mut changed=0;
+        for def in &mut copy.defs{
+            if def.id==id{def.tile=new;changed+=1;}
+        }
+        assert_eq!(changed,1);
+        for (before,after) in self.defs.iter().zip(&copy.defs){
+            let mut expected=*before;
+            if before.id==id{expected.tile=new;}
+            assert_eq!(&expected,after);
+        }
+        copy
+    }
+}
