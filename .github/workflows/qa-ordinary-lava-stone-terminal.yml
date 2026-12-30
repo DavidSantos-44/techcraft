@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Linux native build prerequisites
         if: runner.os == 'Linux'
@@ -47,18 +47,25 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = f1c9dbc79dddc9886587d08c4f624f7eb869f926
-          test "$(git rev-parse HEAD~2)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse HEAD^)" = 3fd944ea7972fcfbf5ebe4de4a20d612ed47bb21
+          test "$(git rev-parse HEAD~2)" = f1c9dbc79dddc9886587d08c4f624f7eb869f926
+          test "$(git rev-parse HEAD~3)" = c1a911cecaddf2100b9d3c090b7474e89445091d
           python - <<'PY'
           import subprocess
           def git(*args): return subprocess.check_output(["git",*args])
           a="jogo/src/render/mod.rs";d="jogo/src/drops.rs"
-          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,d,".github/workflows/qa-ordinary-lava-stone-terminal.yml","docs/QA-ORDINARY-LAVA-STONE-TERMINAL.md"}
-          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          scope={d,".github/workflows/qa-ordinary-lava-stone-terminal.yml","docs/QA-ORDINARY-LAVA-STONE-TERMINAL.md"}
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())==scope
+          assert set(git("diff","--name-only","HEAD~2","HEAD").decode().splitlines())==scope|{a}
+          assert git("show","HEAD^:"+a)==git("show","HEAD:"+a)
+          prior=git("show","HEAD^:"+d);current=git("show","HEAD:"+d)
+          fix0=b"p.block_pos()-IVec3::new(1,0,0)";fix1=b"p.block_pos()+IVec3::new(-1,0,0)"
+          assert prior.count(fix0)==1 and current.count(fix1)==1 and current==prior.replace(fix0,fix1,1)
+          old=git("show","HEAD~2:"+a);new=git("show","HEAD:"+a)
           m0=b"\n\n// BEGIN ordinary lava drop diagnostic (test only)."
           m1=b"\n\n// BEGIN ordinary lava stone actual native matrix (test only)."
           assert old.count(m0)==1 and new.count(m1)==1 and old.split(m0,1)[0]==new.split(m1,1)[0]
-          old=git("show","HEAD^:"+d);new=git("show","HEAD:"+d)
+          old=git("show","HEAD~2:"+d);new=git("show","HEAD:"+d)
           m=b"\n\n// BEGIN ordinary settled source lava native engine proof (test only)."
           assert new.count(m)==1
           h=b"// Strictly positive native f32 body-cell overlap; touching a face\n// does not admit a source cell. Shared by center rejection and scan.\nfn source_lava_positive_volume(lo:Vec3,hi:Vec3,at:crate::math::IVec3)->bool{\n    lo.x<at.x as f32+1.&&hi.x>at.x as f32\n        &&lo.y<at.y as f32+1.&&hi.y>at.y as f32\n        &&lo.z<at.z as f32+1.&&hi.z>at.z as f32\n}\n\n// Conservative native terminal only: canonical stone completely\n// inside loaded source lava after a real non-flow floor landing.\n// Use the same f32 half extent and strict face contact as the native\n// item collision; at y=241.15 the rounded lower edge is exactly 241.\nfn settled_stone_in_source_lava(world:&World,registry:&ItemRegistry,drop:&DroppedItem)->bool{\n    use crate::{block::LAVA,item::ITEM_STONE,math::IVec3};\n    if drop.stack.item!=ITEM_STONE||drop.stack.count!=1||drop.vel!=Vec3::ZERO\n        ||!ground_state_valid(drop.pos,drop.vel,drop.age,drop.pickup_delay){return false;}\n    if drop.stack!=ItemStack::new(registry,ITEM_STONE,1){return false;}\n    let half=Vec3::new(0.15,0.15,0.15);\n    let lo=drop.pos-half;let hi=drop.pos+half;\n    if !(lo.x<hi.x&&lo.y<hi.y&&lo.z<hi.z){return false;}\n    let min=lo.block_pos();let max=hi.block_pos();\n    if max.x-min.x>1||max.y-min.y>1||max.z-min.z>1{return false;}\n    // A normal center cell is part of the scan and can fail early.\n    // At an f32 precision boundary a rounded half may collapse onto\n    // the center face: skip this fast rejection if it has zero overlap.\n    let center=drop.pos.block_pos();\n    if source_lava_positive_volume(lo,hi,center)\n        &&(!world.is_resident(center)||world.get_block(center)!=LAVA){return false;}\n    let mut touched=false;\n    for y in min.y..=max.y{for z in min.z..=max.z{for x in min.x..=max.x{\n        let at=IVec3::new(x,y,z);\n        if !source_lava_positive_volume(lo,hi,at){continue;}\n        touched=true;\n        if !world.is_resident(at)||world.get_block(at)!=LAVA{return false;}\n    }}}\n    touched\n}\n\n"
@@ -69,7 +76,7 @@ jobs:
           assert all(old.count(x)==1 for x in (a0,a1,a2))
           expect=old.replace(a0,h+a0).replace(a1,b"    let source_lava_dt=dt.is_finite()&&dt>0.0&&dt<=0.05;\n"+a1).replace(a2,b2)
           assert new.split(m,1)[0]==expect
-          print("LAVA_STONE_SCOPE_OK exact_three_native_insertions=1 render_production_exact=1 only_test_suffix_changes=1")
+          print("LAVA_STONE_SCOPE_OK exact_three_native_insertions=1 render_production_exact=1 only_test_suffix_changes=1 r2_one_test_expression=1")
           PY
       - name: Native geometry, engine controls, actual Q and cold archives
         run: |

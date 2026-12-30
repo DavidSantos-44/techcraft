@@ -517,7 +517,7 @@ fn ordinary_lava_stone_geometry_refusals(){
     let half=Vec3::new(0.15,0.15,0.15);let lo=p-half;let hi=p+half;
     assert!(lo.x<hi.x);assert_eq!(hi.x,p.x);
     assert!(!source_lava_positive_volume(lo,hi,p.block_pos()));
-    assert!(source_lava_positive_volume(lo,hi,p.block_pos()-IVec3::new(1,0,0)));
+    assert!(source_lava_positive_volume(lo,hi,p.block_pos()+IVec3::new(-1,0,0)));
     println!("LAVA_STONE_GEOMETRY_OK collapsed_half_center_deferred=1 real_grounded_rounding=1 exact_face=1 one_ulp_crossing=1 partial=1 flow_fall=2 unloaded=1 noncanonical=1 moving=1 nonfinite_or_unrepresentable=3");
 }
 // END ordinary settled source lava geometry controls.
