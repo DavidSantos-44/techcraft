@@ -30098,3 +30098,108 @@ fn ordinary_peaceful_health_previous_reader(){
     println!("PEACEFUL_HEALTH_PREVIOUS_READER_OK actual_native_files=2 exact_health_food_stock=1 raw_unchanged=2");
 }
 // END ordinary Peaceful health previous native reader.
+
+
+// BEGIN ordinary incoming melee exhaustion diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_incoming_melee_exhaustion_diagnostic {
+    use super::*;
+    use crate::{block::AIR,shell::Difficulty,item::{ITEM_STONE,ITEM_SHIELD}};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const DT:f32=0.05;
+    const ZOMBIE_ID:u64=197;
+
+    fn fixture(saturation:f32,mode:GameMode,near:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);
+        a.player.yaw=-std::f32::consts::FRAC_PI_2;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.mode=mode;a.survival.health=20.;a.survival.hunger=10.;
+        // No food regeneration: hunger below18; authored threshold
+        // evidence, not claimed accumulated by native prior movement.
+        a.survival.saturation=saturation;a.survival.exhaustion=3.9;
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.75;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none());
+        let at=FEET+Vec3::new(if near{1.25}else{5.},0.,0.);
+        let zombie=Mob::new(MobKind::Zombie,at,ZOMBIE_ID);
+        assert_eq!(zombie.id,ZOMBIE_ID);assert_eq!(zombie.attack_cooldown,0.);
+        a.mobs.push(zombie);
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a
+    }
+    fn native_frame(a:&mut App,saturation:f32){
+        assert!(a.update_world_if_playing(DT));
+        assert_eq!(a.screen,ShellScreen::Playing);
+        assert!(a.player.on_ground&&!a.player.in_water&&!a.player.in_lava&&!a.player.sprinting);
+        assert_eq!(a.player.pos,FEET);
+        assert_eq!((a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(10.,saturation,3.9));
+        assert!(a.survival.armor.iter().all(Option::is_none));
+        assert!(a.survival.offhand().is_none());
+        assert_eq!(a.mobs.len(),1);assert_eq!((a.mobs[0].id,a.mobs[0].kind),(ZOMBIE_ID,MobKind::Zombie));
+        assert_eq!(a.mobs[0].health,20.);
+        assert!(a.drops.is_empty()&&a.orbs.is_empty()&&a.current_world.is_none());
+        assert!(!a.survival.is_dead());
+    }
+    #[test]
+    fn ordinary_incoming_melee_exhaustion_accepted_native_observed(){
+        for saturation in [0.,1.]{
+            for near in [false,true]{
+                let mut a=fixture(saturation,GameMode::Survival,near);
+                let inventory=a.survival.inventory.clone();
+                // One actual ordinary frame with a single authored
+                // resident native Zombie; no injected or replayed strike.
+                native_frame(&mut a,saturation);
+                assert_eq!(a.survival.inventory,inventory);
+                if near{
+                    assert_eq!(a.survival.health,17.);
+                    assert_eq!(a.mobs[0].attack_cooldown,1.);
+                    assert!(a.player.knockback.length()>0.);
+                    println!("INCOMING_MELEE_EXHAUSTION_ACCEPTED_OBSERVED initial_sat={saturation} actual_frame=1 one_native_zombie=1 cooldown0_to1=1 hp20_to17=1 knockback=1 exhaustion3_9_unchanged=1 hunger10_unchanged=1 inventory_exact=1");
+                }else{
+                    assert_eq!(a.survival.health,20.);
+                    assert_eq!(a.mobs[0].attack_cooldown,0.);
+                    assert_eq!(a.player.knockback,Vec3::ZERO);
+                    println!("INCOMING_MELEE_EXHAUSTION_NO_CONTACT_OK initial_sat={saturation} actual_frame=1 one_native_zombie=1 no_hit=1 food_exact=1 inventory_exact=1");
+                }
+            }
+        }
+    }
+    #[test]
+    fn ordinary_incoming_melee_exhaustion_native_rejections(){
+        let mut creative=fixture(0.,GameMode::Creative,true);
+        let inventory=creative.survival.inventory.clone();
+        native_frame(&mut creative,0.);
+        assert_eq!(creative.survival.health,20.);
+        assert_eq!(creative.mobs[0].attack_cooldown,0.);
+        assert_eq!(creative.survival.inventory,inventory);
+        assert_eq!(creative.player.knockback,Vec3::ZERO);
+        println!("INCOMING_MELEE_EXHAUSTION_CREATIVE_OK actual_frame=1 no_target_hit=1 food_inventory_exact=1");
+
+        let mut blocked=fixture(0.,GameMode::Survival,true);
+        blocked.survival.inventory.slots[0]=Some(ItemStack::new(&blocked.items,ITEM_SHIELD,1));
+        let wear=blocked.survival.inventory.held().unwrap().durability.unwrap();
+        // The existing native raise/hold API earns the blocking state,
+        // then actual ordinary AI contact is filtered by the real App.
+        blocked.grabbed=true;blocked.mouse_right=true;
+        assert!(blocked.shield.begin_in_hand(&blocked.survival,crate::shield::ShieldHand::Main));
+        for _ in 0..5{blocked.shield.advance_hands(&blocked.survival,DT);}
+        assert!(blocked.shield.is_blocking_in_hands(&blocked.survival));
+        native_frame(&mut blocked,0.);
+        assert_eq!(blocked.survival.health,20.);
+        assert_eq!(blocked.mobs[0].attack_cooldown,1.);
+        assert_eq!(blocked.player.knockback,Vec3::ZERO);
+        assert_eq!(blocked.survival.inventory.held().unwrap().durability,Some(wear-4));
+        assert_eq!(blocked.survival.inventory.count_item(ITEM_SHIELD),1);
+        println!("INCOMING_MELEE_EXHAUSTION_SHIELD_OK actual_frame=1 actual_native_zombie_cooldown=1 hp20=1 shield_wear4=1 food_exact=1");
+    }
+}
+// END ordinary incoming melee exhaustion diagnostic.
