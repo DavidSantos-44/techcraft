@@ -92,8 +92,13 @@ def focus(h):
     sw,sh=u.GetSystemMetrics(0),u.GetSystemMetrics(1)
     u.SetWindowPos(h,None,4,4,min(1040,sw-8),min(750,sh-8),0x44);time.sleep(.8)
 
-def screenshot(h,path,menu=False,pause=False):
-    assert not(menu and pause)
+def native_gold(row):
+    # Native COLOR_GOLD inner diamond. Same geometry/color threshold
+    # independently observed on R8/R9 Title and R8 Worlds screenshots.
+    return all(r>=200 and g>=160 and b<=180 and r>g and g-b>=25 for r,g,b in row)
+
+def screenshot(h,path,menu=False,pause=False,title=False,readiness=False):
+    assert sum((menu,pause,title))<=1 and (not readiness or menu)
     assert u.GetForegroundWindow()==h
     rect=wintypes.RECT();p=wintypes.POINT();assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(p))
     w,height=rect.right-rect.left,rect.bottom-rect.top
@@ -112,6 +117,37 @@ def screenshot(h,path,menu=False,pause=False):
             for dx in (-2,0,2):
                 for dy in (-3,0,3):
                     sampling+=f'$px=$b.GetPixel({x+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
+        if readiness:
+            # Additional selected-card diamond witness, not a relaxation
+            # of the original six-card right-edge color classifier.
+            aspect=w/height
+            diamond=round(w*(1-width/2+.030/aspect)/2)
+            assert height*.014/2>3.,("world diamond too small",w,height)
+            for i in range(6):
+                y=round(height*(.25375+.0775*i))
+                for dx in (-1,0,1):
+                    for dy in (-1,0,1):
+                        sampling+=f'$px=$b.GetPixel({diamond+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
+        sampling+="Write-Output ($samples -join ';')\n"
+    elif title:
+        # Native title_buttons_with_update, updater off: four cards,
+        # width=clamp(1.28/aspect,.42,1.84), h=.125 gap=.042 top=.175.
+        # Right-edge body samples avoid fitted text, selected Jogar has
+        # a native gold right-side diamond at x1+.034/aspect.
+        aspect=w/height;width=max(.42,min(1.84,1.28/aspect))
+        x=int(w*(1+width/2)/2-.012*height)
+        diamond=round(w*(1+width/2+.034/aspect)/2)
+        assert height*.015/2>3.,("title diamond too small",w,height)
+        sampling="$samples=@()\n"
+        for i in range(4):
+            y=round(height*(.44375+.0835*i))
+            for dx in (-2,0,2):
+                for dy in (-2,0,2):
+                    sampling+=f'$px=$b.GetPixel({x+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
+        y=round(height*.44375)
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                sampling+=f'$px=$b.GetPixel({diamond+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
         sampling+="Write-Output ($samples -join ';')\n"
     elif pause:
         # Native centered_buttons: 3 enabled cards, width=clamp(1.02/aspect,.36,1.84),
@@ -146,15 +182,20 @@ $g.Dispose();$b.Dispose()"""
     result=subprocess.check_output(["powershell.exe","-NoProfile","-Command",cmd],text=True,timeout=30).strip().splitlines()
     colors=int(result[0]);assert colors>=32 and plain(path).stat().st_size>1000,(path,colors)
     digest=sha(path)
-    if not(menu or pause):return digest
+    if not(menu or pause or title):return digest
     assert len(result)==2,(path,result)
     pixels=[tuple(map(int,x.split(","))) for x in result[1].split(";")]
-    assert len(pixels)==54 and all(len(p)==3 and all(0<=v<=255 for v in p) for p in pixels)
+    assert len(pixels)==(45 if title else 108 if readiness else 54) and all(len(p)==3 and all(0<=v<=255 for v in p) for p in pixels)
     def category(rgb):
         r,g,b=rgb
         if g-r>=20 and g-b>=20:return "active"
         if b-g>=12 and g-r>=12:return "blue" # includes hover
         return "ambiguous"
+    if title:
+        rows=[{category(p) for p in pixels[i*9:(i+1)*9]} for i in range(4)]
+        selected_gold=native_gold(pixels[36:])
+        print(f"COMPOSITE_PHYSICAL_TITLE_PIXELS file={path.name} rows={rows} selected_gold={selected_gold} samples={pixels}",flush=True)
+        return digest,rows==[{"active"},{"blue"},{"blue"},{"blue"}] and selected_gold
     if pause:
         body=[pixels[i*9:(i+1)*9] for i in range(3)]
         diamonds=[pixels[(i+3)*9:(i+4)*9] for i in range(3)]
@@ -163,7 +204,14 @@ $g.Dispose();$b.Dispose()"""
         return digest,rows,body,diamonds
     rows=[{category(p) for p in pixels[i*9:(i+1)*9]} for i in range(6)]
     print(f"COMPOSITE_PHYSICAL_WORLD_CARD_COLORS file={path.name} rows={rows} samples={pixels}",flush=True)
-    assert rows.count({"active"})==1 and rows.count({"blue"})==5,(path,rows)
+    correct=rows.count({"active"})==1 and rows.count({"blue"})==5
+    if readiness:
+        golds=[native_gold(pixels[(i+6)*9:(i+7)*9]) for i in range(6)]
+        selected=rows.index({"active"}) if correct else None
+        correct=correct and golds.count(True)==1 and golds[selected]
+        print(f"COMPOSITE_PHYSICAL_WORLDS_READY_PIXELS file={path.name} selected={selected} golds={golds} exact_pattern={correct}",flush=True)
+        return digest,selected if correct else None
+    assert correct,(path,rows)
     return digest,rows.index({"active"})
 
 def order(root,on,env,out,label):
@@ -324,9 +372,49 @@ def observed_save_title(p,h,stdout,path,offset,screens,label):
             print(f"COMPOSITE_PHYSICAL_PAUSE_FAILURE_CAPTURE_ERROR {err}",flush=True)
         raise
 
+
+def observe_title(h,screens,label,phase):
+    # Read-only bounded observation, never repeat input while a real
+    # frame is stale. Every raw sample and PNG remains in evidence.
+    for attempt in range(6):
+        digest,ready=screenshot(h,screens/(f"{label}-title-{phase}-{attempt}.png"),title=True)
+        if ready:
+            print(f"COMPOSITE_PHYSICAL_TITLE_READY phase={phase} selected_play=0 four_cards_exact=1 gold_diamond=1 sha={digest} attempt={attempt}",flush=True)
+            return
+        time.sleep(.5)
+    raise AssertionError(f"actual Title/Jogar presentation ambiguous: {label} phase={phase}; no further input")
+
+def physical_play_enter_once(h):
+    vk=13;assert u.GetForegroundWindow()==h
+    assert not(u.GetAsyncKeyState(vk)&0x8000),"Enter already held before Title transition"
+    scan=u.MapVirtualKeyW(vk,4);assert scan==0x1c and u.MapVirtualKeyW(scan,3)==vk
+    def emit(flags):
+        i=INPUT();i.type=1;i.union.ki=KEYBDINPUT(0,scan,flags,0,0)
+        assert u.SendInput(1,ctypes.byref(i),ctypes.sizeof(i))==1
+    emit(8)
+    try:
+        time.sleep(.18)
+        assert u.GetForegroundWindow()==h and u.GetAsyncKeyState(vk)&0x8000,"OS Title Enter press not observed"
+    finally:
+        emit(10)
+    time.sleep(.32)
+    assert u.GetForegroundWindow()==h and not(u.GetAsyncKeyState(vk)&0x8000),"OS Title Enter release not observed"
+    print("COMPOSITE_PHYSICAL_TITLE_ENTER_OK scan=1c reverse=13 flags=8/10 async_down_up=1 foreground=1 queued=2 one_submit=1",flush=True)
+
+def observe_worlds(h,screens,label):
+    for attempt in range(6):
+        digest,selected=screenshot(h,screens/(f"{label}-worlds-ready-{attempt}.png"),menu=True,readiness=True)
+        if selected is not None:
+            print(f"COMPOSITE_PHYSICAL_WORLDS_READY selected={selected} six_cards_exact=1 gold_diamond=1 sha={digest} attempt={attempt}",flush=True)
+            return
+        time.sleep(.5)
+    raise AssertionError(f"actual Worlds presentation ambiguous: {label}; no further input")
+
 def enter(p,h,root,row,stdout,screens,label,on,env):
     before=save_map(root);offset=len(read(stdout));play_offset=offset;path=root/"mundos"/row["slug"]/"mundo.dvxl"
-    key(h,13);time.sleep(1.4) # Title Play -> actual native Worlds
+    observe_title(h,screens,label,"before-play")
+    physical_play_enter_once(h)
+    observe_worlds(h,screens,label)
     native_order,a_ticks_before=order(root,on,env,screens,label)
     index=native_order.index(row)
     is_a=row["slug"]=="qa-modelos-nativos-199-204"
@@ -346,6 +434,7 @@ def enter(p,h,root,row,stdout,screens,label,on,env):
     offset=len(read(stdout))
     observed_save_title(p,h,stdout,path,offset,screens,label);time.sleep(2)
     screenshot(h,screens/(label+"-saved-title.png"))
+    observe_title(h,screens,label,"after-save")
     now=save_map(root)
     assert all(before[k]==now[k] for k in before if k!=row["slug"])
     assert "Você morreu." not in read(stdout)[play_offset:],"native player died before physical save/title"

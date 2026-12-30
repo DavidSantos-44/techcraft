@@ -34,9 +34,9 @@ jobs:
           import json,os,pathlib,subprocess,tomllib
           base="16f1b85c4f093c4505ca9924772940ae12ecdd6b"
           def git(*args):return subprocess.check_output(["git",*args])
-          r8_head="dd839bd6b70b616a889904ab51f9c6f849905cfa";r7_head="65efe897892b940641a3427cd68b6af2487b7588";r6_head="4d35c398858113d7aab34f59bb104e62543d4314";previous="78ac8befddebd087c46ad54cd513d16a710f0a54";r4_head="b48cb9ea72554b95ff1bf74005db6efc796c6117";r3="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
-          assert git("rev-parse","HEAD^").decode("ascii").strip()==r8_head and git("rev-parse",r8_head+"^").decode("ascii").strip()==r7_head and git("rev-parse",r7_head+"^").decode("ascii").strip()==r6_head and git("rev-parse",r6_head+"^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r4_head and git("rev-parse",r4_head+"^").decode("ascii").strip()==r3 and git("rev-parse",r3+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
-          assert set(git("-C","..","diff","--name-only",r8_head,"HEAD").decode("utf-8").splitlines())=={
+          r9_head="a0c3a7693c0549e024a198ed5034ec4bdc30e370";r8_head="dd839bd6b70b616a889904ab51f9c6f849905cfa";r7_head="65efe897892b940641a3427cd68b6af2487b7588";r6_head="4d35c398858113d7aab34f59bb104e62543d4314";previous="78ac8befddebd087c46ad54cd513d16a710f0a54";r4_head="b48cb9ea72554b95ff1bf74005db6efc796c6117";r3="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==r9_head and git("rev-parse",r9_head+"^").decode("ascii").strip()==r8_head and git("rev-parse",r8_head+"^").decode("ascii").strip()==r7_head and git("rev-parse",r7_head+"^").decode("ascii").strip()==r6_head and git("rev-parse",r6_head+"^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r4_head and git("rev-parse",r4_head+"^").decode("ascii").strip()==r3 and git("rev-parse",r3+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
+          assert set(git("-C","..","diff","--name-only",r9_head,"HEAD").decode("utf-8").splitlines())=={
               ".github/workflows/package-approved-native-visuals.yml","qa-trabalho/integracao/approved_native_visual_windows_gui.py"}
           allow={".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs",
                  "qa-trabalho/integracao/approved_native_visual_package.py","qa-trabalho/integracao/approved_native_visual_windows_gui.py",
@@ -58,11 +58,18 @@ jobs:
           assert b"prepare_at_clock(&root,FIXTURE,true,crate::native_world_clock::Clock::from_parts(6000,0,0,true).unwrap())" in new
           assert b"COMPOSITE_PACKAGE_A_NOON_BYTES_OK only_native_day_and_crc=1" in new and b"COMPOSITE_PACKAGE_A_RELEASE_READER_OK" in new
           gui="qa-trabalho/integracao/approved_native_visual_windows_gui.py"
-          old_gui=git("show",previous+":"+gui);r6_gui=git("show",r6_head+":"+gui);r7_gui=git("show",r7_head+":"+gui);r8_gui=git("show",r8_head+":"+gui);new_gui=git("show","HEAD:"+gui)
+          old_gui=git("show",previous+":"+gui);r6_gui=git("show",r6_head+":"+gui);r7_gui=git("show",r7_head+":"+gui);r8_gui=git("show",r8_head+":"+gui);r9_gui=git("show",r9_head+":"+gui);new_gui=git("show","HEAD:"+gui)
           assert old_gui.count(b"cwd=on.parent(),env=options")==1 and r6_gui==old_gui.replace(b"cwd=on.parent(),env=options",b"cwd=on.parent,env=options")
           assert git("rev-parse",r7_head+":"+gui).decode("ascii").strip()=="d5402ca7963460e253a91618ce3225de711a3678"
           assert git("rev-parse",r8_head+":"+gui).decode("ascii").strip()=="5cead090cea8ad68ca9f1d14c432e3dce063fcff"
-          assert git("rev-parse","HEAD:"+gui).decode("ascii").strip()=="928a6de8f2aafc84b027801db6e15ad7e8ed99a1"
+          assert git("rev-parse",r9_head+":"+gui).decode("ascii").strip()=="928a6de8f2aafc84b027801db6e15ad7e8ed99a1"
+          assert git("rev-parse","HEAD:"+gui).decode("ascii").strip()=="b15a6ef907d497c3b18f961fd302322da744bde1"
+          def span(data,start,end):return data[data.index(start):data.index(end)]
+          assert span(new_gui,b"LOOP_END=",b"def guard_negatives")==span(r9_gui,b"LOOP_END=",b"def guard_negatives")
+          assert span(new_gui,b"def physical_escape_once",b"def observe_title").rstrip()==span(r9_gui,b"def physical_escape_once",b"def enter").rstrip()
+          assert b"COMPOSITE_PHYSICAL_TITLE_READY" in new_gui and b"COMPOSITE_PHYSICAL_TITLE_ENTER_OK" in new_gui and b"COMPOSITE_PHYSICAL_WORLDS_READY" in new_gui
+          assert b"key(h,13);time.sleep(1.4) # Title Play" not in new_gui
+          print("COMPOSITE_TITLE_WORLDS_SCOPE_OK exact_gui_only=1 title_gold=1 world_gold=1 one_enter=1 terminal_exact=1 pause_exact=1")
           assert b"COMPOSITE_PHYSICAL_PRECLOSE_OK" in new_gui and b"COMPOSITE_NATIVE_TERMINAL_SHUTDOWN_OK" in new_gui
           assert b"COMPOSITE_SHUTDOWN_POLICY_CONTROL_OK" in new_gui and b"gpu: device perdido (Dropped): Device dropped." in new_gui
           print("COMPOSITE_NATIVE_TERMINAL_SCOPE_OK exact_gui_only=1 preclose_live_errors_forbidden=1 terminal_drop_exact=1 raw_prefixes=2")
