@@ -1,0 +1,98 @@
+name: Isolated native Magma foreground geometry witness
+on:
+  push:
+    branches: [dot/qa-ordinary-magma-physical-geometry]
+permissions:
+  contents: read
+jobs:
+  geometry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Exact isolated geometry-only source and prior
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 3b4d24500d1e6b6801908ac7473991e074d497c7
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/gate-ordinary-magma-physical-geometry.yml docs/QA-ORDINARY-MAGMA-PHYSICAL-GEOMETRY.md qa-trabalho/integracao/ordinary_magma_physical_geometry.rs)"
+          test "$(git diff --diff-filter=A --name-only HEAD^ HEAD | wc -l)" -eq 3
+          git diff --exit-code HEAD^ HEAD -- jogo
+          test "$(git rev-parse HEAD:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
+          test "$(git rev-parse HEAD:jogo/src/shell.rs)" = d2ef98a984334b2458e695f1a5bc2f02e035e6ad
+          test "$(git rev-parse HEAD:jogo/src/hud.rs)" = 6fa1bd814158e235a2c192ace18d79b76a0fc029
+          git fetch --no-tags --depth=1 origin c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse FETCH_HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git worktree add --detach "$RUNNER_TEMP/geometry-c1" FETCH_HEAD
+          test "$(git rev-parse FETCH_HEAD:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
+          test "$(git rev-parse FETCH_HEAD:jogo/src/shell.rs)" = d2ef98a984334b2458e695f1a5bc2f02e035e6ad
+          test "$(git rev-parse FETCH_HEAD:jogo/src/hud.rs)" = 5d22a13ca34d892c0bdd3292a2a602199c3b2693
+          mkdir -p "$RUNNER_TEMP/geometry-evidence" "$RUNNER_TEMP/geometry-empty-java" "$RUNNER_TEMP/geometry-empty-appdata"
+          mkdir -p jogo/examples "$RUNNER_TEMP/geometry-c1/jogo/examples"
+          test ! -e jogo/examples/ordinary_magma_physical_geometry.rs
+          test ! -e "$RUNNER_TEMP/geometry-c1/jogo/examples/ordinary_magma_physical_geometry.rs"
+          cp qa-trabalho/integracao/ordinary_magma_physical_geometry.rs jogo/examples/
+          cp qa-trabalho/integracao/ordinary_magma_physical_geometry.rs "$RUNNER_TEMP/geometry-c1/jogo/examples/"
+          cmp jogo/examples/ordinary_magma_physical_geometry.rs "$RUNNER_TEMP/geometry-c1/jogo/examples/ordinary_magma_physical_geometry.rs"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Build and execute native current and exact prior geometry only
+        run: |
+          set -euo pipefail
+          export MINECRAFT_HOME="$(cygpath -w "$RUNNER_TEMP/geometry-empty-java" 2>/dev/null || printf '%s' "$RUNNER_TEMP/geometry-empty-java")"
+          export APPDATA="$(cygpath -w "$RUNNER_TEMP/geometry-empty-appdata" 2>/dev/null || printf '%s' "$RUNNER_TEMP/geometry-empty-appdata")"
+          evidence="$RUNNER_TEMP/geometry-evidence"
+          for ref in current c1; do
+            if [ "$ref" = current ]; then root="$PWD"; else root="$RUNNER_TEMP/geometry-c1"; fi
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/geometry-target-$ref"
+            cargo build --locked --manifest-path "$root/jogo/Cargo.toml" --no-default-features --features main-consolidada --example ordinary_magma_physical_geometry 2>&1 | tee "$evidence/$ref-build.log"
+            p="$CARGO_TARGET_DIR/debug/examples/ordinary_magma_physical_geometry"
+            if [ "$RUNNER_OS" = Windows ]; then p="$p.exe"; fi
+            "$p" self-test > "$evidence/$ref-self-test.log" 2> "$evidence/$ref-self-test.stderr"
+            test ! -s "$evidence/$ref-self-test.stderr"
+            test "$(grep -c '^MAGMA_PHYSICAL_GEOMETRY_OK ' "$evidence/$ref-self-test.log")" -eq 5
+            for wh in 800x600 1024x768 1000x700 1016x731 1920x1080; do
+              w="${wh%x*}"; h="${wh#*x}"
+              "$p" ui "$w" "$h" > "$evidence/$ref-$wh.txt" 2> "$evidence/$ref-$wh.stderr"
+              test ! -s "$evidence/$ref-$wh.stderr"
+              grep -Fx "MAGMA_PHYSICAL_GEOMETRY_OK width=$w height=$h no_screen_or_app=1" "$evidence/$ref-$wh.txt"
+              test "$(grep -c '^MAGMA_GEOMETRY_GLYPH_OK ' "$evidence/$ref-$wh.txt")" -eq 13
+              grep -q '^MAGMA_GEOMETRY_HEART_OK .*hp_states=21 .*creative_scene_unknown=1' "$evidence/$ref-$wh.txt"
+            done
+            if "$p" ui 640 480 > "$evidence/$ref-refusal.txt" 2> "$evidence/$ref-refusal.stderr"; then
+              echo 'unsupported size was accepted'; exit 1
+            fi
+            grep -q 'unsupported native client size' "$evidence/$ref-refusal.stderr"
+            test ! -s "$evidence/$ref-refusal.txt"
+          done
+          cmp "$evidence/current-self-test.log" "$evidence/c1-self-test.log"
+          for wh in 800x600 1024x768 1000x700 1016x731 1920x1080; do
+            cmp "$evidence/current-$wh.txt" "$evidence/c1-$wh.txt"
+            sha256sum "$evidence/current-$wh.txt"
+          done
+          echo 'MAGMA_PHYSICAL_GEOMETRY_PRIOR_EXACT_OK current_c1=5 no_screen_or_app=1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: magma-native-geometry-${{ matrix.os }}
+          path: ${{ runner.temp }}/geometry-evidence
+          if-no-files-found: warn
