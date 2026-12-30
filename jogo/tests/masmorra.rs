@@ -192,7 +192,8 @@ fn chamada_refugio_toque_e_velocidade() {
         assert!(block_drops(id, d, p, None, &r, None, true).is_empty());
         assert_eq!(
             block_drops(id, d, p, Some(ferramenta), &r, None, true)[0].item,
-            ItemId(id.0)
+            [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,
+                ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][i]
         );
         assert!(
             break_time(d, None, &r, GameMode::Survival)

@@ -1293,9 +1293,15 @@ pub fn block_drops_with(
     has_entity: bool,
 ) -> Vec<ItemStack> {
     #[cfg(feature="qa-masmorra")]
-    if crate::masmorra::infestacao(block).is_some(){
+    if let Some(variant)=crate::masmorra::infestacao(block){
         return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
-            vec![ItemStack::new(registry,crate::item::ItemId(block.0),1)]
+            let item=if explosion_radius.is_none()&&has_entity{
+                use crate::item::{ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,
+                    ITEM_MOSSY_STONE_BRICKS,ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS};
+                [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,
+                    ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][variant]
+            }else{crate::item::ItemId(block.0)};
+            vec![ItemStack::new(registry,item,1)]
         }else{Vec::new()};
     }
     if crate::block::cake_bites(block).is_some() {
@@ -1434,8 +1440,8 @@ pub fn block_drops(
     )
 }
 
-// Read-only behavioral diagnostic: this test records the exact historical
-// output, not desired behavior. See docs/infested-silk-touch-diagnostic.md.
+// Native regular item mapping for manual Silk Touch; archive/catalog and
+// non-manual contexts retain the independently observed old behavior.
 #[cfg(all(test,feature="qa-masmorra"))]
 #[test]
 fn infested_silk_touch_native_registry_diagnostic() {
@@ -1473,14 +1479,25 @@ fn infested_silk_touch_native_registry_diagnostic() {
         let raw=block_drops_with(None,id,d,p,Some(silk),&items,None,true);
         let actual=block_drops(id,d,p,Some(silk),&items,None,true);
         assert_eq!(actual,raw);
-        assert_eq!(actual,vec![ItemStack::new(&items,historical,1)]);
-        assert_ne!(actual[0].item,expected,"diagnostic must not claim a correction");
+        assert_eq!(actual,vec![ItemStack::new(&items,expected,1)]);
+        assert_ne!(actual[0].item,historical);
+        assert_eq!(items.get(actual[0].item).unwrap().places,Some(ordinary));
+        // Explosion and nonentity contexts are intentionally not changed.
+        for (radius,entity) in [(None,false),(Some(2.0),true),(Some(2.0),false)]{
+            let previous=vec![ItemStack::new(&items,historical,1)];
+            assert_eq!(block_drops_with(None,id,d,p,Some(silk),&items,radius,entity),previous);
+            assert_eq!(block_drops(id,d,p,Some(silk),&items,radius,entity),previous);
+            for held in [None,Some(plain)]{
+                assert!(block_drops_with(None,id,d,p,held,&items,radius,entity).is_empty());
+                assert!(block_drops(id,d,p,held,&items,radius,entity).is_empty());
+            }
+        }
         let time=break_time(d,Some(plain),&items,GameMode::Survival).unwrap();
         let ordinary_time=break_time(blocks.get(ordinary),Some(plain),&items,GameMode::Survival).unwrap();
         assert!(time<ordinary_time);
-        println!("INFESTED_SILK_REGISTRY_MISMATCH variant={i} infested_block={} observed_item={} observed_places={} expected_item={} expected_places={} count=1 plain_empty=1 hand_empty=1 break_time={time:.5} ordinary_time={ordinary_time:.5}",id.0,actual[0].item.0,items.get(actual[0].item).unwrap().places.unwrap().0,expected.0,ordinary.0);
+        println!("INFESTED_SILK_REGISTRY_CORRECTED variant={i} infested_block={} observed_item={} observed_places={} expected_item={} expected_places={} count=1 plain_empty=1 hand_empty=1 break_time={time:.5} ordinary_time={ordinary_time:.5}",id.0,actual[0].item.0,items.get(actual[0].item).unwrap().places.unwrap().0,expected.0,ordinary.0);
     }
     let stone=block_drops_with(None,STONE,blocks.get(STONE),p,Some(silk),&items,None,true);
     assert_eq!(stone,vec![ItemStack::new(&items,ITEM_STONE,1)]);
-    println!("INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK observed_mismatches=6 runtime_raw_equal=6 regular_stone_control=1");
+    println!("INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK regular_manual=6 runtime_raw_equal=6 prior_nonmanual_contexts=18 regular_stone_control=1");
 }

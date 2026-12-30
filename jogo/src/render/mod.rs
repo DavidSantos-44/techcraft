@@ -29363,8 +29363,7 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
 
-// This is evidence of an ordinary native mining discrepancy, not a new
-// player capability. Each authored case is independent and uses real
+// Corrected ordinary native mining: each authored case is independent and uses real
 // selection, held-left break_tick, native drop/wear and Peixe admission.
 #[cfg(all(test,feature="qa-masmorra"))]
 #[test]
@@ -29391,7 +29390,7 @@ fn infested_silk_touch_native_app_diagnostic(){
         regular.into_iter().enumerate().map(|(i,expected)|{
             let id=infestada(i);
             assert_ne!(ItemId(id.0),expected);
-            ("silk",id,GameMode::Survival,Difficulty::Normal,Some(true),Some(ItemId(id.0)),0,i==0)
+            ("silk",id,GameMode::Survival,Difficulty::Normal,Some(true),Some(expected),0,i==0)
         }).collect();
     cases.extend([
         ("plain",infestada(0),GameMode::Survival,Difficulty::Normal,Some(false),None,1,true),
@@ -29400,6 +29399,39 @@ fn infested_silk_touch_native_app_diagnostic(){
         ("creative",infestada(0),GameMode::Creative,Difficulty::Normal,Some(false),None,0,false),
         ("ordinary",STONE,GameMode::Survival,Difficulty::Normal,Some(true),Some(ITEM_STONE),0,false),
     ]);
+    let ordinary_blocks=[STONE,crate::block::COBBLESTONE,crate::block::STONE_BRICKS,
+        crate::estruturas_menores::MOSSY_STONE_BRICKS,crate::estruturas_restantes::CRACKED_STONE_BRICKS,
+        crate::estruturas_menores::CHISELED_STONE_BRICKS];
+    let prove_place=|app:&mut App,item:ItemId,ordinary:BlockId|{
+        assert_eq!(app.items.get(item).unwrap().places,Some(ordinary));
+        // Collect the actual mined drop through the native pickup routine
+        // with an authored stationary player next to it; no forced delay.
+        app.player.pos=Vec3::new(at.x as f32+0.5,150.,at.z as f32+0.5);
+        let mut received=0;
+        for _ in 0..80{
+            received+=update_drops(&mut app.drops,&app.world,app.player.pos,
+                &mut app.survival.inventory,&app.items,0.05);
+            if app.drops.is_empty(){break;}
+        }
+        assert_eq!(received,1);assert!(app.drops.is_empty());
+        assert_eq!(app.survival.inventory.count_item(item),1);
+        let slot=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|s|s.item==item)).unwrap();
+        app.survival.inventory.set_selected(slot);
+        assert_eq!(app.held_stack().map(|s|s.item),Some(item));
+        let support=at+IVec3::new(0,-2,0);
+        let placed=support+IVec3::new(0,1,0);
+        app.player.pos=feet;
+        let d=Vec3::new(support.x as f32+0.5,support.y as f32+1.,support.z as f32+0.5)-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        let hit=raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.).expect("placement support");
+        assert_eq!((hit.block,hit.place_pos()),(support,placed));
+        assert_eq!(app.world.get_block(placed),AIR);
+        app.use_right(true);
+        assert_eq!(app.world.get_block(placed),ordinary);
+        assert_eq!(app.survival.inventory.count_item(item),0);
+        assert!(app.world.masmorra.peixes.is_empty());
+        println!("INFESTED_SILK_APP_PLACEMENT item={} ordinary_block={} native_pickup=1 real_right_use=1 debit=1",item.0,ordinary.0);
+    };
     let mut cold=0;
     for (i,(label,id,mode,difficulty,tool,drop_item,fish_count,cold_case)) in cases.into_iter().enumerate(){
         let mut app=Box::new(App::build(AudioEngine::silent_for_test));
@@ -29464,6 +29496,20 @@ fn infested_silk_touch_native_app_diagnostic(){
             assert_eq!(read.world.masmorra.peixes,fish);
             assert_eq!(read.world.drop_records().iter().map(|d|(d.stack.item,d.stack.count)).collect::<Vec<_>>(),expected);
             assert_eq!(read.player.unwrap().survival.inventory.held(),after);
+            if let Some(witness)=std::env::var_os("TECHCRAFT_INFESTED_SILK_WITNESS"){
+                use std::io::Write;
+                let witness=std::path::PathBuf::from(witness);
+                let folder_meta=std::fs::symlink_metadata(&witness).unwrap();
+                assert!(folder_meta.is_dir()&&!folder_meta.file_type().is_symlink());
+                let marker=witness.join("infested-silk-ci.txt");
+                let meta=std::fs::symlink_metadata(&marker).unwrap();
+                assert!(meta.is_file()&&!meta.file_type().is_symlink());
+                assert_eq!(std::fs::read(marker).unwrap(),b"INFESTED SILK CI WITNESS 1\n");
+                let mut file=std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(witness.join(format!("{label}.dvxl"))).unwrap();
+                file.write_all(&bytes).unwrap();file.sync_all().unwrap();
+            }
+            if label=="silk"{prove_place(&mut app,drop_item.unwrap(),ordinary_blocks[i]);}
             drop(app);
             let mut reopened=Box::new(App::build(AudioEngine::silent_for_test));
             reopened.current_world=Some(entry);reopened.load_save_from(&path).expect("cold native App load");
@@ -29473,8 +29519,10 @@ fn infested_silk_touch_native_app_diagnostic(){
             assert_eq!(reopened.held_stack(),after);
             assert_eq!(std::fs::read(&path).unwrap(),bytes,"cold load must not rewrite save");
             cold+=1;println!("INFESTED_SILK_APP_COLD case={label} current_reader=1 fresh_app=1 item_wear_exact=1 unchanged_archive=1 bytes={}",bytes.len());
+        }else if label=="silk"{
+            prove_place(&mut app,drop_item.unwrap(),ordinary_blocks[i]);
         }
     }
     assert_eq!(cold,2);
-    println!("INFESTED_SILK_APP_DIAGNOSTIC_OK observed_mismatches=6 controls=5 actual_held_left=11 native_cold=2");
+    println!("INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2");
 }

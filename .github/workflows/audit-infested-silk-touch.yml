@@ -1,7 +1,7 @@
-name: Infested Silk Touch native discrepancy diagnostic only
+name: Infested Silk Touch native manual correction QA
 on:
   push:
-    branches: ['dot/qa-infested-silk-touch-diagnostic']
+    branches: ['dot/qa-infested-silk-touch-fix']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,40 +18,67 @@ env:
   CARGO_PROFILE_TEST_OPT_LEVEL: '1'
   CARGO_PROFILE_TEST_INCREMENTAL: 'false'
 jobs:
-  infested-silk-touch-diagnostic:
+  infested-silk-touch-fix:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Exact parent and test-only append scope
+      - name: Exact parent and one manual-loot production change
+        id: scope
         shell: bash
         run: |
           python - <<'PY'
           import pathlib,subprocess
-          base="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          base="87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a"
           assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
           paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
-          assert paths=={"jogo/src/survival.rs","jogo/src/render/mod.rs",".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},paths
-          for path,fun in [
-              ("jogo/src/survival.rs",b"infested_silk_touch_native_registry_diagnostic"),
-              ("jogo/src/render/mod.rs",b"infested_silk_touch_native_app_diagnostic"),
-          ]:
+          assert paths=={"jogo/src/survival.rs","jogo/src/render/mod.rs","jogo/tests/masmorra.rs",".github/workflows/audit-infested-silk-touch.yml","jogo/docs/infested-silk-touch-diagnostic.md"},paths
+          def data(path):
               old=subprocess.check_output(["git","show",base+":"+path])
               new=subprocess.check_output(["git","show","HEAD:"+path])
-              working=pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")
-              assert working==new and new.startswith(old),"existing source bytes changed: "+path
-              append=new[len(old):]
-              assert append.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
-              assert append.count(b'#[test]')==1 and append.count(b'fn '+fun+b'(')==1
-              assert append.count(b'\nfn ')==1
-          print("INFESTED_SILK_SOURCE_SCOPE_OK exact_parent=1 paths=4 production_prefixes_exact=2")
+              assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
+              return old,new
+          old,new=data("jogo/src/survival.rs")
+          old_prod,_,_=old.partition(b"// Read-only behavioral diagnostic:")
+          new_prod,sep,_=new.partition(b"// Native regular item mapping")
+          assert sep
+          a=b'''    if crate::masmorra::infestacao(block).is_some(){
+                  return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
+                      vec![ItemStack::new(registry,crate::item::ItemId(block.0),1)]
+                  }else{Vec::new()};
+              }'''
+          b=b'''    if let Some(variant)=crate::masmorra::infestacao(block){
+                  return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
+                      let item=if explosion_radius.is_none()&&has_entity{
+                          use crate::item::{ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,
+                              ITEM_MOSSY_STONE_BRICKS,ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS};
+                          [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,
+                              ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][variant]
+                      }else{crate::item::ItemId(block.0)};
+                      vec![ItemStack::new(registry,item,1)]
+                  }else{Vec::new()};
+              }'''
+          assert old_prod.count(a)==1 and new_prod==old_prod.replace(a,b)
+          old,new=data("jogo/src/render/mod.rs")
+          old_prod,sep,old_test=old.partition(b"// This is evidence of an ordinary native mining discrepancy,")
+          assert sep and old_test.count(b"fn infested_silk_touch_native_app_diagnostic(")==1
+          new_prod,sep,new_test=new.partition(b"// Corrected ordinary native mining:")
+          assert sep and new_prod==old_prod
+          assert new_test.count(b"fn infested_silk_touch_native_app_diagnostic(")==1
+          assert new_test.count(b"app.survival.inventory.set_selected(slot);")==1
+          assert new_test.count(b"assert_eq!(app.held_stack().map(|s|s.item),Some(item));")==1
+          old,new=data("jogo/tests/masmorra.rs")
+          a=b"            ItemId(id.0)\n        );"
+          b=b"            [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,\n                ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][i]\n        );"
+          assert old.count(a)==1 and new==old.replace(a,b)
+          print("INFESTED_SILK_CORRECTION_SCOPE_OK exact_parent=1 paths=5 production_branch=1 old_integration_assertion=1")
           PY
       - uses: dtolnay/rust-toolchain@stable
       - name: Linux compile dependencies
@@ -62,26 +89,123 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
-      - name: Six exact registry and native runtime loot receipts
+      - name: Prepare exact previous native source in disposable worktree
+        id: prior
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior"
+          git worktree add --detach "$old" 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
+          test "$(git -C "$old" rev-parse HEAD)" = 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
+          git -C "$old" diff --exit-code
+      - name: Verbatim previous R2 registry and native App diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior"
+          test "$(git -C "$old" rev-parse HEAD)" = 87afc950cdd3dc3adfdacb4a1c93c2c5e39a409a
+          git -C "$old" diff --exit-code
+          cd "$old/jogo"
+          cargo test --locked --no-default-features --features main-consolidada --lib survival::infested_silk_touch_native_registry_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-registry-prior.log"
+          [ "$(grep -c 'INFESTED_SILK_REGISTRY_MISMATCH variant=' "$RUNNER_TEMP/infested-silk-registry-prior.log")" -eq 6 ]
+          grep -q 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK observed_mismatches=6 runtime_raw_equal=6 regular_stone_control=1' "$RUNNER_TEMP/infested-silk-registry-prior.log"
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_silk_touch_native_app_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-app-prior.log"
+          grep -q 'INFESTED_SILK_APP_DIAGNOSTIC_OK observed_mismatches=6 controls=5 actual_held_left=11 native_cold=2' "$RUNNER_TEMP/infested-silk-app-prior.log"
+          git diff --exit-code
+      - name: Six regular manual results and 18 preserved nonmanual contexts
         working-directory: jogo
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked --no-default-features --features main-consolidada --lib survival::infested_silk_touch_native_registry_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-registry.log"
-          [ "$(grep -c 'INFESTED_SILK_REGISTRY_MISMATCH variant=' "$RUNNER_TEMP/infested-silk-registry.log")" -eq 6 ]
-          grep -q 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK observed_mismatches=6 runtime_raw_equal=6 regular_stone_control=1' "$RUNNER_TEMP/infested-silk-registry.log"
-      - name: Real App held-left mining and current native archive cold load
+          [ "$(grep -c 'INFESTED_SILK_REGISTRY_CORRECTED variant=' "$RUNNER_TEMP/infested-silk-registry.log")" -eq 6 ]
+          grep -q 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK regular_manual=6 runtime_raw_equal=6 prior_nonmanual_contexts=18 regular_stone_control=1' "$RUNNER_TEMP/infested-silk-registry.log"
+      - name: Actual native held-left, pickup/right-use, wear and cold saves
         working-directory: jogo
         shell: bash
         run: |
           set -euo pipefail
+          export TECHCRAFT_INFESTED_SILK_WITNESS="$RUNNER_TEMP/infested-silk-witness"
+          mkdir "$TECHCRAFT_INFESTED_SILK_WITNESS"
+          printf 'INFESTED SILK CI WITNESS 1\n' > "$TECHCRAFT_INFESTED_SILK_WITNESS/infested-silk-ci.txt"
           cargo test --locked --no-default-features --features main-consolidada --lib render::infested_silk_touch_native_app_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-app.log"
-          grep -q 'INFESTED_SILK_APP_DIAGNOSTIC_OK observed_mismatches=6 controls=5 actual_held_left=11 native_cold=2' "$RUNNER_TEMP/infested-silk-app.log"
+          grep -q 'INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2' "$RUNNER_TEMP/infested-silk-app.log"
+          test -s "$TECHCRAFT_INFESTED_SILK_WITNESS/silk.dvxl"
+          test -s "$TECHCRAFT_INFESTED_SILK_WITNESS/plain.dvxl"
+      - name: Independently compiled previous reader on actual corrected archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior"
+          cd "$old/jogo"
+          test ! -e examples/infested_silk_prior_reader.rs
+          cat > examples/infested_silk_prior_reader.rs <<'RS'
+          use jogo_voxel::{block::AIR,item::{ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE,ITEM_STONE},
+              enchant::Enchantment,math::IVec3,save};
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::args_os().nth(1).expect("witness root"));
+              assert_eq!(std::fs::read(root.join("infested-silk-ci.txt")).unwrap(),b"INFESTED SILK CI WITNESS 1\n");
+              let reg=ItemRegistry::new();
+              let at=IVec3::new(8,151,8);
+              for label in ["silk","plain"]{
+                  let path=root.join(format!("{label}.dvxl"));let bytes=std::fs::read(&path).unwrap();
+                  let load=save::game_from_bytes(&bytes).expect("previous native reader");
+                  assert_eq!(load.world.get_block(at),AIR);
+                  let mut tool=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+                  tool.durability=tool.durability.map(|d|d-1);
+                  if label=="silk"{
+                      tool.enchants.set(Enchantment::SilkTouch,1);
+                      assert_eq!(load.world.drop_records().len(),1);
+                      assert_eq!(load.world.drop_records()[0].stack,ItemStack::new(&reg,ITEM_STONE,1));
+                      assert!(load.world.masmorra.peixes.is_empty());
+                  }else{
+                      assert!(load.world.drop_records().is_empty());
+                      assert_eq!(load.world.masmorra.peixes.len(),1);
+                      assert_eq!(load.world.masmorra.peixes[0].vida,8.);
+                      assert_eq!(load.world.masmorra.peixes[0].pos.block_pos(),at);
+                  }
+                  assert_eq!(load.player.unwrap().survival.inventory.held(),Some(tool));
+                  assert_eq!(std::fs::read(path).unwrap(),bytes);
+                  println!("INFESTED_SILK_PRIOR_READER case={label} native_read=1 exact_item_wear=1 exact_fish=1 unchanged=1 bytes={}",bytes.len());
+              }
+          }
+          RS
+          git diff --exit-code
+          cargo run --locked --no-default-features --features main-consolidada --example infested_silk_prior_reader -- "$RUNNER_TEMP/infested-silk-witness" 2>&1 | tee "$RUNNER_TEMP/infested-silk-prior-reader.log"
+          grep -q 'INFESTED_SILK_PRIOR_READER case=silk native_read=1' "$RUNNER_TEMP/infested-silk-prior-reader.log"
+          grep -q 'INFESTED_SILK_PRIOR_READER case=plain native_read=1' "$RUNNER_TEMP/infested-silk-prior-reader.log"
+      - name: Existing survival inventory equipment mining pickup save controls
+        if: always() && !cancelled() && steps.scope.outcome == 'success'
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --test survival -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-silk-survival.log"
+      - name: Exact previous and current masmorra target, preserve all failures
+        if: always() && !cancelled() && steps.scope.outcome == 'success' && steps.prior.outcome == 'success'
+        shell: bash
+        run: |
+          set -uo pipefail
+          old="$RUNNER_TEMP/infested-silk-prior/jogo"
+          current="$GITHUB_WORKSPACE/jogo"
+          (cd "$old" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-prior.log"
+          prior_code=${PIPESTATUS[0]}
+          (cd "$current" && cargo test --locked --no-default-features --features main-consolidada --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infested-silk-masmorra-current.log"
+          current_code=${PIPESTATUS[0]}
+          echo "INFESTED_SILK_MASMORRA_STATUS prior=$prior_code current=$current_code"
+          # No classifier that turns inherited failures green.
+          [ "$prior_code" -eq 0 ] && [ "$current_code" -eq 0 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: infested-silk-diagnostic-${{ matrix.os }}-logs
+          name: infested-silk-fix-${{ matrix.os }}-logs
           path: |
+            ${{ runner.temp }}/infested-silk-registry-prior.log
+            ${{ runner.temp }}/infested-silk-app-prior.log
             ${{ runner.temp }}/infested-silk-registry.log
             ${{ runner.temp }}/infested-silk-app.log
+            ${{ runner.temp }}/infested-silk-prior-reader.log
+            ${{ runner.temp }}/infested-silk-survival.log
+            ${{ runner.temp }}/infested-silk-masmorra-prior.log
+            ${{ runner.temp }}/infested-silk-masmorra-current.log
           if-no-files-found: warn
