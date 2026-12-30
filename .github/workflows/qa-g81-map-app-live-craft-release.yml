@@ -1,7 +1,7 @@
-name: MLC exact optimized Windows external launcher validation
+name: MLC exact optimized Windows external launcher validation and retain
 on:
   push:
-    branches: ['dot/qa-g81-map-app-live-craft-release']
+    branches: ['dot/qa-g81-map-app-live-craft-release-retain']
 permissions:
   contents: read
 env:
@@ -35,10 +35,13 @@ jobs:
           parent=e2022ffca274b524b06b966d45488147a28e7c06
           r4=e2b80b688dd1bd0e4965acddd7ff913a8d76f44d
           r5=96c95a1ee4282d91f1751ce80b6dd18390ed34ad
-          test "$(git rev-parse HEAD^)" = "$r5"
+          r6=f7c0aa9a5c3914c1cee35d600161421af3a89dd3
+          test "$(git rev-parse HEAD^)" = "$r6"
+          test "$(git rev-parse "$r6^")" = "$r5"
           test "$(git rev-parse "$r5^")" = "$r4"
-          test "$(git rev-parse HEAD~6)" = "$parent"
-          diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r5" HEAD | sort)
+          test "$(git rev-parse HEAD~7)" = "$parent"
+          test "$(git diff --name-only "$r6" HEAD)" = .github/workflows/qa-g81-map-app-live-craft-release.yml
+          diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r5" "$r6" | sort)
           diff -u <(printf "%s\n" .github/workflows/qa-g81-map-app-live-craft-release.yml qa-trabalho/integracao/map_app_live_craft_process.py | sort) <(git diff --name-only "$r4" "$r5" | sort)
           cat > "$RUNNER_TEMP/mlc-release-allow.txt" <<'TXT'
           .github/workflows/qa-g81-map-app-live-craft-release.yml
@@ -230,7 +233,7 @@ jobs:
               grep -Fq 'MLC_RECIPROCAL_OLD_SCOPE_OK own_positive=1 three_full=3 three_stripped=3 unchanged=7' "$q/$cap-prior-$mode.log"
             done
           done
-      - name: Final validation only, no artifact upload
+      - name: Final complete R6 validation and exact retained seven-file ZIP
         shell: bash
         run: |
           set -euo pipefail
@@ -238,4 +241,73 @@ jobs:
           test "$(sha256sum < "$q/outer.mcq2" | cut -d' ' -f1)" = 8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f
           test -s "$q/disposable.zip"
           test "$(sha256sum < "$q/disposable.zip" | cut -d' ' -f1)" = "$(cat "$q/archive.sha256")"
-          echo MLC_RELEASE_VALIDATION_OK exact_release=1 cap1=1 cap0_external=1 native_a_b_c=2 old_reader_sets=2 reciprocal_sets=2 no_product_source_change=1 no_upload=1
+          for cap in cap1 cap0;do
+            grep -Fq 'MLC_PROCESS_OK rejected=28 actual_native_craft=1 actual_output_roi=1 actual_air_use=1 stages_saved_cold=3 actual_atomic_save=3 final_cold=2 stale_temp=2 map_id=0 far46=1 full2032=1 actual_clock=1 native_movement=1 no_ordinary=1' "$q/gui-$cap.log"
+          done
+          python - "$(cygpath -w "$q")" <<'PY'
+          import hashlib,importlib.util,pathlib,re,shutil,sys,zipfile
+          sys.dont_write_bytecode=True
+          q=pathlib.Path(sys.argv[1])
+          helper_path=pathlib.Path("qa-trabalho/integracao/map_app_live_craft_release.py")
+          spec=importlib.util.spec_from_file_location("mlc_exact_r6_release",helper_path)
+          helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
+          archive=q/"disposable.zip";archive_bytes=archive.read_bytes()
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          digest=sha(archive_bytes)
+          assert digest==(q/"archive.sha256").read_text().strip()
+          exe=q/"app.exe";initial=(q/"outer.mcq2").read_bytes()
+          assert helper.SOURCE=="e2022ffca274b524b06b966d45488147a28e7c06"
+          assert helper.INITIAL_SHA=="8e3a1b1d94451957b7cf65c59684bf5b595edbaf54b862f98105c4ce78ac6d4f"
+          assert sha(initial)==helper.INITIAL_SHA
+          expected=helper.package_bytes(exe,initial)
+          exact_names={"TechCraft.exe","atualizador.txt","map-app-live-craft-manifest.txt","Jogar-Mapa.cmd","qa-map-app-live-craft/qa-map-app-live-craft-root.txt","qa-map-app-live-craft/mundos/qa-map-app-live-craft/mundo.dvxl","qa-map-app-live-craft/mundos/qa-map-app-live-craft/qa-map-app-live-craft-room.txt"}
+          assert helper.PACKAGE=="Mapa-MLC" and set(expected)==exact_names and len(expected)==7
+          with zipfile.ZipFile(archive,"r") as z:
+              infos=z.infolist()
+              assert len(infos)==7 and {i.filename for i in infos}=={"Mapa-MLC/"+n for n in exact_names}
+              assert z.testzip() is None
+              for i in infos:
+                  assert not i.is_dir() and not i.flag_bits&1 and i.external_attr>>16==0o100644
+                  member=i.filename.removeprefix("Mapa-MLC/")
+                  assert i.file_size==len(expected[member]) and z.read(i)==expected[member]
+          assert expected["atualizador.txt"]==b"off\n"
+          manifest=expected["map-app-live-craft-manifest.txt"]
+          assert manifest==f"TECHCRAFT MAP APP LIVE CRAFT MANIFEST 1\nsource={helper.SOURCE}\nexe_sha256={sha(exe.read_bytes())}\ninitial_sha256={helper.INITIAL_SHA}\nseed=815431\nupdater=off\n".encode()
+          rois=[]
+          for cap in ("cap1","cap0"):
+              lines=(q/f"gui-{cap}.log").read_bytes().splitlines()
+              rows=[re.fullmatch(rf"MLC_RELEASE_COLD_ROI_OK capture={cap} actual_pixels=65536 sha=([0-9a-f]{{64}}) same_reference={'1' if cap=='cap0' else '0'}",ln.decode("ascii")) for ln in lines if ln.startswith(b"MLC_RELEASE_COLD_ROI_OK ")]
+              assert len(rows)==2 and all(rows)
+              rois.extend(m.group(1) for m in rows)
+          assert len(set(rois))==1
+          retained=q/"retained";retained.mkdir()
+          target=retained/"TechCraft-Mapa-MLC.zip"
+          shutil.copyfile(archive,target)
+          assert target.read_bytes()==archive_bytes and sha(target.read_bytes())==digest and list(retained.iterdir())==[target]
+          print(f"MLC_RELEASE_RETAIN_OK archive_sha256={digest} bytes={len(archive_bytes)} exe_sha256={sha(exe.read_bytes())} manifest_sha256={sha(manifest)} cold_roi_sha256={rois[0]} members=7 exact_validated_archive=1 no_assets=1 updater_off=1",flush=True)
+          PY
+          cmp "$q/disposable.zip" "$q/retained/TechCraft-Mapa-MLC.zip"
+          test "$(sha256sum < "$q/retained/TechCraft-Mapa-MLC.zip" | cut -d' ' -f1)" = "$(cat "$q/archive.sha256")"
+          echo MLC_RELEASE_VALIDATION_OK exact_release=1 cap1=1 cap0_external=1 native_a_b_c=2 old_reader_sets=2 reciprocal_sets=2 no_product_source_change=1 retention_ready=1
+      - name: Retain only the exact validated behavior archive
+        id: retain
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Mapa-MLC-validated
+          path: ${{ runner.temp }}/mlc-release/retained/TechCraft-Mapa-MLC.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Exact retained archive artifact receipt
+        if: success()
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.retain.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.retain.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mlc-release"
+          test -n "$ARTIFACT_ID" && test -n "$ARTIFACT_DIGEST"
+          test "$(sha256sum < "$q/retained/TechCraft-Mapa-MLC.zip" | cut -d' ' -f1)" = "$(cat "$q/archive.sha256")"
+          printf 'MLC_RELEASE_ARTIFACT_OK artifact_id=%s artifact_digest=%s archive_sha256=%s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" "$(cat "$q/archive.sha256")"
