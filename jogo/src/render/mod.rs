@@ -29641,3 +29641,109 @@ mod ordinary_starvation_prior_controls {
     }
 }
 // END ordinary starvation exact prior controls.
+
+
+// BEGIN ordinary Peaceful hunger diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_peaceful_hunger_diagnostic {
+    use super::*;
+    use crate::{block::AIR,shell::Difficulty};
+    const DT:f32=0.05;
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const FRAMES:usize=20;
+
+    fn native_fixture(difficulty:Difficulty,mode:GameMode,saturation:f32)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.settings.difficulty=difficulty;a.survival=SurvivalState::new();
+        a.survival.mode=mode;a.survival.health=20.;a.survival.hunger=20.;
+        // Authored legitimate near-threshold initial state, not a
+        // claim of natural exhaustion accumulation from fresh spawn.
+        a.survival.saturation=saturation;a.survival.exhaustion=3.8;
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none());
+        a
+    }
+    #[derive(Debug,PartialEq)]
+    struct Trace{
+        pos:Vec3,hunger:f32,saturation:f32,exhaustion:f32,
+    }
+    fn run(difficulty:Difficulty,mode:GameMode,saturation:f32,sprint:bool)->Vec<Trace>{
+        let mut a=native_fixture(difficulty,mode,saturation);
+        // Real held-state input to the ordinary App frame update; no
+        // window events or physical keyboard delivery asserted here.
+        assert!(!a.ui_open);
+        a.keys.insert(KeyCode::KeyW);
+        if sprint{a.keys.insert(KeyCode::ShiftLeft);}
+        let mut out=Vec::new();
+        for frame in 1..=FRAMES{
+            assert!(a.update_world_if_playing(DT));
+            assert_eq!(a.screen,ShellScreen::Playing);
+            assert!(a.player.on_ground&&!a.player.in_water&&!a.player.in_lava);
+            assert_eq!(a.player.sprinting,sprint);
+            assert!((a.player.pos.y-FEET.y).abs()<0.01);
+            assert!(a.player.pos.x>FEET.x&&a.player.pos.x<13.);
+            assert!((a.player.pos.z-FEET.z).abs()<0.01);
+            assert_eq!(a.survival.health,20.);
+            assert!(a.survival.inventory.slots.iter().all(Option::is_none));
+            assert!(a.survival.offhand().is_none()&&a.survival.armor.iter().all(Option::is_none));
+            assert!(a.current_world.is_none());
+            let t=Trace{pos:a.player.pos,hunger:a.survival.hunger,saturation:a.survival.saturation,exhaustion:a.survival.exhaustion};
+            println!("PEACEFUL_HUNGER_FRAME difficulty={difficulty:?} mode={mode:?} initial_sat={saturation} sprint={sprint} frame={frame} x={} y={} z={} hunger={} sat={} exhaustion={}",t.pos.x,t.pos.y,t.pos.z,t.hunger,t.saturation,t.exhaustion);
+            out.push(t);
+        }
+        let distance=out.last().unwrap().pos.x-FEET.x;
+        assert!(distance>0.);
+        if sprint&&mode==GameMode::Survival{assert!(distance>2.1);}
+        out
+    }
+    #[test]
+    fn ordinary_peaceful_hunger_app_observed(){
+        for saturation in [0.,1.]{
+            let normal=run(Difficulty::Normal,GameMode::Survival,saturation,true);
+            let peaceful=run(Difficulty::Peaceful,GameMode::Survival,saturation,true);
+            // Diagnose the current behavior exactly, not the desired
+            // policy. Both modes currently take the same movement cost.
+            assert_eq!(peaceful,normal);
+            let crossing=normal.iter().position(|t|if saturation==0.{t.hunger<20.}else{t.saturation<saturation}).expect("actual threshold crossing");
+            let first=&normal[crossing];
+            assert_eq!(first.hunger,if saturation==0.{19.}else{20.});
+            assert_eq!(first.saturation,0.);
+            assert!(first.exhaustion<0.1);
+            assert!(normal[..crossing].iter().all(|t|t.hunger==20.&&t.saturation==saturation&&t.exhaustion<4.));
+            assert!(normal[crossing..].iter().all(|t|t.hunger==first.hunger&&t.saturation==0.&&t.exhaustion<4.));
+            println!("PEACEFUL_HUNGER_THRESHOLD_OBSERVED initial_sat={saturation} actual_frame={} movement={} final_hunger={} final_sat={} equal_normal=1",crossing+1,normal.last().unwrap().pos.x-FEET.x,first.hunger,first.saturation);
+        }
+        for difficulty in [Difficulty::Normal,Difficulty::Peaceful]{
+            for (mode,sprint) in [(GameMode::Survival,false),(GameMode::Creative,true)]{
+                let trace=run(difficulty,mode,0.,sprint);
+                assert!(trace.iter().all(|t|t.hunger==20.&&t.saturation==0.&&t.exhaustion.to_bits()==3.8f32.to_bits()));
+                println!("PEACEFUL_HUNGER_CONTROL_OK difficulty={difficulty:?} mode={mode:?} sprint={sprint} unchanged_food=1");
+            }
+        }
+        println!("PEACEFUL_HUNGER_NATIVE_DIAGNOSTIC_OK full_app_frames=160 authored_threshold=1 real_held_keys=1 physical_os_claim=0 matching_normal_drain=1 saturation_first_control=1 walking_creative_controls=4");
+    }
+    #[test]
+    fn ordinary_peaceful_hunger_low_state_observation(){
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        for difficulty in [Difficulty::Normal,Difficulty::Peaceful]{
+            a.settings.difficulty=difficulty;a.survival=SurvivalState::new();
+            a.survival.health=9.;a.survival.hunger=9.;a.survival.saturation=0.;a.survival.exhaustion=0.;
+            for _ in 0..200{
+                a.tick_survival_effects(DT);
+                assert_eq!((a.survival.health,a.survival.hunger,a.survival.saturation,a.survival.exhaustion),(9.,9.,0.,0.));
+            }
+            println!("PEACEFUL_LOW_RECOVERY_OBSERVATION difficulty={difficulty:?} app_tick_frames=200 health9_to9=1 hunger9_to9=1 not_a_fix=1");
+        }
+    }
+}
+// END ordinary Peaceful hunger diagnostic.
