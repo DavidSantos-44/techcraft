@@ -1,0 +1,105 @@
+name: Ordinary Creeper emitted block light
+on:
+  push:
+    branches: ['dot/qa-ordinary-creeper-block-light']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-creeper-block-light
+      - name: Exact source-only scope and prior G77 and G82 guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git fetch --no-tags --depth=1 origin bcc1dc4cae3c665db0b6c16447101d73d0a062f5 5221573605ecaed7bea28852e49616f0ee2867bf
+          python - <<'PY'
+          import subprocess
+          def git(*args):
+              return subprocess.check_output(["git",*args])
+          path="jogo/src/mobs.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={path,".github/workflows/gate-ordinary-creeper-block-light.yml","docs/QA-CREEPER-ORDINARY-BLOCK-LIGHT.md"}
+          marker=b"\n\n// BEGIN ordinary Creeper emitted-light regression (test only)."
+          old=git("show","HEAD^:"+path)
+          candidate=git("show","HEAD:"+path)
+          prod,fixture=candidate.split(marker,1)
+          a=b"if effective_sky > 7.0 || block > 7 {"
+          b=b"if effective_sky > 7.0 || block > 7 || (kind == MobKind::Creeper && block != 0) {"
+          assert old.count(a)==1 and prod==old.replace(a,b,1)
+          assert fixture.count(b"const PRIOR_WITNESS:bool=false;")==1
+          app=git("show","HEAD:jogo/src/render/mod.rs")
+          assert b"self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none())" in app
+          for ref in ("bcc1dc4cae3c665db0b6c16447101d73d0a062f5","5221573605ecaed7bea28852e49616f0ee2867bf"):
+              earlier=git("show",ref+":"+path)
+              assert b"if kind==MobKind::Creeper {" in earlier and b"||world.get_light(feet).1!=0{continue;}" in earlier
+          print("ORDINARY_CREEPER_SOURCE_SCOPE_OK exact_parent=1 native_App_entry=1 G77_G82_guard=2")
+          PY
+      - name: Candidate ordinary main profile and bare profile
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features main-consolidada --lib ordinary_creeper_block_light_native_spawner -- --nocapture | tee "$RUNNER_TEMP/creeper-current.log"
+          grep -Fq 'ORDINARY_CREEPER_BLOCK_LIGHT_OK prior=false' "$RUNNER_TEMP/creeper-current.log"
+          test "$(grep -c 'CREEPER_BLOCK_LIGHT_REFUSED prior=false' "$RUNNER_TEMP/creeper-current.log")" = 2
+          cargo test --locked --no-default-features --lib ordinary_creeper_block_light_native_spawner -- --nocapture | tee "$RUNNER_TEMP/creeper-bare.log"
+          grep -Fq 'ORDINARY_CREEPER_BLOCK_LIGHT_OK prior=false' "$RUNNER_TEMP/creeper-bare.log"
+      - name: Exact parent production source plus the identical appended test
+        run: |
+          set -euo pipefail
+          trap 'git show HEAD:jogo/src/mobs.rs > jogo/src/mobs.rs' EXIT
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          def source(ref): return subprocess.check_output(["git","show",ref+":jogo/src/mobs.rs"])
+          marker=b"\n\n// BEGIN ordinary Creeper emitted-light regression (test only)."
+          fixture=source("HEAD").split(marker,1)[1]
+          assert fixture.count(b"const PRIOR_WITNESS:bool=false;")==1
+          path=Path("jogo/src/mobs.rs")
+          path.write_bytes(source("HEAD^")+marker+fixture.replace(b"const PRIOR_WITNESS:bool=false;",b"const PRIOR_WITNESS:bool=true;",1))
+          PY
+          (cd jogo && cargo test --locked --no-default-features --features main-consolidada --lib ordinary_creeper_block_light_native_spawner -- --nocapture) | tee "$RUNNER_TEMP/creeper-prior.log"
+          grep -Fq 'ORDINARY_CREEPER_BLOCK_LIGHT_OK prior=true' "$RUNNER_TEMP/creeper-prior.log"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          def lines(name,prior):
+              return {l.replace("prior="+prior,"prior=normalized") for l in (Path(os.environ["RUNNER_TEMP"])/name).read_text(encoding="utf-8").splitlines() if l.startswith("CREEPER_BLOCK_LIGHT_BODY_OK ")}
+          old=lines("creeper-prior.log","true")
+          new=lines("creeper-current.log","false")
+          assert len(old)==15 and len(new)==13
+          assert old-new=={l for l in old if "kind=Creeper light=" in l and ("light=1 " in l or "light=7 " in l)}
+          assert not new-old
+          print("ORDINARY_CREEPER_PARENT_CONTROL_OK unchanged_body_and_rng=13 prior_lit_creeper=2 current_refused=2")
+          PY
+      - name: Candidate source restored exactly
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          assert Path("jogo/src/mobs.rs").read_bytes()==subprocess.check_output(["git","show","HEAD:jogo/src/mobs.rs"])
+          PY

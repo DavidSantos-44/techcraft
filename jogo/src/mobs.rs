@@ -7334,7 +7334,7 @@ impl Spawner {
                     // Hostil pede escuro: luz do céu efetiva baixa ou noite.
                     let (sky, block) = world.get_light(feet);
                     let effective_sky = sky as f32 * sun_elevation.max(0.0);
-                    if effective_sky > 7.0 || block > 7 {
+                    if effective_sky > 7.0 || block > 7 || (kind == MobKind::Creeper && block != 0) {
                         continue;
                     }
                 }
@@ -7417,3 +7417,125 @@ pub fn charge_at_strike(mobs:&mut [Mob],strike:Vec3){
         }
     }
 }
+
+
+// BEGIN ordinary Creeper emitted-light regression (test only).
+#[cfg(test)]
+mod ordinary_creeper_block_light_contract {
+    use super::*;
+    use crate::{block::{AIR,STONE,TORCH},chunk::{Chunk,ChunkPos}};
+
+    // The workflow uses the very same test on the exact parent with only
+    // this test constant switched. Production code is the parent's bytes.
+    const PRIOR_WITNESS:bool=false;
+    const PLAYER:Vec3=Vec3{x:0.5,y:81.,z:0.5};
+
+    fn draw(state:&mut u64)->u64{
+        let mut x=*state;
+        x^=x>>12;x^=x<<25;x^=x>>27;*state=x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn initial(seed:u64)->u64{seed^0x5EED_5EED|1}
+    fn select(roll:u64)->MobKind{
+        match roll%100{0..=17=>MobKind::Enderman,18..=44=>MobKind::Spider,
+            45..=64=>MobKind::Skeleton,65..=84=>MobKind::Creeper,_=>MobKind::Zombie}
+    }
+    fn position(state:&mut u64)->IVec3{
+        let angle=(draw(state)%6283) as f32/1000.;
+        let dist=18.+(draw(state)%1800) as f32/100.;
+        IVec3::new((PLAYER.x+angle.cos()*dist).floor()as i32,81,
+                   (PLAYER.z+angle.sin()*dist).floor()as i32)
+    }
+    fn fixture_seed(kind:MobKind)->(u64,IVec3,u64,u64,[IVec3;6]){
+        // Select from numeric RNG only, before inspecting any world or result.
+        for seed in 0..4096{
+            let mut state=initial(seed);
+            if select(draw(&mut state))!=kind{continue;}
+            let rays=std::array::from_fn(|_|position(&mut state));
+            let feet=rays[0];
+            if rays[1..].contains(&feet){continue;}
+            if [7,13].iter().any(|&d|rays.contains(&(feet+IVec3::new(d,0,0)))){continue;}
+            let mut expected=initial(seed);draw(&mut expected);
+            assert_eq!(position(&mut expected),feet);
+            let body_seed=draw(&mut expected);
+            return(seed,feet,body_seed,expected,rays);
+        }
+        panic!("no numeric fixture seed for {kind:?}");
+    }
+    fn world_for(feet:IVec3,rays:[IVec3;6],light:u8)->World{
+        assert!([0,1,7].contains(&light));
+        let mut w=World::new(197);
+        // Only one supported sampled column. A second legitimate stone
+        // supports the torch, outside every sampled column.
+        let mut positions=Vec::new();
+        for p in rays.into_iter().chain((0..=13).map(|x|feet+IVec3::new(x,0,0))){
+            let cp=ChunkPos::from_world(p.x,p.z);
+            if !positions.contains(&cp){positions.push(cp);}
+        }
+        w.insert_chunks_batch(positions.iter().copied().map(Chunk::new).collect());
+        w.set_block_quiet(feet+IVec3::new(0,-1,0),STONE);
+        if light!=0{
+            let emitter=feet+IVec3::new(14-i32::from(light),0,0);
+            w.set_block_quiet(emitter+IVec3::new(0,-1,0),STONE);
+            w.set_block_quiet(emitter,TORCH);
+            assert_eq!(w.registry.get(TORCH).emission,14);
+        }
+        w.relight_positions(&positions);
+        assert_eq!(w.get_block(feet),AIR);
+        assert_eq!(w.get_light(feet),(15,light),"native propagated block light");
+        assert_eq!(w.surface_height(feet.x,feet.z),80);
+        for p in &rays[1..]{assert_eq!(w.surface_height(p.x,p.z),-1);}
+        w
+    }
+
+    #[test]
+    fn ordinary_creeper_block_light_native_spawner(){
+        for kind in [MobKind::Creeper,MobKind::Enderman,MobKind::Spider,MobKind::Skeleton,MobKind::Zombie]{
+            let (seed,feet,body_seed,expected_rng,rays)=fixture_seed(kind);
+            for light in [0,1,7]{
+                let w=world_for(feet,rays,light);
+                let mut spawner=Spawner::new(seed);
+                // Real legacy ordinary spawn entry called by App's
+                // ordinary update. No directly constructed admitted body.
+                let admitted=spawner.tick_difficulty_passivos(&w,&[],PLAYER,0.,1.,12,false);
+                assert_eq!(spawner.timer,2.);
+                let expected_to_spawn=PRIOR_WITNESS||kind!=MobKind::Creeper||light==0;
+                if expected_to_spawn{
+                    let actual=admitted.expect("ordinary body");
+                    let expected=Mob::new(kind,Vec3::new(feet.x as f32+0.5,81.,feet.z as f32+0.5),body_seed);
+                    #[cfg(feature="qa-slime-census-native")]
+                    let expected={let mut m=expected;m.positive_ordinary_spawn();m};
+                    assert_eq!(format!("{actual:?}"),format!("{expected:?}"),"whole native body");
+                    assert_eq!(spawner.rng,expected_rng,"legacy successful draw stream");
+                    println!("CREEPER_BLOCK_LIGHT_BODY_OK prior={} kind={kind:?} light={light} seed={seed} id={} rng={:016x}",PRIOR_WITNESS,actual.id,spawner.rng);
+                }else{
+                    assert!(admitted.is_none(),"lit Creeper must not enter");
+                    // Exactly one original kind draw and six original
+                    // spatial attempts; no seed draw for a rejected cell,
+                    // no new kind draw. Not equality with prior bright path.
+                    let mut retry=initial(seed);draw(&mut retry);
+                    for _ in 0..6{position(&mut retry);}
+                    assert_eq!(spawner.rng,retry);
+                    println!("CREEPER_BLOCK_LIGHT_REFUSED prior={} light={light} kind_draws=1 spatial_attempts=6",PRIOR_WITNESS);
+                }
+                if kind==MobKind::Creeper{
+                    let mut peaceful=Spawner::new(seed);
+                    assert!(peaceful.tick_difficulty_passivos(&w,&[],PLAYER,0.,1.,0,false).is_none());
+                    assert_eq!(peaceful.rng,initial(seed));
+                    let occupied_cap=Mob::new(MobKind::Zombie,PLAYER,991);
+                    let mut capped=Spawner::new(seed);
+                    assert!(capped.tick_difficulty_passivos(&w,&[occupied_cap],PLAYER,0.,1.,1,false).is_none());
+                    assert_eq!(capped.rng,initial(seed));
+                    // Retain the original effective skylight veto.
+                    let mut sky=Spawner::new(seed);
+                    assert!(sky.tick_difficulty_passivos(&w,&[],PLAYER,0.3,1.,12,false).is_some()==expected_to_spawn);
+                    let mut too_bright=Spawner::new(seed);
+                    assert!(too_bright.tick_difficulty_passivos(&w,&[],PLAYER,0.9,1.,12,false).is_none());
+                    assert_eq!(too_bright.rng,initial(seed)); // daytime hostile admission veto
+                }
+            }
+        }
+        println!("ORDINARY_CREEPER_BLOCK_LIGHT_OK prior={} native_propagation=3 kind_controls=4 cap=1 peaceful=1",PRIOR_WITNESS);
+    }
+}
+// END ordinary Creeper emitted-light regression.
