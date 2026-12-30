@@ -30901,3 +30901,142 @@ fn still_swim_previous_reader_actual(){
     println!("STILL_SWIM_PREVIOUS_READER_OK actual_native_files=2 food_position_stock_world_exact=1 raw_unchanged=2");
 }
 // END still-source swim previous native reader.
+
+
+// BEGIN ordinary zero-effective melee exhaustion diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_zero_melee_exhaustion_diagnostic{
+    use super::*;
+    use crate::{block::AIR,shell::Difficulty,item::{ITEM_WOODEN_SWORD,ITEM_IRON_SWORD,ITEM_STONE,ItemId}};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const TARGET:Vec3=Vec3{x:6.5,y:241.,z:8.5};
+    const ID:u64=197;
+    const DT:f32=0.05;
+
+    fn fixture(saturation:f32,weapon:ItemId,weak:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;
+        a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        let delta=TARGET+Vec3::new(0.,0.75,0.)-a.player.eye();
+        a.player.yaw=(-delta.x).atan2(-delta.z);
+        a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.mode=GameMode::Survival;
+        a.survival.health=20.;a.survival.hunger=10.;
+        // Legitimate authored near-threshold food and active effect;
+        // no claim of prior natural effort or potion consumption.
+        a.survival.saturation=saturation;a.survival.exhaustion=3.9;
+        if weak{a.survival.effects.apply(EffectKind::Weakness,0,90.);}
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,weapon,1));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        assert!(a.survival.inventory.held().unwrap().enchants.is_empty());
+        a.screen=ShellScreen::Playing;a.keys.clear();a.grabbed=true;a.mouse_left=true;
+        a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();assert!(a.current_world.is_none());
+        a.mobs.push(Mob::new(MobKind::Cow,TARGET,ID));
+        assert!(a.world.is_resident(TARGET.block_pos()));
+        assert_eq!(a.mobs[0].id,ID);assert_eq!(a.mobs[0].health,10.);
+        assert!(a.mouse_left&&a.grabbed&&!a.ui_open);
+        a
+    }
+    fn ray_contact(a:&App)->f32{
+        let eye=a.player.eye();let direction=a.player.look_dir();
+        let (index,dist)=nearest_mob_hit(&a.mobs,eye,direction,3.8).expect("real native Cow ray");
+        assert_eq!(a.mobs[index].id,ID);assert!(dist>0.&&dist<3.8);
+        dist
+    }
+    fn food(a:&App)->(f32,f32,f32){(a.survival.hunger,a.survival.saturation,a.survival.exhaustion)}
+    fn body(a:&App)->(Vec3,Vec3,f32,f32){
+        let m=&a.mobs[0];assert_eq!(m.id,ID);assert_eq!(m.kind,MobKind::Cow);
+        (m.pos,m.vel,m.health,m.hurt_timer)
+    }
+    #[test]
+    fn ordinary_zero_melee_exhaustion_native_observed(){
+        for sat in [0.,1.]{
+            for (weapon,weak,base,effective) in [
+                (ITEM_WOODEN_SWORD,true,4.,0.),
+                (ITEM_WOODEN_SWORD,false,4.,4.),
+                (ITEM_IRON_SWORD,true,6.,2.)]{
+                let mut a=fixture(sat,weapon,weak);
+                let dist=ray_contact(&a);
+                assert!(!raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_some_and(|b|b.distance<dist));
+                let held=a.survival.inventory.held().unwrap();
+                let wear=held.durability.unwrap();
+                let unaffected=a.survival.inventory.slots[1];
+                let counter=a.survival.use_counter;
+                let before=body(&a);
+                assert_eq!(attack_damage(Some(held),&a.items),base);
+                assert_eq!(a.survival.effects.attack_bonus(),if weak{-4.}else{0.});
+                assert_eq!((base+a.survival.effects.attack_bonus()).max(0.),effective);
+                // Real held-left ordinary break/attack dispatch, no
+                // synthetic strike/HP/durability application.
+                a.break_tick(DT);
+                assert_eq!(a.attack_cooldown,0.4);
+                assert_eq!(a.mobs.len(),1);assert!(a.drops.is_empty()&&a.orbs.is_empty());
+                assert_eq!(a.survival.health,20.);
+                assert_eq!(a.survival.inventory.held().unwrap().durability,Some(wear-1));
+                assert_eq!(a.survival.inventory.held().unwrap().item,weapon);
+                assert_eq!(a.survival.inventory.slots[1],unaffected);
+                assert_eq!(a.survival.use_counter,counter+1);
+                assert_eq!(food(&a),(if sat==0.{9.}else{10.},0.,0.));
+                if effective==0.{
+                    assert_eq!(body(&a),before);
+                    println!("ZERO_MELEE_EXHAUSTION_OBSERVED initial_sat={sat} actual_held_left=1 real_ray={dist} weak_i=1 base4_effective0=1 target_hp_hurt_vel_pos_exact=1 wear1=1 use_counter1=1 hunger={} saturation={} exhaustion={}",a.survival.hunger,a.survival.saturation,a.survival.exhaustion);
+                }else{
+                    assert_eq!(a.mobs[0].health,before.2-effective);
+                    assert!(a.mobs[0].hurt_timer>before.3&&a.mobs[0].vel!=before.1);
+                    println!("ZERO_MELEE_POSITIVE_CONTROL_OK initial_sat={sat} weapon={} weak={weak} base={base} effective={effective} hp={} wear1=1 food_debit=1",weapon.0,a.mobs[0].health);
+                }
+                let current_body=body(&a);let current_stock=a.survival.inventory.clone();
+                let current_food=food(&a);let current_counter=a.survival.use_counter;
+                a.break_tick(DT);
+                assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.4);
+                assert_eq!(body(&a),current_body);assert_eq!(a.survival.inventory,current_stock);
+                assert_eq!(a.survival.use_counter,current_counter);assert_eq!(food(&a),current_food);
+                println!("ZERO_MELEE_COOLDOWN_CONTROL_OK weak={weak} effective={effective} initial_sat={sat} second_held=1 no_second_debit=1");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_zero_melee_exhaustion_native_other_controls(){
+        for occluded in [false,true]{
+            let mut a=fixture(0.,ITEM_WOODEN_SWORD,true);
+            let before=body(&a);let stock=a.survival.inventory.clone();let foods=food(&a);let counter=a.survival.use_counter;
+            let wall=IVec3::new(5,242,8);
+            if occluded{
+                a.world.set_block_quiet(wall,STONE);
+                let dist=ray_contact(&a);
+                let hit=raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).expect("real closer wall");
+                assert_eq!(hit.block,wall);assert!(hit.distance<dist);
+            }else{
+                a.mobs.clear();
+                assert!(nearest_mob_hit(&a.mobs,a.player.eye(),a.player.look_dir(),3.8).is_none());
+            }
+            a.break_tick(DT);
+            assert_eq!(a.attack_cooldown,0.);
+            assert_eq!(a.survival.inventory,stock);assert_eq!(a.survival.use_counter,counter);
+            assert_eq!(food(&a),foods);assert!(a.drops.is_empty()&&a.orbs.is_empty());
+            if occluded{assert_eq!(body(&a),before);assert_eq!(a.world.get_block(wall),STONE);}
+            else{assert!(a.mobs.is_empty());}
+            println!("ZERO_MELEE_RAY_REJECTION_OK occluded={occluded} actual_held_left=1 no_melee=1 no_wear=1 food_exact=1");
+        }
+        let mut a=fixture(1.,ITEM_WOODEN_SWORD,true);
+        a.survival.mode=GameMode::Creative;
+        let dist=ray_contact(&a);
+        assert!(!raycast(&a.world,a.player.eye(),a.player.look_dir(),6.).is_some_and(|b|b.distance<dist));
+        let stock=a.survival.inventory.clone();let foods=food(&a);let counter=a.survival.use_counter;
+        a.break_tick(DT);
+        assert_eq!(a.attack_cooldown,0.4);assert!(a.mobs.is_empty());
+        assert_eq!(a.survival.inventory,stock);assert_eq!(food(&a),foods);assert_eq!(a.survival.use_counter,counter);
+        println!("ZERO_MELEE_CREATIVE_CONTROL_OK actual_ray=1 native_creative_kill=1 no_wear_food_debit=1");
+    }
+}
+// END ordinary zero-effective melee exhaustion diagnostic.
