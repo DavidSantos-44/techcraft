@@ -30501,3 +30501,140 @@ fn zombie_melee_previous_reader_actual(){
     println!("ZOMBIE_MELEE_PREVIOUS_READER_OK actual_native_files=2 exact_health_food_stock_world=1 raw_unchanged=2");
 }
 // END singleton Zombie melee previous native reader.
+
+
+// BEGIN ordinary submerged swimming exhaustion diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_swim_exhaustion_diagnostic{
+    use super::*;
+    use crate::{block::{AIR,WATER,FluidKind},shell::Difficulty,item::ITEM_STONE};
+    const FEET:Vec3=Vec3{x:4.5,y:244.5,z:8.5};
+    const DT:f32=0.05;
+    const FRAMES:usize=20;
+
+    fn fixture(mode:GameMode,saturation:f32,effort:f32)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        // Enclosed, all source water: safe depth and enough horizontal
+        // interior for the native one-second sprint-swim.
+        for x in 2..=13{for z in 2..=13{for y in 240..=248{
+            let id=if y==240||((x==2||x==13||z==2||z==13)&&y<248){STONE}
+                else if y==248{AIR}else{WATER};
+            a.world.set_block_quiet(IVec3::new(x,y,z),id);
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=false;
+        a.settings.difficulty=Difficulty::Normal;a.survival=SurvivalState::new();
+        a.survival.mode=mode;a.survival.health=20.;a.survival.hunger=10.;
+        a.survival.saturation=saturation;a.survival.exhaustion=effort;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none());a
+    }
+    fn stable_submerged(a:&App){
+        let (wet,flow)=crate::fluid::water_contact(&a.world,a.player.aabb(),true);
+        assert!(wet);assert_eq!(flow,Vec3::ZERO);
+        assert_eq!(a.world.get_block(a.player.pos.block_pos()),WATER);
+        assert_eq!(crate::fluid::fluid_at(&a.world,a.player.eye().block_pos()),Some(FluidKind::Water));
+        assert!(a.player.pos.y>241.2&&a.player.eye().y<247.7);
+        assert!(a.player.pos.x>3.3&&a.player.pos.x<12.5&&a.player.pos.z>3.3&&a.player.pos.z<12.5);
+        assert!(!a.player.flying&&!a.player.gliding&&!a.player.seated&&!a.player.on_ladder&&!a.player.on_scaffold);
+        assert!(a.boats.ridden().is_none()&&a.carts.ridden().is_none()&&a.horses.ridden().is_none()&&a.pig_mount.is_none());
+    }
+    #[derive(Debug)]
+    struct Observation{
+        horizontal:f32,vertical:f32,exhaustion:f32,hunger:f32,saturation:f32,first:Option<usize>,
+    }
+    fn observed(mode:GameMode,sat:f32,initial:f32,moving:bool,sprint:bool)->Observation{
+        let mut a=fixture(mode,sat,initial);
+        let inventory=a.survival.inventory.clone();
+        // Native App held states, not synthetic movement deltas or
+        // physical keyboard delivery claims.
+        if moving{a.keys.insert(KeyCode::KeyW);}
+        if sprint{a.keys.insert(KeyCode::ShiftLeft);}
+        let (mut h,mut s,mut e)=(10.,sat,initial);
+        let (mut horizontal,mut vertical)=(0.,0.);
+        let mut first=None;let mut actual_first=None;
+        for frame in 1..=FRAMES{
+            stable_submerged(&a);
+            let before=a.player.pos;
+            assert!(a.update_world_if_playing(DT));
+            assert_eq!(a.screen,ShellScreen::Playing);
+            assert!(a.player.in_water&&a.player.head_in_water&&!a.player.in_lava&&!a.player.on_ground);
+            assert_eq!(a.player.sprinting,moving&&sprint);
+            stable_submerged(&a);
+            assert_eq!(a.player.knockback,Vec3::ZERO);
+            let moved=a.player.pos-before;
+            let dxz=(moved.x*moved.x+moved.z*moved.z).sqrt();
+            horizontal+=dxz;vertical+=moved.y.abs();
+            let rate=if a.player.sprinting{0.1}else{0.01};
+            // Predictor for the *current* native horizontal effort,
+            // based on actual observed movement and existing food
+            // arithmetic. Not a Java 3-D/rounding/tick-phase claim.
+            if mode==GameMode::Survival&&dxz>0.0{
+                e+=dxz*rate;
+                while e>=4.{
+                    e-=4.;
+                    if first.is_none(){first=Some(frame);}
+                    if s>0.{s=(s-1.).max(0.);}else{h=(h-1.).max(0.);}
+                }
+            }
+            assert_eq!((a.survival.hunger.to_bits(),a.survival.saturation.to_bits(),a.survival.exhaustion.to_bits()),
+                (h.to_bits(),s.to_bits(),e.to_bits()));
+            if actual_first.is_none()&&(a.survival.hunger!=10.||a.survival.saturation!=sat){
+                actual_first=Some(frame);
+            }
+            assert_eq!(actual_first,first);
+            assert_eq!(a.survival.health,20.);assert_eq!(a.survival.inventory,inventory);
+            assert!(a.survival.offhand().is_none()&&a.survival.armor.iter().all(Option::is_none));
+            assert!(a.mobs.is_empty()&&a.drops.is_empty()&&a.orbs.is_empty()&&a.current_world.is_none());
+            println!("SWIM_EXHAUSTION_NATIVE_FRAME mode={mode:?} initial_sat={sat} initial_effort={initial} moving={moving} sprint={sprint} frame={frame} dxz={dxz} dy={} hunger={h} sat={s} effort={e} head_water=1 no_flow=1",moved.y);
+        }
+        assert!(vertical>0.);
+        if moving{assert!(horizontal>1.0);if sprint{assert!(horizontal>3.0);}}
+        else{assert_eq!(horizontal,0.);}
+        Observation{horizontal,vertical,exhaustion:e,hunger:h,saturation:s,first:actual_first}
+    }
+    #[test]
+    fn ordinary_swim_exhaustion_native_rates_observed(){
+        for sprint in [false,true]{
+            let zero=observed(GameMode::Survival,0.,0.,true,sprint);
+            assert_eq!(zero.first,None);
+            assert!((zero.exhaustion/zero.horizontal-if sprint{0.1}else{0.01}).abs()<1e-6);
+            assert_eq!((zero.hunger,zero.saturation),(10.,0.));
+            println!("SWIM_EXHAUSTION_RATE_OBSERVED sprint={sprint} horizontal={} vertical={} effort={} per_horizontal_meter={}",zero.horizontal,zero.vertical,zero.exhaustion,zero.exhaustion/zero.horizontal);
+            for sat in [0.,1.]{
+                let near=observed(GameMode::Survival,sat,3.8,true,sprint);
+                assert_eq!(near.horizontal.to_bits(),zero.horizontal.to_bits());
+                assert_eq!(near.vertical.to_bits(),zero.vertical.to_bits());
+                let measured=near.horizontal*if sprint{0.1}else{0.01};
+                // This assertion follows measured actual movement,
+                // not an invented fixed crossing ordinal.
+                assert_eq!(near.first.is_some(),3.8+measured>=4.);
+                if near.first.is_some(){
+                    assert_eq!((near.hunger,near.saturation),(if sat==0.{9.}else{10.},0.));
+                }else{
+                    assert_eq!((near.hunger,near.saturation),(10.,sat));
+                }
+                assert!(3.8+near.horizontal*0.01<4.);
+                println!("SWIM_EXHAUSTION_THRESHOLD_OBSERVED sprint={sprint} initial_sat={sat} horizontal={} first={:?} actual_hunger={} actual_sat={} actual_effort={} documented_swim_rate_no_cross=1",near.horizontal,near.first,near.hunger,near.saturation,near.exhaustion);
+            }
+        }
+    }
+    #[test]
+    fn ordinary_swim_exhaustion_native_controls_observed(){
+        let idle=observed(GameMode::Survival,1.,3.8,false,false);
+        assert_eq!((idle.horizontal,idle.hunger,idle.saturation,idle.exhaustion),(0.,10.,1.,3.8));
+        assert!(idle.vertical>0.&&idle.first.is_none());
+        println!("SWIM_EXHAUSTION_IDLE_CONTROL_OK horizontal=0 vertical={} food_exact=1",idle.vertical);
+        let creative=observed(GameMode::Creative,1.,3.8,true,true);
+        assert!(creative.horizontal>3.&&creative.vertical>0.&&creative.first.is_none());
+        assert_eq!((creative.hunger,creative.saturation,creative.exhaustion),(10.,1.,3.8));
+        println!("SWIM_EXHAUSTION_CREATIVE_CONTROL_OK horizontal={} vertical={} food_exact=1",creative.horizontal,creative.vertical);
+    }
+}
+// END ordinary submerged swimming exhaustion diagnostic.
