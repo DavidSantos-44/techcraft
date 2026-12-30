@@ -36,10 +36,12 @@ jobs:
           parent="0d023cc989044c7c147b14a613e5d35ddbab1f76"
           r2="731f62dfb34a6a458153e6bf6627d3eb6d998e50"
           physical_r1="db0155a18b4d9bd6c4486db3ee565ceb07d70145"
-          assert git("rev-parse","HEAD^").decode().strip()==physical_r1
+          physical_r2="03994d720fe151abff288f33a3efb7459c6b55b9"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r2
+          assert git("rev-parse",physical_r2+"^").decode().strip()==physical_r1
           assert git("rev-parse",physical_r1+"^").decode().strip()==parent
           assert git("rev-parse",parent+"^").decode().strip()==r2
-          delta=set(git("diff","--name-only",physical_r1,"HEAD").decode().splitlines())
+          delta=set(git("diff","--name-only",physical_r2,"HEAD").decode().splitlines())
           assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
@@ -58,15 +60,89 @@ jobs:
           new_end=b"\n      - name: Build actual optimized release and native read-only foreground witnesses"
           assert old[old.index(start):old.index(old_end)]==new[new.index(start):new.index(new_end)]
           p="qa-trabalho/integracao/ordinary_survival_physical_windows.py"
-          old_py=git("show",physical_r1+":"+p);new_py=git("show","HEAD:"+p)
+          old_py=git("show",physical_r1+":"+p);r2_py=git("show",physical_r2+":"+p);new_py=git("show","HEAD:"+p)
           key_start=b"\ndef key(hwnd,vk):"
           key_end=b"\ndef wait(p,predicate,seconds=180):"
-          assert old_py[:old_py.index(key_start)]==new_py[:new_py.index(key_start)]
-          assert old_py[old_py.index(key_end):]==new_py[new_py.index(key_end):]
-          key=new_py[new_py.index(key_start):new_py.index(key_end)]
+          assert old_py[:old_py.index(key_start)]==r2_py[:r2_py.index(key_start)]
+          assert old_py[old_py.index(key_end):]==r2_py[r2_py.index(key_end):]
+          key=r2_py[r2_py.index(key_start):r2_py.index(key_end)]
+          assert key==new_py[new_py.index(key_start):new_py.index(key_end)]
           assert b"arrows={37:0xe04b,38:0xe048,39:0xe04d,40:0xe050}" in key
           assert b"u.MapVirtualKeyW(extended,3)" in key and b"flags==9 and (flags|2)==11" in key
           print("SURV_PHYSICAL_R2_ARROW_SCOPE_OK exact_db_parent=1 only_key_helper_changed=1 r1_actual_down_base50_red=1")
+          old_start=b"\ndef native_read(exe,args,env):"
+          new_start=b"\ndef native_args(args):"
+          end=b"\nUI_CACHE={}"
+          assert r2_py[:r2_py.index(old_start)]==new_py[:new_py.index(new_start)]
+          assert r2_py[r2_py.index(end):]==new_py[new_py.index(end):]
+          fragment=new_py[new_py.index(new_start):new_py.index(end)]
+          assert b"normalized=[str(x) for x in args]" in fragment
+          assert b"assert not any(x.startswith(\"--\") for x in normalized)" in fragment
+          assert b"normalized=native_args(args)" in fragment and b"[str(exe),*normalized]" in fragment
+          assert b'normalized[0]=="ui" and env.get("TEXTURAS_MINECRAFT")=="off"' in fragment
+          assert b"assert re.fullmatch" in fragment and b"texturas externas: desligadas pelo ambiente; usando arte procedural" in fragment
+          assert b"assert r.returncode==0" in fragment and b'print(r.stderr,end="",flush=True)' in fragment
+          # Execute exact new pure converter without importing user32 or
+          # spawning a process. Integer dimensions and Path are real call types.
+          import ast
+          mod=ast.parse(new_py.decode("utf-8"))
+          fn=next(n for n in mod.body if isinstance(n,ast.FunctionDef) and n.name=="native_args")
+          ns={};exec(compile(ast.Module(body=[fn],type_ignores=[]),"<exact native args>", "exec"),ns)
+          convert=ns["native_args"]
+          assert convert(["ui",1024,768])==["ui","1024","768"]
+          root=pathlib.Path("scratch with spaces")/"mundos"
+          assert convert(["order",root])==["order",str(root)]
+          for bad in ("--qa-actual",pathlib.Path("--techcraft-actual")):
+              try:convert(["case",bad])
+              except AssertionError:pass
+              else:raise AssertionError("actual forbidden prefix accepted after conversion")
+          # Execute the exact caller with a recording subprocess stub, not
+          # hardware or a real child. Preserve forbidden argv and strict
+          # exit/stderr handling, admit one observed native assets-off INFO.
+          run_fn=next(n for n in mod.body if isinstance(n,ast.FunctionDef) and n.name=="native_read")
+          from types import SimpleNamespace
+          import re
+          calls=[]
+          reply=[SimpleNamespace(returncode=0,stdout="ok",stderr="")]
+          def record(argv,**kwargs):
+              calls.append((argv,kwargs["env"]))
+              return reply[0]
+          ns["subprocess"]=SimpleNamespace(run=record)
+          ns["re"]=re
+          exec(compile(ast.Module(body=[run_fn],type_ignores=[]),"<exact native read call>","exec"),ns)
+          exe=pathlib.Path("scratch")/"witness.exe"
+          assert ns["native_read"](exe,["ui",1024,768],{})=="ok"
+          assert calls==[([str(exe),"ui","1024","768"],{})]
+          try:ns["native_read"](exe,["case",root,"--qa-actual"],{})
+          except AssertionError:pass
+          else:raise AssertionError("forbidden prefix reached subprocess")
+          assert len(calls)==1
+          assert ns["native_read"](exe,["order",root],{})=="ok"
+          assert calls[-1]==([str(exe),"order",str(root)],{})
+          off={"TEXTURAS_MINECRAFT":"off"}
+          expected="[unix=1798680000 +0.000s] [INFO] texturas externas: desligadas pelo ambiente; usando arte procedural\n"
+          reply[0]=SimpleNamespace(returncode=0,stdout="ok",stderr=expected)
+          assert ns["native_read"](exe,["ui",1024,768],off)=="ok"
+          assert calls[-1]==([str(exe),"ui","1024","768"],off)
+          refusals=[
+              (["ui",1024,768],off,expected+"\n",0),
+              (["ui",1024,768],off,expected+expected,0),
+              (["ui",1024,768],off,expected.replace("[INFO]","[ERRO]"),0),
+              (["ui",1024,768],off,expected.replace("0.000s","0.00s"),0),
+              (["ui",1024,768],off,expected.rstrip("\n"),0),
+              (["order",root],off,expected,0),
+              (["ui",1024,768],{},expected,0),
+              (["ui",1024,768],off,expected,1),
+          ]
+          for argv,env,err,status in refusals:
+              reply[0]=SimpleNamespace(returncode=status,stdout="ok",stderr=err)
+              n=len(calls)
+              try:ns["native_read"](exe,argv,env)
+              except AssertionError:pass
+              else:raise AssertionError("unexpected native stderr/status accepted")
+              assert len(calls)==n+1
+          print("SURV_PHYSICAL_R3_NATIVE_ARGS_SCOPE_OK only_converter_and_call_changed=1 integer_dims=1 path=1 forbidden_actual_prefix_refusals=2 validated_subprocess_vector=1 exact_r2_arrow=1")
+          print(f"SURV_PHYSICAL_R3_NATIVE_UI_INFO_POLICY_OK exact_positive=1 empty_other_mode=1 strict_refusals={len(refusals)}")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py

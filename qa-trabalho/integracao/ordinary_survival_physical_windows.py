@@ -549,11 +549,23 @@ def preclose_exact_paths(raw,root,rows):
     assert actual==wanted,("physical native load/save pair order changed",actual,wanted)
 
 
+def native_args(args):
+    normalized=[str(x) for x in args]
+    assert not any(x.startswith("--") for x in normalized)
+    return normalized
+
 def native_read(exe,args,env):
-    assert not any(x.startswith("--") for x in args)
-    r=subprocess.run([str(exe),*map(str,args)],cwd=exe.parent,env=env,capture_output=True,encoding="utf-8",errors="strict",timeout=60)
+    normalized=native_args(args)
+    r=subprocess.run([str(exe),*normalized],cwd=exe.parent,env=env,capture_output=True,encoding="utf-8",errors="strict",timeout=60)
     assert r.returncode==0,(r.returncode,r.stdout,r.stderr)
-    assert not r.stderr.strip(),r.stderr
+    if r.stderr:
+        # Native pure UI geometry calls hud_sprites; with local assets
+        # explicitly off it emits this single known INFO diagnostic.
+        # Other modes and all other/extra stderr remain refused.
+        assert normalized and normalized[0]=="ui" and env.get("TEXTURAS_MINECRAFT")=="off",r.stderr
+        assert re.fullmatch(r"\[unix=[0-9]+ \+[0-9]+\.[0-9]{3}s\] \[INFO\] texturas externas: desligadas pelo ambiente; usando arte procedural\n",r.stderr),r.stderr
+        print(r.stderr,end="",flush=True)
+        print("SURV_PHYSICAL_NATIVE_UI_OFF_INFO_OK exact_single_line=1 exit0=1",flush=True)
     return r.stdout
 
 UI_CACHE={}
