@@ -29362,3 +29362,81 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+
+// BEGIN ordinary starvation difficulty diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_starvation_difficulty_diagnostic {
+    use super::*;
+    use crate::shell::Difficulty;
+    const OBSERVATION_STEPS:usize=200;
+    const DT:f32=0.05;
+
+    fn authored(mode:GameMode,health:f32)->SurvivalState{
+        let mut s=SurvivalState::new();
+        s.mode=mode;s.health=health;s.hunger=0.;s.saturation=0.;s.exhaustion=0.;
+        assert!(s.effects.is_empty());assert_eq!(s.absorption(),0.);
+        assert!(s.inventory.slots.iter().all(Option::is_none));
+        assert!(s.offhand().is_none()&&s.armor.iter().all(Option::is_none));
+        s
+    }
+    fn trace_app(a:&mut App,difficulty:Difficulty,mode:GameMode,health:f32)->Vec<u32>{
+        a.settings.difficulty=difficulty;
+        assert_eq!(a.settings.difficulty,difficulty);
+        a.survival=authored(mode,health);
+        let mut trace=Vec::with_capacity(OBSERVATION_STEPS);
+        for _ in 0..OBSERVATION_STEPS{
+            // Same method used by the actual ordinary App update; no
+            // forced GUI, running world, damage call, or timer threshold.
+            a.tick_survival_effects(DT);
+            assert_eq!(a.survival.hunger,0.);
+            assert_eq!(a.survival.saturation,0.);
+            assert_eq!(a.survival.exhaustion,0.);
+            assert!(a.survival.inventory.slots.iter().all(Option::is_none));
+            assert!(a.survival.offhand().is_none()&&a.survival.armor.iter().all(Option::is_none));
+            trace.push(a.survival.health.to_bits());
+        }
+        trace
+    }
+    fn trace_direct(mode:GameMode,health:f32)->Vec<u32>{
+        let mut s=authored(mode,health);
+        (0..OBSERVATION_STEPS).map(|_|{s.tick(DT);s.health.to_bits()}).collect()
+    }
+    fn first(trace:&[u32],initial:f32)->Option<(usize,f32)>{
+        trace.iter().enumerate().find(|(_,bits)|**bits!=initial.to_bits())
+            .map(|(i,bits)|(i+1,f32::from_bits(*bits)))
+    }
+
+    #[test]
+    fn ordinary_starvation_difficulty_app_observed(){
+        // Construction only, silent audio and no save/init_shell or
+        // actual OS/window; one App reused with fresh native player state.
+        let mut app=Box::new(App::build(AudioEngine::silent_for_test));
+        for health in [11.,9.,2.,1.]{
+            let normal=trace_app(&mut app,Difficulty::Normal,GameMode::Survival,health);
+            assert_eq!(normal,trace_direct(GameMode::Survival,health));
+            let pulse=first(&normal,health);
+            if health>1.{
+                let (step,next)=pulse.expect("first native starvation pulse within observation window");
+                assert!((1..=OBSERVATION_STEPS).contains(&step));assert_eq!(next,health-1.);
+            }else{
+                assert!(pulse.is_none());assert!(normal.iter().all(|b|*b==1.0f32.to_bits()));
+            }
+            for difficulty in [Difficulty::Normal,Difficulty::Peaceful,Difficulty::Easy,Difficulty::Hard]{
+                let trace=trace_app(&mut app,difficulty,GameMode::Survival,health);
+                assert_eq!(trace,normal,"actual difficulty currently absent from native starvation path");
+                let first=first(&trace,health);
+                let(step,next)=first.unwrap_or((0,health));
+                println!("STARVATION_APP_OBSERVED difficulty={difficulty:?} start_hp={health} first_step={step} first_hp={next} final_hp={} observed_steps={} normal_trace_exact=1",f32::from_bits(*trace.last().unwrap()),OBSERVATION_STEPS);
+            }
+        }
+        for difficulty in [Difficulty::Normal,Difficulty::Peaceful,Difficulty::Easy,Difficulty::Hard]{
+            let trace=trace_app(&mut app,difficulty,GameMode::Creative,9.);
+            assert_eq!(trace,trace_direct(GameMode::Creative,9.));
+            assert!(trace.iter().all(|b|*b==9.0f32.to_bits()));
+            println!("STARVATION_CREATIVE_CONTROL difficulty={difficulty:?} hp=9 observed_steps={OBSERVATION_STEPS}");
+        }
+        println!("ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK actual_App_method=1 mode_traces=16 creative=4 direct_normal_exact=4 no_world_or_GUI=1");
+    }
+}
+// END ordinary starvation difficulty diagnostic.

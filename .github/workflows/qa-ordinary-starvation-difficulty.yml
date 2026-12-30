@@ -1,0 +1,99 @@
+name: Ordinary starvation difficulty diagnostic
+on:
+  push:
+    branches: ['dot/qa-ordinary-starvation-difficulty']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-starvation-difficulty
+      - name: Exact main and append-only test scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          path="jogo/src/render/mod.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={path,".github/workflows/qa-ordinary-starvation-difficulty.yml","docs/QA-ORDINARY-STARVATION-DIFFICULTY.md"}
+          marker=b"\n\n// BEGIN ordinary starvation difficulty diagnostic (test only)."
+          prod,fixture=git("show","HEAD:"+path).split(marker,1)
+          assert prod==git("show","HEAD^:"+path)
+          assert b'#[cfg(all(test,feature="render"))]' in fixture
+          assert b"a.tick_survival_effects(DT)" in fixture
+          assert b"self.tick_survival_effects(dt);" in prod
+          assert b"self.survival.tick(dt);" in prod
+          print("STARVATION_DIAGNOSTIC_SCOPE_OK exact_parent=1 append_test_only=1 App_entry=1")
+          PY
+      - name: Native App observed difficulty traces and direct Normal control
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_difficulty_app_observed -- --nocapture | tee "$RUNNER_TEMP/starvation-diagnostic.log"
+          grep -Fq ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK "$RUNNER_TEMP/starvation-diagnostic.log"
+          test "$(grep -c 'STARVATION_APP_OBSERVED' "$RUNNER_TEMP/starvation-diagnostic.log")" = 16
+          test "$(grep -c 'STARVATION_CREATIVE_CONTROL' "$RUNNER_TEMP/starvation-diagnostic.log")" = 4
+          grep -Fq 'difficulty=Peaceful start_hp=9' "$RUNNER_TEMP/starvation-diagnostic.log"
+          grep -Fq 'difficulty=Hard start_hp=1 first_step=0' "$RUNNER_TEMP/starvation-diagnostic.log"
+      - name: Existing hunger, health, regeneration, effects and hostile controls
+        run: |
+          set -euo pipefail
+          targets=(survival dot_fome_alimento dot_corrida_fome dot_cura_saturacao dot_efeitos_expiracao dot_leite dot_creeper dot_esqueleto)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/starvation-current-$target.log"
+            status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log"
+            echo "STARVATION_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'STARVATION_ALL_EXISTING_CONTROLS_OK targets=8'
+          else
+            prior="$RUNNER_TEMP/starvation-exact-parent"
+            git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+            test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+            for target in "${failed[@]}"; do
+              old="$RUNNER_TEMP/starvation-parent-$target.log"
+              status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$old" 2>&1 || status=$?
+              cat "$old"
+              echo "STARVATION_CONTROL_PARENT target=$target status=$status"
+              if cmp -s "$RUNNER_TEMP/starvation-current-$target.log" "$old"; then
+                echo "STARVATION_CONTROL_RAW_LOG_EXACT target=$target"
+              else
+                echo "STARVATION_CONTROL_RAW_LOG_DIFF target=$target"
+                diff -u "$old" "$RUNNER_TEMP/starvation-current-$target.log" || true
+              fi
+            done
+            echo 'STARVATION_EXISTING_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
